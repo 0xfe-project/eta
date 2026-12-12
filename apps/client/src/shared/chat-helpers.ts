@@ -3,9 +3,10 @@ import type {
   BoardTaskView,
   ContextReading,
   MessageView,
+  RunBlock,
   TaskDraftData,
 } from "@eta/client-contracts";
-import { displayContext, savedSteps } from "@eta/client-contracts";
+import { displayContext } from "@eta/client-contracts";
 import { formatLocale, uiText } from "../i18n";
 
 /** Extracts the display title of a `task_draft` message. */
@@ -26,51 +27,6 @@ export function taskExecutorId(task: BoardTaskView): string | null {
   if (task.assigneeAgentId) return task.assigneeAgentId;
   if (task.createdBy.kind === "agent") return task.createdBy.agentId;
   return null;
-}
-
-/** Extracts the step summary list from a message's saved process steps. */
-export function messageProcessSteps(message: MessageView): {
-  count: number;
-  summary: string;
-  items: { cmd: string; res: string; failed: boolean }[];
-} | null {
-  const blocks = savedSteps({
-    thinking: message.thinking ?? "",
-    data: message.data ?? {},
-  });
-  if (!blocks.length) return null;
-  const items: { cmd: string; res: string; failed: boolean }[] = [];
-  for (const block of blocks) {
-    if (block.type === "tool") {
-      const res =
-        block.status === "failed"
-          ? "failed"
-          : block.status === "running"
-            ? "running"
-            : "ok";
-      items.push({
-        cmd: block.name,
-        res,
-        failed: block.status === "failed",
-      });
-    } else if (block.type === "thinking") {
-      const preview = (block.text ?? "").trim().split("\n")[0]?.slice(0, 64);
-      if (preview) {
-        items.push({
-          cmd: preview,
-          res: "ok",
-          failed: false,
-        });
-      }
-    }
-  }
-  if (!items.length) return null;
-  const lastTitle = items.at(-1)?.cmd ?? "";
-  return {
-    count: items.length,
-    summary: lastTitle,
-    items,
-  };
 }
 
 /** Computes context window percentage (0–100) from a `ContextReading`, or null if unavailable. */
@@ -140,4 +96,70 @@ export function taskStatusLabel(status: BoardTaskStatus | string): string {
     default:
       return status;
   }
+}
+
+/** A board task created by a `create_task` tool call in a reply's steps. */
+export interface CreatedTaskRef {
+  id?: string;
+  number?: number;
+}
+
+const CREATE_TASK_TOOL_RE = /^(?:mcp__eta__|eta_{1,3})?create_task$/;
+const CREATED_TASK_NUMBER_RE = /Created task #(\d+)/;
+
+/**
+ * Extracts deduplicated board task references created by completed `create_task` tool calls
+ * in `steps`, preferring structured `{ id, number }` details and falling back to
+ * `Created task #<n>` in the tool result text.
+ */
+export function createdTaskRefs(steps: readonly RunBlock[]): CreatedTaskRef[] {
+  const out: CreatedTaskRef[] = [];
+  const seenIds = new Set<string>();
+  const seenNumbers = new Set<number>();
+
+  for (const block of steps) {
+    if (
+      block.type !== "tool" ||
+      block.status !== "completed" ||
+      !CREATE_TASK_TOOL_RE.test(block.name)
+    ) {
+      continue;
+    }
+
+    const details =
+      typeof block.details === "object" && block.details !== null
+        ? (block.details as { id?: unknown; number?: unknown })
+        : undefined;
+    const id =
+      typeof details?.id === "string" && details.id.trim() !== ""
+        ? details.id
+        : undefined;
+    let number =
+      typeof details?.number === "number" &&
+      Number.isInteger(details.number) &&
+      details.number > 0
+        ? details.number
+        : undefined;
+
+    if (number === undefined && typeof block.output === "string") {
+      const match = CREATED_TASK_NUMBER_RE.exec(block.output);
+      if (match) {
+        const parsed = Number(match[1]);
+        if (Number.isInteger(parsed) && parsed > 0) number = parsed;
+      }
+    }
+
+    if (id === undefined && number === undefined) continue;
+    if (id !== undefined && seenIds.has(id)) continue;
+    if (number !== undefined && seenNumbers.has(number)) continue;
+
+    if (id !== undefined) seenIds.add(id);
+    if (number !== undefined) seenNumbers.add(number);
+    out.push({
+      ...(id === undefined ? {} : { id }),
+      ...(number === undefined ? {} : { number }),
+    });
+  }
+
+  return out;
 }

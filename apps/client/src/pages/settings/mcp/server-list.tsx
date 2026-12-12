@@ -7,6 +7,7 @@ import type {
 } from "@eta/client-contracts";
 import type { Layout } from "../../../components";
 import { signal, View } from "nsh";
+import { mcpApi } from "../../../api/domains/mcp";
 import {
   ActionItem,
   Button,
@@ -19,8 +20,9 @@ import { EmptyState } from "../../../components/empty-state";
 import { ListSkeleton } from "../../../components/loading-skeleton";
 import { control, icon } from "../../../components/tokens";
 import { uiText, useText } from "../../../i18n";
+import { useSubscription } from "../../../query/use-subscription";
 import { useHost } from "../../../services/host";
-import { useLoadState } from "../../../services/load-status";
+import { primaryWritableProjects } from "../../../shared/settings-builders";
 
 import { emptyStyle, EntityRow, SectionHeader } from "../section";
 import { McpDetail } from "./server-detail";
@@ -48,20 +50,16 @@ export function McpSettings(props: { layout: Layout; onBack: () => void }) {
   const text = useText();
   const selected = signal("");
   const form = signal<FormState | undefined>(undefined);
-  const list = () => host.list<McpServerView>("mcp");
-  const load = useLoadState({ targets: () => ["mcp"] });
+  const load = useSubscription(() => mcpApi.subscriptions.servers());
+  const list = () => load.data() ?? [];
   const server = () => list().find((item) => key(item) === selected());
   // The projects a server can be saved into: this host's machine's own, whose .mcp.json the
   // host writes. Another machine's is its daemon's file, not this one's to edit.
-  const writableProjects = () => {
-    const machines = host.list<MachineView>("machines");
-    const primary = machines.find((item) => item.kind === "primary");
-    if (primary === undefined) return [];
-    return host
-      .list<ProjectView>("projects")
-      .filter((item) => item.machineId === primary.id && !item.archived)
-      .sort((a, b) => a.display.localeCompare(b.display));
-  };
+  const writableProjects = () =>
+    primaryWritableProjects(
+      host.list<MachineView>("machines"),
+      host.list<ProjectView>("projects"),
+    );
   const canEdit = () =>
     host.can("mcp.saveServer") && host.can("mcp.deleteServer");
   const groups = () => {

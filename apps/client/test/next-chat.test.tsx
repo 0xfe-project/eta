@@ -16,25 +16,48 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   // 2. Message stream shows user & agent messages, process strip, artifact & draft tiles
   expect(app.texts()).toContain("Swiss Redesign Prototype");
   expect(app.texts()).toContain("Polish dark mode shadows");
-  await app.press("id:next-process-strip");
+  await app.press("id:next-process-strip >> nth=0");
+  await app.waitFor("id:next-process-modal");
   await app.waitFor("text:read_file");
+  const processBox = app.layout("id:next-process-modal")!;
+  expect(processBox.width).toBe(960);
+  expect(processBox.height).toBe(700);
+  await app.press("label:Close");
 
-  // 3. Recipient selector bar works
+  // 3. Recipient selector bar works (no Everyone toggle)
+  expect(app.texts()).not.toContain("所有人");
   await app.press("id:next-recipient-neon");
-  await app.press("id:next-recipient-all");
+  await app.press("id:next-recipient-neon");
 
-  // 4. Members tab shows rich Neon card (context & running task) + Captain card
+  // 4. Members tab shows rich Neon card (context & running task), Inspect, Action Menu, Invite, and Captain card
   expect(app.texts()).toContain("ctx 38%");
   expect(app.texts()).toContain("#817");
+  await app.press("id:next-member-inspect-neon");
+  await app.waitFor("id:next-member-inspect-modal");
+  const inspectBox = app.layout("id:next-member-inspect-modal")!;
+  expect(inspectBox.width).toBe(960);
+  expect(inspectBox.height).toBe(700);
+  await app.press("label:Close");
+  await app.press("id:next-member-menu-neon");
+  await app.waitFor("id:next-member-popover-neon");
+  expect(app.texts()).toContain("停止");
+  await app.press("id:next-member-menu-neon");
+  await app.press("id:next-invite-member-btn");
+  await app.waitFor("id:next-invite-agents-modal");
+  await app.press("id:next-invite-candidate-fable");
+  await app.press("label:Close");
 
   // 5. Tasks tab + Docked Detail
   await app.press("id:next-rtab-tasks");
   await app.waitFor("id:next-task-row-task-817");
   await app.press("id:next-task-row-task-817");
   await app.waitFor("id:next-docked-task-detail");
-  expect(app.texts()).toContain("Neon：Started implementing Chat page.");
-  await app.press("id:next-docked-details-toggle");
-  await app.waitFor("id:next-docked-details-box");
+  expect(app.texts()).toContain("Neon");
+  expect(app.texts()).toContain("Started implementing Chat page.");
+  await app.waitFor("id:next-docked-goal");
+  expect(app.texts()).toContain(
+    "Build desktop chat column and 5 right-sidebar tabs.",
+  );
   await app.press("id:next-docked-task-back");
   await app.waitFor("id:next-task-row-task-817");
 
@@ -50,6 +73,15 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   expect(app.texts()).not.toContain("Architecture Notes");
   await app.press("id:next-artifacts-reset-btn");
   await app.waitFor("id:next-artifact-row-art-2");
+  await app.press("id:next-artifact-row-art-1");
+  await app.waitFor("id:next-artifact-preview-modal");
+  await app.waitFor("id:next-artifact-preview-frame");
+  const previewBox = app.layout("id:next-artifact-preview-modal")!;
+  expect(previewBox.width).toBe(1216);
+  expect(previewBox.height).toBe(736);
+  const frameBox = app.layout("id:next-artifact-preview-frame")!;
+  expect(frameBox.height).toBeGreaterThan(600);
+  await app.press("label:Close");
 
   // 7. Files tab IDE tree + Code Preview Modal
   await app.press("id:next-rtab-files");

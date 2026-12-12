@@ -2,13 +2,14 @@ import type {
   MachinePathContent,
   ProjectFileContent,
   ProjectFileEntry,
-  ProjectResults,
   ProjectView,
 } from "@eta/client-contracts";
 import type { ScrollRef } from "nsh";
 import type { TextViewLinkPressEvent } from "nsh/base";
 import type { Layout } from "../../../components";
-import { cleanup, computed, effect, Image, openUrl, signal, View } from "nsh";
+import { computed, effect, Image, signal, untracked, View } from "nsh";
+import { projectsApi } from "../../../api/domains/projects";
+import { useTransport } from "../../../api/transport";
 import {
   Button,
   colors,
@@ -34,7 +35,8 @@ import {
   space,
 } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
-import { useHost } from "../../../services/host";
+import { useQuery } from "../../../query/use-query";
+import { pathPreviewSupport } from "../../../services/local-files";
 import {
   baseName,
   imageTarget,
@@ -42,6 +44,7 @@ import {
   parentPath,
 } from "../../../services/local-target";
 import { problemText } from "../../../services/problem-text";
+import { openLinkOrPickBrowser } from "../../../shared/browsers";
 import { CopyButton, Segmented } from "../../../ui";
 import {
   fencedCode,
@@ -78,22 +81,10 @@ export function ProjectFilePreview(props: {
   onMention?: (path: string) => void;
   onClose: () => void;
 }) {
-  const host = useHost();
+  const transport = useTransport();
+  const { host } = transport;
   const c = colors();
   const phone = () => props.layout === "phone";
-  const content = signal<ProjectFileContent | undefined>(undefined);
-  /** A directory read from the machine (`machine` only). */
-  const listing = signal<
-    | Omit<Extract<MachinePathContent, { kind: "directory" }>, "machine">
-    | undefined
-  >(undefined);
-  /** The machine and the absolute path it resolved (`machine` only). */
-  const where = signal<{ machine: string; path: string } | undefined>(
-    undefined,
-  );
-  const loading = signal(true);
-  const error = signal<unknown>(undefined);
-  const attempt = signal(0);
   /** `source` (highlighted text) or `preview` (rendered Markdown); only a
    * Markdown file offers both, and source is where one always opens. */
   const mode = signal<"source" | "preview">("source");
@@ -113,58 +104,60 @@ export function ProjectFilePreview(props: {
     activePath.set(filePath());
     landPreview.set(false);
   });
+  effect(() => {
+    void activePath();
+    mode.set(untracked(landPreview) ? "preview" : "source");
+  });
   const onMachine = () => props.machine !== undefined;
+  const support = computed(() =>
+    onMachine() ? pathPreviewSupport(host) : "supported",
+  );
+  const unsupported = () => onMachine() && support() === "unsupported";
   /** Opens a file this file linked to, here in this layer. */
   const openLinked = (path: string) => {
     landPreview.set(isMarkdownPath(path));
     activePath.set(path);
   };
 
-  effect(() => {
-    const id = projectId();
-    const path = activePath();
-    void attempt();
-    let active = true;
-    cleanup(() => {
-      active = false;
-    });
-    loading.set(true);
-    error.set(undefined);
-    content.set(undefined);
-    listing.set(undefined);
-    where.set(undefined);
-    mode.set(landPreview() ? "preview" : "source");
-    const read = onMachine()
-      ? host
-          .call<ProjectResults["readPath"]>("projects", "readPath", {
-            path,
-            ...(id === undefined ? {} : { projectId: id }),
-          })
-          .then((result) => {
-            if (!active) return;
-            const { machine, ...found } = result;
-            where.set({ machine: machine.name, path: found.path });
-            if (found.kind === "directory") listing.set(found);
-            else content.set(found);
-          })
-      : host
-          .call<ProjectResults["readFile"]>("projects", "readFile", {
-            projectId: id!,
-            path,
-          })
-          .then((result) => {
-            if (active) content.set(result);
-          });
-    void read
-      .then(() => {
-        if (active) loading.set(false);
-      })
-      .catch((cause: unknown) => {
-        if (!active) return;
-        error.set(cause);
-        loading.set(false);
-      });
-  });
+  const pathQuery = useQuery(() =>
+    projectsApi.queries.readPath(transport, activePath(), projectId(), {
+      enabled: onMachine() && !unsupported(),
+    }),
+  );
+  const fileQuery = useQuery(() =>
+    projectsApi.queries.readFile(transport, projectId() ?? "", activePath(), {
+      enabled: !onMachine(),
+    }),
+  );
+
+  const where = (): { machine: string; path: string } | undefined => {
+    const res = onMachine() ? pathQuery.data() : undefined;
+    return res ? { machine: res.machine.name, path: res.path } : undefined;
+  };
+  const listing = ():
+    | Omit<Extract<MachinePathContent, { kind: "directory" }>, "machine">
+    | undefined => {
+    const res = onMachine() ? pathQuery.data() : undefined;
+    if (!res || res.kind !== "directory") return undefined;
+    const { machine: _machine, ...found } = res;
+    return found;
+  };
+  const content = (): ProjectFileContent | undefined => {
+    if (onMachine()) {
+      const res = pathQuery.data();
+      if (!res || res.kind === "directory") return undefined;
+      const { machine: _machine, ...found } = res;
+      return found;
+    }
+    return fileQuery.data();
+  };
+  const loading = () =>
+    !unsupported() &&
+    (onMachine() ? pathQuery.isPending() : fileQuery.isPending());
+  const error = () =>
+    unsupported()
+      ? undefined
+      : ((onMachine() ? pathQuery.error() : fileQuery.error()) ?? undefined);
 
   /** What the preview names: the absolute path the machine resolved, or the
    * project-relative one. */
@@ -191,7 +184,9 @@ export function ProjectFilePreview(props: {
       phonePage={phone()}
       headerActions={
         <View style={{ ...row, gap: space[4] }}>
-          <If when={isMarkdownPath(activePath())}>
+          <If
+            when={support() !== "unsupported" && isMarkdownPath(activePath())}
+          >
             <Segmented
               options={[
                 { value: "source", label: uiText("fileSourceView") },
@@ -249,14 +244,15 @@ export function ProjectFilePreview(props: {
         else={
           <EmptyState
             size="page"
-            status={loading() ? "loading" : "error"}
+            status={loading() ? "loading" : error() ? "error" : "empty"}
             loading={<DetailSkeleton label={uiText("fileLoading")} />}
             error={{
               title: uiText("fileLoadError"),
               description: error() ? problemText(error()) : undefined,
-              retry: () => attempt.set(attempt() + 1),
+              retry: () =>
+                void (onMachine() ? pathQuery.refetch() : fileQuery.refetch()),
             }}
-            empty={{ title: uiText("fileEmpty") }}
+            empty={{ title: uiText("filePreviewNeedsHostUpdate") }}
             style={{ padding: space[16] }}
           />
         }
@@ -619,7 +615,7 @@ function MarkdownPreview(props: {
     // Windows drive letter is a path, not a scheme.
     if (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^[a-z]:/i.test(url)) {
       refused.set(undefined);
-      void openUrl(url);
+      void openLinkOrPickBrowser(url, { modifiers: event.modifiers });
       return;
     }
     const local = linkTarget(url);
@@ -697,38 +693,28 @@ function PreviewMarkdownImage(props: {
   name: string;
   alt?: string;
 }) {
-  const host = useHost();
+  const transport = useTransport();
   const projectId = computed(() => props.projectId);
-  const image = signal<
-    Extract<ProjectFileContent, { kind: "image" }> | undefined
-  >(undefined);
   /** Its own height once loaded, within the box a preview gives an image. */
   const height = signal(160);
-  effect(() => {
-    const id = projectId();
-    const path = props.path;
-    let active = true;
-    cleanup(() => {
-      active = false;
-    });
-    image.set(undefined);
-    const read = props.machine
-      ? host.call<ProjectResults["readPath"]>("projects", "readPath", {
-          path,
-          ...(id === undefined ? {} : { projectId: id }),
-        })
-      : host.call<ProjectResults["readFile"]>("projects", "readFile", {
-          projectId: id!,
-          path,
-        });
-    void read
-      .then((content) => {
-        if (active && content.kind === "image") image.set(content);
-      })
-      .catch(() => {
-        // An image that cannot be read leaves its alt text.
-      });
-  });
+  const pathImgQuery = useQuery(() =>
+    projectsApi.queries.readPath(transport, props.path, projectId(), {
+      enabled: props.machine === true,
+      errorPolicy: "silent",
+    }),
+  );
+  const fileImgQuery = useQuery(() =>
+    projectsApi.queries.readFile(transport, projectId() ?? "", props.path, {
+      enabled: props.machine !== true,
+      errorPolicy: "silent",
+    }),
+  );
+  const image = ():
+    | Extract<ProjectFileContent, { kind: "image" }>
+    | undefined => {
+    const content = props.machine ? pathImgQuery.data() : fileImgQuery.data();
+    return content?.kind === "image" ? content : undefined;
+  };
   const oversize = () => {
     const picture = image();
     return picture && picture.data === undefined

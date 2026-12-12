@@ -42,8 +42,13 @@ const ci = () => ({
 });
 
 const pr = (
-  summary: { pass?: number; fail?: number; pending?: number },
+  summary: { total?: number; pass?: number; fail?: number; pending?: number },
   checks: { name: string; bucket: string }[] = [],
+  overrides: {
+    state?: "open" | "closed" | "merged";
+    mergeable?: boolean | null;
+    mergeableState?: string | null;
+  } = {},
 ): WatchProbeResult => ({
   adapter: "github_pr",
   via: "api",
@@ -54,8 +59,13 @@ const pr = (
     repo: "o/r",
     number: 7,
     title: "Add the thing",
-    state: "open",
+    state: overrides.state ?? "open",
     draft: false,
+    mergeable: overrides.mergeable === undefined ? true : overrides.mergeable,
+    mergeableState:
+      overrides.mergeableState === undefined
+        ? "clean"
+        : overrides.mergeableState,
     headSha: "abc",
     url: "https://github.com/o/r/pull/7",
     summary: {
@@ -733,6 +743,137 @@ describe("dryRunWatch", () => {
       ok: true,
       decision: { state: "live", wake: true },
       result: { adapter: "http", data: { status: 200 } },
+    });
+  });
+});
+
+describe("github_pr CI watch pattern with merge conflict and unstarted checks", () => {
+  const prCiMachine = () =>
+    machineOf({
+      probe: { adapter: "github_pr", repo: "o/r", number: 7 },
+      initial: "ci",
+      states: {
+        ci: {
+          label: "CI running",
+          intervalMs: 60_000,
+          on: [
+            {
+              when: { ne: [{ path: "data.state" }, "open"] },
+              to: "closed",
+            },
+            {
+              when: {
+                or: [
+                  { eq: [{ path: "data.mergeable" }, false] },
+                  { eq: [{ path: "data.mergeableState" }, "dirty"] },
+                ],
+              },
+              to: "conflict",
+            },
+            {
+              when: { gt: [{ path: "data.summary.fail" }, 0] },
+              to: "red",
+            },
+            {
+              when: {
+                and: [
+                  { gt: [{ path: "data.summary.total" }, 0] },
+                  { eq: [{ path: "data.summary.pending" }, 0] },
+                ],
+              },
+              to: "green",
+            },
+          ],
+        },
+        conflict: { label: "Merge conflict", wake: true },
+        closed: { label: "PR closed or merged", wake: true },
+        red: { label: "CI failed", wake: true },
+        green: { label: "CI passed", wake: true },
+      },
+      handoff: "Resolve conflicts, fix what failed, or report for review.",
+      timeoutMs: 7_200_000,
+      onTimeout: "wake",
+    }).machine;
+
+  it("stays in ci when total is 0, pending is 0, and mergeable is null", () => {
+    const decision = decideWatch(
+      prCiMachine(),
+      "ci",
+      pr({ total: 0, pending: 0 }, [], {
+        mergeable: null,
+        mergeableState: "unknown",
+      }),
+    );
+    expect(decision).toMatchObject({
+      kind: "checked",
+      state: "ci",
+      phaseLabel: "CI running",
+      wake: false,
+      moves: [],
+      intervalMs: 60_000,
+    });
+  });
+
+  it("transitions immediately to conflict and wakes when mergeable is false / dirty", () => {
+    const decision = decideWatch(
+      prCiMachine(),
+      "ci",
+      pr({ total: 0, pending: 0 }, [], {
+        mergeable: false,
+        mergeableState: "dirty",
+      }),
+    );
+    expect(decision).toMatchObject({
+      kind: "checked",
+      state: "conflict",
+      phaseLabel: "Merge conflict",
+      wake: true,
+      moves: [{ from: "ci", to: "conflict", label: "Merge conflict" }],
+      intervalMs: 60_000,
+    });
+  });
+
+  it("transitions to green and wakes when checks started and all passed", () => {
+    const decision = decideWatch(
+      prCiMachine(),
+      "ci",
+      pr(
+        { total: 3, pass: 3, fail: 0, pending: 0 },
+        [
+          { name: "lint", bucket: "pass" },
+          { name: "typecheck", bucket: "pass" },
+          { name: "test", bucket: "pass" },
+        ],
+        { mergeable: true, mergeableState: "clean" },
+      ),
+    );
+    expect(decision).toMatchObject({
+      kind: "checked",
+      state: "green",
+      phaseLabel: "CI passed",
+      wake: true,
+      moves: [{ from: "ci", to: "green", label: "CI passed" }],
+      intervalMs: 60_000,
+    });
+  });
+
+  it("transitions to closed and wakes when PR is closed or merged", () => {
+    const decision = decideWatch(
+      prCiMachine(),
+      "ci",
+      pr({ total: 0, pending: 0 }, [], {
+        state: "merged",
+        mergeable: null,
+        mergeableState: null,
+      }),
+    );
+    expect(decision).toMatchObject({
+      kind: "checked",
+      state: "closed",
+      phaseLabel: "PR closed or merged",
+      wake: true,
+      moves: [{ from: "ci", to: "closed", label: "PR closed or merged" }],
+      intervalMs: 60_000,
     });
   });
 });

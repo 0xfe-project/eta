@@ -18,8 +18,8 @@ import {
   setMeta,
 } from "nsh/base";
 import { uiText } from "../../i18n";
+import { nameOfUri, readUri } from "../../shared/local-file";
 import { colors, densityDefaults } from "../theme";
-import { nameOfUri, readUri } from "./local-file";
 import { baseText, editorLook, useTextTheme } from "./look";
 import { asRich, markdownToDoc } from "./markdown";
 import { refusedFile, tooLarge } from "./plugins/attachment";

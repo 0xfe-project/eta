@@ -5,11 +5,13 @@ import type {
   DiagnosticsStatus,
   MachineView,
   McpServerView,
+  MemoryGovernanceSettings,
   ProvidersView,
 } from "@eta/client-contracts";
 import type { HostAddress } from "../../../services/host";
 import type {
   ChatWidth,
+  IconVariant,
   Theme,
   UiVersion,
 } from "../../../shared/appearance-types";
@@ -18,7 +20,7 @@ import type { SettingsSectionId } from "../../../shared/settings-sections";
 import type { SettingsBadge } from "./settings-nav";
 import { effect, signal, View } from "nsh";
 import { useSavedHosts } from "../../../app/saved-hosts";
-import { useText } from "../../../i18n";
+import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { needsAttention } from "../../../shared/channel-model";
 import { findSettingsSection } from "../../../shared/settings-sections";
@@ -31,13 +33,13 @@ import { ExternalAgentsSection } from "./crud-external-agents";
 import { HostsSection, MachinesSection } from "./crud-machines-hosts";
 import { McpServersSection } from "./crud-mcp";
 import { ModelServicesSection } from "./crud-models";
+import { MemorySection } from "./section-memory";
 import {
   AppearanceSection,
   ArchivedSection,
   DiagnosticsSection,
   NetworkSection,
   NotificationsSection,
-  PermissionsSection,
   PluginsSettingsSection,
   RuntimesSection,
   TasksSection,
@@ -64,6 +66,8 @@ export interface NextSettingsPageProps {
   onFonts: (fonts: { interface: string; mono: string }) => void;
   uiVersion: UiVersion;
   onUiVersion: (version: UiVersion) => void;
+  iconVariant?: IconVariant;
+  onIconVariant?: (variant: IconVariant) => void;
   notifications?: {
     enabled: () => boolean;
     changeEnabled: (on: boolean) => void;
@@ -85,12 +89,15 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
   );
   const query = signal("");
 
-  // Follow the same live sections as legacy `useSettingsOverview`.
+  // Follow the same live sections as legacy `useSettingsOverview` + agent editor.
   follow(() => "machines");
   follow(() => "mcp");
   follow(() => "acp");
   follow(() => (host.can("diagnostics.logs") ? "diagnostics" : undefined));
   follow(() => "channels");
+  follow(() => (host.can("memory.setSettings") ? "memory" : undefined));
+  follow(() => "plugins");
+  follow(() => "personas");
 
   const askedAcp = new Set<string>();
   effect(() => {
@@ -168,6 +175,16 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
           .list<MachineView>("machines")
           .filter((m) => m.status === "online").length;
         return online ? { text: String(online) } : undefined;
+      }
+      case "memory": {
+        const mem = host.section<MemoryGovernanceSettings>(
+          "memory",
+          "settings",
+        );
+        if (mem === undefined) return undefined;
+        return {
+          text: uiText(mem.autoConsolidate ? "memoryAutoOn" : "memoryAutoOff"),
+        };
       }
       case "network": {
         const net = host.section<ProvidersView>(
@@ -261,6 +278,8 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
                 onFonts={props.onFonts}
                 uiVersion={props.uiVersion}
                 onUiVersion={props.onUiVersion}
+                iconVariant={props.iconVariant}
+                onIconVariant={props.onIconVariant}
               />
             </If>
             <If when={activeSection() === "agents"}>
@@ -286,6 +305,9 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
             <If when={activeSection() === "tasks"}>
               <TasksSection />
             </If>
+            <If when={activeSection() === "memory"}>
+              <MemorySection />
+            </If>
             <If when={activeSection() === "machines"}>
               <MachinesSection />
             </If>
@@ -300,9 +322,6 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
             </If>
             <If when={activeSection() === "notifications"}>
               <NotificationsSection notifications={props.notifications} />
-            </If>
-            <If when={activeSection() === "permissions"}>
-              <PermissionsSection />
             </If>
             <If when={activeSection() === "hosts"}>
               <HostsSection

@@ -14,7 +14,6 @@ import type { Layout } from "../../components";
 import type { ArtifactFilters } from "./artifacts/filter";
 import type { PanelTab } from "./conversation-panel";
 import type { Focus, HistoryWindow, MessageAnchor } from "./history-window";
-import { isHiddenFromQueue } from "@eta/client-contracts";
 import {
   cleanup,
   computed,
@@ -55,6 +54,12 @@ import { CaptainFace } from "../../navigation/captain";
 import { RailButton } from "../../navigation/rail-controls";
 import { follow, useHost } from "../../services/host";
 import { FileScope } from "../../services/local-files";
+import {
+  filterHeldMessages,
+  visibleQueueMessages,
+} from "../../shared/chat-timeline";
+import { indexInserts } from "../../shared/insert-message";
+import { keptMessages } from "../../shared/kept-messages";
 import { isActiveRunStatus } from "../tasks/run-log";
 import { flashQuestion, PendingStrip, pendingStripHeight } from "./approvals";
 import { defaultFilters } from "./artifacts/filter";
@@ -74,8 +79,7 @@ import {
   pagingEdges,
   shownRows,
 } from "./history-window";
-import { indexInserts, InsertMessage } from "./insert-message";
-import { keptMessages } from "./kept-messages";
+import { InsertMessage } from "./insert-message";
 import { InviteAgents, StewardMenu } from "./members";
 import { deliveries, outgoingRow, waitsForOf } from "./outbox";
 import { QuestionDialog } from "./pending";
@@ -203,9 +207,7 @@ export function Conversation(props: {
    * sent a busy agent is Captain's, not the user's, so both wait unseen and show in the transcript
    * once a lane takes them. Their reply rows stay held back from the transcript like any other.
    */
-  const queued = computed(() =>
-    held().filter((message) => !isHiddenFromQueue(message)),
-  );
+  const queued = computed(() => visibleQueueMessages(held()));
   /*
    * A message that waits for a lane is not in the conversation yet, and neither is the reply the
    * host queued for it. The host leaves the message out of the window but not the reply rows under
@@ -307,18 +309,12 @@ export function Conversation(props: {
     mine.set(new Set([...known, ...ids]));
     untracked(leaveDetached);
   });
-  const listRows = computed(() => {
-    const waiting = new Set(held().map((message) => message.id));
-    return shownRows(windowState(), timeline()?.messages ?? []).filter(
-      (message) =>
-        !waiting.has(message.id) &&
-        !(
-          message.author === "agent" &&
-          (waiting.has(message.rootMessageId ?? "") ||
-            waiting.has(message.replyToId ?? ""))
-        ),
-    );
-  });
+  const listRows = computed(() =>
+    filterHeldMessages(
+      shownRows(windowState(), timeline()?.messages ?? []),
+      held(),
+    ),
+  );
   const messages = computed(() =>
     keep([
       ...listRows(),

@@ -69,7 +69,6 @@ import {
   runByInstalledService,
 } from "./upgrade/service";
 import { VERSION, VERSION_JSON, VERSION_LINE } from "./version";
-import { webFetchCommand } from "./web/command";
 
 // Capture and scrub before any subcommand or helper can spawn a child process.
 const envTunnelToken = process.env.ETA_TUNNEL_TOKEN;
@@ -85,9 +84,6 @@ if (command === "mcp-bridge") {
     process.on(signal, () => controller.abort(signal));
   process.exit(await runMcpBridge({ args: rest, signal: controller.signal }));
 }
-
-// One page as web_fetch reads it, for checking a build (`web/command.ts`). Not in the usage.
-if (command === "web-fetch") process.exit(await webFetchCommand(rest));
 
 // Before anything can start a process that would inherit it.
 takeDesktopShell();

@@ -113,18 +113,14 @@ describe("the generated table", () => {
 
     // Each worker an entry beside the host's, which the table finds relative to the host.
     expect(workers.map((path) => path.split(/[\\/]/).at(-1))).toEqual([
-      "extract-worker.ts",
       "search-worker.ts",
       "backup-worker.ts",
       "pulse-worker.ts",
     ]);
     expect(text).toContain(
-      '"extract": new URL("./extract-worker.ts", import.meta.url).href',
-    );
-    expect(text).toContain(
       '"search": new URL("./search-worker.ts", import.meta.url).href',
     );
-    const searchEntry = readFileSync(workers[1]!, "utf8").replaceAll(
+    const searchEntry = readFileSync(workers[0]!, "utf8").replaceAll(
       "\\\\",
       "/",
     );

@@ -1,4 +1,5 @@
-import type { light } from "../../shared/theme";
+import type { IconVariant } from "../../shared/appearance-types";
+import type { light, NextIconHues } from "../../shared/theme";
 import appWindowIcon from "kubai-icons/duotone/icons/app-window";
 import archiveIcon from "kubai-icons/duotone/icons/archive";
 import bellIcon from "kubai-icons/duotone/icons/bell";
@@ -28,18 +29,48 @@ import terminalIcon from "kubai-icons/duotone/icons/terminal";
 import triangleAlertIcon from "kubai-icons/duotone/icons/triangle-alert";
 import usersIcon from "kubai-icons/duotone/icons/users";
 import zapIcon from "kubai-icons/duotone/icons/zap";
+import appWindowLineIcon from "kubai-icons/line/icons/app-window";
+import archiveLineIcon from "kubai-icons/line/icons/archive";
+import bellLineIcon from "kubai-icons/line/icons/bell";
+import chartBarLineIcon from "kubai-icons/line/icons/chart-bar";
 import checkIcon from "kubai-icons/line/icons/check";
 import chevronDownIcon from "kubai-icons/line/icons/chevron-down";
 import chevronLeftIcon from "kubai-icons/line/icons/chevron-left";
 import chevronRightIcon from "kubai-icons/line/icons/chevron-right";
+import clockLineIcon from "kubai-icons/line/icons/clock";
 import cornerDownLeftIcon from "kubai-icons/line/icons/corner-down-left";
+import externalLinkLineIcon from "kubai-icons/line/icons/external-link";
+import fileTextLineIcon from "kubai-icons/line/icons/file-text";
+import filterLineIcon from "kubai-icons/line/icons/filter";
+import folderLineIcon from "kubai-icons/line/icons/folder";
+import linkLineIcon from "kubai-icons/line/icons/link";
+import listChecksLineIcon from "kubai-icons/line/icons/list-checks";
+import messageCircleLineIcon from "kubai-icons/line/icons/message-circle";
+import monitorLineIcon from "kubai-icons/line/icons/monitor";
+import moreHorizontalLineIcon from "kubai-icons/line/icons/more-horizontal";
+import panelRightLineIcon from "kubai-icons/line/icons/panel-right";
 import paperclipIcon from "kubai-icons/line/icons/paperclip";
+import pencilLineIcon from "kubai-icons/line/icons/pencil";
+import playLineIcon from "kubai-icons/line/icons/play";
 import plusIcon from "kubai-icons/line/icons/plus";
+import puzzleLineIcon from "kubai-icons/line/icons/puzzle";
+import rotateCwLineIcon from "kubai-icons/line/icons/rotate-cw";
+import searchLineIcon from "kubai-icons/line/icons/search";
+import sendLineIcon from "kubai-icons/line/icons/send";
+import settingsLineIcon from "kubai-icons/line/icons/settings";
+import sidebarLineIcon from "kubai-icons/line/icons/sidebar";
+import slidersLineIcon from "kubai-icons/line/icons/sliders";
+import stopLineIcon from "kubai-icons/line/icons/stop";
+import terminalLineIcon from "kubai-icons/line/icons/terminal";
+import triangleAlertLineIcon from "kubai-icons/line/icons/triangle-alert";
+import usersLineIcon from "kubai-icons/line/icons/users";
 import xIcon from "kubai-icons/line/icons/x";
+import zapLineIcon from "kubai-icons/line/icons/zap";
 import { lineIconMarkup } from "kubai-icons/runtime";
 import { Image, reduceMotion, signal, View } from "nsh";
+import { iconVariantPreference } from "../../app/appearance-preferences";
 import { mixHex } from "../../shared/palettes";
-import { colors, isDarkCanvas } from "../../shared/theme";
+import { colors, nextElevation, nextIconHues } from "../../shared/theme";
 import { icon } from "../../shared/tokens";
 
 interface KubaiMove {
@@ -59,58 +90,61 @@ interface KubaiIconData {
   viewBox?: string;
   markup?: string;
   moves?: Record<string, KubaiMove>;
+  line?: {
+    fx?: {
+      t?: string;
+      deg?: number;
+    };
+  };
 }
 
-type SemanticHue = { token: keyof typeof light } | { hex: string };
+type SemanticHue =
+  | { token: keyof typeof light }
+  | { accent: keyof NextIconHues };
 
 interface KubaiSpec {
   kind: "duo" | "line";
   data: KubaiIconData;
+  lineData?: KubaiIconData;
   hue: SemanticHue;
 }
-
-// Semantic accent hues from concept v73 KUBAI_SPEC
-// design-value: Kubai semantic icon hues from concept v73
-const violetHue = "#7c3aed";
-// design-value: Kubai semantic icon hues from concept v73
-const tealHue = "#0d9488";
-// design-value: Kubai semantic icon hues from concept v73
-const indigoHue = "#6366f1";
-// design-value: Kubai semantic icon hues from concept v73
-const slateHue = "#64748b";
-// design-value: Kubai semantic icon hues from concept v73
-const darkSlateHue = "#475569";
 
 const KUBAI_SPECS = {
   file: {
     kind: "duo",
     data: fileTextIcon as KubaiIconData,
+    lineData: fileTextLineIcon as KubaiIconData,
     hue: { token: "blue" },
   },
   sidebar: {
     kind: "duo",
     data: sidebarIcon as KubaiIconData,
+    lineData: sidebarLineIcon as KubaiIconData,
     hue: { token: "mutedInk" },
   },
   chat: {
     kind: "duo",
     data: messageCircleIcon as KubaiIconData,
+    lineData: messageCircleLineIcon as KubaiIconData,
     hue: { token: "blue" },
   },
   tasks: {
     kind: "duo",
     data: listChecksIcon as KubaiIconData,
+    lineData: listChecksLineIcon as KubaiIconData,
     hue: { token: "blue" },
   },
   routines: {
     kind: "duo",
     data: clockIcon as KubaiIconData,
-    hue: { hex: violetHue },
+    lineData: clockLineIcon as KubaiIconData,
+    hue: { accent: "violet" },
   },
   plugins: {
     kind: "duo",
     data: puzzleIcon as KubaiIconData,
-    hue: { hex: tealHue },
+    lineData: puzzleLineIcon as KubaiIconData,
+    hue: { accent: "teal" },
   },
   plus: {
     kind: "line",
@@ -120,11 +154,13 @@ const KUBAI_SPECS = {
   settings: {
     kind: "duo",
     data: settingsIcon as KubaiIconData,
-    hue: { hex: slateHue },
+    lineData: settingsLineIcon as KubaiIconData,
+    hue: { accent: "slate" },
   },
   folder: {
     kind: "duo",
     data: folderIcon as KubaiIconData,
+    lineData: folderLineIcon as KubaiIconData,
     hue: { token: "warning" },
   },
   down: {
@@ -140,6 +176,7 @@ const KUBAI_SPECS = {
   artifact: {
     kind: "duo",
     data: appWindowIcon as KubaiIconData,
+    lineData: appWindowLineIcon as KubaiIconData,
     hue: { token: "blue" },
   },
   clip: {
@@ -155,21 +192,25 @@ const KUBAI_SPECS = {
   context: {
     kind: "duo",
     data: usersIcon as KubaiIconData,
-    hue: { hex: indigoHue },
+    lineData: usersLineIcon as KubaiIconData,
+    hue: { accent: "indigo" },
   },
   bell: {
     kind: "duo",
     data: bellIcon as KubaiIconData,
+    lineData: bellLineIcon as KubaiIconData,
     hue: { token: "warning" },
   },
   monitor: {
     kind: "duo",
     data: monitorIcon as KubaiIconData,
+    lineData: monitorLineIcon as KubaiIconData,
     hue: { token: "blue" },
   },
   panel: {
     kind: "duo",
     data: panelRightIcon as KubaiIconData,
+    lineData: panelRightLineIcon as KubaiIconData,
     hue: { token: "mutedInk" },
   },
   back: {
@@ -185,16 +226,19 @@ const KUBAI_SPECS = {
   more: {
     kind: "duo",
     data: moreHorizontalIcon as KubaiIconData,
+    lineData: moreHorizontalLineIcon as KubaiIconData,
     hue: { token: "mutedInk" },
   },
   captain: {
     kind: "duo",
     data: zapIcon as KubaiIconData,
+    lineData: zapLineIcon as KubaiIconData,
     hue: { token: "warning" },
   },
   search: {
     kind: "duo",
     data: searchIcon as KubaiIconData,
+    lineData: searchLineIcon as KubaiIconData,
     hue: { token: "muted" },
   },
   check: {
@@ -202,61 +246,82 @@ const KUBAI_SPECS = {
     data: checkIcon as KubaiIconData,
     hue: { token: "green" },
   },
-  send: { kind: "duo", data: sendIcon as KubaiIconData, hue: { token: "ink" } },
-  stop: { kind: "duo", data: stopIcon as KubaiIconData, hue: { token: "red" } },
+  send: {
+    kind: "duo",
+    data: sendIcon as KubaiIconData,
+    lineData: sendLineIcon as KubaiIconData,
+    hue: { token: "ink" },
+  },
+  stop: {
+    kind: "duo",
+    data: stopIcon as KubaiIconData,
+    lineData: stopLineIcon as KubaiIconData,
+    hue: { token: "red" },
+  },
   play: {
     kind: "duo",
     data: playIcon as KubaiIconData,
+    lineData: playLineIcon as KubaiIconData,
     hue: { token: "green" },
   },
   refresh: {
     kind: "duo",
     data: rotateCwIcon as KubaiIconData,
+    lineData: rotateCwLineIcon as KubaiIconData,
     hue: { token: "blue" },
   },
   archive: {
     kind: "duo",
     data: archiveIcon as KubaiIconData,
-    hue: { hex: slateHue },
+    lineData: archiveLineIcon as KubaiIconData,
+    hue: { accent: "slate" },
   },
   warning: {
     kind: "duo",
     data: triangleAlertIcon as KubaiIconData,
+    lineData: triangleAlertLineIcon as KubaiIconData,
     hue: { token: "red" },
   },
   link: {
     kind: "duo",
     data: linkIcon as KubaiIconData,
+    lineData: linkLineIcon as KubaiIconData,
     hue: { token: "blue" },
   },
   terminal: {
     kind: "duo",
     data: terminalIcon as KubaiIconData,
-    hue: { hex: darkSlateHue },
+    lineData: terminalLineIcon as KubaiIconData,
+    hue: { accent: "darkSlate" },
   },
   pencil: {
     kind: "duo",
     data: pencilIcon as KubaiIconData,
-    hue: { hex: slateHue },
+    lineData: pencilLineIcon as KubaiIconData,
+    hue: { accent: "slate" },
   },
   sliders: {
     kind: "duo",
     data: slidersIcon as KubaiIconData,
-    hue: { hex: slateHue },
+    lineData: slidersLineIcon as KubaiIconData,
+    hue: { accent: "slate" },
   },
   funnel: {
     kind: "duo",
     data: filterIcon as KubaiIconData,
+    lineData: filterLineIcon as KubaiIconData,
     hue: { token: "blue" },
   },
   external: {
     kind: "duo",
     data: externalLinkIcon as KubaiIconData,
+    lineData: externalLinkLineIcon as KubaiIconData,
     hue: { token: "mutedInk" },
   },
   usage: {
     kind: "duo",
     data: chartBarIcon as KubaiIconData,
+    lineData: chartBarLineIcon as KubaiIconData,
     hue: { token: "green" },
   },
 } satisfies Record<string, KubaiSpec>;
@@ -348,10 +413,122 @@ function buildMoveCss(
   return rules.length ? `<style>${rules.join("")}</style>` : "";
 }
 
+/** Convert a Kubai line `fx` specification into CSS keyframes injected when hovered in `mono` mode. */
+function buildLineHoverCss(
+  fx: { t?: string; deg?: number } | undefined,
+  runId: number,
+): string {
+  const animName = `kb-line-${runId}`;
+  if (fx?.t === "rotate") {
+    const deg = fx.deg ?? 360;
+    return `<style>@keyframes ${animName}{0%{transform:rotate(0deg)}100%{transform:rotate(${deg}deg)}}[data-l="all"]{transform-origin:12px 12px;animation:${animName} 460ms cubic-bezier(.22,1,.36,1) both}</style>`;
+  }
+  return `<style>@keyframes ${animName}{0%{transform:scale(1)}40%{transform:scale(1.1)}100%{transform:scale(1)}}[data-l="all"]{transform-origin:12px 12px;animation:${animName} 460ms cubic-bezier(.22,1,.36,1) both}</style>`;
+}
+
+function resolveNeutralInk(hue: SemanticHue, pal: typeof light): string {
+  if (
+    "token" in hue &&
+    (hue.token === "ink" || hue.token === "mutedInk" || hue.token === "muted")
+  ) {
+    return pal[hue.token];
+  }
+  return pal.mutedInk;
+}
+
+export function resolveKubaiSvg(params: {
+  name: KubaiIconName;
+  size: number;
+  pal: typeof light;
+  variant: IconVariant;
+  tone?: keyof typeof light;
+  color?: string;
+  hovered?: boolean;
+  playSeq?: number;
+}): { primary: string; secondary: string; svg: string; dataUri: string } {
+  const spec = KUBAI_SPECS[params.name];
+  const el = nextElevation(params.pal);
+  const dark = el.isDark;
+  const accents = nextIconHues(dark);
+  const primary =
+    params.color ??
+    (params.tone
+      ? params.pal[params.tone]
+      : params.variant === "colorful"
+        ? "token" in spec.hue
+          ? params.pal[spec.hue.token]
+          : accents[spec.hue.accent]
+        : resolveNeutralInk(spec.hue, params.pal));
+  // Match concept v73 --kd-b in light mode (36% over #ffffff); use lifted card base + 42% in dark mode for crisp legibility
+  const secondary = mixHex(
+    primary,
+    dark ? el.card : "#ffffff",
+    dark ? 0.42 : 0.36,
+  );
+  const useMonoLine = params.variant === "mono";
+  const lineSpecData =
+    spec.kind === "line" ? spec.data : (spec.lineData ?? spec.data);
+  const vb = useMonoLine
+    ? (lineSpecData.viewBox ?? "0 0 24 24")
+    : (spec.data.viewBox ?? (spec.kind === "line" ? "0 0 24 24" : "0 0 16 16"));
+  const rawBody = useMonoLine
+    ? lineIconMarkup(lineSpecData as never, {
+        strokeWidth: 1.75,
+        variant: "outline",
+      })
+    : spec.kind === "line"
+      ? lineIconMarkup(spec.data as never, {
+          strokeWidth: 1.75,
+          variant: "line-duo",
+        })
+      : (spec.data.markup ?? "");
+
+  const maskPrefix = `kb-${params.name}`;
+  const resolvedBody = useMonoLine
+    ? rawBody.replaceAll("currentColor", primary)
+    : rawBody
+        .replaceAll("__K__", maskPrefix)
+        .replaceAll(
+          'style="fill:var(--kd-b,color-mix(in srgb,currentColor 40%,#fff))"',
+          "",
+        )
+        .replaceAll(
+          'style="stroke:var(--kd-b,color-mix(in srgb,currentColor 40%,#fff))"',
+          "",
+        )
+        .replaceAll(
+          "var(--kl-light, color-mix(in srgb, currentColor 42%, var(--kl-bg, #FFFFFF)))",
+          secondary,
+        )
+        .replaceAll(
+          "var(--kl-fill, color-mix(in srgb, currentColor 20%, var(--kl-bg, #FFFFFF)))",
+          secondary,
+        )
+        .replaceAll('fill="#000"', `fill="${secondary}"`)
+        .replaceAll('stroke="#000"', `stroke="${secondary}"`)
+        .replaceAll("currentColor", primary);
+
+  const motionCss =
+    params.hovered && !reduceMotion()
+      ? useMonoLine
+        ? buildLineHoverCss(lineSpecData.line?.fx, params.playSeq ?? 0)
+        : buildMoveCss(spec.data.moves, params.playSeq ?? 0)
+      : "";
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" width="${params.size}" height="${params.size}" aria-hidden="true">${motionCss}${resolvedBody}</svg>`;
+  return {
+    primary,
+    secondary,
+    svg,
+    dataUri: `data:image/svg+xml,${encodeURIComponent(svg)}`,
+  };
+}
+
 /**
  * Kubai duotone & line icon primitive adapted cleanly to Native Shell (`nsh`):
  * - Uses bundled `kubai-icons` duotone + line definitions (no CDN dependency).
- * - Resolves semantic theme colors + light/dark `--kd-b` duotone mix into exact hex.
+ * - Supports 3 icon variants (`colorful`, `duotone`, `mono`) via global preference or `variant` prop.
+ * - Preserves explicit semantic/status `tone` overrides in all 3 variants.
  * - Auto-animates on hover (either self-hover or parent-driven `hovered` prop).
  */
 export function KubaiIcon(props: {
@@ -360,6 +537,7 @@ export function KubaiIcon(props: {
   size?: number;
   tone?: keyof typeof light;
   color?: string;
+  variant?: IconVariant;
   hovered?: boolean;
   rotateDeg?: number;
   accessibilityLabel?: string;
@@ -372,64 +550,17 @@ export function KubaiIcon(props: {
   const isHovered = () => Boolean(props.hovered || selfHover());
   const px = () => props.size ?? (props.sm ? smallIconSize : icon.md);
 
-  const src = () => {
-    const spec = KUBAI_SPECS[props.name];
-    const pal = c();
-    const dark = isDarkCanvas(pal.canvas);
-    const primary =
-      props.color ??
-      (props.tone
-        ? pal[props.tone]
-        : "token" in spec.hue
-          ? pal[spec.hue.token]
-          : spec.hue.hex);
-    // Match concept v73 --kd-b: 36% mix over #ffffff in light, 34% mix over #141414 in dark
-    const secondary = mixHex(
-      primary,
-      dark ? "#141414" : "#ffffff",
-      dark ? 0.34 : 0.36,
-    );
-    const vb =
-      spec.data.viewBox ?? (spec.kind === "line" ? "0 0 24 24" : "0 0 16 16");
-    const rawBody =
-      spec.kind === "line"
-        ? lineIconMarkup(spec.data as never, {
-            strokeWidth: 1.75,
-            variant: "line-duo",
-          })
-        : (spec.data.markup ?? "");
-
-    const maskPrefix = `kb-${props.name}`;
-    const resolvedBody = rawBody
-      .replaceAll("__K__", maskPrefix)
-      .replaceAll(
-        'style="fill:var(--kd-b,color-mix(in srgb,currentColor 40%,#fff))"',
-        "",
-      )
-      .replaceAll(
-        'style="stroke:var(--kd-b,color-mix(in srgb,currentColor 40%,#fff))"',
-        "",
-      )
-      .replaceAll(
-        "var(--kl-light, color-mix(in srgb, currentColor 42%, var(--kl-bg, #FFFFFF)))",
-        secondary,
-      )
-      .replaceAll(
-        "var(--kl-fill, color-mix(in srgb, currentColor 20%, var(--kl-bg, #FFFFFF)))",
-        secondary,
-      )
-      .replaceAll('fill="#000"', `fill="${secondary}"`)
-      .replaceAll('stroke="#000"', `stroke="${secondary}"`)
-      .replaceAll("currentColor", primary);
-
-    const motionCss =
-      isHovered() && !reduceMotion()
-        ? buildMoveCss(spec.data.moves, playSeq())
-        : "";
-
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" width="${px()}" height="${px()}" aria-hidden="true">${motionCss}${resolvedBody}</svg>`;
-    return `data:image/svg+xml,${encodeURIComponent(svg)}`;
-  };
+  const src = () =>
+    resolveKubaiSvg({
+      name: props.name,
+      size: px(),
+      pal: c(),
+      variant: props.variant ?? iconVariantPreference(),
+      tone: props.tone,
+      color: props.color,
+      hovered: isHovered(),
+      playSeq: playSeq(),
+    }).dataUri;
 
   return (
     <View

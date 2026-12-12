@@ -9,6 +9,7 @@ import { platform, signal, View } from "nsh";
 import { Input } from "nsh/base";
 import { useText } from "../../../i18n";
 import { relativeTime, useHost } from "../../../services/host";
+import { useLoadState } from "../../../services/load-status";
 import {
   applyFilters,
   cleared,
@@ -19,6 +20,7 @@ import {
   timeOf,
   withFilter,
 } from "../../../shared/artifact-filter";
+import { isBrowserPickerModifier } from "../../../shared/browsers";
 import { openArtifactInBrowser } from "../../../shared/preview-url";
 import {
   colors,
@@ -26,6 +28,7 @@ import {
   fontFamily,
   Fonts,
   isDarkCanvas,
+  nextElevation,
   nextSansFont,
   row,
 } from "../../../shared/theme";
@@ -37,7 +40,14 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextText, SegControl } from "../../ui";
+import {
+  KubaiIcon,
+  NextEmptyState,
+  NextListSkeleton,
+  NextPopover,
+  NextText,
+  SegControl,
+} from "../../ui";
 
 // design-value: concept v73 .rs-popover width is 236px, .rs-filter-dot is 5px, row line 2 indent 20px
 const popoverWidth = 236;
@@ -63,6 +73,7 @@ export function NextArtifactsTab(props: {
   const text = useText();
   const filters = signal<ArtifactFilters>(defaultFilters);
   const filterOpen = signal(false);
+  const artifactsLoad = useLoadState({ targets: () => ["artifacts"] });
 
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
@@ -145,7 +156,10 @@ export function NextArtifactsTab(props: {
   }
 
   return (
-    <View testID="next-tab-artifacts" style={{ gap: space[8] }}>
+    <View
+      testID="next-tab-artifacts"
+      style={{ width: "100%", minWidth: 0, gap: space[8] }}
+    >
       <View
         style={{
           ...row,
@@ -190,60 +204,61 @@ export function NextArtifactsTab(props: {
           />
         </View>
 
-        <View
-          testID="next-artifacts-filter-btn"
-          role="button"
-          accessibilityLabel={text("nextSortAndFilter")}
-          accessibilityState={{ expanded: filterOpen() }}
-          onPress={() => filterOpen.set(!filterOpen())}
-          hoverStyle={{ backgroundColor: c().selected }}
-          focusVisibleStyle={focusRing(c())}
-          style={{
-            width: control.md,
-            height: control.md,
+        <NextPopover
+          open={filterOpen()}
+          onOpenChange={filterOpen.set}
+          align="end"
+          popupStyle={{
+            width: popoverWidth,
             borderRadius: radius.lg,
-            backgroundColor:
-              filterOpen() || hasAdvancedFilter() ? c().selected : c().canvas,
-            boxShadow: [...shadowSet().btn],
-            alignItems: "center",
-            justifyContent: "center",
-            position: "relative",
-            flexShrink: 0,
-            cursor: "pointer",
+            padding: space[12],
+            gap: space[12],
           }}
-        >
-          <KubaiIcon name="funnel" sm />
-          <If when={hasAdvancedFilter()}>
+          trigger={
             <View
-              testID="next-artifacts-filter-dot"
+              testID="next-artifacts-filter-btn"
+              role="button"
+              accessibilityLabel={text("nextSortAndFilter")}
+              accessibilityState={{ expanded: filterOpen() }}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
               style={{
-                position: "absolute",
-                top: space[4],
-                right: space[4],
-                width: filterDotSize,
-                height: filterDotSize,
-                borderRadius: radius.pill,
-                backgroundColor: c().blue,
+                width: control.md,
+                height: control.md,
+                borderRadius: radius.lg,
+                backgroundColor:
+                  filterOpen() || hasAdvancedFilter()
+                    ? c().selected
+                    : c().canvas,
+                boxShadow: [...shadowSet().btn],
+                alignItems: "center",
+                justifyContent: "center",
+                position: "relative",
+                flexShrink: 0,
+                cursor: "pointer",
               }}
-            />
-          </If>
-        </View>
-
-        <If when={filterOpen()}>
+            >
+              <KubaiIcon name="funnel" sm />
+              <If when={hasAdvancedFilter()}>
+                <View
+                  testID="next-artifacts-filter-dot"
+                  style={{
+                    position: "absolute",
+                    top: space[4],
+                    right: space[4],
+                    width: filterDotSize,
+                    height: filterDotSize,
+                    borderRadius: radius.pill,
+                    backgroundColor: c().blue,
+                  }}
+                />
+              </If>
+            </View>
+          }
+        >
           <View
             testID="next-artifacts-filter-popover"
-            style={{
-              position: "absolute",
-              right: space[2],
-              top: control.md + space[4],
-              width: popoverWidth,
-              zIndex: layer.modal,
-              backgroundColor: c().canvas,
-              borderRadius: radius.lg,
-              boxShadow: [...shadowSet().float],
-              padding: space[12],
-              gap: space[12],
-            }}
+            style={{ gap: space[12] }}
           >
             <View style={{ gap: space[4] }}>
               <NextText variant="caption" tone="muted" weight={weight.strong}>
@@ -283,7 +298,7 @@ export function NextArtifactsTab(props: {
                   borderRadius: radius.md,
                   backgroundColor: filters().withTask
                     ? c().blueFill
-                    : c().surface,
+                    : nextElevation(c()).recessed,
                   cursor: "pointer",
                 }}
               >
@@ -314,7 +329,9 @@ export function NextArtifactsTab(props: {
                     paddingHorizontal: space[8],
                     borderRadius: radius.md,
                     backgroundColor:
-                      filters().publisher === null ? c().selected : c().surface,
+                      filters().publisher === null
+                        ? nextElevation(c()).cardActive
+                        : nextElevation(c()).recessed,
                     cursor: "pointer",
                   }}
                 >
@@ -347,8 +364,8 @@ export function NextArtifactsTab(props: {
                           paddingHorizontal: space[8],
                           borderRadius: radius.md,
                           backgroundColor: active()
-                            ? c().selected
-                            : c().surface,
+                            ? nextElevation(c()).cardActive
+                            : nextElevation(c()).recessed,
                           cursor: "pointer",
                         }}
                       >
@@ -366,7 +383,7 @@ export function NextArtifactsTab(props: {
               </View>
             </View>
           </View>
-        </If>
+        </NextPopover>
       </View>
 
       <If when={hasAdvancedFilter()}>
@@ -431,11 +448,33 @@ export function NextArtifactsTab(props: {
       <If
         when={grouped().length > 0}
         else={
-          <View style={{ paddingVertical: space[24], alignItems: "center" }}>
-            <NextText variant="caption" tone="muted">
-              {text("nextNoArtifacts")}
-            </NextText>
-          </View>
+          <NextEmptyState
+            testID="next-artifacts-tab-empty"
+            size="card"
+            load={artifactsLoad}
+            status={
+              props.artifacts.length > 0 ? "empty" : artifactsLoad.shown()
+            }
+            loading={
+              <NextListSkeleton
+                label={text("nextLoadingArtifacts")}
+                compact
+                rows={4}
+              />
+            }
+            empty={{
+              title: text("nextNoArtifacts"),
+              actions:
+                props.artifacts.length > 0
+                  ? [
+                      {
+                        label: text("nextReset"),
+                        onPress: () => filters.set(cleared(filters())),
+                      },
+                    ]
+                  : undefined,
+            }}
+          />
         }
       >
         <View style={{ gap: space[4] }}>
@@ -476,9 +515,35 @@ export function NextArtifactsTab(props: {
                         testID={`next-artifact-row-${art().id}`}
                         role="button"
                         accessibilityLabel={art().title}
-                        onPress={() => {
+                        onPress={(event) => {
                           filterOpen.set(false);
+                          if (isBrowserPickerModifier(event?.modifiers)) {
+                            void host.action(() =>
+                              openArtifactInBrowser(
+                                host,
+                                art().id,
+                                latestVer(),
+                                { modifiers: event.modifiers },
+                              ),
+                            );
+                            return;
+                          }
                           props.onOpenArtifact(art(), latestVer());
+                        }}
+                        onContextMenu={(event) => {
+                          if (platform.os === "web") return;
+                          if (
+                            !event.modifiers.control &&
+                            !event.modifiers.platform &&
+                            !isBrowserPickerModifier(event.modifiers)
+                          ) {
+                            return;
+                          }
+                          void host.action(() =>
+                            openArtifactInBrowser(host, art().id, latestVer(), {
+                              modifiers: event.modifiers,
+                            }),
+                          );
                         }}
                         hoverStyle={{ backgroundColor: c().selectedSoft }}
                         focusVisibleStyle={focusRing(c(), "inset")}

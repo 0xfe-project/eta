@@ -1,13 +1,13 @@
 import type { JSX, ViewStyle } from "nsh";
 import type { KubaiIconName } from "../../ui/kubai-icon";
-import { signal, View } from "nsh";
+import { View } from "nsh";
 import { Input } from "nsh/base";
 import {
   colors,
   focusRing,
   Fonts,
-  isDarkCanvas,
   monoFontFamily,
+  nextElevation,
   row,
   textFaces,
   textStyle,
@@ -15,14 +15,12 @@ import {
 import {
   border,
   control,
-  layer,
-  nextShadow,
   opacity,
   radius,
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextText } from "../../ui";
+import { KubaiIcon, NextSelect, NextText } from "../../ui";
 
 // design-value: concept v73 .set-row min-height is 54px
 const setRowMinHeight = 54;
@@ -35,13 +33,7 @@ const toggleKnobOffsetOff = 2;
 // design-value: concept v73 .form-input is 32px, .form-textarea minHeight is 76px
 const formInputHeight = 32;
 const formTextareaMinHeight = 76;
-const selectMinWidth = 148;
 const pillPadX = 6;
-
-export function useNextShadow() {
-  const c = colors();
-  return () => (isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light);
-}
 
 /**
  * Grouped settings section: quiet uppercase/medium header + tonal `surface` card.
@@ -70,7 +62,7 @@ export function SetSection(props: {
       </View>
       <View
         style={{
-          backgroundColor: c().surface,
+          ...nextElevation(c()).surfaceStyle,
           borderRadius: radius.lg,
           overflow: "hidden",
         }}
@@ -305,7 +297,7 @@ export function SetButton(props: {
   style?: ViewStyle;
 }) {
   const c = colors();
-  const shadowSet = useNextShadow();
+  const el = () => nextElevation(c());
   const tone = () => props.tone ?? "secondary";
   const bg = () => {
     switch (tone()) {
@@ -316,7 +308,7 @@ export function SetButton(props: {
       case "quiet":
         return "transparent";
       default:
-        return c().canvas;
+        return el().card;
     }
   };
   const textTone = () => {
@@ -332,8 +324,8 @@ export function SetButton(props: {
     }
   };
   const boxShadow = () => {
-    if (tone() === "primary") return [...shadowSet().primary];
-    if (tone() === "secondary") return [...shadowSet().btn];
+    if (tone() === "primary") return [...el().shadow.primary];
+    if (tone() === "secondary") return [...el().shadow.btn];
     return undefined;
   };
 
@@ -355,7 +347,7 @@ export function SetButton(props: {
                   ? c().button
                   : tone() === "danger"
                     ? c().redFill
-                    : c().selected,
+                    : el().cardHover,
               opacity: tone() === "primary" ? opacity.hover : 1,
             }
       }
@@ -367,6 +359,9 @@ export function SetButton(props: {
         paddingHorizontal: space[12],
         borderRadius: radius.md,
         backgroundColor: bg(),
+        ...(tone() === "secondary" && el().isDark
+          ? { borderWidth: border.hair, borderColor: el().cardBorder }
+          : {}),
         boxShadow: boxShadow(),
         opacity: props.disabled ? opacity.disabled : 1,
         cursor: props.disabled ? "default" : "pointer",
@@ -468,7 +463,9 @@ export function SetInput(props: {
         ...textStyle(type("small")),
         ...(font() ? { fontFamily: font() } : {}),
         color: c().ink,
-        backgroundColor: c().canvas,
+        backgroundColor: nextElevation(c()).isDark
+          ? nextElevation(c()).input
+          : c().canvas,
         borderWidth: border.hair,
         borderColor: props.invalid ? c().red : c().border,
         borderRadius: radius.md,
@@ -493,120 +490,18 @@ export function SetInput(props: {
 export function SetSelect<T extends string>(props: {
   label: string;
   value: T;
-  options: readonly { value: T; label: string; disabled?: boolean }[];
+  options: readonly {
+    value: T;
+    label: string;
+    badge?: string;
+    disabled?: boolean;
+  }[];
   onChange: (value: T) => void;
   disabled?: boolean;
   fullWidth?: boolean;
   testID?: string;
 }) {
-  const c = colors();
-  const shadowSet = useNextShadow();
-  const open = signal(false);
-  const currentLabel = () =>
-    props.options.find((opt) => opt.value === props.value)?.label ??
-    props.value;
-
-  return (
-    <View
-      style={{
-        position: "relative",
-        ...(props.fullWidth ? { width: "100%" } : { minWidth: selectMinWidth }),
-      }}
-    >
-      <View
-        testID={props.testID}
-        role="button"
-        accessibilityLabel={props.label}
-        accessibilityState={{ expanded: open(), disabled: props.disabled }}
-        onPress={() => {
-          if (!props.disabled) open.set(!open());
-        }}
-        hoverStyle={
-          props.disabled ? undefined : { backgroundColor: c().selected }
-        }
-        focusVisibleStyle={focusRing(c())}
-        style={{
-          ...row,
-          justifyContent: "space-between",
-          gap: space[8],
-          height: control.md,
-          paddingHorizontal: space[12],
-          borderRadius: radius.md,
-          backgroundColor: c().canvas,
-          boxShadow: [...shadowSet().btn],
-          opacity: props.disabled ? opacity.disabled : 1,
-          cursor: props.disabled ? "default" : "pointer",
-        }}
-      >
-        <NextText variant="small" lines={1} style={{ flex: 1, minWidth: 0 }}>
-          {currentLabel()}
-        </NextText>
-        <KubaiIcon name="down" sm />
-      </View>
-
-      <If when={open()}>
-        <View
-          style={{
-            marginTop: space[4],
-            backgroundColor: c().canvas,
-            borderRadius: radius.md,
-            borderWidth: border.hair,
-            borderColor: c().border,
-            boxShadow: [...shadowSet().float],
-            padding: space[4],
-            gap: space[2],
-            zIndex: layer.sticky,
-          }}
-        >
-          <Each of={[...props.options]} key={(item) => item.value}>
-            {(opt) => (
-              <View
-                role="button"
-                accessibilityLabel={opt().label}
-                accessibilityState={{
-                  selected: opt().value === props.value,
-                  disabled: opt().disabled,
-                }}
-                onPress={() => {
-                  if (opt().disabled) return;
-                  props.onChange(opt().value);
-                  open.set(false);
-                }}
-                hoverStyle={
-                  opt().disabled ? undefined : { backgroundColor: c().selected }
-                }
-                style={{
-                  ...row,
-                  justifyContent: "space-between",
-                  gap: space[8],
-                  paddingVertical: space[4],
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.sm,
-                  backgroundColor:
-                    opt().value === props.value ? c().surface : "transparent",
-                  opacity: opt().disabled ? opacity.disabled : 1,
-                  cursor: opt().disabled ? "default" : "pointer",
-                }}
-              >
-                <NextText
-                  variant="small"
-                  weight={
-                    opt().value === props.value ? weight.strong : weight.regular
-                  }
-                  lines={1}
-                >
-                  {opt().label}
-                </NextText>
-                <If when={opt().value === props.value}>
-                  <KubaiIcon name="check" sm />
-                </If>
-              </View>
-            )}
-          </Each>
-        </View>
-      </If>
-    </View>
-  );
+  return <NextSelect {...props} />;
 }
 
 /**
@@ -665,7 +560,7 @@ export function SetStatusBanner(props: {
       case "red":
         return c().redFill;
       default:
-        return c().surface;
+        return nextElevation(c()).recessed;
     }
   };
   const fg = () => {

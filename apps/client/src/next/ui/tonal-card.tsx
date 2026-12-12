@@ -1,14 +1,14 @@
 import type { JSX, ViewStyle } from "nsh";
 import { View } from "nsh";
-import { colors, focusRing, isDarkCanvas } from "../../shared/theme";
-import { nextShadow, radius, space } from "../../shared/tokens";
+import { colors, focusRing, nextElevation } from "../../shared/theme";
+import { radius, space } from "../../shared/tokens";
 
 // design-value: concept v73 .card padding is 10px 12px and gap is 7px (tightened to grid-friendly 8/12)
 const cardPadY = space[8];
 const cardPadX = space[12];
 
 export function TonalCard(props: {
-  /** `"elevated"` is canvas + subtle shadow (.card); `"surface"` is borderless tonal surface (.surface-box). */
+  /** `"elevated"` is elevated card surface + shadow (.card); `"surface"` is recessed tonal surface (.surface-box). */
   variant?: "elevated" | "surface";
   onPress?: () => void;
   accessibilityLabel?: string;
@@ -18,8 +18,7 @@ export function TonalCard(props: {
 }) {
   const c = colors();
   const elevated = () => (props.variant ?? "elevated") === "elevated";
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const el = () => nextElevation(c());
 
   return (
     <View
@@ -30,15 +29,17 @@ export function TonalCard(props: {
       hoverStyle={
         props.onPress
           ? {
-              backgroundColor: elevated() ? c().selectedSoft : c().selected,
+              backgroundColor: elevated() ? el().cardHover : el().cardActive,
+              ...(el().isDark && elevated()
+                ? { borderColor: el().cardBorderHover }
+                : {}),
             }
           : undefined
       }
       focusVisibleStyle={props.onPress ? focusRing(c()) : undefined}
       style={{
-        backgroundColor: elevated() ? c().canvas : c().surface,
+        ...(elevated() ? el().cardStyle : el().surfaceStyle),
         borderRadius: radius.lg,
-        boxShadow: elevated() ? [...shadowSet().btn] : undefined,
         paddingVertical: cardPadY,
         paddingHorizontal: cardPadX,
         gap: space[8],

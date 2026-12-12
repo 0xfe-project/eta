@@ -1,6 +1,8 @@
 import type { McpResults, McpServerView } from "@eta/client-contracts";
 import type { Layout } from "../../../components";
-import { openUrl, signal, View } from "nsh";
+import { signal, View } from "nsh";
+import { mcpApi } from "../../../api/domains/mcp";
+import { useTransport } from "../../../api/transport";
 import {
   Button,
   colors,
@@ -15,10 +17,13 @@ import {
 import { StatusDot } from "../../../components/status-dot";
 import { control, space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
+import { useMutation } from "../../../query/use-mutation";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import { openExternalLink } from "../../../shared/browsers";
 
 import { CopyButton } from "../../../ui";
+import { createDismissable } from "../../../ui/behaviors";
 import {
   McpPhoneHeader,
   serverStatus,
@@ -62,7 +67,17 @@ export function McpDetail(props: {
   onBack: () => void;
 }) {
   const host = useHost();
+  const transport = useTransport();
+  createDismissable({ onDismiss: props.onBack });
   const c = colors();
+  const loginMutation = useMutation(() => mcpApi.mutations.login(transport));
+  const completeLoginMutation = useMutation(() =>
+    mcpApi.mutations.completeLogin(transport),
+  );
+  const reconnectMutation = useMutation(() =>
+    mcpApi.mutations.reconnect(transport),
+  );
+  const logoutMutation = useMutation(() => mcpApi.mutations.logout(transport));
   const login = signal<McpResults["login"]>();
   const callback = signal("");
   const confirm = signal(false);
@@ -86,7 +101,9 @@ export function McpDetail(props: {
     busyAction.set(actionName);
     feedback.set("");
     try {
-      await host.action(action);
+      await action();
+    } catch {
+      // Global errorPolicy routes wire/server failures through MutationCache.
     } finally {
       busyAction.set("");
     }
@@ -172,7 +189,7 @@ export function McpDetail(props: {
               <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
                 <Button
                   label={uiText("openSignInPage")}
-                  onPress={() => void openUrl(flow().authorizationUrl)}
+                  onPress={() => void openExternalLink(flow().authorizationUrl)}
                 />
                 <CopyButton
                   label={uiText("copyLink")}
@@ -193,7 +210,7 @@ export function McpDetail(props: {
                 busy={busyAction() === "complete"}
                 onPress={() =>
                   void run("complete", async () => {
-                    await host.call("mcp", "completeLogin", {
+                    await completeLoginMutation.mutateAsync({
                       pendingId: flow().pendingId,
                       callbackUrl: callback().trim(),
                     });
@@ -226,16 +243,12 @@ export function McpDetail(props: {
               busy={busyAction() === "login"}
               onPress={() =>
                 void run("login", async () => {
-                  const result = await host.call<McpResults["login"]>(
-                    "mcp",
-                    "login",
-                    {
-                      ...ref(),
-                      redirectOrigin: host.address()?.origin,
-                    },
-                  );
+                  const result = await loginMutation.mutateAsync({
+                    ...ref(),
+                    redirectOrigin: host.address()?.origin,
+                  });
                   login.set(result);
-                  await openUrl(result.authorizationUrl);
+                  await openExternalLink(result.authorizationUrl);
                 })
               }
             />
@@ -258,11 +271,7 @@ export function McpDetail(props: {
               busy={busyAction() === "reconnect"}
               onPress={() =>
                 void run("reconnect", async () => {
-                  const result = await host.call<McpResults["reconnect"]>(
-                    "mcp",
-                    "reconnect",
-                    ref(),
-                  );
+                  const result = await reconnectMutation.mutateAsync(ref());
                   if (!result.ok)
                     feedback.set(
                       result.message
@@ -298,7 +307,7 @@ export function McpDetail(props: {
                 busy={busyAction() === "logout"}
                 onPress={() =>
                   void run("logout", async () => {
-                    await host.call("mcp", "logout", ref());
+                    await logoutMutation.mutateAsync(ref());
                     confirm.set(false);
                   })
                 }

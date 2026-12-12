@@ -4,22 +4,11 @@ import { Image, View } from "nsh";
 import { Caption, colors, focusRing, Icon, Label, row } from "../../components";
 import { icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
+import { statusName } from "../../shared/task-status";
 import { Badge, Card } from "../../ui";
 import { UsageLine } from "./usage";
 
-export const statusKeys = {
-  backlog: "backlog",
-  todo: "taskToDo",
-  in_progress: "taskInProgress",
-  in_review: "taskInReview",
-  done: "taskCompleted",
-  blocked: "taskBlocked",
-  cancelled: "taskCancelled",
-} as const satisfies Record<BoardTaskStatus, Parameters<typeof uiText>[0]>;
-
-export function statusName(status: BoardTaskStatus) {
-  return uiText(statusKeys[status]);
-}
+export { statusName };
 
 const statusHints = {
   backlog: "statusHintBacklog",
@@ -153,14 +142,7 @@ export function TaskStatus(props: { task: BoardTaskView }) {
   );
 }
 
-/** A parent's subtasks, oldest first, each as one coloured segment. */
-export function subtasksOf(tasks: BoardTaskView[], parent: BoardTaskView) {
-  return tasks
-    .filter(
-      (task) => task.parentId === parent.id && task.status !== "cancelled",
-    )
-    .sort((a, b) => a.number - b.number);
-}
+export { subtasksOf } from "../../shared/panel-tree";
 
 const segmentTones = {
   backlog: "border",

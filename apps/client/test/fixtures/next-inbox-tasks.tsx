@@ -169,7 +169,6 @@ function Fixture() {
   const detail811: BoardTaskDetail = {
     ...taskInProgress,
     description: "Rebase claude/logs-debugging-polish onto origin/main.",
-    artifacts: [],
     projectId: "proj-1",
     workspace: {
       mode: "worktree",
@@ -178,6 +177,40 @@ function Fixture() {
       branch: "eta/task-811",
     },
     originConversationId: "conv-eta",
+    watchDetail: {
+      id: "watch-1",
+      summary: "Waiting for PR #1322 CI checks",
+      currentState: "pending",
+      phaseLabel: "CI running",
+      nextCheckAt: now + 60_000,
+      expiresAt: now + 3_600_000,
+      consecutiveFailures: 0,
+      lastError: null,
+      mode: "declarative",
+      status: "active",
+      handoff: "",
+      history: [],
+      lastEffects: [],
+      lastProbeSummary: null,
+      createdAt: fiveMinsAgo,
+      updatedAt: fiveMinsAgo,
+      finishedAt: null,
+    },
+    children: [
+      {
+        taskId: "task-810",
+        number: 810,
+        title: "Upgrade nsh-file-dialogs to 0.9.0",
+        status: "in_review",
+      },
+    ],
+    artifacts: [
+      {
+        artifactId: "art-1",
+        title: "rebase-report.md",
+        version: 1,
+      },
+    ],
     runs: [
       {
         id: "run-1",
@@ -200,7 +233,6 @@ function Fixture() {
   const detail810: BoardTaskDetail = {
     ...taskInReview,
     description: "Upgraded nsh-core to 0.9.0 and opened upstream PR #1.",
-    artifacts: [],
     projectId: "proj-1",
     workspace: {
       mode: "worktree",
@@ -209,6 +241,40 @@ function Fixture() {
       branch: "eta/task-810",
     },
     originConversationId: "conv-eta",
+    watchDetail: {
+      id: "watch-1",
+      summary: "Waiting for PR #1322 CI checks",
+      currentState: "pending",
+      phaseLabel: "CI running",
+      nextCheckAt: now + 60_000,
+      expiresAt: now + 3_600_000,
+      consecutiveFailures: 0,
+      lastError: null,
+      mode: "declarative",
+      status: "active",
+      handoff: "",
+      history: [],
+      lastEffects: [],
+      lastProbeSummary: null,
+      createdAt: fiveMinsAgo,
+      updatedAt: fiveMinsAgo,
+      finishedAt: null,
+    },
+    children: [
+      {
+        taskId: "task-810",
+        number: 810,
+        title: "Upgrade nsh-file-dialogs to 0.9.0",
+        status: "in_review",
+      },
+    ],
+    artifacts: [
+      {
+        artifactId: "art-1",
+        title: "rebase-report.md",
+        version: 1,
+      },
+    ],
     runs: [],
   };
 
@@ -227,9 +293,22 @@ function Fixture() {
       kind: "comment",
       runId: null,
       actor: { kind: "agent", agentId: "hydrogen" },
-      body: "Rebase complete, waiting for CI.",
+      body: "Rebase complete, **waiting for CI**.",
       data: {},
       createdAt: fiveMinsAgo + 30_000,
+    },
+    {
+      id: "ev-3",
+      kind: "artifact",
+      runId: null,
+      actor: { kind: "agent", agentId: "hydrogen" },
+      body: null,
+      data: {
+        artifactId: "art-1",
+        title: "rebase-report.md",
+        version: 1,
+      },
+      createdAt: fiveMinsAgo + 45_000,
     },
   ];
 
@@ -240,7 +319,7 @@ function Fixture() {
       questionId: "tool-1",
       agentId: "neon",
       conversationId: "conv-eta",
-      replyId: null,
+      replyId: "msg-2",
       prompt: "Split PR #1329 into a minimal PR?",
       context: "PR #1329 touches 108 files across runner and TUI.",
       options: ["Ask author to split", "Review as-is"],
@@ -262,7 +341,9 @@ function Fixture() {
       requiresApproval: true,
       payload: {
         name: "nsh-file-dialogs",
-        dir: "~/Developer/nsh-file-dialogs",
+        path: "~/Developer/nsh-file-dialogs",
+        memberIds: ["neon", "hydrogen"],
+        stewardId: "neon",
         originConversationId: "conv-eta",
       },
       result: null,
@@ -285,7 +366,39 @@ function Fixture() {
       unseenFailures: 1,
       createdAt: twentyMinsAgo,
       updatedAt: twentyMinsAgo,
-      runs: [],
+      runs: [
+        {
+          id: "rrun-1",
+          routineId: "r-1",
+          sessionId: null,
+          startedBy: "schedule",
+          status: "failed",
+          startedAt: twentyMinsAgo,
+          finishedAt: twentyMinsAgo + 60_000,
+          title: "2 outdated lockfile entries",
+        },
+      ],
+    },
+  ];
+
+  const activity810: TaskActivityView[] = [
+    {
+      id: "ev-810-1",
+      kind: "comment",
+      runId: null,
+      actor: { kind: "agent", agentId: "hydrogen" },
+      body: "Upgraded `nsh-file-dialogs` to 0.9.0 in https://github.com/0xfe-project/eta/pull/1398.",
+      data: {},
+      createdAt: fiveMinsAgo - 90_000,
+    },
+    {
+      id: "ev-810-2",
+      kind: "status",
+      runId: null,
+      actor: { kind: "agent", agentId: "hydrogen" },
+      body: null,
+      data: { from: "in_progress", to: "in_review" },
+      createdAt: fiveMinsAgo - 60_000,
     },
   ];
 
@@ -300,6 +413,18 @@ function Fixture() {
       inbox: list(pendingQuestions),
       tasks: list([taskInProgress, taskInReview, taskBlocked, taskDone]),
       routines: list(routines),
+      artifacts: list([
+        {
+          id: "art-1",
+          title: "rebase-report.md",
+          publisherAgentId: "hydrogen",
+          taskId: "task-810",
+          conversationId: "conv-eta",
+          versions: 1,
+          createdAt: fiveMinsAgo,
+          updatedAt: fiveMinsAgo,
+        },
+      ]),
       captain: {
         sections: { operations: captainOps },
         revisions: {},
@@ -308,7 +433,46 @@ function Fixture() {
       "conversations.conv-eta": {
         sections: {
           info: conv,
-          timeline: { messages: [] },
+          timeline: {
+            messages: [
+              {
+                id: "msg-1",
+                conversationId: "conv-eta",
+                seq: 1,
+                kind: "message",
+                author: "user",
+                agentId: null,
+                text: "Should we split PR #1329?",
+                thinking: "",
+                status: "done",
+                revision: 1,
+                mentions: [],
+                rootMessageId: null,
+                replyToId: null,
+                data: {},
+                createdAt: fiveMinsAgo - 30_000,
+                updatedAt: fiveMinsAgo - 30_000,
+              },
+              {
+                id: "msg-2",
+                conversationId: "conv-eta",
+                seq: 2,
+                kind: "message",
+                author: "agent",
+                agentId: "neon",
+                text: "Before reviewing, please choose how to handle #1329.",
+                thinking: "",
+                status: "waiting_for_input",
+                revision: 1,
+                mentions: [],
+                rootMessageId: "msg-1",
+                replyToId: "msg-1",
+                data: {},
+                createdAt: fiveMinsAgo,
+                updatedAt: fiveMinsAgo,
+              },
+            ],
+          },
           members: [],
         },
         revisions: {},
@@ -320,12 +484,134 @@ function Fixture() {
         version: 0,
       },
       "tasks.task-810": {
-        sections: { task: detail810, activity: [] },
+        sections: { task: detail810, activity: activity810 },
+        revisions: {},
+        version: 0,
+      },
+      "routines.r-1": {
+        sections: {
+          runs: [
+            {
+              id: "rrun-1",
+              routineId: "r-1",
+              startedBy: "schedule",
+              status: "failed",
+              startedAt: twentyMinsAgo,
+              finishedAt: twentyMinsAgo + 60_000,
+              title: "2 outdated lockfile entries",
+              report: "Found outdated lockfile entries in `bun.lock`.",
+              error: "audit exited with code 1",
+              seenAt: null,
+            },
+          ],
+        },
         revisions: {},
         version: 0,
       },
     },
   }));
+  const calls: { target: string; action: string; args: unknown }[] = [];
+  const origCall = host.call.bind(host);
+  host.call = (async (target: string, action: string, args?: unknown) => {
+    calls.push({ target, action, args });
+    if (target === "tasks" && action === "workspaceFor") {
+      return { mode: "worktree" } as never;
+    }
+    if (target === "tasks" && action === "create") {
+      return {
+        tasks: [
+          {
+            ...taskInProgress,
+            id: "task-999",
+            number: 999,
+            title: "New created task",
+          },
+        ],
+      } as never;
+    }
+    if (target === "tasks" && action === "comment") {
+      const commentArgs = args as { body?: string; wake?: boolean };
+      const newEv: TaskActivityView = {
+        id: `ev-${Date.now()}`,
+        kind: "comment",
+        runId: null,
+        actor: { kind: "user", agentId: null },
+        body: commentArgs?.body ?? "",
+        data: { wake: commentArgs?.wake },
+        createdAt: Date.now(),
+      };
+      host.state.update((s) => {
+        const cur = s.targets["tasks.task-811"];
+        if (!cur) return s;
+        const prevList =
+          (cur.sections.activity as TaskActivityView[] | undefined) ?? [];
+        return {
+          ...s,
+          targets: {
+            ...s.targets,
+            "tasks.task-811": {
+              ...cur,
+              sections: {
+                ...cur.sections,
+                activity: [...prevList, newEv],
+              },
+            },
+          },
+        };
+      });
+      return {
+        task: detail811,
+        activity: newEv,
+      } as never;
+    }
+    if (target === "tasks" && action === "update") {
+      return { task: detail811 } as never;
+    }
+    if (
+      target === "tasks" &&
+      (action === "archive" ||
+        action === "unarchive" ||
+        action === "delete" ||
+        action === "addDependency" ||
+        action === "removeDependency" ||
+        action === "cancelWatch")
+    ) {
+      return { task: detail811, taskId: "task-811" } as never;
+    }
+    if (target === "artifacts" && action === "preview") {
+      return { url: "/preview/art-1" } as never;
+    }
+    if (target === "inbox" && action === "answer") {
+      host.state.update((s) => ({
+        ...s,
+        targets: { ...s.targets, inbox: list([]) },
+      }));
+      return { ok: true } as never;
+    }
+    if (target === "captain" && action === "decideOperation") {
+      host.state.update((s) => ({
+        ...s,
+        targets: {
+          ...s.targets,
+          captain: { sections: { operations: [] }, revisions: {}, version: 1 },
+        },
+      }));
+      return { ok: true } as never;
+    }
+    if (target === "routines" && action === "seen") {
+      host.state.update((s) => ({
+        ...s,
+        targets: { ...s.targets, routines: list([]) },
+      }));
+      return { ok: true } as never;
+    }
+    if (target === "tasks" && action === "rerun") {
+      return { ok: true } as never;
+    }
+    return origCall(target, action, args);
+  }) as typeof host.call;
+  (globalThis as Record<string, unknown>).__nextTasksCalls = calls;
+
   host.address.set({ origin: "http://example.invalid" });
 
   const c = () => palette(theme() === "dark" ? "dark" : "light");

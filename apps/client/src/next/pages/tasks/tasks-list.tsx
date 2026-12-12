@@ -1,7 +1,8 @@
 import type { BoardTaskStatus } from "@eta/client-contracts";
+import type { LoadState } from "../../../services/load-status";
 import type { TaskDisplayProps, TaskGroup } from "../../../shared/task-facts";
 import { View } from "nsh";
-import { useText } from "../../../i18n";
+import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { taskExecutorId } from "../../../shared/chat-helpers";
 import {
@@ -10,10 +11,18 @@ import {
   taskRunTag,
   taskWaitingLabel,
 } from "../../../shared/task-facts";
-import { colors, focusRing, grow, row } from "../../../shared/theme";
+import {
+  colors,
+  focusRing,
+  grow,
+  nextElevation,
+  row,
+} from "../../../shared/theme";
 import { avatar, radius, space, weight } from "../../../shared/tokens";
 import {
   KubaiIcon,
+  NextEmptyState,
+  NextListSkeleton,
   NextScroll,
   NextText,
   TaskGlyph,
@@ -67,6 +76,8 @@ export function NextTasksList(props: {
   selectedTaskId: string;
   onSelectTask: (id: string) => void;
   showProps: TaskDisplayProps;
+  load?: LoadState;
+  hasAnyTasks?: boolean;
   onCreateInGroup: (status?: BoardTaskStatus) => void;
 }) {
   const host = useHost();
@@ -88,16 +99,26 @@ export function NextTasksList(props: {
       <If
         when={props.groups.length > 0}
         else={
-          <View
-            style={{
-              paddingVertical: space[48],
-              alignItems: "center",
+          <NextEmptyState
+            testID="next-tasks-list-empty"
+            size="page"
+            load={props.load}
+            status={props.hasAnyTasks ? "empty" : props.load?.shown()}
+            loading={<NextListSkeleton label={uiText("loadingTasks")} />}
+            empty={{
+              icon: "tasks",
+              title: text("nextNoTasks"),
+              actions: props.hasAnyTasks
+                ? undefined
+                : [
+                    {
+                      label: text("nextNewTask"),
+                      icon: "plus",
+                      onPress: () => props.onCreateInGroup(),
+                    },
+                  ],
             }}
-          >
-            <NextText variant="small" tone="muted">
-              {text("nextNoTasks")}
-            </NextText>
-          </View>
+          />
         }
       >
         <View style={{ gap: space[16] }}>
@@ -194,8 +215,8 @@ export function NextTasksList(props: {
                               onPress={() => props.onSelectTask(t().id)}
                               hoverStyle={{
                                 backgroundColor: active()
-                                  ? c().surface
-                                  : c().selectedSoft,
+                                  ? nextElevation(c()).cardActive
+                                  : nextElevation(c()).cardHover,
                               }}
                               focusVisibleStyle={focusRing(c(), "inset")}
                               style={{
@@ -205,8 +226,17 @@ export function NextTasksList(props: {
                                 gap: space[8],
                                 borderRadius: radius.lg,
                                 backgroundColor: active()
-                                  ? c().surface
+                                  ? nextElevation(c()).isDark
+                                    ? nextElevation(c()).card
+                                    : nextElevation(c()).recessed
                                   : "transparent",
+                                ...(active() && nextElevation(c()).isDark
+                                  ? {
+                                      borderWidth: 1,
+                                      borderColor: nextElevation(c())
+                                        .cardBorder,
+                                    }
+                                  : {}),
                                 cursor: "pointer",
                               }}
                             >
@@ -253,7 +283,7 @@ export function NextTasksList(props: {
                                         paddingVertical: space[1],
                                         paddingHorizontal: space[8],
                                         borderRadius: radius.md,
-                                        backgroundColor: c().surface,
+                                        ...nextElevation(c()).surfaceStyle,
                                       }}
                                     >
                                       <NextText
@@ -274,7 +304,7 @@ export function NextTasksList(props: {
                                         paddingVertical: space[1],
                                         paddingHorizontal: space[8],
                                         borderRadius: radius.md,
-                                        backgroundColor: c().surface,
+                                        ...nextElevation(c()).surfaceStyle,
                                       }}
                                     >
                                       <NextText

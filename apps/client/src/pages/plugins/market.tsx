@@ -13,15 +13,7 @@ import {
   COMPOSIO_AUTH_CONFIGS_URL,
   composioNeedsOwnConfig,
 } from "@eta/client-contracts";
-import {
-  cleanup,
-  effect,
-  lifecycle,
-  openUrl,
-  signal,
-  untracked,
-  View,
-} from "nsh";
+import { cleanup, effect, lifecycle, signal, untracked, View } from "nsh";
 import {
   Button,
   colors,
@@ -43,6 +35,7 @@ import { avatar, control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
+import { openExternalLink } from "../../shared/browsers";
 import { ComposioDisconnect, linkAndOpen } from "./composio-actions";
 import { sheetEdge } from "./configure";
 import {
@@ -105,6 +98,7 @@ export function Market(props: {
   layout: Layout;
   tabs: () => JSX.Element;
   onBack?: () => void;
+  onReturnToNewAgent?: () => void;
   /** Opens Settings on the plugin sources and Composio API key. */
   onSettings: () => void;
   /** Opens an address in the browser; the system's by default. */
@@ -368,7 +362,7 @@ export function Market(props: {
     busy.set(true);
     installError.set("");
     try {
-      await linkAndOpen(host, props.open ?? openUrl, toolkit.slug);
+      await linkAndOpen(host, props.open ?? openExternalLink, toolkit.slug);
       // Already connected: nothing to wait for, the mark is there.
       if (!isConnected(toolkit.slug)) startWaiting(toolkit.slug);
     } catch (error) {
@@ -808,6 +802,14 @@ export function Market(props: {
         onBack={phone() ? props.onBack : undefined}
       >
         <View style={{ ...row, gap: space[12] }}>
+          <If when={!phone() && props.onReturnToNewAgent}>
+            <Button
+              label={uiText("backToNewAgent")}
+              icon="back"
+              size={control.sm}
+              onPress={() => props.onReturnToNewAgent?.()}
+            />
+          </If>
           {/* Like the refresh button beside it, small and ghost on every layout. */}
           <PluginSettingsButton layout="desktop" onPress={props.onSettings} />
           <Button
@@ -1280,7 +1282,9 @@ export function Market(props: {
                     tone="plain"
                     size={phone() ? control.touch : control.md}
                     onPress={() =>
-                      void (props.open ?? openUrl)(COMPOSIO_AUTH_CONFIGS_URL)
+                      void (props.open ?? openExternalLink)(
+                        COMPOSIO_AUTH_CONFIGS_URL,
+                      )
                     }
                   />
                 </If>

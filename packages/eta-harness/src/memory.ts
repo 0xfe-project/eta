@@ -1004,7 +1004,7 @@ export interface MemoryExtractionSource {
   author?: string | undefined;
   sessionKind?: MemorySessionKind | undefined;
   softArchive?: boolean | undefined;
-  /** True when untrusted external content (e.g. web_fetch, third-party MCP) tainted this run. */
+  /** True when untrusted external content (e.g. web_search, third-party MCP) tainted this run. */
   tainted?: boolean | undefined;
   /** Names of external tools that tainted this run, for diagnostic reporting. */
   taintSources?: readonly string[] | undefined;

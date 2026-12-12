@@ -78,7 +78,7 @@ function Fixture() {
       author: "agent",
       agentId: "neon",
       kind: "message",
-      text: "Done — built the Chat column, attachment cards, and all 5 sidebar tabs.",
+      text: "### Summary\n\nDone — **built** the `Chat` column with @Neon:\n\n- Attachment cards\n- All 5 sidebar tabs\n\n> Swiss typography\n\n```ts\nconst ready = true;\n```",
       data: {
         activity: [
           {
@@ -321,6 +321,7 @@ function Fixture() {
         { id: "captain", name: "Captain", systemRole: "captain" } as AgentView,
         { id: "neon", name: "Neon" } as AgentView,
         { id: "gold", name: "Gold" } as AgentView,
+        { id: "fable", name: "Fable", runtime: "eta" } as AgentView,
       ]),
       projects: list([project]),
       machines: list([machine]),
@@ -367,6 +368,11 @@ function Fixture() {
         text: "export function NextChatPage() {\n  return null;\n}",
         size: 52,
         truncated: false,
+      } as T;
+    }
+    if (target === "artifacts" && action === "preview") {
+      return {
+        url: "data:text/html,%3Ch1%3EArtifact%20Preview%3C/h1%3E",
       } as T;
     }
     return {} as T;

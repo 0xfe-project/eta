@@ -1,6 +1,6 @@
 import { Image, View } from "nsh";
 import { Host } from "../../services/host";
-import { colors, row } from "../../shared/theme";
+import { colors, nextElevation, row } from "../../shared/theme";
 import { avatar, radius } from "../../shared/tokens";
 
 type BloomVariant = "smirk" | "wink" | "chuckle" | "giddy";
@@ -220,8 +220,10 @@ export function WinkfoldAvatarStack(props: {
               borderRadius: radius.pill,
               // design-value: 1.5px ring around overlapping avatars in concept v73 .av-stack
               borderWidth: 1.5,
-              borderColor: props.active ? c().canvas : c().surface,
-              backgroundColor: c().canvas,
+              borderColor: props.active
+                ? nextElevation(c()).card
+                : nextElevation(c()).recessed,
+              backgroundColor: nextElevation(c()).card,
               overflow: "hidden",
             }}
           >

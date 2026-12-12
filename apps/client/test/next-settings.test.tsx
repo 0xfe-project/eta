@@ -9,12 +9,20 @@ test("NextSettingsPage renders 17 sections, live search, UI version toggle, all 
     locale: "zh-CN",
   });
 
-  // 1. Settings sidebar & Appearance section (with UI version toggle)
+  // 1. Settings sidebar & Appearance section (with UI version & icon style toggles)
   await app.waitFor("id:next-settings-nav");
   await app.waitFor("id:next-settings-appearance");
   await app.waitFor("id:next-settings-ui-version-seg");
   expect(app.texts()).toContain("多彩");
   expect(app.texts()).toContain("简约");
+  await app.waitFor("id:next-settings-icon-variant-seg");
+  expect(app.texts()).toContain("图标风格");
+  expect(app.texts()).toContain("多彩双色");
+  expect(app.texts()).toContain("单色双色");
+  expect(app.texts()).toContain("纯单色");
+  await app.press("label:单色双色");
+  await app.press("label:纯单色");
+  await app.press("label:多彩双色");
   expect(app.texts()).toContain("团队与能力");
   expect(app.texts()).toContain("工作流与设备");
   expect(app.texts()).toContain("应用与系统");
@@ -75,7 +83,11 @@ test("NextSettingsPage renders 17 sections, live search, UI version toggle, all 
   await app.waitFor("id:next-host-modal");
   await app.press("label:取消");
 
-  // 9. Network & Archived sections
+  // 9. Memory, Network & Archived sections
+  await app.press("id:next-settings-nav-memory");
+  await app.waitFor("id:next-settings-memory");
+  await app.waitFor("id:next-memory-auto-consolidate-toggle");
+
   await app.press("id:next-settings-nav-network");
   await app.waitFor("id:next-settings-network");
   expect(app.texts()).toContain("100.64.0.0/10");
@@ -83,4 +95,7 @@ test("NextSettingsPage renders 17 sections, live search, UI version toggle, all 
   await app.press("id:next-settings-nav-archived");
   await app.waitFor("id:next-settings-archived");
   expect(app.texts()).toContain("#806 Fix Windows setup-nsh action");
+  await app.press("id:next-delete-archived-task-task-806");
+  await app.waitFor("id:next-delete-archived-task-modal");
+  await app.press("label:取消");
 });

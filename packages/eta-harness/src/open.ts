@@ -349,6 +349,8 @@ const REMOVED_TOOLS: ReadonlySet<string> = new Set([
   "read_email",
   "send_email",
   "reply",
+  // Removed in #1426; every host session opened before it pinned `web_fetch`.
+  "web_fetch",
 ]);
 
 /** Replay a journal and hand back a session ready to run. */

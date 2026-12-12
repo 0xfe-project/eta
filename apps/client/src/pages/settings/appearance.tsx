@@ -5,7 +5,15 @@ import type {
   Theme,
   UiVersion,
 } from "../../shared/appearance-types";
-import { cleanup, colorScheme, effect, signal, View } from "nsh";
+import {
+  cleanup,
+  colorScheme,
+  effect,
+  List,
+  platform,
+  signal,
+  View,
+} from "nsh";
 import {
   ActionItem,
   ActionMenu,
@@ -23,23 +31,49 @@ import {
   textStyle,
 } from "../../components";
 import { pickerTarget } from "../../components/element-picker";
-import { canHover, MenuFrame, MenuRule } from "../../components/menu";
+import {
+  canHover,
+  MenuFrame,
+  MenuRule,
+  touchRow,
+  touchScreen,
+} from "../../components/menu";
 import { flavors, paletteIds } from "../../components/palettes";
 import { ToggleSwitch } from "../../components/toggle-switch";
 import { control, icon, space } from "../../components/tokens";
-import { languageChoices, LanguageSettings, useText } from "../../i18n";
+import { languageChoices, LanguageSettings, uiText, useText } from "../../i18n";
 import { pictureModes, PictureModes } from "../../services/picture-mode";
 import { processDetails, ProcessDetails } from "../../services/process-detail";
 import {
+  formatBrowserName,
+  listInstalledBrowsers,
+  preferredBrowser,
+  setPreferredBrowser,
+  SYSTEM_BROWSER_ID,
+} from "../../shared/browsers";
+import { validateFontName } from "../../shared/settings-builders";
+import {
   checkNativeFontsAvailable,
-  listNativeFontFamilies,
-} from "./system-fonts";
+  enumerateSystemFontFamilies,
+  filterFontFamilies,
+  localFontAccess,
+  localFontFamilies,
+  normalizeFontFamilies,
+} from "../../shared/system-fonts";
+
+export { localFontFamilies, normalizeFontFamilies };
 
 /** A choice's menu and a typed value, beside their label off phones. */
 const menuWidth = 160;
 const fieldWidth = 200;
 /** How wide a font menu is, so long family names have room. */
 const fontMenuWidth = 280;
+/** Row heights matching `ActionItem` in desktop popups and phone sheets. */
+const fontRowHeight = 32;
+const fontSheetRowHeight = 52;
+/** Cap on the virtualized font list height inside the picker popup / sheet. */
+const fontListMaxHeight = 280;
+const fontSheetListMaxHeight = 320;
 
 export type { ChatWidth, Theme };
 
@@ -226,41 +260,6 @@ function ChoiceRow<T extends string>(props: {
   );
 }
 
-/** A font family on this machine, as the browser's Local Font Access reports it. */
-interface LocalFont {
-  family: string;
-}
-
-/**
- * The browser's Local Font Access, where it exists (Chromium browsers; the
- * native webviews, Firefox and Safari don't have it), else undefined. Listing
- * this machine's fonts has to happen where they are, so the browser is the
- * only one to ask, never the host: on a remote page the two are not the same
- * machine. In a browser the global object is its window, so the API hangs off
- * `globalThis` there, and is nowhere on the native engines.
- */
-function localFontAccess(): (() => Promise<LocalFont[]>) | undefined {
-  const browser = globalThis as {
-    queryLocalFonts?: () => Promise<LocalFont[]>;
-  };
-  const query = browser.queryLocalFonts;
-  return typeof query === "function" ? query.bind(globalThis) : undefined;
-}
-
-/** Normalizes font family names: trims whitespace, drops blanks, deduplicates, and sorts. */
-export function normalizeFontFamilies(names: readonly string[]): string[] {
-  const cleaned = names
-    .filter((name): name is string => typeof name === "string")
-    .map((name) => name.trim())
-    .filter(Boolean);
-  return [...new Set(cleaned)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-}
-
-/** The families a Local Font Access answer holds: one of each, by name. */
-export function localFontFamilies(fonts: LocalFont[]): string[] {
-  return normalizeFontFamilies(fonts.map((font) => font.family));
-}
-
 export function FontRow(props: {
   kind: "interface" | "mono";
   phone: boolean;
@@ -303,19 +302,22 @@ export function FontRow(props: {
   const manual = () => !canList() || unavailable();
   /** What the menu's search field holds; every opening starts over. */
   const search = signal("");
+  /** Tracks the latest open/close intent so an in-flight font query cannot race a close. */
+  let openRequest = 0;
 
   /** The families the search keeps: a case-insensitive substring of the name. */
-  const matched = () => {
-    const all = families() ?? [];
-    const needle = search().trim().toLowerCase();
-    return needle
-      ? all.filter((family) => family.toLowerCase().includes(needle))
-      : all;
-  };
+  const matched = () => filterFontFamilies(families() ?? [], search());
+  const rowHeight = () =>
+    props.phone ? fontSheetRowHeight : touchScreen ? touchRow : fontRowHeight;
+  const listHeight = () =>
+    Math.min(
+      matched().length * rowHeight(),
+      props.phone ? fontSheetListMaxHeight : fontListMaxHeight,
+    );
 
   function commit() {
     const value = draft().trim();
-    if (!/^[\p{L}\p{N}\p{M} ._-]{0,64}$/u.test(value)) {
+    if (!validateFontName(value)) {
       invalid.set(true);
       return;
     }
@@ -328,35 +330,33 @@ export function FontRow(props: {
     invalid.set(false);
     // A choice is a dismissal: put the menu away here, not just through the
     // engine's own close, so the row is ready for its next press at once.
+    openRequest += 1;
     open.set(false);
     if (family !== name()) props.onFonts({ ...fonts(), [props.kind]: family });
   }
 
   async function listFonts() {
     if (!canList() || listing()) return;
+    const request = ++openRequest;
     if (families()) {
       open.set(true);
       return;
     }
     listing.set(true);
     try {
-      let found: string[] = [];
-      if (nativeAvailable()) {
-        try {
-          found = normalizeFontFamilies(await listNativeFontFamilies());
-        } catch {
-          found = [];
-        }
-      }
-      if (!found.length && query) {
-        found = localFontFamilies(await query());
-      }
-      if (!found.length) throw new Error("no families listed");
-      if (!mounted) return;
+      const found = await enumerateSystemFontFamilies({
+        nativeAvailable: nativeAvailable(),
+        queryLocalFonts: query,
+      });
+      if (!mounted || request !== openRequest) return;
       families.set(found);
+      // Yield a turn before opening the controlled popover so populating
+      // `families` and flipping `open` do not race in the same tick.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (!mounted || request !== openRequest) return;
       open.set(true);
     } catch {
-      if (mounted) unavailable.set(true);
+      if (mounted && request === openRequest) unavailable.set(true);
     } finally {
       if (mounted) listing.set(false);
     }
@@ -385,13 +385,19 @@ export function FontRow(props: {
         else={
           <MenuFrame
             align="end"
+            native={false}
+            scroll={false}
             open={open()}
             onOpenChange={(next) => {
               // A fresh menu each time: the search starts over whatever the
               // last opening left in the field.
               search.set("");
-              if (next) void listFonts();
-              else open.set(false);
+              if (next) {
+                void listFonts();
+              } else {
+                openRequest += 1;
+                open.set(false);
+              }
             }}
             popupStyle={{
               width: fontMenuWidth,
@@ -441,7 +447,6 @@ export function FontRow(props: {
                 value={search()}
                 placeholder={text("fontSearch")}
                 compact
-                autoFocus
                 onChange={(value) => search.set(value)}
                 style={{
                   borderWidth: 0,
@@ -457,15 +462,25 @@ export function FontRow(props: {
               checked={name() === ""}
               onSelect={() => choose("")}
             />
-            <Each of={matched()}>
-              {(family) => (
-                <ActionItem
-                  label={family()}
-                  checked={family() === name()}
-                  onSelect={() => choose(family())}
-                />
-              )}
-            </Each>
+            <If when={matched().length > 0}>
+              <List
+                testID={`font-${props.kind}-list`}
+                each={matched()}
+                keyExtractor={(family) => family}
+                estimatedItemSize={rowHeight()}
+                scrollbar={platform.desktop}
+                style={{ height: listHeight(), flexShrink: 1 }}
+              >
+                {(family) => (
+                  <ActionItem
+                    label={family()}
+                    lines={1}
+                    checked={family() === name()}
+                    onSelect={() => choose(family())}
+                  />
+                )}
+              </List>
+            </If>
             <If
               when={
                 families() !== undefined &&
@@ -537,6 +552,17 @@ export function Appearance(
   const language = LanguageSettings();
   const pictures = PictureModes();
   const process = ProcessDetails();
+  const browsers = listInstalledBrowsers();
+  const browserChoices = [SYSTEM_BROWSER_ID, ...browsers.map((b) => b.id)];
+  const selectedBrowserId = () => {
+    const current = preferredBrowser();
+    return browserChoices.includes(current) ? current : SYSTEM_BROWSER_ID;
+  };
+  const browserName = (id: string) => {
+    if (id === SYSTEM_BROWSER_ID) return uiText("browserSystemDefault");
+    const found = browsers.find((b) => b.id === id);
+    return found ? formatBrowserName(found, browsers) : id;
+  };
   return (
     <SmoothScroll style={grow} scrollbar={false}>
       <ChoiceRow
@@ -588,6 +614,45 @@ export function Appearance(
             set={setting().set}
           />
         )}
+      </If>
+      <If when={browsers.length > 0}>
+        <AppearanceRow
+          title={uiText("preferredBrowser")}
+          hint={props.phone ? undefined : uiText("preferredBrowserHint")}
+          phone={props.phone}
+          stack={props.phone}
+        >
+          <ActionMenu
+            label={uiText("preferredBrowser")}
+            value={browserName(selectedBrowserId())}
+            triggerStyle={{
+              width: props.phone ? "100%" : menuWidth,
+              height: props.phone ? space[32] : space[24],
+              paddingLeft: space[12],
+              paddingRight: props.phone ? space[12] : space[8],
+            }}
+          >
+            <ActionItem
+              label={uiText("browserSystemDefault")}
+              checked={selectedBrowserId() === SYSTEM_BROWSER_ID}
+              onSelect={() => setPreferredBrowser(SYSTEM_BROWSER_ID)}
+            />
+            <Each of={browsers}>
+              {(browser) => (
+                <ActionItem
+                  label={formatBrowserName(browser(), browsers)}
+                  detail={
+                    browser().isDefault
+                      ? uiText("browserDefaultBadge")
+                      : undefined
+                  }
+                  checked={selectedBrowserId() === browser().id}
+                  onSelect={() => setPreferredBrowser(browser().id)}
+                />
+              )}
+            </Each>
+          </ActionMenu>
+        </AppearanceRow>
       </If>
       <ChoiceRow
         title={text("chatWidth")}

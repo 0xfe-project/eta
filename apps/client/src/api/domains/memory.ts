@@ -1,0 +1,516 @@
+import type {
+  MemoryConsolidateResultView,
+  MemoryEntryView,
+  MemoryGovernanceScope,
+  MemoryGovernanceSettings,
+  MemoryInspectResult,
+  MemoryTargetArgs,
+} from "@eta/client-contracts";
+import type { ErrorPolicy } from "../../query/client";
+import type { ApiTransport } from "../transport";
+import { MEMORY_TRASH_DAYS } from "@eta/client-contracts";
+import { keepPreviousData, skipToken } from "@tanstack/query-core";
+import { computed, effect, signal } from "nsh";
+import { uiText } from "../../i18n";
+import { useMutation } from "../../query/use-mutation";
+import { queryOptions, useQuery } from "../../query/use-query";
+import { useSubscription } from "../../query/use-subscription";
+import { problemText } from "../../services/problem-text";
+import { queryKeys } from "../keys";
+import { useTransport } from "../transport";
+
+export type MemoryTab = "pinned" | "core" | "topics" | "journal" | "archive";
+
+export interface MemoryTargetOption {
+  key: string;
+  scope: MemoryGovernanceScope;
+  id: string;
+  label: string;
+}
+
+export interface MemoryScopeVars {
+  scope: MemoryGovernanceScope;
+  id: string;
+}
+
+interface MemoryEntryVars extends MemoryScopeVars {
+  entryId: string;
+}
+
+export interface MemoryFeedback {
+  tone: "green" | "red";
+  text: string;
+}
+
+function memoryTargetArgs(
+  scope: MemoryGovernanceScope,
+  id: string,
+): MemoryTargetArgs {
+  return scope === "project"
+    ? { scope: "project", projectId: id }
+    : { scope: "agent", agentId: id };
+}
+
+export const memoryApi = {
+  subscriptions: {
+    settings: () => ({
+      target: "memory",
+      op: "memory.setSettings",
+      ready: (reader: { section: <T>(key: string) => T | undefined }) =>
+        reader.section<MemoryGovernanceSettings>("settings") !== undefined,
+      select: (reader: { section: <T>(key: string) => T | undefined }) =>
+        reader.section<MemoryGovernanceSettings>("settings"),
+    }),
+  },
+
+  queries: {
+    overview: (
+      transport: ApiTransport,
+      target: MemoryScopeVars | undefined,
+      includeArchived: boolean,
+      errorPolicy: ErrorPolicy,
+    ) =>
+      queryOptions({
+        queryKey: target
+          ? queryKeys.memory.overview(target.scope, target.id, includeArchived)
+          : (["memory", "overview", "none"] as const),
+        queryFn:
+          target && transport.host.can("memory.inspect")
+            ? () =>
+                transport.rpc("memory", "inspect", {
+                  ...memoryTargetArgs(target.scope, target.id),
+                  includeArchived,
+                })
+            : skipToken,
+        placeholderData: keepPreviousData<MemoryInspectResult>,
+        meta: { errorPolicy },
+      }),
+
+    search: (
+      transport: ApiTransport,
+      target: MemoryScopeVars | undefined,
+      query: string,
+      errorPolicy: ErrorPolicy,
+    ) => {
+      const trimmed = query.trim();
+      return queryOptions({
+        queryKey: target
+          ? queryKeys.memory.search(target.scope, target.id, trimmed)
+          : (["memory", "search", "none"] as const),
+        queryFn:
+          target && trimmed !== "" && transport.host.can("memory.inspect")
+            ? () =>
+                transport.rpc("memory", "inspect", {
+                  ...memoryTargetArgs(target.scope, target.id),
+                  query: trimmed,
+                  includeArchived: true,
+                })
+            : skipToken,
+        placeholderData: keepPreviousData<MemoryInspectResult>,
+        meta: { errorPolicy },
+      });
+    },
+
+    topic: (
+      transport: ApiTransport,
+      target: MemoryScopeVars | undefined,
+      slug: string | undefined,
+      errorPolicy: ErrorPolicy,
+    ) =>
+      queryOptions({
+        queryKey:
+          target && slug
+            ? queryKeys.memory.topic(target.scope, target.id, slug)
+            : (["memory", "topic", "none"] as const),
+        queryFn:
+          target && slug && transport.host.can("memory.inspect")
+            ? () =>
+                transport.rpc("memory", "inspect", {
+                  ...memoryTargetArgs(target.scope, target.id),
+                  topic: slug,
+                })
+            : skipToken,
+        placeholderData: keepPreviousData<MemoryInspectResult>,
+        meta: { errorPolicy },
+      }),
+
+    month: (
+      transport: ApiTransport,
+      target: MemoryScopeVars | undefined,
+      month: string | undefined,
+      errorPolicy: ErrorPolicy,
+    ) =>
+      queryOptions({
+        queryKey:
+          target && month
+            ? queryKeys.memory.month(target.scope, target.id, month)
+            : (["memory", "month", "none"] as const),
+        queryFn:
+          target && month && transport.host.can("memory.inspect")
+            ? () =>
+                transport.rpc("memory", "inspect", {
+                  ...memoryTargetArgs(target.scope, target.id),
+                  month,
+                })
+            : skipToken,
+        placeholderData: keepPreviousData<MemoryInspectResult>,
+        meta: { errorPolicy },
+      }),
+  },
+
+  mutations: {
+    setSettings: (transport: ApiTransport, errorPolicy: ErrorPolicy) => ({
+      mutationFn: (patch: Partial<MemoryGovernanceSettings>) =>
+        transport.rpc("memory", "setSettings", patch),
+      errorPolicy,
+    }),
+
+    consolidate: (transport: ApiTransport, errorPolicy: ErrorPolicy) => ({
+      mutationFn: (vars: MemoryScopeVars) =>
+        transport.rpc("memory", "consolidate", {
+          ...memoryTargetArgs(vars.scope, vars.id),
+          force: true,
+        }),
+      invalidates: (
+        _res: MemoryConsolidateResultView,
+        vars: MemoryScopeVars,
+      ) => [queryKeys.memory.scope(vars.scope, vars.id)],
+      errorPolicy,
+    }),
+
+    archive: (transport: ApiTransport, errorPolicy: ErrorPolicy) => ({
+      mutationFn: (vars: MemoryEntryVars) =>
+        transport.rpc("memory", "archive", {
+          ...memoryTargetArgs(vars.scope, vars.id),
+          id: vars.entryId,
+        }),
+      invalidates: (
+        _res: { entry: MemoryEntryView },
+        vars: MemoryEntryVars,
+      ) => [queryKeys.memory.scope(vars.scope, vars.id)],
+      errorPolicy,
+    }),
+
+    restore: (transport: ApiTransport, errorPolicy: ErrorPolicy) => ({
+      mutationFn: (vars: MemoryEntryVars) =>
+        transport.rpc("memory", "restore", {
+          ...memoryTargetArgs(vars.scope, vars.id),
+          id: vars.entryId,
+        }),
+      invalidates: (
+        _res: { entry: MemoryEntryView },
+        vars: MemoryEntryVars,
+      ) => [queryKeys.memory.scope(vars.scope, vars.id)],
+      errorPolicy,
+    }),
+  },
+};
+
+/**
+ * Shared reactive controller for both Legacy (`pages/settings/memory.tsx`)
+ * and Next (`next/pages/settings/section-memory.tsx`) Memory Governance UIs.
+ */
+export function useMemoryGovernance(options: {
+  errorPolicy: ErrorPolicy;
+  onFeedback?: (feedback: MemoryFeedback) => void;
+}) {
+  const transport = useTransport();
+  const { host } = transport;
+  const queryErrorPolicy: ErrorPolicy =
+    options.errorPolicy === "inline" ? "inline" : "inline";
+
+  const settingsSub = useSubscription(() => memoryApi.subscriptions.settings());
+
+  const tab = signal<MemoryTab>("core");
+  const selectedKey = signal("");
+  const searchInput = signal("");
+  const submittedQuery = signal("");
+  const typedDays = signal<string | undefined>(undefined);
+  const daysInvalid = signal(false);
+  const expandedTopic = signal<string | undefined>(undefined);
+  const expandedMonth = signal<string | undefined>(undefined);
+
+  const settings = (): MemoryGovernanceSettings =>
+    settingsSub.data() ?? {
+      autoConsolidate: true,
+      trashDays: MEMORY_TRASH_DAYS.default,
+    };
+
+  const targets = (): MemoryTargetOption[] => {
+    const projectTargets: MemoryTargetOption[] = host
+      .projects()
+      .filter((p) => p.kind !== "agent_home" && !p.archived)
+      .map((p) => ({
+        key: `project:${p.id}`,
+        scope: "project",
+        id: p.id,
+        label: `[${uiText("memoryProjectTag")}] ${p.name}`,
+      }));
+    const agentTargets: MemoryTargetOption[] = host.people().map((a) => ({
+      key: `agent:${a.id}`,
+      scope: "agent",
+      id: a.id,
+      label: `[${uiText("memoryAgentTag")}] ${a.name}`,
+    }));
+    return [...projectTargets, ...agentTargets];
+  };
+
+  const currentTarget = (): MemoryTargetOption | undefined => {
+    const all = targets();
+    const chosen = selectedKey();
+    return all.find((t) => t.key === chosen) ?? all[0];
+  };
+
+  const scopeTarget = computed<MemoryScopeVars | undefined>(() => {
+    const t = currentTarget();
+    return t ? { scope: t.scope, id: t.id } : undefined;
+  });
+
+  effect(() => {
+    const t = currentTarget();
+    if (t && selectedKey() !== t.key) {
+      selectedKey.set(t.key);
+    }
+  });
+
+  const overviewQuery = useQuery(() =>
+    memoryApi.queries.overview(
+      transport,
+      scopeTarget(),
+      tab() === "archive",
+      queryErrorPolicy,
+    ),
+  );
+
+  const searchQuery = useQuery(() =>
+    memoryApi.queries.search(
+      transport,
+      scopeTarget(),
+      submittedQuery(),
+      queryErrorPolicy,
+    ),
+  );
+
+  const topicQuery = useQuery(() =>
+    memoryApi.queries.topic(
+      transport,
+      scopeTarget(),
+      expandedTopic(),
+      queryErrorPolicy,
+    ),
+  );
+
+  const monthQuery = useQuery(() =>
+    memoryApi.queries.month(
+      transport,
+      scopeTarget(),
+      expandedMonth(),
+      queryErrorPolicy,
+    ),
+  );
+
+  if (options.errorPolicy === "inline" && options.onFeedback) {
+    const notify = options.onFeedback;
+    const reportQueryError = (err: unknown) => {
+      if (err) notify({ tone: "red", text: problemText(err) });
+    };
+    effect(() => reportQueryError(overviewQuery.error()));
+    effect(() => reportQueryError(searchQuery.error()));
+    effect(() => reportQueryError(topicQuery.error()));
+    effect(() => reportQueryError(monthQuery.error()));
+  }
+
+  const saveSettingsMutation = useMutation(() => ({
+    ...memoryApi.mutations.setSettings(transport, options.errorPolicy),
+    onError: (err) => {
+      if (options.errorPolicy === "inline") {
+        options.onFeedback?.({ tone: "red", text: problemText(err) });
+      }
+    },
+  }));
+
+  const consolidateMutation = useMutation(() => ({
+    ...memoryApi.mutations.consolidate(transport, options.errorPolicy),
+    onSuccess: (res) => {
+      options.onFeedback?.({
+        tone: "green",
+        text: res.ran
+          ? uiText("memoryConsolidatedToast", {
+              before: res.beforeChars,
+              after: res.afterChars,
+              topics: res.movedToTopics,
+              journal: res.movedToJournal,
+            })
+          : uiText("memoryAlreadyCompactToast"),
+      });
+    },
+    onError: (err) => {
+      if (options.errorPolicy === "inline") {
+        options.onFeedback?.({ tone: "red", text: problemText(err) });
+      }
+    },
+  }));
+
+  const archiveMutation = useMutation(() => ({
+    ...memoryApi.mutations.archive(transport, options.errorPolicy),
+    onSuccess: () => {
+      options.onFeedback?.({
+        tone: "green",
+        text: uiText("memoryArchivedToast"),
+      });
+    },
+    onError: (err) => {
+      if (options.errorPolicy === "inline") {
+        options.onFeedback?.({ tone: "red", text: problemText(err) });
+      }
+    },
+  }));
+
+  const restoreMutation = useMutation(() => ({
+    ...memoryApi.mutations.restore(transport, options.errorPolicy),
+    onSuccess: () => {
+      options.onFeedback?.({
+        tone: "green",
+        text: uiText("memoryRestoredToast"),
+      });
+    },
+    onError: (err) => {
+      if (options.errorPolicy === "inline") {
+        options.onFeedback?.({ tone: "red", text: problemText(err) });
+      }
+    },
+  }));
+
+  const overview = () => overviewQuery.data()?.overview;
+  const stats = () => {
+    const ov = overview();
+    if (!ov) return undefined;
+    return {
+      hotChars: ov.hotChars,
+      hotCap: ov.hotCap,
+      needsConsolidation: ov.needsConsolidation,
+      topicCount: ov.topics.length,
+      archivedCount: ov.archivedCount,
+    };
+  };
+  const pinnedLines = () => overview()?.pinned ?? [];
+  const coreEntries = () => overview()?.core ?? [];
+  const topicList = () => overview()?.topics ?? [];
+  const journalMonths = () => overview()?.journalMonths ?? [];
+  const archivedEntries = () => overviewQuery.data()?.archived ?? [];
+  const searchHits = () =>
+    submittedQuery().trim() ? (searchQuery.data()?.searchHits ?? []) : [];
+  const topicEntriesFor = (slug: string) =>
+    expandedTopic() === slug ? (topicQuery.data()?.topicEntries ?? []) : [];
+  const journalEntriesFor = (month: string) =>
+    expandedMonth() === month ? (monthQuery.data()?.journalEntries ?? []) : [];
+  const loadingTopic = () =>
+    topicQuery.isLoading() ? expandedTopic() : undefined;
+  const loadingMonth = () =>
+    monthQuery.isLoading() ? expandedMonth() : undefined;
+
+  async function saveSettings(patch: Partial<MemoryGovernanceSettings>) {
+    if (saveSettingsMutation.isPending()) return;
+    await saveSettingsMutation.mutateAsync(patch).catch(() => {});
+  }
+
+  async function commitDays() {
+    const raw = (typedDays() ?? "").trim();
+    typedDays.set(undefined);
+    if (raw === "") {
+      daysInvalid.set(false);
+      return;
+    }
+    const parsed = Number(raw);
+    if (
+      !Number.isInteger(parsed) ||
+      parsed < MEMORY_TRASH_DAYS.min ||
+      parsed > MEMORY_TRASH_DAYS.max
+    ) {
+      daysInvalid.set(true);
+      return;
+    }
+    daysInvalid.set(false);
+    if (parsed !== settings().trashDays) {
+      await saveSettings({ trashDays: parsed });
+    }
+  }
+
+  function selectTarget(key: string) {
+    selectedKey.set(key);
+    expandedTopic.set(undefined);
+    expandedMonth.set(undefined);
+    submittedQuery.set("");
+    searchInput.set("");
+  }
+
+  function toggleTopic(slug: string) {
+    expandedTopic.set(expandedTopic() === slug ? undefined : slug);
+  }
+
+  function toggleMonth(month: string) {
+    expandedMonth.set(expandedMonth() === month ? undefined : month);
+  }
+
+  async function consolidateNow() {
+    const t = scopeTarget();
+    if (!t || consolidateMutation.isPending()) return;
+    await consolidateMutation.mutateAsync(t).catch(() => {});
+  }
+
+  async function archiveEntry(entry: MemoryEntryView) {
+    const t = scopeTarget();
+    if (!t) return;
+    await archiveMutation
+      .mutateAsync({ ...t, entryId: entry.id })
+      .catch(() => {});
+  }
+
+  async function restoreEntry(entry: MemoryEntryView) {
+    const t = scopeTarget();
+    if (!t) return;
+    await restoreMutation
+      .mutateAsync({ ...t, entryId: entry.id })
+      .catch(() => {});
+  }
+
+  return {
+    host,
+    settingsSub,
+    settings,
+    saving: saveSettingsMutation.isPending,
+    consolidating: consolidateMutation.isPending,
+    loading: computed(
+      () => overviewQuery.isFetching() || searchQuery.isFetching(),
+    ),
+    tab,
+    selectedKey,
+    searchInput,
+    submittedQuery,
+    typedDays,
+    daysInvalid,
+    targets,
+    currentTarget,
+    stats,
+    pinnedLines,
+    coreEntries,
+    topicList,
+    topicEntriesFor,
+    expandedTopic,
+    loadingTopic,
+    journalMonths,
+    journalEntriesFor,
+    expandedMonth,
+    loadingMonth,
+    archivedEntries,
+    searchHits,
+    saveSettings,
+    commitDays,
+    selectTarget,
+    toggleTopic,
+    toggleMonth,
+    consolidateNow,
+    archiveEntry,
+    restoreEntry,
+  };
+}

@@ -10,7 +10,7 @@ import type {
 import type { JSX } from "nsh";
 import type { SourcePreset } from "./add-source-model";
 import { modelSource } from "@eta/client-contracts";
-import { cleanup, effect, openUrl, signal, untracked, View } from "nsh";
+import { cleanup, effect, signal, untracked, View } from "nsh";
 import {
   ActionItem,
   ActionMenu,
@@ -39,6 +39,7 @@ import {
 } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { openExternalLink } from "../../../shared/browsers";
 import { CopyButton } from "../../../ui";
 import { EntityRow, LetterBox, SectionHeader } from "../section";
 import {
@@ -416,7 +417,9 @@ export function AddSource(props: {
                     {(url) => (
                       <LinkText
                         text={keyLinkText(kind())}
-                        onPress={() => void host.action(() => openUrl(url()))}
+                        onPress={() =>
+                          void host.action(() => openExternalLink(url()))
+                        }
                       />
                     )}
                   </If>
@@ -886,7 +889,7 @@ function DeviceLogin(props: { connector: LlmConnector; onDone: () => void }) {
               disabled={!login()?.url}
               onPress={() => {
                 const url = login()?.url;
-                if (url) void host.action(() => openUrl(url));
+                if (url) void host.action(() => openExternalLink(url));
               }}
             />
             <View
@@ -1004,7 +1007,7 @@ function GatewayKeyForm(props: {
           {(url) => (
             <LinkText
               text={connectorHint(props.connector.id) ?? url()}
-              onPress={() => void host.action(() => openUrl(url()))}
+              onPress={() => void host.action(() => openExternalLink(url()))}
             />
           )}
         </If>

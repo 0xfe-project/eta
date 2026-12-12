@@ -1,3 +1,5 @@
+import type { McpSaveServer } from "./mcp-form";
+
 /**
  * The `mcp` target: the MCP servers of every agent on the primary, as the settings page sees them.
  *
@@ -86,14 +88,14 @@ export interface McpArgs {
   /** Forget the credentials of the server (they are shared by every agent that uses its URL). */
   logout: McpServerRef;
   /** The servers one writable file lists now: global, or a project's `.mcp.json`. */
-  servers: McpFileScope;
+  servers: { scope: McpFileScope };
   /**
    * Add a server to the file the scope names, change one in place (`previousName` is its name) or
    * rename one. `server` is the form's fields; the host checks it and keeps what it does not name.
    */
   saveServer: {
     scope: McpFileScope;
-    server: unknown;
+    server: McpSaveServer | McpFileServer | Record<string, unknown>;
     previousName?: string;
   };
   /** Remove the server from the file the scope names. */

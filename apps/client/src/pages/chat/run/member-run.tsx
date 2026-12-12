@@ -34,14 +34,14 @@ import {
 import { formatLocale, uiText } from "../../../i18n";
 import { clock, followSession, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
-import { activeReply } from "../member-status";
-import { BackgroundTasks } from "./background-tasks";
 import {
   replyRun,
   runDuration,
   runKinds,
   transcriptTiming,
-} from "./run-timing";
+} from "../../../shared/run-timing";
+import { activeReply } from "../member-status";
+import { BackgroundTasks } from "./background-tasks";
 import { TranscriptLine } from "./transcript-line";
 
 function runDate(at: number) {

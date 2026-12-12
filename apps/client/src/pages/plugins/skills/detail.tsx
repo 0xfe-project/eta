@@ -7,7 +7,7 @@ import type {
 import type { ScrollRef, ViewRef } from "nsh";
 import type { Layout } from "../../../components";
 import type { SkillReadingPosition } from "./reader";
-import { cleanup, effect, openUrl, signal, untracked, View } from "nsh";
+import { cleanup, effect, signal, untracked, View } from "nsh";
 import {
   Button,
   colors,
@@ -24,6 +24,8 @@ import { dotSize } from "../../../components/status-dot";
 import { control, icon, space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { problemText } from "../../../services/problem-text";
+import { registerBackLayer } from "../../../shared/back-layer";
+import { openExternalLink } from "../../../shared/browsers";
 import { SkillFileTree } from "./file-tree";
 import { SkillFile, skillFileLink } from "./reader";
 
@@ -193,7 +195,7 @@ export function SkillDetail(props: {
     if (!file()) return;
     const navigation = ++linkRequest;
     if (/^https?:\/\//i.test(url)) {
-      void openUrl(url).catch(showError);
+      void openExternalLink(url).catch(showError);
       return;
     }
     const source = fileName();
@@ -246,6 +248,10 @@ export function SkillDetail(props: {
     directory.set(prior.path.split("/").slice(0, -1).join("/"));
     void read(prior.path, { kind: "offset", y: prior.y }, prior.metadata);
   }
+  registerBackLayer({
+    enabled: () => phone() || history().length > 0,
+    onBack: previousFile,
+  });
   function toggleFiles() {
     if (showFiles()) position.set({ kind: "offset", y: scrollY });
     showFiles.set(!showFiles());

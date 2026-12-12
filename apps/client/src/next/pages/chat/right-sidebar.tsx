@@ -8,8 +8,14 @@ import { View } from "nsh";
 import { paneWidth } from "../../../app/pane-width";
 import { PaneHandle } from "../../../app/split-pane";
 import { useText } from "../../../i18n";
-import { colors, focusRing, grow, row } from "../../../shared/theme";
-import { space, weight } from "../../../shared/tokens";
+import {
+  colors,
+  focusRing,
+  grow,
+  nextElevation,
+  row,
+} from "../../../shared/theme";
+import { border, space, weight } from "../../../shared/tokens";
 import { NextScroll, NextText } from "../../ui";
 import { NextArtifactsTab } from "./artifacts-tab";
 import { NextFilesTab } from "./files-tab";
@@ -24,7 +30,7 @@ export type NextRightTab =
   | "files"
   | "terminal";
 
-// design-value: concept v73 .ctx-tabbar-wrap is 44px tall
+// design-value: concept v73 .ctx-drawer is 292px wide, .ctx-tabbar-wrap is 44px tall
 const tabbarHeight = 44;
 // design-value: concept v73 .ctx-tabbar gap is 14px
 const tabGap = 14;
@@ -36,19 +42,26 @@ const tabGap = 14;
 export function NextRightSidebar(props: {
   tab: NextRightTab;
   onTabChange: (tab: NextRightTab) => void;
+  conversationId: string;
+  conversationName: string;
+  isGroup: boolean;
+  archived: boolean;
+  stewardId?: string | null;
   members: MemberView[];
   tasks: BoardTaskView[];
   artifacts: ArtifactView[];
   project?: ProjectView;
   dockedTaskId: string;
   onSelectTask: (taskId: string) => void;
-  onOpenFullTask: (taskId: string) => void;
   onCreateTask: () => void;
   onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
   onOpenCaptain: () => void;
 }) {
   const c = colors();
   const text = useText();
+
+  const dockedTaskOpen = () =>
+    props.tab === "tasks" && Boolean(props.dockedTaskId);
 
   const tabs = () =>
     [
@@ -66,7 +79,9 @@ export function NextRightSidebar(props: {
         position: "relative",
         width: paneWidth("panel"),
         flexShrink: 0,
-        backgroundColor: c().surface,
+        backgroundColor: nextElevation(c()).recessed,
+        borderLeftWidth: nextElevation(c()).isDark ? border.hair : 0,
+        borderColor: nextElevation(c()).railBorder,
       }}
     >
       <PaneHandle pane="panel" />
@@ -99,7 +114,7 @@ export function NextRightSidebar(props: {
                 >
                   <NextText
                     variant="small"
-                    tone={active() ? "ink" : "faint"}
+                    tone={active() ? "ink" : "muted"}
                     weight={active() ? weight.bold : weight.medium}
                   >
                     {tab().label}
@@ -110,49 +125,66 @@ export function NextRightSidebar(props: {
           </Each>
         </View>
 
-        <If
-          when={props.tab === "terminal"}
-          else={
-            <NextScroll
-              style={grow}
-              contentStyle={{
-                paddingTop: space[2],
-                paddingHorizontal: space[12],
-                paddingBottom: space[12],
-                gap: space[8],
-              }}
-            >
-              <If when={props.tab === "members"}>
-                <NextMembersTab
-                  members={props.members}
-                  tasks={props.tasks}
-                  onOpenTask={props.onSelectTask}
-                  onOpenCaptain={props.onOpenCaptain}
-                />
-              </If>
-              <If when={props.tab === "tasks"}>
-                <NextTasksTab
-                  tasks={props.tasks}
-                  dockedTaskId={props.dockedTaskId}
-                  onSelectTask={props.onSelectTask}
-                  onOpenFullTask={props.onOpenFullTask}
-                  onCreateTask={props.onCreateTask}
-                />
-              </If>
-              <If when={props.tab === "artifacts"}>
-                <NextArtifactsTab
-                  artifacts={props.artifacts}
-                  tasks={props.tasks}
-                  onOpenArtifact={props.onOpenArtifact}
-                  onOpenTask={props.onSelectTask}
-                />
-              </If>
-              <If when={props.tab === "files"}>
-                <NextFilesTab project={props.project} />
-              </If>
-            </NextScroll>
-          }
+        <NextScroll
+          style={{
+            ...grow,
+            display:
+              props.tab === "terminal" || dockedTaskOpen() ? "none" : "flex",
+          }}
+          contentStyle={{
+            width: "100%",
+            maxWidth: "100%",
+            minWidth: 0,
+            paddingTop: space[2],
+            paddingHorizontal: space[12],
+            paddingBottom: space[12],
+            gap: space[8],
+          }}
         >
+          <NextMembersTab
+            hidden={props.tab !== "members"}
+            conversationId={props.conversationId}
+            conversationName={props.conversationName}
+            isGroup={props.isGroup}
+            archived={props.archived}
+            stewardId={props.stewardId}
+            projectMachineId={props.project?.machineId}
+            members={props.members}
+            tasks={props.tasks}
+            onOpenTask={props.onSelectTask}
+            onOpenCaptain={props.onOpenCaptain}
+          />
+          <If when={props.tab === "tasks" && !props.dockedTaskId}>
+            <NextTasksTab
+              tasks={props.tasks}
+              dockedTaskId=""
+              onSelectTask={props.onSelectTask}
+              onCreateTask={props.onCreateTask}
+            />
+          </If>
+          <If when={props.tab === "artifacts"}>
+            <NextArtifactsTab
+              artifacts={props.artifacts}
+              tasks={props.tasks}
+              onOpenArtifact={props.onOpenArtifact}
+              onOpenTask={props.onSelectTask}
+            />
+          </If>
+          <If when={props.tab === "files"}>
+            <NextFilesTab project={props.project} />
+          </If>
+        </NextScroll>
+
+        <If when={dockedTaskOpen()}>
+          <NextTasksTab
+            tasks={props.tasks}
+            dockedTaskId={props.dockedTaskId}
+            onSelectTask={props.onSelectTask}
+            onCreateTask={props.onCreateTask}
+          />
+        </If>
+
+        <If when={props.tab === "terminal"}>
           <View
             style={{
               ...grow,

@@ -1,5 +1,6 @@
 import type { ArtifactResults } from "@eta/client-contracts";
-import { openUrl } from "nsh";
+import type { BrowserPickerEvent } from "./browsers";
+import { openLinkOrPickBrowser } from "./browsers";
 
 export interface PreviewHostLike {
   address: () => { origin: string } | null;
@@ -29,15 +30,18 @@ export async function resolveArtifactPreviewUrl(
 }
 
 /**
- * Resolves an artifact's preview URL and opens it in the system browser.
+ * Resolves an artifact's preview URL and opens it in the browser (or pops up
+ * the one-off browser picker when the picker modifier is held).
  */
 export async function openArtifactInBrowser(
   host: PreviewHostLike,
   artifactId: string,
   version?: number,
+  event?: BrowserPickerEvent,
+  opts?: Parameters<typeof openLinkOrPickBrowser>[2],
 ): Promise<boolean> {
   const url = await resolveArtifactPreviewUrl(host, artifactId, version);
   if (!url) return false;
-  await openUrl(url.href);
+  await openLinkOrPickBrowser(url.href, event, opts);
   return true;
 }

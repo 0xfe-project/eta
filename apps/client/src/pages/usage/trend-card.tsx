@@ -16,6 +16,7 @@ import {
   buildTrendBuckets,
   chunkRows,
   formatInt,
+  formatReportedTokens,
   formatTokens,
   formatUsd,
   providerToneKey,
@@ -94,8 +95,8 @@ function bucketHintLines(bucket: TrendBucket, showCost: boolean): string[] {
     showCost
       ? `${bucket.fullTitle} · ${formatUsd(bucket.cost)}`
       : bucket.fullTitle,
-    `${uiText("usageLegendInput")} ${formatTokens(bucket.input)} · ${uiText("usageLegendOutput")} ${formatTokens(bucket.output)}`,
-    `${uiText("usageLegendCacheRead")} ${formatTokens(bucket.cacheRead)} · ${uiText("usageLegendCacheWrite")} ${formatTokens(bucket.cacheWrite)}`,
+    `${uiText("usageLegendInput")} ${formatReportedTokens(bucket.input, bucket)} · ${uiText("usageLegendOutput")} ${formatReportedTokens(bucket.output, bucket)}`,
+    `${uiText("usageLegendCacheRead")} ${formatReportedTokens(bucket.cacheRead, bucket)} · ${uiText("usageLegendCacheWrite")} ${formatReportedTokens(bucket.cacheWrite, bucket)}`,
     `${uiText("usageReqCount", { count: formatInt(bucket.requests) })}${bucket.failed > 0 ? ` (${uiText("usageFailedInline", { count: formatInt(bucket.failed) })})` : ""}`,
   ];
 }
@@ -105,9 +106,9 @@ function bucketDetailLine(bucket: TrendBucket, showCost: boolean): string {
     bucket.fullTitle,
     ...(showCost ? [formatUsd(bucket.cost)] : []),
     uiText("usageKpiTokenSplit", {
-      input: formatTokens(bucket.input),
-      output: formatTokens(bucket.output),
-      cache: formatTokens(bucket.cacheRead + bucket.cacheWrite),
+      input: formatReportedTokens(bucket.input, bucket),
+      output: formatReportedTokens(bucket.output, bucket),
+      cache: formatReportedTokens(bucket.cacheRead + bucket.cacheWrite, bucket),
     }),
     `${uiText("usageReqCount", { count: formatInt(bucket.requests) })}${bucket.failed > 0 ? ` (${uiText("usageFailedInline", { count: formatInt(bucket.failed) })})` : ""}`,
   ].join(" · ");
@@ -167,7 +168,7 @@ export function TrendCard(props: {
         count: formatInt(props.totals.requests),
       });
     return uiText("usageTokensCount", {
-      count: formatTokens(props.totals.total),
+      count: formatReportedTokens(props.totals.total, props.totals),
     });
   };
 
@@ -553,7 +554,7 @@ export function TrendCard(props: {
                         ? formatUsd(v())
                         : metric() === "requests"
                           ? uiText("usageReqCount", { count: formatInt(v()) })
-                          : formatTokens(v());
+                          : formatReportedTokens(v(), cell());
                     const selected = () => activeIndex() === flatIndex();
                     const textTone = () =>
                       level() === 0

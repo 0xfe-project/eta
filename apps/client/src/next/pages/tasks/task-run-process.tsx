@@ -1,0 +1,355 @@
+import type {
+  BackgroundTaskView,
+  BoardTaskDetail,
+  MessageView,
+  TaskRunView,
+} from "@eta/client-contracts";
+import { cleanup, effect, signal, View } from "nsh";
+import { uiText, useText } from "../../../i18n";
+import { follow, followSession, useHost } from "../../../services/host";
+import {
+  activeTaskRun,
+  latestExecutorRun,
+  liveRuns,
+  runClock,
+  runDoingText,
+  runElapsed,
+  startedTaskRun,
+} from "../../../shared/task-runs";
+import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
+import {
+  border,
+  control,
+  opacity,
+  radius,
+  space,
+  weight,
+} from "../../../shared/tokens";
+import { KubaiIcon, NextText } from "../../ui";
+import { NextProcessModal } from "../chat/process-modal";
+
+const bgStatusKeys = {
+  running: "running",
+  pending: "backgroundPending",
+  paused: "backgroundPaused",
+} as const;
+
+const liveDotSize = 6;
+
+function formatBgElapsed(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return uiText("backgroundSeconds", { count: seconds });
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return uiText("taskMinutes", { count: minutes });
+  return `${uiText("taskHours", { count: Math.floor(minutes / 60) })} ${uiText("taskMinutes", { count: minutes % 60 })}`;
+}
+
+function syntheticReplyForRun(run: TaskRunView, agentId: string): MessageView {
+  return {
+    id: `task-run-${run.id}`,
+    conversationId: "",
+    sender: { kind: "agent", agentId },
+    text: "",
+    status: activeTaskRun(run)
+      ? "streaming"
+      : run.status === "failed"
+        ? "failed"
+        : "sent",
+    createdAt: run.startedAt ?? Date.now(),
+    data: {},
+  } as unknown as MessageView;
+}
+
+/**
+ * Compact, non-expandable live-run status strip pinned directly above `NextTaskCommentBox`
+ * (matching Legacy `PanelTask` lines 263-315 in Next UI's design language):
+ * - Blue live status dot
+ * - `runDoingText(...)` + `runElapsed(...)`
+ * - `Execution log` button opening `NextProcessModal`
+ * - `Stop` button calling `tasks.interrupt`
+ */
+export function NextTaskLiveRunStrip(props: {
+  task: BoardTaskDetail;
+  executorName: string;
+}) {
+  const host = useHost();
+  const c = colors();
+  const text = useText();
+  const inspecting = signal<TaskRunView | undefined>(undefined);
+  const stopping = signal<Record<string, boolean>>({});
+
+  follow(() => `tasks.${props.task.id}`);
+
+  const lines = () => liveRuns(props.task);
+  const now = runClock(() => lines().some((line) => startedTaskRun(line.run)));
+
+  const runAgentId = (run: TaskRunView) =>
+    run.agentId ??
+    props.task.assigneeAgentId ??
+    props.task.createdBy.agentId ??
+    "agent";
+
+  const runAgentName = (run: TaskRunView) =>
+    run.agentId === null
+      ? props.executorName
+      : (host.agent(run.agentId)?.name ?? uiText("executor"));
+
+  async function stopRun(run: TaskRunView) {
+    if (stopping()[run.id]) return;
+    stopping.update((all) => ({ ...all, [run.id]: true }));
+    await host.action(() =>
+      host.call("tasks", "interrupt", {
+        taskId: props.task.id,
+        runId: run.id,
+      }),
+    );
+    stopping.update((all) => ({ ...all, [run.id]: false }));
+  }
+
+  return (
+    <If when={lines().length > 0}>
+      <View testID="next-task-live-run-strips" style={{ flexShrink: 0 }}>
+        <Each of={lines()} key={(line) => line.run.id}>
+          {(line) => (
+            <View
+              testID={`next-task-live-run-${line().run.id}`}
+              style={{
+                ...row,
+                minHeight: control.sm,
+                gap: space[8],
+                paddingVertical: space[4],
+                paddingHorizontal: space[12],
+                flexShrink: 0,
+              }}
+            >
+              <View
+                style={{
+                  width: liveDotSize,
+                  height: liveDotSize,
+                  borderRadius: radius.sm,
+                  backgroundColor: c().blue,
+                  flexShrink: 0,
+                }}
+              />
+              <NextText
+                variant="caption"
+                weight={weight.strong}
+                lines={1}
+                style={{ flexShrink: 1, minWidth: 0 }}
+              >
+                {runDoingText(
+                  line().doing,
+                  runAgentName(line().run),
+                  props.task,
+                  line().run,
+                )}
+              </NextText>
+              <NextText
+                variant="caption"
+                tone="muted"
+                mono
+                lines={1}
+                style={{ flex: 1, minWidth: 0 }}
+              >
+                {runElapsed(line().run, now()) ?? ""}
+              </NextText>
+              <View
+                testID={`next-task-live-log-${line().run.id}`}
+                role="button"
+                accessibilityLabel={`${uiText("executionLog")} · ${runAgentName(line().run)}`}
+                onPress={() => inspecting.set(line().run)}
+                hoverStyle={{ backgroundColor: c().selectedSoft }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  paddingVertical: space[2],
+                  paddingHorizontal: space[4],
+                  borderRadius: radius.sm,
+                  flexShrink: 0,
+                  cursor: "pointer",
+                }}
+              >
+                <NextText variant="caption" tone="mutedInk">
+                  {uiText("executionLog")}
+                </NextText>
+              </View>
+              <View
+                testID={`next-task-live-stop-${line().run.id}`}
+                role="button"
+                accessibilityLabel={`${uiText("stop")} · ${runAgentName(line().run)}`}
+                accessibilityState={{
+                  disabled: stopping()[line().run.id] === true,
+                }}
+                onPress={() => void stopRun(line().run)}
+                hoverStyle={{ backgroundColor: c().redFill }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  gap: space[4],
+                  paddingVertical: space[2],
+                  paddingHorizontal: space[4],
+                  borderRadius: radius.sm,
+                  flexShrink: 0,
+                  opacity: stopping()[line().run.id] ? opacity.disabled : 1,
+                  cursor: stopping()[line().run.id] ? "default" : "pointer",
+                }}
+              >
+                <KubaiIcon name="stop" sm tone="red" />
+                <NextText variant="caption" tone="red" weight={weight.strong}>
+                  {text("nextStop")}
+                </NextText>
+              </View>
+            </View>
+          )}
+        </Each>
+
+        <If when={inspecting()}>
+          {(run) => (
+            <NextProcessModal
+              reply={syntheticReplyForRun(run(), runAgentId(run()))}
+              session={run().sessionId}
+              senderName={runAgentName(run())}
+              avatarSeed={runAgentId(run())}
+              onClose={() => inspecting.set(undefined)}
+            />
+          )}
+        </If>
+      </View>
+    </If>
+  );
+}
+
+/**
+ * Unified Next UI Background Processes list shared by `NextTaskDetailPane` and `DockedTaskDetail`.
+ */
+export function NextTaskBackgroundList(props: { task: BoardTaskDetail }) {
+  const host = useHost();
+  const c = colors();
+  const stoppingBg = signal<Record<string, boolean>>({});
+  const bgNow = signal(Date.now());
+
+  follow(() => `tasks.${props.task.id}`);
+
+  const bgSessionId = () => {
+    const pendingRunId = props.task.pending?.runId;
+    if (pendingRunId) {
+      const matched = props.task.runs.find((r) => r.id === pendingRunId);
+      if (matched?.sessionId) return matched.sessionId;
+    }
+    const active = props.task.runs.find((r) => activeTaskRun(r) && r.sessionId);
+    return (
+      active?.sessionId ?? latestExecutorRun(props.task)?.sessionId ?? null
+    );
+  };
+
+  followSession(() => bgSessionId() ?? undefined);
+
+  const backgroundTasks = (): BackgroundTaskView[] => {
+    const sid = bgSessionId();
+    const fromSession = sid
+      ? (host.section<BackgroundTaskView[] | undefined>(
+          `sessions.${sid}`,
+          "background",
+        ) ?? [])
+      : [];
+    const fromPending = props.task.pending?.tasks ?? [];
+    if (!fromSession.length) return fromPending;
+    if (!fromPending.length) return fromSession;
+    const seen = new Set(fromSession.map((t) => t.id));
+    return [...fromSession, ...fromPending.filter((t) => !seen.has(t.id))];
+  };
+
+  effect(() => {
+    if (backgroundTasks().length === 0) return;
+    bgNow.set(Date.now());
+    const timer = setInterval(() => bgNow.set(Date.now()), 1000);
+    cleanup(() => clearInterval(timer));
+  });
+
+  async function stopBackground(bg: BackgroundTaskView) {
+    const sid = bgSessionId();
+    if (!sid || stoppingBg()[bg.id]) return;
+    stoppingBg.update((all) => ({ ...all, [bg.id]: true }));
+    const res = await host.action(() =>
+      host.call("sessions", "stopTask", {
+        session: sid,
+        taskId: bg.id,
+      }),
+    );
+    const stopped =
+      (res as { stopped?: boolean } | undefined)?.stopped === true;
+    if (!stopped) {
+      stoppingBg.update((all) => ({ ...all, [bg.id]: false }));
+    }
+  }
+
+  return (
+    <If when={backgroundTasks().length > 0}>
+      <View
+        testID="next-task-background-list"
+        style={{
+          gap: space[8],
+          paddingVertical: space[8],
+          paddingHorizontal: space[12],
+          borderRadius: radius.lg,
+          ...nextElevation(c()).surfaceStyle,
+        }}
+      >
+        <NextText variant="caption" tone="muted" weight={weight.medium}>
+          {uiText("backgroundWork", { count: backgroundTasks().length })}
+        </NextText>
+        <Each of={backgroundTasks()} key={(bg) => bg.id}>
+          {(bg) => (
+            <View
+              testID={`next-task-bg-${bg().id}`}
+              style={{ ...row, gap: space[8] }}
+            >
+              <View style={{ flex: 1, minWidth: 0, gap: space[1] }}>
+                <NextText variant="small" lines={1}>
+                  {bg().name}
+                </NextText>
+                <NextText variant="caption" tone="muted" lines={1}>
+                  {[
+                    uiText(bgStatusKeys[bg().status]),
+                    formatBgElapsed(bgNow() - bg().startedAt),
+                    bg().detail,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </NextText>
+              </View>
+              <If when={bgSessionId()}>
+                <View
+                  testID={`next-task-bg-stop-${bg().id}`}
+                  role="button"
+                  accessibilityLabel={`${uiText("stopBackgroundTask")} · ${bg().name}`}
+                  accessibilityState={{
+                    disabled: stoppingBg()[bg().id] === true,
+                  }}
+                  onPress={() => void stopBackground(bg())}
+                  hoverStyle={{ backgroundColor: c().redFill }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    height: control.sm,
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.md,
+                    borderWidth: border.hair,
+                    borderColor: c().border,
+                    justifyContent: "center",
+                    opacity: stoppingBg()[bg().id] ? opacity.disabled : 1,
+                    cursor: stoppingBg()[bg().id] ? "default" : "pointer",
+                  }}
+                >
+                  <NextText variant="caption" tone="red" weight={weight.medium}>
+                    {uiText(
+                      stoppingBg()[bg().id] ? "stopping" : "stopBackgroundTask",
+                    )}
+                  </NextText>
+                </View>
+              </If>
+            </View>
+          )}
+        </Each>
+      </View>
+    </If>
+  );
+}

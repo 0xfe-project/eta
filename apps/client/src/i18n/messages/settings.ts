@@ -1,8 +1,8 @@
 export const settingsMessages = {
   privateNetwork: ["Private network", "私有网络"],
   privateNetworkSubtitle: [
-    "web_fetch does not reach private networks unless listed here",
-    "web_fetch 默认不访问内网，这里列出的除外",
+    "IM channels and routines do not reach private networks unless listed here",
+    "IM 渠道和自动化例程默认不访问内网，这里列出的除外",
   ],
   privateNetworkAllowed: ["Allowed addresses", "允许的地址"],
   privateNetworkNone: ["No addresses allowed", "还没有允许的地址"],
@@ -25,12 +25,12 @@ export const settingsMessages = {
     "主机本机上的服务，比如 Ollama 或本地文档站。",
   ],
   privateNetworkNote: [
-    "Cloud metadata and link-local addresses are never allowed. This is not a security boundary: agents can still reach the network from a terminal.",
-    "云元数据和链路本地地址始终不允许。这不是安全边界：agent 仍可通过终端访问网络。",
+    "Cloud metadata and link-local addresses are never allowed. 198.18.0.0/15 and 2001:2::/48, where fake-IP proxies (Clash, mihomo, Surge, sing-box) answer, are always allowed; if your proxy uses another range, add it here. This is not a security boundary: agents can still reach the network from a terminal.",
+    "云元数据和链路本地地址始终不允许。198.18.0.0/15 和 2001:2::/48（Clash、mihomo、Surge、sing-box 等 fake-ip 代理分配的地址）始终允许；代理用的是其他网段时，把它加到这里。这不是安全边界：agent 仍可通过终端访问网络。",
   ],
   privateNetworkApplies: [
-    "Changes apply to the next fetch, without restarting the host.",
-    "修改后对下一次抓取生效，不用重启 host。",
+    "Changes apply immediately, without restarting the host.",
+    "修改后立即生效，不用重启 host。",
   ],
   privateNetworkUnsupported: [
     "Update the host to set this here.",
@@ -54,6 +54,45 @@ export const settingsMessages = {
   privateNetworkLoopbackEntry: [
     "for localhost, use the local services switch",
     "本机地址请用「允许访问本机服务」开关",
+  ],
+  webSearch: ["Web search", "网络搜索"],
+  webSearchSubtitle: [
+    "Configure how agents search the web with web_search",
+    "配置 agent 使用 web_search 搜索网络的方式",
+  ],
+  webSearchMode: ["Search mode", "搜索方式"],
+  webSearchModeOff: ["Off", "关闭"],
+  webSearchModeOffHint: [
+    "web_search is disabled and not registered for agents (zero overhead).",
+    "关闭 web_search，不向 agent 注册该工具（零开销）。",
+  ],
+  webSearchModeSearxng: ["Built-in SearXNG", "内置 SearXNG"],
+  webSearchModeSearxngHint: [
+    "Runs SearXNG locally on demand with no API key required. Stops automatically when disabled or on shutdown.",
+    "按需在本地启动内置 SearXNG，无需 API 密钥；关闭或退出 host 时自动停止。",
+  ],
+  webSearchModeProvider: ["Third-party API", "第三方搜索 API"],
+  webSearchModeProviderHint: [
+    "Uses an external search API over HTTP with zero local child processes.",
+    "通过 HTTP 调用第三方搜索服务，不启动本地子进程。",
+  ],
+  webSearchProviderLabel: ["Provider", "服务商"],
+  webSearchApiKeyLabel: ["API key", "API 密钥"],
+  webSearchApiKeyPlaceholderSaved: [
+    "Key saved — leave blank to keep",
+    "已保存密钥 — 留空则保持不变",
+  ],
+  webSearchApiKeyPlaceholderEmpty: ["Enter API key", "输入 API 密钥"],
+  webSearchApiKeySaved: ["Stored securely on host", "已安全保存于 host"],
+  webSearchApiKeyMissing: [
+    "Enter an API key to enable web_search",
+    "请输入 API 密钥以启用 web_search",
+  ],
+  webSearchSaveKey: ["Save key", "保存密钥"],
+  webSearchClearKey: ["Clear key", "清除密钥"],
+  webSearchUnsupported: [
+    "Update the host to configure web search here.",
+    "升级 host 后才能在这里配置网络搜索。",
   ],
   autoArchivePhoneHint: [
     "Done or cancelled tasks whose timeline has had nothing new go to Archived. Anything new brings them back.",
@@ -377,6 +416,8 @@ export const settingsMessages = {
     "在「外部智能体」里编辑",
   ],
   runtimeDefault: ["Runtime default", "运行时默认模型"],
+  loadingModels: ["Loading models…", "正在加载模型…"],
+  runtimeModelsLoadFailed: ["Failed to load models.", "加载模型失败。"],
   signIn: ["Sign in", "登录"],
   signInToOnThenChoose: [
     "Sign in to {{label}} on {{machineName}}, then choose Test.",
@@ -740,4 +781,12 @@ export const settingsMessages = {
   memoryRestoredToast: ["Restored note.", "已恢复该条记忆。"],
   memoryAutoOn: ["Auto", "自动"],
   memoryAutoOff: ["Manual", "手动"],
+  preferredBrowser: ["Preferred browser", "默认浏览器"],
+  preferredBrowserHint: [
+    "Browser used when opening external links on this device",
+    "在此设备上打开外部链接时使用的浏览器",
+  ],
+  browserSystemDefault: ["System default", "系统默认"],
+  browserDefaultBadge: ["Default", "默认"],
+  browserOpenWith: ["Open with…", "使用其他浏览器打开…"],
 } as const;

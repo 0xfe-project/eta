@@ -18,6 +18,7 @@
     "./host-launcher": "./src/host-launcher.ts",
     "./plugin-fields": "./src/plugin-fields.ts",
     "./routing": "./src/routing.ts",
+    "./rpc": "./src/rpc.ts",
     "./themes": "./src/themes.ts",
     "./tool-shape": "./src/tool-shape.ts",
     "./wire": "./src/wire.ts"

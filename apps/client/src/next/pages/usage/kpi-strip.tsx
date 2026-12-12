@@ -1,16 +1,23 @@
 import type { UsageTotals, UsageWindow } from "@eta/client-contracts";
 import { View } from "nsh";
-import { formatLocale, uiText } from "../../../i18n";
-import { colors, row } from "../../../shared/theme";
+import { uiText } from "../../../i18n";
+import { colors, nextElevation, row } from "../../../shared/theme";
 import { radius, space, weight } from "../../../shared/tokens";
 import {
-  cacheHitRate,
+  formatInt,
   formatPct,
-  formatTokens,
+  formatReportedTokens,
   formatUsd,
-  percentDelta,
 } from "../../../shared/usage-format";
+import { computeKpiMetrics } from "../../../shared/usage-model";
 import { NextText } from "../../ui";
+
+function formatDeltaText(delta: number, suffix: "%" | "pp"): string {
+  const sign = delta >= 0 ? "+" : "";
+  return uiText("usageVsPrior", {
+    delta: `${sign}${delta.toFixed(1)}${suffix}`,
+  });
+}
 
 export function UsageKpiStrip(props: {
   window: UsageWindow;
@@ -18,53 +25,67 @@ export function UsageKpiStrip(props: {
   priorTotals: UsageTotals | null;
 }) {
   const c = colors();
-  const isZh = () => formatLocale().startsWith("zh");
+  const metrics = () =>
+    computeKpiMetrics(props.window, props.totals, props.priorTotals);
 
-  const hasPrior = () =>
-    (props.window === "24h" || props.window === "7d") &&
-    props.priorTotals !== null;
-
-  const costDeltaText = () => {
-    if (hasPrior()) {
-      const delta = percentDelta(props.totals.cost, props.priorTotals!.cost);
-      if (delta !== null) {
-        const sign = delta >= 0 ? "+" : "";
-        return isZh()
-          ? `${sign}${delta.toFixed(1)}% 较上期`
-          : `${sign}${delta.toFixed(1)}% vs prior`;
-      }
-    }
-    const avg =
-      props.totals.requests > 0
-        ? formatUsd(props.totals.cost / props.totals.requests)
-        : "—";
-    return uiText("usageKpiAvgPerReq", { cost: avg });
+  const costSub = () => {
+    const delta = metrics().costDelta;
+    if (delta !== null) return formatDeltaText(delta, "%");
+    return uiText("usageKpiAvgPerReq", { cost: metrics().avgCostText });
   };
+
+  const inputSub = () => {
+    const delta = metrics().inputDelta;
+    if (delta !== null) return formatDeltaText(delta, "%");
+    return uiText("usageTokensCount", {
+      count: formatReportedTokens(props.totals.total, props.totals),
+    });
+  };
+
+  const outputSub = () => {
+    const delta = metrics().outputDelta;
+    if (delta !== null) return formatDeltaText(delta, "%");
+    if (props.totals.failed > 0) {
+      return uiText("usageKpiReqSplit", {
+        failed: formatInt(props.totals.failed),
+        rate: formatPct(metrics().successRate),
+      });
+    }
+    return uiText("usageReqCount", {
+      count: formatInt(props.totals.requests),
+    });
+  };
+
+  const cacheSub = () =>
+    uiText("usageKpiCacheSplit", {
+      read: formatReportedTokens(props.totals.cacheRead, props.totals),
+      write: formatReportedTokens(props.totals.cacheWrite, props.totals),
+    });
 
   const cards = () => [
     {
       key: "cost",
-      label: isZh() ? "总费用" : uiText("usageKpiCost"),
+      label: uiText("usageTotalCost"),
       value: formatUsd(props.totals.cost),
-      sub: costDeltaText(),
+      sub: costSub(),
     },
     {
       key: "input",
-      label: isZh() ? "输入 Token" : uiText("usageInput"),
-      value: formatTokens(props.totals.input),
-      sub: isZh() ? "含上下文与工具结果" : "Context & tool results",
+      label: uiText("usageInputTokens"),
+      value: formatReportedTokens(props.totals.input, props.totals),
+      sub: inputSub(),
     },
     {
       key: "output",
-      label: isZh() ? "输出 Token" : uiText("usageOutput"),
-      value: formatTokens(props.totals.output),
-      sub: isZh() ? "生成回复与代码" : "Replies & code",
+      label: uiText("usageOutputTokens"),
+      value: formatReportedTokens(props.totals.output, props.totals),
+      sub: outputSub(),
     },
     {
       key: "cache",
-      label: isZh() ? "缓存命中" : uiText("usageKpiCacheHit"),
-      value: formatPct(cacheHitRate(props.totals)),
-      sub: `Prompt Cache · ${formatTokens(props.totals.cacheRead)}`,
+      label: uiText("usageCacheHitShort"),
+      value: formatPct(metrics().hitRate),
+      sub: cacheSub(),
     },
   ];
 
@@ -80,7 +101,7 @@ export function UsageKpiStrip(props: {
               flex: 1,
               flexBasis: 0,
               minWidth: 0,
-              backgroundColor: c().surface,
+              ...nextElevation(c()).surfaceStyle,
               borderRadius: radius.lg,
               paddingVertical: space[12],
               paddingHorizontal: space[16],

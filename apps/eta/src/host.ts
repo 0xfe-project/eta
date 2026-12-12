@@ -169,10 +169,9 @@ export interface HostOptions {
    */
   publicUrl?: string;
   /**
-   * `web_fetch` and `web_search` for every session: `true` loads them, searching with the SearXNG
-   * the host runs as a child process (where a prebuilt one exists); the object form names an
-   * external SearXNG, or, for a test, a fixture site on loopback. Off by default so a host made
-   * for a test has neither tool; `main.ts` turns them on.
+   * `web_search` for every session: `true` loads the service (off by default until enabled in
+   * Settings -> Network); the object form names an external SearXNG or test overrides. Off by
+   * default so a host made for a test has no web_search; `main.ts` turns it on.
    */
   web?: boolean | Omit<WebOptions, "warn">;
   /** Whether to apply the config's network settings to the environment. */
@@ -594,9 +593,10 @@ export async function startHost(options: HostOptions): Promise<Host> {
       ...(options.home === undefined ? {} : { home: options.home }),
       ...(options.network === undefined ? {} : { network: options.network }),
       observe: (event) => diagnostics.log(transportEntry(event, lastBlocked())),
-      // `web.privateNetwork` in the config, now and whenever it changes: no restart.
+      // `web.privateNetwork` and `web.search` in the config, now and whenever they change: no restart.
       onPrivateNetwork: (privateNetwork) =>
         product.setPrivateNetwork(privateNetwork),
+      onWebSearch: (webSearch) => product.setWebSearch(webSearch),
       warn,
     });
     try {

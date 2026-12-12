@@ -133,7 +133,7 @@ function openSocket(
       for (;;) {
         const frame = await started.read();
         if (closed || frame === null) break;
-        if (typeof frame === "string") events.message(frame);
+        if (typeof frame === "string") deliverFrame(events, frame);
       }
       lost();
     })
@@ -152,6 +152,21 @@ function openSocket(
     },
     close: lost,
   };
+}
+
+/**
+ * Hand one text frame to the wire. On native this runs inside the socket's read
+ * loop, whose promise is chained into `.catch(lost)`: a synchronous throw while a
+ * frame is processed — a page render error surfacing through wire setState — would
+ * be swallowed there as a transport failure and the socket closed (#1367). Isolate
+ * the throw, keep the raw text where a developer looks, and let the loop go on.
+ */
+export function deliverFrame(events: WireSocketEvents, frame: string): void {
+  try {
+    events.message(frame);
+  } catch (problem) {
+    logProblem(problem);
+  }
 }
 
 /** Whether `problem` is a connection-level wire failure (not a server-side refusal). */
@@ -211,6 +226,18 @@ export function createHost(options: HostOptions = {}) {
       });
     active = now;
   });
+
+  const attachedEffects = signal<readonly (() => void)[]>([]);
+  effect(() => {
+    for (const run of attachedEffects()) run();
+  });
+  function attachEffect(run: () => void) {
+    untracked(() => {
+      attachedEffects.update((list) =>
+        list.includes(run) ? list : [...list, run],
+      );
+    });
+  }
 
   /**
    * Opens the wire to `next`, or closes it. `keepWorkspace` is for the app reconnecting to the
@@ -457,6 +484,7 @@ export function createHost(options: HostOptions = {}) {
     onEvent: (target: string, listener: (event: WireEvent) => void) =>
       wire?.onEvent(target, listener) ?? (() => {}),
     action,
+    attachEffect,
     optimistic,
     upgrade: upgrades.status,
     upgradeUnreachable: upgrades.unreachable,

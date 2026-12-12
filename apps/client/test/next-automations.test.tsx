@@ -24,7 +24,7 @@ test("AutomationsPage renders single-column duty roster, attention cards with un
   expect(app.texts()).toContain("周报汇总草稿");
 });
 
-test("Report Reader Modal opens cleanly with run history selector and zero feedback input", async () => {
+test("Report Reader Modal renders full Markdown via NextMarkdown with zero feedback input and supports retry on failure", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 800,
@@ -42,9 +42,16 @@ test("Report Reader Modal opens cleanly with run history selector and zero feedb
 
   // Close modal
   await app.press("label:Close");
+
+  // Open failed routine report and verify Retry button is available
+  await app.press("id:next-auto-attn-open-r2");
+  await app.waitFor("id:next-auto-report-retry-btn");
+  await app.press("id:next-auto-report-retry-btn");
+  await app.waitFor("text:手动触发完成，无新增异常");
+  await app.press("label:Close");
 });
 
-test("Rule Create/Edit Modal creates, edits, toggles, and triggers runs", async () => {
+test("Rule Create/Edit Modal creates, edits, toggles, deletes, and configures event triggers", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 800,
@@ -69,10 +76,13 @@ test("Rule Create/Edit Modal creates, edits, toggles, and triggers runs", async 
   await app.waitFor("text:发版前冒烟检查");
   expect(app.texts()).toContain("发版前冒烟检查");
 
-  // Open Rule Edit Modal for r1 and verify edit title + delete button
+  // Open Rule Edit Modal for r1 and verify edit title + delete confirmation flow
   await app.press("id:next-auto-settings-r1");
   await app.waitFor("id:next-auto-editor-modal");
   expect(app.texts()).toContain("自动化设置");
   expect(app.texts()).toContain("删除自动化");
-  await app.press("id:next-auto-cancel-btn");
+  await app.press("id:next-auto-delete-btn");
+  await app.waitFor("text:确认删除");
+  await app.press("id:next-auto-delete-btn");
+  await app.waitFor("text:1 运行中");
 });

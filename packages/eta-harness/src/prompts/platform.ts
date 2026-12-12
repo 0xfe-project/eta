@@ -23,7 +23,10 @@ export interface PlatformPromptInfo {
   /** Configured MCP server names, for the realm MCP prompt section. When absent or empty, the section is omitted. */
   mcpServers?: readonly string[];
   /**
-   * The tools the model is given in this session, by name. The paragraphs on artifacts and
+   * The tools the model is given in this session, by name. When provided, board-tool guidance
+   * (`draft_task`, `create_task`, `update_task`, `comment_task`, `finish_task`, and the
+   * `comment_task` `wake: false` note) is gated on the tools present, while omitting `tools`
+   * preserves all board guidance for backward compatibility. The paragraphs on artifacts and
    * `wait_external` are only written when `publish_artifact` / `wait_external` are among them;
    * absent means none.
    */
@@ -61,6 +64,62 @@ const BOARD_TASK =
 /** The rule that sends work to the board. `steps` is whether this session has a step list too. */
 const draftRule = (steps: boolean): string =>
   `Work that changes files, runs a build or tests, needs the user to accept a result, or takes more than a couple of tool rounds is not chat work${steps ? ", and it is not a step either" : ""}. Propose it with \`draft_task\` and let the user confirm it. \`create_task\` is not a shortcut around that${steps ? ", and neither is a step list" : ""}: draft first, then create.`;
+
+const STEP_LINE =
+  "A step is one line of the plan this session keeps for itself: what you are doing now and in what order. `create_step`, `list_steps`, `get_step`, `update_step` and `delete_step` work on it. Nobody else sees it, nothing runs it, and it ends with the session.";
+
+function formatToolList(names: readonly string[]): string {
+  const quoted = names.map((name) => `\`${name}\``);
+  if (quoted.length <= 1) return quoted[0] ?? "";
+  return `${quoted.slice(0, -1).join(", ")} and ${quoted.at(-1)}`;
+}
+
+/**
+ * Board-tool guidance for `renderPlatformBlock`. When `tools` is omitted, every board line is
+ * included for backward compatibility; when `tools` is supplied, each line is gated on the board
+ * tools actually present in the session so sessions like Captain are not told to call tools they
+ * do not have.
+ */
+function platformBoardLines(tools?: readonly string[]): string[] {
+  const hasDraft = tools === undefined || tools.includes("draft_task");
+  const hasCreate = tools === undefined || tools.includes("create_task");
+  const hasComment = tools === undefined || tools.includes("comment_task");
+  const actTools = (
+    ["update_task", "comment_task", "finish_task"] as const
+  ).filter((name) => tools === undefined || tools.includes(name));
+  if (!hasDraft && !hasCreate && actTools.length === 0) return [];
+  const lines: string[] = [];
+  if (hasCreate && actTools.length > 0)
+    lines.push(
+      `- ${BOARD_TASK} \`create_task\` puts one there; ${formatToolList(actTools)} ${actTools.length === 1 ? "acts" : "act"} on it.`,
+    );
+  else if (hasCreate)
+    lines.push(`- ${BOARD_TASK} \`create_task\` puts one there.`);
+  else if (actTools.length > 0)
+    lines.push(
+      `- ${BOARD_TASK} ${formatToolList(actTools)} ${actTools.length === 1 ? "acts" : "act"} on it.`,
+    );
+  else lines.push(`- ${BOARD_TASK}`);
+  if (hasDraft)
+    lines.push(
+      hasCreate
+        ? `- ${draftRule(true)}`
+        : "- Work that changes files, runs a build or tests, needs the user to accept a result, or takes more than a couple of tool rounds is not chat work, and it is not a step either. Propose it with `draft_task` and let the user confirm it.",
+    );
+  if (hasDraft || hasCreate) {
+    lines.push(
+      "- A task runs in a fresh session that cannot see this conversation. Write its goal and acceptance for a reader who knows nothing else, put what is already settled in `decided`, and always give `base`: the branch, commit or `#N` its worktree starts from. Give `assignee` when the work is for another member of this group (never Captain); then that agent runs it, not you.",
+    );
+    lines.push(
+      "- In a group, you may draft or create tasks for yourself or assign them to another member of the same group (never Captain). Captain dispatches tracked board tasks through its own tool; when Captain speaks in a group chat, respond or coordinate as asked.",
+    );
+  }
+  if (hasComment)
+    lines.push(
+      "- Group vs. task boundary: discussions, decisions, and acceptance reviews stay in the group; execution logs and work output stay on the task. When commenting on a task from the group, pass `wake: false` (or say it in the group instead) for approvals, acknowledgements, or notes — leave `wake` unset only when you want the executor woken for rework.",
+    );
+  return lines;
+}
 
 /**
  * How eta expects artifacts to be used: the report goes in the artifact, the decision stays in
@@ -151,26 +210,17 @@ export function renderPlatformBlock(info: PlatformPromptInfo): string {
     lines.push(
       "What belongs in memory: durable decisions (core/topics), constraints nobody wrote down, expensive codebase lessons, and short-lived task/PR status in journal. What does not: facts easily re-derived from code or git history. Never modify human-authored `## pinned` lines.",
     );
+  const board = platformBoardLines(info.tools);
   lines.push("");
-  lines.push(
-    "A step and a task are two different things, and they are easy to confuse:",
-  );
-  lines.push(
-    "- A step is one line of the plan this session keeps for itself: what you are doing now and in what order. `create_step`, `list_steps`, `get_step`, `update_step` and `delete_step` work on it. Nobody else sees it, nothing runs it, and it ends with the session.",
-  );
-  lines.push(
-    `- ${BOARD_TASK} \`create_task\` puts one there; \`update_task\`, \`comment_task\` and \`finish_task\` act on it.`,
-  );
-  lines.push(`- ${draftRule(true)}`);
-  lines.push(
-    "- A task runs in a fresh session that cannot see this conversation. Write its goal and acceptance for a reader who knows nothing else, put what is already settled in `decided`, and always give `base`: the branch, commit or `#N` its worktree starts from. Give `assignee` when the work is for another member of this group (never Captain); then that agent runs it, not you.",
-  );
-  lines.push(
-    "- In a group, you may draft or create tasks for yourself or assign them to another member of the same group (never Captain). Captain dispatches tracked board tasks through its own tool; when Captain speaks in a group chat, respond or coordinate as asked.",
-  );
-  lines.push(
-    "- Group vs. task boundary: discussions, decisions, and acceptance reviews stay in the group; execution logs and work output stay on the task. When commenting on a task from the group, pass `wake: false` (or say it in the group instead) for approvals, acknowledgements, or notes — leave `wake` unset only when you want the executor woken for rework.",
-  );
+  if (board.length > 0) {
+    lines.push(
+      "A step and a task are two different things, and they are easy to confuse:",
+    );
+    lines.push(`- ${STEP_LINE}`);
+    lines.push(...board);
+  } else {
+    lines.push(STEP_LINE);
+  }
   lines.push("");
   lines.push("Working with others in a conversation:");
   lines.push(
@@ -407,7 +457,7 @@ function realmLines(mcpServers: readonly string[]): string[] {
     "Yourself, from code:",
     "- `eta.ask(prompt)` is a nested turn of this same model instance, you, with your tools and the session history so far. Concurrent calls (`Promise.all`) run in parallel, 5 at a time, and do not see each other; merge their answers in code.",
     "- `eta.platform.llm({ prompt, system? })` is the same model instance called bare: no tools, no history. Use it for a cheap transform (summarize, classify, extract) inside a loop.",
-    "- `eta.platform.<tool>` is every tool you have as a function, so a workflow can call `draft_task`, `mention` or `web_search` from code.",
+    "- `eta.platform.<tool>` is every tool you have as a function, so a workflow can call `draft_task`, `mention` or `publish_artifact` from code.",
     "",
     "Making tools:",
     '- When you write the same code a second time, make it a capability with `esmrunandkeep`: it saves the module, runs it once, and keeps it only if that run succeeds. Afterwards it is `import f from "eta:<name>"`. `list_capabilities` shows what exists in this session, the project and globally; look there before building.',

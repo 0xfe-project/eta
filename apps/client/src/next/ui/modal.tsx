@@ -2,11 +2,17 @@ import type { JSX, ViewStyle } from "nsh";
 import { cleanup, Overlay, signal, View } from "nsh";
 import { createDismissable } from "../../shared/dismissable";
 import { fade, fadeIn, fadeOut, motion, passing } from "../../shared/motion";
-import { colors, fill, focusRing, isDarkCanvas, row } from "../../shared/theme";
 import {
+  colors,
+  fill,
+  focusRing,
+  nextElevation,
+  row,
+} from "../../shared/theme";
+import {
+  border,
   control,
   layer,
-  nextShadow,
   radius,
   space,
   weight,
@@ -27,13 +33,13 @@ export function Modal(props: {
   headerActions?: JSX.Element;
   footer?: JSX.Element;
   testID?: string;
+  scroll?: boolean;
   panelStyle?: ViewStyle;
   children?: JSX.Element;
   onClose: () => void;
 }) {
   const c = colors();
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const el = () => nextElevation(c());
 
   const shade = passing();
   const lift = passing();
@@ -76,7 +82,7 @@ export function Modal(props: {
         <View
           style={{
             ...fill,
-            backgroundColor: c().scrim,
+            backgroundColor: el().scrim,
             ...shade.style(),
             pointerEvents: leaving() ? "none" : "auto",
           }}
@@ -90,10 +96,9 @@ export function Modal(props: {
             width: props.width ?? defaultModalWidth,
             maxWidth: "100%",
             // design-value: concept v73 .modal-dialog max-height is 82vh
-            maxHeight: "82%",
-            backgroundColor: c().canvas,
+            maxHeight: props.panelStyle?.height !== undefined ? "100%" : "82%",
+            ...el().popoverStyle,
             borderRadius: radius.lg,
-            boxShadow: [...shadowSet().float],
             overflow: "hidden",
             ...props.panelStyle,
             ...lift.style(),
@@ -138,7 +143,7 @@ export function Modal(props: {
                   role="button"
                   accessibilityLabel="Close"
                   onPress={close}
-                  hoverStyle={{ backgroundColor: c().selected }}
+                  hoverStyle={{ backgroundColor: el().cardHover }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
                     width: control.sm,
@@ -154,18 +159,34 @@ export function Modal(props: {
               </If>
             </View>
           </View>
-          <NextScroll
-            style={{
-              flexGrow: props.panelStyle?.height ? 1 : 0,
-              flexShrink: 1,
-              minHeight: 0,
-              paddingHorizontal: space[20],
-              paddingBottom: space[16],
-            }}
-            scrollbar={false}
+          <If
+            when={props.scroll !== false}
+            else={
+              <View
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  paddingHorizontal: space[20],
+                  paddingBottom: space[16],
+                }}
+              >
+                {props.children}
+              </View>
+            }
           >
-            {props.children}
-          </NextScroll>
+            <NextScroll
+              style={{
+                flexGrow: props.panelStyle?.height ? 1 : 0,
+                flexShrink: 1,
+                minHeight: 0,
+                paddingHorizontal: space[20],
+                paddingBottom: space[16],
+              }}
+              scrollbar={false}
+            >
+              {props.children}
+            </NextScroll>
+          </If>
           <If when={props.footer}>
             <View
               style={{
@@ -174,7 +195,9 @@ export function Modal(props: {
                 gap: space[8],
                 paddingVertical: space[12],
                 paddingHorizontal: space[20],
-                backgroundColor: c().surface,
+                backgroundColor: el().recessed,
+                borderTopWidth: el().isDark ? border.hair : 0,
+                borderColor: el().surfaceBorder,
                 flexShrink: 0,
               }}
             >

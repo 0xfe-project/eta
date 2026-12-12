@@ -1,0 +1,53 @@
+import type {
+  McpFileScope,
+  MemoryGovernanceScope,
+  UsageWindow,
+} from "@eta/client-contracts";
+
+/** Hierarchical `@tanstack/query-core` key factories shared across client domains. */
+export const queryKeys = {
+  usage: {
+    all: ["usage"] as const,
+    reports: () => ["usage", "report"] as const,
+    report: (window: UsageWindow, provider: string) =>
+      ["usage", "report", window, provider] as const,
+    subscriptions: () => ["usage", "subscriptions"] as const,
+  },
+  memory: {
+    all: ["memory"] as const,
+    scope: (scope: MemoryGovernanceScope, id: string) =>
+      ["memory", scope, id] as const,
+    overview: (
+      scope: MemoryGovernanceScope,
+      id: string,
+      includeArchived: boolean,
+    ) => ["memory", scope, id, "overview", includeArchived] as const,
+    search: (scope: MemoryGovernanceScope, id: string, query: string) =>
+      ["memory", scope, id, "search", query] as const,
+    topic: (scope: MemoryGovernanceScope, id: string, slug: string) =>
+      ["memory", scope, id, "topic", slug] as const,
+    month: (scope: MemoryGovernanceScope, id: string, month: string) =>
+      ["memory", scope, id, "month", month] as const,
+  },
+  projects: {
+    all: ["projects"] as const,
+    directory: (projectId: string, dirPath: string) =>
+      ["projects", "directory", projectId, dirPath] as const,
+    readFile: (projectId: string, path: string) =>
+      ["projects", "readFile", projectId, path] as const,
+    readPath: (projectId: string | undefined, path: string) =>
+      ["projects", "readPath", projectId ?? "", path] as const,
+  },
+  mcp: {
+    all: ["mcp"] as const,
+    serversAll: () => ["mcp", "servers"] as const,
+    servers: (scope: McpFileScope) =>
+      scope.kind === "global"
+        ? (["mcp", "servers", "global"] as const)
+        : (["mcp", "servers", "project", scope.projectId] as const),
+  },
+  attachments: {
+    all: ["attachments"] as const,
+    picture: (id: string) => ["attachments", "picture", id] as const,
+  },
+};

@@ -8,7 +8,7 @@ import type { Layout } from "../../components";
 import type { HostAddress } from "../../services/host";
 import type { AppearanceProps } from "./appearance";
 import type { SettingsSection } from "./overview";
-import { platform, signal, View } from "nsh";
+import { effect, platform, signal, View } from "nsh";
 import { useSavedHosts } from "../../app/saved-hosts";
 import {
   Button,
@@ -21,11 +21,11 @@ import {
 } from "../../components";
 import { EmptyState } from "../../components/empty-state";
 import { ListSkeleton } from "../../components/loading-skeleton";
-import { CloseButton } from "../../components/navigation-buttons";
 import { control, icon, space } from "../../components/tokens";
 import { uiText, useText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { createDismissable } from "../../shared/dismissable";
 import { AgentEditor } from "./agents/editor";
 import { Appearance } from "./appearance";
 import { ArchiveSettings } from "./archive";
@@ -58,13 +58,14 @@ import { AgentSetting } from "./setting-row";
 import { TaskSettings } from "./tasks";
 import { UpdateSettings } from "./updates/update";
 
-/** The Settings dialog off phones: its own two-column layout, wider than a form. */
-const settingsDialogWidth = 768;
-const settingsDialogHeight = 576;
+/** Max width of the right content pane in full-page desktop Settings. */
+const settingsContentMaxWidth = 768;
 
 export function Settings(
   props: AppearanceProps & {
     initial: SettingsSection;
+    /** Agent editor to open immediately ("new" or an agent id). */
+    initialAgent?: string;
     layout: Layout;
     onConnect: () => void;
     onSwitchHost?: (address: HostAddress) => void;
@@ -72,7 +73,7 @@ export function Settings(
     /** Start from a template instead: the workspace opens the template gallery; no link without it. */
     onTemplates?: () => void;
     /** Jump to the Plugins marketplace tab; no link without it. */
-    onOpenMarket?: () => void;
+    onOpenMarket?: (context?: { returnToNewAgent?: boolean }) => void;
     /** Jump to the Plugins page (optionally on a specific plugin); no link without it. */
     onOpenPlugins?: (plugin?: string) => void;
     /** Whether eta tells the user what waits, and how to change that. */
@@ -90,11 +91,27 @@ export function Settings(
   const sectionTitle = (name: SettingsSection) =>
     text(sections.find(([key]) => key === name)![2]);
   const section = signal<SettingsSection | undefined>(
-    props.layout === "phone" && props.initial === "Agents"
+    props.layout === "phone" &&
+      props.initial === "Agents" &&
+      !props.initialAgent
       ? undefined
       : props.initial,
   );
-  const agent = signal<string | undefined>(undefined);
+  const agent = signal<string | undefined>(props.initialAgent);
+  effect(() => {
+    const next = props.initial;
+    if (props.layout === "phone" && next === "Agents" && !props.initialAgent) {
+      return;
+    }
+    section.set(next);
+  });
+  effect(() => {
+    agent.set(props.initialAgent);
+  });
+  createDismissable({
+    onDismiss: props.onClose,
+    enabled: () => props.layout === "desktop",
+  });
   const provider = signal<ProviderSummary | undefined>(undefined);
   /** The add-source dialog: open on its first step (`true`) or on a preset's connect step. */
   const sources = signal<boolean | string>(false);
@@ -243,304 +260,324 @@ export function Settings(
         <If when={section()}>
           {(current) => (
             <View style={grow}>
-              <If when={phone() && !ownHeader(current())}>
-                <Header
-                  title={text("settings")}
-                  layout={props.layout}
-                  onBack={() => section.set(undefined)}
-                  backIconSize={icon.md}
-                />
-              </If>
-              <If
-                when={
-                  !ownHeader(current()) &&
-                  current() !== "Update" &&
-                  current() !== "Archived"
+              <View
+                style={
+                  props.layout === "desktop"
+                    ? {
+                        ...grow,
+                        width: "100%",
+                        maxWidth: settingsContentMaxWidth,
+                        alignSelf: "center",
+                      }
+                    : grow
                 }
               >
-                <SectionHeader
-                  title={sectionTitle(current())}
-                  count={sectionCount(current())}
-                  description={sectionHint(current())}
-                  phone={tall()}
-                >
-                  {actions(current())}
-                </SectionHeader>
-              </If>
-              <If when={current() === "Agents"}>
-                <If
-                  when={host.people().length}
-                  else={
-                    <EmptyState
-                      size="page"
-                      width="narrow"
-                      style={emptyStyle}
-                      status={agentsLoad.shown()}
-                      loading={<ListSkeleton label={uiText("loadingAgents")} />}
-                      error={{
-                        title: uiText("agentsDidNotLoad"),
-                        description: agentsLoad.why(),
-                        retry: agentsLoad.retry,
-                        retrying: agentsLoad.retrying(),
-                      }}
-                      empty={{
-                        art: "agents",
-                        title: uiText("settingsNoAgents"),
-                        description: uiText("settingsNoAgentsHint"),
-                        actions: [
-                          {
-                            label: uiText("newAgent"),
-                            icon: "plus",
-                            onPress: () => agent.set("new"),
-                          },
-                        ],
-                      }}
-                    />
-                  }
-                >
-                  <SmoothScroll style={grow} scrollbar={false}>
-                    <Each of={host.people()} key={(item) => item.id}>
-                      {(item) => (
-                        <AgentSetting
-                          agent={item()}
-                          avatar={props.layout === "tablet" ? 28 : undefined}
-                          phone={phone()}
-                          onPress={() => agent.set(item().id)}
-                        />
-                      )}
-                    </Each>
-                  </SmoothScroll>
+                <If when={phone() && !ownHeader(current())}>
+                  <Header
+                    title={text("settings")}
+                    layout={props.layout}
+                    onBack={() => section.set(undefined)}
+                    backIconSize={icon.md}
+                  />
                 </If>
-              </If>
-              <If when={current() === "Model services"}>
                 <If
-                  when={showingProvider()}
-                  else={
-                    <If
-                      when={sourceCount()}
-                      else={
-                        <EmptyState
-                          size="page"
-                          width="narrow"
-                          style={emptyStyle}
-                          status={sourcesLoad.shown()}
-                          loading={
-                            <ListSkeleton
-                              label={uiText("loadingModelSources")}
-                            />
-                          }
-                          error={{
-                            title: uiText("modelSourcesDidNotLoad"),
-                            description: sourcesLoad.why(),
-                            retry: sourcesLoad.retry,
-                            retrying: sourcesLoad.retrying(),
-                          }}
-                          empty={{
-                            art: "plug",
-                            title: uiText("noModelSources"),
-                            description: uiText("noModelSourcesHint"),
-                            actions: [
-                              {
-                                label: uiText("addEtaTokenPlan"),
-                                onPress: () => sources.set("eta"),
-                              },
-                            ],
-                          }}
-                        />
-                      }
-                    >
-                      <SmoothScroll style={grow} scrollbar={false}>
-                        <ModelSourceList
-                          summaries={summaries()}
-                          phone={phone()}
-                          onRef={sourceRef}
-                          onProvider={(item) => {
-                            returnTo = `source:${item.id}`;
-                            provider.set(item);
-                          }}
-                          onAccount={(id, name) => {
-                            returnTo = `account:${id}`;
-                            connector.set(name);
-                          }}
-                        />
-                      </SmoothScroll>
-                    </If>
+                  when={
+                    !ownHeader(current()) &&
+                    current() !== "Update" &&
+                    current() !== "Archived"
                   }
                 >
+                  <SectionHeader
+                    title={sectionTitle(current())}
+                    count={sectionCount(current())}
+                    description={sectionHint(current())}
+                    phone={tall()}
+                  >
+                    {actions(current())}
+                  </SectionHeader>
+                </If>
+                <If when={current() === "Agents"}>
                   <If
-                    when={connector()}
+                    when={host.people().length}
                     else={
-                      <ProviderDetail
-                        id={
-                          (provider() as ProviderSummary | undefined)?.id ?? ""
+                      <EmptyState
+                        size="page"
+                        width="narrow"
+                        style={emptyStyle}
+                        status={agentsLoad.shown()}
+                        loading={
+                          <ListSkeleton label={uiText("loadingAgents")} />
                         }
-                        phone={phone()}
-                        onClose={() => provider.set(undefined)}
+                        error={{
+                          title: uiText("agentsDidNotLoad"),
+                          description: agentsLoad.why(),
+                          retry: agentsLoad.retry,
+                          retrying: agentsLoad.retrying(),
+                        }}
+                        empty={{
+                          art: "agents",
+                          title: uiText("settingsNoAgents"),
+                          description: uiText("settingsNoAgentsHint"),
+                          actions: [
+                            {
+                              label: uiText("newAgent"),
+                              icon: "plus",
+                              onPress: () => agent.set("new"),
+                            },
+                          ],
+                        }}
                       />
                     }
                   >
-                    <SubscriptionDetail
-                      connector={connector()!}
-                      phone={phone()}
-                      onClose={() => connector.set(undefined)}
-                    />
+                    <SmoothScroll style={grow} scrollbar={false}>
+                      <Each of={host.people()} key={(item) => item.id}>
+                        {(item) => (
+                          <AgentSetting
+                            agent={item()}
+                            avatar={props.layout === "tablet" ? 28 : undefined}
+                            phone={phone()}
+                            onPress={() => agent.set(item().id)}
+                          />
+                        )}
+                      </Each>
+                    </SmoothScroll>
                   </If>
                 </If>
-              </If>
-              <If when={current() === "Machines"}>
-                <Machines
-                  machines={machines()}
-                  layout={props.layout}
-                  onTask={props.onTask}
-                  onBack={() => section.set(undefined)}
-                />
-              </If>
-              <If when={current() === "MCP servers"}>
-                <McpSettings
-                  layout={props.layout}
-                  onBack={() => section.set(undefined)}
-                />
-              </If>
-              <If when={current() === "Plugins"}>
-                <PluginSettings phone={phone()} />
-              </If>
-              <If when={current() === "External agents"}>
-                <If
-                  when={externalAgents().length || offlineMachines().length}
-                  else={
-                    <EmptyState
-                      size="page"
-                      width="narrow"
-                      style={emptyStyle}
-                      status={acpLoad.shown()}
-                      loading={
-                        <ListSkeleton label={uiText("loadingExternalAgents")} />
-                      }
-                      error={{
-                        title: uiText("externalAgentsDidNotLoad"),
-                        description: acpLoad.why(),
-                        retry: acpLoad.retry,
-                        retrying: acpLoad.retrying(),
-                      }}
-                      empty={{
-                        art: "terminal",
-                        title: uiText("settingsNoExternalAgents"),
-                        description: uiText("settingsNoExternalAgentsHint"),
-                        actions:
-                          host.can("acp.save") && acpTarget()
-                            ? [
+                <If when={current() === "Model services"}>
+                  <If
+                    when={showingProvider()}
+                    else={
+                      <If
+                        when={sourceCount()}
+                        else={
+                          <EmptyState
+                            size="page"
+                            width="narrow"
+                            style={emptyStyle}
+                            status={sourcesLoad.shown()}
+                            loading={
+                              <ListSkeleton
+                                label={uiText("loadingModelSources")}
+                              />
+                            }
+                            error={{
+                              title: uiText("modelSourcesDidNotLoad"),
+                              description: sourcesLoad.why(),
+                              retry: sourcesLoad.retry,
+                              retrying: sourcesLoad.retrying(),
+                            }}
+                            empty={{
+                              art: "plug",
+                              title: uiText("noModelSources"),
+                              description: uiText("noModelSourcesHint"),
+                              actions: [
                                 {
-                                  label: uiText("acpAddAgent"),
-                                  icon: "plus",
-                                  onPress: () => {
-                                    const target = acpTarget();
-                                    if (target)
-                                      acpForm.set({ machineId: target.id });
-                                  },
+                                  label: uiText("addEtaTokenPlan"),
+                                  onPress: () => sources.set("eta"),
                                 },
-                              ]
-                            : undefined,
-                      }}
-                    />
-                  }
-                >
-                  <SmoothScroll style={grow} scrollbar={false}>
-                    <ExternalAgentList
-                      lists={acpLists()}
-                      machines={machines()}
-                      onAgent={(machineId, item) =>
-                        acpAgent.set({ machineId, id: item.id })
+                              ],
+                            }}
+                          />
+                        }
+                      >
+                        <SmoothScroll style={grow} scrollbar={false}>
+                          <ModelSourceList
+                            summaries={summaries()}
+                            phone={phone()}
+                            onRef={sourceRef}
+                            onProvider={(item) => {
+                              returnTo = `source:${item.id}`;
+                              provider.set(item);
+                            }}
+                            onAccount={(id, name) => {
+                              returnTo = `account:${id}`;
+                              connector.set(name);
+                            }}
+                          />
+                        </SmoothScroll>
+                      </If>
+                    }
+                  >
+                    <If
+                      when={connector()}
+                      else={
+                        <ProviderDetail
+                          id={
+                            (provider() as ProviderSummary | undefined)?.id ??
+                            ""
+                          }
+                          phone={phone()}
+                          onClose={() => provider.set(undefined)}
+                        />
                       }
-                      onEdit={
-                        host.can("acp.save")
-                          ? (machineId, item) => editAcp(machineId, item.id)
-                          : undefined
+                    >
+                      <SubscriptionDetail
+                        connector={connector()!}
+                        phone={phone()}
+                        onClose={() => connector.set(undefined)}
+                      />
+                    </If>
+                  </If>
+                </If>
+                <If when={current() === "Machines"}>
+                  <Machines
+                    machines={machines()}
+                    layout={props.layout}
+                    onTask={props.onTask}
+                    onBack={() => section.set(undefined)}
+                  />
+                </If>
+                <If when={current() === "MCP servers"}>
+                  <McpSettings
+                    layout={props.layout}
+                    onBack={() => section.set(undefined)}
+                  />
+                </If>
+                <If when={current() === "Plugins"}>
+                  <PluginSettings phone={phone()} />
+                </If>
+                <If when={current() === "External agents"}>
+                  <If
+                    when={externalAgents().length || offlineMachines().length}
+                    else={
+                      <EmptyState
+                        size="page"
+                        width="narrow"
+                        style={emptyStyle}
+                        status={acpLoad.shown()}
+                        loading={
+                          <ListSkeleton
+                            label={uiText("loadingExternalAgents")}
+                          />
+                        }
+                        error={{
+                          title: uiText("externalAgentsDidNotLoad"),
+                          description: acpLoad.why(),
+                          retry: acpLoad.retry,
+                          retrying: acpLoad.retrying(),
+                        }}
+                        empty={{
+                          art: "terminal",
+                          title: uiText("settingsNoExternalAgents"),
+                          description: uiText("settingsNoExternalAgentsHint"),
+                          actions:
+                            host.can("acp.save") && acpTarget()
+                              ? [
+                                  {
+                                    label: uiText("acpAddAgent"),
+                                    icon: "plus",
+                                    onPress: () => {
+                                      const target = acpTarget();
+                                      if (target)
+                                        acpForm.set({ machineId: target.id });
+                                    },
+                                  },
+                                ]
+                              : undefined,
+                        }}
+                      />
+                    }
+                  >
+                    <SmoothScroll style={grow} scrollbar={false}>
+                      <ExternalAgentList
+                        lists={acpLists()}
+                        machines={machines()}
+                        onAgent={(machineId, item) =>
+                          acpAgent.set({ machineId, id: item.id })
+                        }
+                        onEdit={
+                          host.can("acp.save")
+                            ? (machineId, item) => editAcp(machineId, item.id)
+                            : undefined
+                        }
+                      />
+                    </SmoothScroll>
+                  </If>
+                </If>
+                <If when={current() === "Runtimes"}>
+                  <SmoothScroll style={grow} scrollbar={false}>
+                    <RuntimeList
+                      listing={runtimes}
+                      phone={phone()}
+                      onExternalAgent={(machineId, id) =>
+                        acpAgent.set({ machineId, id })
                       }
                     />
                   </SmoothScroll>
                 </If>
-              </If>
-              <If when={current() === "Runtimes"}>
-                <SmoothScroll style={grow} scrollbar={false}>
-                  <RuntimeList
-                    listing={runtimes}
+                <If when={current() === "Tasks"}>
+                  <TaskSettings phone={phone()} />
+                </If>
+                <If when={current() === "Memory"}>
+                  <MemorySettings phone={phone()} />
+                </If>
+                <If when={current() === "Chat channels"}>
+                  <ChannelSettings
                     phone={phone()}
-                    onExternalAgent={(machineId, id) =>
-                      acpAgent.set({ machineId, id })
+                    adding={addingChannel()}
+                    onAdd={() => addingChannel.set(true)}
+                    onAddClose={() => addingChannel.set(false)}
+                    onNetwork={() => section.set("Network")}
+                  />
+                </If>
+                <If when={current() === "Network"}>
+                  <NetworkSettings phone={phone()} />
+                </If>
+                <If when={current() === "Diagnostics"}>
+                  <DiagnosticsSettings
+                    layout={props.layout}
+                    onBack={() => section.set(undefined)}
+                  />
+                </If>
+                <If when={current() === "Archived"}>
+                  <ArchiveSettings phone={phone()} />
+                </If>
+                <If when={current() === "Notifications"}>
+                  <NotificationsPage
+                    phone={phone()}
+                    enabled={() => props.notifications?.enabled() ?? false}
+                    changeEnabled={(on) =>
+                      props.notifications?.changeEnabled(on)
                     }
                   />
-                </SmoothScroll>
-              </If>
-              <If when={current() === "Tasks"}>
-                <TaskSettings phone={phone()} />
-              </If>
-              <If when={current() === "Memory"}>
-                <MemorySettings phone={phone()} />
-              </If>
-              <If when={current() === "Chat channels"}>
-                <ChannelSettings
-                  phone={phone()}
-                  adding={addingChannel()}
-                  onAdd={() => addingChannel.set(true)}
-                  onAddClose={() => addingChannel.set(false)}
-                  onNetwork={() => section.set("Network")}
-                />
-              </If>
-              <If when={current() === "Network"}>
-                <NetworkSettings phone={phone()} />
-              </If>
-              <If when={current() === "Diagnostics"}>
-                <DiagnosticsSettings
-                  layout={props.layout}
-                  onBack={() => section.set(undefined)}
-                />
-              </If>
-              <If when={current() === "Archived"}>
-                <ArchiveSettings phone={phone()} />
-              </If>
-              <If when={current() === "Notifications"}>
-                <NotificationsPage
-                  phone={phone()}
-                  enabled={() => props.notifications?.enabled() ?? false}
-                  changeEnabled={(on) => props.notifications?.changeEnabled(on)}
-                />
-              </If>
-              <If when={current() === "Appearance"}>
-                <Appearance
-                  phone={phone()}
-                  showUiVersion={
-                    props.layout === "desktop" &&
-                    platform.os !== "ios" &&
-                    platform.os !== "android"
-                  }
-                  theme={props.theme}
-                  onTheme={props.onTheme}
-                  paletteId={props.paletteId}
-                  onPalette={props.onPalette}
-                  flavor={props.flavor}
-                  onFlavor={props.onFlavor}
-                  chatWidth={props.chatWidth}
-                  onChatWidth={props.onChatWidth}
-                  chatRail={props.chatRail}
-                  onChatRail={props.onChatRail}
-                  onFonts={props.onFonts}
-                  uiVersion={props.uiVersion}
-                  onUiVersion={props.onUiVersion}
-                />
-              </If>
-              <If when={current() === "Hosts"}>
-                <HostSettings
-                  phone={phone()}
-                  onConnect={props.onConnect}
-                  onSwitchHost={props.onSwitchHost}
-                />
-              </If>
-              <If when={current() === "Update"}>
-                <UpdateSettings
-                  onConnect={props.onConnect}
-                  layout={props.layout}
-                />
-              </If>
+                </If>
+                <If when={current() === "Appearance"}>
+                  <Appearance
+                    phone={phone()}
+                    showUiVersion={
+                      props.layout === "desktop" &&
+                      platform.os !== "ios" &&
+                      platform.os !== "android"
+                    }
+                    theme={props.theme}
+                    onTheme={props.onTheme}
+                    paletteId={props.paletteId}
+                    onPalette={props.onPalette}
+                    flavor={props.flavor}
+                    onFlavor={props.onFlavor}
+                    chatWidth={props.chatWidth}
+                    onChatWidth={props.onChatWidth}
+                    chatRail={props.chatRail}
+                    onChatRail={props.onChatRail}
+                    onFonts={props.onFonts}
+                    uiVersion={props.uiVersion}
+                    onUiVersion={props.onUiVersion}
+                  />
+                </If>
+                <If when={current() === "Hosts"}>
+                  <HostSettings
+                    phone={phone()}
+                    onConnect={props.onConnect}
+                    onSwitchHost={props.onSwitchHost}
+                  />
+                </If>
+                <If when={current() === "Update"}>
+                  <UpdateSettings
+                    onConnect={props.onConnect}
+                    layout={props.layout}
+                  />
+                </If>
+              </View>
             </View>
           )}
         </If>
@@ -570,8 +607,9 @@ export function Settings(
             onOpenMarket={
               props.onOpenMarket &&
               (() => {
+                const returnToNewAgent = value() === "new";
                 agent.set(undefined);
-                props.onOpenMarket?.();
+                props.onOpenMarket?.({ returnToNewAgent });
               })
             }
             onOpenPlugins={
@@ -649,12 +687,15 @@ export function Settings(
   );
   return (
     <If
-      when={props.layout !== "tablet"}
+      when={phone()}
       else={
-        <View style={{ ...grow, backgroundColor: c().canvas }}>
+        <View
+          testID="settings-page"
+          style={{ ...grow, backgroundColor: c().canvas }}
+        >
           <Header
             title={text("settings")}
-            layout="tablet"
+            layout={props.layout}
             background="canvas"
             leading={
               <Button
@@ -675,43 +716,27 @@ export function Settings(
     >
       <Modal
         title={text("settings")}
-        phone={phone()}
-        phonePage={phone()}
+        phone
+        phonePage
         hideHeader
-        width={settingsDialogWidth}
-        height={phone() ? "100%" : settingsDialogHeight}
+        height="100%"
         modalFocus
+        onEscape={() => {
+          if (section()) {
+            section.set(undefined);
+            return true;
+          }
+          return false;
+        }}
         onClose={props.onClose}
       >
-        <If
-          when={!phone()}
-          else={
-            <If when={!section()}>
-              <Header
-                title={text("settings")}
-                layout="phone"
-                onBack={props.onClose}
-                backIconSize={icon.md}
-              />
-            </If>
-          }
-        >
-          {/* The design's header: title at 11, a bare 16px X ending 11 from the edge. */}
+        <If when={!section()}>
           <Header
             title={text("settings")}
-            layout="desktop"
-            dialog
-            inset={space[12]}
-            end={space[12]}
-          >
-            <View style={grow} />
-            <CloseButton
-              size={control.sm}
-              iconSize={icon.md}
-              style={{ paddingHorizontal: 0 }}
-              onPress={props.onClose}
-            />
-          </Header>
+            layout="phone"
+            onBack={props.onClose}
+            backIconSize={icon.md}
+          />
         </If>
         {content()}
       </Modal>

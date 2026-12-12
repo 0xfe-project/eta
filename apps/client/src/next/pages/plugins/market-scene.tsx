@@ -6,18 +6,22 @@ import type {
   PluginResults,
 } from "@eta/client-contracts";
 import type { MarketPreviewTarget } from "./market-preview-modal";
-import { effect, openUrl, signal, untracked, View } from "nsh";
-import { formatLocale, uiText } from "../../../i18n";
+import { cleanup, effect, lifecycle, signal, untracked, View } from "nsh";
+import { formatLocale, uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { problemText } from "../../../services/problem-text";
+import { openExternalLink } from "../../../shared/browsers";
+import { settled } from "../../../shared/pending";
 import {
   avatarFill,
   avatarInitial,
+  buildMarketShelfItems,
   collectMarketSourceNames,
+  composioAddErrorText,
   composioAuthLabel,
-  composioToolkitKey,
+  filterMarketShelfItems,
   linkAndOpenComposio,
-  marketEntryKey,
-  marketHaystack,
+  marketCatalogDiagnostics,
   messageOfError,
   oldestCatalogUpdate,
 } from "../../../shared/plugins-logic";
@@ -26,6 +30,7 @@ import {
   focusRing,
   grow,
   isDarkCanvas,
+  nextElevation,
   row,
 } from "../../../shared/theme";
 import {
@@ -36,7 +41,13 @@ import {
   weight,
 } from "../../../shared/tokens";
 import { chunkRows } from "../../../shared/usage-format";
-import { NextScroll, NextText } from "../../ui";
+import {
+  Modal,
+  NextCardSkeleton,
+  NextEmptyState,
+  NextScroll,
+  NextText,
+} from "../../ui";
 import { MarketPreviewModal } from "./market-preview-modal";
 
 // design-value: concept v73 .mkt-col max-width is 1120px, 4-column shelf, 32px monogram logo
@@ -44,22 +55,27 @@ const marketMaxWidth = 1120;
 const shelfColumns = 4;
 const logoSize = 32;
 const initialLimit = 48;
-
-type ShelfItem =
-  | { kind: "composio"; key: string; toolkit: ComposioToolkit }
-  | { kind: "git"; key: string; entry: MarketEntry };
+// design-value: confirmation modal width
+const confirmModalWidth = 432;
+/** Poll Composio connection status after opening OAuth browser flow (about 3 minutes). */
+const POLL_MS = 3000;
+const POLL_LIMIT = 60;
 
 export function MarketScene(props: {
   catalog: MarketCatalog | undefined;
   loading: boolean;
+  error?: unknown;
   query: string;
   onReload: () => Promise<void>;
+  onClearCache: () => Promise<void>;
   onOpenInstalled: (name: string) => void;
   onSettings: () => void;
 }) {
   const host = useHost();
   const c = colors();
+  const text = useText();
   const isZh = () => formatLocale().startsWith("zh");
+  const marketSettled = settled(() => !props.loading);
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
@@ -73,9 +89,16 @@ export function MarketScene(props: {
   const previewError = signal("");
   const actionError = signal("");
   const busy = signal(false);
+  const disconnectingToolkit = signal<ComposioToolkit | undefined>(undefined);
 
   const isConnected = (slug: string) => connected().includes(slug);
   const isAdded = (slug: string) => added().includes(slug);
+
+  // Reset pagination when search query changes
+  effect(() => {
+    void props.query;
+    untracked(() => limit.set(initialLimit));
+  });
 
   async function refreshComposioState() {
     const [conn, add] = await Promise.all([
@@ -103,6 +126,42 @@ export function MarketScene(props: {
     if (add && Array.isArray(add.slugs)) added.set(add.slugs);
   }
 
+  // OAuth browser return polling for Composio
+  const waitingSlug = signal("");
+  let pollTimer: ReturnType<typeof setInterval> | undefined;
+  let polling = false;
+  function stopWaiting() {
+    clearInterval(pollTimer);
+    pollTimer = undefined;
+    waitingSlug.set("");
+  }
+  async function checkWaiting() {
+    const slug = waitingSlug();
+    if (!slug || polling) return;
+    polling = true;
+    try {
+      await refreshComposioState();
+    } finally {
+      polling = false;
+    }
+    if (waitingSlug() === slug && isConnected(slug)) stopWaiting();
+  }
+  function startWaiting(slug: string) {
+    stopWaiting();
+    waitingSlug.set(slug);
+    let attempts = 0;
+    pollTimer = setInterval(() => {
+      if (++attempts > POLL_LIMIT) stopWaiting();
+      else void checkWaiting();
+    }, POLL_MS);
+  }
+  cleanup(() => clearInterval(pollTimer));
+
+  effect(() => {
+    if (lifecycle() !== "active" || waitingSlug() === "") return;
+    untracked(() => void checkWaiting());
+  });
+
   let askedComposio = false;
   effect(() => {
     const hasToolkits = (props.catalog?.sources ?? []).some(
@@ -114,18 +173,23 @@ export function MarketScene(props: {
     }
   });
 
-  // Load MarketPreview when a Git MarketEntry is opened
+  // Load MarketPreview when a Git MarketEntry is opened; refresh Composio state when a toolkit is opened
   effect(() => {
     const target = previewTarget();
     untracked(() => {
       previewData.set(undefined);
       previewError.set("");
       actionError.set("");
-      if (
-        !target ||
-        target.kind !== "git" ||
-        target.entry.unsupported !== null
-      ) {
+      if (!target) {
+        previewLoading.set(false);
+        return;
+      }
+      if (target.kind === "composio") {
+        previewLoading.set(false);
+        void refreshComposioState();
+        return;
+      }
+      if (target.entry.unsupported !== null) {
         previewLoading.set(false);
         return;
       }
@@ -159,7 +223,8 @@ export function MarketScene(props: {
     busy.set(true);
     actionError.set("");
     try {
-      await linkAndOpenComposio(host, openUrl, toolkit.slug);
+      await linkAndOpenComposio(host, openExternalLink, toolkit.slug);
+      if (!isConnected(toolkit.slug)) startWaiting(toolkit.slug);
       void refreshComposioState();
     } catch (err) {
       actionError.set(messageOfError(err));
@@ -168,7 +233,7 @@ export function MarketScene(props: {
     }
   }
 
-  async function disconnectComposio(toolkit: ComposioToolkit) {
+  async function confirmDisconnectComposio(toolkit: ComposioToolkit) {
     if (busy()) return;
     busy.set(true);
     actionError.set("");
@@ -180,7 +245,9 @@ export function MarketScene(props: {
       );
       if (done.status === "ready") {
         connected.update((all) => all.filter((s) => s !== toolkit.slug));
+        disconnectingToolkit.set(undefined);
         previewTarget.set(undefined);
+        void refreshComposioState();
       } else {
         actionError.set(uiText("composioDisconnectFailed"));
       }
@@ -206,7 +273,7 @@ export function MarketScene(props: {
           all.includes(toolkit.slug) ? all : [...all, toolkit.slug],
         );
       } else {
-        actionError.set(uiText("composioAddFailed"));
+        actionError.set(composioAddErrorText(done.status));
       }
     } catch (err) {
       actionError.set(messageOfError(err));
@@ -261,52 +328,11 @@ export function MarketScene(props: {
 
   const sourceNames = () => collectMarketSourceNames(props.catalog);
   const updatedAt = () => oldestCatalogUpdate(props.catalog);
+  const diagnostics = () => marketCatalogDiagnostics(props.catalog);
 
-  const allItems = (): ShelfItem[] => {
-    const sources = props.catalog?.sources ?? [];
-    const items: ShelfItem[] = [];
-    for (const src of sources) {
-      for (const tk of src.toolkits ?? []) {
-        items.push({
-          kind: "composio",
-          key: composioToolkitKey(tk),
-          toolkit: tk,
-        });
-      }
-      for (const entry of src.entries ?? []) {
-        items.push({ kind: "git", key: marketEntryKey(entry), entry });
-      }
-    }
-    return items;
-  };
-
-  const filteredItems = (): ShelfItem[] => {
-    const q = props.query.trim().toLowerCase();
-    const src = sourceFilter();
-    return allItems().filter((item) => {
-      if (item.kind === "composio") {
-        const tk = item.toolkit;
-        if (src !== "__all__" && tk.sourceName !== src) return false;
-        if (!q) return true;
-        return marketHaystack(tk, () => [
-          tk.name,
-          tk.description,
-          tk.sourceName,
-          ...tk.categories,
-        ]).includes(q);
-      }
-      const entry = item.entry;
-      if (src !== "__all__" && entry.sourceName !== src) return false;
-      if (!q) return true;
-      return marketHaystack(entry, () => [
-        entry.name,
-        entry.description,
-        entry.author,
-        entry.sourceName,
-      ]).includes(q);
-    });
-  };
-
+  const allItems = () => buildMarketShelfItems(props.catalog);
+  const filteredItems = () =>
+    filterMarketShelfItems(allItems(), sourceFilter(), props.query);
   const visibleItems = () => filteredItems().slice(0, limit());
   const rows = () => chunkRows(visibleItems(), shelfColumns);
 
@@ -332,7 +358,7 @@ export function MarketScene(props: {
             gap: space[16],
           }}
         >
-          {/* Source filter tabs + catalog timestamp */}
+          {/* Source filter tabs + catalog timestamp + Clear cache */}
           <View
             style={{
               ...row,
@@ -385,62 +411,206 @@ export function MarketScene(props: {
               </Each>
             </View>
 
-            <NextText variant="caption" tone="faint" mono tabular>
-              {updatedAt()
-                ? isZh()
-                  ? `共 ${filteredItems().length} 项 · 目录更新于 ${updatedAt()}`
-                  : `${filteredItems().length} items · Updated ${updatedAt()}`
-                : isZh()
-                  ? `共 ${filteredItems().length} 项`
-                  : `${filteredItems().length} items`}
-            </NextText>
+            <View style={{ ...row, gap: space[8], alignItems: "center" }}>
+              <NextText variant="caption" tone="faint" mono tabular>
+                {updatedAt()
+                  ? isZh()
+                    ? `共 ${filteredItems().length} 项 · 目录更新于 ${updatedAt()}`
+                    : `${filteredItems().length} items · Updated ${updatedAt()}`
+                  : isZh()
+                    ? `共 ${filteredItems().length} 项`
+                    : `${filteredItems().length} items`}
+              </NextText>
+              <If when={updatedAt()}>
+                <View
+                  testID="next-market-clear-cache"
+                  role="button"
+                  focusable
+                  accessibilityLabel={uiText("marketClearCache")}
+                  onPress={() => void props.onClearCache()}
+                  hoverStyle={{ backgroundColor: c().selectedSoft }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    paddingVertical: space[2],
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.md,
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText variant="caption" tone="muted">
+                    {uiText("marketClearCache")}
+                  </NextText>
+                </View>
+              </If>
+            </View>
           </View>
+
+          {/* Market Source Diagnostics: Failed / Stale / Composio Key Notes */}
+          <Each of={diagnostics().failed} key={(s) => s.source.url}>
+            {(src) => (
+              <View
+                testID="next-market-source-error"
+                style={{
+                  ...row,
+                  justifyContent: "space-between",
+                  gap: space[12],
+                  paddingVertical: space[8],
+                  paddingHorizontal: space[12],
+                  borderRadius: radius.lg,
+                  backgroundColor: c().redFill,
+                }}
+              >
+                <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                  <NextText variant="small" tone="red" weight={weight.strong}>
+                    {uiText("marketSourceDidNotLoad", {
+                      name: src().source.name || src().source.url,
+                    })}
+                  </NextText>
+                  <If when={src().error}>
+                    <NextText variant="caption" tone="red">
+                      {problemText(src().error ?? "")}
+                    </NextText>
+                  </If>
+                </View>
+                <View
+                  role="button"
+                  focusable
+                  accessibilityLabel={uiText("retry")}
+                  onPress={() => void props.onReload()}
+                  hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.md,
+                    backgroundColor: c().canvas,
+                    boxShadow: [...shadowSet().btn],
+                    flexShrink: 0,
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText variant="caption" weight={weight.medium}>
+                    {uiText("retry")}
+                  </NextText>
+                </View>
+              </View>
+            )}
+          </Each>
+
+          <Each of={diagnostics().stale} key={(s) => s.source.url}>
+            {(src) => (
+              <NextText variant="caption" tone="muted">
+                {uiText("marketKeptCopy", {
+                  name: src().source.name || src().source.url,
+                  time: new Date(src().updatedAt ?? 0).toLocaleString(
+                    formatLocale(),
+                  ),
+                  reason: problemText(src().stale ?? ""),
+                })}
+              </NextText>
+            )}
+          </Each>
+
+          <Each of={diagnostics().composioNotes} key={(s) => s.source.url}>
+            {(src) => (
+              <View
+                testID="next-market-composio-note"
+                style={{
+                  ...row,
+                  justifyContent: "space-between",
+                  gap: space[12],
+                  paddingVertical: space[8],
+                  paddingHorizontal: space[12],
+                  borderRadius: radius.lg,
+                  ...nextElevation(c()).surfaceStyle,
+                }}
+              >
+                <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                  <NextText variant="small" weight={weight.strong}>
+                    {src().status === "needs_key"
+                      ? uiText("composioNeedsKey")
+                      : uiText("composioKeyRejected")}
+                  </NextText>
+                  <NextText variant="caption" tone="muted">
+                    {src().status === "needs_key"
+                      ? uiText("composioNeedsKeyHint")
+                      : uiText("composioKeyRejectedHint")}
+                  </NextText>
+                </View>
+                <View
+                  role="button"
+                  focusable
+                  accessibilityLabel={uiText("openPluginSettings")}
+                  onPress={props.onSettings}
+                  hoverStyle={{ backgroundColor: c().selected }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.md,
+                    backgroundColor: c().canvas,
+                    boxShadow: [...shadowSet().btn],
+                    flexShrink: 0,
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText variant="caption" weight={weight.medium}>
+                    {uiText("openPluginSettings")}
+                  </NextText>
+                </View>
+              </View>
+            )}
+          </Each>
 
           {/* 4-Column Product Shelf */}
           <If
             when={visibleItems().length > 0}
             else={
-              <View
-                style={{
-                  padding: space[32],
-                  backgroundColor: c().surface,
-                  borderRadius: radius.lg,
-                  alignItems: "center",
-                  gap: space[8],
+              <NextEmptyState
+                testID="next-market-empty"
+                size="page"
+                status={
+                  props.query.trim()
+                    ? "empty"
+                    : !marketSettled()
+                      ? "loading"
+                      : props.error
+                        ? "error"
+                        : "empty"
+                }
+                loading={
+                  <NextCardSkeleton
+                    label={uiText("loadingPlugins")}
+                    count={4}
+                  />
+                }
+                error={{
+                  title: uiText("marketSourceDidNotLoad", {
+                    name: isZh() ? "插件商城" : "Market",
+                  }),
+                  description: props.error
+                    ? problemText(props.error)
+                    : undefined,
+                  retry: () => void props.onReload(),
+                  retrying: props.loading,
                 }}
-              >
-                <NextText variant="small" tone="muted">
-                  {props.loading
-                    ? isZh()
-                      ? "正在加载插件商城…"
-                      : "Loading market catalog…"
-                    : isZh()
-                      ? "暂无可展示的商城插件"
-                      : "No market plugins available"}
-                </NextText>
-                <If when={!props.loading}>
-                  <View
-                    role="button"
-                    focusable
-                    accessibilityLabel={uiText("openPluginSettings")}
-                    onPress={props.onSettings}
-                    hoverStyle={{ backgroundColor: c().selected }}
-                    focusVisibleStyle={focusRing(c())}
-                    style={{
-                      paddingVertical: space[4],
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.md,
-                      backgroundColor: c().canvas,
-                      boxShadow: [...shadowSet().btn],
-                      cursor: "pointer",
-                    }}
-                  >
-                    <NextText variant="small" weight={weight.medium}>
-                      {uiText("openPluginSettings")}
-                    </NextText>
-                  </View>
-                </If>
-              </View>
+                empty={{
+                  icon: "plugins",
+                  title: props.query.trim()
+                    ? uiText("marketNothingFound", {
+                        query: props.query.trim(),
+                      })
+                    : text("nextNoMarketPlugins"),
+                  actions: !props.query.trim()
+                    ? [
+                        {
+                          label: uiText("openPluginSettings"),
+                          onPress: props.onSettings,
+                        },
+                      ]
+                    : undefined,
+                }}
+              />
             }
           >
             <View style={{ gap: space[12] }}>
@@ -510,6 +680,10 @@ export function MarketScene(props: {
                           item().kind === "git" &&
                           (item() as { kind: "git"; entry: MarketEntry }).entry
                             .installed === "this";
+                        const gitNameTaken = () =>
+                          item().kind === "git" &&
+                          (item() as { kind: "git"; entry: MarketEntry }).entry
+                            .installed === "other";
 
                         const openPreview = () => {
                           const cur = item();
@@ -529,27 +703,33 @@ export function MarketScene(props: {
                         const badge = () => {
                           if (unsupported())
                             return {
-                              label: isZh() ? "不支持" : "Unsupported",
+                              label: uiText("marketUnsupported"),
                               bg: "selected" as const,
                               fg: "mutedInk" as const,
                             };
                           if (compConnected())
                             return {
-                              label: isZh() ? "已连接" : "Connected",
+                              label: uiText("composioConnected"),
                               bg: "greenFill" as const,
                               fg: "green" as const,
                             };
                           if (compAdded())
                             return {
-                              label: isZh() ? "已添加" : "Added",
+                              label: uiText("composioAdded"),
                               bg: "greenFill" as const,
                               fg: "green" as const,
                             };
                           if (gitInstalled())
                             return {
-                              label: isZh() ? "已安装" : "Installed",
+                              label: uiText("marketInstalled"),
                               bg: "greenFill" as const,
                               fg: "green" as const,
+                            };
+                          if (gitNameTaken())
+                            return {
+                              label: uiText("marketNameTaken"),
+                              bg: "warningFill" as const,
+                              fg: "warningInk" as const,
                             };
                           return undefined;
                         };
@@ -570,15 +750,18 @@ export function MarketScene(props: {
                             accessibilityLabel={name()}
                             onPress={openPreview}
                             hoverStyle={{
-                              backgroundColor: c().canvas,
-                              boxShadow: [...shadowSet().float],
+                              ...nextElevation(c()).cardStyle,
+                              backgroundColor: nextElevation(c()).isDark
+                                ? nextElevation(c()).cardHover
+                                : c().canvas,
+                              boxShadow: [...nextElevation(c()).shadow.float],
                             }}
                             focusVisibleStyle={focusRing(c())}
                             style={{
                               flex: 1,
                               flexBasis: 0,
                               minWidth: 0,
-                              backgroundColor: c().surface,
+                              ...nextElevation(c()).surfaceStyle,
                               borderRadius: radius.lg,
                               padding: space[16],
                               justifyContent: "space-between",
@@ -608,8 +791,7 @@ export function MarketScene(props: {
                                       width: logoSize,
                                       height: logoSize,
                                       borderRadius: radius.lg,
-                                      backgroundColor: c().canvas,
-                                      boxShadow: [...shadowSet().btn],
+                                      ...nextElevation(c()).cardStyle,
                                       alignItems: "center",
                                       justifyContent: "center",
                                       flexShrink: 0,
@@ -691,7 +873,7 @@ export function MarketScene(props: {
                               >
                                 {footMeta()}
                               </NextText>
-                              <If when={!unsupported()}>
+                              <If when={!unsupported() && !gitNameTaken()}>
                                 <View
                                   role="button"
                                   accessibilityLabel={
@@ -706,19 +888,13 @@ export function MarketScene(props: {
                                                 toolkit: ComposioToolkit;
                                               }
                                             ).toolkit.auth === "none"
-                                          ? isZh()
-                                            ? "添加"
-                                            : "Add"
-                                          : isZh()
-                                            ? "连接"
-                                            : "Connect"
+                                          ? uiText("composioAdd")
+                                          : uiText("composioConnect")
                                       : gitInstalled()
                                         ? isZh()
                                           ? "打开"
                                           : "Open"
-                                        : isZh()
-                                          ? "安装"
-                                          : "Install"
+                                        : uiText("marketInstall")
                                   }
                                   onPress={() => {
                                     if (gitInstalled()) {
@@ -772,19 +948,13 @@ export function MarketScene(props: {
                                                 toolkit: ComposioToolkit;
                                               }
                                             ).toolkit.auth === "none"
-                                          ? isZh()
-                                            ? "添加"
-                                            : "Add"
-                                          : isZh()
-                                            ? "连接"
-                                            : "Connect"
+                                          ? uiText("composioAdd")
+                                          : uiText("composioConnect")
                                       : gitInstalled()
                                         ? isZh()
                                           ? "打开"
                                           : "Open"
-                                        : isZh()
-                                          ? "安装"
-                                          : "Install"}
+                                        : uiText("marketInstall")}
                                   </NextText>
                                 </View>
                               </If>
@@ -815,9 +985,11 @@ export function MarketScene(props: {
                   <View
                     role="button"
                     focusable
-                    accessibilityLabel={isZh() ? "显示更多" : "Show more"}
+                    accessibilityLabel={uiText("marketShowMore")}
                     onPress={() => limit.update((n) => n + initialLimit)}
-                    hoverStyle={{ backgroundColor: c().surface }}
+                    hoverStyle={{
+                      backgroundColor: nextElevation(c()).cardHover,
+                    }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       paddingVertical: space[4],
@@ -829,7 +1001,7 @@ export function MarketScene(props: {
                     }}
                   >
                     <NextText variant="small" weight={weight.medium}>
-                      {isZh() ? "显示更多" : "Show more"}
+                      {uiText("marketShowMore")}
                     </NextText>
                   </View>
                 </View>
@@ -864,7 +1036,7 @@ export function MarketScene(props: {
             }
             onClose={() => previewTarget.set(undefined)}
             onConnectComposio={(tk) => void connectComposio(tk)}
-            onDisconnectComposio={(tk) => void disconnectComposio(tk)}
+            onDisconnectComposio={(tk) => disconnectingToolkit.set(tk)}
             onAddComposio={(tk) => void addComposio(tk)}
             onRemoveComposio={(tk) => void removeComposio(tk)}
             onInstallGit={(entry) => void installGit(entry)}
@@ -873,6 +1045,82 @@ export function MarketScene(props: {
               props.onOpenInstalled(name);
             }}
           />
+        )}
+      </If>
+
+      {/* Disconnect Composio Confirmation Modal */}
+      <If when={disconnectingToolkit()}>
+        {(tk) => (
+          <Modal
+            testID="next-market-composio-disconnect-modal"
+            title={uiText("composioDisconnectTitle", { name: tk().name })}
+            width={confirmModalWidth}
+            onClose={() => {
+              if (!busy()) disconnectingToolkit.set(undefined);
+            }}
+            footer={
+              <View
+                style={{
+                  ...row,
+                  flex: 1,
+                  justifyContent: "flex-end",
+                  gap: space[8],
+                }}
+              >
+                <View
+                  role="button"
+                  focusable
+                  accessibilityLabel={uiText("cancel")}
+                  onPress={() => {
+                    if (!busy()) disconnectingToolkit.set(undefined);
+                  }}
+                  hoverStyle={{ backgroundColor: c().selectedSoft }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.md,
+                    backgroundColor: c().canvas,
+                    boxShadow: [...shadowSet().btn],
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText variant="small" weight={weight.medium}>
+                    {uiText("cancel")}
+                  </NextText>
+                </View>
+                <View
+                  testID="next-market-composio-disconnect-confirm"
+                  role="button"
+                  focusable
+                  accessibilityLabel={uiText("composioDisconnectConfirm")}
+                  onPress={() => void confirmDisconnectComposio(tk())}
+                  hoverStyle={{ opacity: opacity.muted }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.md,
+                    backgroundColor: c().red,
+                    opacity: busy() ? opacity.disabled : 1,
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText
+                    variant="small"
+                    tone="buttonInk"
+                    weight={weight.strong}
+                  >
+                    {uiText("composioDisconnectConfirm")}
+                  </NextText>
+                </View>
+              </View>
+            }
+          >
+            <NextText variant="small" tone="muted">
+              {uiText("composioDisconnectBody", { name: tk().name })}
+            </NextText>
+          </Modal>
         )}
       </If>
     </View>

@@ -4,9 +4,14 @@ import { Input } from "nsh/base";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import {
+  mergeMarketCatalog,
+  replaceMarketCatalogSource,
+} from "../../../shared/plugins-logic";
+import {
   colors,
   focusRing,
   grow,
+  nextElevation,
   nextSansFont,
   row,
   textFaces,
@@ -20,6 +25,7 @@ import {
   weight,
 } from "../../../shared/tokens";
 import { KubaiIcon, NextText, SegControl } from "../../ui";
+import { AddPluginModal } from "./add-plugin-modal";
 import { InstalledScene } from "./installed-scene";
 import { MarketScene } from "./market-scene";
 
@@ -29,6 +35,9 @@ type PluginScene = "local" | "market";
 const headerHeight = 44;
 const marketSearchWidth = 220;
 const marketSearchHeight = 26; // design-value: concept v73 .ln-search is 26px tall
+
+/** Last market catalog per host so switching away and back renders immediately. */
+const cachedCatalogs = new WeakMap<object, MarketCatalog>();
 
 export function PluginsPage(props: { onSettings: () => void }) {
   const host = useHost();
@@ -42,9 +51,16 @@ export function PluginsPage(props: { onSettings: () => void }) {
   const scene = signal<PluginScene>("local");
   const selectedPlugin = signal("");
   const marketQuery = signal("");
-  const catalog = signal<MarketCatalog | undefined>(undefined);
+  const catalog = signal<MarketCatalog | undefined>(cachedCatalogs.get(host));
   const marketLoading = signal(false);
+  const marketError = signal<unknown>(undefined);
   const installedRefreshing = signal(false);
+  const addOpen = signal(false);
+
+  const showCatalog = (next: MarketCatalog) => {
+    cachedCatalogs.set(host, next);
+    catalog.set(next);
+  };
 
   const installedCount = () => host.list<PluginView>("plugins").length;
   const marketCount = () =>
@@ -53,22 +69,34 @@ export function PluginsPage(props: { onSettings: () => void }) {
       0,
     );
 
-  async function loadCatalog() {
+  async function loadCatalog(options?: { preserveBefore?: boolean }) {
     if (marketLoading()) return;
+    const preserveBefore = options?.preserveBefore !== false;
     marketLoading.set(true);
+    marketError.set(undefined);
     try {
       const kept = await host.action(() =>
         host.call<MarketCatalog>("plugins", "marketCatalog", {
           mode: "cached",
         }),
       );
-      if (kept) catalog.set(kept);
+      if (kept) {
+        const merged = mergeMarketCatalog(kept, catalog(), preserveBefore);
+        if (
+          merged.sources.some((s) => s.entries !== null || s.toolkits != null)
+        ) {
+          showCatalog(merged);
+        } else {
+          catalog.set(merged);
+        }
+      }
       const urls = (kept?.sources ?? []).map((s) => s.source.url);
       if (urls.length === 0) {
         const result = await host.action(() =>
           host.call<MarketCatalog>("plugins", "marketCatalog", {}),
         );
-        if (result) catalog.set(result);
+        if (result) showCatalog(result);
+        else if (!catalog()) marketError.set(uiText("problemOffline"));
       } else {
         await Promise.all(
           urls.map(async (url) => {
@@ -77,20 +105,24 @@ export function PluginsPage(props: { onSettings: () => void }) {
                 source: url,
               }),
             );
-            const one = result?.sources.find((s) => s.source.url === url);
             const now = catalog();
-            if (!one || !now) return;
-            catalog.set({
-              ...now,
-              proxy: result!.proxy,
-              sources: now.sources.map((s) => (s.source.url === url ? one : s)),
-            });
+            if (!result || !now) return;
+            showCatalog(replaceMarketCatalogSource(now, result, url));
           }),
         );
       }
+    } catch (cause) {
+      marketError.set(cause);
     } finally {
       marketLoading.set(false);
     }
+  }
+
+  async function clearMarketCache() {
+    await host.action(() => host.call("plugins", "marketClearCache", {}));
+    cachedCatalogs.delete(host);
+    catalog.set(undefined);
+    await loadCatalog({ preserveBefore: false });
   }
 
   effect(() => {
@@ -152,6 +184,31 @@ export function PluginsPage(props: { onSettings: () => void }) {
         </View>
 
         <View style={{ ...row, gap: space[8] }}>
+          <If when={scene() === "local"}>
+            <View
+              testID="next-plugins-add-git-btn"
+              role="button"
+              focusable
+              accessibilityLabel={uiText("addFromGit")}
+              onPress={() => addOpen.set(true)}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                ...row,
+                height: control.sm,
+                paddingHorizontal: space[8],
+                borderRadius: radius.md,
+                gap: space[4],
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon name="plus" sm />
+              <NextText variant="caption" weight={weight.medium}>
+                {uiText("addFromGit")}
+              </NextText>
+            </View>
+          </If>
+
           <If when={scene() === "market"}>
             <View
               style={{
@@ -160,7 +217,7 @@ export function PluginsPage(props: { onSettings: () => void }) {
                 height: marketSearchHeight,
                 paddingHorizontal: space[8],
                 borderRadius: radius.lg,
-                backgroundColor: c().surface,
+                ...nextElevation(c()).surfaceStyle,
                 gap: space[4],
               }}
             >
@@ -257,8 +314,10 @@ export function PluginsPage(props: { onSettings: () => void }) {
           <MarketScene
             catalog={catalog()}
             loading={marketLoading()}
+            error={marketError()}
             query={marketQuery()}
             onReload={loadCatalog}
+            onClearCache={clearMarketCache}
             onOpenInstalled={(name) => {
               selectedPlugin.set(name);
               scene.set("local");
@@ -271,7 +330,12 @@ export function PluginsPage(props: { onSettings: () => void }) {
           selectedName={selectedPlugin()}
           onSelect={selectedPlugin.set}
           onOpenMarket={() => scene.set("market")}
+          onAddGit={() => addOpen.set(true)}
         />
+      </If>
+
+      <If when={addOpen()}>
+        <AddPluginModal onClose={() => addOpen.set(false)} />
       </If>
     </View>
   );

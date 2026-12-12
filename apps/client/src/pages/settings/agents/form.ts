@@ -7,8 +7,8 @@ import type {
   ModelThinking,
   ThinkingLevel,
 } from "@eta/client-contracts";
+import type { NewAgentStep } from "../../../shared/new-agent-draft";
 import {
-  AGENT_RUNTIMES,
   agentThinking,
   isExternalRuntime,
   keptLevel,
@@ -22,9 +22,17 @@ import { follow, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import {
   askRuntimes,
-  BUILTIN_RUNTIME_LABELS,
-  runtimeReason,
-} from "../runtimes/status";
+  externalModelPickerState,
+  externalRuntimeInfo,
+  preferredMachineId,
+  runtimeLabelFor,
+  runtimeListFor,
+} from "../../../shared/agent-runtimes";
+import {
+  clearNewAgentDraft,
+  readNewAgentDraft,
+  writeNewAgentDraft,
+} from "../../../shared/new-agent-draft";
 import { createAvatarDraw } from "./avatar";
 
 export interface AgentEditorProps {
@@ -46,27 +54,55 @@ export interface AgentEditorProps {
 export function createAgentForm(props: AgentEditorProps) {
   const host = useHost();
   const saved = props.id ? host.agent(props.id) : undefined;
-  const name = signal(saved?.name ?? "");
-  const instructions = signal(saved?.instructions ?? "");
-  const model = signal(saved?.model ?? "");
-  const runtime = signal<AgentRuntime>(saved?.runtime ?? "eta");
-  const persona = signal(
-    saved && !isExternalRuntime(saved.runtime) ? saved.persona : "",
+  const creating = !props.id;
+  const draft = creating ? readNewAgentDraft(host) : undefined;
+  const name = signal(saved?.name ?? draft?.name ?? "");
+  const instructions = signal(saved?.instructions ?? draft?.instructions ?? "");
+  const model = signal(saved?.model ?? draft?.model ?? "");
+  const runtime = signal<AgentRuntime>(
+    saved?.runtime ?? draft?.runtime ?? "eta",
   );
-  const plugins = signal(saved?.plugins ?? []);
-  const machineId = signal<string | null>(saved?.machineId ?? null);
-  const thinking = signal<ThinkingLevel | null>(saved?.thinkingLevel ?? null);
+  const persona = signal(
+    saved && !isExternalRuntime(saved.runtime)
+      ? saved.persona
+      : (draft?.persona ?? ""),
+  );
+  const plugins = signal(saved?.plugins ?? (draft ? [...draft.plugins] : []));
+  const machineId = signal<string | null>(
+    saved?.machineId ?? draft?.machineId ?? null,
+  );
+  const thinking = signal<ThinkingLevel | null>(
+    saved?.thinkingLevel ?? draft?.thinkingLevel ?? null,
+  );
   /** The level the last change of model or runtime cleared, because the new one does not take it. */
   const thinkingCleared = signal<ThinkingLevel | undefined>(undefined);
   const busy = signal(false);
-  const customPersona = signal(false);
+  const customPersona = signal(
+    creating ? (draft?.customPersona ?? false) : false,
+  );
+  const step = signal<NewAgentStep>(creating ? (draft?.step ?? 1) : 1);
   /** The machine's runtimes: undefined while it answers, null when it could not be asked. */
   const installed = signal<AgentRuntimeInfo[] | null | undefined>(undefined);
   /** A retry under way, and why the last one failed. */
   const probing = signal(false);
   const probeError = signal<string | undefined>(undefined);
   const models = useModels();
-  const creating = !props.id;
+  if (creating) {
+    effect(() => {
+      writeNewAgentDraft(host, {
+        name: name(),
+        instructions: instructions(),
+        model: model(),
+        runtime: runtime(),
+        persona: persona(),
+        plugins: [...plugins()],
+        machineId: machineId(),
+        thinkingLevel: thinking(),
+        customPersona: customPersona(),
+        step: step(),
+      });
+    });
+  }
   /** An agent's face is drawn and saved apart from the form: it needs no Save. */
   const avatar = props.id ? createAvatarDraw(props.id) : undefined;
   const phoneEditor = () => props.phone && !creating;
@@ -133,35 +169,13 @@ export function createAgentForm(props: AgentEditorProps) {
     runtime() === "eta" ||
     Boolean(machineId()) ||
     machines().length > 1;
-  /** Why a runtime cannot run here, or undefined when it can (or is not known yet). */
-  const runtimeReasonOf = (id: AgentRuntime) => {
-    const info = installed()?.find((item) => item.id === id);
-    return info ? runtimeReason(info) : undefined;
-  };
-  /**
-   * Every runtime to offer, the ones that can run here first and the rest after them: a runtime
-   * that cannot run stays in the list (the agent's own one is still readable there) but last.
-   */
-  const runtimeList = () => {
-    const all = [
-      ...new Set<AgentRuntime>([
-        ...AGENT_RUNTIMES,
-        ...(installed()?.map((item) => item.id) ?? []),
-        runtime(),
-      ]),
-    ];
-    return [
-      ...all.filter((id) => !runtimeReasonOf(id)),
-      ...all.filter((id) => runtimeReasonOf(id)),
-    ];
-  };
-  const external = () => installed()?.find((item) => item.id === runtime());
+  /** Every runtime to offer, the ones that can run here first and the rest after them. */
+  const runtimeList = () => runtimeListFor(installed(), runtime());
+  const external = () => externalRuntimeInfo(installed(), runtime());
   const runtimeLabel = (id: AgentRuntime) =>
-    id === "eta"
-      ? uiText("etaBuiltIn")
-      : (installed()?.find((item) => item.id === id)?.label ??
-        (BUILTIN_RUNTIME_LABELS as Record<string, string>)[id] ??
-        id);
+    runtimeLabelFor(id, installed(), uiText("etaBuiltIn"));
+  const modelPickerState = () =>
+    externalModelPickerState(installed(), probing(), runtime());
   const noModels = () => runtime() === "eta" && models().length === 0;
   const missingModel = () =>
     Boolean(model().trim()) &&
@@ -174,9 +188,20 @@ export function createAgentForm(props: AgentEditorProps) {
               (entry) => `${runtime()}:${entry.id}` === model(),
             ),
         ));
+  if (creating) {
+    effect(() => {
+      if (isExternalRuntime(runtime()) && machineId() === null) {
+        const preferred = preferredMachineId(machines());
+        if (preferred) machineId.set(preferred);
+      }
+    });
+  }
   effect(() => {
     const machine = machineId();
-    if (!host.can("agents.runtimes")) return;
+    if (!host.can("agents.runtimes")) {
+      installed.set([]);
+      return;
+    }
     let current = true;
     installed.set(undefined);
     probeError.set(undefined);
@@ -187,8 +212,11 @@ export function createAgentForm(props: AgentEditorProps) {
       (runtimes) => {
         if (current) installed.set(runtimes);
       },
-      () => {
-        if (current) installed.set(null);
+      (error) => {
+        if (current) {
+          installed.set(null);
+          probeError.set(problemText(error));
+        }
       },
     );
   });
@@ -202,13 +230,18 @@ export function createAgentForm(props: AgentEditorProps) {
       const runtimes = await askRuntimes(host, machine, true);
       if (machineId() === machine) installed.set(runtimes);
     } catch (error) {
-      probeError.set(problemText(error));
+      if (machineId() === machine) {
+        installed.set(null);
+        probeError.set(problemText(error));
+      }
     } finally {
       probing.set(false);
     }
   }
   function close() {
-    if (!busy()) props.onClose();
+    if (busy()) return;
+    if (creating) clearNewAgentDraft(host);
+    props.onClose();
   }
   /**
    * The levels an agent on this runtime and model can be set to: an eta model's from its
@@ -235,10 +268,8 @@ export function createAgentForm(props: AgentEditorProps) {
     if (isExternalRuntime(next)) {
       persona.set("");
       if (machineId() === null) {
-        const available = machines();
-        const preferred =
-          available.find((item) => item.kind === "primary") ?? available[0];
-        if (preferred) machineId.set(preferred.id);
+        const preferred = preferredMachineId(machines());
+        if (preferred) machineId.set(preferred);
       }
     }
     model.set("");
@@ -331,6 +362,7 @@ export function createAgentForm(props: AgentEditorProps) {
     saved,
     avatar,
     customPersona,
+    step,
     creating,
     phone: props.phone,
     tablet: Boolean(props.tablet),
@@ -348,6 +380,7 @@ export function createAgentForm(props: AgentEditorProps) {
     probing,
     probeError,
     reprobe,
+    modelPickerState,
     noModels,
     missingModel,
     chooseRuntime,

@@ -21,19 +21,21 @@ import type { InboxResponse, InteractionView } from "@eta/client-contracts";
 import type { AgentStore } from "../agents/store";
 import type { Engine } from "../conversations/engine";
 import type { ConversationStore } from "../conversations/store";
+import type { Timeline } from "../conversations/timeline";
 import type { Inbox } from "../inbox/inbox";
 import type { TaskBoard } from "./board";
 import type { TaskRunner } from "./runner";
 import type { TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
-import { linkedGroup } from "./group-wake";
+import { GROUP_WAKE_BUDGET, groupWakesSpent, linkedGroup } from "./group-wake";
 import { executorOf } from "./store";
 
 /** How long the maker has before the question goes to the user. */
 const ASK_OWNER_TIMEOUT_MS = 10 * 60_000;
 
 export interface TaskAsksDeps {
-  tasks: Pick<TaskStore, "get">;
+  tasks: Pick<TaskStore, "get" | "activity">;
+  timeline: Pick<Timeline, "countTaskWakes">;
   runs: Pick<TaskRunStore, "bySession">;
   agents: Pick<AgentStore, "get">;
   board: Pick<TaskBoard, "comment">;
@@ -98,7 +100,15 @@ export class TaskAsks {
     // Prefer waking the maker inside the task's currently linked group so it can
     // judge using the group's full conversation history. Fall back to an isolated
     // task consult run when there is no linked group or the maker left the group.
-    if (this.#wakeInGroup(route.task, route.makerId, interaction)) return;
+    const result = this.#wakeInGroup(route.task, route.makerId, interaction);
+    if (result === "woken") return;
+    if (result === "exhausted") {
+      this.#send(interaction, route.task, {
+        kind: "system",
+        why: "the task has used its automatic group wake budget",
+      });
+      return;
+    }
     this.#deps.runner.consult(
       route.task.id,
       route.makerId,
@@ -110,17 +120,20 @@ export class TaskAsks {
     task: TaskRecord,
     makerId: string,
     interaction: InteractionView,
-  ): boolean {
+  ): "woken" | "unavailable" | "exhausted" {
     const { conversations, engine } = this.#deps;
-    if (conversations === undefined || engine === undefined) return false;
+    if (conversations === undefined || engine === undefined)
+      return "unavailable";
     const group = linkedGroup(task, conversations);
-    if (group === undefined) return false;
+    if (group === undefined) return "unavailable";
+    if (groupWakesSpent(this.#deps, task.id, group.id) >= GROUP_WAKE_BUDGET)
+      return "exhausted";
     const inGroup = conversations
       .participants(group.id)
       .some((member) => member.agentId === makerId);
-    if (!inGroup) return false;
+    if (!inGroup) return "unavailable";
     const executorId = executorOf(task);
-    if (executorId === null) return false;
+    if (executorId === null) return "unavailable";
     const makerName = this.#deps.agents.get(makerId)?.name;
     const minutes = Math.max(1, Math.round(this.#timeoutMs / 60_000));
     const text = [
@@ -141,18 +154,19 @@ export class TaskAsks {
         text,
         mentions: [makerId],
         wake: [makerId],
+        wokeData: { taskWake: task.id },
         data: {
           event: "task_ask",
           taskId: task.id,
           interactionId: interaction.id,
         },
       });
-      return woke.includes(makerId);
+      return woke.includes(makerId) ? "woken" : "unavailable";
     } catch (error) {
       this.#deps.warn(
         `[eta] could not wake task maker in linked group ${group.id}; falling back to task consult: ${String(error)}`,
       );
-      return false;
+      return "unavailable";
     }
   }
 

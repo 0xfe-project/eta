@@ -1,7 +1,7 @@
-import type { EmptyStatus } from "../components/empty-state";
+import type { EmptyStatus } from "../shared/pending";
 import { cleanup, effect, signal, untracked } from "nsh";
-import { settled } from "../components/pending";
 import { uiText } from "../i18n";
+import { settled } from "../shared/pending";
 import { useHost } from "./host";
 
 // Whether what a region reads has arrived, is still on its way, or did not come (#378), so its

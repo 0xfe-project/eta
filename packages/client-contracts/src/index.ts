@@ -30,6 +30,7 @@ export * from "./plugins";
 export * from "./product";
 export * from "./providers";
 export * from "./routines";
+export type * from "./rpc";
 export * from "./run";
 export * from "./search";
 export * from "./skill-files";
@@ -40,6 +41,7 @@ export * from "./thinking";
 export type * from "./types";
 export { SERVICE_PROTOCOL } from "./types";
 export * from "./usage";
+export * from "./web-search";
 
 /** The existing hello payload, specialized without coupling the pipe to business types. */
 export type HelloFrame = WireHelloFrame<MountedPlugin, ViewDiagnostics>;

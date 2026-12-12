@@ -10,13 +10,13 @@ export type SettingsSectionId =
   | "plugins"
   | "channels"
   | "tasks"
+  | "memory"
   | "machines"
   | "runtimes"
   | "network"
   | "archived"
   | "appearance"
   | "notifications"
-  | "permissions"
   | "hosts"
   | "diagnostics"
   | "updates";
@@ -124,7 +124,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
       "bot",
     ],
   },
-  // Group 2: Workflow & Devices (5)
+  // Group 2: Workflow & Devices (6)
   {
     id: "tasks",
     legacyKey: "Tasks",
@@ -132,6 +132,23 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     icon: "tasks",
     group: "workflow",
     keywords: ["tasks", "draft", "timeout", "任务", "草案", "超时"],
+  },
+  {
+    id: "memory",
+    legacyKey: "Memory",
+    message: "memory",
+    icon: "file",
+    group: "workflow",
+    keywords: [
+      "memory",
+      "consolidate",
+      "trash",
+      "pinned",
+      "journal",
+      "记忆",
+      "整理",
+      "回收站",
+    ],
   },
   {
     id: "machines",
@@ -155,7 +172,17 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     message: "network",
     icon: "sliders",
     group: "workflow",
-    keywords: ["network", "web_fetch", "loopback", "private", "网络", "局域网"],
+    keywords: [
+      "network",
+      "web_search",
+      "searxng",
+      "search",
+      "loopback",
+      "private",
+      "网络",
+      "局域网",
+      "搜索",
+    ],
   },
   {
     id: "archived",
@@ -165,7 +192,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     group: "workflow",
     keywords: ["archived", "restore", "已归档", "恢复"],
   },
-  // Group 3: App & System (6)
+  // Group 3: App & System (5)
   {
     id: "appearance",
     legacyKey: "Appearance",
@@ -182,6 +209,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
       "uiVersion",
       "colorful",
       "minimalist",
+      "icon",
       "外观",
       "主题",
       "配色",
@@ -189,6 +217,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
       "界面风格",
       "多彩",
       "简约",
+      "图标",
       "字体",
     ],
   },
@@ -198,15 +227,16 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     message: "notifications",
     icon: "bell",
     group: "app",
-    keywords: ["notifications", "bell", "通知", "提醒"],
-  },
-  {
-    id: "permissions",
-    legacyKey: "Permissions",
-    message: "notificationsAndPermissions",
-    icon: "warning",
-    group: "app",
-    keywords: ["permissions", "macos", "权限", "隐私"],
+    keywords: [
+      "notifications",
+      "bell",
+      "permissions",
+      "macos",
+      "通知",
+      "提醒",
+      "权限",
+      "隐私",
+    ],
   },
   {
     id: "hosts",

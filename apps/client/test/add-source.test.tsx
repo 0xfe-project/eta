@@ -79,13 +79,13 @@ test("a refused key stays on Connect with the reason, and saves nothing", async 
 test("Back returns a step and Cancel leaves without saving", async () => {
   const app = await settings();
   await addSource(app, "OpenRouter");
-  await app.press("label:Back");
+  await app.press("role:dialog >> label:Back");
   expect(app.shows("label:Google AI Studio")).toBe(true);
   await app.press("label:Moonshot (China)");
   await app.type("label:Moonshot (China) API key", "sk-good");
   await app.press("label:Connect");
   await app.waitFor("text:2 selected");
-  await app.press("label:Back");
+  await app.press("role:dialog >> label:Back");
   expect(app.value("label:Moonshot (China) API key")).toBe("sk-good");
   await app.press("label:Cancel");
   expect(app.shows("label:Moonshot (China) API key")).toBe(false);

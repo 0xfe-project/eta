@@ -2,10 +2,9 @@ import type { ViewStyle } from "nsh";
 import type { HealthBarState } from "../../../shared/routines/automations";
 import type { KubaiIconName } from "../../ui/kubai-icon";
 import { signal, View } from "nsh";
-import { colors, focusRing, isDarkCanvas, row } from "../../../shared/theme";
+import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
   control,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -39,6 +38,7 @@ const btnQuietPadX = 7;
 export function TogglePill(props: {
   on: boolean;
   label: string;
+  disabled?: boolean;
   testID?: string;
   onToggle: () => void;
 }) {
@@ -48,9 +48,9 @@ export function TogglePill(props: {
       testID={props.testID}
       role="switch"
       accessibilityLabel={props.label}
-      accessibilityState={{ checked: props.on }}
+      accessibilityState={{ checked: props.on, disabled: props.disabled }}
       onPress={() => {
-        props.onToggle();
+        if (!props.disabled) props.onToggle();
       }}
       focusVisibleStyle={focusRing(c())}
       style={{
@@ -62,7 +62,8 @@ export function TogglePill(props: {
         backgroundColor: props.on ? c().button : c().strong,
         justifyContent: props.on ? "flex-end" : "flex-start",
         flexShrink: 0,
-        cursor: "pointer",
+        cursor: props.disabled ? "default" : "pointer",
+        opacity: props.disabled ? opacity.disabled : 1,
       }}
     >
       <View
@@ -186,8 +187,7 @@ export function AutoButton(props: {
 }) {
   const c = colors();
   const hovered = signal(false);
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const el = () => nextElevation(c());
 
   const baseStyle = (): ViewStyle => {
     switch (props.variant) {
@@ -196,14 +196,13 @@ export function AutoButton(props: {
           paddingVertical: props.compact ? space[4] : btnPadY,
           paddingHorizontal: props.compact ? space[8] : btnPadX,
           backgroundColor: c().button,
-          boxShadow: [...shadowSet().primary],
+          boxShadow: [...el().shadow.primary],
         };
       case "secondary":
         return {
           paddingVertical: props.compact ? space[2] : btnPadY,
           paddingHorizontal: props.compact ? space[8] : btnSecondaryPadX,
-          backgroundColor: c().canvas,
-          boxShadow: [...shadowSet().btn],
+          ...el().cardStyle,
         };
       case "quiet":
         return {
@@ -227,9 +226,9 @@ export function AutoButton(props: {
         // design-value: concept v73 .btn-primary:hover opacity is 0.88
         return { opacity: 0.88 };
       case "secondary":
-        return { backgroundColor: c().surface };
+        return { backgroundColor: el().cardHover };
       case "quiet":
-        return { backgroundColor: c().selectedSoft };
+        return { backgroundColor: el().cardHover };
       case "danger":
         return { backgroundColor: c().redFill };
     }

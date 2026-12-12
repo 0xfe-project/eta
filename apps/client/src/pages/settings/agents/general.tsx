@@ -2,12 +2,24 @@ import type { TextVariant } from "../../../components";
 import type { AgentForm } from "./form";
 import { isExternalRuntime, levelSupport } from "@eta/client-contracts";
 import { View } from "nsh";
-import { ActionItem, ActionMenu, Field, Label, row } from "../../../components";
+import {
+  ActionItem,
+  ActionMenu,
+  Button,
+  Field,
+  Label,
+  row,
+} from "../../../components";
 import { ModelSelect } from "../../../components/model-select";
-import { space } from "../../../components/tokens";
+import { Spinner } from "../../../components/spinner";
+import { control, icon, space } from "../../../components/tokens";
 import { localizedText, uiText } from "../../../i18n";
+import {
+  externalModelDisplayValue,
+  reasonText,
+  runtimeReason,
+} from "../../../shared/agent-runtimes";
 import { RuntimeHints } from "../runtimes/runtime-hints";
-import { reasonText, runtimeReason } from "../runtimes/status";
 import { WarningLine } from "../section";
 
 import { AvatarRow } from "./avatar";
@@ -44,6 +56,7 @@ export function AgentGeneral(props: {
     probing,
     probeError,
     reprobe,
+    modelPickerState,
     model,
     chooseModel,
     thinking,
@@ -88,45 +101,72 @@ export function AgentGeneral(props: {
   };
   function modelWarning() {
     return (
-      <If when={missingModel() || noModels()}>
+      <>
         <If
-          when={!creating}
-          else={
-            // The creator's hint is one 10px line: the muted reason, then the link in ink.
-            <View style={{ ...row, flexWrap: "wrap", columnGap: space[4] }}>
-              <Label variant="caption" tone="muted">
-                {missingModel()
-                  ? localizedText(
-                      "This model is no longer available. Choose another one.",
-                      "该模型已不可用，请选择其他模型。",
-                    )
-                  : localizedText("No models available.", "暂无可用模型。")}
-              </Label>
-              {modelWarningLink("caption", "ink")}
-            </View>
-          }
+          when={isExternalRuntime(runtime()) && modelPickerState() === "error"}
         >
-          <View style={{ alignItems: "flex-start", gap: space[2] }}>
-            <If
-              when={missingModel()}
-              else={
-                <Label variant="small" tone="muted">
-                  {localizedText("No models available.", "暂无可用模型。")}
-                </Label>
-              }
-            >
-              <WarningLine
-                outline
-                text={localizedText(
-                  "This model is no longer available. Choose another one.",
-                  "该模型已不可用，请选择其他模型。",
-                )}
-              />
-            </If>
-            {modelWarningLink("small", "mutedInk")}
+          <View
+            style={{
+              ...row,
+              gap: space[8],
+              alignItems: "center",
+              flexWrap: "wrap",
+            }}
+          >
+            <Label variant={creating ? "caption" : "small"} tone="red">
+              {probeError() || uiText("runtimeModelsLoadFailed")}
+            </Label>
+            <Button
+              label={uiText("runtimeRetry")}
+              tone="ghost"
+              size={control.sm}
+              labelTone="mutedInk"
+              busy={probing()}
+              style={{ paddingHorizontal: 0 }}
+              onPress={() => void reprobe()}
+            />
           </View>
         </If>
-      </If>
+        <If when={missingModel() || noModels()}>
+          <If
+            when={!creating}
+            else={
+              // The creator's hint is one 10px line: the muted reason, then the link in ink.
+              <View style={{ ...row, flexWrap: "wrap", columnGap: space[4] }}>
+                <Label variant="caption" tone="muted">
+                  {missingModel()
+                    ? localizedText(
+                        "This model is no longer available. Choose another one.",
+                        "该模型已不可用，请选择其他模型。",
+                      )
+                    : localizedText("No models available.", "暂无可用模型。")}
+                </Label>
+                {modelWarningLink("caption", "ink")}
+              </View>
+            }
+          >
+            <View style={{ alignItems: "flex-start", gap: space[2] }}>
+              <If
+                when={missingModel()}
+                else={
+                  <Label variant="small" tone="muted">
+                    {localizedText("No models available.", "暂无可用模型。")}
+                  </Label>
+                }
+              >
+                <WarningLine
+                  outline
+                  text={localizedText(
+                    "This model is no longer available. Choose another one.",
+                    "该模型已不可用，请选择其他模型。",
+                  )}
+                />
+              </If>
+              {modelWarningLink("small", "mutedInk")}
+            </View>
+          </If>
+        </If>
+      </>
     );
   }
   /**
@@ -254,46 +294,64 @@ export function AgentGeneral(props: {
           when={runtime() === "eta"}
           else={
             <If
-              when={external()?.models.length}
+              when={modelPickerState() === "loading"}
               else={
-                <Field
-                  label={uiText("model")}
-                  placeholder={uiText("runtimeDefault")}
-                  value={model()}
-                  onChange={chooseModel}
-                  style={fieldStyle()}
-                />
+                <If
+                  when={modelPickerState() === "select"}
+                  else={
+                    <Field
+                      label={uiText("model")}
+                      placeholder={uiText("runtimeDefault")}
+                      value={model()}
+                      onChange={chooseModel}
+                      style={fieldStyle()}
+                    />
+                  }
+                >
+                  <ActionMenu
+                    label={uiText("model")}
+                    popupWidth={modelMenuWidth}
+                    value={externalModelDisplayValue(
+                      runtime(),
+                      model(),
+                      external()?.models ?? [],
+                      uiText("runtimeDefault"),
+                    )}
+                    triggerStyle={selectStyle()}
+                  >
+                    <ActionItem
+                      label={uiText("runtimeDefault")}
+                      lines={1}
+                      checked={!model()}
+                      onSelect={() => chooseModel("")}
+                    />
+                    <Each
+                      of={external()?.models ?? []}
+                      key={(entry) => entry.id}
+                    >
+                      {(entry) => (
+                        <ActionItem
+                          label={entry().name}
+                          lines={1}
+                          checked={`${runtime()}:${entry().id}` === model()}
+                          onSelect={() =>
+                            chooseModel(`${runtime()}:${entry().id}`)
+                          }
+                        />
+                      )}
+                    </Each>
+                  </ActionMenu>
+                </If>
               }
             >
               <ActionMenu
                 label={uiText("model")}
-                popupWidth={modelMenuWidth}
-                value={
-                  external()?.models.find(
-                    (entry) => `${runtime()}:${entry.id}` === model(),
-                  )?.name ||
-                  model() ||
-                  uiText("runtimeDefault")
-                }
+                value={uiText("loadingModels")}
+                valueTone="muted"
+                leading={<Spinner size={icon.sm} tone="muted" />}
+                disabled
                 triggerStyle={selectStyle()}
-              >
-                <ActionItem
-                  label={uiText("runtimeDefault")}
-                  lines={1}
-                  checked={!model()}
-                  onSelect={() => chooseModel("")}
-                />
-                <Each of={external()?.models ?? []} key={(entry) => entry.id}>
-                  {(entry) => (
-                    <ActionItem
-                      label={entry().name}
-                      lines={1}
-                      checked={`${runtime()}:${entry().id}` === model()}
-                      onSelect={() => chooseModel(`${runtime()}:${entry().id}`)}
-                    />
-                  )}
-                </Each>
-              </ActionMenu>
+              />
             </If>
           }
         >

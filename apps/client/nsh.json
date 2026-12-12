@@ -98,6 +98,11 @@
       "github": "Fldicoahkiin/nsh-file-dialogs",
       "version": "^0.3.0"
     },
-    "nsh-fonts": "0.2.0"
+    "nsh-fonts": "0.2.0",
+    "nsh-browsers": {
+      "github": "AkaraChen/nsh-browsers",
+      "tag": "v0.1.1",
+      "version": "^0.1.1"
+    }
   }
 }

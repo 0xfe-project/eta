@@ -199,6 +199,7 @@ try {
       join(staging, "src/pages/chat/artifacts/system-share.ts"),
       `/** HarmonyOS has no nsh-extra build. Nothing shares there. */\nexport async function shareAvailable(): Promise<boolean> {\n  return false;\n}\nexport async function showShare(content: { title: string; files: string[] }): Promise<{ action: "dismissed" }> {\n  return { action: "dismissed" };\n}\n`,
     );
+
     const harmonyosLock = join(cwd, "harmonyos.nsh.lock");
     if (existsSync(harmonyosLock))
       copyFileSync(harmonyosLock, join(staging, "nsh.lock"));
@@ -236,6 +237,7 @@ try {
             github: "huacnlee/nsh-platform-harmonyos",
             tag: "v0.8.1",
           },
+          "nsh-browsers": meta.dependencies["nsh-browsers"],
           "nsh-directories": meta.dependencies["nsh-directories"],
           "nsh-fonts": meta.dependencies["nsh-fonts"],
         },

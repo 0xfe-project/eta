@@ -772,4 +772,129 @@ describe("realm calls and saved artifacts", () => {
       { id: "saved-2", artifactId: "a2", title: "Spec", version: 1 },
     ]);
   });
+
+  it("extracts direct publish_artifact refs and falls back cleanly for historical Antigravity call_mcp_tool rows", () => {
+    const steps = savedSteps({
+      thinking: "",
+      data: {
+        activity: [
+          {
+            id: "direct-1",
+            name: "publish_artifact",
+            input: { path: "dist", title: "Direct" },
+            status: "completed",
+            details: { artifactId: "a-direct", title: "Direct", version: 3 },
+          },
+          {
+            id: "hist-1",
+            name: "call_mcp_tool",
+            input: {
+              ServerName: "eta",
+              ToolName: "publish_artifact",
+              Arguments: { path: "dist", title: 'Q4 "Perf" 报告' },
+            },
+            output:
+              'Published "Q4 "Perf" 报告" as artifact art-hist-1, version 12 (1 files). The user can preview, share and download it. To revise it, publish again with artifactId "art-hist-1".',
+            status: "completed",
+          },
+          {
+            id: "hist-failed",
+            name: "call_mcp_tool",
+            input: { ServerName: "eta", ToolName: "publish_artifact" },
+            output:
+              'Published "Should Ignore" as artifact art-bad, version 1 (1 files).',
+            status: "failed",
+          },
+          {
+            id: "hist-other-server",
+            name: "call_mcp_tool",
+            input: { ServerName: "docs", ToolName: "publish_artifact" },
+            output:
+              'Published "Other Server" as artifact art-other, version 1 (2 files).',
+            status: "completed",
+          },
+          {
+            id: "hist-other-tool",
+            name: "call_mcp_tool",
+            input: { ServerName: "eta", ToolName: "search_artifacts" },
+            output:
+              'Published "Wrong Tool" as artifact art-wrong, version 1 (2 files).',
+            status: "completed",
+          },
+          {
+            id: "hist-bad-output",
+            name: "call_mcp_tool",
+            input: { ServerName: "eta", ToolName: "publish_artifact" },
+            output: "the root of the site has no index.html",
+            status: "completed",
+          },
+          {
+            id: "hist-with-details",
+            name: "call_mcp_tool",
+            input: { ServerName: "eta", ToolName: "publish_artifact" },
+            output:
+              'Published "Has Details" as artifact art-det, version 1 (2 files).',
+            details: { some: "other" },
+            status: "completed",
+          },
+        ],
+        process: [
+          { type: "tool", id: "direct-1" },
+          { type: "tool", id: "hist-1" },
+          { type: "tool", id: "hist-failed" },
+          { type: "tool", id: "hist-other-server" },
+          { type: "tool", id: "hist-other-tool" },
+          { type: "tool", id: "hist-bad-output" },
+          { type: "tool", id: "hist-with-details" },
+          { type: "text", text: "Done." },
+        ],
+      },
+    });
+
+    const refs = publishedRefs([
+      ...steps,
+      {
+        type: "tool",
+        id: "hist-running",
+        name: "call_mcp_tool",
+        input: { ServerName: "eta", ToolName: "publish_artifact" },
+        output: 'Published "Running" as artifact art-run, version 1 (1 files).',
+        status: "running",
+      },
+    ]);
+    expect(refs).toEqual([
+      { id: "direct-1", artifactId: "a-direct", title: "Direct", version: 3 },
+      {
+        id: "hist-1",
+        artifactId: "art-hist-1",
+        title: 'Q4 "Perf" 报告',
+        version: 12,
+      },
+    ]);
+
+    // Deduplicates cleanly against savedArtifacts(data).
+    expect(
+      uniqueArtifactRefs([
+        ...savedArtifacts({
+          artifacts: [
+            {
+              id: "saved-hist",
+              artifactId: "art-hist-1",
+              title: 'Q4 "Perf" 报告',
+              version: 12,
+            },
+          ],
+        }),
+        ...refs,
+      ]),
+    ).toEqual([
+      {
+        id: "saved-hist",
+        artifactId: "art-hist-1",
+        title: 'Q4 "Perf" 报告',
+        version: 12,
+      },
+      { id: "direct-1", artifactId: "a-direct", title: "Direct", version: 3 },
+    ]);
+  });
 });

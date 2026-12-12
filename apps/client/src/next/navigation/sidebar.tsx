@@ -3,6 +3,7 @@ import type {
   ConversationSummary,
   RoutineSummary,
 } from "@eta/client-contracts";
+import type { HostAddress } from "../../services/host";
 import type { Page } from "../../shared/routes";
 import type { KubaiIconName } from "../ui/kubai-icon";
 import { signal, View } from "nsh";
@@ -10,13 +11,20 @@ import { paneWidth } from "../../app/pane-width";
 import { PaneHandle } from "../../app/split-pane";
 import { uiText, useText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
+import { useLoadState } from "../../services/load-status";
 import { buildInboxItems } from "../../shared/inbox-items";
 import { messageTime } from "../../shared/message-time";
-import { colors, focusRing, grow, isDarkCanvas, row } from "../../shared/theme";
+import {
+  colors,
+  focusRing,
+  grow,
+  nextElevation,
+  row,
+} from "../../shared/theme";
 import {
   avatar,
+  border,
   control,
-  nextShadow,
   radius,
   space,
   weight,
@@ -24,11 +32,14 @@ import {
 import {
   CaptainBloomAvatar,
   KubaiIcon,
+  NextEmptyState,
+  NextListSkeleton,
   NextScroll,
   NextText,
   WinkfoldAvatar,
   WinkfoldAvatarStack,
 } from "../ui";
+import { NextHostSwitcher } from "./host-switcher";
 
 // design-value: collapsed desktop rail width for NextSidebar
 const collapsedRailWidth = 56;
@@ -39,6 +50,7 @@ const collapsedDotSize = 6;
 
 function NumBadge(props: { count: number; tone: "red" | "blue" | "warning" }) {
   const c = colors();
+  const el = () => nextElevation(c());
   return (
     <View
       style={{
@@ -59,8 +71,7 @@ function NumBadge(props: { count: number; tone: "red" | "blue" | "warning" }) {
         tabular
         weight={weight.bold}
         style={{
-          // design-value: white ink on saturated red/blue/warning numeric pill badge (.num-badge)
-          color: "#ffffff",
+          color: el().badgeInk,
         }}
       >
         {props.count}
@@ -117,8 +128,7 @@ function SidebarNavItem(props: {
 }) {
   const c = colors();
   const hovered = signal(false);
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const el = () => nextElevation(c());
 
   return (
     <View
@@ -132,7 +142,7 @@ function SidebarNavItem(props: {
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
       hoverStyle={
-        props.active ? undefined : { backgroundColor: c().selectedSoft }
+        props.active ? undefined : { backgroundColor: el().cardHover }
       }
       focusVisibleStyle={focusRing(c(), "inset")}
       style={{
@@ -141,8 +151,7 @@ function SidebarNavItem(props: {
         paddingVertical: space[4],
         paddingHorizontal: props.collapsed ? space[4] : space[8],
         borderRadius: radius.md,
-        backgroundColor: props.active ? c().canvas : "transparent",
-        boxShadow: props.active ? [...shadowSet().btn] : undefined,
+        ...(props.active ? el().cardStyle : { backgroundColor: "transparent" }),
         cursor: "pointer",
       }}
     >
@@ -182,8 +191,7 @@ function GroupChatRow(props: {
   const c = colors();
   const host = useHost();
   const hovered = signal(false);
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const el = () => nextElevation(c());
   const seeds = () =>
     props.group.participants
       .slice(0, 3)
@@ -203,7 +211,7 @@ function GroupChatRow(props: {
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
       hoverStyle={
-        props.active ? undefined : { backgroundColor: c().selectedSoft }
+        props.active ? undefined : { backgroundColor: el().cardHover }
       }
       focusVisibleStyle={focusRing(c(), "inset")}
       style={{
@@ -211,8 +219,7 @@ function GroupChatRow(props: {
         paddingHorizontal: space[8],
         borderRadius: radius.lg,
         gap: space[2],
-        backgroundColor: props.active ? c().canvas : "transparent",
-        boxShadow: props.active ? [...shadowSet().btn] : undefined,
+        ...(props.active ? el().cardStyle : { backgroundColor: "transparent" }),
         cursor: "pointer",
       }}
     >
@@ -260,8 +267,7 @@ function CollapsedGroupRow(props: {
 }) {
   const c = colors();
   const host = useHost();
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const el = () => nextElevation(c());
   const leadSeed = () => {
     const first = props.group.participants[0];
     return first
@@ -279,7 +285,7 @@ function CollapsedGroupRow(props: {
       accessibilityState={{ selected: props.active }}
       onPress={props.onPress}
       hoverStyle={
-        props.active ? undefined : { backgroundColor: c().selectedSoft }
+        props.active ? undefined : { backgroundColor: el().cardHover }
       }
       focusVisibleStyle={focusRing(c(), "inset")}
       style={{
@@ -290,8 +296,7 @@ function CollapsedGroupRow(props: {
         alignItems: "center",
         justifyContent: "center",
         borderRadius: radius.md,
-        backgroundColor: props.active ? c().canvas : "transparent",
-        boxShadow: props.active ? [...shadowSet().btn] : undefined,
+        ...(props.active ? el().cardStyle : { backgroundColor: "transparent" }),
         cursor: "pointer",
       }}
     >
@@ -322,7 +327,9 @@ export function NextSidebar(props: {
   onSelectConversation: (id: string) => void;
   onCreateGroup?: () => void;
   onSearch?: () => void;
-  onHostMenu?: () => void;
+  onSwitchHost?: (address: HostAddress) => void;
+  onAddHost: () => void;
+  onManageHosts: () => void;
 }) {
   const c = colors();
   const text = useText();
@@ -332,8 +339,7 @@ export function NextSidebar(props: {
       props.page === "plugins" ||
       props.page === "usage",
   );
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const el = () => nextElevation(c());
 
   const inboxCount = () =>
     buildInboxItems({
@@ -345,6 +351,7 @@ export function NextSidebar(props: {
   const lastCaptainReply = () => host.captainConversation()?.lastMessageAt;
   const captainWorking = () => host.captain()?.status === "working";
 
+  const groupsLoad = useLoadState({ targets: () => ["conversations"] });
   const groups = () =>
     host
       .conversations()
@@ -363,7 +370,9 @@ export function NextSidebar(props: {
         width: props.collapsed ? collapsedRailWidth : paneWidth("sidebar"),
         height: "100%",
         flexShrink: 0,
-        backgroundColor: c().surface,
+        backgroundColor: el().recessed,
+        borderRightWidth: el().isDark ? border.hair : 0,
+        borderColor: el().railBorder,
         padding: space[8],
         gap: space[8],
       }}
@@ -378,29 +387,11 @@ export function NextSidebar(props: {
         }}
       >
         <If when={!props.collapsed}>
-          <View
-            testID="next-host-btn"
-            role="button"
-            accessibilityLabel="ETA"
-            onPress={() =>
-              props.onHostMenu ? props.onHostMenu() : props.onNavigate("chat")
-            }
-            hoverStyle={{ backgroundColor: c().selected }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              ...row,
-              gap: space[4],
-              paddingVertical: space[4],
-              paddingHorizontal: space[8],
-              borderRadius: radius.md,
-              cursor: "pointer",
-            }}
-          >
-            <NextText variant="body" mono weight={weight.bold} tracking="caps">
-              ETA
-            </NextText>
-            <KubaiIcon name="down" sm tone="muted" />
-          </View>
+          <NextHostSwitcher
+            onSwitchHost={props.onSwitchHost}
+            onAddHost={props.onAddHost}
+            onManageHosts={props.onManageHosts}
+          />
         </If>
         <SidebarIconBtn
           testID="next-sidebar-collapse-btn"
@@ -417,7 +408,10 @@ export function NextSidebar(props: {
         accessibilityLabel={text("captain")}
         accessibilityState={{ selected: props.page === "captain" }}
         onPress={() => props.onNavigate("captain")}
-        hoverStyle={{ backgroundColor: c().selectedSoft }}
+        hoverStyle={{
+          backgroundColor: el().cardHover,
+          ...(el().isDark ? { borderColor: el().cardBorderHover } : {}),
+        }}
         focusVisibleStyle={focusRing(c())}
         style={{
           ...row,
@@ -426,8 +420,7 @@ export function NextSidebar(props: {
           paddingVertical: space[8],
           paddingHorizontal: props.collapsed ? space[4] : space[8],
           borderRadius: radius.lg,
-          backgroundColor: c().canvas,
-          boxShadow: [...shadowSet().btn],
+          ...el().cardStyle,
           flexShrink: 0,
           cursor: "pointer",
         }}
@@ -591,20 +584,51 @@ export function NextSidebar(props: {
             </If>
           </View>
         </View>
-        <NextScroll style={grow} scrollbar={false}>
-          <View style={{ gap: space[4], paddingVertical: space[2] }}>
-            <Each of={groups()} key={(item) => item.id}>
-              {(group) => (
-                <GroupChatRow
-                  group={group()}
-                  active={
-                    props.page === "chat" &&
-                    props.selectedConversation === group().id
+        <NextScroll
+          style={{ ...grow, marginHorizontal: -space[8] }}
+          scrollbar={false}
+        >
+          <View
+            style={{
+              gap: space[4],
+              paddingHorizontal: space[8],
+              paddingTop: space[4],
+              paddingBottom: space[8],
+            }}
+          >
+            <If
+              when={groups().length > 0}
+              else={
+                <NextEmptyState
+                  testID="next-sidebar-groups-empty"
+                  size="row"
+                  load={groupsLoad}
+                  loading={
+                    <NextListSkeleton
+                      label={uiText("loadingConversations")}
+                      compact
+                      rows={4}
+                    />
                   }
-                  onPress={() => props.onSelectConversation(group().id)}
+                  empty={{
+                    title: text("nextNoGroups"),
+                  }}
                 />
-              )}
-            </Each>
+              }
+            >
+              <Each of={groups()} key={(item) => item.id}>
+                {(group) => (
+                  <GroupChatRow
+                    group={group()}
+                    active={
+                      props.page === "chat" &&
+                      props.selectedConversation === group().id
+                    }
+                    onPress={() => props.onSelectConversation(group().id)}
+                  />
+                )}
+              </Each>
+            </If>
           </View>
         </NextScroll>
       </If>

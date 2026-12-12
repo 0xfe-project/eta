@@ -23,6 +23,7 @@ import type {
   RemoteSessions,
   RuntimeExtras,
   SessionMeta,
+  WebSearchSecretConfig,
   WebSocketEndpoint,
   WireService,
 } from "@eta/server";
@@ -204,7 +205,7 @@ import { UsageStore } from "./usage/store";
 import { Subscriptions } from "./usage/subscriptions";
 import { VERSION, VERSION_LINE } from "./version";
 import { Web } from "./web/service";
-import { webSessionTools } from "./web/tools";
+import { syncWebSearchSession, webSessionTools } from "./web/tools";
 import { widgetSessionTools } from "./widget/tools";
 
 /** What a test sets to move time by hand; a real host leaves all of it alone. */
@@ -382,10 +383,14 @@ export interface Product {
   /** The product's own WebSocket routes: the link daemons dial. */
   readonly endpoints: readonly WebSocketEndpoint[];
   /**
-   * What `web_fetch` may reach in private networks, from the config's `web.privateNetwork`
-   * (undefined: nothing). Applied to the next fetch; a host without the web tools ignores it.
+   * What IM channels and routine triggers may reach in private networks, from the config's
+   * `web.privateNetwork` (undefined: nothing).
    */
   setPrivateNetwork: (privateNetwork: PrivateNetworkConfig | undefined) => void;
+  /**
+   * Update `web_search` configuration from `web.search` in `config.json`.
+   */
+  setWebSearch: (webSearch: WebSearchSecretConfig | undefined) => void;
   /** Cut the links to other machines (the host is stopping). */
   close: () => Promise<void>;
 }
@@ -437,8 +442,8 @@ export function createProduct(options: {
   /** Tests only: override cloud VM detection for direct endpoint discovery. */
   onCloudVm?: boolean | undefined;
   /**
-   * `web_fetch` and `web_search`, run in this process. Absent means neither tool; `{}` is both,
-   * searching with the SearXNG the host runs itself where a prebuilt one exists.
+   * `web_search`, run in this process. Absent means no tool; `{}` enables `web_search` when
+   * configured in `config.json` (or `--searxng-url`).
    */
   web?: Omit<WebOptions, "warn"> | undefined;
   /** The external runtimes the primary machine has, with their models, for the agent editor. */
@@ -664,8 +669,10 @@ export function createProduct(options: {
       (taskId) => taskRows.get(taskId)?.originConversationId,
     ),
   });
+  let closed = false;
   // A model request ended, for a session of this host or of a daemon: count it.
   const generated = (meta: SessionMeta, message: AssistantMessage): void => {
+    if (closed) return;
     try {
       const run = runRows.bySession(meta.id);
       usage.record({
@@ -698,6 +705,7 @@ export function createProduct(options: {
       ),
   );
   const runUsage: RunUsageSink = (owner, reported) => {
+    if (closed) return;
     const meta = {
       id: owner.sessionId,
       createdAt: 0,
@@ -1360,7 +1368,7 @@ export function createProduct(options: {
     sessionStamp: (conversationId) =>
       `${made.captain?.memoryEnabled({ conversationId }) === false ? ":memory-paused" : ""}:base:${
         captainStore.latestPrompt("global", "base")?.version ?? 0
-      }`,
+      }:web:${web?.searchable === true ? 1 : 0}`,
     runHooks,
     channelFile,
     messaged: userSaid,
@@ -1815,6 +1823,7 @@ export function createProduct(options: {
 
   const taskAsks = new TaskAsks({
     tasks: taskRows,
+    timeline,
     runs: runRows,
     agents,
     board,
@@ -1982,6 +1991,8 @@ export function createProduct(options: {
         },
         isCaptain: (agentId) => captain.identity()?.agentId === agentId,
         agentName: (agentId) => agents.get(agentId)?.name,
+        conversationArtifactPublished: (conversationId, agentId, artifact) =>
+          engine.artifactPublished(conversationId, agentId, artifact),
       }),
     },
     {
@@ -2000,7 +2011,21 @@ export function createProduct(options: {
     {
       askObserve: (meta: SessionMeta) => inbox.askObserve(originOf(meta)),
     },
-    ...(web === undefined ? [] : [{ sessionTools: webSessionTools(web) }]),
+    ...(web === undefined
+      ? []
+      : [
+          {
+            sessionTools: webSessionTools(web),
+            sessionAttach: ({ meta, session }) => {
+              if (syncWebSearchSession(session, web)) {
+                warn(
+                  `[eta] session ${meta.id}: took disabled web_search off its pin`,
+                );
+              }
+              return Promise.resolve();
+            },
+          } satisfies SessionHooks,
+        ]),
     { sessionTools: widgetSessionTools() },
     runTracer(diagnostics),
   ];
@@ -2098,12 +2123,19 @@ export function createProduct(options: {
     remote: router,
     endpoints: [hub.endpoint],
     setPrivateNetwork: (privateNetwork) => {
-      web?.setPrivateNetwork(privateNetwork);
       rssTriggers.setPrivateNetwork(privateNetwork);
       webMonitorTriggers.setPrivateNetwork(privateNetwork);
       channels.setPrivateNetwork(privateNetwork);
     },
+    setWebSearch: (webSearch) => {
+      if (web === undefined) return;
+      web.setSearchConfig(webSearch);
+      for (const managed of running?.sessions.openSessions() ?? []) {
+        syncWebSearchSession(managed.session, web);
+      }
+    },
     close: async () => {
+      closed = true;
       // Before anything closes: a startup reconcile still running must not publish a route now.
       remoteAccess.close();
       await exporter.close();

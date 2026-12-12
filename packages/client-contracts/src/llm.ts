@@ -208,3 +208,13 @@ export interface LlmArgs {
   setEnabled: { id: string; enabled: boolean };
   remove: { id: string };
 }
+
+export interface LlmResults {
+  refresh: Record<string, never>;
+  loginStart: { login: LlmLogin };
+  loginPoll: { login: LlmLogin };
+  loginSubmit: { login: LlmLogin };
+  loginCancel: Record<string, never>;
+  setEnabled: Record<string, never>;
+  remove: Record<string, never>;
+}

@@ -15,6 +15,7 @@ import {
 import { signal, View } from "nsh";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { useLoadState } from "../../../services/load-status";
 import { problemText } from "../../../services/problem-text";
 import {
   acpMachines,
@@ -23,7 +24,7 @@ import {
 } from "../../../shared/settings-builders";
 import { row } from "../../../shared/theme";
 import { space } from "../../../shared/tokens";
-import { Modal, NextText } from "../../ui";
+import { Modal, NextEmptyState, NextListSkeleton, NextText } from "../../ui";
 import {
   SetButton,
   SetFormField,
@@ -55,6 +56,7 @@ export function ExternalAgentsSection() {
   const text = useText();
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
 
+  const acpLoad = useLoadState({ targets: () => ["acp"] });
   const machines = () => host.list<MachineView>("machines");
   const lists = () =>
     host.section<Record<string, AcpMachineList>>("acp", "machines") ?? {};
@@ -77,6 +79,7 @@ export function ExternalAgentsSection() {
     | { tone: "green" | "warning" | "red"; text: string; detail?: string }
     | undefined
   >(undefined);
+  const listError = signal("");
 
   function openModal(mId?: string, ag?: AcpAgentView) {
     problems.set({});
@@ -195,13 +198,16 @@ export function ExternalAgentsSection() {
   async function deleteAgent(mId: string, id: string) {
     if (busy()) return;
     busy.set(true);
+    listError.set("");
     try {
       await host.call("acp", "delete", { machineId: mId, id });
       if (editing()?.id === id && editing()?.machineId === mId) {
         modalOpen.set(false);
       }
     } catch (cause) {
-      banner.set({ tone: "red", text: problemText(cause) });
+      const msg = problemText(cause);
+      if (modalOpen()) banner.set({ tone: "red", text: msg });
+      else listError.set(msg);
     } finally {
       busy.set(false);
     }
@@ -223,7 +229,7 @@ export function ExternalAgentsSection() {
             label={uiText("acpAddAgent")}
             tone="primary"
             icon="plus"
-            disabled={!host.can("acp.save") && orderedMachines().length === 0}
+            disabled={!host.can("acp.save") || orderedMachines().length === 0}
             onPress={() => openModal()}
           />
         }
@@ -233,7 +239,19 @@ export function ExternalAgentsSection() {
         when={groups().length}
         else={
           <SetSection title={text("externalAgents")}>
-            <SetRow description={uiText("settingsNoExternalAgents")} />
+            <NextEmptyState
+              testID="next-settings-acp-empty"
+              size="card"
+              load={acpLoad}
+              loading={
+                <NextListSkeleton
+                  label={uiText("loadingAgents")}
+                  compact
+                  rows={3}
+                />
+              }
+              empty={{ title: uiText("settingsNoExternalAgents") }}
+            />
           </SetSection>
         }
       >
@@ -321,6 +339,10 @@ export function ExternalAgentsSection() {
             </SetSection>
           )}
         </Each>
+      </If>
+
+      <If when={listError()}>
+        {(msg) => <SetStatusBanner tone="red" text={msg()} />}
       </If>
 
       <If when={modalOpen()}>

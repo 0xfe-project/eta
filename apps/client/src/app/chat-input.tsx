@@ -8,7 +8,7 @@ import type { DocNode } from "@eta/client-contracts/composer-doc";
 import type { PasteRange } from "@eta/client-contracts/composer-draft";
 import type { MenuItem } from "@eta/client-contracts/composer-menu";
 import type { ViewStyle } from "nsh";
-import type { Outgoing } from "../pages/chat/composer-draft";
+import type { Outgoing } from "../shared/composer-draft";
 import { MAX_ATTACHMENTS } from "@eta/client-contracts";
 import { DOC_NODES, isBlankDoc } from "@eta/client-contracts/composer-doc";
 import {
@@ -27,17 +27,18 @@ import {
   submitKeys,
 } from "../components/eta-editor";
 import { uiText } from "../i18n";
+import { useHost } from "../services/host";
 import {
   drainOutbox,
   openComposerDraft,
   placedNow,
-} from "../pages/chat/composer-draft";
-import { attachmentsOf } from "../pages/chat/held-messages";
-import { activeReply } from "../pages/chat/member-status";
-import { deliveries, waitsForOf } from "../pages/chat/outbox";
-import { useHost } from "../services/host";
+  retryOutgoing,
+} from "../shared/composer-draft";
+import { toggleStickyRecipient } from "../shared/composer-recipients";
+import { activeReply } from "../shared/member-status";
+import { attachmentsOf, deliveries, waitsForOf } from "../shared/outbox";
 
-export { openComposerDraft };
+export { openComposerDraft, retryOutgoing };
 
 /** Quotes already put in a draft: a composer made again (the chat opened again) skips them. */
 const quoted = new WeakSet<object>();
@@ -353,11 +354,7 @@ export function createChatInput(options: ChatInputOptions) {
   });
 
   function toggleRecipient(id: string) {
-    const selected = target().ids;
-    const next = selected.includes(id)
-      ? selected.filter((entry) => entry !== id)
-      : [...selected, id];
-    edit({ sticky: next.length ? next : undefined });
+    edit({ sticky: toggleStickyRecipient(target().ids, id) });
   }
 
   function setStickyEveryone(everyone: boolean) {

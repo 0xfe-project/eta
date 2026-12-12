@@ -1,4 +1,9 @@
-import type { AccessibilityRole, AccessibilityState, ViewStyle } from "nsh";
+import type {
+  AccessibilityRole,
+  AccessibilityState,
+  PressEvent,
+  ViewStyle,
+} from "nsh";
 import { signal } from "nsh";
 import { canHover } from "../../components/menu";
 import { colors, focusRing } from "../../components/theme";
@@ -14,7 +19,7 @@ interface PressableOptions {
   checked?: () => boolean | "mixed" | undefined;
   focusRingKind?: "ring" | "inset";
   hoverBackground?: () => string | undefined;
-  onPress?: () => void;
+  onPress?: (event: PressEvent) => void;
   onPressDown?: () => void;
   onPressUp?: () => void;
 }
@@ -38,8 +43,8 @@ export function createPressable(options: PressableOptions) {
     checked: options.checked?.(),
   });
 
-  const press = () => {
-    if (interactive()) options.onPress?.();
+  const press = (event: PressEvent) => {
+    if (interactive()) options.onPress?.(event);
   };
   const pressDown = () => {
     if (interactive()) options.onPressDown?.();

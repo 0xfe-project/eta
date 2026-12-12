@@ -10,7 +10,11 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ProviderConfigStore, revisionOf } from "../src/providers/store";
+import {
+  ProviderConfigStore,
+  revisionOf,
+  webSearchSecretOf,
+} from "../src/providers/store";
 
 const roots: string[] = [];
 
@@ -434,5 +438,59 @@ describe("the private-network list (web.privateNetwork)", () => {
         view.revision,
       ),
     ).rejects.toThrow("invalid_config");
+  });
+
+  it("manages web.search modes and masks API keys in public views", async () => {
+    const dir = await scratch();
+    const path = join(dir, "config.json");
+    const store = new ProviderConfigStore({ path });
+
+    let view = await store.view();
+    expect(view.webSearch).toBeUndefined();
+
+    // Enable built-in SearXNG
+    view = await store.setWebSearch({ mode: "searxng" }, view.revision);
+    expect(view.webSearch).toEqual({ mode: "searxng", hasApiKey: false });
+
+    // Switch to third-party provider and save an API key
+    view = await store.setWebSearch(
+      { mode: "provider", provider: "brave", apiKey: "  BSA-secret-123  " },
+      view.revision,
+    );
+    expect(view.webSearch).toEqual({
+      mode: "provider",
+      provider: "brave",
+      hasApiKey: true,
+      configuredProviders: ["brave"],
+    });
+    expect(JSON.stringify(view)).not.toContain("BSA-secret-123");
+
+    // Host secret reader sees the trimmed API key
+    const { config } = await store.read();
+    expect(webSearchSecretOf(config)).toEqual({
+      mode: "provider",
+      provider: "brave",
+      apiKey: "BSA-secret-123",
+    });
+
+    // Updating mode without apiKey keeps the stored key
+    view = await store.setWebSearch({ mode: "off" }, view.revision);
+    expect(view.webSearch).toEqual({
+      mode: "off",
+      provider: "brave",
+      hasApiKey: true,
+      configuredProviders: ["brave"],
+    });
+
+    // Clearing the API key removes it
+    view = await store.setWebSearch(
+      { mode: "provider", provider: "brave", apiKey: null },
+      view.revision,
+    );
+    expect(view.webSearch).toEqual({
+      mode: "provider",
+      provider: "brave",
+      hasApiKey: false,
+    });
   });
 });

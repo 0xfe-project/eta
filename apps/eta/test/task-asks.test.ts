@@ -17,7 +17,7 @@ const onTask = (request: Request): boolean =>
 
 /** The id the brief or group post gives the maker, read from what it was told. */
 const questionIdOf = (request: Request): string | undefined =>
-  /\(id ([^)]+)\)/.exec(request.transcript.join("\n"))?.[1];
+  [...request.transcript.join("\n").matchAll(/\(id ([^)]+)\)/g)].at(-1)?.[1];
 
 /**
  * Bea executes and asks which colour; Ada made the task. `maker` is what Ada does when the
@@ -34,6 +34,7 @@ async function room(
     unlinked?: boolean;
     /** Optional earlier user message in the group before the task exists. */
     groupContext?: string;
+    questions?: number;
   } = {},
 ) {
   const { models, requests } = scriptedModels((request) => {
@@ -54,6 +55,18 @@ async function room(
           });
     }
     if (!onTask(request)) return say("ok");
+    if (request.lastRole === "toolResult" && options.questions !== undefined) {
+      const answered = request.transcript.filter((line) =>
+        line.startsWith("toolResult"),
+      ).length;
+      if (answered < options.questions)
+        return call(
+          "ask_user",
+          { question: `Which colour ${answered + 1}?` },
+          `q-${answered + 1}`,
+        );
+      return call("finish_task", { summary: `Got: ${request.last}` });
+    }
     if (request.lastRole === "toolResult")
       return request.transcript.filter((line) => line.startsWith("toolResult"))
         .length > 1
@@ -226,6 +239,28 @@ describe("an executor's question on a task", () => {
       "Brand palette rule: always use teal for headers.",
     );
     expect(asked.transcript.join("\n")).toContain("answer_task_question");
+  });
+
+  it("sends the fourth consecutive group ask to the user without a consult", async () => {
+    const r = await room("answer", { questions: 4 });
+    await until(() =>
+      timeline(r.w, r.task.id).some((body) =>
+        body.includes("automatic group wake budget"),
+      ),
+    );
+    await until(() => rows(r.w).some((row) => row.status === "pending"));
+    expect(rows(r.w).filter((row) => row.status === "answered")).toHaveLength(
+      3,
+    );
+    expect(rows(r.w).filter((row) => row.status === "pending")).toHaveLength(1);
+    expect(
+      timeline(r.w, r.task.id).filter((body) => body.includes("Answer: teal")),
+    ).toHaveLength(3);
+    expect(
+      r.w.host.product.board
+        .detail(r.task.id)
+        ?.runs.some((run) => run.agentId === r.ada.id),
+    ).toBe(false);
   });
 
   it("goes to the user's Inbox when the maker sends it on", async () => {

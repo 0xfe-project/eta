@@ -29,6 +29,7 @@ import { avatar, control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { registerBackLayer } from "../../shared/back-layer";
 import { taskDropZones } from "./drag";
 import { PhoneTaskList, TabletTaskList } from "./list";
 import { FilterTrigger, TaskMenu, TaskMenuItem, TaskMenuRule } from "./menu";
@@ -607,6 +608,7 @@ function ArchivedTasks(props: {
 }) {
   const c = colors();
   const type = textFaces();
+  registerBackLayer({ onBack: props.onBack });
   return (
     <View
       style={{

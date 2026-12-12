@@ -99,7 +99,7 @@ export type UsageAction = (typeof USAGE_ACTIONS)[number];
 
 export interface UsageQueryArgs {
   window: UsageWindow;
-  provider?: string | undefined;
+  provider?: string | null | undefined;
 }
 
 export interface UsageDayBucket extends DayUsage {
@@ -212,4 +212,9 @@ export interface UsageSubscriptionsResult {
 export interface UsageArgs {
   query: UsageQueryArgs;
   subscriptions: UsageSubscriptionsArgs;
+}
+
+export interface UsageResults {
+  query: UsageQueryResult;
+  subscriptions: UsageSubscriptionsResult;
 }

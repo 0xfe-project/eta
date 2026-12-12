@@ -1,6 +1,6 @@
 import type { LogLevel, SpanView } from "@eta/client-contracts";
 import { formatLocale, uiText } from "../../../i18n";
-import { runDuration } from "../../chat/run/run-timing";
+import { runDuration } from "../../../shared/run-timing";
 
 const HOUR_MS = 60 * 60 * 1000;
 

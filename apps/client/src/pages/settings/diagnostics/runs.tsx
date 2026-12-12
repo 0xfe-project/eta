@@ -27,6 +27,7 @@ import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { CopyButton } from "../../../ui";
+import { createDismissable } from "../../../ui/behaviors";
 import { emptyStyle, EntityRow, PaneBack, SectionHeader } from "../section";
 import { createFeed, createReading } from "./feed";
 import { FeedList, MoreButton } from "./feed-list";
@@ -212,6 +213,7 @@ export function RunTimeline(props: {
   onLogs: (traceId: string) => void;
 }) {
   const host = useHost();
+  createDismissable({ onDismiss: props.onClose });
   const outcome = useOutcome();
   const c = colors();
   const open = signal<ReadonlySet<number>>(new Set());

@@ -90,6 +90,7 @@ export default {
         "nsh",
         "websocket",
         // nshm modules: nsh.json "dependencies" installs them, not package.json.
+        "nsh-browsers",
         "nsh-directories",
         "nsh-file-dialogs",
         "nsh-extra",

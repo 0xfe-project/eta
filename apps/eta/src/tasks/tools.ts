@@ -1328,7 +1328,7 @@ function waitExternalDescription(): string {
     "Not for work you started yourself in the background (a build, a test run): end your turn and " +
     "the runtime wakes you when it ends.\n\n" +
     "The watch is a small state machine. `probe` is one read-only check, " +
-    '`{ "adapter": "github_pr", "repo": "owner/name", "number": 12 }` (data: state, draft, headSha, ' +
+    '`{ "adapter": "github_pr", "repo": "owner/name", "number": 12 }` (data: state, draft, mergeable, mergeableState, headSha, ' +
     "summary {pass, fail, pending, skipping, cancel, total}, checks [{name, bucket, state}]) or " +
     '`{ "adapter": "http", "url": "https://…" }` (data: status, contentType, body). Each state has ' +
     "`label`, `intervalMs` (at least 15000; default 60000), `wake` (true ends the wait) and `on`, " +
@@ -1340,10 +1340,13 @@ function waitExternalDescription(): string {
     "Example, a PR's CI:\n" +
     '{ "mode": "declarative", "probe": { "adapter": "github_pr", "repo": "o/r", "number": 12 }, ' +
     '"initial": "ci", "states": { "ci": { "label": "CI running", "intervalMs": 60000, "on": [ ' +
+    '{ "when": { "ne": [{ "path": "data.state" }, "open"] }, "to": "closed" }, ' +
+    '{ "when": { "or": [{ "eq": [{ "path": "data.mergeable" }, false] }, { "eq": [{ "path": "data.mergeableState" }, "dirty"] }] }, "to": "conflict" }, ' +
     '{ "when": { "gt": [{ "path": "data.summary.fail" }, 0] }, "to": "red" }, ' +
-    '{ "when": { "eq": [{ "path": "data.summary.pending" }, 0] }, "to": "green" } ] }, ' +
+    '{ "when": { "and": [{ "gt": [{ "path": "data.summary.total" }, 0] }, { "eq": [{ "path": "data.summary.pending" }, 0] }] }, "to": "green" } ] }, ' +
+    '"conflict": { "label": "Merge conflict", "wake": true }, "closed": { "label": "PR closed or merged", "wake": true }, ' +
     '"red": { "label": "CI failed", "wake": true }, "green": { "label": "CI passed", "wake": true } }, ' +
-    '"handoff": "Fix what failed, or report for review.", "timeoutMs": 7200000, "onTimeout": "wake" }\n\n' +
+    '"handoff": "Resolve conflicts, fix what failed, or report for review.", "timeoutMs": 7200000, "onTimeout": "wake" }\n\n' +
     "To wait on eta itself, nothing to probe, use an event watch: " +
     '{ "mode": "event", "condition": …, "handoff", "timeoutMs", "onTimeout" } with condition one of ' +
     '`{ "kind": "reply", "from"?: "user" | "<agent name>" }` (a new comment on this task — or, right after ask_group, a reply in the linked group or a comment on this task; from anyone ' +

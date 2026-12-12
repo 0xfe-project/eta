@@ -5,27 +5,32 @@ import type {
   ProjectView,
 } from "@eta/client-contracts";
 import type { TerminalRef } from "nsh/base";
+import type { TerminalEnded } from "../../../shared/terminal-session";
 import { cleanup, computed, effect, signal, untracked, View } from "nsh";
 import { Terminal } from "nsh/base";
-import { useText } from "../../../i18n";
+import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import {
+  isTerminalEventData,
+  isTerminalReplayAnswer,
+  selectOpenTerminalId,
+  shownTerminals,
+  sliceTerminalData,
+  terminalSizeParams,
+} from "../../../shared/terminal-session";
+import {
   colors,
+  focusRing,
   Fonts,
   grow,
   monoFontFamily,
+  nextElevation,
   row,
 } from "../../../shared/theme";
-import { radius, space } from "../../../shared/tokens";
+import { border, radius, space, weight } from "../../../shared/tokens";
 import { NextText } from "../../ui";
 
-const shownTerminals = new Map<string, string>();
 const terminalMinHeight = 240;
-
-const REPLY =
-  // eslint-disable-next-line no-control-regex -- escape sequences
-  /^(?:\x1B\[[?>=]?[\d;]*\$?[cnRty]|\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)|\x1BP[^\x1B]*\x1B\\)+$/;
-const REPLAY_ANSWERS_MS = 500;
 
 function EmbeddedShell(props: { projectId: string }) {
   const host = useHost();
@@ -34,6 +39,9 @@ function EmbeddedShell(props: { projectId: string }) {
   const text = useText();
   const terminalId = signal<string | undefined>(undefined);
   const problem = signal("");
+  const ended = signal<TerminalEnded | undefined>(undefined);
+  /** Bumped to start over: `fresh` opens a new shell instead of finding one. */
+  const attempt = signal({ fresh: false });
   let term: TerminalRef | undefined;
   let pending = "";
   let cols = 0;
@@ -44,10 +52,10 @@ function EmbeddedShell(props: { projectId: string }) {
   let replayedAt = Number.NEGATIVE_INFINITY;
 
   const draw = (data: ProjectTerminalData) => {
-    if (data.end <= shown) return;
-    const start = data.end - data.text.length;
-    term?.write(data.text.slice(Math.max(0, shown - start)));
-    shown = data.end;
+    const sliced = sliceTerminalData(data, shown);
+    if (!sliced) return;
+    term?.write(sliced.text);
+    shown = sliced.nextShown;
   };
 
   const attach = (id: string) => {
@@ -59,28 +67,33 @@ function EmbeddedShell(props: { projectId: string }) {
       })
       .then((replay) => {
         if (mine !== attaches || untracked(terminalId) !== id) return;
-        term?.reset();
-        shown = 0;
-        if (replay.text) {
-          replayedAt = Date.now();
-          term?.write(replay.text);
-          shown = replay.end;
-        }
         const queued = held ?? [];
         held = undefined;
+        term?.reset();
+        shown = 0;
+        replayedAt = Date.now();
+        draw({ text: replay.text, end: replay.end });
         for (const chunk of queued) draw(chunk);
-        if (pending) {
+        ended.set(
+          replay.open ? undefined : { reason: "exit", code: replay.code },
+        );
+        if (pending && replay.open) {
           const input = pending;
           pending = "";
           void host.call("projects", "terminalInput", {
             terminalId: id,
-            text: input,
+            data: input,
           });
+        } else if (!replay.open) {
+          pending = "";
         }
       })
-      .catch((cause: unknown) => {
-        if (mine !== attaches) return;
-        problem.set(cause instanceof Error ? cause.message : String(cause));
+      .catch(() => {
+        if (mine !== attaches || untracked(terminalId) !== id) return;
+        held = undefined;
+        if (shownTerminals.get(props.projectId) === id)
+          shownTerminals.delete(props.projectId);
+        ended.set({ reason: "gone" });
       });
   };
 
@@ -94,49 +107,96 @@ function EmbeddedShell(props: { projectId: string }) {
     if (!id) return;
     const unsub = host.onEvent(`projects.terminals.${id}`, (ev) => {
       if (ev.name === "data") {
-        const data = ev.data as ProjectTerminalData;
-        if (held) held.push(data);
-        else draw(data);
+        if (!isTerminalEventData(ev.data)) return;
+        if (held !== undefined) held.push(ev.data);
+        else draw(ev.data);
+      } else if (ev.name === "exit") {
+        const code = (ev.data as { code?: number | null } | null)?.code;
+        ended.set({ reason: "exit", code: code ?? null });
+      } else if (ev.name === "reattach") {
+        attach(id);
       }
     });
     cleanup(unsub);
   });
 
+  // Back from a lost connection: the events of the gap are gone, what the shell kept is not.
+  let wasOpen = untracked(() => host.state().status === "open");
   effect(() => {
+    const open = host.state().status === "open";
+    const back = open && !wasOpen;
+    wasOpen = open;
+    const id = untracked(terminalId);
+    if (back && id !== undefined) untracked(() => attach(id));
+  });
+
+  effect(() => {
+    const { fresh } = attempt();
     const pid = props.projectId;
     let active = true;
     cleanup(() => {
       active = false;
+      attaches += 1;
+      held = undefined;
+      terminalId.set(undefined);
     });
+    pending = "";
     problem.set("");
-    void host
-      .call<ProjectResults["terminalList"]>("projects", "terminalList", {
-        projectId: pid,
-      })
-      .then(async (list) => {
-        if (!active) return;
-        const preferred = shownTerminals.get(pid);
-        const existing =
-          list.terminals.find((t) => t.terminalId === preferred) ??
-          list.terminals[0];
-        if (existing) {
-          shownTerminals.set(pid, existing.terminalId);
-          terminalId.set(existing.terminalId);
-          attach(existing.terminalId);
-          return;
-        }
-        const opened = await host.call<ProjectResults["terminalOpen"]>(
+    ended.set(undefined);
+
+    const find = async (): Promise<string> => {
+      if (!fresh) {
+        const list = await host.call<ProjectResults["terminalList"]>(
           "projects",
-          "terminalOpen",
-          {
-            projectId: pid,
-            ...(cols > 0 && rows > 0 ? { cols, rows } : {}),
-          },
+          "terminalList",
+          { projectId: pid },
         );
+        const existing = selectOpenTerminalId(
+          list.terminals,
+          shownTerminals.get(pid),
+        );
+        if (existing !== undefined) return existing;
+      }
+      const opened = await host.call<ProjectResults["terminalOpen"]>(
+        "projects",
+        "terminalOpen",
+        {
+          projectId: pid,
+          ...terminalSizeParams(cols, rows),
+        },
+      );
+      return opened.terminalId;
+    };
+
+    void find()
+      .then((id) => {
         if (!active) return;
-        shownTerminals.set(pid, opened.terminalId);
-        terminalId.set(opened.terminalId);
-        attach(opened.terminalId);
+        shownTerminals.set(pid, id);
+        term?.reset();
+        shown = 0;
+        terminalId.set(id);
+        attach(id);
+        term?.focus();
+        if (pending) {
+          const input = pending;
+          pending = "";
+          void host.call("projects", "terminalInput", {
+            terminalId: id,
+            data: input,
+          });
+        }
+        if (cols >= 1 && rows >= 1) {
+          void host.call(
+            "projects",
+            "terminalResize",
+            {
+              terminalId: id,
+              cols,
+              rows,
+            },
+            { silent: true },
+          );
+        }
       })
       .catch((cause: unknown) => {
         if (!active) return;
@@ -144,14 +204,20 @@ function EmbeddedShell(props: { projectId: string }) {
       });
   });
 
+  const endedText = (end: TerminalEnded) => {
+    if (end.reason === "gone") return uiText("terminalGone");
+    return end.code === null
+      ? uiText("terminalExitedPlain")
+      : uiText("terminalExited", { code: end.code });
+  };
+
   return (
     <View
+      testID="next-terminal-shell"
       style={{
         ...grow,
         minHeight: terminalMinHeight,
-        borderRadius: radius.lg,
-        backgroundColor: c().canvas,
-        padding: space[8],
+        backgroundColor: nextElevation(c()).recessed,
         overflow: "hidden",
       }}
     >
@@ -173,8 +239,8 @@ function EmbeddedShell(props: { projectId: string }) {
         scrollback={5000}
         cursorStyle={{ backgroundColor: c().ink }}
         onData={({ data }) => {
-          if (Date.now() - replayedAt < REPLAY_ANSWERS_MS && REPLY.test(data))
-            return;
+          if (untracked(ended) !== undefined) return;
+          if (isTerminalReplayAnswer(data, replayedAt)) return;
           const id = untracked(terminalId);
           if (!id) {
             pending += data;
@@ -182,23 +248,68 @@ function EmbeddedShell(props: { projectId: string }) {
           }
           void host.call("projects", "terminalInput", {
             terminalId: id,
-            text: data,
+            data,
           });
         }}
         onResize={({ cols: nextCols, rows: nextRows }) => {
+          if (nextCols < 1 || nextRows < 1) return;
           cols = nextCols;
           rows = nextRows;
           const id = untracked(terminalId);
-          if (id) {
-            void host.call("projects", "terminalResize", {
-              terminalId: id,
-              cols: nextCols,
-              rows: nextRows,
-            });
+          if (id && untracked(ended) === undefined) {
+            void host.call(
+              "projects",
+              "terminalResize",
+              {
+                terminalId: id,
+                cols: nextCols,
+                rows: nextRows,
+              },
+              { silent: true },
+            );
           }
         }}
-        style={grow}
+        style={{ ...grow, backgroundColor: nextElevation(c()).recessed }}
       />
+      <If when={ended()}>
+        {(end) => (
+          <View
+            testID="next-terminal-ended"
+            style={{
+              ...row,
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: space[8],
+              paddingTop: space[8],
+              borderTopWidth: border.hair,
+              borderColor: c().border,
+            }}
+          >
+            <NextText variant="small" tone="muted" style={{ flex: 1 }}>
+              {endedText(end())}
+            </NextText>
+            <View
+              testID="next-terminal-restart"
+              role="button"
+              accessibilityLabel={uiText("terminalRestart")}
+              onPress={() => attempt.set({ fresh: true })}
+              hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+              focusVisibleStyle={focusRing(c(), "inset")}
+              style={{
+                ...nextElevation(c()).cardStyle,
+                paddingHorizontal: space[12],
+                paddingVertical: space[4],
+                borderRadius: radius.md,
+                cursor: "pointer",
+              }}
+            >
+              <NextText variant="small" tone="ink" weight={weight.medium}>
+                {uiText("terminalRestart")}
+              </NextText>
+            </View>
+          </View>
+        )}
+      </If>
     </View>
   );
 }
@@ -211,6 +322,7 @@ export function NextTerminalTab(props: { project?: ProjectView }) {
   const c = colors();
   const text = useText();
 
+  const projectId = computed(() => props.project?.id);
   const machine = computed(() =>
     props.project
       ? host
@@ -229,16 +341,23 @@ export function NextTerminalTab(props: { project?: ProjectView }) {
   );
 
   return (
-    <View testID="next-tab-terminal" style={{ ...grow, gap: space[8] }}>
+    <View
+      testID="next-tab-terminal"
+      style={{
+        ...grow,
+        backgroundColor: nextElevation(c()).recessed,
+        gap: space[8],
+      }}
+    >
       <If
         when={props.project && supported() && online()}
         else={
           <View
+            testID="next-terminal-placeholder"
             style={{
               minHeight: terminalMinHeight,
-              borderRadius: radius.lg,
-              backgroundColor: c().canvas,
-              padding: space[12],
+              backgroundColor: nextElevation(c()).recessed,
+              paddingVertical: space[8],
               gap: space[8],
             }}
           >
@@ -255,7 +374,7 @@ export function NextTerminalTab(props: { project?: ProjectView }) {
           </View>
         }
       >
-        <EmbeddedShell projectId={props.project!.id} />
+        <EmbeddedShell projectId={projectId()!} />
       </If>
     </View>
   );

@@ -1062,9 +1062,22 @@ describe("captain controls", () => {
     expect(result.details.nested).toContain("[REDACTED:secret]");
   });
 
-  it("continues a task through the group instead of taking it over", async () => {
-    const { models } = scriptedModels(() => say("I will continue."));
-    const w = await world({ ...options, models });
+  it("continues a group task via a task comment and wakes the executor's task run instead of posting to the group", async () => {
+    const taskRunPrompts: string[] = [];
+    let taskRunSystem = "";
+    const { models } = scriptedModels((request) => {
+      if (request.system.includes("In this task you are")) {
+        if (request.lastRole !== "toolResult") {
+          taskRunPrompts.push(request.last);
+          taskRunSystem = request.system;
+        }
+        return request.lastRole === "toolResult"
+          ? say("Continued.")
+          : call("finish_task", { summary: "Continued and finished." });
+      }
+      return say("Unexpected chat reply.");
+    });
+    const w = await world({ captain: true, models });
     const ada = await w.agent("Ada");
     const project = await w.project();
     const group = await w.group(project.id, [ada.id], "continued");
@@ -1078,19 +1091,46 @@ describe("captain controls", () => {
       },
       { kind: "agent", agentId: ada.id },
     );
+    const captainId = w.host.product.captain.identity()!.agentId;
+
     await w.host.product.captain.taskControl({
       taskId: task.id,
       action: "continue",
       text: "Please continue #1 and report back.",
     });
-    await until(() =>
+
+    const comment = w.host.product.board
+      .activity(task.id)
+      .find(
+        (entry) =>
+          entry.kind === "comment" &&
+          entry.actor.kind === "agent" &&
+          entry.actor.agentId === captainId,
+      );
+    expect(comment).toBeDefined();
+    expect(comment!.body).toBe("Please continue #1 and report back.");
+    expect(comment!.data.wakes).toEqual([ada.id]);
+
+    await until(
+      () =>
+        w.host.product.board
+          .detail(task.id)
+          ?.runs.some((run) => run.status === "completed") ?? false,
+    );
+    expect(taskRunSystem).toContain("In this task you are Ada");
+    expect(
+      taskRunPrompts.some((prompt) =>
+        prompt.includes("Please continue #1 and report back."),
+      ),
+    ).toBe(true);
+    expect(
       w
         .rows(group.id)
         .some(
           (row) =>
             row.author === "captain" && row.text.includes("Please continue #1"),
         ),
-    );
+    ).toBe(false);
     expect(
       w.host.db
         .query<

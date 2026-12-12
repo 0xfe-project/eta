@@ -6,28 +6,30 @@ import type {
   InboxFilterGroup,
   NextInboxItem,
 } from "../../../shared/inbox-items";
-import { signal, View } from "nsh";
-import { useText } from "../../../i18n";
+import { effect, signal, View } from "nsh";
+import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
-import { buildInboxItems, filterInboxItems } from "../../../shared/inbox-items";
+import { useLoadState } from "../../../services/load-status";
+import {
+  buildInboxItems,
+  countInboxGroups,
+  filterInboxItems,
+  resolveInboxSelection,
+} from "../../../shared/inbox-items";
 import {
   colors,
   focusRing,
   grow,
-  isDarkCanvas,
+  nextElevation,
   row,
 } from "../../../shared/theme";
-import {
-  avatar,
-  border,
-  nextShadow,
-  radius,
-  space,
-  weight,
-} from "../../../shared/tokens";
+import { avatar, border, radius, space, weight } from "../../../shared/tokens";
 import {
   CaptainBloomAvatar,
   KubaiIcon,
+  NextDetailSkeleton,
+  NextEmptyState,
+  NextListSkeleton,
   NextScroll,
   NextText,
   SegControl,
@@ -49,15 +51,13 @@ const itemPadX = 10;
 function InboxListRow(props: {
   item: NextInboxItem;
   active: boolean;
+  subtitle: string;
   onSelect: () => void;
   onOpenTarget: () => void;
 }) {
   const c = colors();
   const text = useText();
   const hovered = signal(false);
-
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
   const pill = () => pillSpec(props.item, text);
 
   return (
@@ -75,12 +75,13 @@ function InboxListRow(props: {
         paddingHorizontal: itemPadX,
         borderRadius: radius.lg,
         gap: space[4],
-        backgroundColor: props.active
-          ? c().canvas
-          : hovered()
-            ? c().selectedSoft
-            : "transparent",
-        boxShadow: props.active ? [...shadowSet().btn] : [],
+        ...(props.active
+          ? nextElevation(c()).cardStyle
+          : {
+              backgroundColor: hovered()
+                ? nextElevation(c()).cardHover
+                : "transparent",
+            }),
         cursor: "pointer",
       }}
     >
@@ -88,7 +89,14 @@ function InboxListRow(props: {
         <View style={{ ...row, gap: space[8] }}>
           <If
             when={props.item.variant !== "proposal" ? props.item.agentId : null}
-            else={<CaptainBloomAvatar size={avatar.sm} />}
+            else={
+              <If
+                when={props.item.variant === "routine"}
+                else={<CaptainBloomAvatar size={avatar.sm} />}
+              >
+                <KubaiIcon name="routines" sm />
+              </If>
+            }
           >
             {(aid) => (
               <WinkfoldAvatar seed={aid()} size={avatar.sm} shape="circle" />
@@ -122,7 +130,7 @@ function InboxListRow(props: {
               onPress={() => {
                 props.onOpenTarget();
               }}
-              hoverStyle={{ backgroundColor: c().canvas }}
+              hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
@@ -130,8 +138,7 @@ function InboxListRow(props: {
                 paddingVertical: space[2],
                 paddingHorizontal: space[4],
                 borderRadius: radius.md,
-                backgroundColor: c().surface,
-                boxShadow: [...shadowSet().btn],
+                ...nextElevation(c()).cardStyle,
                 cursor: "pointer",
               }}
             >
@@ -155,7 +162,7 @@ function InboxListRow(props: {
         {inboxItemTitle(props.item)}
       </NextText>
       <NextText variant="caption" tone="muted" lines={1}>
-        {inboxItemSubtitle(props.item, text)}
+        {props.subtitle}
       </NextText>
     </View>
   );
@@ -164,10 +171,13 @@ function InboxListRow(props: {
 /**
  * Desktop Inbox (待处理) page matching concept v73:
  * - Dual-sidebar preview layout (`1px solid var(--border)` divider between adjacent `surface` panes)
+ * - Category filter tabs with live item counts & smooth in-place selection continuity
+ * - Real loading / error + retry / empty-filter / all-caught-up states
  * - Clean interactive resolution controls for all 5 real host variants
  * - Fast one-click `打开` jump to group chat + docked task right sidebar
  */
 export function NextInboxPage(props: {
+  initialFocus?: string;
   onOpenTaskInChat: (conversationId: string | null, taskId: string) => void;
   onOpenConversation: (conversationId: string) => void;
   onOpenTaskPage: (taskId: string) => void;
@@ -177,9 +187,15 @@ export function NextInboxPage(props: {
   const c = colors();
   const text = useText();
   const filter = signal<InboxFilterGroup>("all");
-  const selectedId = signal("");
+  const selectedId = signal(props.initialFocus ?? "");
+
+  effect(() => {
+    const focus = props.initialFocus;
+    if (focus) selectedId.set(focus);
+  });
 
   follow(() => "routines");
+  const load = useLoadState({ targets: () => ["inbox", "tasks"] });
 
   const allItems = () =>
     buildInboxItems({
@@ -189,14 +205,40 @@ export function NextInboxPage(props: {
       routines: host.list<RoutineSummary>("routines"),
     });
 
+  const counts = () => countInboxGroups(allItems());
   const filtered = () => filterInboxItems(allItems(), filter());
+
+  // Preserve in-place selection when the currently selected item is resolved and leaves the list.
+  let lastIndex = 0;
+  effect(() => {
+    const list = filtered();
+    const { selected, nextIndex } = resolveInboxSelection(
+      list,
+      selectedId(),
+      lastIndex,
+    );
+    lastIndex = nextIndex;
+    if (selected && selected.id !== selectedId()) {
+      selectedId.set(selected.id);
+    }
+  });
 
   const current = (): NextInboxItem | undefined => {
     const list = filtered();
-    if (!list.length) return undefined;
-    const sel = selectedId();
-    return list.find((it) => it.id === sel) ?? list[0];
+    return resolveInboxSelection(list, selectedId(), lastIndex).selected;
   };
+
+  function tabLabel(label: string, count: number): string {
+    return count > 0 ? `${label} ${count}` : label;
+  }
+
+  function rowSubtitle(item: NextInboxItem): string {
+    const convName = item.conversationId
+      ? host.conversation(item.conversationId)?.name
+      : undefined;
+    const agentName = item.agentId ? host.agent(item.agentId)?.name : undefined;
+    return inboxItemSubtitle(item, text, { agentName, convName });
+  }
 
   function openTarget(item: NextInboxItem) {
     if (item.taskId) {
@@ -229,36 +271,81 @@ export function NextInboxPage(props: {
         style={{
           width: listColumnWidth,
           flexShrink: 0,
-          backgroundColor: c().surface,
+          backgroundColor: nextElevation(c()).recessed,
           borderLeftWidth: border.hair,
-          borderColor: c().border,
+          borderRightWidth: nextElevation(c()).isDark ? border.hair : 0,
+          borderColor: nextElevation(c()).isDark
+            ? nextElevation(c()).railBorder
+            : c().border,
           padding: listPadding,
           gap: space[8],
         }}
       >
-        <View
-          style={{
-            ...row,
-            justifyContent: "space-between",
-            gap: space[8],
-            paddingVertical: space[2],
-            paddingHorizontal: space[4],
-            flexShrink: 0,
-          }}
-        >
-          <NextText variant="body" weight={weight.bold}>
-            {text("pending")}
-          </NextText>
+        <View style={{ gap: space[8], flexShrink: 0 }}>
+          <View
+            style={{
+              ...row,
+              justifyContent: "space-between",
+              gap: space[8],
+              paddingVertical: space[2],
+              paddingHorizontal: space[4],
+            }}
+          >
+            <View style={{ ...row, gap: space[8] }}>
+              <NextText variant="body" weight={weight.bold}>
+                {text("pending")}
+              </NextText>
+              <If when={allItems().length > 0}>
+                <View
+                  testID="next-inbox-total-count"
+                  style={{
+                    paddingVertical: space[1],
+                    paddingHorizontal: space[4],
+                    borderRadius: radius.sm,
+                    backgroundColor: c().selected,
+                  }}
+                >
+                  <NextText
+                    variant="caption"
+                    tone="mutedInk"
+                    weight={weight.strong}
+                    mono
+                  >
+                    {String(allItems().length)}
+                  </NextText>
+                </View>
+              </If>
+            </View>
+          </View>
+
           <SegControl<InboxFilterGroup>
             testID="next-inbox-filter"
             value={filter()}
             options={[
-              { value: "all", label: text("nextAll") },
-              { value: "question", label: text("nextInboxQuestionTab") },
-              { value: "task", label: text("nextInboxTaskTab") },
-              { value: "other", label: text("nextInboxOtherTab") },
+              {
+                value: "all",
+                label: tabLabel(text("nextAll"), counts().all),
+              },
+              {
+                value: "question",
+                label: tabLabel(
+                  text("nextInboxQuestionTab"),
+                  counts().question,
+                ),
+              },
+              {
+                value: "task",
+                label: tabLabel(text("nextInboxTaskTab"), counts().task),
+              },
+              {
+                value: "other",
+                label: tabLabel(text("nextInboxOtherTab"), counts().other),
+              },
             ]}
-            onChange={filter.set}
+            onChange={(next) => {
+              filter.set(next);
+              selectedId.set("");
+            }}
           />
         </View>
 
@@ -267,17 +354,38 @@ export function NextInboxPage(props: {
             <If
               when={filtered().length > 0}
               else={
-                <View
-                  style={{
-                    paddingVertical: space[32],
-                    paddingHorizontal: space[12],
-                    alignItems: "center",
+                <NextEmptyState
+                  testID="next-inbox-list-empty"
+                  size="card"
+                  load={load}
+                  status={allItems().length > 0 ? "empty" : load.shown()}
+                  loading={
+                    <NextListSkeleton
+                      label={uiText("loadingPending")}
+                      compact
+                      rows={4}
+                    />
+                  }
+                  empty={{
+                    title:
+                      allItems().length > 0
+                        ? uiText("pendingNoneOfKind")
+                        : text("nextInboxAllDone"),
+                    actions:
+                      allItems().length > 0 && filter() !== "all"
+                        ? [
+                            {
+                              label: text("nextAll"),
+                              testID: "next-inbox-reset-filter",
+                              onPress: () => {
+                                filter.set("all");
+                                selectedId.set("");
+                              },
+                            },
+                          ]
+                        : undefined,
                   }}
-                >
-                  <NextText variant="small" tone="muted">
-                    {text("nextInboxAllDone")}
-                  </NextText>
-                </View>
+                />
               }
             >
               <Each of={filtered()} key={(it) => it.id}>
@@ -285,6 +393,7 @@ export function NextInboxPage(props: {
                   <InboxListRow
                     item={it()}
                     active={current()?.id === it().id}
+                    subtitle={rowSubtitle(it())}
                     onSelect={() => selectedId.set(it().id)}
                     onOpenTarget={() => openTarget(it())}
                   />
@@ -304,13 +413,32 @@ export function NextInboxPage(props: {
             style={{
               ...grow,
               backgroundColor: c().canvas,
-              alignItems: "center",
-              justifyContent: "center",
             }}
           >
-            <NextText variant="body" tone="muted">
-              {text("nextInboxEmpty")}
-            </NextText>
+            <NextEmptyState
+              testID="next-inbox-empty-state"
+              size="page"
+              load={load}
+              status={allItems().length > 0 ? "empty" : load.shown()}
+              loading={<NextDetailSkeleton label={uiText("loadingPending")} />}
+              error={{
+                title: uiText("pendingDidNotLoad"),
+                description: load.why(),
+                retry: () => load.retry(),
+                retrying: load.retrying(),
+              }}
+              empty={{
+                icon: "bell",
+                title:
+                  allItems().length > 0
+                    ? uiText("pendingNoneOfKind")
+                    : uiText("pendingAllDone"),
+                description:
+                  allItems().length === 0
+                    ? uiText("pendingAllDoneDescription")
+                    : undefined,
+              }}
+            />
           </View>
         }
       >
@@ -319,6 +447,7 @@ export function NextInboxPage(props: {
             item={item()}
             onOpenTarget={openTarget}
             onOpenTaskPage={props.onOpenTaskPage}
+            onOpenRoutines={props.onOpenRoutines}
           />
         )}
       </If>

@@ -6,7 +6,6 @@ import type {
 import type { JSX, ListRef, ViewRef } from "nsh";
 import type { DeliveryActions } from "./composer-delivery";
 import type { Focus } from "./history-window";
-import { isCaptainOutcome } from "@eta/client-contracts";
 import { cleanup, computed, effect, List, signal, View } from "nsh";
 import { onWindows } from "../../app/platform";
 import {
@@ -26,11 +25,15 @@ import { control, icon, opacity, shadow, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import {
+  filterTimelineMessages,
+  isSystemNotice,
+} from "../../shared/chat-timeline";
 import { channelMarkOf, ChannelMessage } from "./channel-message";
 import { Message } from "./message";
 import { questionRowIndex } from "./question-row";
 import { createQuoteSelection, QuoteSelectionOverlay } from "./quote-selection";
-import { isSystemNotice, SystemNotice } from "./system-notice";
+import { SystemNotice } from "./system-notice";
 import { TaskDraftDetail } from "./task-draft-detail";
 
 /** How long the message gone to stays lit, then how long it takes to fade. */
@@ -111,9 +114,7 @@ export function ConversationTimeline(props: {
   const phone = () => props.phone;
   // Captain's proposal outcome is context for Captain's next turn; the proposal card
   // already shows how it ended, so the timeline skips it (matching apps/web/src/lib/timeline.ts).
-  const rows = computed(() =>
-    props.rows.filter((message) => !isCaptainOutcome(message)),
-  );
+  const rows = computed(() => filterTimelineMessages(props.rows));
   const sameFailures = computed(() => sameFailureAsNext(rows()));
   // The owning conversation is keyed by id. Always read the current row. Once it is a task card
   // (confirmed here, whose row update may come before the reply, or in another window) the form

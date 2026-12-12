@@ -6,11 +6,14 @@ import type {
   AgentView,
   EtaModelConfig,
   MachineView,
+  MemoryEntryView,
   PrivateNetworkEntryReason,
+  ProjectView,
   ProviderHeaders,
   ProviderInput,
   ProviderKind,
   ProviderSummary,
+  ThinkingLevel,
 } from "@eta/client-contracts";
 import type { HeaderDraft } from "./provider-connection";
 import { isExternalRuntime } from "@eta/client-contracts";
@@ -103,6 +106,7 @@ export function buildAgentPatch(
     plugins: readonly string[];
     persona: string;
     machineId: string | null;
+    thinkingLevel?: ThinkingLevel | null;
   },
 ): AgentFields | Partial<AgentFields> {
   const rawModel = draft.model.trim();
@@ -114,6 +118,11 @@ export function buildAgentPatch(
       ? `${draft.runtime}:${rawModel}`
       : rawModel;
 
+  const thinkingLevel =
+    "thinkingLevel" in draft
+      ? (draft.thinkingLevel ?? null)
+      : (saved?.thinkingLevel ?? null);
+
   const fields: AgentFields = {
     name: draft.name.trim(),
     instructions: draft.instructions,
@@ -122,7 +131,7 @@ export function buildAgentPatch(
     plugins: [...draft.plugins],
     persona: isExternalRuntime(draft.runtime) ? "" : draft.persona,
     machineId: draft.machineId,
-    thinkingLevel: saved?.thinkingLevel ?? null,
+    thinkingLevel,
   };
 
   if (!saved) return fields;
@@ -137,6 +146,9 @@ export function buildAgentPatch(
     ...(fields.persona !== saved.persona && { persona: fields.persona }),
     ...(fields.machineId !== saved.machineId && {
       machineId: fields.machineId,
+    }),
+    ...(fields.thinkingLevel !== saved.thinkingLevel && {
+      thinkingLevel: fields.thinkingLevel,
     }),
     ...(JSON.stringify(fields.plugins) !== JSON.stringify(saved.plugins) && {
       plugins: fields.plugins,
@@ -261,4 +273,56 @@ export function parsePrivateNetworkError(
 /** Validate a user-typed font family name (matching legacy appearance.tsx). */
 export function validateFontName(raw: string): boolean {
   return /^[\p{L}\p{N}\p{M} ._-]{0,64}$/u.test(raw.trim());
+}
+
+/** Projects hosted on the primary machine whose `.mcp.json` this host can write. */
+export function primaryWritableProjects(
+  machines: readonly MachineView[],
+  projects: readonly ProjectView[],
+): ProjectView[] {
+  const primary = machines.find((item) => item.kind === "primary");
+  if (!primary) return [];
+  return projects
+    .filter((item) => item.machineId === primary.id && !item.archived)
+    .sort((a, b) => a.display.localeCompare(b.display));
+}
+
+/** Validate a plugin marketplace source URL (http/https and not duplicate). */
+export function validateMarketSourceUrl(
+  address: string,
+  existingUrls: readonly string[],
+): "invalid" | "duplicate" | undefined {
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return "invalid";
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return "invalid";
+  if (existingUrls.includes(address)) return "duplicate";
+  return undefined;
+}
+
+/** Validate an optional plugin marketplace GitHub proxy URL. */
+export function validateMarketProxyUrl(raw: string): boolean {
+  const clean = raw.trim();
+  return clean === "" || /^https?:\/\/[^\s/]+/i.test(clean);
+}
+
+/** Validate a machine max-active-runs limit (integer 1..20). */
+export function validateMaxActiveRuns(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!/^(?:[1-9]|1\d|20)$/.test(trimmed)) return undefined;
+  return Number(trimmed);
+}
+
+/** Format a memory entry's metadata line (matching legacy memory.tsx). */
+export function formatMemoryEntryMeta(entry: MemoryEntryView): string {
+  const parts = [entry.id, entry.section];
+  if (entry.topic) parts.push(`topic:${entry.topic}`);
+  if (entry.month) parts.push(entry.month);
+  if (entry.date) parts.push(entry.date);
+  if (entry.author) parts.push(`@${entry.author}`);
+  if (entry.archiveReason) parts.push(entry.archiveReason);
+  return parts.join(" · ");
 }

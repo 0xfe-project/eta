@@ -1,5 +1,5 @@
 import type { ArtifactResults, ArtifactView } from "@eta/client-contracts";
-import type { WebViewRef } from "nsh";
+import type { PressEvent, WebViewRef } from "nsh";
 import type { Layout } from "../../../components";
 import type { ProgressHandle } from "../../../components/progress-notification";
 import type { CaptureArtifactPdf } from "./pdf-preview";
@@ -8,7 +8,6 @@ import {
   Clipboard,
   computed,
   effect,
-  openUrl,
   platform,
   signal,
   View,
@@ -36,6 +35,10 @@ import { uiText } from "../../../i18n";
 import { readResponseBytes } from "../../../services/attachment-files";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import {
+  openExternalLink,
+  openLinkOrPickBrowser,
+} from "../../../shared/browsers";
 import { CopyButton } from "../../../ui";
 import { createArtifactFileSaver, savedNotice } from "./file";
 import { ArtifactPdfPreview, ArtifactPdfResourcesError } from "./pdf-preview";
@@ -243,9 +246,12 @@ export function ArtifactPreview(props: {
     copied.set(false);
     busy.set(false);
   }
-  function openPreview() {
+  function openPreview(event?: PressEvent) {
     const current = url();
-    if (current) void host.action(() => openUrl(current.href));
+    if (current)
+      void host.action(() =>
+        openLinkOrPickBrowser(current.href, { modifiers: event?.modifiers }),
+      );
   }
 
   function retryPdf() {
@@ -366,7 +372,7 @@ export function ArtifactPreview(props: {
     try {
       const link = hostUrl(current.archiveUrl, "/artifacts/");
       if (platform.os === "web") {
-        await openUrl(link.href);
+        await openExternalLink(link.href);
         progress.dismiss();
         return;
       }

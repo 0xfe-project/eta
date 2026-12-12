@@ -3,7 +3,6 @@ import type {
   McpDraftProblems,
   McpFileScope,
   McpFileServer,
-  McpFileView,
   ProjectView,
 } from "@eta/client-contracts";
 import {
@@ -12,7 +11,9 @@ import {
   mcpDraftOf,
   mcpNameTaken,
 } from "@eta/client-contracts";
-import { signal, View } from "nsh";
+import { effect, signal, View } from "nsh";
+import { mcpApi } from "../../../api/domains/mcp";
+import { useTransport } from "../../../api/transport";
 import {
   ActionItem,
   ActionMenu,
@@ -30,7 +31,8 @@ import { BackButton } from "../../../components/navigation-buttons";
 import { ToggleSwitch } from "../../../components/toggle-switch";
 import { control, icon, space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
-import { useHost } from "../../../services/host";
+import { useMutation } from "../../../query/use-mutation";
+import { useQuery } from "../../../query/use-query";
 import { problemText } from "../../../services/problem-text";
 
 import { EntityRow } from "../section";
@@ -70,7 +72,7 @@ export function McpServerForm(props: {
   editing?: McpFileServer;
   onClose: () => void;
 }) {
-  const host = useHost();
+  const transport = useTransport();
   const c = colors();
   const editing = props.editing;
   const scope = signal<McpFileScope>(props.scope ?? { kind: "global" });
@@ -78,32 +80,31 @@ export function McpServerForm(props: {
   const draft = signal<McpDraft>(editing ? mcpDraftOf(editing) : emptyMcpDraft);
   const problems = signal<McpDraftProblems>({});
   const outcome = signal<Outcome | undefined>(undefined);
-  const file = signal<McpFileView | undefined>(undefined);
-  const reading = signal(false);
-  const saving = signal(false);
   /** The entry whose confirmation is open, and whether its removal is under way. */
   const confirming = signal<string | undefined>(undefined);
-  const deleting = signal(false);
+
+  const fileQuery = useQuery(() => mcpApi.queries.servers(transport, scope()));
+  const saveMutation = useMutation(() =>
+    mcpApi.mutations.saveServer(transport, "inline"),
+  );
+  const deleteMutation = useMutation(() =>
+    mcpApi.mutations.deleteServer(transport, "inline"),
+  );
+
+  const file = () => fileQuery.data();
+  const reading = () => fileQuery.isPending() || fileQuery.isFetching();
+  const saving = () => saveMutation.isPending();
+  const deleting = () => deleteMutation.isPending();
   const busy = () => saving() || reading();
   const projectName = (id: string) =>
     props.projects.find((item) => item.id === id)?.display ?? id;
 
-  async function readFile() {
-    if (reading()) return;
-    reading.set(true);
-    try {
-      file.set(
-        await host.call<McpFileView>("mcp", "servers", { scope: scope() }),
-      );
-    } catch (cause) {
-      file.set(undefined);
-      outcome.set({ kind: "readFailed", message: problemText(cause) });
-    } finally {
-      reading.set(false);
+  effect(() => {
+    const res = fileQuery.result();
+    if (!res.isFetching && res.isError) {
+      outcome.set({ kind: "readFailed", message: problemText(res.error) });
     }
-  }
-  // The file of the scope the form opens on, and of every scope it changes to.
-  void readFile();
+  });
 
   const taken = () =>
     (file()?.servers ?? [])
@@ -117,8 +118,6 @@ export function McpServerForm(props: {
     draft.set(emptyMcpDraft);
     problems.set({});
     outcome.set(undefined);
-    file.set(undefined);
-    void readFile();
   }
 
   function change(key: keyof McpDraft, value: string | boolean) {
@@ -146,42 +145,34 @@ export function McpServerForm(props: {
       return;
     }
     problems.set({});
-    saving.set(true);
     try {
-      await host.call("mcp", "saveServer", {
+      await saveMutation.mutateAsync({
         scope: scope(),
         server: result.server,
         // An edit always names the entry it edits: without `previousName` the host takes it
         // for a new one, and saving onto a name replaces that entry.
         ...(editingName() ? { previousName: editingName() } : {}),
       });
-      saving.set(false);
       editingName.set(undefined);
       draft.set(emptyMcpDraft);
       outcome.set({ kind: "saved" });
-      await readFile();
     } catch (cause) {
-      saving.set(false);
       outcome.set({ kind: "failed", message: problemText(cause) });
     }
   }
 
   async function remove(name: string) {
     if (deleting()) return;
-    deleting.set(true);
     try {
-      await host.call("mcp", "deleteServer", { scope: scope(), name });
+      await deleteMutation.mutateAsync({ scope: scope(), name });
       confirming.set(undefined);
       if (editingName() === name) {
         editingName.set(undefined);
         draft.set(emptyMcpDraft);
       }
-      await readFile();
     } catch (cause) {
       confirming.set(undefined);
       outcome.set({ kind: "deleteFailed", message: problemText(cause) });
-    } finally {
-      deleting.set(false);
     }
   }
 
@@ -446,7 +437,10 @@ export function McpServerForm(props: {
             <Button
               label={uiText("retry")}
               size={control.sm}
-              onPress={() => void readFile()}
+              onPress={() => {
+                outcome.set(undefined);
+                void fileQuery.refetch();
+              }}
             />
           }
         >

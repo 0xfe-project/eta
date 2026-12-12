@@ -7,7 +7,7 @@ import type {
   ProjectView,
   TimelineSection,
 } from "@eta/client-contracts";
-import { mount, Text, View } from "nsh";
+import { mount, signal, Text, View } from "nsh";
 import { NextChatPage } from "../../src/next/pages/chat/chat-page";
 import { createHost, Host } from "../../src/services/host";
 import { grow, palette, Palette } from "../../src/shared/theme";
@@ -72,31 +72,76 @@ function Fixture() {
     status: "online",
   } as MachineView;
 
+  const activeConvId = signal("conv-eta");
+  const convShort: ConversationSummary = {
+    ...conv,
+    id: "conv-short",
+    name: "short",
+  };
+  const convLong: ConversationSummary = {
+    ...conv,
+    id: "conv-long",
+    name: "long",
+  };
+  const longMessages: MessageView[] = Array.from({ length: 50 }, (_, i) => ({
+    id: `m-long-${i + 1}`,
+    conversationId: "conv-long",
+    seq: i + 1,
+    author: i % 2 === 0 ? "user" : "agent",
+    agentId: i % 2 === 0 ? null : "neon",
+    kind: "message",
+    text: `Long history message #${i + 1}`,
+    thinking: "",
+    data: {},
+    createdAt: now - (50 - i) * 1000,
+  })) as MessageView[];
+
+  const makeConvTarget = (id: string, name: string, msgs: MessageView[]) => ({
+    sections: {
+      timeline: {
+        messages: msgs,
+        held: [],
+        hasMore: false,
+      } satisfies TimelineSection,
+      members,
+      info: {
+        id,
+        kind: "group" as const,
+        name,
+        projectId: "proj-1",
+        archived: false,
+      },
+    },
+    revisions: {},
+    version: 0,
+  });
+
   host.state.update((s) => ({
     ...s,
     status: "open",
     targets: {
       ...s.targets,
-      conversations: list([conv]),
-      "conversations.conv-eta": {
-        sections: {
-          timeline: {
-            messages: [],
-            held: [],
-            hasMore: false,
-          } satisfies TimelineSection,
-          members,
-          info: {
-            id: "conv-eta",
-            kind: "group",
-            name: "eta",
-            projectId: "proj-1",
-            archived: false,
-          },
-        },
-        revisions: {},
-        version: 0,
-      },
+      conversations: list([conv, convShort, convLong]),
+      "conversations.conv-eta": makeConvTarget("conv-eta", "eta", []),
+      "conversations.conv-short": makeConvTarget("conv-short", "short", [
+        {
+          id: "m-short-1",
+          conversationId: "conv-short",
+          seq: 1,
+          author: "agent",
+          agentId: "neon",
+          kind: "message",
+          text: "Short conversation hello",
+          thinking: "",
+          data: {},
+          createdAt: now - 1000,
+        } as MessageView,
+      ]),
+      "conversations.conv-long": makeConvTarget(
+        "conv-long",
+        "long",
+        longMessages,
+      ),
       agents: list([{ id: "neon", name: "Neon" } as AgentView]),
       projects: list([project]),
       machines: list([machine]),
@@ -105,17 +150,18 @@ function Fixture() {
     },
   }));
 
-  let seq = 0;
+  let seq = 100;
 
-  function setTimeline(next: MessageView[]) {
+  function setTimeline(convId: string, next: MessageView[]) {
     host.state.update((s) => {
-      const target = s.targets["conversations.conv-eta"];
+      const key = `conversations.${convId}`;
+      const target = s.targets[key];
       if (!target) return s;
       return {
         ...s,
         targets: {
           ...s.targets,
-          "conversations.conv-eta": {
+          [key]: {
             ...target,
             version: target.version + 1,
             sections: {
@@ -128,9 +174,9 @@ function Fixture() {
     });
   }
 
-  function currentMessages(): MessageView[] {
+  function currentMessages(convId = activeConvId()): MessageView[] {
     const timeline = host.section<TimelineSection>(
-      "conversations.conv-eta",
+      `conversations.${convId}`,
       "timeline",
     );
     return timeline?.messages ?? [];
@@ -152,37 +198,44 @@ function Fixture() {
         data: {},
         createdAt: now + seq * 1000,
       } as MessageView;
-      setTimeline([...currentMessages(), userMsg]);
+      setTimeline(payload.conversationId, [
+        ...currentMessages(payload.conversationId),
+        userMsg,
+      ]);
       return { message: userMsg } as T;
     }
     return {} as T;
   };
 
-  function startPartialStream() {
+  function startPartialStream(working = false) {
     seq += 1;
+    const convId = activeConvId();
     // Simulate a newly-arrived streaming frame where data/text/thinking may be partial
     const partial = {
       id: `m-agent-${seq}`,
-      conversationId: "conv-eta",
+      conversationId: convId,
       seq,
       author: "agent",
       agentId: "neon",
       kind: "message",
+      status: working ? "working" : undefined,
       text: "",
       thinking: undefined,
-      data: undefined,
+      data: working ? {} : undefined,
       createdAt: now + seq * 1000,
     } as unknown as MessageView;
-    setTimeline([...currentMessages(), partial]);
+    setTimeline(convId, [...currentMessages(convId), partial]);
   }
 
   function appendStreamChunk() {
-    const msgs = currentMessages();
+    const convId = activeConvId();
+    const msgs = currentMessages(convId);
     const last = msgs[msgs.length - 1];
     if (!last) return;
     const updated: MessageView = {
       ...last,
-      text: `${last.text ?? ""}Streaming reply chunk. `,
+      status: "done",
+      text: `${last.text ?? ""}Streaming reply chunk.`,
       thinking: "",
       data: {
         activity: [
@@ -191,12 +244,12 @@ function Fixture() {
             id: "step-1",
             name: "read_file",
             input: {},
-            status: "completed",
+            status: "done",
           },
         ],
       },
     };
-    setTimeline([...msgs.slice(0, -1), updated]);
+    setTimeline(convId, [...msgs.slice(0, -1), updated]);
   }
 
   const c = () => palette("light");
@@ -209,9 +262,16 @@ function Fixture() {
             <View
               testID="sim-stream-start"
               role="button"
-              onPress={startPartialStream}
+              onPress={() => startPartialStream(false)}
             >
               <Text>Start stream</Text>
+            </View>
+            <View
+              testID="sim-working-start"
+              role="button"
+              onPress={() => startPartialStream(true)}
+            >
+              <Text>Start working</Text>
             </View>
             <View
               testID="sim-stream-chunk"
@@ -220,10 +280,30 @@ function Fixture() {
             >
               <Text>Stream chunk</Text>
             </View>
+            <View
+              testID="sim-switch-short"
+              role="button"
+              onPress={() => activeConvId.set("conv-short")}
+            >
+              <Text>Switch short</Text>
+            </View>
+            <View
+              testID="sim-switch-long"
+              role="button"
+              onPress={() => activeConvId.set("conv-long")}
+            >
+              <Text>Switch long</Text>
+            </View>
+            <View
+              testID="sim-switch-empty"
+              role="button"
+              onPress={() => activeConvId.set("conv-eta")}
+            >
+              <Text>Switch empty</Text>
+            </View>
           </View>
           <NextChatPage
-            conversationId="conv-eta"
-            onNavigateTasks={() => {}}
+            conversationId={activeConvId()}
             onNavigateCaptain={() => {}}
           />
         </View>
