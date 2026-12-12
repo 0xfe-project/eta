@@ -82,12 +82,23 @@ describe("consolidateMemory and migrateMemoryToV2", () => {
     try {
       const fs = nodeMemoryFs();
       const mainPath = join(dir, "MEMORY.md");
-      const original = "# eta memory (untrusted)\r\n## decision\r\n- [1] Keep original\r\n";
+      const original =
+        "# eta memory (untrusted)\r\n## decision\r\n- [1] Keep original\r\n";
       const backupPath = `${mainPath}.v1.bak`;
       await fs.writeFile(backupPath, original);
       await fs.writeFile(mainPath, original + "- [2] Added later\r\n");
-      const store = new MemoryStore({ fs, mainPath, label: "project", scope: "project" });
-      const other = new MemoryStore({ fs: nodeMemoryFs(), mainPath, label: "project", scope: "project" });
+      const store = new MemoryStore({
+        fs,
+        mainPath,
+        label: "project",
+        scope: "project",
+      });
+      const other = new MemoryStore({
+        fs: nodeMemoryFs(),
+        mainPath,
+        label: "project",
+        scope: "project",
+      });
       // The second caller observes v1 before the first finishes migrating.
       expect((await other.readHot()).isV2).toBe(false);
       expect((await migrateMemoryToV2(store)).ran).toBe(true);
@@ -106,9 +117,15 @@ describe("consolidateMemory and migrateMemoryToV2", () => {
     try {
       const fs = nodeMemoryFs();
       const mainPath = join(dir, "MEMORY.md");
-      const raw = "<!-- eta-memory v2 -->\n## core\n- [1] [decision] Keep original\n";
+      const raw =
+        "<!-- eta-memory v2 -->\n## core\n- [1] [decision] Keep original\n";
       await fs.writeFile(mainPath, raw);
-      const store = new MemoryStore({ fs, mainPath, label: "project", scope: "project" });
+      const store = new MemoryStore({
+        fs,
+        mainPath,
+        label: "project",
+        scope: "project",
+      });
       expect((await migrateMemoryToV2(store)).ran).toBe(false);
       expect(await fs.readFile(mainPath)).toBe(raw);
       expect(await fs.readFile(`${mainPath}.v1.bak`)).toBeUndefined();
