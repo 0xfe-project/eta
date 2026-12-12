@@ -110,34 +110,42 @@ export async function migrateMemoryToV2(
   // Recheck the version and preserve the first backup under the same lock
   // used by MemoryStore writers. Release it before consolidation, which
   // acquires this non-reentrant lock internally.
-  const prepared = await withMemoryFileLock(store.fs, store.mainPath, async () => {
-    const raw = await store.fs.readFile(store.mainPath);
-    const doc = MemoryDocument.parse(raw ?? "");
-    if (raw === undefined || raw.trim().length === 0 || doc.isV2()) {
-      return {
-        skipped: true as const,
-        result: {
-          ran: false,
-          reason: doc.isV2() ? "already migrated" : "memory file does not exist or is empty",
-          beforeChars: raw?.length ?? 0,
-          afterChars: raw?.length ?? 0,
-          keptInCore: doc.notes().length,
-          movedToTopics: 0,
-          movedToJournal: 0,
-          archived: 0,
-          prunedArchive: 0,
-          indexLines: doc.indexLines().length,
-        },
-      };
-    }
-    const backupPath = options.backup === false
-      ? undefined
-      : `${store.mainPath}.v1.bak`;
-    if (backupPath !== undefined && (await store.fs.readFile(backupPath)) === undefined) {
-      await store.fs.writeFile(backupPath, raw);
-    }
-    return { skipped: false as const, backupPath };
-  });
+  const prepared = await withMemoryFileLock(
+    store.fs,
+    store.mainPath,
+    async () => {
+      const raw = await store.fs.readFile(store.mainPath);
+      const doc = MemoryDocument.parse(raw ?? "");
+      if (raw === undefined || raw.trim().length === 0 || doc.isV2()) {
+        return {
+          skipped: true as const,
+          result: {
+            ran: false,
+            reason: doc.isV2()
+              ? "already migrated"
+              : "memory file does not exist or is empty",
+            beforeChars: raw?.length ?? 0,
+            afterChars: raw?.length ?? 0,
+            keptInCore: doc.notes().length,
+            movedToTopics: 0,
+            movedToJournal: 0,
+            archived: 0,
+            prunedArchive: 0,
+            indexLines: doc.indexLines().length,
+          },
+        };
+      }
+      const backupPath =
+        options.backup === false ? undefined : `${store.mainPath}.v1.bak`;
+      if (
+        backupPath !== undefined &&
+        (await store.fs.readFile(backupPath)) === undefined
+      ) {
+        await store.fs.writeFile(backupPath, raw);
+      }
+      return { skipped: false as const, backupPath };
+    },
+  );
   if (prepared.skipped) return prepared.result;
   const { backupPath } = prepared;
 
