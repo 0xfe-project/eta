@@ -49,6 +49,7 @@ function buildStyles(
   const smallFace = face("small");
   const titleFace = face("title");
   const subtitleFace = face("subtitle");
+  const el = nextElevation(c);
 
   return {
     root: {
@@ -118,18 +119,17 @@ function buildStyles(
       borderColor: c.ink,
     },
     codeBlock: {
-      backgroundColor: nextElevation(c).recessed,
-      borderWidth: 1,
-      borderColor: c.border,
+      backgroundColor: c.surface,
+      borderWidth: border.hair,
+      borderColor: el.isDark ? el.surfaceBorder : c.border,
       borderRadius: radius.md,
-      paddingVertical: space[8],
-      paddingHorizontal: space[12],
       marginVertical: space[4],
     },
     codeBlockCode: {
       fontFamily: mono,
       fontSize: smallFace.size,
       lineHeight: smallFace.prose,
+      color: c.ink,
     },
     rule: {
       borderTopWidth: 1,
@@ -148,7 +148,8 @@ function buildStyles(
     code: {
       fontFamily: mono,
       fontSize: smallFace.size,
-      backgroundColor: c.selected,
+      color: c.ink,
+      backgroundColor: c.selectedSoft,
       borderRadius: radius.sm,
     },
     link: {
