@@ -1,13 +1,16 @@
 import type { MemberView } from "@eta/client-contracts";
+import type { StickyTarget } from "@eta/client-contracts/composer-target";
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS } from "@eta/client-contracts";
-import { Picker, signal, View } from "nsh";
+import { composerTarget } from "@eta/client-contracts/composer-target";
+import { effect, Picker, signal, View } from "nsh";
 import { Input } from "nsh/base";
-import { useText } from "../../../i18n";
+import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import {
   conversationUploads,
   createUploadQueue,
 } from "../../../services/upload-queue";
+import { toggleStickyRecipient } from "../../../shared/composer-recipients";
 import { readUri } from "../../../shared/local-file";
 import {
   colors,
@@ -45,6 +48,8 @@ const composerLineHeight = 20;
 export function NextComposer(props: {
   conversationId: string;
   members: MemberView[];
+  steward?: string | null;
+  kind?: string;
   disabled?: boolean;
 }) {
   const host = useHost();
@@ -53,8 +58,15 @@ export function NextComposer(props: {
   const text = useText();
   const draft = signal("");
   const sending = signal(false);
-  /** null = default / all members; string[] = explicit selected agentIds */
-  const selectedIds = signal<string[] | null>(null);
+  const sticky = signal<StickyTarget | undefined>(undefined);
+
+  let lastConversationId = props.conversationId;
+  effect(() => {
+    if (props.conversationId !== lastConversationId) {
+      lastConversationId = props.conversationId;
+      sticky.set(undefined);
+    }
+  });
 
   // Attachments: files picked with "+" or pasted into the input, uploaded in chunks as
   // `conversations.attach`; the finished ids go with `send` as `attachments`.
@@ -125,37 +137,45 @@ export function NextComposer(props: {
 
   const shadowSet = () => nextElevation(c()).shadow;
 
-  const memberIds = () => props.members.map((m) => m.agentId);
+  const isGroup = () => (props.kind ?? "group") === "group";
 
-  const effectiveRecipients = () => {
-    const chosen = selectedIds();
-    if (!chosen || chosen.length === 0) return memberIds();
-    const valid = chosen.filter((id) => memberIds().includes(id));
-    return valid.length > 0 ? valid : memberIds();
-  };
+  const targetMembers = () =>
+    props.members.map((m) => ({
+      id: m.agentId,
+      name: host.agent(m.agentId)?.name ?? m.agentId,
+    }));
 
-  const isAllSelected = () =>
-    memberIds().length > 0 &&
-    effectiveRecipients().length === memberIds().length;
+  const resolvedTarget = () =>
+    composerTarget({
+      text: draft(),
+      members: targetMembers(),
+      steward: props.steward
+        ? {
+            id: props.steward,
+            name: host.agent(props.steward)?.name ?? props.steward,
+          }
+        : undefined,
+      sticky: sticky(),
+    });
 
   function toggleRecipient(agentId: string) {
-    const current = effectiveRecipients();
-    if (isAllSelected()) {
-      selectedIds.set([agentId]);
-      return;
-    }
-    if (current.includes(agentId)) {
-      const next = current.filter((id) => id !== agentId);
-      selectedIds.set(next.length === 0 ? null : next);
-    } else {
-      selectedIds.set([...current, agentId]);
-    }
+    sticky.set(toggleStickyRecipient(resolvedTarget().ids, agentId));
   }
 
   const recipientNames = () =>
-    effectiveRecipients()
-      .map((id) => host.agent(id)?.name ?? id)
+    resolvedTarget()
+      .ids.map((id) => host.agent(id)?.name ?? id)
       .join("、");
+
+  const composerPlaceholder = () => {
+    if (!isGroup() || props.members.length === 0)
+      return text("nextMessagePlaceholder");
+    const resolved = resolvedTarget();
+    if (resolved.kind === "none") return text("nextMessagePlaceholder");
+    if (resolved.kind === "everyone")
+      return `${text("nextSendTo")} ${uiText("everyone")}…`;
+    return `${text("nextSendTo")} ${recipientNames()}…`;
+  };
 
   const canSend = () =>
     !props.disabled &&
@@ -174,10 +194,12 @@ export function NextComposer(props: {
     )
       return;
     sending.set(true);
-    const mentions = isAllSelected() ? undefined : effectiveRecipients();
+    const targetAtSend = resolvedTarget();
+    const mentions = isGroup() ? targetAtSend.mentions : undefined;
     const carried = attached();
     draft.set("");
     attached.set([]);
+    if (isGroup()) sticky.set(targetAtSend.sticky);
     const result = await host.action(() =>
       host.call("conversations", "send", {
         conversationId: props.conversationId,
@@ -215,7 +237,7 @@ export function NextComposer(props: {
       <View
         style={{ width: "100%", maxWidth: composerMaxWidth, gap: space[8] }}
       >
-        <If when={props.members.length > 0}>
+        <If when={isGroup() && props.members.length > 0}>
           <View
             testID="next-recipient-bar"
             style={{
@@ -235,7 +257,8 @@ export function NextComposer(props: {
             <Each of={props.members} key={(m) => m.agentId}>
               {(member) => {
                 const active = () =>
-                  effectiveRecipients().includes(member().agentId);
+                  resolvedTarget().ids.includes(member().agentId);
+                const isSteward = () => member().agentId === props.steward;
                 const name = () =>
                   host.agent(member().agentId)?.name ?? member().agentId;
                 return (
@@ -276,6 +299,11 @@ export function NextComposer(props: {
                     >
                       {name()}
                     </NextText>
+                    <If when={isSteward()}>
+                      <NextText variant="caption" tone="faint">
+                        {uiText("steward")}
+                      </NextText>
+                    </If>
                   </View>
                 );
               }}
@@ -388,11 +416,7 @@ export function NextComposer(props: {
             multiline
             submitBehavior="submit"
             onSubmit={() => void send()}
-            placeholder={
-              props.members.length > 0
-                ? `${text("nextSendTo")} ${recipientNames()}…`
-                : text("nextMessagePlaceholder")
-            }
+            placeholder={composerPlaceholder()}
             readonly={props.disabled}
             style={{
               width: "100%",

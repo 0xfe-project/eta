@@ -18,7 +18,7 @@ import { control, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
-import { reviewItemsOf } from "./captain-review";
+import { reviewItemsOf } from "../../shared/captain-review";
 
 function isAnchorCandidate(message: MessageView): boolean {
   if (message.data.event === "task_draft_decided" || isCaptainOutcome(message))

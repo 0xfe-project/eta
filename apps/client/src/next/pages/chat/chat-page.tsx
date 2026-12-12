@@ -204,6 +204,7 @@ export function NextChatPage(props: {
   onDockedTaskChange?: (taskId: string) => void;
   onNavigateCaptain: () => void;
   onNewConversation?: () => void;
+  onPending?: (focus?: string) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -380,11 +381,14 @@ export function NextChatPage(props: {
                 previewArtifact.set({ artifact, version })
               }
               onOpenTask={openDockedTask}
+              onPending={props.onPending}
             />
 
             <NextComposer
               conversationId={props.conversationId}
               members={members()}
+              steward={info()?.stewardId ?? conversation()?.stewardId}
+              kind={info()?.kind ?? conversation()?.kind}
               disabled={!props.conversationId || info()?.archived}
             />
           </If>

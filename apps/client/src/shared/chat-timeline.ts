@@ -42,12 +42,15 @@ export function isSystemNotice(
  * Whether a timeline row is hidden from the visible transcript.
  *
  * Captain's proposal outcome is context for Captain's next turn; the proposal card already
- * shows how it ended, so the timeline skips it.
+ * shows how it ended, so the timeline skips it. `task_draft_decided` is likewise a machine-facing
+ * decision marker whose outcome is already shown on the draft card itself.
  */
 export function isHiddenTimelineMessage(
   message: Pick<MessageView, "author" | "kind" | "text" | "data">,
 ): boolean {
-  return isCaptainOutcome(message);
+  return (
+    isCaptainOutcome(message) || message.data?.event === "task_draft_decided"
+  );
 }
 
 /**
