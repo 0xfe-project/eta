@@ -3,6 +3,7 @@
  * `web.searchable` is true (mode is `searxng` or a configured third-party `provider`).
  */
 import type { KernelTool } from "@eta/core";
+import type { OpenSession } from "@eta/harness";
 import type { SessionHooks } from "../session-hooks";
 import type { Web, WebSearchOutcome, WebSearchRequest } from "./service";
 import { defineTool, text, toKernelTool, toolError } from "@eta/harness";
@@ -16,9 +17,11 @@ const failure = (error: unknown) =>
       : `INTERNAL_ERROR: ${error instanceof Error ? error.message : String(error)}`,
   );
 
-export function webSessionTools(
-  web: Web,
-): NonNullable<SessionHooks["sessionTools"]> {
+const searchTools = new WeakMap<Web, KernelTool>();
+
+function searchToolOf(web: Web): KernelTool {
+  const cached = searchTools.get(web);
+  if (cached !== undefined) return cached;
   const search = defineTool({
     name: "web_search",
     label: "web_search",
@@ -102,7 +105,43 @@ export function webSessionTools(
 
   const none = (): undefined => undefined;
   const searchTool = toKernelTool(search, none) as KernelTool;
+  searchTools.set(web, searchTool);
+  return searchTool;
+}
+
+export function webSessionTools(
+  web: Web,
+): NonNullable<SessionHooks["sessionTools"]> {
+  const searchTool = searchToolOf(web);
   return () => (web.searchable ? [searchTool] : []);
+}
+
+/**
+ * Bring an open or attaching session's tool table and `activeToolNames` pin in line with
+ * `web.searchable`. Returns `true` when a stale `"web_search"` pin was removed while Web Search
+ * is disabled.
+ */
+export function syncWebSearchSession(
+  session: Pick<OpenSession, "kernel">,
+  web: Web,
+): boolean {
+  if (!web.searchable) {
+    session.kernel.tools.unregister("web_search");
+    const pinned = session.kernel.config.read("activeToolNames");
+    if (!pinned.includes("web_search")) return false;
+    session.kernel.config.update({
+      activeToolNames: pinned.filter((name) => name !== "web_search"),
+    });
+    return true;
+  }
+  session.kernel.tools.register(searchToolOf(web));
+  const active = session.kernel.config.read("activeToolNames");
+  if (active.length > 0 && !active.includes("web_search")) {
+    session.kernel.config.update({
+      activeToolNames: [...active, "web_search"],
+    });
+  }
+  return false;
 }
 
 function searchText(outcome: WebSearchOutcome): string {

@@ -82,7 +82,9 @@ export function revisionOf(raw: string): string {
 export class ProviderConfigStore {
   readonly path: string;
   /** Everyone who cares that the config moved (see `watch`). */
-  private readonly listeners = new Set<(view: ProvidersView) => void>();
+  private readonly listeners = new Set<
+    (view: ProvidersView, config?: EtaConfig) => void
+  >();
   private readonly warn: (message: string) => void;
   private readonly watchIntervalMs: number;
   private tail: Promise<unknown> = Promise.resolve();
@@ -107,7 +109,7 @@ export class ProviderConfigStore {
    * until that layer knows about it. `stop` drops every listener, which is what lets the plugin
    * that owns this store decide the lifetime of all of them at once.
    */
-  watch(onChange?: (view: ProvidersView) => void): void {
+  watch(onChange?: (view: ProvidersView, config?: EtaConfig) => void): void {
     if (onChange !== undefined) this.listeners.add(onChange);
     if (this.watchIntervalMs <= 0 || this.watcher !== undefined) return;
     this.watcher = setInterval(() => {
@@ -132,10 +134,10 @@ export class ProviderConfigStore {
    * that throws (or rejects) is reported and does not stop the others, and does not undo the
    * write that caused the notice — the file is still the source of truth.
    */
-  private notify(view: ProvidersView): void {
+  private notify(view: ProvidersView, config?: EtaConfig): void {
     for (const listener of [...this.listeners]) {
       try {
-        void Promise.resolve(listener(view)).catch((error: unknown) =>
+        void Promise.resolve(listener(view, config)).catch((error: unknown) =>
           this.warn(`[eta-server] config listener: ${String(error)}`),
         );
       } catch (error) {
@@ -509,7 +511,7 @@ export class ProviderConfigStore {
       }
       const view = publicView(state.config, revisionOf(raw));
       this.lastRevision = view.revision;
-      this.notify(view);
+      this.notify(view, state.config);
       return view;
     });
     // The chain must survive a failed write, or one refusal would stop every later one.
