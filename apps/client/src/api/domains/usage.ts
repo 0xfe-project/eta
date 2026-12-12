@@ -1,8 +1,8 @@
 import type { UsageQueryResult, UsageWindow } from "@eta/client-contracts";
-import type { QueryClient } from "@tanstack/query-core";
+import type { QueryClient } from "tanstack-query-nsh";
 import type { ApiTransport } from "../transport";
-import { keepPreviousData, skipToken } from "@tanstack/query-core";
-import { queryOptions } from "../../query/use-query";
+import { keepPreviousData, queryOptions, skipToken } from "tanstack-query-nsh";
+import { etaMutationOptions } from "../eta-query";
 import { queryKeys } from "../keys";
 
 export const usageApi = {
@@ -23,7 +23,6 @@ export const usageApi = {
               })
           : skipToken,
         placeholderData: keepPreviousData<UsageQueryResult>,
-        staleTime: 0,
         meta: { errorPolicy: "silent" as const },
       }),
 
@@ -39,31 +38,34 @@ export const usageApi = {
   },
 
   mutations: {
-    refresh: (transport: ApiTransport, client: QueryClient) => ({
-      mutationFn: async () => {
-        const [, freshSubs] = await Promise.all([
-          transport.host.can("llm.refresh")
-            ? transport.rpc("llm", "refresh", {})
-            : Promise.resolve(undefined),
-          transport.host.can("usage.subscriptions")
-            ? transport
-                .rpc("usage", "subscriptions", { fresh: true })
-                .catch(() => undefined)
-            : Promise.resolve(undefined),
-        ]);
-        return freshSubs;
-      },
-      onSuccess: (
-        freshSubs:
-          | Awaited<ReturnType<typeof transport.rpc<"usage", "subscriptions">>>
-          | undefined,
-      ) => {
-        if (freshSubs) {
-          client.setQueryData(queryKeys.usage.subscriptions(), freshSubs);
-        }
-      },
-      invalidates: [queryKeys.usage.reports()],
-      errorPolicy: "global" as const,
-    }),
+    refresh: (transport: ApiTransport, client: QueryClient) =>
+      etaMutationOptions(transport, {
+        mutationFn: async () => {
+          const [, freshSubs] = await Promise.all([
+            transport.host.can("llm.refresh")
+              ? transport.rpc("llm", "refresh", {})
+              : Promise.resolve(undefined),
+            transport.host.can("usage.subscriptions")
+              ? transport
+                  .rpc("usage", "subscriptions", { fresh: true })
+                  .catch(() => undefined)
+              : Promise.resolve(undefined),
+          ]);
+          return freshSubs;
+        },
+        onSuccess: (
+          freshSubs:
+            | Awaited<
+                ReturnType<typeof transport.rpc<"usage", "subscriptions">>
+              >
+            | undefined,
+        ) => {
+          if (freshSubs) {
+            client.setQueryData(queryKeys.usage.subscriptions(), freshSubs);
+          }
+        },
+        invalidates: [queryKeys.usage.reports()],
+        errorPolicy: "global" as const,
+      }),
   },
 };

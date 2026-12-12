@@ -5,6 +5,9 @@ import type {
   RpcTarget,
 } from "@eta/client-contracts/rpc";
 import { useHost } from "../services/host";
+import { ensureEtaQueryBridge } from "./eta-query";
+
+ensureEtaQueryBridge();
 
 interface RpcCallOptions {
   timeoutMs?: number;

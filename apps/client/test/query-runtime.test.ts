@@ -1,21 +1,19 @@
+import { lifecycle } from "nsh";
+import { expect, test } from "nsh/test";
 import {
   environmentManager,
   focusManager,
+  installQueryRuntime,
   onlineManager,
-} from "@tanstack/query-core";
-import { lifecycle } from "nsh";
-import { expect, test } from "nsh/test";
-import { createTransport } from "../src/api/transport";
+} from "tanstack-query-nsh";
 import {
+  bindHostToQueryRuntime,
   createEtaQueryClient,
   createScopedQueryClient,
   getQueryClientsForOrigin,
   registerOriginClientLifecycle,
-} from "../src/query/client";
-import {
-  bindHostToQueryRuntime,
-  installQueryRuntime,
-} from "../src/query/runtime";
+} from "../src/api/eta-query";
+import { createTransport } from "../src/api/transport";
 import { createHost } from "../src/services/host";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

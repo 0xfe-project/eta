@@ -26,13 +26,13 @@
       "dependencies": {
         "@botiverse/oar": "0.136.0",
         "@eta/client-contracts": "*",
-        "@tanstack/query-core": "5.105.3",
         "blobatar": "2.7.0",
         "es-module-lexer": "2.3.2",
         "html2canvas-pro": "2.6.4",
         "jsqr": "^1.4.0",
         "kubai-icons": "0.23.1",
         "qrcode-generator": "^2.0.4",
+        "tanstack-query-nsh": "0.1.1-alpha.0",
       },
       "devDependencies": {
         "@ast-grep/cli": "0.51.3",
@@ -1702,6 +1702,8 @@
     "synckit": ["synckit@0.11.13", "", { "dependencies": { "@pkgr/core": "^0.3.6" } }, "sha512-eNRKgb3z66Yp3D2CixVujOUvXLFUTij/zVnV8KRyvFdQwpz7I5DS8UfRkTeLzb64u+dkzDSdelE24izu+zSSUg=="],
 
     "tagged-tag": ["tagged-tag@1.0.0", "", {}, "sha512-yEFYrVhod+hdNyx7g5Bnkkb0G6si8HJurOoOEgC8B/O0uXLHlaey/65KRv6cuWBNhBgHKAROVpc7QyYqE5gFng=="],
+
+    "tanstack-query-nsh": ["tanstack-query-nsh@0.1.1-alpha.0", "", { "dependencies": { "@tanstack/query-core": "^5.0.0" }, "peerDependencies": { "nsh": ">=0.8.0" }, "optionalPeers": ["nsh"] }, "sha512-Uv19uRW04RK5buv31CeNGmEYjQdvwkC++gjdUKzKTVhKV7Li7hWixUpMv1mIHbl+V4+f1j3m+9O2ipYTd5ZKTA=="],
 
     "tapable": ["tapable@2.3.3", "", {}, "sha512-uxc/zpqFg6x7C8vOE7lh6Lbda8eEL9zmVm/PLeTPBRhh1xCgdWaQ+J1CUieGpIfm2HdtsUpRv+HshiasBMcc6A=="],
 

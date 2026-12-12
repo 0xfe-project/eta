@@ -6,18 +6,23 @@ import type {
   MemoryInspectResult,
   MemoryTargetArgs,
 } from "@eta/client-contracts";
-import type { ErrorPolicy } from "../../query/client";
+import type { ErrorPolicy, EtaMutationOptions } from "../eta-query";
 import type { ApiTransport } from "../transport";
 import { MEMORY_TRASH_DAYS } from "@eta/client-contracts";
-import { keepPreviousData, skipToken } from "@tanstack/query-core";
 import { computed, effect, signal } from "nsh";
+import {
+  keepPreviousData,
+  queryOptions,
+  skipToken,
+  useMutation,
+  useQuery,
+} from "tanstack-query-nsh";
 import { uiText } from "../../i18n";
-import { useMutation } from "../../query/use-mutation";
-import { queryOptions, useQuery } from "../../query/use-query";
-import { useSubscription } from "../../query/use-subscription";
 import { problemText } from "../../services/problem-text";
+import { etaMutationOptions } from "../eta-query";
 import { queryKeys } from "../keys";
 import { useTransport } from "../transport";
+import { useSubscription } from "../use-subscription";
 
 export type MemoryTab = "pinned" | "core" | "topics" | "journal" | "archive";
 
@@ -159,50 +164,86 @@ export const memoryApi = {
   },
 
   mutations: {
-    setSettings: (transport: ApiTransport, errorPolicy: ErrorPolicy) => ({
-      mutationFn: (patch: Partial<MemoryGovernanceSettings>) =>
-        transport.rpc("memory", "setSettings", patch),
-      errorPolicy,
-    }),
+    setSettings: (
+      transport: ApiTransport,
+      errorPolicy: ErrorPolicy,
+      callbacks?: Pick<
+        EtaMutationOptions<unknown, Error, Partial<MemoryGovernanceSettings>>,
+        "onSuccess" | "onError"
+      >,
+    ) =>
+      etaMutationOptions(transport, {
+        mutationFn: (patch: Partial<MemoryGovernanceSettings>) =>
+          transport.rpc("memory", "setSettings", patch),
+        errorPolicy,
+        ...callbacks,
+      }),
 
-    consolidate: (transport: ApiTransport, errorPolicy: ErrorPolicy) => ({
-      mutationFn: (vars: MemoryScopeVars) =>
-        transport.rpc("memory", "consolidate", {
-          ...memoryTargetArgs(vars.scope, vars.id),
-          force: true,
-        }),
-      invalidates: (
-        _res: MemoryConsolidateResultView,
-        vars: MemoryScopeVars,
-      ) => [queryKeys.memory.scope(vars.scope, vars.id)],
-      errorPolicy,
-    }),
+    consolidate: (
+      transport: ApiTransport,
+      errorPolicy: ErrorPolicy,
+      callbacks?: Pick<
+        EtaMutationOptions<MemoryConsolidateResultView, Error, MemoryScopeVars>,
+        "onSuccess" | "onError"
+      >,
+    ) =>
+      etaMutationOptions(transport, {
+        mutationFn: (vars: MemoryScopeVars) =>
+          transport.rpc("memory", "consolidate", {
+            ...memoryTargetArgs(vars.scope, vars.id),
+            force: true,
+          }),
+        invalidates: (
+          _res: MemoryConsolidateResultView,
+          vars: MemoryScopeVars,
+        ) => [queryKeys.memory.scope(vars.scope, vars.id)],
+        errorPolicy,
+        ...callbacks,
+      }),
 
-    archive: (transport: ApiTransport, errorPolicy: ErrorPolicy) => ({
-      mutationFn: (vars: MemoryEntryVars) =>
-        transport.rpc("memory", "archive", {
-          ...memoryTargetArgs(vars.scope, vars.id),
-          id: vars.entryId,
-        }),
-      invalidates: (
-        _res: { entry: MemoryEntryView },
-        vars: MemoryEntryVars,
-      ) => [queryKeys.memory.scope(vars.scope, vars.id)],
-      errorPolicy,
-    }),
+    archive: (
+      transport: ApiTransport,
+      errorPolicy: ErrorPolicy,
+      callbacks?: Pick<
+        EtaMutationOptions<{ entry: MemoryEntryView }, Error, MemoryEntryVars>,
+        "onSuccess" | "onError"
+      >,
+    ) =>
+      etaMutationOptions(transport, {
+        mutationFn: (vars: MemoryEntryVars) =>
+          transport.rpc("memory", "archive", {
+            ...memoryTargetArgs(vars.scope, vars.id),
+            id: vars.entryId,
+          }),
+        invalidates: (
+          _res: { entry: MemoryEntryView },
+          vars: MemoryEntryVars,
+        ) => [queryKeys.memory.scope(vars.scope, vars.id)],
+        errorPolicy,
+        ...callbacks,
+      }),
 
-    restore: (transport: ApiTransport, errorPolicy: ErrorPolicy) => ({
-      mutationFn: (vars: MemoryEntryVars) =>
-        transport.rpc("memory", "restore", {
-          ...memoryTargetArgs(vars.scope, vars.id),
-          id: vars.entryId,
-        }),
-      invalidates: (
-        _res: { entry: MemoryEntryView },
-        vars: MemoryEntryVars,
-      ) => [queryKeys.memory.scope(vars.scope, vars.id)],
-      errorPolicy,
-    }),
+    restore: (
+      transport: ApiTransport,
+      errorPolicy: ErrorPolicy,
+      callbacks?: Pick<
+        EtaMutationOptions<{ entry: MemoryEntryView }, Error, MemoryEntryVars>,
+        "onSuccess" | "onError"
+      >,
+    ) =>
+      etaMutationOptions(transport, {
+        mutationFn: (vars: MemoryEntryVars) =>
+          transport.rpc("memory", "restore", {
+            ...memoryTargetArgs(vars.scope, vars.id),
+            id: vars.entryId,
+          }),
+        invalidates: (
+          _res: { entry: MemoryEntryView },
+          vars: MemoryEntryVars,
+        ) => [queryKeys.memory.scope(vars.scope, vars.id)],
+        errorPolicy,
+        ...callbacks,
+      }),
   },
 };
 
@@ -320,66 +361,70 @@ export function useMemoryGovernance(options: {
     effect(() => reportQueryError(monthQuery.error()));
   }
 
-  const saveSettingsMutation = useMutation(() => ({
-    ...memoryApi.mutations.setSettings(transport, options.errorPolicy),
-    onError: (err) => {
-      if (options.errorPolicy === "inline") {
-        options.onFeedback?.({ tone: "red", text: problemText(err) });
-      }
-    },
-  }));
+  const saveSettingsMutation = useMutation(() =>
+    memoryApi.mutations.setSettings(transport, options.errorPolicy, {
+      onError: (err) => {
+        if (options.errorPolicy === "inline") {
+          options.onFeedback?.({ tone: "red", text: problemText(err) });
+        }
+      },
+    }),
+  );
 
-  const consolidateMutation = useMutation(() => ({
-    ...memoryApi.mutations.consolidate(transport, options.errorPolicy),
-    onSuccess: (res) => {
-      options.onFeedback?.({
-        tone: "green",
-        text: res.ran
-          ? uiText("memoryConsolidatedToast", {
-              before: res.beforeChars,
-              after: res.afterChars,
-              topics: res.movedToTopics,
-              journal: res.movedToJournal,
-            })
-          : uiText("memoryAlreadyCompactToast"),
-      });
-    },
-    onError: (err) => {
-      if (options.errorPolicy === "inline") {
-        options.onFeedback?.({ tone: "red", text: problemText(err) });
-      }
-    },
-  }));
+  const consolidateMutation = useMutation(() =>
+    memoryApi.mutations.consolidate(transport, options.errorPolicy, {
+      onSuccess: (res) => {
+        options.onFeedback?.({
+          tone: "green",
+          text: res.ran
+            ? uiText("memoryConsolidatedToast", {
+                before: res.beforeChars,
+                after: res.afterChars,
+                topics: res.movedToTopics,
+                journal: res.movedToJournal,
+              })
+            : uiText("memoryAlreadyCompactToast"),
+        });
+      },
+      onError: (err) => {
+        if (options.errorPolicy === "inline") {
+          options.onFeedback?.({ tone: "red", text: problemText(err) });
+        }
+      },
+    }),
+  );
 
-  const archiveMutation = useMutation(() => ({
-    ...memoryApi.mutations.archive(transport, options.errorPolicy),
-    onSuccess: () => {
-      options.onFeedback?.({
-        tone: "green",
-        text: uiText("memoryArchivedToast"),
-      });
-    },
-    onError: (err) => {
-      if (options.errorPolicy === "inline") {
-        options.onFeedback?.({ tone: "red", text: problemText(err) });
-      }
-    },
-  }));
+  const archiveMutation = useMutation(() =>
+    memoryApi.mutations.archive(transport, options.errorPolicy, {
+      onSuccess: () => {
+        options.onFeedback?.({
+          tone: "green",
+          text: uiText("memoryArchivedToast"),
+        });
+      },
+      onError: (err) => {
+        if (options.errorPolicy === "inline") {
+          options.onFeedback?.({ tone: "red", text: problemText(err) });
+        }
+      },
+    }),
+  );
 
-  const restoreMutation = useMutation(() => ({
-    ...memoryApi.mutations.restore(transport, options.errorPolicy),
-    onSuccess: () => {
-      options.onFeedback?.({
-        tone: "green",
-        text: uiText("memoryRestoredToast"),
-      });
-    },
-    onError: (err) => {
-      if (options.errorPolicy === "inline") {
-        options.onFeedback?.({ tone: "red", text: problemText(err) });
-      }
-    },
-  }));
+  const restoreMutation = useMutation(() =>
+    memoryApi.mutations.restore(transport, options.errorPolicy, {
+      onSuccess: () => {
+        options.onFeedback?.({
+          tone: "green",
+          text: uiText("memoryRestoredToast"),
+        });
+      },
+      onError: (err) => {
+        if (options.errorPolicy === "inline") {
+          options.onFeedback?.({ tone: "red", text: problemText(err) });
+        }
+      },
+    }),
+  );
 
   const overview = () => overviewQuery.data()?.overview;
   const stats = () => {

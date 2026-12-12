@@ -21,6 +21,7 @@ import {
   View,
   windowSize,
 } from "nsh";
+import { EtaQueryProvider } from "./src/api/eta-query";
 import { createAppearancePreferences } from "./src/app/appearance-preferences";
 import { ClientUpdateNotice } from "./src/app/client-update-notice";
 import { ClientUpdateScreen } from "./src/app/client-update-screen";
@@ -79,7 +80,6 @@ import {
   takeTemplateFromPage,
   templateLinkId,
 } from "./src/pages/templates/link";
-import { QueryProvider } from "./src/query/provider";
 import {
   AttachmentFiles,
   createAttachmentFiles,
@@ -460,7 +460,7 @@ function App() {
     <LanguageSettings.Provider value={language}>
       <ElementPicking.Provider value={elementPicker}>
         <Host.Provider value={host}>
-          <QueryProvider host={host}>
+          <EtaQueryProvider host={host}>
             <SavedHosts.Provider value={savedHosts}>
               <PictureModes.Provider value={pictureMode}>
                 <ProcessDetails.Provider value={processDetail}>
@@ -662,7 +662,7 @@ function App() {
                 </ProcessDetails.Provider>
               </PictureModes.Provider>
             </SavedHosts.Provider>
-          </QueryProvider>
+          </EtaQueryProvider>
         </Host.Provider>
       </ElementPicking.Provider>
     </LanguageSettings.Provider>

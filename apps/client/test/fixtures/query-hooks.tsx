@@ -1,15 +1,22 @@
 import type { MemoryInspectResult } from "@eta/client-contracts";
-import { keepPreviousData } from "@tanstack/query-core";
 import { mount, signal, Text, View } from "nsh";
+import {
+  keepPreviousData,
+  QueryClient,
+  useInfiniteQuery,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "tanstack-query-nsh";
 import { memoryApi } from "../../src/api/domains/memory";
 import { tasksApi } from "../../src/api/domains/tasks";
+import {
+  EtaQueryProvider,
+  ExplicitEtaQueryContext,
+  useSettledQueryStatus,
+} from "../../src/api/eta-query";
 import { useTransport } from "../../src/api/transport";
-import { QueryClientCtx, useQueryClient } from "../../src/query/client";
-import { QueryProvider } from "../../src/query/provider";
-import { useInfiniteQuery } from "../../src/query/use-infinite-query";
-import { useQueries } from "../../src/query/use-queries";
-import { useQuery } from "../../src/query/use-query";
-import { useSubscription } from "../../src/query/use-subscription";
+import { useSubscription } from "../../src/api/use-subscription";
 import { createHost, Host, useHost } from "../../src/services/host";
 
 function Btn(props: { label: string; onPress: () => void }) {
@@ -62,7 +69,7 @@ function HarnessBody(props: {
 }) {
   const host = useHost();
   const transport = useTransport();
-  const ctxAccessor = QueryClientCtx();
+  const explicitCtx = ExplicitEtaQueryContext;
   const hookClient = useQueryClient();
 
   const itemKey = signal("alpha");
@@ -101,6 +108,7 @@ function HarnessBody(props: {
     staleTime: 10_000,
     placeholderData: keepPreviousData<string>,
   }));
+  const primarySettled = useSettledQueryStatus(primary);
 
   const inf = useInfiniteQuery(() => ({
     queryKey: ["infinite", "pages"],
@@ -120,7 +128,7 @@ function HarnessBody(props: {
       staleTime: 60_000,
     })),
     combine: (results) =>
-      results.map((r) => (r.data as string | undefined) ?? "?").join("+"),
+      results.map((r) => (r() as string | undefined) ?? "?").join("+"),
   }));
 
   const taskSub = useSubscription(() => tasksApi.subscriptions.detail("t1"));
@@ -138,11 +146,11 @@ function HarnessBody(props: {
 
   return (
     <View>
-      <Text>{`ctxPresent:${ctxAccessor !== undefined}`}</Text>
+      <Text>{`ctxPresent:${explicitCtx() && hookClient instanceof QueryClient}`}</Text>
       <Text>{`origin:${props.originLabel()}`}</Text>
       <Text>{`itemFetches:${itemFetchCount()}`}</Text>
       <Text>{`q1:${primary.data() ?? "empty"}`}</Text>
-      <Text>{`q1Settled:${primary.settledStatus()}`}</Text>
+      <Text>{`q1Settled:${primarySettled()}`}</Text>
       <Text>{`q1Placeholder:${primary.isPlaceholderData()}`}</Text>
       <Text>{`q1Fetching:${primary.isFetching()}`}</Text>
       <SiblingItemObserver name="q2" itemKey={itemKey} fetchItem={fetchItem} />
@@ -259,7 +267,7 @@ function HarnessBody(props: {
         <Btn
           label="Invalidate item"
           onPress={() => {
-            void hookClient().invalidateQueries({ queryKey: ["item"] });
+            void hookClient.invalidateQueries({ queryKey: ["item"] });
           }}
         />
         <Btn
@@ -373,7 +381,7 @@ function Fixture() {
     <Host.Provider value={host}>
       <If when={!useExplicitProvider()}>{() => body()}</If>
       <If when={useExplicitProvider()}>
-        {() => <QueryProvider host={host}>{body()}</QueryProvider>}
+        {() => <EtaQueryProvider host={host}>{body()}</EtaQueryProvider>}
       </If>
     </Host.Provider>
   );

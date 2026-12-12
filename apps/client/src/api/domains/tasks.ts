@@ -3,8 +3,9 @@ import type {
   TaskActivityView,
   TaskArgs,
 } from "@eta/client-contracts";
-import type { SubscriptionReader } from "../../query/use-subscription";
 import type { ApiTransport } from "../transport";
+import type { SubscriptionReader } from "../use-subscription";
+import { etaMutationOptions } from "../eta-query";
 
 export const tasksApi = {
   subscriptions: {
@@ -30,64 +31,71 @@ export const tasksApi = {
   },
 
   mutations: {
-    update: (transport: ApiTransport) => ({
-      mutationFn: (vars: TaskArgs["update"]) =>
-        transport.rpc("tasks", "update", vars),
-      optimisticRow: (vars: TaskArgs["update"]) => {
-        const fields: Record<string, unknown> = {};
-        if (vars.status !== undefined) fields.status = vars.status;
-        if (vars.title !== undefined) fields.title = vars.title;
-        if (vars.description !== undefined)
-          fields.description = vars.description;
-        return Object.keys(fields).length > 0
-          ? { id: vars.taskId, fields }
-          : undefined;
-      },
-      errorPolicy: "global" as const,
-    }),
-
-    cancelWatch: (transport: ApiTransport) => ({
-      mutationFn: (vars: TaskArgs["cancelWatch"]) =>
-        transport.rpc("tasks", "cancelWatch", vars),
-      errorPolicy: "global" as const,
-    }),
-
-    archive: (transport: ApiTransport) => ({
-      mutationFn: (vars: TaskArgs["archive"]) =>
-        transport.rpc("tasks", "archive", vars),
-      optimisticRow: (vars: TaskArgs["archive"]) => ({
-        id: vars.taskId,
-        fields: { archivedAt: Date.now() },
+    update: (transport: ApiTransport) =>
+      etaMutationOptions(transport, {
+        mutationFn: (vars: TaskArgs["update"]) =>
+          transport.rpc("tasks", "update", vars),
+        optimisticRow: (vars: TaskArgs["update"]) => {
+          const fields: Record<string, unknown> = {};
+          if (vars.status !== undefined) fields.status = vars.status;
+          if (vars.title !== undefined) fields.title = vars.title;
+          if (vars.description !== undefined)
+            fields.description = vars.description;
+          return Object.keys(fields).length > 0
+            ? { id: vars.taskId, fields }
+            : undefined;
+        },
+        errorPolicy: "global" as const,
       }),
-      errorPolicy: "global" as const,
-    }),
 
-    unarchive: (transport: ApiTransport) => ({
-      mutationFn: (vars: TaskArgs["unarchive"]) =>
-        transport.rpc("tasks", "unarchive", vars),
-      optimisticRow: (vars: TaskArgs["unarchive"]) =>
-        vars.taskId
-          ? { id: vars.taskId, fields: { archivedAt: null } }
-          : undefined,
-      errorPolicy: "global" as const,
-    }),
+    cancelWatch: (transport: ApiTransport) =>
+      etaMutationOptions(transport, {
+        mutationFn: (vars: TaskArgs["cancelWatch"]) =>
+          transport.rpc("tasks", "cancelWatch", vars),
+        errorPolicy: "global" as const,
+      }),
 
-    rerun: (transport: ApiTransport) => ({
-      mutationFn: (vars: TaskArgs["rerun"]) =>
-        transport.rpc("tasks", "rerun", vars),
-      errorPolicy: "global" as const,
-    }),
+    archive: (transport: ApiTransport) =>
+      etaMutationOptions(transport, {
+        mutationFn: (vars: TaskArgs["archive"]) =>
+          transport.rpc("tasks", "archive", vars),
+        optimisticRow: (vars: TaskArgs["archive"]) => ({
+          id: vars.taskId,
+          fields: { archivedAt: Date.now() },
+        }),
+        errorPolicy: "global" as const,
+      }),
 
-    interrupt: (transport: ApiTransport) => ({
-      mutationFn: (vars: TaskArgs["interrupt"]) =>
-        transport.rpc("tasks", "interrupt", vars),
-      errorPolicy: "global" as const,
-    }),
+    unarchive: (transport: ApiTransport) =>
+      etaMutationOptions(transport, {
+        mutationFn: (vars: TaskArgs["unarchive"]) =>
+          transport.rpc("tasks", "unarchive", vars),
+        optimisticRow: (vars: TaskArgs["unarchive"]) =>
+          vars.taskId
+            ? { id: vars.taskId, fields: { archivedAt: null } }
+            : undefined,
+        errorPolicy: "global" as const,
+      }),
 
-    remove: (transport: ApiTransport) => ({
-      mutationFn: (vars: TaskArgs["delete"]) =>
-        transport.rpc("tasks", "delete", vars),
-      errorPolicy: "global" as const,
-    }),
+    rerun: (transport: ApiTransport) =>
+      etaMutationOptions(transport, {
+        mutationFn: (vars: TaskArgs["rerun"]) =>
+          transport.rpc("tasks", "rerun", vars),
+        errorPolicy: "global" as const,
+      }),
+
+    interrupt: (transport: ApiTransport) =>
+      etaMutationOptions(transport, {
+        mutationFn: (vars: TaskArgs["interrupt"]) =>
+          transport.rpc("tasks", "interrupt", vars),
+        errorPolicy: "global" as const,
+      }),
+
+    remove: (transport: ApiTransport) =>
+      etaMutationOptions(transport, {
+        mutationFn: (vars: TaskArgs["delete"]) =>
+          transport.rpc("tasks", "delete", vars),
+        errorPolicy: "global" as const,
+      }),
   },
 };
