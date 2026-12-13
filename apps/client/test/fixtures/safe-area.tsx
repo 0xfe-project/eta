@@ -109,8 +109,7 @@ function Where(props: { name: string; view: () => ViewRef | undefined }) {
  * The app's root safe area around one surface, picked by the opening URL:
  * eta://fixture/conversation (the conversation page: its header, messages
  * and composer), /drawer (a side drawer over the whole screen, as the
- * conversation's Panel off phones), /sheet (a phone sheet over the tab bar,
- * as Conversation info).
+ * conversation's Panel drawer), /sheet (a phone sheet over the tab bar).
  */
 function Fixture() {
   const host = createHost();

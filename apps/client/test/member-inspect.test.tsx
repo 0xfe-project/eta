@@ -16,17 +16,14 @@ for (const [width, height] of [
   const openMember = async (
     app: Awaited<ReturnType<typeof open>>,
     nth: number,
-    name: string,
   ) => {
-    if (phone) {
-      await app.press("label:Conversation info");
-      await app.press(`text:${name} >> nth=1`);
-    } else await app.press(inspect(nth));
+    if (phone) await app.press("label:Panel");
+    await app.press(inspect(nth));
   };
 
   test(`Inspect opens on Trace and switches to Context at ${width}px`, async () => {
     const app = await open(fixture, { width, height, locale: "en-US" });
-    await openMember(app, 0, "Ada");
+    await openMember(app, 0);
     expect(app.shows(tab("Trace"))).toBe(true);
     expect(app.texts()).toContain("The OG image is 1200×630.");
     expect(app.texts()).not.toContain("System prompt");
@@ -50,7 +47,7 @@ for (const [width, height] of [
 
   test(`a prompt block and a tool open onto their whole text, which copies at ${width}px`, async () => {
     const app = await open(fixture, { width, height, locale: "en-US" });
-    await openMember(app, 0, "Ada");
+    await openMember(app, 0);
     await app.press(tab("Context"));
 
     await app.press("label:base");

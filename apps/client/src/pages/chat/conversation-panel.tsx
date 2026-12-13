@@ -214,8 +214,8 @@ export function ConversationPanel(props: {
   const artifactCount = () =>
     host.artifacts().filter((entry) => entry.conversationId === props.id)
       .length;
-  /** The tablet drawer: tabs start at the left, the close button sits at the right. */
-  const docked = () => props.drawer && !phone();
+  /** The side drawer on tablet and phone: tabs start at the left, the close button sits at the right. */
+  const docked = () => props.drawer;
   const approvals = () =>
     host
       .list<CaptainOperationView>("captain", "operations")
@@ -242,6 +242,8 @@ export function ConversationPanel(props: {
             <View
               style={{
                 ...row,
+                minWidth: 0,
+                flexShrink: 1,
                 gap: space[2],
                 padding: space[2],
                 backgroundColor: c().selected,
@@ -264,9 +266,11 @@ export function ConversationPanel(props: {
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
+                        minWidth: 0,
+                        flexShrink: selected() ? 1 : 0,
                         gap: space[4],
                         height: space[24],
-                        paddingHorizontal: space[12],
+                        paddingHorizontal: docked() ? space[8] : space[12],
                         cursor: "pointer",
                         backgroundColor: selected() ? c().canvas : c().selected,
                       }}
@@ -277,10 +281,20 @@ export function ConversationPanel(props: {
                         tone={selected() ? "ink" : "muted"}
                       />
                       <If when={selected()}>
-                        <Label variant="small">{uiText(tab()[2])}</Label>
+                        <Label
+                          variant="small"
+                          lines={1}
+                          style={{ minWidth: 0, flexShrink: 1 }}
+                        >
+                          {uiText(tab()[2])}
+                        </Label>
                       </If>
                       <If when={tab()[0] === "Pending" && needsAttention()}>
-                        <Label variant="small" tone="muted">
+                        <Label
+                          variant="small"
+                          tone="muted"
+                          style={{ flexShrink: 0 }}
+                        >
                           {needsAttention()}
                         </Label>
                       </If>
@@ -291,7 +305,11 @@ export function ConversationPanel(props: {
                           artifactCount()
                         }
                       >
-                        <Label variant="small" tone="muted">
+                        <Label
+                          variant="small"
+                          tone="muted"
+                          style={{ flexShrink: 0 }}
+                        >
                           {artifactCount()}
                         </Label>
                       </If>
