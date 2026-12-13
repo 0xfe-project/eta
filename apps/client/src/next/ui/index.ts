@@ -1,7 +1,7 @@
 export { ArtifactPreviewModal } from "./artifact-preview-modal";
 export { KubaiIcon } from "./kubai-icon";
 export { NextEmptyState } from "./load-state";
-export { NextMarkdown } from "./markdown";
+export { MarkdownSelectionTestHook, NextMarkdown } from "./markdown";
 export { Modal } from "./modal";
 export { NextPopover } from "./popover";
 export { NextScroll } from "./scroll";

@@ -2,15 +2,22 @@ import type { ViewStyle } from "nsh";
 import type {
   TextViewDocument,
   TextViewInline,
+  TextViewSelectionEvent,
   TextViewStyles,
 } from "nsh/base";
+import type { TextSelection } from "../../app/quote-selection";
 import type { ShownText } from "../../shared/markdown-view";
 import type { NextShownPicture } from "./markdown-pictures";
 import { isPictureType } from "@eta/client-contracts";
-import { DOC_NODES } from "@eta/client-contracts/composer-doc";
+import { DOC_NODES, lineCount } from "@eta/client-contracts/composer-doc";
 import { fileSize } from "@eta/client-contracts/composer-draft";
-import { computed, signal, Text, untracked, View } from "nsh";
+import { computed, context, signal, Text, untracked, View } from "nsh";
 import { TextView } from "nsh/base";
+import {
+  selectedText,
+  selectShown,
+  takeShownCopies,
+} from "../../app/quote-selection";
 import { uiText } from "../../i18n";
 import { Host } from "../../services/host";
 import { MarkdownPicture, useShownLocal } from "../../services/local-files";
@@ -44,6 +51,37 @@ import { NextPictureCards, NextPictureLightbox } from "./markdown-pictures";
 import { NextText } from "./text";
 
 const EMPTY: TextViewDocument = { blocks: [] };
+const pasteChipMaxWidth = 280;
+const pastePreviewMaxWidth = 420;
+const pastePreviewLines = 12;
+
+/** Test-only hook letting headless tests trigger `TextView`'s selection handler on a rendered `NextMarkdown`. */
+export const MarkdownSelectionTestHook = context<
+  | ((fire: (event: TextViewSelectionEvent) => void, text: string) => void)
+  | undefined
+>(undefined);
+
+/** Expands a folded paste's text into inline text and break nodes in place. */
+function asLines(text: string): TextViewInline[] {
+  return text
+    .split("\n")
+    .flatMap((line, at): TextViewInline[] => [
+      ...(at ? [{ type: "break" } as const] : []),
+      ...(line ? [{ type: "text", text: line } as const] : []),
+    ]);
+}
+
+function NextPastePreview(props: { text: string }) {
+  const lines = () => props.text.split("\n");
+  return (
+    <View style={{ maxWidth: pastePreviewMaxWidth, padding: space[8] }}>
+      <NextText variant="caption" mono lines={pastePreviewLines}>
+        {lines().slice(0, pastePreviewLines).join("\n") +
+          (lines().length > pastePreviewLines ? "\n…" : "")}
+      </NextText>
+    </View>
+  );
+}
 
 const MENTION_EXT = standIn(DOC_NODES.mention);
 const FILE_EXT = standIn(DOC_NODES.file);
@@ -200,6 +238,7 @@ export function NextMarkdown(props: {
   streaming?: boolean;
   selectable?: boolean;
   onMentionPress?: (agentId: string) => void;
+  onSelectionChange?: (event: TextSelection) => void;
   style?: ViewStyle;
 }) {
   const c = colors();
@@ -209,6 +248,7 @@ export function NextMarkdown(props: {
   const host = Host();
   const ofFile = host ? useAttachmentPictures() : undefined;
   const openedPicture = signal<number | undefined>(undefined);
+  const openedPastes = signal<ReadonlySet<string>>(new Set());
   const knownPictures = new Map<string, NextShownPicture>();
 
   function pictureOfFile(node: TextViewInline): NextShownPicture | undefined {
@@ -249,7 +289,11 @@ export function NextMarkdown(props: {
   );
   const direct = computed(() => {
     const current = source();
-    return !hasPictureFile() && readsDirectly(current.markdown, current.stands);
+    return (
+      !hasPictureFile() &&
+      openedPastes().size === 0 &&
+      readsDirectly(current.markdown, current.stands)
+    );
   });
   const parsedDocument = computed(() => {
     if (direct()) return undefined;
@@ -276,13 +320,47 @@ export function NextMarkdown(props: {
   const document = computed(() => {
     const doc = parsedDocument();
     if (!doc) return undefined;
-    if (pictures().length === 0) return doc;
-    return swapInline(doc, (node) => (pictureOfFile(node) ? [] : undefined));
+    const opened = openedPastes();
+    const hasPics = pictures().length > 0;
+    if (!hasPics && opened.size === 0) return doc;
+    return swapInline(doc, (node) => {
+      if (hasPics && pictureOfFile(node)) return [];
+      if (
+        opened.size > 0 &&
+        node.type === "custom" &&
+        node.name === DOC_NODES.paste &&
+        opened.has(node.attributes?.id ?? "")
+      ) {
+        return asLines(node.text ?? "");
+      }
+      return undefined;
+    });
   });
   const openPicture = (key: string) => {
     const at = pictures().findIndex((picture) => picture.key === key);
     if (at >= 0) openedPicture.set(at);
   };
+
+  function readSelection(text: string) {
+    const { markdown, stands } = source();
+    const whole = direct()
+      ? viewDocument(
+          TextView.parse(markdown, { html: false }, EXTENSIONS),
+          stands,
+        )
+      : (document() ?? parsedDocument() ?? EMPTY);
+    return selectedText(text, whole) ?? text;
+  }
+
+  const self = {};
+  takeShownCopies(self);
+  const handleSelectionChange = (event: TextViewSelectionEvent) => {
+    const read = () => untracked(() => readSelection(event.text));
+    selectShown(self, event.text, read);
+    props.onSelectionChange?.({ ...event, read });
+  };
+  const selectionHook = MarkdownSelectionTestHook();
+  if (selectionHook) selectionHook(handleSelectionChange, props.text.text);
 
   const styles = computed(() =>
     buildStyles(
@@ -308,6 +386,7 @@ export function NextMarkdown(props: {
         }
         options={{ html: false, streaming: props.streaming }}
         selectable={props.selectable ?? true}
+        onSelectionChange={handleSelectionChange}
         links="report"
         onLinkPress={local.onLinkPress}
         renderImage={(image) => (
@@ -367,6 +446,52 @@ export function NextMarkdown(props: {
                 <KubaiIcon name="file" sm />
                 <NextText variant="caption" tone="ink" mono>
                   {fileName}
+                </NextText>
+              </View>
+            );
+          }
+          if (node.name === DOC_NODES.paste) {
+            const text = node.text ?? "";
+            const count = lineCount(text);
+            const id = node.attributes?.id ?? "";
+            return (
+              <View
+                testID="next-paste-chip"
+                role="button"
+                tooltip={<NextPastePreview text={text} />}
+                accessibilityLabel={uiText("unfoldPaste", { count })}
+                onPress={() =>
+                  openedPastes.set(new Set([...openedPastes(), id]))
+                }
+                hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+                focusVisibleStyle={focusRing(c(), "inset")}
+                style={{
+                  ...row,
+                  gap: space[4],
+                  maxWidth: pasteChipMaxWidth,
+                  paddingHorizontal: space[8],
+                  paddingVertical: space[2],
+                  borderRadius: radius.sm,
+                  borderWidth: border.hair,
+                  borderColor: c().border,
+                  backgroundColor: c().selected,
+                  cursor: "pointer",
+                }}
+              >
+                <KubaiIcon name="file" sm tone="muted" />
+                <NextText variant="caption" tone="muted">
+                  {uiText("pastedKind")}
+                </NextText>
+                <NextText variant="caption" tone="faint">
+                  ·
+                </NextText>
+                <NextText
+                  variant="caption"
+                  tone="ink"
+                  weight={weight.strong}
+                  lines={1}
+                >
+                  {uiText("pastedLines", { count })}
                 </NextText>
               </View>
             );

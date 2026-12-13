@@ -23,6 +23,7 @@ import { colors } from "../../theme";
 import { showToast } from "../../toast";
 import { isBmp, pastedFile } from "../bmp-to-png";
 import { Chip } from "../chip";
+import { EtaNodeView } from "../node-view";
 import { oneStep } from "../step";
 import { standIn } from "../view-source";
 
@@ -338,11 +339,14 @@ export function attachment(options: {
               },
             ],
           },
-          addNodeView: () => (props: RichNodeViewProps) => (
-            <FileView view={props} uploads={uploads} onOpen={open.set} />
-          ),
+          addNodeView: () => EtaNodeView,
         }),
       ],
+      nodeViews: {
+        [DOC_NODES.file]: (props: RichNodeViewProps) => (
+          <FileView view={props} uploads={uploads} onOpen={open.set} />
+        ),
+      },
       files: insert,
       setup(editor) {
         handle = editor;

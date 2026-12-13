@@ -4,6 +4,7 @@ import type {
 } from "@eta/client-contracts/composer-doc";
 import type { ViewStyle } from "nsh";
 import type { RichEditorFile, RichEditorSession, RichNodeJSON } from "nsh/base";
+import type { NodeViewRenderer } from "./node-view";
 import type { TextPlugin } from "./plugin";
 import { MAX_ATTACHMENT_BYTES } from "@eta/client-contracts";
 import { classifyClipboard } from "@eta/client-contracts/composer-doc";
@@ -22,6 +23,7 @@ import { nameOfUri, readUri } from "../../shared/local-file";
 import { colors, densityDefaults } from "../theme";
 import { baseText, editorLook, useTextTheme } from "./look";
 import { asRich, markdownToDoc } from "./markdown";
+import { NodeViews } from "./node-view";
 import { refusedFile, tooLarge } from "./plugins/attachment";
 import { LineRoom } from "./room";
 import { selectionMade, shownSelection } from "./shown-selection";
@@ -297,6 +299,11 @@ export function EtaEditor(props: {
   const editor = props.editor;
   const room = signal(0);
   const layers = editor.plugins.filter((plugin) => plugin.editor?.contentLayer);
+  const nodeViews = new Map<string, NodeViewRenderer>();
+  for (const plugin of editor.plugins) {
+    for (const [name, view] of Object.entries(plugin.editor?.nodeViews ?? {}))
+      nodeViews.set(name, view);
+  }
   return (
     <View
       onLayout={({ bounds }) => {
@@ -311,55 +318,57 @@ export function EtaEditor(props: {
       <Each of={editor.plugins.filter((plugin) => plugin.editor?.header)}>
         {(plugin) => plugin().editor!.header!()}
       </Each>
-      <LineRoom.Provider value={room}>
-        <RichEditor
-          editor={editor.session}
-          testID={props.testID ?? "eta-editor"}
-          accessibilityLabel={props.label}
-          placeholder={props.placeholder}
-          editable={props.editable ?? true}
-          autoFocus={props.autoFocus}
-          onFocus={() => editor.view.focused(true)}
-          onBlur={() => editor.view.focused(false)}
-          onCompositionChange={({ composing }) =>
-            editor.view.composing(composing)
-          }
-          onPasteFiles={({ paste }) =>
-            editor.view.pasteFiles(paste.files, paste.uris)
-          }
-          onFileDrop={({ uris }) => editor.view.dropFiles(uris)}
-          onContentSizeChange={() => editor.view.laidOut()}
-          contentLayer={
-            layers.length ? (
-              <Each of={layers}>
-                {(plugin) => plugin().editor!.contentLayer!(editor)}
-              </Each>
-            ) : undefined
-          }
-          classes={looks().classes}
-          styles={{
-            ...looks().own,
-            nodes: looks().nodes,
-            marks: looks().marks,
-            root: {
-              maxHeight: props.maxHeight,
-              minHeight: props.minHeight,
-              overflow: props.clip ? "hidden" : undefined,
-            },
-            content: {
-              paddingTop: pad().top,
-              paddingBottom: pad().bottom,
-              paddingLeft: pad().left,
-              paddingRight: pad().right,
-              ...baseText(theme(), props.variant ?? density().editor),
-            },
-            placeholder: { color: c().muted },
-            caret: { backgroundColor: c().ink },
-            selection: { backgroundColor: c().selected },
-            composition: { textDecorationLine: "underline" },
-          }}
-        />
-      </LineRoom.Provider>
+      <NodeViews.Provider value={nodeViews}>
+        <LineRoom.Provider value={room}>
+          <RichEditor
+            editor={editor.session}
+            testID={props.testID ?? "eta-editor"}
+            accessibilityLabel={props.label}
+            placeholder={props.placeholder}
+            editable={props.editable ?? true}
+            autoFocus={props.autoFocus}
+            onFocus={() => editor.view.focused(true)}
+            onBlur={() => editor.view.focused(false)}
+            onCompositionChange={({ composing }) =>
+              editor.view.composing(composing)
+            }
+            onPasteFiles={({ paste }) =>
+              editor.view.pasteFiles(paste.files, paste.uris)
+            }
+            onFileDrop={({ uris }) => editor.view.dropFiles(uris)}
+            onContentSizeChange={() => editor.view.laidOut()}
+            contentLayer={
+              layers.length ? (
+                <Each of={layers}>
+                  {(plugin) => plugin().editor!.contentLayer!(editor)}
+                </Each>
+              ) : undefined
+            }
+            classes={looks().classes}
+            styles={{
+              ...looks().own,
+              nodes: looks().nodes,
+              marks: looks().marks,
+              root: {
+                maxHeight: props.maxHeight,
+                minHeight: props.minHeight,
+                overflow: props.clip ? "hidden" : undefined,
+              },
+              content: {
+                paddingTop: pad().top,
+                paddingBottom: pad().bottom,
+                paddingLeft: pad().left,
+                paddingRight: pad().right,
+                ...baseText(theme(), props.variant ?? density().editor),
+              },
+              placeholder: { color: c().muted },
+              caret: { backgroundColor: c().ink },
+              selection: { backgroundColor: c().selected },
+              composition: { textDecorationLine: "underline" },
+            }}
+          />
+        </LineRoom.Provider>
+      </NodeViews.Provider>
     </View>
   );
 }

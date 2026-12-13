@@ -1,18 +1,14 @@
-import type { ConversationResults, MessageView } from "@eta/client-contracts";
-import { effect, signal, View } from "nsh";
-import { Button, colors, Label, row } from "../../components";
+import type { MessageView } from "@eta/client-contracts";
+import { View } from "nsh";
 import {
-  chatText,
-  draft,
-  limit,
-  openDocDraft,
-  serialize,
-  submitKeys,
-} from "../../components/eta-editor";
+  createInsertInput,
+  InsertInputField,
+  openInsertDraft,
+} from "../../app/insert-input";
+import { Button, colors, Label, row } from "../../components";
 import { control, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
-import { problemText } from "../../services/problem-text";
 
 /**
  * The words to add to a turn that is still running, in the popover under the
@@ -35,12 +31,10 @@ export function InsertMessage(props: {
   onLate: () => void;
 }) {
   const host = useHost();
-  const store = openDocDraft(
-    `eta.insert.v1.${JSON.stringify([
-      host.address()?.origin,
-      props.message.conversationId,
-      props.message.id,
-    ])}`,
+  const store = openInsertDraft(
+    host.address()?.origin,
+    props.message.conversationId,
+    props.message.id,
   );
   return (
     <If
@@ -59,84 +53,28 @@ function InsertBody(props: {
   phone: boolean;
   onClose: () => void;
   onLate: () => void;
-  store: ReturnType<typeof openDocDraft>;
+  store: ReturnType<typeof openInsertDraft>;
 }) {
-  const host = useHost();
   const c = colors();
-  const sending = signal(false);
-  const error = signal("");
-  const targets = signal(props.initialRecipients);
-  effect(() => {
-    const live = props.recipients();
-    if (live.length) targets.set(live);
+  const input = createInsertInput({
+    message: props.message,
+    recipients: props.recipients,
+    initialRecipients: props.initialRecipients,
+    store: props.store,
+    onClose: props.onClose,
+    onLate: props.onLate,
   });
-  const limits = limit();
-  const out = serialize();
-  /** One id per wording, so a retry of the same words is the same message. */
-  let attempt: { text: string; id: string } | undefined;
-  const editor = chatText.createEditor({
-    doc: props.store.doc(),
-    plugins: [
-      submitKeys({ onSubmit: () => void send() }),
-      draft({ save: props.store.save }),
-      limits,
-      out,
-    ],
-  });
-  editor.onChange(() => error.set(""));
-  async function send() {
-    if (
-      out.state().blank ||
-      limits.tooLong() ||
-      sending() ||
-      host.state().status !== "open"
-    )
-      return;
-    const sent = out.read();
-    if (attempt?.text !== sent.text)
-      attempt = { text: sent.text, id: crypto.randomUUID() };
-    sending.set(true);
-    error.set("");
-    try {
-      const result = await host.call<ConversationResults["send"]>(
-        "conversations",
-        "send",
-        {
-          conversationId: props.message.conversationId,
-          text: sent.text,
-          blocks: sent.blocks.length ? sent.blocks : undefined,
-          into: props.message.id,
-          mentions: targets(),
-          mode: "steer",
-          clientId: attempt.id,
-        },
-      );
-      editor.clear();
-      attempt = undefined;
-      if (result.message.data.into !== props.message.id) props.onLate();
-      props.onClose();
-    } catch (cause) {
-      error.set(problemText(cause));
-    } finally {
-      sending.set(false);
-    }
-  }
-  const names = () =>
-    targets()
-      .map((id) => host.agent(id)?.name ?? id)
-      .join(", ");
-  const canSend = () =>
-    !out.state().blank && !limits.tooLong() && host.state().status === "open";
+
   return (
     <View testID="insert-popover" style={{ width: popoverWidth }}>
       <View style={{ padding: space[8], gap: space[4] }}>
-        <If when={limits.tooLong()}>
+        <If when={input.tooLong()}>
           <Label variant="caption" tone="warning">
             {uiText("composerTooLong")}
           </Label>
         </If>
-        <chatText.Editor
-          editor={editor}
+        <InsertInputField
+          controller={input}
           label={uiText("insertMessage")}
           placeholder={uiText("addToThisTurn")}
           autoFocus
@@ -152,13 +90,13 @@ function InsertBody(props: {
           style={{ borderWidth: 1, borderColor: c().border }}
         />
       </View>
-      <If when={error()}>
+      <If when={input.error()}>
         <Label
           variant="caption"
           tone="red"
           style={{ paddingHorizontal: space[8], paddingBottom: space[8] }}
         >
-          {error()}
+          {input.error()}
         </Label>
       </If>
       <View
@@ -172,17 +110,17 @@ function InsertBody(props: {
       >
         <Label variant="caption" tone="faint" lines={1} style={{ flex: 1 }}>
           {props.phone
-            ? uiText("to", { join: names() })
-            : uiText("insertHint", { names: names() })}
+            ? uiText("to", { join: input.names() })
+            : uiText("insertHint", { names: input.names() })}
         </Label>
         <Button
           label={uiText("insert")}
           size={control.sm}
-          labelTone={canSend() ? "ink" : "faint"}
+          labelTone={input.canSend() ? "ink" : "faint"}
           dimDisabled={false}
-          disabled={!canSend()}
-          busy={sending()}
-          onPress={() => void send()}
+          disabled={!input.canSend()}
+          busy={input.sending()}
+          onPress={() => void input.send()}
         />
       </View>
     </View>
