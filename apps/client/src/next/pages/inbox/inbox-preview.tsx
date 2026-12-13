@@ -73,6 +73,7 @@ import {
   WinkfoldAvatar,
 } from "../../ui";
 import { NextTaskDraftModal } from "../chat/decision-cards";
+import { NextSpinner } from "../chat/process-step";
 
 const previewBarHeight = 44;
 const detailMaxWidth = 680;
@@ -557,31 +558,37 @@ export function NextInboxPreview(props: {
     const msg = props.item.message;
     const data = draftData(msg);
     busyAction.set("confirm-draft");
-    await host.action(() =>
-      host.call<TaskResults["confirmDraft"]>("tasks", "confirmDraft", {
-        conversationId: msg.conversationId,
-        messageId: msg.id,
-        edits: {
-          title: draftTitle(msg),
-          description: data.description ?? "",
-          status: draftStatus(data),
-        },
-      }),
-    );
-    busyAction.set("");
+    try {
+      await host.action(() =>
+        host.call<TaskResults["confirmDraft"]>("tasks", "confirmDraft", {
+          conversationId: msg.conversationId,
+          messageId: msg.id,
+          edits: {
+            title: draftTitle(msg),
+            description: data.description ?? "",
+            status: draftStatus(data),
+          },
+        }),
+      );
+    } finally {
+      busyAction.set("");
+    }
   }
 
   async function discardDraft() {
     if (props.item.variant !== "draft" || busy()) return;
     const msg = props.item.message;
     busyAction.set("discard-draft");
-    await host.action(() =>
-      host.call<TaskResults["discardDraft"]>("tasks", "discardDraft", {
-        conversationId: msg.conversationId,
-        messageId: msg.id,
-      }),
-    );
-    busyAction.set("");
+    try {
+      await host.action(() =>
+        host.call<TaskResults["discardDraft"]>("tasks", "discardDraft", {
+          conversationId: msg.conversationId,
+          messageId: msg.id,
+        }),
+      );
+    } finally {
+      busyAction.set("");
+    }
   }
 
   async function markRoutineSeen() {
@@ -1576,11 +1583,22 @@ export function NextInboxPreview(props: {
                         borderRadius: radius.md,
                         backgroundColor: c().button,
                         boxShadow: [...shadowSet().primary],
-                        opacity: busy() ? opacity.disabled : 1,
+                        opacity:
+                          busy() && busyAction() !== "confirm-draft"
+                            ? opacity.disabled
+                            : 1,
                         cursor: busy() ? "default" : "pointer",
                       }}
                     >
-                      <KubaiIcon name="check" sm tone="buttonInk" />
+                      <If
+                        when={busyAction() === "confirm-draft"}
+                        else={<KubaiIcon name="check" sm tone="buttonInk" />}
+                      >
+                        <NextSpinner
+                          tone="buttonInk"
+                          testID="next-inbox-draft-confirm-spinner"
+                        />
+                      </If>
                       <NextText
                         variant="small"
                         tone="buttonInk"
@@ -1633,13 +1651,23 @@ export function NextInboxPreview(props: {
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
+                        gap: space[4],
                         height: control.md,
                         paddingHorizontal: space[12],
                         borderRadius: radius.md,
-                        opacity: busy() ? opacity.disabled : 1,
+                        opacity:
+                          busy() && busyAction() !== "discard-draft"
+                            ? opacity.disabled
+                            : 1,
                         cursor: busy() ? "default" : "pointer",
                       }}
                     >
+                      <If when={busyAction() === "discard-draft"}>
+                        <NextSpinner
+                          tone="red"
+                          testID="next-inbox-draft-discard-spinner"
+                        />
+                      </If>
                       <NextText
                         variant="small"
                         tone="red"

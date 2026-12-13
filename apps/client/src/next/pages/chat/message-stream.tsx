@@ -16,6 +16,7 @@ import type { LoadState } from "../../../services/load-status";
 import type { ChatWidth } from "../../../shared/appearance-types";
 import type { FoldedTimelineMessage } from "../../../shared/chat-timeline";
 import {
+  draftStatus,
   publishedRefs,
   replyRunBlocks,
   savedArtifacts,
@@ -26,8 +27,10 @@ import {
 import { pasteBlocksOf } from "@eta/client-contracts/composer-draft";
 import { mentionLabel } from "@eta/client-contracts/composer-target";
 import {
+  batch,
   cleanup,
   computed,
+  context,
   effect,
   List,
   platform,
@@ -102,6 +105,8 @@ import {
 const attachmentTileHeight = 102;
 const attachmentTileBasis = 220;
 const attachmentTileMax = 260;
+// design-value: match 10px caption text inside 18px mini draft action button
+const draftActionSpinnerSize = 10;
 // design-value: concept v73 .wf-av is 20px
 const messageAvatarSize = 20;
 // design-value: concept v73 user bubble max-width is 80%
@@ -117,6 +122,11 @@ function attachedFiles(message: MessageView): AttachmentView[] {
     : [];
 }
 
+/** Test-only hook observing `AttachmentTile` view mount/unmount and node reference identity. */
+export const AttachmentTileRefProbe = context<
+  ((key: string, node: ViewRef | null) => void) | undefined
+>(undefined);
+
 interface ResolvedAttachment {
   key: string;
   kind: "artifact" | "task" | "draft";
@@ -128,6 +138,7 @@ interface ResolvedAttachment {
   artifact?: ArtifactView;
   artifactVersion?: number;
   task?: BoardTaskView;
+  taskId?: string;
   draftMessage?: MessageView;
   draftPending?: boolean;
 }
@@ -175,9 +186,21 @@ function AttachmentTile(props: {
   const c = colors();
   const text = useText();
   const hovered = signal(false);
-  const busy = signal(false);
+  const busy = signal<"" | "confirm" | "discard">("");
+  const isBusy = () => busy() !== "";
+  const refProbe = AttachmentTileRefProbe();
+  const probeKey = props.item.key;
+  let mountedNode: ViewRef | null = null;
+  cleanup(() => {
+    if (mountedNode) refProbe?.(probeKey, null);
+  });
 
   function attachContextMenu(node: ViewRef | null) {
+    if (node !== mountedNode) {
+      if (mountedNode && !node) refProbe?.(probeKey, null);
+      mountedNode = node;
+      if (node) refProbe?.(probeKey, node);
+    }
     if (!node || platform.os !== "web") return;
     const item = props.item;
     if (item.kind !== "artifact" || !item.artifact) return;
@@ -203,38 +226,71 @@ function AttachmentTile(props: {
     });
   }
 
+  function enrichedSettledMessage(res: {
+    message?: MessageView;
+    task?: { assigneeAgentId?: string | null };
+  }): MessageView | undefined {
+    if (!res.message) return undefined;
+    if (
+      res.task?.assigneeAgentId &&
+      res.message.data?.assigneeAgentId === undefined
+    ) {
+      return {
+        ...res.message,
+        data: {
+          ...res.message.data,
+          assigneeAgentId: res.task.assigneeAgentId,
+        },
+      };
+    }
+    return res.message;
+  }
+
   async function confirmDraft() {
     const msg = props.item.draftMessage;
-    if (!msg || busy()) return;
-    busy.set(true);
+    if (!msg || isBusy()) return;
+    busy.set("confirm");
     const data = draftData(msg);
-    const res = await host.action(() =>
-      host.call<TaskResults["confirmDraft"]>("tasks", "confirmDraft", {
-        conversationId: msg.conversationId,
-        messageId: msg.id,
-        edits: {
-          title: draftTitle(msg),
-          description: data.description ?? "",
-          status: data.status ?? "todo",
-        },
-      }),
-    );
-    if (res?.message) props.onMessageUpdated?.(res.message);
-    busy.set(false);
+    try {
+      const res = await host.action(() =>
+        host.call<TaskResults["confirmDraft"]>("tasks", "confirmDraft", {
+          conversationId: msg.conversationId,
+          messageId: msg.id,
+          edits: {
+            title: draftTitle(msg),
+            description: data.description ?? "",
+            status: draftStatus(data),
+          },
+        }),
+      );
+      const settled = res ? enrichedSettledMessage(res) : undefined;
+      batch(() => {
+        if (settled) props.onMessageUpdated?.(settled);
+        busy.set("");
+      });
+    } finally {
+      if (busy() !== "") busy.set("");
+    }
   }
 
   async function rejectDraft() {
     const msg = props.item.draftMessage;
-    if (!msg || busy()) return;
-    busy.set(true);
-    const res = await host.action(() =>
-      host.call<TaskResults["discardDraft"]>("tasks", "discardDraft", {
-        conversationId: msg.conversationId,
-        messageId: msg.id,
-      }),
-    );
-    if (res?.message) props.onMessageUpdated?.(res.message);
-    busy.set(false);
+    if (!msg || isBusy()) return;
+    busy.set("discard");
+    try {
+      const res = await host.action(() =>
+        host.call<TaskResults["discardDraft"]>("tasks", "discardDraft", {
+          conversationId: msg.conversationId,
+          messageId: msg.id,
+        }),
+      );
+      batch(() => {
+        if (res?.message) props.onMessageUpdated?.(res.message);
+        busy.set("");
+      });
+    } finally {
+      if (busy() !== "") busy.set("");
+    }
   }
 
   function handlePress(event?: {
@@ -257,8 +313,9 @@ function AttachmentTile(props: {
         return;
       }
       props.onOpenArtifact(artifact, item.artifactVersion);
-    } else if (item.kind === "task" && item.task) {
-      props.onOpenTask(item.task.id);
+    } else if (item.kind === "task") {
+      const openId = item.taskId ?? item.task?.id;
+      if (openId) props.onOpenTask(openId);
     }
   }
 
@@ -346,8 +403,11 @@ function AttachmentTile(props: {
         accessibilityLabel={
           props.item.kind === "draft" ? props.item.title : undefined
         }
+        accessibilityState={
+          props.item.kind === "draft" ? { disabled: isBusy() } : undefined
+        }
         onPress={
-          props.item.kind === "draft"
+          props.item.kind === "draft" && !isBusy()
             ? () => {
                 if (props.item.draftMessage) {
                   props.onEditDraft?.(props.item.draftMessage, "preview");
@@ -357,7 +417,12 @@ function AttachmentTile(props: {
         }
         style={{
           gap: space[4],
-          cursor: props.item.kind === "draft" ? "pointer" : undefined,
+          cursor:
+            props.item.kind === "draft"
+              ? isBusy()
+                ? "default"
+                : "pointer"
+              : undefined,
         }}
       >
         <View
@@ -402,13 +467,20 @@ function AttachmentTile(props: {
       </View>
 
       <View
+        testID="next-att-tile-footer"
         style={{
           ...row,
+          height: control.sm,
           justifyContent: "space-between",
           gap: space[8],
         }}
       >
-        <NextText variant="caption" tone="muted" lines={1} style={{ flex: 1 }}>
+        <NextText
+          variant="caption"
+          tone="muted"
+          lines={1}
+          style={{ flex: 1, minWidth: 0 }}
+        >
           {props.item.meta}
         </NextText>
 
@@ -426,18 +498,27 @@ function AttachmentTile(props: {
               testID="next-draft-edit-btn"
               role="button"
               accessibilityLabel={text("nextEdit")}
-              onPress={() => {
-                if (props.item.draftMessage) {
-                  props.onEditDraft?.(props.item.draftMessage, "edit");
-                }
-              }}
-              hoverStyle={{ backgroundColor: c().selected }}
+              accessibilityState={{ disabled: isBusy() }}
+              onPress={
+                isBusy()
+                  ? undefined
+                  : () => {
+                      if (props.item.draftMessage) {
+                        props.onEditDraft?.(props.item.draftMessage, "edit");
+                      }
+                    }
+              }
+              hoverStyle={
+                isBusy() ? undefined : { backgroundColor: c().selected }
+              }
               focusVisibleStyle={focusRing(c())}
               style={{
+                ...row,
                 paddingVertical: space[2],
                 paddingHorizontal: space[4],
                 borderRadius: radius.sm,
-                cursor: "pointer",
+                opacity: isBusy() ? opacity.disabled : 1,
+                cursor: isBusy() ? "default" : "pointer",
               }}
             >
               <KubaiIcon name="pencil" sm />
@@ -446,16 +527,33 @@ function AttachmentTile(props: {
               testID="next-draft-reject-btn"
               role="button"
               accessibilityLabel={text("nextDiscard")}
-              onPress={() => void rejectDraft()}
-              hoverStyle={{ backgroundColor: c().selected }}
+              accessibilityState={{
+                disabled: isBusy(),
+                busy: busy() === "discard",
+              }}
+              onPress={isBusy() ? undefined : () => void rejectDraft()}
+              hoverStyle={
+                isBusy() ? undefined : { backgroundColor: c().selected }
+              }
               focusVisibleStyle={focusRing(c())}
               style={{
+                ...row,
+                gap: space[4],
                 paddingVertical: space[2],
                 paddingHorizontal: space[8],
                 borderRadius: radius.sm,
-                cursor: "pointer",
+                opacity:
+                  isBusy() && busy() !== "discard" ? opacity.disabled : 1,
+                cursor: isBusy() ? "default" : "pointer",
               }}
             >
+              <If when={busy() === "discard"}>
+                <NextSpinner
+                  size={draftActionSpinnerSize}
+                  tone="muted"
+                  testID="next-draft-reject-spinner"
+                />
+              </If>
               <NextText variant="caption" tone="muted">
                 {text("nextDiscard")}
               </NextText>
@@ -464,16 +562,32 @@ function AttachmentTile(props: {
               testID="next-draft-confirm-btn"
               role="button"
               accessibilityLabel={text("nextConfirm")}
-              onPress={() => void confirmDraft()}
+              accessibilityState={{
+                disabled: isBusy(),
+                busy: busy() === "confirm",
+              }}
+              onPress={isBusy() ? undefined : () => void confirmDraft()}
+              hoverStyle={isBusy() ? undefined : { opacity: opacity.hover }}
               focusVisibleStyle={focusRing(c())}
               style={{
+                ...row,
+                gap: space[4],
                 paddingVertical: space[2],
                 paddingHorizontal: space[8],
                 borderRadius: radius.sm,
                 backgroundColor: c().button,
-                cursor: "pointer",
+                opacity:
+                  isBusy() && busy() !== "confirm" ? opacity.disabled : 1,
+                cursor: isBusy() ? "default" : "pointer",
               }}
             >
+              <If when={busy() === "confirm"}>
+                <NextSpinner
+                  size={draftActionSpinnerSize}
+                  tone="buttonInk"
+                  testID="next-draft-confirm-spinner"
+                />
+              </If>
               <NextText
                 variant="caption"
                 tone="buttonInk"
@@ -1246,11 +1360,32 @@ export function NextMessageStream(props: {
     }, 0);
   });
 
-  function taskAttachment(task: BoardTaskView): ResolvedAttachment {
+  function cardRowTaskId(message: MessageView): string | undefined {
+    const data = message.data ?? {};
+    const taskId =
+      typeof data.taskId === "string" && data.taskId.trim() !== ""
+        ? data.taskId
+        : undefined;
+    if (!taskId) return undefined;
+    if (
+      message.kind === "task_card" ||
+      (message.kind === "message" &&
+        message.author === "captain" &&
+        typeof data.captainAssignmentId === "string")
+    ) {
+      return taskId;
+    }
+    return undefined;
+  }
+
+  function taskAttachment(
+    task: BoardTaskView,
+    key = `task:${task.id}`,
+  ): ResolvedAttachment {
     const execId = taskExecutorId(task);
     const assignee = execId ? (host.agent(execId)?.name ?? "") : "";
     return {
-      key: `task:${task.id}`,
+      key,
       kind: "task",
       typeLabel: `#${task.number}`,
       pillText: taskStatusLabel(task.status),
@@ -1258,10 +1393,56 @@ export function NextMessageStream(props: {
       title: task.title,
       meta: assignee || text("nextUnassigned"),
       task,
+      taskId: task.id,
     };
   }
 
-  function resolveAttachments(message: MessageView): ResolvedAttachment[] {
+  function fallbackTaskAttachment(
+    message: MessageView,
+    taskId: string,
+    key: string,
+  ): ResolvedAttachment {
+    const data = message.data ?? {};
+    const number =
+      typeof data.number === "number" && Number.isFinite(data.number)
+        ? data.number
+        : typeof data.taskNumber === "number" &&
+            Number.isFinite(data.taskNumber)
+          ? data.taskNumber
+          : undefined;
+    const status =
+      typeof data.status === "string" && data.status.trim() !== ""
+        ? data.status
+        : "todo";
+    const title =
+      typeof data.title === "string" && data.title.trim() !== ""
+        ? data.title.trim()
+        : (message.text ?? "").trim() || uiText("draftNoTitle");
+    const assigneeId =
+      (typeof data.assignee === "string" && data.assignee.trim()) ||
+      (typeof data.assigneeAgentId === "string" &&
+        data.assigneeAgentId.trim()) ||
+      (message.author === "captain" ? message.mentions[0] : message.agentId) ||
+      "";
+    const assigneeName = assigneeId
+      ? (host.agent(assigneeId)?.name ?? assigneeId)
+      : "";
+    return {
+      key,
+      kind: "task",
+      typeLabel: number !== undefined ? `#${number}` : text("nextTaskPrefix"),
+      pillText: taskStatusLabel(status),
+      pillTone: taskPillTone(status),
+      title,
+      meta: assigneeName || text("nextUnassigned"),
+      taskId,
+    };
+  }
+
+  function resolveAttachments(
+    message: MessageView,
+    groupCardTaskIds?: ReadonlySet<string>,
+  ): ResolvedAttachment[] {
     const out: ResolvedAttachment[] = [];
     const data = message.data ?? {};
     const steps = activeReply(message.status)
@@ -1294,32 +1475,33 @@ export function NextMessageStream(props: {
     }
 
     const seenTaskIds = new Set<string>();
-    const pushTask = (task: BoardTaskView | undefined) => {
+    const pushTask = (task: BoardTaskView | undefined, key?: string) => {
       if (!task || seenTaskIds.has(task.id)) return;
       seenTaskIds.add(task.id);
-      out.push(taskAttachment(task));
+      out.push(taskAttachment(task, key));
     };
 
-    const taskId = typeof data.taskId === "string" ? data.taskId : undefined;
-    if (
-      taskId &&
-      (message.kind === "task_card" ||
-        (message.kind === "message" &&
-          message.author === "captain" &&
-          typeof data.captainAssignmentId === "string"))
-    ) {
-      pushTask(host.tasks().find((t) => t.id === taskId));
+    const cardTaskId = cardRowTaskId(message);
+    if (cardTaskId) {
+      seenTaskIds.add(cardTaskId);
+      const cardKey = `card:${message.id}`;
+      const found = host.tasks().find((t) => t.id === cardTaskId);
+      out.push(
+        found
+          ? taskAttachment(found, cardKey)
+          : fallbackTaskAttachment(message, cardTaskId, cardKey),
+      );
     }
 
     const tasks = host.tasks();
     for (const ref of createdTaskRefs(steps)) {
-      pushTask(
-        tasks.find(
-          (t) =>
-            (ref.id !== undefined && t.id === ref.id) ||
-            (ref.number !== undefined && t.number === ref.number),
-        ),
+      const found = tasks.find(
+        (t) =>
+          (ref.id !== undefined && t.id === ref.id) ||
+          (ref.number !== undefined && t.number === ref.number),
       );
+      if (!found || groupCardTaskIds?.has(found.id)) continue;
+      pushTask(found);
     }
 
     if (message.kind === "task_draft") {
@@ -1330,7 +1512,7 @@ export function NextMessageStream(props: {
         ? (host.agent(assigneeId)?.name ?? assigneeId)
         : text("nextUnassigned");
       out.push({
-        key: `draft:${message.id}`,
+        key: `card:${message.id}`,
         kind: "draft",
         typeLabel: text("nextTaskDraft"),
         pillText: discarded
@@ -1350,11 +1532,22 @@ export function NextMessageStream(props: {
   function resolveGroupAttachments(
     groupMessages: readonly MessageView[],
   ): ResolvedAttachment[] {
+    const cardTaskIds = new Set<string>();
+    for (const msg of groupMessages) {
+      const id = cardRowTaskId(msg);
+      if (id) cardTaskIds.add(id);
+    }
     const out: ResolvedAttachment[] = [];
     const seen = new Set<string>();
+    const emittedTaskIds = new Set<string>();
     for (const msg of groupMessages) {
-      for (const att of resolveAttachments(msg)) {
+      for (const att of resolveAttachments(msg, cardTaskIds)) {
         if (seen.has(att.key)) continue;
+        const tid = att.taskId ?? att.task?.id;
+        if (tid) {
+          if (emittedTaskIds.has(tid)) continue;
+          emittedTaskIds.add(tid);
+        }
         seen.add(att.key);
         out.push(att);
       }

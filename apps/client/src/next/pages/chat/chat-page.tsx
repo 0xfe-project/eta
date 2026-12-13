@@ -250,6 +250,7 @@ export function NextChatPage(props: {
   const editingDraft = signal<
     { draft: MessageView; mode: "edit" | "preview" } | undefined
   >(undefined);
+  const settledMessages = signal<Record<string, MessageView>>({});
   let jumpToken = 0;
   let claimedFocusToken = 0;
 
@@ -274,6 +275,7 @@ export function NextChatPage(props: {
       exhaustedHistory.set(false);
       scrollRequest.set(undefined);
       editingDraft.set(undefined);
+      settledMessages.set({});
     }
   });
 
@@ -315,6 +317,25 @@ export function NextChatPage(props: {
     const t = target();
     return t ? host.section<TimelineSection>(t, "timeline") : undefined;
   };
+  effect(() => {
+    const tlMessages = timeline()?.messages;
+    if (!tlMessages || tlMessages.length === 0) return;
+    const settled = settledMessages();
+    const ids = Object.keys(settled);
+    if (ids.length === 0) return;
+    let changed = false;
+    const next: Record<string, MessageView> = {};
+    for (const id of ids) {
+      const entry = settled[id]!;
+      const live = tlMessages.find((m) => m.id === id);
+      if (live && live.revision >= entry.revision) {
+        changed = true;
+      } else {
+        next[id] = entry;
+      }
+    }
+    if (changed) settledMessages.set(next);
+  });
   const held = () => timeline()?.held ?? [];
   const queued = computed(() => visibleQueueMessages(held()));
   const outbox = computed(() =>
@@ -378,9 +399,20 @@ export function NextChatPage(props: {
   const messages = (): MessageView[] => {
     const tl = timeline();
     if (!tl) return [];
-    const base = keep(
-      visibleTimelineRows(windowState(), tl.messages, tl.held ?? []),
+    const settled = settledMessages();
+    const visible = visibleTimelineRows(
+      windowState(),
+      tl.messages,
+      tl.held ?? [],
     );
+    const overlaid =
+      Object.keys(settled).length === 0
+        ? visible
+        : visible.map((row) => {
+            const patched = settled[row.id];
+            return patched && patched.revision >= row.revision ? patched : row;
+          });
+    const base = keep(overlaid);
     const optimistic = windowState().detached
       ? []
       : onTheWay()
@@ -390,6 +422,13 @@ export function NextChatPage(props: {
   };
 
   function patchWindowMessage(updated: MessageView) {
+    if (updated.conversationId === props.conversationId) {
+      settledMessages.update((prev) => {
+        const existing = prev[updated.id];
+        if (existing && existing.revision > updated.revision) return prev;
+        return { ...prev, [updated.id]: updated };
+      });
+    }
     const current = windowState();
     if (!current.rows.some((r) => r.id === updated.id)) return;
     windowState.set({

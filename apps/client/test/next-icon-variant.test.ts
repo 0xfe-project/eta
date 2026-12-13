@@ -122,3 +122,17 @@ test("KubaiIcon keeps hover animation CSS in all 3 variants", () => {
     expect(res.svg).toContain("<style>@keyframes");
   }
 });
+
+test("KubaiIcon renders compact single-stroke loader arc cleanly", () => {
+  const res = resolveKubaiSvg({
+    name: "loader",
+    size: 12,
+    pal: light,
+    variant: "colorful",
+    tone: "buttonInk",
+  });
+  expect(res.primary).toBe(light.buttonInk);
+  expect(res.svg).toContain('viewBox="0 0 24 24"');
+  expect(res.svg).toContain('width="12" height="12"');
+  expect(res.svg).toContain(`stroke="${light.buttonInk}"`);
+});

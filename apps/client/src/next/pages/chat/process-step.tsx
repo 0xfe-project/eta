@@ -1,5 +1,6 @@
 import type { RunBlock } from "@eta/client-contracts";
 import type { JSX, MotionSpec, ScrollRef, ViewProps } from "nsh";
+import type { light } from "../../../shared/theme";
 import { cleanup, context, createMotion, signal, View } from "nsh";
 import { uiText } from "../../../i18n";
 import { ProcessDetails } from "../../../services/process-detail";
@@ -10,7 +11,7 @@ import {
   toolTitle,
 } from "../../../shared/process-helpers";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
-import { layer, radius, space } from "../../../shared/tokens";
+import { icon, layer, radius, space } from "../../../shared/tokens";
 import { KubaiIcon, NextMarkdown, NextScroll, NextText } from "../../ui";
 
 /** A step's row height in a reply's process. */
@@ -31,14 +32,18 @@ const spinTurn: MotionSpec = {
   easing: "linear",
 };
 
-/** Compact Kubai spinner for live process steps and headers. */
-export function NextSpinner() {
+/** Compact Kubai spinner for live process steps, headers, and action buttons. */
+export function NextSpinner(props: {
+  size?: number;
+  tone?: keyof typeof light;
+  testID?: string;
+}) {
   const spin = createMotion();
   void spin.play({ ...spinTurn, iterations: "infinite" });
   cleanup(() => spin.stop());
   return (
-    <View style={spin.style} accessibilityElementsHidden>
-      <KubaiIcon name="refresh" sm />
+    <View testID={props.testID} style={spin.style} accessibilityElementsHidden>
+      <KubaiIcon name="loader" size={props.size ?? icon.sm} tone={props.tone} />
     </View>
   );
 }
