@@ -12,6 +12,7 @@ export {
   NextDetailSkeleton,
   NextListSkeleton,
   NextMessagesSkeleton,
+  NextQuoteSkeleton,
 } from "./skeleton";
 export { TaskGlyph } from "./task-glyph";
 export { NextText } from "./text";
