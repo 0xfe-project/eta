@@ -1,5 +1,6 @@
 import type { RunBlock } from "@eta/client-contracts";
 import type { JSX, MotionSpec, ScrollRef, ViewProps } from "nsh";
+import type { light } from "../../../shared/theme";
 import { cleanup, context, createMotion, signal, View } from "nsh";
 import { uiText } from "../../../i18n";
 import { ProcessDetails } from "../../../services/process-detail";
@@ -32,13 +33,16 @@ const spinTurn: MotionSpec = {
 };
 
 /** Compact Kubai spinner for live process steps and headers. */
-export function NextSpinner() {
+export function NextSpinner(props: {
+  tone?: keyof typeof light;
+  testID?: string;
+}) {
   const spin = createMotion();
   void spin.play({ ...spinTurn, iterations: "infinite" });
   cleanup(() => spin.stop());
   return (
-    <View style={spin.style} accessibilityElementsHidden>
-      <KubaiIcon name="refresh" sm />
+    <View testID={props.testID} style={spin.style} accessibilityElementsHidden>
+      <KubaiIcon name="refresh" sm tone={props.tone} />
     </View>
   );
 }

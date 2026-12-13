@@ -15,7 +15,7 @@ import type {
   PendingDecisionKind,
 } from "../../../shared/chat-decisions";
 import { draftStatus } from "@eta/client-contracts";
-import { effect, signal, View } from "nsh";
+import { batch, effect, signal, View } from "nsh";
 import { Input } from "nsh/base";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
@@ -60,6 +60,7 @@ import {
   SegControl,
   WinkfoldAvatar,
 } from "../../ui";
+import { NextSpinner } from "./process-step";
 
 const proposalKeyWidth = 88;
 const draftModalDescriptionMinHeight = 144;
@@ -834,41 +835,66 @@ export function NextTaskDraftModal(props: {
     props.draft.kind === "task_draft" && data().discarded !== true;
   const canConfirm = () =>
     isDecidable() && !busy() && title().trim().length > 0;
+  const showPrimaryConfirm = () => canConfirm() || busy() === "confirm";
 
   async function confirm() {
     if (!canConfirm()) return;
     busy.set("confirm");
-    const res = await host.action(() =>
-      host.call<TaskResults["confirmDraft"]>("tasks", "confirmDraft", {
-        conversationId: props.draft.conversationId,
-        messageId: props.draft.id,
-        edits: {
-          title: title().trim(),
-          description: description(),
-          status: status(),
-        },
-      }),
-    );
-    busy.set("");
-    if (res !== undefined) {
-      if (res.message) props.onUpdated?.(res.message);
-      props.onClose();
+    try {
+      const res = await host.action(() =>
+        host.call<TaskResults["confirmDraft"]>("tasks", "confirmDraft", {
+          conversationId: props.draft.conversationId,
+          messageId: props.draft.id,
+          edits: {
+            title: title().trim(),
+            description: description(),
+            status: status(),
+          },
+        }),
+      );
+      batch(() => {
+        busy.set("");
+        if (res !== undefined) {
+          const settled =
+            res.message &&
+            res.task?.assigneeAgentId &&
+            res.message.data?.assigneeAgentId === undefined
+              ? {
+                  ...res.message,
+                  data: {
+                    ...res.message.data,
+                    assigneeAgentId: res.task.assigneeAgentId,
+                  },
+                }
+              : res.message;
+          if (settled) props.onUpdated?.(settled);
+          props.onClose();
+        }
+      });
+    } finally {
+      if (busy() !== "") busy.set("");
     }
   }
 
   async function discard() {
     if (!isDecidable() || busy()) return;
     busy.set("discard");
-    const res = await host.action(() =>
-      host.call<TaskResults["discardDraft"]>("tasks", "discardDraft", {
-        conversationId: props.draft.conversationId,
-        messageId: props.draft.id,
-      }),
-    );
-    busy.set("");
-    if (res !== undefined) {
-      if (res.message) props.onUpdated?.(res.message);
-      props.onClose();
+    try {
+      const res = await host.action(() =>
+        host.call<TaskResults["discardDraft"]>("tasks", "discardDraft", {
+          conversationId: props.draft.conversationId,
+          messageId: props.draft.id,
+        }),
+      );
+      batch(() => {
+        busy.set("");
+        if (res !== undefined) {
+          if (res.message) props.onUpdated?.(res.message);
+          props.onClose();
+        }
+      });
+    } finally {
+      if (busy() !== "") busy.set("");
     }
   }
 
@@ -894,13 +920,20 @@ export function NextTaskDraftModal(props: {
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
+                gap: space[4],
                 height: control.md,
                 paddingHorizontal: space[12],
                 borderRadius: radius.md,
-                opacity: busy() ? opacity.disabled : 1,
+                opacity: busy() && busy() !== "discard" ? opacity.disabled : 1,
                 cursor: busy() ? "default" : "pointer",
               }}
             >
+              <If when={busy() === "discard"}>
+                <NextSpinner
+                  tone="red"
+                  testID="next-draft-modal-discard-spinner"
+                />
+              </If>
               <NextText variant="small" tone="red" weight={weight.medium}>
                 {text("nextDiscard")}
               </NextText>
@@ -947,22 +980,34 @@ export function NextTaskDraftModal(props: {
                   height: control.md,
                   paddingHorizontal: space[12],
                   borderRadius: radius.md,
-                  backgroundColor: canConfirm() ? c().button : c().selected,
-                  ...(canConfirm()
+                  backgroundColor: showPrimaryConfirm()
+                    ? c().button
+                    : c().selected,
+                  ...(showPrimaryConfirm()
                     ? { boxShadow: [...shadowSet().primary] }
                     : {}),
-                  opacity: canConfirm() ? 1 : opacity.disabled,
+                  opacity: showPrimaryConfirm() ? 1 : opacity.disabled,
                   cursor: canConfirm() ? "pointer" : "default",
                 }}
               >
-                <KubaiIcon
-                  name="check"
-                  sm
-                  tone={canConfirm() ? "buttonInk" : "muted"}
-                />
+                <If
+                  when={busy() === "confirm"}
+                  else={
+                    <KubaiIcon
+                      name="check"
+                      sm
+                      tone={showPrimaryConfirm() ? "buttonInk" : "muted"}
+                    />
+                  }
+                >
+                  <NextSpinner
+                    tone="buttonInk"
+                    testID="next-draft-modal-confirm-spinner"
+                  />
+                </If>
                 <NextText
                   variant="small"
-                  tone={canConfirm() ? "buttonInk" : "muted"}
+                  tone={showPrimaryConfirm() ? "buttonInk" : "muted"}
                   weight={weight.strong}
                 >
                   {text("nextConfirm")}
