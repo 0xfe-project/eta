@@ -9,7 +9,9 @@ import type {
 import { expect, test } from "nsh/test";
 import {
   collectPendingChatDecisions,
+  filterOffScreenDecisions,
   findStreamEntryIndex,
+  isDecisionOnScreen,
   operationForProposalMessage,
 } from "../src/shared/chat-decisions";
 import { foldConsecutiveAgentCards } from "../src/shared/chat-timeline";
@@ -511,4 +513,239 @@ test("collectPendingChatDecisions, findStreamEntryIndex, and operationForProposa
   expect(folded).toHaveLength(1);
   expect(findStreamEntryIndex(folded, { messageId: "d-folded" })).toBe(0);
   expect(findStreamEntryIndex(folded, { seq: 4 })).toBe(0);
+});
+
+test("isDecisionOnScreen and filterOffScreenDecisions handle initial undefined, loaded/unloaded, primary/folded/tail IDs, and partial mixes", () => {
+  const mkMsg = (id: string, seq: number): MessageView => ({
+    id,
+    conversationId: "conv-1",
+    seq,
+    kind: "message",
+    author: "agent",
+    agentId: "neon",
+    text: `Message ${id}`,
+    thinking: "",
+    status: "done",
+    revision: 1,
+    mentions: [],
+    rootMessageId: null,
+    replyToId: null,
+    data: {},
+    createdAt: now + seq,
+    updatedAt: now + seq,
+  });
+
+  const turnMsg = mkMsg("m-turn", 10);
+  const foldedDraft = makeDraft({
+    id: "d-folded",
+    seq: 11,
+    data: {
+      title: "Folded Draft",
+      description: "Details",
+      workspace: "local",
+      status: "todo",
+      turnMessageId: "m-turn",
+    },
+  });
+  const proposalMsg: MessageView = {
+    ...mkMsg("m-prop-1", 12),
+    kind: "system",
+    author: "system",
+    agentId: null,
+    data: {
+      event: "captain_proposal",
+      kind: "create_group",
+      operationId: "op-inline",
+      proposal: { name: "lab", originConversationId: "conv-1" },
+    },
+  };
+  const loadedMessages = [turnMsg, foldedDraft, proposalMsg];
+
+  const unloadedDraft = {
+    cardKey: "d:d-older",
+    kind: "draft" as const,
+    title: "Older Unloaded Draft",
+    createdAt: now - 10_000,
+    targetMessageId: "d-older",
+    seq: 1,
+  };
+  const unloadedQuestion = {
+    cardKey: "q:q-older",
+    kind: "question" as const,
+    title: "Older Unloaded Question",
+    createdAt: now - 9_000,
+    targetMessageId: "m-old-reply",
+    seq: 2,
+  };
+  const loadedQuestion = {
+    cardKey: "q:q-turn",
+    kind: "question" as const,
+    title: "Loaded Reply Question",
+    createdAt: now - 5_000,
+    targetMessageId: "m-turn",
+    seq: 10,
+  };
+  const loadedFoldedDraft = {
+    cardKey: "d:d-folded",
+    kind: "draft" as const,
+    title: "Folded Draft",
+    createdAt: now - 4_000,
+    targetMessageId: "d-folded",
+    seq: 11,
+  };
+  const loadedProposal = {
+    cardKey: "p:op-inline",
+    kind: "proposal" as const,
+    title: "Inline Proposal",
+    createdAt: now - 3_000,
+    targetMessageId: "m-prop-1",
+    seq: 12,
+  };
+  const tailQuestion = {
+    cardKey: "q:q-tail",
+    kind: "question" as const,
+    title: "Tail Question",
+    createdAt: now - 2_000,
+    targetMessageId: "tail:question:q-tail",
+  };
+  const tailProposal = {
+    cardKey: "p:op-tail",
+    kind: "proposal" as const,
+    title: "Tail Proposal",
+    createdAt: now - 1_000,
+    targetMessageId: "tail:proposal:op-tail",
+  };
+
+  const allDecisions = [
+    unloadedDraft,
+    unloadedQuestion,
+    loadedQuestion,
+    loadedFoldedDraft,
+    loadedProposal,
+    tailQuestion,
+    tailProposal,
+  ];
+
+  // Empty decisions always returns []
+  expect(
+    filterOffScreenDecisions([], {
+      visibleMessageIds: undefined,
+      loadedMessages,
+    }),
+  ).toEqual([]);
+
+  // Before first onViewableItemsChange (visibleMessageIds === undefined):
+  // loaded primary, folded draft, inline proposal, and tail cards count as tentatively on-screen,
+  // while unloaded older history cards surface immediately.
+  const loadedIds = new Set(loadedMessages.map((m) => m.id));
+  expect(
+    isDecisionOnScreen(loadedQuestion, {
+      visibleMessageIds: undefined,
+      loadedMessageIds: loadedIds,
+    }),
+  ).toBe(true);
+  expect(
+    isDecisionOnScreen(loadedFoldedDraft, {
+      visibleMessageIds: undefined,
+      loadedMessageIds: loadedIds,
+    }),
+  ).toBe(true);
+  expect(
+    isDecisionOnScreen(loadedProposal, {
+      visibleMessageIds: undefined,
+      loadedMessageIds: loadedIds,
+    }),
+  ).toBe(true);
+  expect(
+    isDecisionOnScreen(tailQuestion, {
+      visibleMessageIds: undefined,
+      loadedMessageIds: loadedIds,
+    }),
+  ).toBe(true);
+  expect(
+    isDecisionOnScreen(tailProposal, {
+      visibleMessageIds: undefined,
+      loadedMessageIds: loadedIds,
+    }),
+  ).toBe(true);
+  expect(
+    isDecisionOnScreen(unloadedDraft, {
+      visibleMessageIds: undefined,
+      loadedMessageIds: loadedIds,
+    }),
+  ).toBe(false);
+  expect(
+    isDecisionOnScreen(unloadedQuestion, {
+      visibleMessageIds: undefined,
+      loadedMessageIds: loadedIds,
+    }),
+  ).toBe(false);
+  expect(
+    filterOffScreenDecisions(allDecisions, {
+      visibleMessageIds: undefined,
+      loadedMessages,
+    }).map((d) => d.cardKey),
+  ).toEqual(["d:d-older", "q:q-older"]);
+
+  // Once onViewableItemsChange reports an empty Set (e.g., list became empty):
+  // every decision is off-screen.
+  expect(
+    filterOffScreenDecisions(allDecisions, {
+      visibleMessageIds: new Set(),
+      loadedMessages,
+    }).map((d) => d.cardKey),
+  ).toEqual(allDecisions.map((d) => d.cardKey));
+
+  // Primary, folded, inline proposal, and tail IDs in visibleMessageIds hide matching decisions.
+  const partialVisible = new Set([
+    "m-turn",
+    "d-folded",
+    "tail:question:q-tail",
+  ]);
+  expect(
+    filterOffScreenDecisions(allDecisions, {
+      visibleMessageIds: partialVisible,
+      loadedMessages,
+    }).map((d) => d.cardKey),
+  ).toEqual(["d:d-older", "q:q-older", "p:op-inline", "p:op-tail"]);
+
+  // Fallback tail matching: even if targetMessageId pointed to a missing reply/proposal row,
+  // matching synthetic tail IDs in visibleMessageIds counts as on-screen.
+  expect(
+    isDecisionOnScreen(
+      {
+        cardKey: "q:q-tail",
+        kind: "question",
+        targetMessageId: "m-missing",
+      },
+      { visibleMessageIds: new Set(["tail:question:q-tail"]) },
+    ),
+  ).toBe(true);
+  expect(
+    isDecisionOnScreen(
+      {
+        cardKey: "p:op-tail",
+        kind: "proposal",
+        targetMessageId: "m-missing-prop",
+      },
+      { visibleMessageIds: new Set(["tail:proposal:op-tail"]) },
+    ),
+  ).toBe(true);
+
+  // When every pending card is visible on screen, returns [].
+  const allVisible = new Set([
+    "d-older",
+    "m-old-reply",
+    "m-turn",
+    "d-folded",
+    "m-prop-1",
+    "tail:question:q-tail",
+    "tail:proposal:op-tail",
+  ]);
+  expect(
+    filterOffScreenDecisions(allDecisions, {
+      visibleMessageIds: allVisible,
+      loadedMessages,
+    }),
+  ).toEqual([]);
 });

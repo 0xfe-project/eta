@@ -295,3 +295,71 @@ export function findStreamEntryIndex(
   }
   return -1;
 }
+
+const emptyMessageIdSet: ReadonlySet<string> = new Set();
+
+function tailMessageIdFor(
+  decision: Pick<PendingChatDecision, "kind" | "cardKey">,
+): string | undefined {
+  if (decision.kind === "question" && decision.cardKey.startsWith("q:")) {
+    return `tail:question:${decision.cardKey.slice(2)}`;
+  }
+  if (decision.kind === "proposal" && decision.cardKey.startsWith("p:")) {
+    return `tail:proposal:${decision.cardKey.slice(2)}`;
+  }
+  return undefined;
+}
+
+/**
+ * Whether a pending chat decision card is currently visible on screen in the message stream.
+ *
+ * Before `<List>` reports its first viewable set (`visibleMessageIds === undefined`), treats
+ * loaded messages and synthetic `tail:` rows as tentatively on-screen to prevent a 1-frame
+ * jump-bar flash when opening a conversation, while unloaded older-history items surface
+ * immediately.
+ */
+export function isDecisionOnScreen(
+  decision: Pick<PendingChatDecision, "kind" | "cardKey" | "targetMessageId">,
+  params: {
+    visibleMessageIds: ReadonlySet<string> | undefined;
+    loadedMessageIds?: ReadonlySet<string>;
+  },
+): boolean {
+  const { visibleMessageIds, loadedMessageIds = emptyMessageIdSet } = params;
+  if (visibleMessageIds === undefined) {
+    return (
+      decision.targetMessageId.startsWith("tail:") ||
+      loadedMessageIds.has(decision.targetMessageId)
+    );
+  }
+  if (visibleMessageIds.has(decision.targetMessageId)) {
+    return true;
+  }
+  const tailId = tailMessageIdFor(decision);
+  return tailId !== undefined && visibleMessageIds.has(tailId);
+}
+
+/**
+ * Filters `decisions` down to items that are not currently visible on screen in the message
+ * stream, preserving their original oldest-first order.
+ */
+export function filterOffScreenDecisions(
+  decisions: readonly PendingChatDecision[],
+  params: {
+    visibleMessageIds: ReadonlySet<string> | undefined;
+    loadedMessages: readonly Pick<MessageView, "id">[];
+  },
+): PendingChatDecision[] {
+  if (decisions.length === 0) return [];
+  const loadedMessageIds =
+    params.visibleMessageIds === undefined
+      ? new Set(params.loadedMessages.map((m) => m.id))
+      : emptyMessageIdSet;
+  return decisions.filter(
+    (decision) =>
+      !isDecisionOnScreen(decision, {
+        visibleMessageIds: params.visibleMessageIds,
+        loadedMessageIds,
+      }),
+  );
+}

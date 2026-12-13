@@ -1113,6 +1113,7 @@ export function NextMessageStream(props: {
   onPending?: (focus?: string) => void;
   onEditDraft?: (draft: MessageView, initialMode: "edit" | "preview") => void;
   onMessageUpdated?: (message: MessageView) => void;
+  onVisibleMessageIds?: (ids: ReadonlySet<string>) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -1283,6 +1284,36 @@ export function NextMessageStream(props: {
     }
 
     return { entries, tailQ, tailP };
+  });
+
+  let lastVisibleConv = props.conversationId;
+  let hadVisibleEntries = false;
+  let lastVisibleKey: string | undefined;
+  let lastEntriesKey = "";
+
+  function emitVisibleMessageIds(ids: ReadonlySet<string>) {
+    if (!props.onVisibleMessageIds) return;
+    const key = [...ids].sort().join("\0");
+    if (key === lastVisibleKey) return;
+    lastVisibleKey = key;
+    props.onVisibleMessageIds(ids);
+  }
+
+  effect(() => {
+    const convId = props.conversationId;
+    const entries = streamModel().entries;
+    const entriesKey = entries.map((e) => e.primary.id).join("\0");
+    if (convId !== lastVisibleConv || entriesKey !== lastEntriesKey) {
+      lastVisibleConv = convId;
+      lastEntriesKey = entriesKey;
+      lastVisibleKey = undefined;
+    }
+    if (entries.length > 0) {
+      hadVisibleEntries = true;
+    } else if (hadVisibleEntries) {
+      hadVisibleEntries = false;
+      emitVisibleMessageIds(new Set());
+    }
   });
 
   effect(() => {
@@ -1570,6 +1601,36 @@ export function NextMessageStream(props: {
       estimatedItemSize={134}
       scrollEventThrottle={onWindows ? 16 : undefined}
       onScroll={onWindows ? glide.onScroll : undefined}
+      onViewableItemsChange={({ viewableItems }) => {
+        if (!props.onVisibleMessageIds) return;
+        const convId = props.conversationId;
+        if (
+          convId &&
+          viewableItems.length > 0 &&
+          viewableItems.every(
+            (token) =>
+              Boolean(token.item.primary.conversationId) &&
+              token.item.primary.conversationId !== convId,
+          )
+        ) {
+          return;
+        }
+        const ids = new Set<string>();
+        for (const token of viewableItems) {
+          if (
+            convId &&
+            token.item.primary.conversationId &&
+            token.item.primary.conversationId !== convId
+          ) {
+            continue;
+          }
+          ids.add(token.item.primary.id);
+          for (const cardMsg of token.item.cardMessages) {
+            ids.add(cardMsg.id);
+          }
+        }
+        emitVisibleMessageIds(ids);
+      }}
       contentStyle={{
         paddingTop: space[12],
         paddingBottom: space[12],
