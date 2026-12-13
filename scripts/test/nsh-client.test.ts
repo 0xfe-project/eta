@@ -1,11 +1,22 @@
-import { readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  assertUniqueHarmonyosCargoCrates,
+  cargoLockVersionsOf,
   defaultClientTestJobs,
+  HARMONYOS_RUNNER_LOCK_FILE,
   isCiEnvironment,
   resolveNshClientArgs,
+  seedHarmonyosRunnerCargoLock,
 } from "../nsh-client-args";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -149,6 +160,64 @@ describe("nsh-client argument resolution", () => {
     );
     expect(turbo.tasks.test.inputs).toContain(
       "$TURBO_ROOT$/scripts/nsh-client-args.ts",
+    );
+  });
+});
+
+describe("nsh-client HarmonyOS Cargo.lock seeding and guard", () => {
+  it("pins compatible ohos-arkui-binding and ohos-xcomponent-binding in apps/client", () => {
+    const lockPath = join(root, "apps", "client", HARMONYOS_RUNNER_LOCK_FILE);
+    expect(existsSync(lockPath)).toBe(true);
+    const lockText = readFileSync(lockPath, "utf8");
+    expect(cargoLockVersionsOf(lockText, "nsh-platform-harmonyos")).toEqual([
+      "0.8.1",
+    ]);
+    expect(cargoLockVersionsOf(lockText, "ohos-arkui-binding")).toEqual([
+      "0.6.7",
+    ]);
+    expect(cargoLockVersionsOf(lockText, "ohos-xcomponent-binding")).toEqual([
+      "0.6.3",
+    ]);
+    expect(() => assertUniqueHarmonyosCargoCrates(lockText)).not.toThrow();
+  });
+
+  it("seeds .nsh/harmonyos/runner/Cargo.lock when the tracked lockfile exists", () => {
+    const dir = mkdtempSync(join(tmpdir(), "eta-hm-lock-test-"));
+    try {
+      expect(seedHarmonyosRunnerCargoLock(dir)).toBeUndefined();
+      const source = join(dir, HARMONYOS_RUNNER_LOCK_FILE);
+      writeFileSync(
+        source,
+        'version = 4\n\n[[package]]\nname = "demo"\nversion = "1.0.0"\n',
+      );
+      const seeded = seedHarmonyosRunnerCargoLock(dir);
+      expect(seeded).toBe(
+        join(dir, ".nsh", "harmonyos", "runner", "Cargo.lock"),
+      );
+      expect(readFileSync(seeded!, "utf8")).toContain('name = "demo"');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("throws when Cargo.lock resolves multiple versions of a guarded crate", () => {
+    const duplicate = `
+version = 4
+
+[[package]]
+name = "ohos-xcomponent-binding"
+version = "0.6.3"
+
+[[package]]
+name = "ohos-xcomponent-binding"
+version = "0.7.0"
+`;
+    expect(cargoLockVersionsOf(duplicate, "ohos-xcomponent-binding")).toEqual([
+      "0.6.3",
+      "0.7.0",
+    ]);
+    expect(() => assertUniqueHarmonyosCargoCrates(duplicate)).toThrow(
+      /ohos-xcomponent-binding: 0\.6\.3, 0\.7\.0/,
     );
   });
 });

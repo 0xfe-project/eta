@@ -20,7 +20,11 @@ import {
   desktopHostProcessGrants,
 } from "../packages/client-contracts/src/host-launcher";
 import { writeClientIcons } from "./client-icons";
-import { resolveNshClientArgs } from "./nsh-client-args";
+import {
+  assertUniqueHarmonyosCargoCrates,
+  resolveNshClientArgs,
+  seedHarmonyosRunnerCargoLock,
+} from "./nsh-client-args";
 
 const root = resolve(import.meta.dir, "..");
 const cwd = join(root, "apps", "client");
@@ -155,6 +159,7 @@ const manifest =
   !args.includes("-h") &&
   !!(updateUrl || updateKey);
 let staging: string | undefined;
+let harmonyosRunnerLock: string | undefined;
 const flatpakState = join(cwd, ".flatpak-builder");
 const hadFlatpakState = existsSync(flatpakState);
 function stripOption(argv: string[], name: string): string[] {
@@ -210,6 +215,11 @@ try {
       mkdirSync(targetDir, { recursive: true });
       symlinkSync(targetDir, join(stagingNsh, dir), "dir");
     }
+    // nsh-platform-harmonyos v0.8.1 declares ohos-arkui-binding = "0.6.7" (^0.6.7)
+    // alongside ohos-xcomponent-binding = "0.6.3"; ohos-arkui-binding 0.6.8 bumped
+    // ohos-xcomponent-binding to ^0.7.0. runner::write preserves runner/Cargo.lock,
+    // so pre-seeding it keeps the compatible 0.6.7 + 0.6.3 dependency graph.
+    harmonyosRunnerLock = seedHarmonyosRunnerCargoLock(cwd);
     const entry = command.indexOf("App.tsx", 1);
     if (entry === -1)
       throw new Error(
@@ -342,6 +352,11 @@ try {
     );
   }
   await run(nsh, command);
+  if (harmonyos && harmonyosRunnerLock && existsSync(harmonyosRunnerLock)) {
+    assertUniqueHarmonyosCargoCrates(
+      await Bun.file(harmonyosRunnerLock).text(),
+    );
+  }
 } finally {
   if (staging) rmSync(staging, { recursive: true, force: true });
   if (linuxFlatpak && !hadFlatpakState)
