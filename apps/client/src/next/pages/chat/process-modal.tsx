@@ -2,6 +2,7 @@ import type {
   LogBlock,
   MessageView,
   SessionViewSections,
+  TaskRunView,
   TranscriptSection,
   ViewCore,
 } from "@eta/client-contracts";
@@ -34,6 +35,7 @@ import { radius, space, weight } from "../../../shared/tokens";
 import {
   KubaiIcon,
   Modal,
+  NextDetailSkeleton,
   NextMarkdown,
   NextText,
   WinkfoldAvatar,
@@ -75,7 +77,9 @@ export function processModalHeight(): number {
  * (thinking, intermediate notes, tool calls with expandable arguments & output, errors).
  */
 export function NextProcessModal(props: {
-  reply: MessageView;
+  reply?: MessageView;
+  taskRun?: TaskRunView;
+  nextRunAt?: number;
   session?: string | null;
   senderName: string;
   avatarSeed: string;
@@ -105,12 +109,21 @@ export function NextProcessModal(props: {
       ? host.section<SessionViewSections["model"]>(target(), "model")
       : undefined;
 
-  const replyLive = () => activeReply(props.reply.status);
-  const running = () => core()?.running === true && replyLive();
-  const stream = () => (running() ? core()?.streaming : undefined);
+  const online = () => host.state().status === "open";
+  const replyLive = () =>
+    props.reply !== undefined && activeReply(props.reply.status);
+  const running = () =>
+    core()?.running === true &&
+    (props.taskRun
+      ? props.taskRun.status === "running"
+      : !props.reply || replyLive());
+  const stream = () =>
+    running() || (!props.taskRun && !props.reply)
+      ? core()?.streaming
+      : undefined;
 
   effect(() => {
-    if (!running() || host.state().status !== "open") return;
+    if (!running() || !online()) return;
     now.set(Date.now());
     const timer = setInterval(() => now.set(Date.now()), 1000);
     cleanup(() => clearInterval(timer));
@@ -119,18 +132,29 @@ export function NextProcessModal(props: {
   const rows = computed(() => {
     const messages = transcript()?.messages ?? [];
     if (!messages.length) return [];
-    return (
-      replyRun(
-        messages,
-        props.reply,
-        replyLive(),
-        savedTools(props.reply.data ?? {})[0]?.id,
-      ) ?? []
+    if (props.taskRun) {
+      const from = props.taskRun.startedAt ?? props.taskRun.createdAt;
+      const until = props.nextRunAt ?? Infinity;
+      return messages.filter((entry) => entry.at >= from && entry.at < until);
+    }
+    if (props.reply) {
+      return (
+        replyRun(
+          messages,
+          props.reply,
+          replyLive(),
+          savedTools(props.reply.data ?? {})[0]?.id,
+        ) ?? []
+      );
+    }
+    const briefing = messages.findLastIndex(
+      (entry) => entry.message.role === "user",
     );
+    return messages.slice(Math.max(0, briefing));
   });
 
   const blocks = computed<LogBlock[]>(() =>
-    !replyLive() && !rows().length
+    props.reply && !replyLive() && !rows().length
       ? savedRunLog(props.reply)
       : logBlocks(rows(), stream()),
   );
@@ -155,8 +179,12 @@ export function NextProcessModal(props: {
   };
 
   const subtitle = () => {
-    const stamp = rows()[0]?.at ?? props.reply.createdAt;
-    const parts = [messageTime(stamp, false)];
+    const stamp =
+      rows()[0]?.at ??
+      props.taskRun?.startedAt ??
+      props.taskRun?.createdAt ??
+      props.reply?.createdAt;
+    const parts = stamp !== undefined ? [messageTime(stamp, false)] : [];
     const t = thinkingText();
     if (t) parts.push(t);
     const elapsed = timing()?.elapsed;
@@ -172,6 +200,12 @@ export function NextProcessModal(props: {
 
   const failure = () => {
     if (running() || blocks().some((b) => b.type === "error")) return undefined;
+    if (props.taskRun) {
+      if (props.taskRun.error) return problemText(props.taskRun.error);
+      return props.taskRun.status === "failed"
+        ? uiText("runGenericFailure")
+        : undefined;
+    }
     const from = rows()[0]?.seq;
     const failed = systems()?.rows.findLast(
       (entry) =>
@@ -181,9 +215,33 @@ export function NextProcessModal(props: {
       return failed.args.error
         ? problemText(failed.args.error)
         : uiText("runGenericFailure");
-    return props.reply.status === "failed"
+    return props.reply?.status === "failed"
       ? props.reply.text || uiText("runGenericFailure")
       : undefined;
+  };
+
+  const loadingTranscript = () =>
+    blocks().length === 0 &&
+    Boolean(target()) &&
+    !host.state().missing[target()] &&
+    !transcript() &&
+    online();
+
+  const emptyNotice = () => {
+    if (blocks().length > 0 || loadingTranscript() || failure())
+      return undefined;
+    if (!target()) {
+      if (props.taskRun) {
+        return props.taskRun.status === "queued"
+          ? uiText("awaitingTaskSession")
+          : uiText("noLogEntriesYet");
+      }
+      return uiText("noRunTranscript");
+    }
+    if (host.state().missing[target()]) return uiText("sessionUnavailable");
+    if (!transcript() && !online()) return uiText("offlineRunTranscript");
+    if (running()) return uiText("waitingForAgent");
+    return props.taskRun ? uiText("noRunRecords") : uiText("noRunTranscript");
   };
 
   const isStepOpen = (id: string, defaultOpen: boolean) => {
@@ -283,223 +341,260 @@ export function NextProcessModal(props: {
           )}
         </If>
 
-        <View style={{ gap: space[8] }}>
-          <Each of={blocks()} key={(b) => b.id}>
-            {(block) => {
-              const entry = block();
-              if (entry.type === "tool") {
-                const { name, detail } = toolTitle(entry);
-                const output = fullOutputOf(entry) ?? entry.output;
-                const hasArgs = hasToolInput(entry.input);
-                const expandable = Boolean(hasArgs || output);
-                const opened = () => isStepOpen(entry.id, false);
-                return (
-                  <View
-                    style={{
-                      borderRadius: radius.md,
-                      ...nextElevation(c()).surfaceStyle,
-                      overflow: "hidden",
-                    }}
-                  >
+        <If when={blocks().length > 0}>
+          <View style={{ gap: space[8] }}>
+            <Each of={blocks()} key={(b) => b.id}>
+              {(block) => {
+                const entryType = block().type;
+                const entryId = block().id;
+                if (entryType === "tool") {
+                  const item = () =>
+                    block() as Extract<LogBlock, { type: "tool" }>;
+                  const title = () => toolTitle(item());
+                  const output = () => fullOutputOf(item()) ?? item().output;
+                  const hasArgs = () => hasToolInput(item().input);
+                  const expandable = () => Boolean(hasArgs() || output());
+                  const opened = () => isStepOpen(entryId, false);
+                  return (
                     <View
-                      testID={`next-modal-tool-${entry.id}`}
-                      role={expandable ? "button" : undefined}
-                      accessibilityLabel={
-                        expandable
-                          ? `${name}${detail ? ` · ${detail}` : ""}`
-                          : undefined
-                      }
-                      accessibilityState={
-                        expandable ? { expanded: opened() } : undefined
-                      }
-                      onPress={
-                        expandable
-                          ? () => toggleStep(entry.id, false)
-                          : undefined
-                      }
-                      hoverStyle={
-                        expandable
-                          ? { backgroundColor: c().selected }
-                          : undefined
-                      }
-                      focusVisibleStyle={
-                        expandable ? focusRing(c()) : undefined
-                      }
                       style={{
-                        ...row,
-                        gap: space[8],
-                        paddingVertical: space[8],
-                        paddingHorizontal: space[12],
-                        cursor: expandable ? "pointer" : "default",
+                        borderRadius: radius.md,
+                        ...nextElevation(c()).surfaceStyle,
+                        overflow: "hidden",
                       }}
                     >
-                      <If
-                        when={entry.status === "running"}
-                        else={
-                          <KubaiIcon
-                            name={
-                              entry.status === "failed" ? "warning" : "check"
-                            }
-                            sm
-                          />
+                      <View
+                        testID={`next-modal-tool-${entryId}`}
+                        role={expandable() ? "button" : undefined}
+                        accessibilityLabel={
+                          expandable()
+                            ? `${title().name}${title().detail ? ` · ${title().detail}` : ""}`
+                            : undefined
                         }
-                      >
-                        <NextSpinner />
-                      </If>
-                      <NextText
-                        variant="small"
-                        weight={weight.medium}
-                        mono
-                        style={{ flexShrink: 0 }}
-                      >
-                        {name}
-                      </NextText>
-                      <If when={detail}>
-                        <NextText
-                          variant="caption"
-                          tone="muted"
-                          mono
-                          lines={1}
-                          style={{ flex: 1 }}
-                        >
-                          {detail}
-                        </NextText>
-                      </If>
-                      <If when={!detail}>
-                        <View style={{ flex: 1 }} />
-                      </If>
-                      <If when={expandable}>
-                        <KubaiIcon name={opened() ? "down" : "right"} sm />
-                      </If>
-                    </View>
-
-                    <If when={opened() && expandable}>
-                      <View
+                        accessibilityState={
+                          expandable() ? { expanded: opened() } : undefined
+                        }
+                        onPress={
+                          expandable()
+                            ? () => toggleStep(entryId, false)
+                            : undefined
+                        }
+                        hoverStyle={
+                          expandable()
+                            ? { backgroundColor: c().selected }
+                            : undefined
+                        }
+                        focusVisibleStyle={
+                          expandable() ? focusRing(c()) : undefined
+                        }
                         style={{
+                          ...row,
                           gap: space[8],
+                          paddingVertical: space[8],
                           paddingHorizontal: space[12],
-                          paddingBottom: space[12],
+                          cursor: expandable() ? "pointer" : "default",
                         }}
                       >
-                        <If when={hasArgs}>
-                          <NextMarkdown
-                            variant="small"
-                            text={{
-                              text: fencedCode(
-                                toolInputText(entry.input),
-                                toolInputLanguage(entry.name, entry.input),
-                              ),
-                            }}
-                          />
+                        <If
+                          when={item().status === "running"}
+                          else={
+                            <KubaiIcon
+                              name={
+                                item().status === "failed" ? "warning" : "check"
+                              }
+                              sm
+                            />
+                          }
+                        >
+                          <NextSpinner />
                         </If>
-                        <If when={output}>
-                          <View
-                            style={{
-                              padding: space[8],
-                              borderRadius: radius.sm,
-                              backgroundColor: c().selected,
-                            }}
+                        <NextText
+                          variant="small"
+                          weight={weight.medium}
+                          mono
+                          style={{ flexShrink: 0 }}
+                        >
+                          {title().name}
+                        </NextText>
+                        <If when={title().detail}>
+                          <NextText
+                            variant="caption"
+                            tone="muted"
+                            mono
+                            lines={1}
+                            style={{ flex: 1 }}
                           >
-                            <NextText variant="caption" tone="mutedInk" mono>
-                              {output ?? ""}
-                            </NextText>
-                          </View>
+                            {title().detail}
+                          </NextText>
+                        </If>
+                        <If when={!title().detail}>
+                          <View style={{ flex: 1 }} />
+                        </If>
+                        <If when={expandable()}>
+                          <KubaiIcon name={opened() ? "down" : "right"} sm />
                         </If>
                       </View>
-                    </If>
-                  </View>
-                );
-              }
 
-              if (entry.type === "thinking") {
-                const defaultOpen = processDetail.detail() === "detailed";
-                const opened = () => isStepOpen(entry.id, defaultOpen);
-                return (
-                  <View
-                    style={{
-                      borderRadius: radius.md,
-                      ...nextElevation(c()).surfaceStyle,
-                      overflow: "hidden",
-                    }}
-                  >
+                      <If when={opened() && expandable()}>
+                        <View
+                          style={{
+                            gap: space[8],
+                            paddingHorizontal: space[12],
+                            paddingBottom: space[12],
+                          }}
+                        >
+                          <If when={hasArgs()}>
+                            <NextMarkdown
+                              variant="small"
+                              text={{
+                                text: fencedCode(
+                                  toolInputText(item().input),
+                                  toolInputLanguage(item().name, item().input),
+                                ),
+                              }}
+                            />
+                          </If>
+                          <If when={output()}>
+                            <View
+                              style={{
+                                padding: space[8],
+                                borderRadius: radius.sm,
+                                backgroundColor: c().selected,
+                              }}
+                            >
+                              <NextText variant="caption" tone="mutedInk" mono>
+                                {output() ?? ""}
+                              </NextText>
+                            </View>
+                          </If>
+                        </View>
+                      </If>
+                    </View>
+                  );
+                }
+
+                if (entryType === "thinking") {
+                  const item = () =>
+                    block() as Extract<LogBlock, { type: "thinking" }>;
+                  const defaultOpen = processDetail.detail() === "detailed";
+                  const opened = () => isStepOpen(entryId, defaultOpen);
+                  return (
                     <View
-                      testID={`next-modal-thinking-${entry.id}`}
-                      role="button"
-                      accessibilityLabel={uiText("runThinking")}
-                      accessibilityState={{ expanded: opened() }}
-                      onPress={() => toggleStep(entry.id, defaultOpen)}
-                      hoverStyle={{ backgroundColor: c().selected }}
-                      focusVisibleStyle={focusRing(c())}
                       style={{
-                        ...row,
-                        gap: space[4],
-                        paddingVertical: space[8],
-                        paddingHorizontal: space[12],
-                        cursor: "pointer",
+                        borderRadius: radius.md,
+                        ...nextElevation(c()).surfaceStyle,
+                        overflow: "hidden",
                       }}
                     >
-                      <KubaiIcon name={opened() ? "down" : "right"} sm />
-                      <NextText variant="caption" tone="muted">
-                        {uiText("runThinking")}
-                      </NextText>
-                    </View>
-                    <If when={opened()}>
                       <View
+                        testID={`next-modal-thinking-${entryId}`}
+                        role="button"
+                        accessibilityLabel={uiText("runThinking")}
+                        accessibilityState={{ expanded: opened() }}
+                        onPress={() => toggleStep(entryId, defaultOpen)}
+                        hoverStyle={{ backgroundColor: c().selected }}
+                        focusVisibleStyle={focusRing(c())}
                         style={{
+                          ...row,
+                          gap: space[4],
+                          paddingVertical: space[8],
                           paddingHorizontal: space[12],
-                          paddingBottom: space[12],
+                          cursor: "pointer",
                         }}
                       >
-                        <NextText variant="small" tone="mutedInk">
-                          {entry.text}
+                        <KubaiIcon name={opened() ? "down" : "right"} sm />
+                        <NextText variant="caption" tone="muted">
+                          {uiText("runThinking")}
                         </NextText>
                       </View>
-                    </If>
-                  </View>
-                );
-              }
+                      <If when={opened()}>
+                        <View
+                          style={{
+                            paddingHorizontal: space[12],
+                            paddingBottom: space[12],
+                          }}
+                        >
+                          <NextText variant="small" tone="mutedInk">
+                            {item().text}
+                          </NextText>
+                        </View>
+                      </If>
+                    </View>
+                  );
+                }
 
-              if (entry.type === "error") {
+                if (entryType === "error") {
+                  const item = () =>
+                    block() as Extract<LogBlock, { type: "error" }>;
+                  return (
+                    <View
+                      style={{
+                        paddingVertical: space[8],
+                        paddingHorizontal: space[12],
+                        borderRadius: radius.md,
+                        backgroundColor: c().redFill,
+                      }}
+                    >
+                      <NextText variant="small" tone="red">
+                        {[
+                          item().aborted
+                            ? uiText("runStopped")
+                            : uiText("runFailed"),
+                          item().text,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </NextText>
+                    </View>
+                  );
+                }
+
+                const item = () =>
+                  block() as Extract<
+                    LogBlock,
+                    { type: "text" | "summary" | "user" }
+                  >;
                 return (
-                  <View
-                    style={{
-                      paddingVertical: space[8],
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.md,
-                      backgroundColor: c().redFill,
-                    }}
-                  >
-                    <NextText variant="small" tone="red">
-                      {[
-                        entry.aborted
-                          ? uiText("runStopped")
-                          : uiText("runFailed"),
-                        entry.text,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </NextText>
+                  <View style={{ gap: space[4], paddingVertical: space[4] }}>
+                    <If when={entryType === "summary" || entryType === "user"}>
+                      <NextText variant="caption" tone="muted">
+                        {uiText(
+                          entryType === "user" ? "runUser" : "runSummary",
+                        )}
+                      </NextText>
+                    </If>
+                    <NextMarkdown
+                      variant="small"
+                      text={{ text: item().text }}
+                    />
                   </View>
                 );
-              }
+              }}
+            </Each>
+          </View>
+        </If>
 
-              return (
-                <View style={{ gap: space[4], paddingVertical: space[4] }}>
-                  <If when={entry.type === "summary" || entry.type === "user"}>
-                    <NextText variant="caption" tone="muted">
-                      {uiText(entry.type === "user" ? "runUser" : "runSummary")}
-                    </NextText>
-                  </If>
-                  <NextMarkdown variant="small" text={{ text: entry.text }} />
-                </View>
-              );
-            }}
-          </Each>
-        </View>
+        <If when={loadingTranscript()}>
+          <NextDetailSkeleton
+            label={uiText("loadingRunTranscript")}
+            style={{ padding: 0 }}
+          />
+        </If>
+
+        <If when={emptyNotice()}>
+          {(msg) => (
+            <View testID="next-process-empty">
+              <NextText variant="small" tone="muted">
+                {msg()}
+              </NextText>
+            </View>
+          )}
+        </If>
 
         <If when={failure()}>
           {(err) => (
             <View
+              testID="next-process-failure"
               style={{
                 paddingVertical: space[8],
                 paddingHorizontal: space[12],

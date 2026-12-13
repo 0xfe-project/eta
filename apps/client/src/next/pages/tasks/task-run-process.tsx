@@ -1,7 +1,6 @@
 import type {
   BackgroundTaskView,
   BoardTaskDetail,
-  MessageView,
   TaskRunView,
 } from "@eta/client-contracts";
 import { cleanup, effect, signal, View } from "nsh";
@@ -11,6 +10,7 @@ import {
   activeTaskRun,
   latestExecutorRun,
   liveRuns,
+  nextTaskRunAt,
   runClock,
   runDoingText,
   runElapsed,
@@ -42,22 +42,6 @@ function formatBgElapsed(ms: number): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return uiText("taskMinutes", { count: minutes });
   return `${uiText("taskHours", { count: Math.floor(minutes / 60) })} ${uiText("taskMinutes", { count: minutes % 60 })}`;
-}
-
-function syntheticReplyForRun(run: TaskRunView, agentId: string): MessageView {
-  return {
-    id: `task-run-${run.id}`,
-    conversationId: "",
-    sender: { kind: "agent", agentId },
-    text: "",
-    status: activeTaskRun(run)
-      ? "streaming"
-      : run.status === "failed"
-        ? "failed"
-        : "sent",
-    createdAt: run.startedAt ?? Date.now(),
-    data: {},
-  } as unknown as MessageView;
 }
 
 /**
@@ -107,114 +91,122 @@ export function NextTaskLiveRunStrip(props: {
   }
 
   return (
-    <If when={lines().length > 0}>
-      <View testID="next-task-live-run-strips" style={{ flexShrink: 0 }}>
-        <Each of={lines()} key={(line) => line.run.id}>
-          {(line) => (
-            <View
-              testID={`next-task-live-run-${line().run.id}`}
-              style={{
-                ...row,
-                minHeight: control.sm,
-                gap: space[8],
-                paddingVertical: space[4],
-                paddingHorizontal: space[12],
-                flexShrink: 0,
-              }}
-            >
+    <>
+      <If when={lines().length > 0}>
+        <View testID="next-task-live-run-strips" style={{ flexShrink: 0 }}>
+          <Each of={lines()} key={(line) => line.run.id}>
+            {(line) => (
               <View
-                style={{
-                  width: liveDotSize,
-                  height: liveDotSize,
-                  borderRadius: radius.sm,
-                  backgroundColor: c().blue,
-                  flexShrink: 0,
-                }}
-              />
-              <NextText
-                variant="caption"
-                weight={weight.strong}
-                lines={1}
-                style={{ flexShrink: 1, minWidth: 0 }}
-              >
-                {runDoingText(
-                  line().doing,
-                  runAgentName(line().run),
-                  props.task,
-                  line().run,
-                )}
-              </NextText>
-              <NextText
-                variant="caption"
-                tone="muted"
-                mono
-                lines={1}
-                style={{ flex: 1, minWidth: 0 }}
-              >
-                {runElapsed(line().run, now()) ?? ""}
-              </NextText>
-              <View
-                testID={`next-task-live-log-${line().run.id}`}
-                role="button"
-                accessibilityLabel={`${uiText("executionLog")} · ${runAgentName(line().run)}`}
-                onPress={() => inspecting.set(line().run)}
-                hoverStyle={{ backgroundColor: c().selectedSoft }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  paddingVertical: space[2],
-                  paddingHorizontal: space[4],
-                  borderRadius: radius.sm,
-                  flexShrink: 0,
-                  cursor: "pointer",
-                }}
-              >
-                <NextText variant="caption" tone="mutedInk">
-                  {uiText("executionLog")}
-                </NextText>
-              </View>
-              <View
-                testID={`next-task-live-stop-${line().run.id}`}
-                role="button"
-                accessibilityLabel={`${uiText("stop")} · ${runAgentName(line().run)}`}
-                accessibilityState={{
-                  disabled: stopping()[line().run.id] === true,
-                }}
-                onPress={() => void stopRun(line().run)}
-                hoverStyle={{ backgroundColor: c().redFill }}
-                focusVisibleStyle={focusRing(c())}
+                testID={`next-task-live-run-${line().run.id}`}
                 style={{
                   ...row,
-                  gap: space[4],
-                  paddingVertical: space[2],
-                  paddingHorizontal: space[4],
-                  borderRadius: radius.sm,
+                  minHeight: control.sm,
+                  gap: space[8],
+                  paddingVertical: space[4],
+                  paddingHorizontal: space[12],
                   flexShrink: 0,
-                  opacity: stopping()[line().run.id] ? opacity.disabled : 1,
-                  cursor: stopping()[line().run.id] ? "default" : "pointer",
                 }}
               >
-                <KubaiIcon name="stop" sm tone="red" />
-                <NextText variant="caption" tone="red" weight={weight.strong}>
-                  {text("nextStop")}
+                <View
+                  style={{
+                    width: liveDotSize,
+                    height: liveDotSize,
+                    borderRadius: radius.sm,
+                    backgroundColor: c().blue,
+                    flexShrink: 0,
+                  }}
+                />
+                <NextText
+                  variant="caption"
+                  weight={weight.strong}
+                  lines={1}
+                  style={{ flexShrink: 1, minWidth: 0 }}
+                >
+                  {runDoingText(
+                    line().doing,
+                    runAgentName(line().run),
+                    props.task,
+                    line().run,
+                  )}
                 </NextText>
+                <NextText
+                  variant="caption"
+                  tone="muted"
+                  mono
+                  lines={1}
+                  style={{ flex: 1, minWidth: 0 }}
+                >
+                  {runElapsed(line().run, now()) ?? ""}
+                </NextText>
+                <View
+                  testID={`next-task-live-log-${line().run.id}`}
+                  role="button"
+                  accessibilityLabel={`${uiText("executionLog")} · ${runAgentName(line().run)}`}
+                  onPress={() => inspecting.set(line().run)}
+                  hoverStyle={{ backgroundColor: c().selectedSoft }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    paddingVertical: space[2],
+                    paddingHorizontal: space[4],
+                    borderRadius: radius.sm,
+                    flexShrink: 0,
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText variant="caption" tone="mutedInk">
+                    {uiText("executionLog")}
+                  </NextText>
+                </View>
+                <View
+                  testID={`next-task-live-stop-${line().run.id}`}
+                  role="button"
+                  accessibilityLabel={`${uiText("stop")} · ${runAgentName(line().run)}`}
+                  accessibilityState={{
+                    disabled: stopping()[line().run.id] === true,
+                  }}
+                  onPress={() => void stopRun(line().run)}
+                  hoverStyle={{ backgroundColor: c().redFill }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    paddingVertical: space[2],
+                    paddingHorizontal: space[4],
+                    borderRadius: radius.sm,
+                    flexShrink: 0,
+                    opacity: stopping()[line().run.id] ? opacity.disabled : 1,
+                    cursor: stopping()[line().run.id] ? "default" : "pointer",
+                  }}
+                >
+                  <KubaiIcon name="stop" sm tone="red" />
+                  <NextText variant="caption" tone="red" weight={weight.strong}>
+                    {text("nextStop")}
+                  </NextText>
+                </View>
               </View>
-            </View>
-          )}
-        </Each>
+            )}
+          </Each>
+        </View>
+      </If>
 
-        <If when={inspecting()}>
-          {(run) => (
+      <If when={inspecting()}>
+        {(run) => {
+          const liveRun = () =>
+            props.task.runs.find((entry) => entry.id === run().id) ?? run();
+          const nextAt = () => nextTaskRunAt(props.task.runs, liveRun());
+          return (
             <NextProcessModal
-              reply={syntheticReplyForRun(run(), runAgentId(run()))}
-              session={run().sessionId}
-              senderName={runAgentName(run())}
-              avatarSeed={runAgentId(run())}
+              taskRun={liveRun()}
+              nextRunAt={nextAt()}
+              session={liveRun().sessionId}
+              senderName={runAgentName(liveRun())}
+              avatarSeed={runAgentId(liveRun())}
               onClose={() => inspecting.set(undefined)}
             />
-          )}
-        </If>
-      </View>
-    </If>
+          );
+        }}
+      </If>
+    </>
   );
 }
 

@@ -43,6 +43,26 @@ export function runNumber(runs: TaskRunView[], run: TaskRunView): number {
   return Math.max(1, own.findIndex((other) => other.id === run.id) + 1);
 }
 
+/**
+ * Start timestamp of the next run sharing the same session after `run`, bounding a task run's
+ * transcript slice to `[run.startedAt ?? run.createdAt, nextRunAt)`.
+ */
+export function nextTaskRunAt(
+  runs: readonly TaskRunView[],
+  run: TaskRunView,
+): number | undefined {
+  if (!run.sessionId) return undefined;
+  const idx = runs.findIndex((entry) => entry.id === run.id);
+  if (idx < 0) return undefined;
+  for (let i = idx + 1; i < runs.length; i += 1) {
+    const next = runs[i]!;
+    if (next.sessionId === run.sessionId && next.startedAt !== null) {
+      return next.startedAt;
+    }
+  }
+  return undefined;
+}
+
 /** A run's name, with whose it is: "Run 2 · Ada", or "Answer 1 · Bob (mentioned)". */
 export function runTitle(
   runs: TaskRunView[],
