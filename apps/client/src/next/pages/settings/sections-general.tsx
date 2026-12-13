@@ -72,6 +72,7 @@ import {
   askPermission,
   permission,
 } from "../../../services/system-notifications";
+import { askRuntimes } from "../../../shared/agent-runtimes";
 import {
   formatBrowserName,
   listInstalledBrowsers,
@@ -1734,36 +1735,51 @@ export function RuntimesSection() {
   const host = useHost();
   const text = useText();
   const lang = useLang();
+  /** By machine: the list while it answers, null when it could not be asked. */
   const lists = signal<Record<string, AgentRuntimeInfo[] | null>>({});
   const probing = signal<Record<string, boolean>>({});
+  // Machines asked since they were last reachable: a plain set, not a signal. An effect that reads
+  // what `probe` writes runs again on its own answer, so a signal here would ask every machine
+  // again, round after round, and lock the page up.
+  const asked = new Set<string>();
   const machines = () => acpMachines(host.list<MachineView>("machines"));
+
+  function setState<T>(
+    store: { (): Record<string, T>; set: (next: Record<string, T>) => void },
+    id: string,
+    value: T,
+  ) {
+    store.set({ ...store(), [id]: value });
+  }
 
   async function probe(machine: MachineView, fresh: boolean) {
     if (!host.can("agents.runtimes") || !acpReachable(machine)) return;
-    probing.set({ ...probing(), [machine.id]: true });
+    if (untracked(probing)[machine.id]) return;
+    setState(probing, machine.id, true);
     try {
-      const res = await host.call<{ runtimes: AgentRuntimeInfo[] }>(
-        "agents",
-        "runtimes",
-        {
-          ...(machine.kind === "primary" ? {} : { machineId: machine.id }),
-          ...(fresh ? { fresh: true } : {}),
-        },
-        { timeoutMs: 30_000 },
+      const runtimes = await askRuntimes(
+        host,
+        machine.kind === "primary" ? undefined : machine.id,
+        fresh,
       );
-      lists.set({ ...lists(), [machine.id]: res.runtimes });
+      setState(lists, machine.id, runtimes);
     } catch {
-      lists.set({ ...lists(), [machine.id]: null });
+      setState(lists, machine.id, null);
     } finally {
-      probing.set({ ...probing(), [machine.id]: false });
+      setState(probing, machine.id, false);
     }
   }
 
   effect(() => {
+    if (!host.can("agents.runtimes")) return;
     for (const m of machines()) {
-      if (acpReachable(m) && !(m.id in lists())) {
-        void probe(m, false);
+      if (!acpReachable(m)) {
+        asked.delete(m.id);
+        continue;
       }
+      if (asked.has(m.id)) continue;
+      asked.add(m.id);
+      void untracked(() => probe(m, false));
     }
   });
 

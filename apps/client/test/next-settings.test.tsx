@@ -99,3 +99,38 @@ test("NextSettingsPage renders 17 sections, live search, UI version toggle, all 
   await app.waitFor("id:next-delete-archived-task-modal");
   await app.press("label:取消");
 });
+
+// The Colorful Runtimes section asks each machine once. Writing the answers back to the signals
+// the section renders must not make the ask effect run again: it used to, and every answer started
+// another round of `agents.runtimes` until the page answered itself to a halt.
+test("NextSettingsPage asks each machine for runtimes once, and Refresh asks again with fresh: true", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 820,
+    locale: "en-US",
+  });
+  await app.press("id:next-settings-nav-runtimes");
+  await app.waitFor("id:next-settings-runtimes");
+  await app.waitFor("text:Claude Code");
+
+  const asked = () =>
+    app
+      .texts()[0]!
+      .split("\n")
+      .filter((line) => line.startsWith("agents.runtimes "));
+  // The primary first, then the daemon, each asked once.
+  expect(asked()).toEqual([
+    "agents.runtimes {}",
+    'agents.runtimes {"machineId":"linux-1"}',
+  ]);
+
+  await app.press("label:Refresh >> nth=0");
+  await app.waitFor(
+    'text:agents.runtimes {}\nagents.runtimes {"machineId":"linux-1"}\nagents.runtimes {"fresh":true}',
+  );
+  expect(asked()).toEqual([
+    "agents.runtimes {}",
+    'agents.runtimes {"machineId":"linux-1"}',
+    'agents.runtimes {"fresh":true}',
+  ]);
+});

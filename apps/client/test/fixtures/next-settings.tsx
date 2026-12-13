@@ -1,5 +1,6 @@
 import type {
   AcpMachineList,
+  AgentRuntimeInfo,
   AgentView,
   BoardTaskView,
   ChannelView,
@@ -14,7 +15,7 @@ import type {
   Theme,
   UiVersion,
 } from "../../src/shared/appearance-types";
-import { mount, signal } from "nsh";
+import { mount, signal, Text, View } from "nsh";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
 import { NextSettingsPage } from "../../src/next/pages/settings";
 import { createHost, Host } from "../../src/services/host";
@@ -28,6 +29,9 @@ function Fixture() {
   const theme = signal<Theme>("light");
   const uiVersion = signal<UiVersion>("next");
   const iconVariant = signal<IconVariant>("colorful");
+  // Every `target.action args` the page asks for, newest last, so a test can count them.
+  const calls = signal<string[]>([]);
+  const log: string[] = [];
 
   savedHosts.remember({ origin: "http://127.0.0.1:4242" });
   savedHosts.rename("http://127.0.0.1:4242", "mac-studio");
@@ -81,6 +85,23 @@ function Fixture() {
       command: "npx",
       args: ["-y", "@modelcontextprotocol/server-github"],
       disabled: false,
+    },
+  ];
+
+  const runtimes: AgentRuntimeInfo[] = [
+    {
+      id: "claude",
+      label: "Claude Code",
+      status: "available",
+      version: "2.1.4",
+      models: [{ id: "sonnet", name: "Sonnet", default: true, efforts: [] }],
+    },
+    {
+      id: "codex",
+      label: "Codex",
+      status: "unauthenticated",
+      detail: "codex: not logged in (run `codex login`)",
+      models: [],
     },
   ];
 
@@ -233,7 +254,10 @@ function Fixture() {
     },
   }));
   host.address.set({ origin: "http://127.0.0.1:4242" });
-  host.call = (async (target: string, action: string) => {
+  host.call = (async (target: string, action: string, args?: unknown) => {
+    log.push(`${target}.${action} ${JSON.stringify(args ?? {})}`);
+    calls.set([...log]);
+    if (target === "agents" && action === "runtimes") return { runtimes };
     if (target === "mcp" && action === "servers") {
       return { path: "~/.eta/mcp.json", servers: mcpFileServers };
     }
@@ -285,25 +309,28 @@ function Fixture() {
     <Host.Provider value={host}>
       <SavedHosts.Provider value={savedHosts}>
         <Palette.Provider value={c}>
-          <NextSettingsPage
-            theme={theme()}
-            onTheme={theme.set}
-            paletteId="default"
-            onPalette={() => {}}
-            flavor="mocha"
-            onFlavor={() => {}}
-            chatWidth="standard"
-            onChatWidth={() => {}}
-            chatRail={true}
-            onChatRail={() => {}}
-            onFonts={() => {}}
-            uiVersion={uiVersion()}
-            onUiVersion={uiVersion.set}
-            iconVariant={iconVariant()}
-            onIconVariant={iconVariant.set}
-            onConnect={() => {}}
-            onBack={() => {}}
-          />
+          <View style={{ flex: 1 }}>
+            <Text testID="fixture-calls">{calls().join("\n")}</Text>
+            <NextSettingsPage
+              theme={theme()}
+              onTheme={theme.set}
+              paletteId="default"
+              onPalette={() => {}}
+              flavor="mocha"
+              onFlavor={() => {}}
+              chatWidth="standard"
+              onChatWidth={() => {}}
+              chatRail={true}
+              onChatRail={() => {}}
+              onFonts={() => {}}
+              uiVersion={uiVersion()}
+              onUiVersion={uiVersion.set}
+              iconVariant={iconVariant()}
+              onIconVariant={iconVariant.set}
+              onConnect={() => {}}
+              onBack={() => {}}
+            />
+          </View>
         </Palette.Provider>
       </SavedHosts.Provider>
     </Host.Provider>
