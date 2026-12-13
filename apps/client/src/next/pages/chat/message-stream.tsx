@@ -1678,6 +1678,7 @@ export function NextMessageStream(props: {
                                 }}
                               >
                                 <View
+                                  testID={`next-user-bubble-${msg().id}`}
                                   style={{
                                     ...nextElevation(c()).surfaceStyle,
                                     paddingVertical: space[8],
@@ -1697,13 +1698,13 @@ export function NextMessageStream(props: {
                                       files: attachedFiles(msg()),
                                     }}
                                   />
+                                  <NextInsertedAdditions
+                                    inline
+                                    additions={additionsOf(msg().id)}
+                                    mentionRefs={mentionRefs()}
+                                    attachedFiles={attachedFiles}
+                                  />
                                 </View>
-                                <NextInsertedAdditions
-                                  additions={additionsOf(msg().id)}
-                                  mentionRefs={mentionRefs()}
-                                  attachedFiles={attachedFiles}
-                                  maxWidth={userBubbleMaxWidth}
-                                />
                                 {renderInsertTrigger("end")}
                               </View>
                             </If>

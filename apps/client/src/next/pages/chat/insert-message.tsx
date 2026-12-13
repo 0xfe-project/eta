@@ -4,6 +4,8 @@ import type {
   MessageView,
 } from "@eta/client-contracts";
 import type { MentionRef } from "@eta/client-contracts/composer-markdown";
+import type { ViewStyle } from "nsh";
+import type { light } from "../../../shared/theme";
 import { pasteBlocksOf } from "@eta/client-contracts/composer-draft";
 import { effect, signal, View } from "nsh";
 import { Input, Popover } from "nsh/base";
@@ -285,43 +287,63 @@ export function NextInsertTrigger(props: {
 }
 
 /**
- * Folded `data.into` inserted messages rendered directly underneath an anchor message
- * with localized timestamp and `NextMarkdown`.
+ * Layout and hairline divider styles for each folded `data.into` addition row.
+ * Inline mode (inside a user bubble) always separates rows from the message above;
+ * standalone mode adds a hairline `c.border` divider only between subsequent rows.
+ */
+export function insertedAdditionRowStyle(
+  c: typeof light,
+  opts: { inline: boolean; index: number },
+): ViewStyle {
+  const showDivider = opts.inline || opts.index > 0;
+  return {
+    gap: space[2],
+    ...(showDivider
+      ? {
+          ...(opts.inline ? { marginTop: space[8] } : {}),
+          paddingTop: space[8],
+          borderTopWidth: border.hair,
+          borderColor: c.border,
+        }
+      : {}),
+  };
+}
+
+/**
+ * Folded `data.into` inserted messages rendered either inline inside a user bubble
+ * or as a standalone tonal block underneath an agent/review/proposal anchor.
  */
 export function NextInsertedAdditions(props: {
   additions: MessageView[];
   mentionRefs: MentionRef[];
   attachedFiles: (message: MessageView) => AttachmentView[];
-  maxWidth?: number | `${number}%`;
+  inline?: boolean;
 }) {
   const c = colors();
   return (
     <If when={props.additions.length > 0}>
       <View
         testID="next-inserted-additions"
-        style={{
-          ...nextElevation(c()).surfaceStyle,
-          borderRadius: radius.md,
-          paddingVertical: space[8],
-          paddingHorizontal: space[12],
-          gap: space[8],
-          ...(props.maxWidth !== undefined ? { maxWidth: props.maxWidth } : {}),
-        }}
+        style={
+          props.inline
+            ? { width: "100%" }
+            : {
+                ...nextElevation(c()).surfaceStyle,
+                borderRadius: radius.md,
+                paddingVertical: space[8],
+                paddingHorizontal: space[12],
+                gap: space[8],
+              }
+        }
       >
         <Each of={props.additions} key={(addition) => addition.id}>
           {(addition, index) => (
             <View
               testID={`next-inserted-addition-${addition().id}`}
-              style={{
-                gap: space[2],
-                ...(index() > 0
-                  ? {
-                      paddingTop: space[8],
-                      borderTopWidth: border.hair,
-                      borderColor: nextElevation(c()).cardBorder,
-                    }
-                  : {}),
-              }}
+              style={insertedAdditionRowStyle(c(), {
+                inline: Boolean(props.inline),
+                index: index(),
+              })}
             >
               <NextText variant="caption" tone="muted">
                 {uiText("inserted", {

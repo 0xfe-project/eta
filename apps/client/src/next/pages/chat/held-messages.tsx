@@ -3,8 +3,10 @@ import type {
   ConversationResults,
   MessageView,
 } from "@eta/client-contracts";
+import type { ViewStyle } from "nsh";
 import type { Outgoing } from "../../../shared/composer-draft";
 import type { Delivery } from "../../../shared/outbox";
+import type { light } from "../../../shared/theme";
 import { fileSize } from "@eta/client-contracts/composer-draft";
 import { effect, keymap, signal, View } from "nsh";
 import { uiText } from "../../../i18n";
@@ -17,6 +19,7 @@ import {
 } from "../../../shared/outbox";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
+  border,
   control,
   opacity,
   radius,
@@ -28,6 +31,92 @@ import { KubaiIcon, NextText } from "../../ui";
 const MAX_NAMES = 3;
 
 type Busy = "pull" | "drop";
+
+export type HeldActionTone =
+  | "secondary"
+  | "destructive"
+  | "destructiveOnTint"
+  | "primary";
+
+/**
+ * Resting and hover button chrome for `NextHeldMessages` actions using Next tonal tokens.
+ * Keeps `borderWidth: border.hair` constant across rest and hover so buttons never shift layout.
+ */
+export function heldActionButtonStyles(
+  c: typeof light,
+  tone: HeldActionTone,
+  disabled = false,
+): {
+  style: ViewStyle;
+  hoverStyle: ViewStyle | undefined;
+  textTone: keyof typeof light;
+  textWeight: number;
+} {
+  const el = nextElevation(c);
+  const base: ViewStyle = {
+    ...row,
+    justifyContent: "center",
+    height: control.sm,
+    paddingHorizontal: space[8],
+    borderRadius: radius.md,
+    borderWidth: border.hair,
+    opacity: disabled ? opacity.disabled : 1,
+    cursor: disabled ? "default" : "pointer",
+  };
+  switch (tone) {
+    case "primary":
+      return {
+        style: {
+          ...base,
+          backgroundColor: c.button,
+          borderColor: c.button,
+        },
+        hoverStyle: disabled ? undefined : { opacity: opacity.hover },
+        textTone: "buttonInk",
+        textWeight: weight.strong,
+      };
+    case "destructive":
+      return {
+        style: {
+          ...base,
+          backgroundColor: c.redFill,
+          borderColor: c.redFill,
+        },
+        hoverStyle: disabled ? undefined : { opacity: opacity.hover },
+        textTone: "red",
+        textWeight: weight.medium,
+      };
+    case "destructiveOnTint":
+      // Failed outbox cards already use `backgroundColor: c.redFill`, so
+      // Discard lifts onto the secondary tonal surface with red ink to keep
+      // unmistakable button chrome instead of blending into the redFill card.
+      return {
+        style: {
+          ...base,
+          backgroundColor: el.isDark ? el.cardHover : c.surface,
+          borderColor: el.isDark ? el.cardBorder : c.border,
+        },
+        hoverStyle: disabled
+          ? undefined
+          : { backgroundColor: el.isDark ? el.cardActive : c.selected },
+        textTone: "red",
+        textWeight: weight.medium,
+      };
+    case "secondary":
+      return {
+        style: {
+          ...base,
+          backgroundColor: el.isDark ? el.cardHover : c.surface,
+          borderColor: el.isDark ? el.cardBorder : c.border,
+        },
+        hoverStyle: disabled
+          ? undefined
+          : { backgroundColor: el.isDark ? el.cardActive : c.selected },
+        textTone: "ink",
+        textWeight: weight.medium,
+      };
+  }
+}
 
 function spoken(
   key:
@@ -212,36 +301,34 @@ export function NextHeldMessages(props: {
               testID: string,
               label: string,
               a11y: string,
+              tone: HeldActionTone,
               press: () => void,
-            ) => (
-              <View
-                testID={testID}
-                role="button"
-                accessibilityLabel={a11y}
-                accessibilityState={{ disabled: !!mine() }}
-                onPress={() => {
-                  if (!mine()) press();
-                }}
-                hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  height: control.sm,
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
-                  opacity: mine() ? opacity.disabled : 1,
-                  cursor: mine() ? "default" : "pointer",
-                }}
-              >
-                <NextText
-                  variant="caption"
-                  tone="mutedInk"
-                  weight={weight.medium}
+            ) => {
+              const chrome = () =>
+                heldActionButtonStyles(c(), tone, Boolean(mine()));
+              return (
+                <View
+                  testID={testID}
+                  role="button"
+                  accessibilityLabel={a11y}
+                  accessibilityState={{ disabled: !!mine() }}
+                  onPress={() => {
+                    if (!mine()) press();
+                  }}
+                  hoverStyle={chrome().hoverStyle}
+                  focusVisibleStyle={focusRing(c())}
+                  style={chrome().style}
                 >
-                  {label}
-                </NextText>
-              </View>
-            );
+                  <NextText
+                    variant="caption"
+                    tone={chrome().textTone}
+                    weight={chrome().textWeight}
+                  >
+                    {label}
+                  </NextText>
+                </View>
+              );
+            };
             return (
               <View
                 testID={`next-held-item-${id}`}
@@ -284,11 +371,12 @@ export function NextHeldMessages(props: {
                 <If when={files().length > 0}>
                   <AttachmentChips files={files()} />
                 </If>
-                <View style={{ ...row, gap: space[4] }}>
+                <View style={{ ...row, paddingTop: space[4], gap: space[8] }}>
                   {actionBtn(
                     `next-held-pull-${id}`,
                     uiText("queuePullBack"),
                     spoken("queuePullBackLabel", message().text, files()),
+                    "secondary",
                     () => void take(message(), "pull"),
                   )}
                   <View style={{ flex: 1 }} />
@@ -296,6 +384,7 @@ export function NextHeldMessages(props: {
                     `next-held-drop-${id}`,
                     uiText("queueDrop"),
                     spoken("queueDropLabel", message().text, files()),
+                    "destructive",
                     () => void take(message(), "drop"),
                   )}
                 </View>
@@ -323,28 +412,30 @@ export function NextHeldMessages(props: {
             const actionLink = (
               testID: string,
               label: string,
+              tone: HeldActionTone,
               press: () => void,
-            ) => (
-              <View
-                testID={testID}
-                role="button"
-                accessibilityLabel={label}
-                onPress={press}
-                hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  height: control.sm,
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
-                  cursor: "pointer",
-                }}
-              >
-                <NextText variant="caption" tone="ink" weight={weight.medium}>
-                  {label}
-                </NextText>
-              </View>
-            );
+            ) => {
+              const chrome = () => heldActionButtonStyles(c(), tone);
+              return (
+                <View
+                  testID={testID}
+                  role="button"
+                  accessibilityLabel={label}
+                  onPress={press}
+                  hoverStyle={chrome().hoverStyle}
+                  focusVisibleStyle={focusRing(c())}
+                  style={chrome().style}
+                >
+                  <NextText
+                    variant="caption"
+                    tone={chrome().textTone}
+                    weight={chrome().textWeight}
+                  >
+                    {label}
+                  </NextText>
+                </View>
+              );
+            };
             return (
               <View
                 testID={`next-outbox-item-${id}`}
@@ -390,18 +481,23 @@ export function NextHeldMessages(props: {
                   </If>
                 </View>
                 <If when={entry().failure}>
-                  <View style={{ ...row, gap: space[4] }}>
+                  <View style={{ ...row, paddingTop: space[4], gap: space[8] }}>
                     {actionLink(
                       `next-outbox-retry-${id}`,
                       uiText("retry"),
+                      "primary",
                       () => props.onRetry(id),
                     )}
-                    {actionLink(`next-outbox-edit-${id}`, uiText("edit"), () =>
-                      props.onEdit(entry().message),
+                    {actionLink(
+                      `next-outbox-edit-${id}`,
+                      uiText("edit"),
+                      "secondary",
+                      () => props.onEdit(entry().message),
                     )}
                     {actionLink(
                       `next-outbox-discard-${id}`,
                       uiText("discard"),
+                      "destructiveOnTint",
                       () => props.onDiscard(id),
                     )}
                   </View>

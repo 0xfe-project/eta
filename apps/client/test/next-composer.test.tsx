@@ -1,6 +1,27 @@
+import type { ViewLayout } from "nsh/test";
 import { expect, open, test } from "nsh/test";
+import { heldActionButtonStyles } from "../src/next/pages/chat/held-messages";
+import { nextElevation, palette } from "../src/shared/theme";
+import { border, control, opacity, space } from "../src/shared/tokens";
 
 const fixture = "./fixtures/next-composer.tsx";
+
+const rgbaHex = (hex: string) =>
+  hex.length === 7 ? `${hex.toLowerCase()}ff` : hex.toLowerCase();
+
+function assertNoHoverJitter(
+  before: Record<string, ViewLayout>,
+  after: Record<string, ViewLayout>,
+) {
+  for (const [selector, b] of Object.entries(before)) {
+    const a = after[selector];
+    expect(a).not.toBeNull();
+    expect(Math.abs(a!.x - b.x)).toBeLessThan(0.5);
+    expect(Math.abs(a!.y - b.y)).toBeLessThan(0.5);
+    expect(Math.abs(a!.width - b.width)).toBeLessThan(0.5);
+    expect(Math.abs(a!.height - b.height)).toBeLessThan(0.5);
+  }
+}
 
 test("NextComposer supports @mention and @file autocomplete popovers with keyboard navigation", async () => {
   const app = await open(fixture, {
@@ -136,4 +157,193 @@ test("NextComposer shows blocked banner for archived and empty conversations wit
   expect(app.texts()).toContain("Add a member to send a message.");
   await app.press("id:next-composer-blocked-action");
   await app.waitFor("id:next-invite-agents-modal");
+});
+
+test("NextHeldMessages action buttons render visible surfaces, flush left alignment, and zero hover jitter in Light and Dark modes", async () => {
+  const storageKey = 'eta.composer.v2.["http://example.invalid","conv-1"]';
+  const app = await open(fixture, {
+    platform: "macos",
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+    storage: {
+      [storageKey]: JSON.stringify({
+        doc: null,
+        uploads: {},
+        outgoing: [
+          {
+            id: "fail-1",
+            text: "Failed message body",
+            attachments: [],
+            failure: "Simulated send failure",
+            at: Date.now(),
+          },
+        ],
+      }),
+    },
+  });
+
+  await app.waitFor("id:next-held-messages");
+  await app.waitFor("id:next-held-item-held-1");
+  await app.waitFor("id:next-outbox-item-fail-1");
+
+  const actionSelectors = [
+    "id:next-held-pull-held-1",
+    "id:next-held-drop-held-1",
+    "id:next-outbox-retry-fail-1",
+    "id:next-outbox-edit-fail-1",
+    "id:next-outbox-discard-fail-1",
+  ] as const;
+
+  const trackedSelectors = [
+    "id:next-held-item-held-1",
+    "id:next-outbox-item-fail-1",
+    ...actionSelectors,
+  ] as const;
+
+  for (const scheme of ["light", "dark"] as const) {
+    if (scheme === "dark") {
+      // Clear pointer hover from the last Light-mode button before checking Dark resting styles.
+      await app.hover("id:toggle-theme");
+      await app.press("id:toggle-theme");
+    }
+
+    const pal = palette(scheme);
+    const el = nextElevation(pal);
+    const expectedLeftInset = space[12] + (el.isDark ? border.hair : 0);
+
+    // Every action button has a visible resting surface distinct from its card background.
+    expect(app.viewStyle("id:next-held-pull-held-1")?.backgroundColor).toBe(
+      rgbaHex(el.isDark ? el.cardHover : pal.surface),
+    );
+    expect(app.viewStyle("id:next-held-pull-held-1")?.backgroundColor).not.toBe(
+      rgbaHex(el.card),
+    );
+    expect(app.viewStyle("id:next-held-drop-held-1")?.backgroundColor).toBe(
+      rgbaHex(pal.redFill),
+    );
+    expect(app.viewStyle("id:next-held-drop-held-1")?.backgroundColor).not.toBe(
+      rgbaHex(el.card),
+    );
+
+    expect(app.viewStyle("id:next-outbox-retry-fail-1")?.backgroundColor).toBe(
+      rgbaHex(pal.button),
+    );
+    expect(
+      app.viewStyle("id:next-outbox-retry-fail-1")?.backgroundColor,
+    ).not.toBe(rgbaHex(pal.redFill));
+    expect(app.viewStyle("id:next-outbox-edit-fail-1")?.backgroundColor).toBe(
+      rgbaHex(el.isDark ? el.cardHover : pal.surface),
+    );
+    expect(
+      app.viewStyle("id:next-outbox-edit-fail-1")?.backgroundColor,
+    ).not.toBe(rgbaHex(pal.redFill));
+    expect(
+      app.viewStyle("id:next-outbox-discard-fail-1")?.backgroundColor,
+    ).toBe(rgbaHex(el.isDark ? el.cardHover : pal.surface));
+    expect(
+      app.viewStyle("id:next-outbox-discard-fail-1")?.backgroundColor,
+    ).not.toBe(rgbaHex(pal.redFill));
+
+    // Check text colors and control.sm height.
+    expect(
+      app.spanStyle("id:next-held-pull-held-1 >> text:Pull back to edit").color,
+    ).toBe(rgbaHex(pal.ink));
+    expect(app.spanStyle("id:next-held-drop-held-1 >> text:Delete").color).toBe(
+      rgbaHex(pal.red),
+    );
+    expect(
+      app.spanStyle("id:next-outbox-retry-fail-1 >> text:Retry").color,
+    ).toBe(rgbaHex(pal.buttonInk));
+    expect(app.spanStyle("id:next-outbox-edit-fail-1 >> text:Edit").color).toBe(
+      rgbaHex(pal.ink),
+    );
+    expect(
+      app.spanStyle("id:next-outbox-discard-fail-1 >> text:Discard").color,
+    ).toBe(rgbaHex(pal.red));
+
+    for (const sel of actionSelectors) {
+      expect(app.layout(sel)?.height).toBe(control.sm);
+    }
+
+    // Left edge of the first button in each card aligns flush with the card body text (no 8px indent).
+    const heldCard = app.layout("id:next-held-item-held-1")!;
+    const heldBody = app.layout(
+      "id:next-held-item-held-1 >> text:Waiting for Fable",
+    )!;
+    const heldPull = app.layout("id:next-held-pull-held-1")!;
+    expect(Math.abs(heldPull.x - heldBody.x)).toBeLessThan(0.5);
+    expect(Math.abs(heldPull.x - heldCard.x - expectedLeftInset)).toBeLessThan(
+      0.5,
+    );
+
+    const outboxCard = app.layout("id:next-outbox-item-fail-1")!;
+    const outboxBody = app.layout(
+      "id:next-outbox-item-fail-1 >> text:Failed message body",
+    )!;
+    const outboxRetry = app.layout("id:next-outbox-retry-fail-1")!;
+    expect(Math.abs(outboxRetry.x - outboxBody.x)).toBeLessThan(0.5);
+    expect(
+      Math.abs(outboxRetry.x - outboxCard.x - expectedLeftInset),
+    ).toBeLessThan(0.5);
+
+    // Hover feedback and zero layout jitter across all 5 buttons.
+    const restLayouts = Object.fromEntries(
+      trackedSelectors.map((s) => [s, app.layout(s)!]),
+    );
+    for (const sel of actionSelectors) {
+      await app.hover(sel);
+      const afterLayouts = Object.fromEntries(
+        trackedSelectors.map((s) => [s, app.layout(s)!]),
+      );
+      assertNoHoverJitter(restLayouts, afterLayouts);
+    }
+
+    await app.hover("id:next-held-pull-held-1");
+    expect(app.viewStyle("id:next-held-pull-held-1")?.backgroundColor).toBe(
+      rgbaHex(el.isDark ? el.cardActive : pal.selected),
+    );
+
+    await app.hover("id:next-held-drop-held-1");
+    expect(
+      Math.abs(
+        (app.viewStyle("id:next-held-drop-held-1")?.opacity ?? 0) -
+          opacity.hover,
+      ),
+    ).toBeLessThan(0.01);
+
+    await app.hover("id:next-outbox-retry-fail-1");
+    expect(
+      Math.abs(
+        (app.viewStyle("id:next-outbox-retry-fail-1")?.opacity ?? 0) -
+          opacity.hover,
+      ),
+    ).toBeLessThan(0.01);
+
+    await app.hover("id:next-outbox-edit-fail-1");
+    expect(app.viewStyle("id:next-outbox-edit-fail-1")?.backgroundColor).toBe(
+      rgbaHex(el.isDark ? el.cardActive : pal.selected),
+    );
+
+    await app.hover("id:next-outbox-discard-fail-1");
+    expect(
+      app.viewStyle("id:next-outbox-discard-fail-1")?.backgroundColor,
+    ).toBe(rgbaHex(el.isDark ? el.cardActive : pal.selected));
+
+    // Verify constant hairline borderWidth and non-jitter hover styles on all tones.
+    for (const tone of [
+      "secondary",
+      "destructive",
+      "destructiveOnTint",
+      "primary",
+    ] as const) {
+      const chrome = heldActionButtonStyles(pal, tone);
+      expect(chrome.style.borderWidth).toBe(border.hair);
+      expect(chrome.style.borderColor).toBeTruthy();
+      expect(chrome.style.borderColor).not.toBe("transparent");
+      expect(chrome.hoverStyle?.borderWidth).toBeUndefined();
+      expect(chrome.hoverStyle?.paddingHorizontal).toBeUndefined();
+      expect(chrome.hoverStyle?.height).toBeUndefined();
+    }
+  }
 });
