@@ -43,7 +43,7 @@ import { cardUsage, UsageLine, usageShown, useLiveRate } from "../tasks/usage";
 import { SectionHeading, ViewAll } from "./section-heading";
 
 /** A parent's fold: its subtasks under it, or not. */
-export function SubtaskToggle(props: {
+function SubtaskToggle(props: {
   task: BoardTaskView;
   open: boolean;
   onToggle: () => void;
@@ -80,10 +80,7 @@ export function SubtaskToggle(props: {
 }
 
 /** A parent's progress: a segment per subtask, then how many are done. */
-export function SubtaskProgress(props: {
-  task: BoardTaskView;
-  width?: number;
-}) {
+function SubtaskProgress(props: { task: BoardTaskView; width?: number }) {
   const host = useHost();
   return (
     <>

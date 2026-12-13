@@ -160,10 +160,11 @@ test("the filters stay while the panel shows another tab", async () => {
 for (const [name, width, height] of [
   ["desktop", 1440, 900],
   ["tablet", 834, 1112],
+  ["phone", 390, 844],
 ] as const)
   test(`the context tab lists the latest five and View all opens the tab (${name})`, async () => {
     const app = await open(fixture, { width, height, locale: "en-US" });
-    if (name === "tablet") await app.press("label:Panel");
+    if (name !== "desktop") await app.press("label:Panel");
     expect(rows(app)).toEqual(["#5 Guided review", ...plans.slice(0, 4)]);
     await app.press("label:View all artifacts");
     expect(app.texts()).toContain("1–15 / 23");
@@ -181,10 +182,16 @@ test("the context tab's View all tasks opens the Tasks tab, closed tasks include
   expect(app.texts()).toContain("Completed 1");
 });
 
-test("on a phone the info sheet lists the latest five and View all opens the whole list", async () => {
+test("on a phone the panel drawer opens on Context and switches across Tasks and Artifacts", async () => {
   const app = await open(fixture, { width: 390, height: 844, locale: "en-US" });
-  await app.press("label:Conversation info");
+  await app.press("label:Panel");
   expect(rows(app)).toEqual(["#5 Guided review", ...plans.slice(0, 4)]);
+
+  await app.press("label:View all tasks");
+  expect(app.texts()).toContain("Needs you first");
+  expect(app.texts()).toContain("Completed 1");
+  await app.press("label:Context");
+
   await app.press("label:View all artifacts");
   expect(app.texts()).toContain("1–15 / 23");
 
@@ -195,6 +202,8 @@ test("on a phone the info sheet lists the latest five and View all opens the who
   await app.press("text:Clear filters");
   expect(rows(app)).toHaveLength(15);
 
-  await app.press("label:Back");
+  await app.press("label:Context");
   expect(rows(app)).toEqual(["#5 Guided review", ...plans.slice(0, 4)]);
+  await app.press("label:Close");
+  await app.waitUntil(() => !app.shows("label:Context"));
 });

@@ -1,13 +1,13 @@
-import type { BoardTaskView } from "@eta/client-contracts";
-import { mount, signal, Storage, View, windowSize } from "nsh";
-import { PhoneConversationInfo } from "../../src/pages/chat/conversation-info";
+import type { BoardTaskView, ConversationSummary } from "@eta/client-contracts";
+import { mount, Storage, View, windowSize } from "nsh";
+import { Conversation } from "../../src/pages/chat/conversation";
 import { ContextTasks, TasksTab } from "../../src/pages/chat/panel-tasks";
 import { createHost, Host } from "../../src/services/host";
 
 // A group's tasks with a parent among them, in the surface storage `surface` names: the Context
-// tab's Tasks section ("context"), the Tasks tab ("tasks", the default) or the phone's info sheet
-// ("phone"). #1 has three subtasks, one of them (#4) a parent too; #7 and #8 stand alone. #11 is
-// discussed in this group, but its parent #10 is another group's.
+// tab's Tasks section ("context"), the Tasks tab ("tasks", the default) or the phone's Panel
+// drawer ("phone"). #1 has three subtasks, one of them (#4) a parent too; #7 and #8 stand alone.
+// #11 is discussed in this group, but its parent #10 is another group's.
 const now = Date.now();
 
 const task = (
@@ -52,6 +52,23 @@ const tasks = [
   task(11, "Port the test jobs", "in_progress", 400, { parentId: "t10" }),
 ];
 
+const summary: ConversationSummary = {
+  id: "group",
+  projectId: "project",
+  kind: "group",
+  name: "Website",
+  archived: false,
+  stewardId: null,
+  participants: [],
+  lastSeq: 0,
+  readSeq: 0,
+  unread: 0,
+  preview: "",
+  lastMessageAt: null,
+  createdAt: 0,
+  updatedAt: 0,
+};
+
 function Fixture(props: { surface: string }) {
   const host = createHost();
   host.state.update((state) => ({
@@ -64,33 +81,51 @@ function Fixture(props: { surface: string }) {
         revisions: {},
         sections: { list: [{ id: "ada", name: "Ada" }] },
       },
+      conversations: {
+        version: 1,
+        revisions: {},
+        sections: { list: [summary] },
+      },
+      "conversations.group": {
+        version: 1,
+        revisions: {},
+        sections: { timeline: { messages: [], hasMore: false, held: [] } },
+      },
       tasks: { version: 1, revisions: {}, sections: { list: tasks } },
     },
   }));
+  host.address.set({ origin: "http://example.invalid" });
+  host.call = async <T,>() => undefined as T;
   const width = () => Math.min(400, windowSize().width);
+  const noop = () => {};
   return (
     <Host.Provider value={host}>
-      <View style={{ width: width(), alignSelf: "flex-end", flex: 1 }}>
+      <View
+        style={{
+          width: props.surface === "phone" ? "100%" : width(),
+          alignSelf: "flex-end",
+          flex: 1,
+        }}
+      >
         <If when={props.surface === "context"}>
           <ContextTasks
             tasks={host.tasks().filter((t) => t.conversationId === "group")}
-            onTask={() => {}}
-            onViewAll={() => {}}
+            onTask={noop}
+            onViewAll={noop}
           />
         </If>
         <If when={props.surface === "tasks"}>
-          <TasksTab conversationId="group" onTask={() => {}} />
+          <TasksTab conversationId="group" onTask={noop} />
         </If>
         <If when={props.surface === "phone"}>
-          <PhoneConversationInfo
+          <Conversation
             id="group"
-            name="Website"
-            members={[]}
-            onClose={() => {}}
-            onInspect={() => {}}
-            onTask={() => {}}
-            onArtifact={() => {}}
-            artifactFilters={signal({}) as never}
+            layout="phone"
+            onTask={noop}
+            onRelatedTask={noop}
+            onAccessLost={noop}
+            onRoutines={noop}
+            onCloseTask={noop}
           />
         </If>
       </View>

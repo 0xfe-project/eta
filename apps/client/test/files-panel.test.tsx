@@ -63,14 +63,18 @@ test("shows binary refusal and truncation notice in file preview", async () => {
   await app.waitFor("text:Showing the first 256 KB of 512 KB.");
 });
 
-test("opens workspace browser from the phone conversation info sheet", async () => {
+test("opens workspace browser from the phone conversation panel drawer", async () => {
   const app = await open(fixture, { width: 390, height: 844, locale: "en-US" });
-  await app.press("label:Conversation info");
-  await app.waitFor("text:Browse workspace");
-  await app.press("text:Browse workspace");
+  await app.press("label:Panel");
+  await app.press("label:Files");
+  await app.waitFor("text:rivus-us · ~/rivus");
   await app.waitFor("text:README.md");
   await app.press("label:README.md");
   await app.waitFor("text:README.md · 26 B");
+  await app.press("label:Mention");
+  await app.waitUntil(() => !app.shows("text:README.md · 26 B"));
+  await app.waitUntil(() => !app.shows("label:Files"));
+  expect(app.texts().some((text) => text.includes("@README.md"))).toBe(true);
 });
 
 test("hides the Files tab when connected to a host without projects.directory", async () => {

@@ -36,7 +36,7 @@ async function where(
 test("a phone's conversation header, with its buttons, sits below the status bar", async () => {
   const app = await where("conversation", portrait, "page");
   expect(app.shows("text:page: clear")).toBe(true);
-  expect(app.shows("id:page >> label:Conversation info")).toBe(true);
+  expect(app.shows("id:page >> label:Panel")).toBe(true);
 });
 
 test("in landscape the conversation and its Panel button keep off the sides", async () => {
@@ -53,7 +53,13 @@ test("with the keyboard up, the composer sits on the keyboard, not under it", as
   );
   expect(app.shows("text:page: clear")).toBe(true);
   expect(app.shows("id:page >> id:conversation-composer")).toBe(true);
-  expect(app.shows("id:page >> label:Conversation info")).toBe(true);
+  expect(app.shows("id:page >> label:Panel")).toBe(true);
+});
+
+test("a portrait side drawer over the screen keeps its header and close button below the status bar", async () => {
+  const app = await where("drawer", portrait, "panel");
+  expect(app.shows("text:panel header: clear")).toBe(true);
+  expect(app.shows("text:panel: clear")).toBe(true);
 });
 
 test("a side drawer over the screen keeps its header and close button off the sides", async () => {

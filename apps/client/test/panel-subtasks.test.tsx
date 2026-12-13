@@ -89,15 +89,26 @@ test("Context tab: one row per parent, its subtasks and their statuses when open
   expect(texts).toContain("In review");
 });
 
-test("phone info sheet: subtasks fold under their parent", async () => {
+test("phone panel drawer: subtasks fold under their parent in Context and Tasks", async () => {
   const app = await show("phone", 390, 844);
-  await app.waitFor("text:#1 Ship the onboarding");
-  absent(
-    app.texts(),
-    subtasks.map((title, index) => `#${index + 2} ${title}`),
-  );
+  await app.press("label:Panel");
+  await app.waitFor("text:Ship the onboarding");
+  absent(app.texts(), subtasks);
+  expect(app.texts()).toContain("1/3");
   await app.press("label:Show subtasks of Ship the onboarding");
-  const texts = app.texts();
-  expect(texts).toContain("#3 Build the screens");
+  let texts = app.texts();
+  for (const title of subtasks) expect(texts).toContain(title);
+  expect(texts).toContain("Completed");
+  expect(texts).toContain("In review");
+
+  await app.press("label:Hide subtasks of Ship the onboarding");
+  absent(app.texts(), subtasks);
+
+  await app.press("label:Tasks");
+  await app.waitFor("text:Needs you 1");
+  expect(app.texts()).toContain("1 needs you");
+  await app.press("label:Show subtasks of Ship the onboarding");
+  texts = app.texts();
+  expect(texts).toContain("Build the screens");
   expect(texts).toContain("In review");
 });

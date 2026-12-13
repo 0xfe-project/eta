@@ -14,15 +14,7 @@ import type { Layout } from "../../components";
 import type { ArtifactFilters } from "./artifacts/filter";
 import type { PanelTab } from "./conversation-panel";
 import type { Focus, HistoryWindow, MessageAnchor } from "./history-window";
-import {
-  cleanup,
-  computed,
-  effect,
-  signal,
-  untracked,
-  View,
-  windowSize,
-} from "nsh";
+import { cleanup, computed, effect, signal, untracked, View } from "nsh";
 import { desktopPanelOpen, setDesktopPanelOpen } from "../../app/desktop-panel";
 import { paneWidth } from "../../app/pane-width";
 import {
@@ -66,7 +58,6 @@ import { defaultFilters } from "./artifacts/filter";
 import { ArtifactPreview } from "./artifacts/preview";
 import { Composer } from "./composer";
 import { openComposerDraft, placedNow, retryOutgoing } from "./composer-draft";
-import { PhoneConversationInfo } from "./conversation-info";
 import { ConversationPanel, panelAttention } from "./conversation-panel";
 import { ConversationTimeline } from "./conversation-timeline";
 import { ProjectFilePreview } from "./files/file-preview";
@@ -583,7 +574,7 @@ export function Conversation(props: {
   function closeDrawer() {
     drawer.set(false);
     member.set(undefined);
-    props.onCloseTask();
+    if (!phone()) props.onCloseTask();
   }
   function Panel() {
     return (
@@ -591,8 +582,8 @@ export function Conversation(props: {
         id={props.id}
         layout={props.layout}
         captain={props.captain}
-        taskId={props.taskId}
-        drawer={props.layout === "tablet" && drawer()}
+        taskId={phone() ? undefined : props.taskId}
+        drawer={props.layout !== "desktop" && drawer()}
         tab={panel}
         artifactFilters={artifactFilters}
         model={model}
@@ -607,7 +598,10 @@ export function Conversation(props: {
         onInspect={member.set}
         onInvite={() => invite.set(true)}
         onRemove={removing.set}
-        onTask={props.onTask}
+        onTask={(id) => {
+          if (phone()) drawer.set(false);
+          props.onTask(id);
+        }}
         onRelatedTask={props.onRelatedTask}
         onCloseTask={props.onCloseTask}
         onCloseDrawer={() => drawer.set(false)}
@@ -679,10 +673,8 @@ export function Conversation(props: {
                   when={props.layout === "desktop"}
                   else={
                     <Button
-                      label={
-                        phone() ? uiText("conversationInfo") : uiText("panel")
-                      }
-                      icon={phone() ? "info" : "sidebar"}
+                      label={uiText("panel")}
+                      icon="sidebar"
                       iconOnly={phone()}
                       tone={phone() ? "ghost" : "plain"}
                       size={phone() ? control.touch : undefined}
@@ -713,18 +705,19 @@ export function Conversation(props: {
                 </If>
                 <If
                   when={
-                    props.layout === "tablet" && panelAttention(host, props.id)
+                    props.layout !== "desktop" && panelAttention(host, props.id)
                   }
                 >
                   <View
                     testID="panel-attention"
                     style={{
                       position: "absolute",
-                      top: -3,
-                      right: -3,
+                      top: phone() ? 10 : -3,
+                      right: phone() ? 10 : -3,
                       width: dotSize,
                       height: dotSize,
                       backgroundColor: c().blue,
+                      pointerEvents: "none",
                     }}
                   />
                 </If>
@@ -1001,35 +994,16 @@ export function Conversation(props: {
           }
         >
           <Modal
-            title={phone() ? uiText("conversationInfo") : uiText("panel")}
+            title={uiText("panel")}
             width={dialogWidth.sm}
-            side={!phone()}
+            side
             hideHeader
-            sheet={phone()}
             blurBackdrop={false}
             overPhoneNavigation
-            height={phone() ? Math.max(0, windowSize().height - 104) : "100%"}
-            phone={phone()}
+            height="100%"
             onClose={closeDrawer}
           >
-            <If when={phone()} else={<Panel />}>
-              <PhoneConversationInfo
-                id={props.id}
-                name={title()}
-                project={project()?.display ?? project()?.path}
-                projectView={project()}
-                members={members()}
-                onClose={closeDrawer}
-                onInspect={member.set}
-                onTask={(id) => {
-                  drawer.set(false);
-                  props.onTask(id);
-                }}
-                onArtifact={openArtifact}
-                onOpenFile={(path) => filePreview.set(path)}
-                artifactFilters={artifactFilters}
-              />
-            </If>
+            <Panel />
           </Modal>
         </If>
         <If when={question()}>
