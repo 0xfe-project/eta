@@ -339,11 +339,23 @@ function Fixture() {
     return {};
   }) as typeof host.call;
 
+  const theme = signal<"light" | "dark">("light");
+
   return (
-    <Palette.Provider value={() => palette("light")}>
+    <Palette.Provider value={() => palette(theme())}>
       <Host.Provider value={host}>
         <View style={{ ...grow }}>
           <View style={{ flexDirection: "row", gap: 8, padding: 8 }}>
+            <View
+              testID="toggle-theme"
+              role="button"
+              accessibilityLabel="Toggle theme"
+              onPress={() =>
+                theme.update((prev) => (prev === "light" ? "dark" : "light"))
+              }
+            >
+              <Text>Theme</Text>
+            </View>
             <View
               testID="switch-conv-1"
               role="button"
