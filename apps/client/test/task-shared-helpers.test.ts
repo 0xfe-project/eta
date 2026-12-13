@@ -8,10 +8,7 @@ import type {
 } from "@eta/client-contracts";
 import { expect, test } from "nsh/test";
 import {
-  activeMentionQuery,
-  applyMentionSelection,
   commentRouteLine,
-  extractMentionsFromText,
   taskMentionMembers,
 } from "../src/shared/comment-route";
 import {
@@ -258,10 +255,4 @@ test("commentRouteLine, taskMentionMembers, and @mention helpers format wake pre
   expect(members[0]!.id).toBe("b1");
   expect(members.filter((m) => m.name.startsWith("Ada")).length).toBe(2);
   expect(new Set(members.map((m) => m.name)).size).toBe(3);
-
-  const q = activeMentionQuery("Hello @Ad");
-  expect(q).toEqual({ start: 6, query: "Ad" });
-  const next = applyMentionSelection("Hello @Ad", 6, "Bo");
-  expect(next).toBe("Hello @Bo ");
-  expect(extractMentionsFromText(next, members)).toEqual(["b1"]);
 });

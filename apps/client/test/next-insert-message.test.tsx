@@ -167,3 +167,33 @@ test("NextInsertedAdditions renders inline inside a single unified user bubble f
     expect(standaloneSecond.paddingTop).toBe(space[8]);
   }
 });
+
+test("NextInsertPopover folds long pastes into chips, sends blocks, and renders folded chip in NextInsertedAdditions", async () => {
+  const app = await open(fixture, {
+    width: 1024,
+    height: 800,
+    locale: "en-US",
+  });
+
+  await app.press("id:next-insert-btn-u-active");
+  await app.waitFor("id:next-insert-popover");
+  await app.paste("id:next-insert-input", {
+    text: "step1\nstep2\nstep3\nstep4",
+  });
+  await app.waitFor("label:Unfold pasted text (4 lines)");
+
+  await app.press("id:next-insert-submit-btn");
+  await app.waitFor("text:CALLS:1");
+  expect(app.count("id:next-insert-popover")).toBe(0);
+  expect(app.shows("text:LAST_BLOCKS:[[0,23]]")).toBe(true);
+
+  // NextInsertedAdditions renders folded paste chip instead of exploding raw text.
+  await app.waitFor("id:next-paste-chip");
+  expect(app.shows("label:Unfold pasted text (4 lines)")).toBe(true);
+  expect(app.texts().join("\n")).not.toContain("step2");
+
+  // Clicking folded chip unfolds lines in place.
+  await app.press("id:next-paste-chip");
+  await app.waitFor("text:/step2/");
+  expect(app.count("id:next-paste-chip")).toBe(0);
+});

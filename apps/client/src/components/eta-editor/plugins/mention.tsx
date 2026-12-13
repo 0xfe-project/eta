@@ -25,6 +25,7 @@ import { Caption, Label } from "../../text";
 import { colors, row } from "../../theme";
 import { control, opacity, shadow, space, weight } from "../../tokens";
 import { MentionChip } from "../chip";
+import { EtaNodeView } from "../node-view";
 import { standIn } from "../view-source";
 
 const menuWidth = 300;
@@ -215,7 +216,7 @@ export function mention(options: {
               },
             ],
           },
-          addNodeView: () => MentionView,
+          addNodeView: () => EtaNodeView,
         }),
         defineExtension({
           name: "mentionSuggestion",
@@ -241,6 +242,7 @@ export function mention(options: {
           ],
         }),
       ],
+      nodeViews: { [DOC_NODES.mention]: MentionView },
       setup(handle) {
         editor = handle;
         const stop = handle.session.on("transaction", read);

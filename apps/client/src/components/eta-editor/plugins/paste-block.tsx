@@ -9,6 +9,7 @@ import { signal } from "nsh";
 import { defineExtension, insertContent, insertContentAt } from "nsh/base";
 import { uiText } from "../../../i18n";
 import { Chip, PastePreview } from "../chip";
+import { EtaNodeView } from "../node-view";
 import { oneStep } from "../step";
 import { standIn, swapInline } from "../view-source";
 
@@ -129,9 +130,10 @@ export function pasteBlock(): TextPlugin {
               },
             ],
           },
-          addNodeView: () => PasteView,
+          addNodeView: () => EtaNodeView,
         }),
       ],
+      nodeViews: { [DOC_NODES.paste]: PasteView },
       paste(action, editor) {
         if (action.kind !== "block") return false;
         editor.session.run(

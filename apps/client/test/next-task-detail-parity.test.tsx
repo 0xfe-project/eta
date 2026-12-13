@@ -42,8 +42,8 @@ test("NextTaskDetailPane and DockedTaskDetail render all events, live runs, back
   const wakesBoText =
     "text:Wakes Bo (@) · Ada is running: it goes into the current turn";
   await app.type("id:next-task-detail-comment-input", "Ping @B");
-  await app.waitFor("id:next-task-mention-menu");
-  await app.press("id:next-task-mention-opt-bo");
+  await app.waitFor("role:listbox");
+  await app.press("label:Mention Bo");
   await app.waitFor(wakesBoText);
 
   // Trigger failed send -> draft should be recovered

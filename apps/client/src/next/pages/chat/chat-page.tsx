@@ -253,6 +253,9 @@ export function NextChatPage(props: {
   const editingDraft = signal<
     { draft: MessageView; mode: "edit" | "preview" } | undefined
   >(undefined);
+  const quote = signal<{ conversationId: string; text: string } | undefined>(
+    undefined,
+  );
   const settledMessages = signal<Record<string, MessageView>>({});
   const visibleMessageIds = signal<ReadonlySet<string> | undefined>(undefined);
   let jumpToken = 0;
@@ -280,6 +283,7 @@ export function NextChatPage(props: {
       exhaustedHistory.set(false);
       scrollRequest.set(undefined);
       editingDraft.set(undefined);
+      quote.set(undefined);
       settledMessages.set({});
       hadTimeline = false;
       visibleMessageIds.set(undefined);
@@ -743,6 +747,9 @@ export function NextChatPage(props: {
               onEditDraft={(draft, mode) => editingDraft.set({ draft, mode })}
               onMessageUpdated={patchWindowMessage}
               onVisibleMessageIds={visibleMessageIds.set}
+              onQuote={(conversationId, text) =>
+                quote.set({ conversationId, text })
+              }
             />
 
             <NextComposer
@@ -783,6 +790,7 @@ export function NextChatPage(props: {
               }}
               held={queued()}
               sending={queuing()}
+              quote={quote()}
               disabled={!props.conversationId}
             />
           </If>

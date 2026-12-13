@@ -354,6 +354,7 @@ function Fixture() {
       const p = params as {
         conversationId: string;
         text: string;
+        blocks?: unknown;
         into?: string;
         mentions?: string[];
         mode?: string;
@@ -378,7 +379,10 @@ function Fixture() {
         mentions: p.mentions ?? [],
         rootMessageId: null,
         replyToId: null,
-        data: { into: p.into },
+        data: {
+          into: p.into,
+          ...(Array.isArray(p.blocks) ? { blocks: p.blocks } : {}),
+        },
         createdAt: now,
         updatedAt: now,
       };
@@ -429,6 +433,7 @@ function Fixture() {
             <Text>{`CALLS:${sentCalls().length}`}</Text>
             <Text>{`LAST_MODE:${lastCall()?.mode ?? ""}`}</Text>
             <Text>{`LAST_INTO:${lastCall()?.into ?? ""}`}</Text>
+            <Text>{`LAST_BLOCKS:${JSON.stringify((lastCall() as { blocks?: unknown } | undefined)?.blocks ?? null)}`}</Text>
             <Text>{`LAST_MENTIONS:${(lastCall()?.mentions ?? []).join(",")}`}</Text>
             <Text>{`SAME_CLIENT_ID:${
               sentCalls().length >= 2 && firstClientId() === secondClientId()
