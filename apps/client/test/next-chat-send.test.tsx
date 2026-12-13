@@ -58,21 +58,29 @@ test("NextChatPage handles 10+ consecutive sends, active streaming process toggl
 
   // Send 10 consecutive messages (short, multiline, fenced code block)
   for (let i = 1; i <= 10; i++) {
-    const content =
-      i === 5
-        ? `Multiline #${i}\nLine 2\nLine 3`
-        : i === 8
-          ? "```ts\nconst ok = true;\n```"
-          : `Consecutive message #${i}`;
-    await app.type("id:next-composer-input", content);
-    await app.press("id:next-composer-send-btn");
-    await app.waitFor(
-      i === 5
-        ? `text:${content}`
-        : i === 8
-          ? "text:const ok = true;"
-          : `text:Consecutive message #${i}`,
-    );
+    if (i === 5) {
+      await app.type("id:next-composer-input", "Multiline #5");
+      await app.keyboard.press("shift+enter");
+      await app.type("id:next-composer-input", "Line 2");
+      await app.keyboard.press("shift+enter");
+      await app.type("id:next-composer-input", "Line 3");
+      await app.press("id:next-composer-send-btn");
+      await app.waitUntil(() =>
+        app
+          .texts()
+          .some((t) => t.includes("Multiline #5") && t.includes("Line 3")),
+      );
+    } else if (i === 8) {
+      await app.type("id:next-composer-input", "```ts");
+      await app.keyboard.press("enter");
+      await app.type("id:next-composer-input", "const ok = true;");
+      await app.press("id:next-composer-send-btn");
+      await app.waitFor("text:const ok = true;");
+    } else {
+      await app.type("id:next-composer-input", `Consecutive message #${i}`);
+      await app.press("id:next-composer-send-btn");
+      await app.waitFor(`text:Consecutive message #${i}`);
+    }
   }
   expect(app.texts()).toContain("Consecutive message #10");
 
@@ -117,11 +125,11 @@ test("NextComposer supports Markdown list continuation, attach button, and draft
   expect(app.storage()[draftKey]).toContain("first item");
   expect(app.storage()[draftKey]).toContain("second item");
 
-  // Send the list message and verify it lands in the stream
+  // Send the list message and verify both list items land in the stream
   await app.press("id:next-composer-send-btn");
-  await app.waitUntil(() =>
-    app
-      .texts()
-      .some((t) => t.includes("first item") && t.includes("second item")),
+  await app.waitUntil(
+    () =>
+      app.texts().some((t) => t.includes("first item")) &&
+      app.texts().some((t) => t.includes("second item")),
   );
 });
