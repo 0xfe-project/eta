@@ -1238,7 +1238,8 @@ function decisionPill(
 
 /**
  * Unified top-of-screen jump strip rendered directly below `NextChatHeader` in both Group Chat
- * and Captain Chat whenever >= 1 unanswered `ask_user`, Captain `proposal`, or `task_draft` exists.
+ * and Captain Chat whenever >= 1 off-screen unanswered `ask_user`, Captain `proposal`, or
+ * `task_draft` exists (or when the timeline is detached from the latest window).
  */
 export function NextPendingJumpBar(props: {
   items: readonly PendingChatDecision[];
@@ -1251,6 +1252,13 @@ export function NextPendingJumpBar(props: {
   const c = colors();
   const text = useText();
   const selectedKey = signal("");
+
+  effect(() => {
+    const key = selectedKey();
+    if (key && !props.items.some((it) => it.cardKey === key)) {
+      selectedKey.set("");
+    }
+  });
 
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;

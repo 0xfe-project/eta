@@ -19,7 +19,10 @@ import { useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { FileScope } from "../../../services/local-files";
-import { collectPendingChatDecisions } from "../../../shared/chat-decisions";
+import {
+  collectPendingChatDecisions,
+  filterOffScreenDecisions,
+} from "../../../shared/chat-decisions";
 import {
   visibleQueueMessages,
   visibleTimelineRows,
@@ -251,8 +254,10 @@ export function NextChatPage(props: {
     { draft: MessageView; mode: "edit" | "preview" } | undefined
   >(undefined);
   const settledMessages = signal<Record<string, MessageView>>({});
+  const visibleMessageIds = signal<ReadonlySet<string> | undefined>(undefined);
   let jumpToken = 0;
   let claimedFocusToken = 0;
+  let hadTimeline = false;
 
   const target = () =>
     props.conversationId ? `conversations.${props.conversationId}` : undefined;
@@ -276,6 +281,8 @@ export function NextChatPage(props: {
       scrollRequest.set(undefined);
       editingDraft.set(undefined);
       settledMessages.set({});
+      hadTimeline = false;
+      visibleMessageIds.set(undefined);
     }
   });
 
@@ -317,6 +324,15 @@ export function NextChatPage(props: {
     const t = target();
     return t ? host.section<TimelineSection>(t, "timeline") : undefined;
   };
+  hadTimeline = Boolean(timeline());
+  effect(() => {
+    void props.conversationId;
+    const loaded = Boolean(timeline());
+    if (loaded && !hadTimeline) {
+      hadTimeline = true;
+      visibleMessageIds.set(undefined);
+    }
+  });
   effect(() => {
     const tlMessages = timeline()?.messages;
     if (!tlMessages || tlMessages.length === 0) return;
@@ -459,6 +475,13 @@ export function NextChatPage(props: {
     }),
   );
 
+  const offScreenDecisions = computed(() =>
+    filterOffScreenDecisions(pendingDecisions(), {
+      visibleMessageIds: visibleMessageIds(),
+      loadedMessages: messages(),
+    }),
+  );
+
   async function jumpToTarget(targetReq: {
     messageId?: string;
     seq?: number;
@@ -512,6 +535,7 @@ export function NextChatPage(props: {
           }),
         );
         if (page && props.conversationId === convId) {
+          visibleMessageIds.set(undefined);
           windowState.set(
             paged(windowState(), page, timeline()?.messages ?? [], {
               toward: "around",
@@ -525,6 +549,7 @@ export function NextChatPage(props: {
         !targetReq.messageId.startsWith("tail:")
       ) {
         if (windowState().detached) {
+          visibleMessageIds.set(undefined);
           windowState.set(latestWindow);
         }
         for (let pageCount = 0; pageCount < 20; pageCount += 1) {
@@ -551,6 +576,7 @@ export function NextChatPage(props: {
             }),
           );
           if (!page || props.conversationId !== convId) break;
+          visibleMessageIds.set(undefined);
           windowState.set(
             paged(currentWindow, page, timeline()?.messages ?? [], {
               toward: "before",
@@ -572,6 +598,7 @@ export function NextChatPage(props: {
   }
 
   function returnToLatest() {
+    visibleMessageIds.set(undefined);
     windowState.set(latestWindow);
     exhaustedHistory.set(false);
     const latest = timeline()?.messages.at(-1);
@@ -685,7 +712,7 @@ export function NextChatPage(props: {
             />
 
             <NextPendingJumpBar
-              items={pendingDecisions()}
+              items={offScreenDecisions()}
               chatWidth={props.chatWidth}
               busy={pagingJump()}
               detached={windowState().detached}
@@ -715,6 +742,7 @@ export function NextChatPage(props: {
               onPending={props.onPending}
               onEditDraft={(draft, mode) => editingDraft.set({ draft, mode })}
               onMessageUpdated={patchWindowMessage}
+              onVisibleMessageIds={visibleMessageIds.set}
             />
 
             <NextComposer
