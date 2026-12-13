@@ -221,7 +221,12 @@ function turnMessageIdOf(
 }
 
 function isFoldTarget(message: MessageView): boolean {
-  return !isSystemNotice(message) && !channelMarkOf(message);
+  return (
+    message.kind !== "system" &&
+    !isSystemNotice(message) &&
+    !channelMarkOf(message) &&
+    captainProposalOf(message) === undefined
+  );
 }
 
 function hasTurnLineageConflict(a: MessageView, b: MessageView): boolean {

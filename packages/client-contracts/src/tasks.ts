@@ -713,6 +713,8 @@ export interface TaskListSections {
   list: BoardTaskView[];
   /** Archived tasks, the one archived last first. Absent from an older host. */
   archived?: BoardTaskView[];
+  /** Pending task drafts across all conversations, oldest first. Absent from an older host. */
+  drafts?: MessageView[];
   /** Absent from an older host. */
   settings?: TaskBoardSettings;
 }

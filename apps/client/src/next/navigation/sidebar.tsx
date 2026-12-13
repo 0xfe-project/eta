@@ -1,6 +1,7 @@
 import type {
   CaptainOperationView,
   ConversationSummary,
+  MessageView,
   RoutineSummary,
 } from "@eta/client-contracts";
 import type { HostAddress } from "../../services/host";
@@ -345,6 +346,7 @@ export function NextSidebar(props: {
     buildInboxItems({
       pending: host.pending(),
       tasks: host.tasks(),
+      drafts: host.list<MessageView>("tasks", "drafts"),
       operations: host.list<CaptainOperationView>("captain", "operations"),
       routines: host.list<RoutineSummary>("routines"),
     }).length;

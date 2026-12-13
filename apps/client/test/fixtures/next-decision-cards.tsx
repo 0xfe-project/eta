@@ -1,0 +1,709 @@
+import type {
+  AgentView,
+  CaptainOperationView,
+  ConversationSummary,
+  HistoryResult,
+  InteractionView,
+  MessageView,
+  ProjectView,
+} from "@eta/client-contracts";
+import type { Theme, UiVersion } from "../../src/shared/appearance-types";
+import { mount, signal } from "nsh";
+import { NextWorkspace } from "../../src/next/workspace";
+import { createHost, Host } from "../../src/services/host";
+import { palette, Palette } from "../../src/shared/theme";
+
+const now = Date.now();
+const min = 60_000;
+
+function Fixture() {
+  const host = createHost();
+  const theme = signal<Theme>("light");
+  const uiVersion = signal<UiVersion>("next");
+
+  const list = <T,>(items: T[]) => ({
+    sections: { list: items },
+    revisions: {},
+    version: 0,
+  });
+
+  const groupConv: ConversationSummary = {
+    id: "conv-group",
+    projectId: "proj-1",
+    kind: "group",
+    name: "Core Design",
+    archived: false,
+    stewardId: "neon",
+    participants: [
+      {
+        agentId: "neon",
+        sessionId: "sess-neon",
+        lastSeq: 14,
+        status: "waiting_for_input",
+      },
+      {
+        agentId: "gold",
+        sessionId: "sess-gold",
+        lastSeq: 14,
+        status: "idle",
+      },
+    ],
+    lastSeq: 14,
+    readSeq: 14,
+    unread: 0,
+    preview: "Waiting on decisions",
+    lastMessageAt: now - min,
+    createdAt: now - 30 * min,
+    updatedAt: now - min,
+  };
+
+  const captainConv: ConversationSummary = {
+    id: "conv-captain",
+    projectId: "proj-1",
+    kind: "captain",
+    name: "Captain",
+    archived: false,
+    stewardId: null,
+    participants: [
+      {
+        agentId: "captain",
+        sessionId: "sess-captain",
+        lastSeq: 3,
+        status: "idle",
+      },
+    ],
+    lastSeq: 3,
+    readSeq: 3,
+    unread: 0,
+    preview: "Proposed new group",
+    lastMessageAt: now - 2 * min,
+    createdAt: now - 30 * min,
+    updatedAt: now - 2 * min,
+  };
+
+  const agents = [
+    {
+      id: "neon",
+      name: "Neon",
+      model: "claude-sonnet-4",
+      runtime: "eta",
+      status: "waiting_for_input",
+      avatar: null,
+    },
+    {
+      id: "gold",
+      name: "Gold",
+      model: "claude-sonnet-4",
+      runtime: "eta",
+      status: "idle",
+      avatar: null,
+    },
+    {
+      id: "captain",
+      name: "Captain",
+      systemRole: "captain",
+      model: "claude-sonnet-4",
+      runtime: "eta",
+      status: "idle",
+      avatar: null,
+    },
+  ] as unknown as AgentView[];
+
+  const projects: ProjectView[] = [
+    {
+      id: "proj-1",
+      name: "eta",
+      path: "~/Developer/eta",
+      machineId: "m-1",
+      createdAt: now - 60 * min,
+      updatedAt: now - min,
+    } as ProjectView,
+  ];
+
+  // Older history row in conv-group (outside initial timeline window)
+  const oldDraft: MessageView = {
+    id: "draft-old",
+    conversationId: "conv-group",
+    seq: 1,
+    kind: "task_draft",
+    author: "agent",
+    agentId: "neon",
+    text: "",
+    thinking: "",
+    status: "done",
+    revision: 1,
+    mentions: [],
+    rootMessageId: null,
+    replyToId: null,
+    data: {
+      title: "Refactor older draft",
+      description: "## Goal\n\nRefactor **older** draft logic.",
+      workspace: "worktree",
+      base: "main",
+      status: "todo",
+      assignee: "neon",
+    },
+    createdAt: now - 25 * min,
+    updatedAt: now - 25 * min,
+  };
+
+  const olderHistory: MessageView[] = [
+    oldDraft,
+    {
+      id: "msg-2",
+      conversationId: "conv-group",
+      seq: 2,
+      kind: "message",
+      author: "user",
+      agentId: null,
+      text: "Historical context message",
+      thinking: "",
+      status: "done",
+      revision: 1,
+      mentions: [],
+      rootMessageId: null,
+      replyToId: null,
+      data: {},
+      createdAt: now - 24 * min,
+      updatedAt: now - 24 * min,
+    },
+  ];
+
+  // Recent folded draft in conv-group
+  const recentDraft: MessageView = {
+    id: "draft-recent",
+    conversationId: "conv-group",
+    seq: 14,
+    kind: "task_draft",
+    author: "agent",
+    agentId: "gold",
+    text: "",
+    thinking: "",
+    status: "done",
+    revision: 1,
+    mentions: [],
+    rootMessageId: "msg-11",
+    replyToId: "msg-11",
+    data: {
+      title: "Folded recent draft",
+      description: "## Goal\n\nVerify folded draft confirm/discard.",
+      workspace: "local",
+      status: "todo",
+      assignee: "gold",
+      turnMessageId: "msg-13",
+    },
+    createdAt: now - 3 * min,
+    updatedAt: now - 3 * min,
+  };
+
+  const groupMessages: MessageView[] = [
+    {
+      id: "msg-11",
+      conversationId: "conv-group",
+      seq: 11,
+      kind: "message",
+      author: "user",
+      agentId: null,
+      text: "Check the pending items",
+      thinking: "",
+      status: "done",
+      revision: 1,
+      mentions: ["neon"],
+      rootMessageId: null,
+      replyToId: null,
+      data: {},
+      createdAt: now - 10 * min,
+      updatedAt: now - 10 * min,
+    },
+    {
+      id: "msg-12",
+      conversationId: "conv-group",
+      seq: 12,
+      kind: "message",
+      author: "agent",
+      agentId: "neon",
+      text: "Waiting on your answer before continuing.",
+      thinking: "",
+      status: "waiting_for_input",
+      revision: 1,
+      mentions: [],
+      rootMessageId: "msg-11",
+      replyToId: "msg-11",
+      data: {},
+      createdAt: now - 8 * min,
+      updatedAt: now - 8 * min,
+    },
+    {
+      id: "msg-13",
+      conversationId: "conv-group",
+      seq: 13,
+      kind: "message",
+      author: "agent",
+      agentId: "gold",
+      text: "Here is the drafted follow-up:",
+      thinking: "",
+      status: "done",
+      revision: 1,
+      mentions: [],
+      rootMessageId: "msg-11",
+      replyToId: "msg-11",
+      data: {},
+      createdAt: now - 4 * min,
+      updatedAt: now - 4 * min,
+    },
+    recentDraft,
+  ];
+
+  // Captain conversation rows: system Captain proposal card + user message
+  const captainMessages: MessageView[] = [
+    {
+      id: "msg-c1",
+      conversationId: "conv-captain",
+      seq: 1,
+      kind: "message",
+      author: "user",
+      agentId: null,
+      text: "Create a design review group",
+      thinking: "",
+      status: "done",
+      revision: 1,
+      mentions: [],
+      rootMessageId: null,
+      replyToId: null,
+      data: {},
+      createdAt: now - 15 * min,
+      updatedAt: now - 15 * min,
+    },
+    {
+      id: "msg-c2",
+      conversationId: "conv-captain",
+      seq: 2,
+      kind: "system",
+      author: "system",
+      agentId: null,
+      text: "Captain proposal: design-review",
+      thinking: "",
+      status: "done",
+      revision: 1,
+      mentions: [],
+      rootMessageId: null,
+      replyToId: null,
+      data: {
+        event: "captain_proposal",
+        kind: "create_group",
+        operationId: "op-1",
+        proposal: {
+          name: "design-review",
+          path: "~/Developer/design-review",
+          memberIds: ["neon", "gold"],
+          stewardId: "neon",
+          originConversationId: "conv-captain",
+          messageId: "msg-c2",
+        },
+      },
+      createdAt: now - 12 * min,
+      updatedAt: now - 12 * min,
+    },
+  ];
+
+  const initialInbox: InteractionView[] = [
+    {
+      id: "q-attached",
+      sessionId: "sess-neon",
+      questionId: "tool-q1",
+      agentId: "neon",
+      conversationId: "conv-group",
+      replyId: "msg-12",
+      prompt: "How should we render inline questions?",
+      context: "Choose one or more **layout** preferences.",
+      options: ["Keep inline", "Use modal"],
+      multi: true,
+      status: "pending",
+      answer: null,
+      revision: 1,
+      createdAt: now - 8 * min,
+      updatedAt: now - 8 * min,
+    },
+    {
+      id: "q-tail",
+      sessionId: "sess-gold",
+      questionId: "tool-q2",
+      agentId: "gold",
+      conversationId: "conv-group",
+      replyId: null,
+      prompt: "Unattached tail question from background run?",
+      options: ["Proceed", "Hold"],
+      multi: false,
+      status: "pending",
+      answer: null,
+      revision: 1,
+      createdAt: now - 2 * min,
+      updatedAt: now - 2 * min,
+    },
+  ];
+
+  const initialOps: CaptainOperationView[] = [
+    {
+      id: "op-1",
+      kind: "create_group",
+      actorAgentId: "captain",
+      requiresApproval: true,
+      status: "pending",
+      payload: {
+        name: "design-review",
+        description: "Dedicated group for reviewing Next UI cards.",
+        path: "~/Developer/design-review",
+        memberIds: ["neon", "gold"],
+        stewardId: "neon",
+        originConversationId: "conv-captain",
+        messageId: "msg-c2",
+      },
+      result: null,
+      error: null,
+      createdAt: now - 12 * min,
+      updatedAt: now - 12 * min,
+    },
+    {
+      id: "op-2",
+      kind: "create_routine",
+      actorAgentId: "captain",
+      requiresApproval: true,
+      status: "pending",
+      payload: {
+        name: "Daily Inbox Sweep",
+        scheduleText: "every day at 09:00",
+        timezone: "UTC",
+        brief: "Check unresolved questions and drafts.",
+        originConversationId: "conv-captain",
+      },
+      result: null,
+      error: null,
+      createdAt: now - 6 * min,
+      updatedAt: now - 6 * min,
+    },
+  ];
+
+  host.state.update((s) => ({
+    ...s,
+    status: "open",
+    targets: {
+      ...s.targets,
+      conversations: list([groupConv]),
+      agents: list(agents),
+      projects: list(projects),
+      inbox: list(initialInbox),
+      tasks: {
+        sections: {
+          list: [],
+          drafts: [oldDraft, recentDraft],
+        },
+        revisions: {},
+        version: 0,
+      },
+      routines: list([]),
+      machines: list([]),
+      artifacts: list([]),
+      captain: {
+        sections: {
+          identity: {
+            agentId: "captain",
+            name: "Captain",
+            home: "~/.eta/captain",
+            model: "claude-sonnet-4",
+            conversationId: "conv-captain",
+            createdAt: now - 60 * min,
+            conversation: captainConv,
+          },
+          operations: initialOps,
+        },
+        revisions: {},
+        version: 0,
+      },
+      "conversations.conv-group": {
+        sections: {
+          info: groupConv,
+          timeline: {
+            messages: groupMessages,
+            held: [],
+            hasMore: true,
+          },
+          members: list(groupConv.participants),
+        },
+        revisions: {},
+        version: 0,
+      },
+      "conversations.conv-captain": {
+        sections: {
+          info: captainConv,
+          timeline: {
+            messages: captainMessages,
+            held: [],
+            hasMore: false,
+          },
+          members: list(captainConv.participants),
+        },
+        revisions: {},
+        version: 0,
+      },
+    },
+  }));
+
+  host.call = (async (target: string, action: string, args?: unknown) => {
+    const record = (args ?? {}) as Record<string, unknown>;
+
+    if (target === "conversations" && action === "history") {
+      if (record.conversationId === "conv-group") {
+        const page: HistoryResult = {
+          conversationId: "conv-group",
+          messages: olderHistory,
+          hasMore: false,
+          hasNewer: true,
+        };
+        return page as never;
+      }
+      return {
+        conversationId: String(record.conversationId ?? ""),
+        messages: [],
+        hasMore: false,
+        hasNewer: false,
+      } as never;
+    }
+
+    if (target === "tasks" && action === "confirmDraft") {
+      const msgId = String(record.messageId ?? "");
+      const edits = (record.edits ?? {}) as Record<string, unknown>;
+      const confirmedTitle =
+        typeof edits.title === "string" && edits.title.trim()
+          ? edits.title.trim()
+          : msgId;
+      const confirmedStatus =
+        typeof edits.status === "string" ? edits.status : "todo";
+
+      const updateMsg = (m: MessageView): MessageView =>
+        m.id === msgId
+          ? {
+              ...m,
+              kind: "task_card",
+              revision: m.revision + 1,
+              data: {
+                taskId: `task-${msgId}`,
+                number: msgId === "draft-old" ? 901 : 902,
+                title: confirmedTitle,
+                status: confirmedStatus,
+                runStatus: null,
+                conversationId: "conv-group",
+                comments: 0,
+                summary: "",
+                artifacts: [],
+                turnMessageId: m.data.turnMessageId,
+              },
+            }
+          : m;
+
+      let updatedRow: MessageView | undefined;
+      host.state.update((s) => {
+        const tasksTarget = s.targets["tasks"];
+        const curDrafts =
+          (tasksTarget?.sections.drafts as MessageView[] | undefined) ?? [];
+        const nextDrafts = curDrafts.filter((d) => d.id !== msgId);
+        const curList =
+          (tasksTarget?.sections.list as unknown[] | undefined) ?? [];
+        const newTask = {
+          id: `task-${msgId}`,
+          number: msgId === "draft-old" ? 901 : 902,
+          title: confirmedTitle,
+          status: confirmedStatus,
+          createdBy: { kind: "agent", agentId: "neon" },
+          assigneeAgentId: "neon",
+          conversationId: "conv-group",
+          runStatus: null,
+          runStartedAt: null,
+          comments: 0,
+          createdAt: now,
+          updatedAt: now,
+        };
+        const convTarget = s.targets["conversations.conv-group"];
+        const tl = convTarget?.sections.timeline as
+          | { messages: MessageView[]; held: MessageView[]; hasMore: boolean }
+          | undefined;
+        const nextMessages = (tl?.messages ?? []).map((m) => {
+          const updated = updateMsg(m);
+          if (m.id === msgId) updatedRow = updated;
+          return updated;
+        });
+        if (!updatedRow) {
+          const oldFound = olderHistory.find((m) => m.id === msgId);
+          if (oldFound) updatedRow = updateMsg(oldFound);
+        }
+        return {
+          ...s,
+          targets: {
+            ...s.targets,
+            tasks: {
+              ...tasksTarget!,
+              sections: {
+                ...tasksTarget!.sections,
+                list: [...curList, newTask],
+                drafts: nextDrafts,
+              },
+            },
+            "conversations.conv-group": {
+              ...convTarget!,
+              sections: {
+                ...convTarget!.sections,
+                timeline: {
+                  ...tl!,
+                  messages: nextMessages,
+                },
+              },
+            },
+          },
+        };
+      });
+      return {
+        task: {
+          id: `task-${msgId}`,
+          title: confirmedTitle,
+          status: confirmedStatus,
+        },
+        message: updatedRow ?? updateMsg(oldDraft),
+      } as never;
+    }
+
+    if (target === "tasks" && action === "discardDraft") {
+      const msgId = String(record.messageId ?? "");
+      let updatedRow: MessageView | undefined;
+      host.state.update((s) => {
+        const tasksTarget = s.targets["tasks"];
+        const curDrafts =
+          (tasksTarget?.sections.drafts as MessageView[] | undefined) ?? [];
+        const nextDrafts = curDrafts.filter((d) => d.id !== msgId);
+        const convTarget = s.targets["conversations.conv-group"];
+        const tl = convTarget?.sections.timeline as
+          | { messages: MessageView[]; held: MessageView[]; hasMore: boolean }
+          | undefined;
+        const nextMessages = (tl?.messages ?? []).map((m) => {
+          if (m.id !== msgId) return m;
+          updatedRow = {
+            ...m,
+            revision: m.revision + 1,
+            data: { ...m.data, discarded: true },
+          };
+          return updatedRow;
+        });
+        return {
+          ...s,
+          targets: {
+            ...s.targets,
+            tasks: {
+              ...tasksTarget!,
+              sections: {
+                ...tasksTarget!.sections,
+                drafts: nextDrafts,
+              },
+            },
+            "conversations.conv-group": {
+              ...convTarget!,
+              sections: {
+                ...convTarget!.sections,
+                timeline: {
+                  ...tl!,
+                  messages: nextMessages,
+                },
+              },
+            },
+          },
+        };
+      });
+      return { message: updatedRow ?? recentDraft } as never;
+    }
+
+    if (target === "inbox" && action === "answer") {
+      const id = String(record.id ?? "");
+      const response = record.response as InteractionView["answer"];
+      const nextStatus = response?.kind === "none" ? "canceled" : "answered";
+      host.state.update((s) => {
+        const curInbox =
+          (s.targets.inbox?.sections.list as InteractionView[] | undefined) ??
+          [];
+        return {
+          ...s,
+          targets: {
+            ...s.targets,
+            inbox: list(
+              curInbox.map((q) =>
+                q.id === id
+                  ? {
+                      ...q,
+                      status: nextStatus,
+                      answer: response,
+                      revision: q.revision + 1,
+                    }
+                  : q,
+              ),
+            ),
+          },
+        };
+      });
+      return { answered: true } as never;
+    }
+
+    if (target === "captain" && action === "decideOperation") {
+      const opId = String(record.operationId ?? "");
+      const decision = record.decision === "approve" ? "approved" : "rejected";
+      host.state.update((s) => {
+        const cap = s.targets.captain!;
+        const curOps =
+          (cap.sections.operations as CaptainOperationView[] | undefined) ?? [];
+        return {
+          ...s,
+          targets: {
+            ...s.targets,
+            captain: {
+              ...cap,
+              sections: {
+                ...cap.sections,
+                operations: curOps.map((op) =>
+                  op.id === opId ? { ...op, status: decision } : op,
+                ),
+              },
+            },
+          },
+        };
+      });
+      return { ok: true } as never;
+    }
+
+    return {} as never;
+  }) as typeof host.call;
+
+  host.address.set({ origin: "http://example.invalid" });
+
+  const c = () => palette(theme() === "dark" ? "dark" : "light");
+
+  return (
+    <Host.Provider value={host}>
+      <Palette.Provider value={c}>
+        <NextWorkspace
+          layout="desktop"
+          theme={theme()}
+          onTheme={theme.set}
+          paletteId="default"
+          onPalette={() => {}}
+          flavor="mocha"
+          onFlavor={() => {}}
+          chatWidth="standard"
+          onChatWidth={() => {}}
+          chatRail={false}
+          onChatRail={() => {}}
+          onFonts={() => {}}
+          uiVersion={uiVersion()}
+          onUiVersion={uiVersion.set}
+          onConnect={() => {}}
+        />
+      </Palette.Provider>
+    </Host.Provider>
+  );
+}
+
+mount(() => <Fixture />);
