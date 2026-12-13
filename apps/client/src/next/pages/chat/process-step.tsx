@@ -11,7 +11,7 @@ import {
   toolTitle,
 } from "../../../shared/process-helpers";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
-import { layer, radius, space } from "../../../shared/tokens";
+import { icon, layer, radius, space } from "../../../shared/tokens";
 import { KubaiIcon, NextMarkdown, NextScroll, NextText } from "../../ui";
 
 /** A step's row height in a reply's process. */
@@ -32,8 +32,9 @@ const spinTurn: MotionSpec = {
   easing: "linear",
 };
 
-/** Compact Kubai spinner for live process steps and headers. */
+/** Compact Kubai spinner for live process steps, headers, and action buttons. */
 export function NextSpinner(props: {
+  size?: number;
   tone?: keyof typeof light;
   testID?: string;
 }) {
@@ -42,7 +43,7 @@ export function NextSpinner(props: {
   cleanup(() => spin.stop());
   return (
     <View testID={props.testID} style={spin.style} accessibilityElementsHidden>
-      <KubaiIcon name="refresh" sm tone={props.tone} />
+      <KubaiIcon name="loader" size={props.size ?? icon.sm} tone={props.tone} />
     </View>
   );
 }

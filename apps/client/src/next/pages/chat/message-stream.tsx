@@ -105,6 +105,8 @@ import {
 const attachmentTileHeight = 102;
 const attachmentTileBasis = 220;
 const attachmentTileMax = 260;
+// design-value: match 10px caption text inside 18px mini draft action button
+const draftActionSpinnerSize = 10;
 // design-value: concept v73 .wf-av is 20px
 const messageAvatarSize = 20;
 // design-value: concept v73 user bubble max-width is 80%
@@ -546,7 +548,11 @@ function AttachmentTile(props: {
               }}
             >
               <If when={busy() === "discard"}>
-                <NextSpinner tone="muted" testID="next-draft-reject-spinner" />
+                <NextSpinner
+                  size={draftActionSpinnerSize}
+                  tone="muted"
+                  testID="next-draft-reject-spinner"
+                />
               </If>
               <NextText variant="caption" tone="muted">
                 {text("nextDiscard")}
@@ -577,6 +583,7 @@ function AttachmentTile(props: {
             >
               <If when={busy() === "confirm"}>
                 <NextSpinner
+                  size={draftActionSpinnerSize}
                   tone="buttonInk"
                   testID="next-draft-confirm-spinner"
                 />

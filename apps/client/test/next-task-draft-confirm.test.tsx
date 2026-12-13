@@ -65,9 +65,13 @@ test("task_draft confirm shows busy spinner, transitions in-place on exact same 
 
   // Zero height/position jump while spinner is visible
   const confirmBtnBusy = app.layout("id:next-draft-confirm-btn >> nth=0");
+  const confirmSpinnerLayout = app.layout("id:next-draft-confirm-spinner");
   const footerBusy = app.layout("id:next-att-tile-footer >> nth=0");
   const cardBusy = app.layout("id:next-att-tile-draft >> nth=0");
   expect(confirmBtnBusy?.height).toBe(confirmBtnBefore?.height);
+  expect(confirmSpinnerLayout?.width).toBe(10);
+  expect(confirmSpinnerLayout?.height).toBe(10);
+  expect(confirmSpinnerLayout!.height).toBeLessThan(confirmBtnBusy!.height);
   expect(footerBusy).toEqual(footerBefore);
   expect(cardBusy).toEqual(cardBefore);
 
@@ -145,9 +149,12 @@ test("task_draft discard shows busy spinner and transitions in-place on exact sa
     app.viewStyle("id:next-draft-confirm-btn >> nth=1")?.opacity,
   ).toBeLessThan(0.5);
   expect(app.viewStyle("id:next-draft-reject-btn >> nth=1")?.opacity).toBe(1);
-  expect(app.layout("id:next-draft-reject-btn >> nth=1")?.height).toBe(
-    rejectBtnBefore?.height,
-  );
+  const rejectBtnBusy = app.layout("id:next-draft-reject-btn >> nth=1");
+  const rejectSpinnerLayout = app.layout("id:next-draft-reject-spinner");
+  expect(rejectBtnBusy?.height).toBe(rejectBtnBefore?.height);
+  expect(rejectSpinnerLayout?.width).toBe(10);
+  expect(rejectSpinnerLayout?.height).toBe(10);
+  expect(rejectSpinnerLayout!.height).toBeLessThan(rejectBtnBusy!.height);
 
   // Resolve discardDraft -> transitions in-place to Discarded on same ViewRef with 0px shift
   await app.host.send("resolve-discard");
@@ -175,6 +182,10 @@ test("NextTaskDraftModal and NextInboxPreview show busy spinners on active Confi
   await app.waitFor("id:next-draft-modal-confirm-spinner");
 
   expect(app.shows("id:next-draft-modal-confirm-spinner")).toBe(true);
+  expect(app.layout("id:next-draft-modal-confirm-spinner")).toMatchObject({
+    width: 12,
+    height: 12,
+  });
   expect(app.accessibility("id:next-draft-modal-confirm")).toMatchObject({
     busy: true,
     disabled: true,
@@ -206,6 +217,10 @@ test("NextTaskDraftModal and NextInboxPreview show busy spinners on active Confi
 
   await app.press("id:next-inbox-draft-confirm");
   await app.waitFor("id:next-inbox-draft-confirm-spinner");
+  expect(app.layout("id:next-inbox-draft-confirm-spinner")).toMatchObject({
+    width: 12,
+    height: 12,
+  });
   expect(app.accessibility("id:next-inbox-draft-confirm")).toMatchObject({
     busy: true,
     disabled: true,

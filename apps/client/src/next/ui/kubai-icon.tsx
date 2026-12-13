@@ -45,6 +45,7 @@ import filterLineIcon from "kubai-icons/line/icons/filter";
 import folderLineIcon from "kubai-icons/line/icons/folder";
 import linkLineIcon from "kubai-icons/line/icons/link";
 import listChecksLineIcon from "kubai-icons/line/icons/list-checks";
+import loaderCircleIcon from "kubai-icons/line/icons/loader-circle";
 import messageCircleLineIcon from "kubai-icons/line/icons/message-circle";
 import monitorLineIcon from "kubai-icons/line/icons/monitor";
 import moreHorizontalLineIcon from "kubai-icons/line/icons/more-horizontal";
@@ -269,6 +270,11 @@ const KUBAI_SPECS = {
     data: rotateCwIcon as KubaiIconData,
     lineData: rotateCwLineIcon as KubaiIconData,
     hue: { token: "blue" },
+  },
+  loader: {
+    kind: "line",
+    data: loaderCircleIcon as KubaiIconData,
+    hue: { token: "mutedInk" },
   },
   archive: {
     kind: "duo",
