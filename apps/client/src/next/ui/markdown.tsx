@@ -1,17 +1,28 @@
 import type { ViewStyle } from "nsh";
-import type { TextViewDocument, TextViewStyles } from "nsh/base";
+import type {
+  TextViewDocument,
+  TextViewInline,
+  TextViewStyles,
+} from "nsh/base";
 import type { ShownText } from "../../shared/markdown-view";
+import type { NextShownPicture } from "./markdown-pictures";
+import { isPictureType } from "@eta/client-contracts";
 import { DOC_NODES } from "@eta/client-contracts/composer-doc";
-import { computed, Text, untracked, View } from "nsh";
+import { fileSize } from "@eta/client-contracts/composer-draft";
+import { computed, signal, Text, untracked, View } from "nsh";
 import { TextView } from "nsh/base";
 import { uiText } from "../../i18n";
+import { Host } from "../../services/host";
 import { MarkdownPicture, useShownLocal } from "../../services/local-files";
+import { useAttachmentPictures } from "../../services/pictures";
 import {
   lineEnds,
   neededExtensions,
   readsDirectly,
+  someInline,
   standIn,
   standNode,
+  swapInline,
   viewDocument,
   viewSource,
 } from "../../shared/markdown-view";
@@ -29,6 +40,7 @@ import {
 } from "../../shared/theme";
 import { border, icon, radius, space, weight } from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
+import { NextPictureCards, NextPictureLightbox } from "./markdown-pictures";
 import { NextText } from "./text";
 
 const EMPTY: TextViewDocument = { blocks: [] };
@@ -194,13 +206,52 @@ export function NextMarkdown(props: {
   const fonts = Fonts();
   const face = textFaces();
   const local = useShownLocal();
+  const host = Host();
+  const ofFile = host ? useAttachmentPictures() : undefined;
+  const openedPicture = signal<number | undefined>(undefined);
+  const knownPictures = new Map<string, NextShownPicture>();
+
+  function pictureOfFile(node: TextViewInline): NextShownPicture | undefined {
+    if (node.type !== "custom" || node.name !== DOC_NODES.file) {
+      return undefined;
+    }
+    const attrs = node.attributes ?? {};
+    if (!isPictureType(attrs.contentType)) return undefined;
+    const key = attrs.id ?? "";
+    let picture = knownPictures.get(key);
+    if (!picture) {
+      const named = {
+        id: key,
+        name: attrs.name ?? "",
+        size: Number(attrs.size ?? 0),
+      };
+      picture = {
+        key,
+        name: named.name,
+        src: () => undefined,
+        failed: () => false,
+        load: () => {},
+        ...ofFile?.(named),
+        caption: `${named.name} · ${fileSize(named.size)}`,
+      };
+      knownPictures.set(key, picture);
+    }
+    return picture;
+  }
 
   const source = computed(() => viewSource(props.text));
+  const hasPictureFile = computed(() =>
+    source().stands.some(
+      (stand) =>
+        stand.type === DOC_NODES.file &&
+        isPictureType(String(stand.attrs?.contentType ?? "")),
+    ),
+  );
   const direct = computed(() => {
     const current = source();
-    return readsDirectly(current.markdown, current.stands);
+    return !hasPictureFile() && readsDirectly(current.markdown, current.stands);
   });
-  const document = computed(() => {
+  const parsedDocument = computed(() => {
     if (direct()) return undefined;
     const { markdown, stands } = source();
     return viewDocument(
@@ -212,6 +263,26 @@ export function NextMarkdown(props: {
       stands,
     );
   });
+  const pictures = computed<NextShownPicture[]>(() => {
+    const doc = parsedDocument();
+    if (!doc) return [];
+    const out: NextShownPicture[] = [];
+    someInline(doc, (node) => {
+      const picture = pictureOfFile(node);
+      if (picture && !out.includes(picture)) out.push(picture);
+    });
+    return out;
+  });
+  const document = computed(() => {
+    const doc = parsedDocument();
+    if (!doc) return undefined;
+    if (pictures().length === 0) return doc;
+    return swapInline(doc, (node) => (pictureOfFile(node) ? [] : undefined));
+  });
+  const openPicture = (key: string) => {
+    const at = pictures().findIndex((picture) => picture.key === key);
+    if (at >= 0) openedPicture.set(at);
+  };
 
   const styles = computed(() =>
     buildStyles(
@@ -303,6 +374,14 @@ export function NextMarkdown(props: {
           return <Text style={{ color: c().ink }}>{node.text ?? ""}</Text>;
         }}
       />
+      <If when={pictures().length > 0}>
+        <NextPictureCards pictures={pictures()} onOpen={openPicture} />
+        <NextPictureLightbox
+          pictures={pictures}
+          index={openedPicture}
+          onIndex={openedPicture.set}
+        />
+      </If>
     </View>
   );
 }

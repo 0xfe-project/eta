@@ -5,11 +5,14 @@ import type {
 import type { EmptyStatus } from "../../../shared/pending";
 import { computed, effect, Image, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
+import { useQuery } from "tanstack-query-nsh";
 import { projectsApi } from "../../../api/domains/projects";
+import {
+  useEtaQueryClientAccessor,
+  useSettledQueryStatus,
+} from "../../../api/eta-query";
 import { useTransport } from "../../../api/transport";
 import { useText } from "../../../i18n";
-import { useQueryClient } from "../../../query/client";
-import { useQuery } from "../../../query/use-query";
 import { problemText } from "../../../services/problem-text";
 import { fileIconUrl, formatFileSize } from "../../../shared/file-format";
 import {
@@ -178,8 +181,8 @@ function CodePreviewModal(props: {
   );
 }
 
-function sortEntries(entries: ProjectDirectoryListing["entries"]) {
-  return [...entries].sort((a, b) => {
+function sortEntries(entries?: ProjectDirectoryListing["entries"]) {
+  return [...(entries ?? [])].sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
     return a.name.localeCompare(b.name);
   });
@@ -194,7 +197,7 @@ function sortEntries(entries: ProjectDirectoryListing["entries"]) {
  */
 export function NextFilesTab(props: { project?: ProjectView }) {
   const transport = useTransport();
-  const getClient = useQueryClient();
+  const getClient = useEtaQueryClientAccessor();
   const c = colors();
   const fonts = Fonts();
   const text = useText();
@@ -214,6 +217,7 @@ export function NextFilesTab(props: { project?: ProjectView }) {
   const rootQuery = useQuery(() =>
     projectsApi.queries.directory(transport, projectId(), ""),
   );
+  const rootSettledStatus = useSettledQueryStatus(rootQuery);
 
   const dirCache = computed<Record<string, ProjectDirectoryListing["entries"]>>(
     () => {
@@ -403,7 +407,7 @@ export function NextFilesTab(props: { project?: ProjectView }) {
                   status={
                     (query().trim()
                       ? "empty"
-                      : rootQuery.settledStatus() === "loading"
+                      : rootSettledStatus() === "loading"
                         ? "loading"
                         : rootQuery.isError()
                           ? "error"

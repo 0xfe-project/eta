@@ -7,15 +7,14 @@ import type {
   UsageSubscriptionsResult,
   UsageWindow,
 } from "@eta/client-contracts";
-import type { QueryClient } from "@tanstack/query-core";
 import type { Signal } from "nsh";
+import type { QueryClient } from "tanstack-query-nsh";
 import { effect, signal, untracked } from "nsh";
+import { useMutation, useQuery } from "tanstack-query-nsh";
 import { usageApi } from "../api/domains/usage";
+import { useEtaQueryClientAccessor } from "../api/eta-query";
 import { queryKeys } from "../api/keys";
 import { useTransport } from "../api/transport";
-import { useQueryClient } from "../query/client";
-import { useMutation } from "../query/use-mutation";
-import { useQuery } from "../query/use-query";
 import { follow } from "../services/host";
 import {
   EMPTY_USAGE_TOTALS,
@@ -53,7 +52,7 @@ export function useUsageController(options?: {
 }) {
   const transport = useTransport();
   const { host } = transport;
-  const getClient = useQueryClient();
+  const getClient = useEtaQueryClientAccessor();
   const defaultWindow = options?.defaultWindow ?? "30d";
   const ignoreProviderFilter = options?.ignoreProviderFilter === true;
 

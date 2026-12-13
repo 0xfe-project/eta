@@ -1,6 +1,6 @@
 import type { ApiTransport } from "../transport";
 import { attachmentPicturePath, isPictureType } from "@eta/client-contracts";
-import { queryOptions } from "../../query/use-query";
+import { queryOptions } from "tanstack-query-nsh";
 import { queryKeys } from "../keys";
 
 const pictureTimeoutMs = 60_000;

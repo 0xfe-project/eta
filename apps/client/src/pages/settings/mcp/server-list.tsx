@@ -8,6 +8,7 @@ import type {
 import type { Layout } from "../../../components";
 import { signal, View } from "nsh";
 import { mcpApi } from "../../../api/domains/mcp";
+import { useSubscription } from "../../../api/use-subscription";
 import {
   ActionItem,
   Button,
@@ -20,7 +21,6 @@ import { EmptyState } from "../../../components/empty-state";
 import { ListSkeleton } from "../../../components/loading-skeleton";
 import { control, icon } from "../../../components/tokens";
 import { uiText, useText } from "../../../i18n";
-import { useSubscription } from "../../../query/use-subscription";
 import { useHost } from "../../../services/host";
 import { primaryWritableProjects } from "../../../shared/settings-builders";
 

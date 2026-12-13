@@ -1,18 +1,18 @@
 import type { AttachmentView } from "@eta/client-contracts";
-import type { QueryClient } from "@tanstack/query-core";
+import type { QueryClient } from "tanstack-query-nsh";
 import type { ViewedPicture } from "../components/picture-viewer";
 import type { HostAddress } from "./host";
 import { isPictureType } from "@eta/client-contracts";
-import { notifyManager } from "@tanstack/query-core";
 import { cleanup, effect, platform, signal, untracked } from "nsh";
+import { notifyManager } from "tanstack-query-nsh";
 import { attachmentsApi } from "../api/domains/attachments";
-import { queryKeys } from "../api/keys";
-import { useTransport } from "../api/transport";
 import {
   getQueryClientsForOrigin,
   registerOriginClientLifecycle,
-  useQueryClient,
-} from "../query/client";
+  useEtaQueryClientAccessor,
+} from "../api/eta-query";
+import { queryKeys } from "../api/keys";
+import { useTransport } from "../api/transport";
 import { useHost } from "./host";
 
 // The pictures among the attachments, as something `<Image>` shows, by host and attachment id (an
@@ -191,7 +191,7 @@ export const isPicture = (file: Pick<AttachmentView, "contentType">) =>
 export function useAttachmentPictures() {
   const host = useHost();
   const transport = useTransport();
-  const getClient = useQueryClient();
+  const getClient = useEtaQueryClientAccessor();
   const cacheTick = signal(0);
 
   const subscribeClient = (client: QueryClient) =>

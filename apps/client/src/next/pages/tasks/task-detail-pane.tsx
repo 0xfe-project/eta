@@ -5,11 +5,11 @@ import type {
 } from "@eta/client-contracts";
 import { signal, View } from "nsh";
 import { Input } from "nsh/base";
+import { useMutation } from "tanstack-query-nsh";
 import { tasksApi } from "../../../api/domains/tasks";
 import { useTransport } from "../../../api/transport";
+import { useSubscription } from "../../../api/use-subscription";
 import { uiText, useText } from "../../../i18n";
-import { useMutation } from "../../../query/use-mutation";
-import { useSubscription } from "../../../query/use-subscription";
 import { useHost } from "../../../services/host";
 import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
 import {

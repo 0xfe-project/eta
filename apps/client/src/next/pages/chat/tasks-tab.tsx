@@ -9,11 +9,11 @@ import type { TaskPanelSort } from "../../../shared/panel-sort";
 import type { TreeRow } from "../../../shared/panel-tree";
 import { signal, View } from "nsh";
 import { Input } from "nsh/base";
+import { useMutation } from "tanstack-query-nsh";
 import { tasksApi } from "../../../api/domains/tasks";
 import { useTransport } from "../../../api/transport";
+import { useSubscription } from "../../../api/use-subscription";
 import { uiText, useText } from "../../../i18n";
-import { useMutation } from "../../../query/use-mutation";
-import { useSubscription } from "../../../query/use-subscription";
 import { relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import {

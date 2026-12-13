@@ -67,14 +67,36 @@ test("quotas render healthy meters and leave out an account that could not be re
   expect(app.texts()).toContain("llm.refresh");
 
   // Clicking a healthy provider card filters Section 2 to that provider.
+  const beforeFilter = app
+    .texts()
+    .filter((item) => item === "usage.query:30d:all").length;
   await app.press("label:Claude · Max 20x");
   await app.waitFor("text:usage.query:30d:claude");
-  // Clicking again clears the filter back to all.
+  // Clicking again clears the filter back to all using fresh cached 30d:all (0 extra RPCs).
   await app.press("label:Claude · Max 20x");
+  await app.waitFor("text:deepseek-reasoner");
+  expect(
+    app.texts().filter((item) => item === "usage.query:30d:all").length,
+  ).toBe(beforeFilter);
+});
+
+test("switching usage windows back to an already loaded window keeps queryFn call count at 1", async () => {
+  const { app } = await openUsage({
+    url: "https://eta.example/usage?trace=1",
+  });
+  await app.waitFor("text:usage.query:30d:all");
+  expect(app.texts().filter((t) => t === "usage.query:30d:all").length).toBe(1);
+
+  await app.press("label:7d");
+  await app.waitFor("text:usage.query:7d:all");
+  expect(app.texts().filter((t) => t === "usage.query:7d:all").length).toBe(1);
+
+  // Returning to 30d within the default staleTime reuses cached data without re-calling queryFn.
+  await app.press("label:30d");
   await app.waitUntil(
-    () =>
-      app.texts().filter((item) => item === "usage.query:30d:all").length >= 2,
+    () => app.accessibility("label:Weekly")?.disabled !== true,
   );
+  expect(app.texts().filter((t) => t === "usage.query:30d:all").length).toBe(1);
 });
 
 test("window switching queries backend and gates prior-period delta chips to 24h and 7d", async () => {

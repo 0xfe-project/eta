@@ -14,7 +14,7 @@ import type { Theme, UiVersion } from "../../src/shared/appearance-types";
 import { colorScheme, mount, signal } from "nsh";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
 import { NextWorkspace } from "../../src/next/workspace";
-import { QueryProvider } from "../../src/query/provider";
+import { EtaQueryProvider } from "../../src/api/eta-query";
 import { createHost, Host } from "../../src/services/host";
 import { palette, Palette } from "../../src/shared/theme";
 
@@ -448,7 +448,7 @@ function Fixture() {
 
   return (
     <Host.Provider value={host}>
-      <QueryProvider host={host}>
+      <EtaQueryProvider host={host}>
         <SavedHosts.Provider value={savedHosts}>
           <Palette.Provider value={c}>
             <NextWorkspace
@@ -470,7 +470,7 @@ function Fixture() {
             />
           </Palette.Provider>
         </SavedHosts.Provider>
-      </QueryProvider>
+      </EtaQueryProvider>
     </Host.Provider>
   );
 }

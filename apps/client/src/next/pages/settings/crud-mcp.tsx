@@ -12,12 +12,11 @@ import {
   mcpNameTaken,
 } from "@eta/client-contracts";
 import { signal, View } from "nsh";
+import { useMutation, useQuery } from "tanstack-query-nsh";
 import { mcpApi } from "../../../api/domains/mcp";
 import { useTransport } from "../../../api/transport";
+import { useSubscription } from "../../../api/use-subscription";
 import { formatLocale, uiText } from "../../../i18n";
-import { useMutation } from "../../../query/use-mutation";
-import { useQuery } from "../../../query/use-query";
-import { useSubscription } from "../../../query/use-subscription";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { primaryWritableProjects } from "../../../shared/settings-builders";

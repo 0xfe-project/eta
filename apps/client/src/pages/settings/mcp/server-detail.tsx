@@ -1,6 +1,7 @@
 import type { McpResults, McpServerView } from "@eta/client-contracts";
 import type { Layout } from "../../../components";
 import { signal, View } from "nsh";
+import { useMutation } from "tanstack-query-nsh";
 import { mcpApi } from "../../../api/domains/mcp";
 import { useTransport } from "../../../api/transport";
 import {
@@ -17,7 +18,6 @@ import {
 import { StatusDot } from "../../../components/status-dot";
 import { control, space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
-import { useMutation } from "../../../query/use-mutation";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { openExternalLink } from "../../../shared/browsers";
