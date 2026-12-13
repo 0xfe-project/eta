@@ -38,7 +38,6 @@ import {
   externalWaitPhase,
   isWatchActive,
   taskBlockReason,
-  taskRunTag,
   watchFutureTime,
 } from "../../../shared/task-facts";
 import { activeTaskRun, nextTaskRunAt } from "../../../shared/task-runs";
@@ -55,7 +54,6 @@ import {
 } from "../../../shared/theme";
 import {
   avatar,
-  border,
   control,
   nextShadow,
   opacity,
@@ -88,6 +86,7 @@ import { NextTaskTimeline } from "../tasks/task-thread";
 import { NextProcessModal } from "./process-modal";
 
 const rowAvatarSize = 16;
+const statusDotSize = 6;
 // design-value: concept v73 .rs-row-2 line 2 indents 20px to align under title after 14px TaskGlyph + 6px gap
 const rowIndent = 20;
 const sortMenuMinWidth = 160;
@@ -268,8 +267,6 @@ function DockedTaskDetail(props: {
               justifyContent: "space-between",
               height: dockedTopBarHeight,
               paddingHorizontal: space[12],
-              borderBottomWidth: border.hair,
-              borderColor: c().border,
               flexShrink: 0,
             }}
           >
@@ -321,9 +318,11 @@ function DockedTaskDetail(props: {
         const execId = () => taskExecutorId(item());
         const assignee = () => (execId() ? host.agent(execId()) : undefined);
         const assigneeName = () => assignee()?.name ?? text("nextUnassigned");
-        const runTag = () => taskRunTag(item());
         const blockError = () => taskBlockReason(item(), item());
-        const watch = () => item().watchDetail ?? activeExternalWait(item());
+        const activeWatch = () => {
+          const w = item().watchDetail ?? activeExternalWait(item());
+          return w && isWatchActive(w) ? w : undefined;
+        };
         const activeRuns = () => item().runs.filter(activeTaskRun);
         const description = () => item().description ?? "";
         const longGoal = () => description().length > goalPreview;
@@ -357,8 +356,6 @@ function DockedTaskDetail(props: {
                 gap: space[4],
                 height: dockedTopBarHeight,
                 paddingHorizontal: space[12],
-                borderBottomWidth: border.hair,
-                borderColor: c().border,
                 flexShrink: 0,
               }}
             >
@@ -643,136 +640,19 @@ function DockedTaskDetail(props: {
               }}
               scrollbar={false}
             >
-              {/* Title + Inline Meta */}
-              <View style={{ gap: space[8] }}>
+              {/* Title (plus unobtrusive Archived tag only when archived) */}
+              <View testID="next-docked-title-block" style={{ gap: space[4] }}>
                 <NextText variant="body" weight={weight.strong}>
                   {item().title}
                 </NextText>
-                <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
-                  <View style={{ ...row, gap: space[4] }}>
-                    <If when={execId()}>
-                      {(aid) => (
-                        <WinkfoldAvatar
-                          seed={aid()}
-                          size={rowAvatarSize}
-                          shape="circle"
-                        />
-                      )}
-                    </If>
-                    <NextText variant="caption" tone="mutedInk">
-                      {assigneeName()}
-                    </NextText>
-                  </View>
-
-                  <If when={runTag()}>
-                    {(tag) => (
-                      <>
-                        <NextText variant="caption" tone="faint">
-                          ·
-                        </NextText>
-                        <NextText
-                          variant="caption"
-                          tone={
-                            tag().tone === "live"
-                              ? "green"
-                              : tag().tone === "wait"
-                                ? "warningInk"
-                                : "red"
-                          }
-                        >
-                          {tag().label}
-                        </NextText>
-                      </>
-                    )}
-                  </If>
-
-                  <If when={item().archivedAt}>
-                    <NextText variant="caption" tone="faint">
-                      ·
-                    </NextText>
+                <If when={item().archivedAt}>
+                  <View testID="next-docked-archived-tag">
                     <NextText variant="caption" tone="muted">
                       {text("nextArchivedTag")}
                     </NextText>
-                  </If>
-                </View>
-              </View>
-
-              {/* Blocked Alert */}
-              <If when={item().status === "blocked"}>
-                <View
-                  style={{
-                    gap: space[8],
-                    paddingVertical: space[8],
-                    paddingHorizontal: space[12],
-                    borderRadius: radius.md,
-                    backgroundColor: c().redFill,
-                  }}
-                >
-                  <NextText variant="caption" tone="red" weight={weight.medium}>
-                    {blockError()
-                      ? `${text("nextBlocked")} · ${blockError()}`
-                      : text("nextBlocked")}
-                  </NextText>
-                </View>
-              </If>
-
-              {/* Active External Wait Banner */}
-              <If when={watch()}>
-                {(w) => (
-                  <View
-                    testID="next-docked-external-wait"
-                    style={{
-                      ...row,
-                      justifyContent: "space-between",
-                      gap: space[8],
-                      paddingVertical: space[8],
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.lg,
-                      backgroundColor: c().warningFill,
-                    }}
-                  >
-                    <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                      <NextText
-                        variant="caption"
-                        tone="warningInk"
-                        weight={weight.strong}
-                      >
-                        {`${text("nextExternalWait")} · ${externalWaitPhase(w())}`}
-                      </NextText>
-                      <NextText variant="caption" tone="warningInk">
-                        {w().summary}
-                      </NextText>
-                      <NextText variant="caption" tone="muted" mono>
-                        {`${text("nextNextCheck")}: ${watchFutureTime(w().nextCheckAt)} · ${text("nextExpires")}: ${watchFutureTime(w().expiresAt, true)}`}
-                      </NextText>
-                    </View>
-                    <If when={isWatchActive(w())}>
-                      <View
-                        testID="next-docked-cancel-watch-btn"
-                        role="button"
-                        onPress={() => void cancelWatch()}
-                        hoverStyle={{ opacity: opacity.hover }}
-                        style={{
-                          paddingVertical: space[4],
-                          paddingHorizontal: space[8],
-                          borderRadius: radius.md,
-                          backgroundColor: c().canvas,
-                          boxShadow: [...shadowSet().btn],
-                          cursor: "pointer",
-                        }}
-                      >
-                        <NextText
-                          variant="caption"
-                          tone="red"
-                          weight={weight.medium}
-                        >
-                          {text("nextCancelWait")}
-                        </NextText>
-                      </View>
-                    </If>
                   </View>
-                )}
-              </If>
+                </If>
+              </View>
 
               {/* Goal / Description (visibly rendered with 600-char preview) */}
               <If when={description()}>
@@ -943,7 +823,7 @@ function DockedTaskDetail(props: {
               </If>
             </NextScroll>
 
-            {/* Zone C: Pinned Live-Run Strip + Bottom Composer */}
+            {/* Zone C: Pinned Live Status Strips + Bottom Composer */}
             <View
               testID="next-docked-composer-zone"
               style={{
@@ -955,6 +835,137 @@ function DockedTaskDetail(props: {
                 task={item()}
                 executorName={assigneeName()}
               />
+              <If when={activeWatch() || item().status === "blocked"}>
+                <View
+                  style={{
+                    paddingHorizontal: space[12],
+                    paddingTop: space[4],
+                    gap: space[4],
+                  }}
+                >
+                  <If when={activeWatch()}>
+                    {(w) => (
+                      <View
+                        testID="next-docked-external-wait"
+                        style={{
+                          gap: space[2],
+                          paddingVertical: space[8],
+                          paddingHorizontal: space[12],
+                          borderRadius: radius.lg,
+                          backgroundColor: c().warningFill,
+                        }}
+                      >
+                        <View
+                          style={{
+                            ...row,
+                            justifyContent: "space-between",
+                            gap: space[8],
+                          }}
+                        >
+                          <View
+                            style={{
+                              ...row,
+                              gap: space[4],
+                              flex: 1,
+                              minWidth: 0,
+                            }}
+                          >
+                            <View
+                              style={{
+                                width: statusDotSize,
+                                height: statusDotSize,
+                                borderRadius: radius.pill,
+                                backgroundColor: c().warning,
+                                flexShrink: 0,
+                              }}
+                            />
+                            <NextText
+                              variant="caption"
+                              tone="warningInk"
+                              weight={weight.strong}
+                              lines={1}
+                              style={{ flex: 1, minWidth: 0 }}
+                            >
+                              {`${text("nextExternalWait")} · ${externalWaitPhase(w())}`}
+                            </NextText>
+                          </View>
+                          <View
+                            testID="next-docked-cancel-watch-btn"
+                            role="button"
+                            accessibilityLabel={text("nextCancelWait")}
+                            onPress={() => void cancelWatch()}
+                            hoverStyle={{ opacity: opacity.hover }}
+                            focusVisibleStyle={focusRing(c())}
+                            style={{
+                              paddingVertical: space[2],
+                              paddingHorizontal: space[8],
+                              borderRadius: radius.md,
+                              backgroundColor: c().canvas,
+                              boxShadow: [...shadowSet().btn],
+                              flexShrink: 0,
+                              cursor: "pointer",
+                            }}
+                          >
+                            <NextText
+                              variant="caption"
+                              tone="red"
+                              weight={weight.medium}
+                            >
+                              {text("nextCancelWait")}
+                            </NextText>
+                          </View>
+                        </View>
+                        <If when={w().summary}>
+                          <NextText
+                            variant="caption"
+                            tone="warningInk"
+                            lines={2}
+                          >
+                            {w().summary}
+                          </NextText>
+                        </If>
+                        <NextText variant="caption" tone="muted" mono lines={1}>
+                          {`${text("nextNextCheck")}: ${watchFutureTime(w().nextCheckAt)} · ${text("nextExpires")}: ${watchFutureTime(w().expiresAt, true)}`}
+                        </NextText>
+                      </View>
+                    )}
+                  </If>
+                  <If when={item().status === "blocked"}>
+                    <View
+                      testID="next-docked-blocked"
+                      style={{
+                        ...row,
+                        gap: space[8],
+                        paddingVertical: space[8],
+                        paddingHorizontal: space[12],
+                        borderRadius: radius.lg,
+                        backgroundColor: c().redFill,
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: statusDotSize,
+                          height: statusDotSize,
+                          borderRadius: radius.pill,
+                          backgroundColor: c().red,
+                          flexShrink: 0,
+                        }}
+                      />
+                      <NextText
+                        variant="caption"
+                        tone="red"
+                        weight={weight.medium}
+                        lines={2}
+                        style={{ flex: 1, minWidth: 0 }}
+                      >
+                        {blockError()
+                          ? `${text("nextBlocked")} · ${blockError()}`
+                          : text("nextBlocked")}
+                      </NextText>
+                    </View>
+                  </If>
+                </View>
+              </If>
               <View
                 style={{
                   paddingTop: space[4],
