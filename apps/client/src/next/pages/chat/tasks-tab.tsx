@@ -1,7 +1,6 @@
 import type {
   BoardTaskStatus,
   BoardTaskView,
-  MessageView,
   TaskDependencyView,
   TaskRunView,
 } from "@eta/client-contracts";
@@ -42,7 +41,7 @@ import {
   taskRunTag,
   watchFutureTime,
 } from "../../../shared/task-facts";
-import { activeTaskRun } from "../../../shared/task-runs";
+import { activeTaskRun, nextTaskRunAt } from "../../../shared/task-runs";
 import {
   colors,
   focusRing,
@@ -1142,34 +1141,26 @@ function DockedTaskDetail(props: {
 
             <If when={inspectingRun()}>
               {(run) => {
-                const aid =
-                  run().agentId ??
+                const liveRun = () =>
+                  item().runs.find((entry) => entry.id === run().id) ?? run();
+                const aid = () =>
+                  liveRun().agentId ??
                   item().assigneeAgentId ??
                   item().createdBy.agentId ??
                   "agent";
-                const senderName =
-                  run().agentId === null
+                const senderName = () =>
+                  liveRun().agentId === null
                     ? assigneeName()
-                    : (host.agent(run().agentId)?.name ?? text("nextExecutor"));
-                const syntheticReply = {
-                  id: `task-run-${run().id}`,
-                  conversationId: item().conversationId ?? "",
-                  sender: { kind: "agent", agentId: aid },
-                  text: "",
-                  status: activeTaskRun(run())
-                    ? "streaming"
-                    : run().status === "failed"
-                      ? "failed"
-                      : "sent",
-                  createdAt: run().startedAt ?? Date.now(),
-                  data: {},
-                } as unknown as MessageView;
+                    : (host.agent(liveRun().agentId)?.name ??
+                      text("nextExecutor"));
+                const nextAt = () => nextTaskRunAt(item().runs, liveRun());
                 return (
                   <NextProcessModal
-                    reply={syntheticReply}
-                    session={run().sessionId}
-                    senderName={senderName}
-                    avatarSeed={aid}
+                    taskRun={liveRun()}
+                    nextRunAt={nextAt()}
+                    session={liveRun().sessionId}
+                    senderName={senderName()}
+                    avatarSeed={aid()}
                     onClose={() => inspectingRun.set(undefined)}
                   />
                 );

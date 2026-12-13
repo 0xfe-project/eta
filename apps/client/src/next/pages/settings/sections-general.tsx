@@ -51,7 +51,7 @@ import {
   useText,
 } from "../../../i18n";
 import { clientUpdatable, clientUpdate } from "../../../services/client-update";
-import { useHost } from "../../../services/host";
+import { follow, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import {
   createPermissionReading,
@@ -72,6 +72,7 @@ import {
   askPermission,
   permission,
 } from "../../../services/system-notifications";
+import { askRuntimes } from "../../../shared/agent-runtimes";
 import {
   formatBrowserName,
   listInstalledBrowsers,
@@ -1734,36 +1735,62 @@ export function RuntimesSection() {
   const host = useHost();
   const text = useText();
   const lang = useLang();
+  follow(() => "machines");
   const lists = signal<Record<string, AgentRuntimeInfo[] | null>>({});
   const probing = signal<Record<string, boolean>>({});
   const machines = () => acpMachines(host.list<MachineView>("machines"));
+  const asked = new Set<string>();
+  const inFlight = new Set<string>();
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+  });
 
   async function probe(machine: MachineView, fresh: boolean) {
-    if (!host.can("agents.runtimes") || !acpReachable(machine)) return;
-    probing.set({ ...probing(), [machine.id]: true });
+    if (
+      !untracked(() => host.can("agents.runtimes")) ||
+      !acpReachable(machine) ||
+      inFlight.has(machine.id)
+    ) {
+      return;
+    }
+    inFlight.add(machine.id);
+    untracked(() =>
+      probing.update((prev) => ({ ...prev, [machine.id]: true })),
+    );
     try {
-      const res = await host.call<{ runtimes: AgentRuntimeInfo[] }>(
-        "agents",
-        "runtimes",
-        {
-          ...(machine.kind === "primary" ? {} : { machineId: machine.id }),
-          ...(fresh ? { fresh: true } : {}),
-        },
-        { timeoutMs: 30_000 },
+      const runtimes = await askRuntimes(
+        host,
+        machine.kind === "primary" ? undefined : machine.id,
+        fresh,
       );
-      lists.set({ ...lists(), [machine.id]: res.runtimes });
+      if (alive) {
+        lists.update((prev) => ({ ...prev, [machine.id]: runtimes }));
+      }
     } catch {
-      lists.set({ ...lists(), [machine.id]: null });
+      if (alive) {
+        lists.update((prev) => ({ ...prev, [machine.id]: null }));
+      }
     } finally {
-      probing.set({ ...probing(), [machine.id]: false });
+      inFlight.delete(machine.id);
+      if (alive) {
+        probing.update((prev) => ({ ...prev, [machine.id]: false }));
+      }
     }
   }
 
   effect(() => {
+    if (!host.can("agents.runtimes")) return;
     for (const m of machines()) {
-      if (acpReachable(m) && !(m.id in lists())) {
-        void probe(m, false);
+      if (!acpReachable(m)) {
+        asked.delete(m.id);
+        continue;
       }
+      if (asked.has(m.id)) continue;
+      asked.add(m.id);
+      untracked(() => {
+        void probe(m, false);
+      });
     }
   });
 
@@ -1791,11 +1818,29 @@ export function RuntimesSection() {
         <Each of={machines()} key={(m) => m.id}>
           {(machine) => {
             const items = () => lists()[machine().id];
+            const emptyTitle = () => {
+              if (!acpReachable(machine())) {
+                return uiText("runtimesOffline", { name: machine().name });
+              }
+              const list = items();
+              if (list === undefined) {
+                return host.can("agents.runtimes")
+                  ? uiText("loadingEllipsis")
+                  : uiText("runtimesHostUnsupported");
+              }
+              if (list === null) {
+                return lang() === "zh"
+                  ? "无法读取运行时列表"
+                  : "Could not read runtimes";
+              }
+              return uiText("runtimesNoneFound", { name: machine().name });
+            };
             return (
               <SetSection
                 title={`${machine().name}${machine().kind === "primary" ? (lang() === "zh" ? " · 主节点" : " · Primary") : ""}`}
                 trailing={
                   <SetButton
+                    testID={`next-runtimes-refresh-${machine().id}`}
                     label={lang() === "zh" ? "重新探测" : "Refresh"}
                     icon="refresh"
                     disabled={
@@ -1806,16 +1851,10 @@ export function RuntimesSection() {
                 }
               >
                 <If
-                  when={items()?.length}
+                  when={acpReachable(machine()) ? items()?.length : 0}
                   else={
                     <SetRow
-                      title={
-                        items() === undefined
-                          ? uiText("loadingEllipsis")
-                          : lang() === "zh"
-                            ? "无法读取运行时列表"
-                            : "Could not read runtimes"
-                      }
+                      title={emptyTitle()}
                       description={uiText("runtimesHint")}
                     />
                   }
