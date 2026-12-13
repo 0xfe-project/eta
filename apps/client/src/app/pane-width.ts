@@ -1,22 +1,25 @@
+import type { Signal } from "nsh";
 import { signal, Storage } from "nsh";
 import { sizes } from "../components/tokens";
 
 /**
- * The widths the reader dragged the desktop sidebar, conversation panel and task page's rail to,
- * kept on this device.
+ * The widths the reader dragged the desktop sidebar, conversation panel, Next UI right panel and
+ * task page's rail to, kept on this device.
  * The defaults are the fixed widths the panes had before they could be dragged.
  */
-export type Pane = "sidebar" | "panel" | "task";
+export type Pane = "sidebar" | "panel" | "nextPanel" | "task";
 
 export const paneLimits = {
   sidebar: { min: 260, max: 420, fallback: sizes.sidebar },
   panel: { min: 320, max: 720, fallback: sizes.panel },
+  nextPanel: { min: 260, max: 720, fallback: sizes.nextPanel },
   task: { min: 240, max: 480, fallback: 280 },
 } as const;
 
 const keys: Record<Pane, string> = {
   sidebar: "eta.sidebar.width",
   panel: "eta.panel.width",
+  nextPanel: "eta.next.panel.width",
   task: "eta.task.width",
 };
 
@@ -39,8 +42,8 @@ export function parsePaneWidth(
 
 /**
  * The width after a drag of `delta` points from `start`. The sidebar's handle is on its right
- * edge, so dragging right widens it; the panel's and the task page's rail are on their left edge,
- * so dragging left does.
+ * edge, so dragging right widens it; the panel's, Next UI right panel's, and task page's rail
+ * handles are on their left edge, so dragging left widens them.
  */
 export function draggedPaneWidth(pane: Pane, start: number, delta: number) {
   return clampPaneWidth(
@@ -49,18 +52,26 @@ export function draggedPaneWidth(pane: Pane, start: number, delta: number) {
   );
 }
 
-const widths = {
+const panes: readonly Pane[] = ["sidebar", "panel", "nextPanel", "task"];
+
+const widths: Record<Pane, Signal<number>> = {
   sidebar: signal<number>(paneLimits.sidebar.fallback),
   panel: signal<number>(paneLimits.panel.fallback),
+  nextPanel: signal<number>(paneLimits.nextPanel.fallback),
   task: signal<number>(paneLimits.task.fallback),
 };
-const touched = { sidebar: false, panel: false, task: false };
+const touched: Record<Pane, boolean> = {
+  sidebar: false,
+  panel: false,
+  nextPanel: false,
+  task: false,
+};
 let loaded = false;
 
 function load() {
   if (loaded) return;
   loaded = true;
-  for (const pane of ["sidebar", "panel", "task"] as const)
+  for (const pane of panes)
     void Storage.getItem(keys[pane])
       .then((raw) => {
         const stored = parsePaneWidth(pane, raw);
