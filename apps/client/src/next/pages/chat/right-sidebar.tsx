@@ -5,6 +5,7 @@ import type {
   ProjectView,
 } from "@eta/client-contracts";
 import { View } from "nsh";
+import { CaptainModelControls } from "../../../app/captain-model";
 import { paneWidth } from "../../../app/pane-width";
 import { PaneHandle } from "../../../app/split-pane";
 import { useText } from "../../../i18n";
@@ -38,10 +39,14 @@ const tabGap = 14;
 /**
  * Full-height desktop right sidebar flush to page top (`292px`, tonal `surface` background)
  * with 5 tabs: 成员, 任务, 产物, 文件, 终端.
+ * Captain's own conversation adds the model and thinking-level controls at the top of 成员.
+ * A group chat keeps the same five tabs in the same order.
  */
 export function NextRightSidebar(props: {
   tab: NextRightTab;
   onTabChange: (tab: NextRightTab) => void;
+  /** Captain's own conversation, not a group that merely lists Captain. */
+  captain?: boolean;
   conversationId: string;
   conversationName: string;
   isGroup: boolean;
@@ -140,6 +145,9 @@ export function NextRightSidebar(props: {
             gap: space[8],
           }}
         >
+          <If when={props.captain && props.tab === "members"}>
+            <CaptainModelControls />
+          </If>
           <NextMembersTab
             hidden={props.tab !== "members"}
             conversationId={props.conversationId}
