@@ -12,6 +12,8 @@ export type ClientUpdatePlatform =
 export interface ClientUpdateNoticeState {
   offer: () => ClientOffer | undefined;
   notice: () => ClientOffer | undefined;
+  checking?: () => boolean;
+  progress?: () => { received: number; total?: number } | undefined;
   downloading: () => boolean;
   restarting: () => boolean;
   ready: () => boolean;
