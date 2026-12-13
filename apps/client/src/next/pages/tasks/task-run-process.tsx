@@ -64,7 +64,8 @@ export function NextTaskLiveRunStrip(props: {
 
   follow(() => `tasks.${props.task.id}`);
 
-  const lines = () => liveRuns(props.task);
+  const lines = () =>
+    liveRuns(props.task).filter((line) => activeTaskRun(line.run));
   const now = runClock(() => lines().some((line) => startedTaskRun(line.run)));
 
   const runAgentId = (run: TaskRunView) =>
