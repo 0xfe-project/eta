@@ -114,6 +114,7 @@ export const sizes = {
   tabletList: 320,
   rail: 64,
   panel: 400,
+  nextPanel: 292,
   header: 40,
   sectionHeader: 36,
   phoneNav: 64,

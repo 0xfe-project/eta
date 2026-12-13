@@ -77,14 +77,13 @@ export function NextRightSidebar(props: {
       testID="next-right-sidebar"
       style={{
         position: "relative",
-        width: paneWidth("panel"),
+        width: paneWidth("nextPanel"),
         flexShrink: 0,
         backgroundColor: nextElevation(c()).recessed,
         borderLeftWidth: nextElevation(c()).isDark ? border.hair : 0,
         borderColor: nextElevation(c()).railBorder,
       }}
     >
-      <PaneHandle pane="panel" />
       <View style={{ ...grow, overflow: "hidden" }}>
         <View
           role="tablist"
@@ -197,6 +196,7 @@ export function NextRightSidebar(props: {
           </View>
         </If>
       </View>
+      <PaneHandle pane="nextPanel" />
     </View>
   );
 }
