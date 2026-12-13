@@ -11,7 +11,7 @@ import { NextChatPage } from "../../src/next/pages/chat/chat-page";
 import { AttachmentTileRefProbe } from "../../src/next/pages/chat/message-stream";
 import { NextInboxPreview } from "../../src/next/pages/inbox/inbox-preview";
 import { NextText } from "../../src/next/ui";
-import { QueryProvider } from "../../src/query/provider";
+import { EtaQueryProvider } from "../../src/api/eta-query";
 import { createHost, Host } from "../../src/services/host";
 import { buildInboxItems } from "../../src/shared/inbox-items";
 import { palette, Palette, row } from "../../src/shared/theme";
@@ -603,7 +603,7 @@ function Fixture() {
 
   return (
     <Host.Provider value={etaHost}>
-      <QueryProvider host={etaHost}>
+      <EtaQueryProvider host={etaHost}>
         <Palette.Provider value={c}>
           <AttachmentTileRefProbe.Provider value={recordProbe}>
             <View style={{ flex: 1, height: "100%" }}>
@@ -655,7 +655,7 @@ function Fixture() {
             </View>
           </AttachmentTileRefProbe.Provider>
         </Palette.Provider>
-      </QueryProvider>
+      </EtaQueryProvider>
     </Host.Provider>
   );
 }
