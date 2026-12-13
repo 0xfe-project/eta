@@ -401,7 +401,7 @@ export function MarketScene(props: {
                       <NextText
                         variant="small"
                         tone={active() ? "ink" : "muted"}
-                        weight={active() ? weight.strong : weight.medium}
+                        weight={weight.medium}
                       >
                         {tab().label}
                       </NextText>

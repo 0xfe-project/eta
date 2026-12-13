@@ -60,9 +60,7 @@ export function SegControl<T extends string | number = string>(props: {
                 paddingHorizontal: segItemPadX,
                 borderRadius: radius.md,
                 gap: space[4],
-                ...(active()
-                  ? el().cardStyle
-                  : { backgroundColor: "transparent" }),
+                ...(active() ? el().cardStyle : el().cardGhostStyle),
                 cursor: "pointer",
               }}
             >
@@ -82,7 +80,7 @@ export function SegControl<T extends string | number = string>(props: {
               <NextText
                 variant="small"
                 tone={active() ? "ink" : "muted"}
-                weight={active() ? weight.strong : weight.medium}
+                weight={weight.medium}
               >
                 {opt().label}
               </NextText>

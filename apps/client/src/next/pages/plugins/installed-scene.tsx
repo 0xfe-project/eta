@@ -599,8 +599,18 @@ export function InstalledScene(props: {
           />
         </View>
 
-        <NextScroll style={grow} scrollbar={false}>
-          <View style={{ gap: space[4], paddingBottom: space[12] }}>
+        <NextScroll
+          style={{ ...grow, marginHorizontal: -space[12] }}
+          scrollbar={false}
+        >
+          <View
+            style={{
+              gap: space[4],
+              paddingHorizontal: space[12],
+              paddingTop: space[2],
+              paddingBottom: space[12],
+            }}
+          >
             <If
               when={hasAnyListItems()}
               else={
@@ -1405,11 +1415,7 @@ export function InstalledScene(props: {
                                                             ? "buttonInk"
                                                             : "ink"
                                                         }
-                                                        weight={
-                                                          picked()
-                                                            ? weight.strong
-                                                            : weight.medium
-                                                        }
+                                                        weight={weight.medium}
                                                       >
                                                         {opt().label}
                                                       </NextText>
@@ -1574,11 +1580,7 @@ export function InstalledScene(props: {
                                                       ? "ink"
                                                       : "muted"
                                                   }
-                                                  weight={
-                                                    activeLvl()
-                                                      ? weight.strong
-                                                      : weight.medium
-                                                  }
+                                                  weight={weight.medium}
                                                 >
                                                   {pluginConfigText(lvl())}
                                                 </NextText>
@@ -1744,9 +1746,7 @@ export function InstalledScene(props: {
                                   <NextText
                                     variant="caption"
                                     tone={assigned() ? "ink" : "muted"}
-                                    weight={
-                                      assigned() ? weight.strong : weight.medium
-                                    }
+                                    weight={weight.medium}
                                   >
                                     {ag().name}
                                   </NextText>

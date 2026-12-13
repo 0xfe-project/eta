@@ -421,7 +421,7 @@ export function NextTaskCommentBox(props: {
                   />
                   <NextText
                     variant="caption"
-                    weight={active() ? weight.strong : weight.medium}
+                    weight={weight.medium}
                     style={{ flex: 1 }}
                   >
                     {member().name}
@@ -619,7 +619,7 @@ export function NextTaskCommentBox(props: {
               <NextText
                 variant="caption"
                 tone={noteOnly() ? "ink" : "muted"}
-                weight={noteOnly() ? weight.medium : weight.regular}
+                weight={weight.medium}
               >
                 {text("nextNoteOnly")}
               </NextText>

@@ -152,7 +152,7 @@ function SidebarNavItem(props: {
         paddingVertical: space[4],
         paddingHorizontal: props.collapsed ? space[4] : space[8],
         borderRadius: radius.md,
-        ...(props.active ? el().cardStyle : { backgroundColor: "transparent" }),
+        ...(props.active ? el().cardStyle : el().cardGhostStyle),
         cursor: "pointer",
       }}
     >
@@ -220,7 +220,7 @@ function GroupChatRow(props: {
         paddingHorizontal: space[8],
         borderRadius: radius.lg,
         gap: space[2],
-        ...(props.active ? el().cardStyle : { backgroundColor: "transparent" }),
+        ...(props.active ? el().cardStyle : el().cardGhostStyle),
         cursor: "pointer",
       }}
     >

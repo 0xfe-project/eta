@@ -73,7 +73,7 @@ function BoardCard(props: {
         paddingVertical: space[12],
         paddingHorizontal: space[12],
         gap: space[8],
-        borderWidth: props.active || el().isDark ? border.hair : 0,
+        borderWidth: border.hair,
         borderColor: props.active
           ? el().isDark
             ? el().cardBorderHover
@@ -278,10 +278,21 @@ export function NextTasksBoard(props: {
 
             {/* Lane Cards */}
             <NextScroll
-              style={{ flexShrink: 1, minHeight: 0 }}
+              style={{
+                flexShrink: 1,
+                minHeight: 0,
+                marginHorizontal: -space[8],
+              }}
               scrollbar={false}
             >
-              <View style={{ gap: space[8], paddingBottom: space[4] }}>
+              <View
+                style={{
+                  gap: space[8],
+                  paddingHorizontal: space[8],
+                  paddingTop: space[2],
+                  paddingBottom: space[4],
+                }}
+              >
                 <Each of={col().items} key={(t) => t.id}>
                   {(t) => (
                     <BoardCard

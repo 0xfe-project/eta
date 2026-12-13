@@ -130,6 +130,8 @@ function bloomSvgUri(seed: string): string {
 // design-value: concept v73 .wf-av-lg is 26px, .av-stack img is 18px with -6px/-3px overlap
 const avatarLargeSize = 26;
 const stackAvatarSize = 18;
+// design-value: 18px avatar + 2 * 1.5px ring = 21px outer diameter
+const stackItemOuter = 21;
 const stackOverlapRest = -6;
 const stackOverlapHover = -3;
 
@@ -204,9 +206,22 @@ export function WinkfoldAvatarStack(props: {
 }) {
   const c = colors();
   const items = () => props.seeds.slice(0, props.max ?? 3);
+  const stackReservedWidth = () => {
+    const count = items().length;
+    return count > 0
+      ? count * stackItemOuter + (count - 1) * stackOverlapHover
+      : 0;
+  };
 
   return (
-    <View style={{ ...row, flexShrink: 0 }}>
+    <View
+      style={{
+        ...row,
+        width: stackReservedWidth(),
+        justifyContent: "flex-end",
+        flexShrink: 0,
+      }}
+    >
       <Each of={items()}>
         {(seed, index) => (
           <View

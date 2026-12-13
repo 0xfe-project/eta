@@ -171,15 +171,15 @@ export function NextFontPicker(props: NextFontPickerProps) {
       >
         <NextText
           variant="small"
-          weight={optionProps.selected ? weight.strong : weight.regular}
+          weight={weight.medium}
           lines={1}
           style={{ flex: 1, minWidth: 0 }}
         >
           {optionProps.label}
         </NextText>
-        <If when={optionProps.selected}>
+        <View style={{ opacity: optionProps.selected ? 1 : 0, flexShrink: 0 }}>
           <KubaiIcon name="check" sm />
-        </If>
+        </View>
       </View>
     );
   }

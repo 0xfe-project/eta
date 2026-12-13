@@ -18,7 +18,7 @@ import {
   nextElevation,
   row,
 } from "../../../shared/theme";
-import { avatar, radius, space, weight } from "../../../shared/tokens";
+import { avatar, border, radius, space, weight } from "../../../shared/tokens";
 import {
   KubaiIcon,
   NextEmptyState,
@@ -230,13 +230,11 @@ export function NextTasksList(props: {
                                     ? nextElevation(c()).card
                                     : nextElevation(c()).recessed
                                   : "transparent",
-                                ...(active() && nextElevation(c()).isDark
-                                  ? {
-                                      borderWidth: 1,
-                                      borderColor: nextElevation(c())
-                                        .cardBorder,
-                                    }
-                                  : {}),
+                                borderWidth: border.hair,
+                                borderColor:
+                                  active() && nextElevation(c()).isDark
+                                    ? nextElevation(c()).cardBorder
+                                    : "transparent",
                                 cursor: "pointer",
                               }}
                             >
