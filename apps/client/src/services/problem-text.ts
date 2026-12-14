@@ -1,4 +1,4 @@
-import { WireError } from "@eta/client-contracts/wire";
+import { wireErrorOf } from "@eta/client-contracts/wire";
 import { uiText } from "../i18n";
 
 // What the user reads when something fails (#378): never the raw message ("connection closed",
@@ -27,8 +27,7 @@ function readable(text: string): boolean {
 
 /** Whether the failure is the connection's: no host to ask, or it went away mid-call. */
 function offlineProblem(problem: unknown): boolean {
-  if (problem instanceof WireError && problem.code === "disconnected")
-    return true;
+  if (wireErrorOf(problem)?.code === "disconnected") return true;
   const text = problemDetail(problem);
   return /not connected|connection (?:closed|lost|refused|reset)|socket|ECONN|ENOTCONN|EPIPE|network|fetch failed|failed to fetch|connect to an eta host first/i.test(
     text,
@@ -37,7 +36,7 @@ function offlineProblem(problem: unknown): boolean {
 
 /** Whether the failure is a wait that ran out. */
 function timeoutProblem(problem: unknown): boolean {
-  if (problem instanceof WireError && problem.code === "timeout") return true;
+  if (wireErrorOf(problem)?.code === "timeout") return true;
   return /timed? ?out|ETIMEDOUT|deadline/i.test(problemDetail(problem));
 }
 

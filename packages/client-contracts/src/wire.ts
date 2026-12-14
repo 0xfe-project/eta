@@ -59,6 +59,8 @@ export interface WireState {
   mounted: MountedPlugin[];
   /** `hello.build`: which build the host is; absent until a host says so (an older one never does). */
   build?: string | undefined;
+  /** Whether the host advertised `/trpc` HTTP RPC support in `hello`. Absent from older hosts. */
+  supportsTrpc?: boolean | undefined;
   /** Per target: what the client holds. Only targets with users, and the eager ones. */
   targets: Record<string, TargetState>;
   /**
@@ -75,6 +77,7 @@ export function initialWireState(): WireState {
     status: "connecting",
     ops: [],
     mounted: [],
+    supportsTrpc: false,
     targets: {},
     missing: {},
     error: undefined,
@@ -111,6 +114,16 @@ export class WireError extends Error {
     this.code = code;
     this.problem = problem;
   }
+}
+
+/** Extract a `WireError` directly or from a wrapper error's `cause` (such as `TRPCClientError`). */
+export function wireErrorOf(error: unknown): WireError | undefined {
+  if (error instanceof WireError) return error;
+  if (typeof error === "object" && error !== null && "cause" in error) {
+    const cause = (error as { cause?: unknown }).cause;
+    if (cause instanceof WireError) return cause;
+  }
+  return undefined;
 }
 
 /** What a socket tells the wire. */
@@ -349,6 +362,11 @@ export class Wire<Store extends WireStore = WireStore> {
     return this.store.getState().ops.includes(op);
   }
 
+  /** Whether the host advertised `/trpc` HTTP RPC support in its last `hello`. */
+  get supportsTrpc(): boolean {
+    return this.store.getState().supportsTrpc === true;
+  }
+
   /**
    * Call `target.action` and wait for the reply. Rejects with the host's own message; a call made
    * without a connection rejects at once instead of waiting for one that may never come, and one
@@ -520,6 +538,7 @@ export class Wire<Store extends WireStore = WireStore> {
       ops: frame.ops.map((op) => op.name),
       mounted: frame.mounted,
       build: frame.build,
+      supportsTrpc: frame.trpc === true,
       targets,
       missing: {},
       error: undefined,

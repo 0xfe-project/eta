@@ -1,39 +1,29 @@
+import type { TRPCClient } from "@trpc/client";
 import type {
-  ACP_ACTIONS,
   AcpArgs,
   AcpResults,
-  AGENT_ACTIONS,
   AgentArgs,
   AgentResults,
-  ARTIFACT_ACTIONS,
   ArtifactArgs,
   ArtifactResults,
-  BILLING_ACTIONS,
   BillingArgs,
   BillingResults,
   BoardTaskStatus,
-  CAPTAIN_ACTIONS,
   CaptainArgs,
   CaptainResults,
-  CHANNEL_ACTIONS,
   ChannelArgs,
   ChannelResults,
   ConversationArgs,
   ConversationResults,
-  DATA_ACTIONS,
   DataArgs,
   DataResults,
-  DIAGNOSTICS_ACTIONS,
   DiagnosticsArgs,
   DiagnosticsResults,
   EtaRpcSchema,
-  INBOX_ACTIONS,
   InboxArgs,
   InboxResults,
-  LLM_ACTIONS,
   LlmArgs,
   LlmResults,
-  MACHINE_ACTIONS,
   MachineArgs,
   MachineResults,
   McpArgs,
@@ -43,35 +33,28 @@ import type {
   MemoryConsolidateResultView,
   MemoryInspectResult,
   MemoryResults,
-  PLACES_ACTIONS,
   PlacesArgs,
   PlacesResults,
   PluginArgs,
   PluginResults,
-  PROJECT_ACTIONS,
   ProjectArgs,
   ProjectDirectoryListing,
   ProjectFileContent,
   ProjectResults,
-  PROVIDER_ACTIONS,
   ProviderArgs,
   ProviderResults,
-  ROUTINE_ACTIONS,
   RoutineArgs,
   RoutineResults,
   RpcAction,
   RpcArgs,
   RpcResult,
   RpcTarget,
-  SESSION_ACTIONS,
   SessionArgs,
   SessionResults,
-  SKILL_ACTIONS,
   SkillArgs,
   SkillResults,
   TaskArgs,
   TaskResults,
-  UPGRADE_ACTIONS,
   UpgradeArgs,
   UpgradeResults,
   UsageArgs,
@@ -79,13 +62,33 @@ import type {
   UsageResults,
   UsageSubscriptionsResult,
 } from "../src/index";
+import type { EtaAppRouter, EtaTrpcErrorShape } from "../src/trpc";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
+  ACP_ACTIONS,
+  AGENT_ACTIONS,
+  ARTIFACT_ACTIONS,
+  BILLING_ACTIONS,
+  CAPTAIN_ACTIONS,
+  CHANNEL_ACTIONS,
   CONVERSATION_ACTIONS,
+  DATA_ACTIONS,
+  DIAGNOSTICS_ACTIONS,
+  INBOX_ACTIONS,
+  LLM_ACTIONS,
+  MACHINE_ACTIONS,
   MCP_ACTIONS,
   MEMORY_ACTIONS,
+  PLACES_ACTIONS,
   PLUGIN_ACTIONS,
+  PROJECT_ACTIONS,
+  PROVIDER_ACTIONS,
+  ROUTINE_ACTIONS,
+  RPC_METHOD_KINDS,
+  SESSION_ACTIONS,
+  SKILL_ACTIONS,
   TASK_ACTIONS,
+  UPGRADE_ACTIONS,
   USAGE_ACTIONS,
 } from "../src/index";
 
@@ -307,5 +310,95 @@ describe("etaRpcSchema type contracts", () => {
     expect(PLUGIN_ACTIONS).toContain("marketCatalog");
     expect(CONVERSATION_ACTIONS).toContain("resetContext");
     expect(TASK_ACTIONS).toContain("update");
+  });
+
+  it("keeps RPC_METHOD_KINDS exhaustive across all 24 targets and *_ACTIONS lists", () => {
+    const actionLists = {
+      acp: ACP_ACTIONS,
+      agents: AGENT_ACTIONS,
+      artifacts: ARTIFACT_ACTIONS,
+      billing: BILLING_ACTIONS,
+      captain: CAPTAIN_ACTIONS,
+      channels: CHANNEL_ACTIONS,
+      conversations: CONVERSATION_ACTIONS,
+      data: DATA_ACTIONS,
+      diagnostics: DIAGNOSTICS_ACTIONS,
+      inbox: INBOX_ACTIONS,
+      llm: LLM_ACTIONS,
+      machines: MACHINE_ACTIONS,
+      mcp: MCP_ACTIONS,
+      memory: MEMORY_ACTIONS,
+      places: PLACES_ACTIONS,
+      plugins: PLUGIN_ACTIONS,
+      projects: PROJECT_ACTIONS,
+      providers: PROVIDER_ACTIONS,
+      routines: ROUTINE_ACTIONS,
+      sessions: SESSION_ACTIONS,
+      skills: SKILL_ACTIONS,
+      tasks: TASK_ACTIONS,
+      upgrade: UPGRADE_ACTIONS,
+      usage: USAGE_ACTIONS,
+    } satisfies Record<RpcTarget, readonly string[]>;
+
+    expect(Object.keys(RPC_METHOD_KINDS).sort()).toEqual(
+      Object.keys(actionLists).sort(),
+    );
+    for (const [target, actions] of Object.entries(actionLists)) {
+      const kinds = RPC_METHOD_KINDS[target as RpcTarget] as Record<
+        string,
+        string
+      >;
+      expect(Object.keys(kinds).sort()).toEqual([...actions].sort());
+      for (const kind of Object.values(kinds)) {
+        expect(kind === "query" || kind === "mutation").toBe(true);
+      }
+    }
+    expect(RPC_METHOD_KINDS.usage.query).toBe("query");
+    expect(RPC_METHOD_KINDS.memory.inspect).toBe("query");
+    expect(RPC_METHOD_KINDS.memory.setSettings).toBe("mutation");
+    expect(RPC_METHOD_KINDS.tasks.update).toBe("mutation");
+  });
+
+  it("infers EtaAppRouter query/mutate procedures and _raw.dispatch on TRPCClient", () => {
+    type Client = TRPCClient<EtaAppRouter, { silent?: boolean }>;
+    const client = {} as Client;
+    const assertTypes = (run: boolean) => {
+      if (!run) return;
+      const usagePromise = client.usage.query.query(
+        { window: "7d", provider: null },
+        { context: { silent: true } },
+      );
+      expectTypeOf(usagePromise).resolves.toEqualTypeOf<UsageQueryResult>();
+
+      const mcpPromise = client.mcp.servers.query({
+        scope: { kind: "global" },
+      });
+      expectTypeOf(mcpPromise).resolves.toEqualTypeOf<McpFileView>();
+
+      const memMutate = client.memory.consolidate.mutate({
+        scope: "agent",
+        agentId: "a1",
+        force: true,
+      });
+      expectTypeOf(
+        memMutate,
+      ).resolves.toEqualTypeOf<MemoryConsolidateResultView>();
+
+      const rawPromise = client._raw.dispatch.mutate({
+        target: "custom",
+        action: "ping",
+        args: { ok: true },
+      });
+      expectTypeOf(rawPromise).resolves.toEqualTypeOf<unknown>();
+
+      // @ts-expect-error usage.query is a query procedure, not a mutation
+      void client.usage.query.mutate({ window: "7d", provider: null });
+      // @ts-expect-error tasks.update is a mutation procedure, not a query
+      void client.tasks.update.query({ taskId: "t1", status: "done" });
+    };
+    assertTypes(false);
+    expectTypeOf<EtaTrpcErrorShape["data"]["etaProblem"]>().toEqualTypeOf<
+      { code: string; params?: Record<string, string | number> } | undefined
+    >();
   });
 });

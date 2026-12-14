@@ -8,9 +8,9 @@
  * holds nothing gets everything.
  */
 
-import type { ServerFrame, StateSnapshot } from "../src/index";
+import type { HelloFrame, ServerFrame, StateSnapshot } from "../src/index";
 import { describe, expect, expectTypeOf, it } from "vitest";
-import { SERVER_FRAME_TYPES, stateDiff } from "../src/index";
+import { encodeFrame, SERVER_FRAME_TYPES, stateDiff } from "../src/index";
 
 const message = (text: string) => ({
   role: "user",
@@ -81,5 +81,28 @@ describe("the state diff", () => {
       throw new Error("expected a patch");
     expect(patch.revisions).not.toHaveProperty("git");
     expect(patch.sections).not.toHaveProperty("git");
+  });
+});
+
+describe("hello frame capability negotiation", () => {
+  it("allows optional trpc: true while keeping older frames without trpc valid", () => {
+    const legacy: HelloFrame = {
+      type: "hello",
+      ops: [],
+      mounted: [],
+      state: {},
+    };
+    const modern: HelloFrame = {
+      type: "hello",
+      ops: [],
+      mounted: [],
+      state: {},
+      heartbeat: true,
+      trpc: true,
+    };
+    expect(JSON.parse(encodeFrame(legacy)) as HelloFrame).not.toHaveProperty(
+      "trpc",
+    );
+    expect((JSON.parse(encodeFrame(modern)) as HelloFrame).trpc).toBe(true);
   });
 });

@@ -31,7 +31,7 @@ export const mcpApi = {
         queryFn:
           options?.enabled === false
             ? skipToken
-            : () => transport.rpc("mcp", "servers", { scope }),
+            : () => transport.trpc.mcp.servers.query({ scope }),
         staleTime: 0,
         meta: { errorPolicy: options?.errorPolicy ?? ("inline" as const) },
       }),
@@ -44,7 +44,7 @@ export const mcpApi = {
     ) =>
       etaMutationOptions(transport, {
         mutationFn: (vars: McpArgs["saveServer"]) =>
-          transport.rpc("mcp", "saveServer", vars),
+          transport.trpc.mcp.saveServer.mutate(vars),
         invalidates: (
           _data: McpResults["saveServer"],
           vars: McpArgs["saveServer"],
@@ -58,7 +58,7 @@ export const mcpApi = {
     ) =>
       etaMutationOptions(transport, {
         mutationFn: (vars: McpArgs["deleteServer"]) =>
-          transport.rpc("mcp", "deleteServer", vars),
+          transport.trpc.mcp.deleteServer.mutate(vars),
         invalidates: (
           _data: McpResults["deleteServer"],
           vars: McpArgs["deleteServer"],
@@ -69,14 +69,14 @@ export const mcpApi = {
     login: (transport: ApiTransport) =>
       etaMutationOptions(transport, {
         mutationFn: (vars: McpArgs["login"]) =>
-          transport.rpc("mcp", "login", vars),
+          transport.trpc.mcp.login.mutate(vars),
         errorPolicy: "global" as const,
       }),
 
     completeLogin: (transport: ApiTransport) =>
       etaMutationOptions(transport, {
         mutationFn: (vars: McpArgs["completeLogin"]) =>
-          transport.rpc("mcp", "completeLogin", vars),
+          transport.trpc.mcp.completeLogin.mutate(vars),
         invalidates: [queryKeys.mcp.serversAll()],
         errorPolicy: "global" as const,
       }),
@@ -84,14 +84,14 @@ export const mcpApi = {
     reconnect: (transport: ApiTransport) =>
       etaMutationOptions(transport, {
         mutationFn: (vars: McpArgs["reconnect"]) =>
-          transport.rpc("mcp", "reconnect", vars),
+          transport.trpc.mcp.reconnect.mutate(vars),
         errorPolicy: "global" as const,
       }),
 
     logout: (transport: ApiTransport) =>
       etaMutationOptions(transport, {
         mutationFn: (vars: McpArgs["logout"]) =>
-          transport.rpc("mcp", "logout", vars),
+          transport.trpc.mcp.logout.mutate(vars),
         invalidates: [queryKeys.mcp.serversAll()],
         errorPolicy: "global" as const,
       }),

@@ -64,7 +64,7 @@ function MutationsHarness(props: {
   const arrayInvalidateMutation = useMutation(() =>
     etaMutationOptions(transport, {
       mutationFn: async () =>
-        transport.rpc("tasks", "cancelWatch", { taskId: "t1" }),
+        transport.trpc.tasks.cancelWatch.mutate({ taskId: "t1" }),
       invalidates: [["counter"]],
       errorPolicy: "inline",
     }),
@@ -74,7 +74,7 @@ function MutationsHarness(props: {
     etaMutationOptions(transport, {
       mutationFn: async () => {
         props.setErrorKind("inline");
-        return transport.rpc("tasks", "cancelWatch", { taskId: "t1" });
+        return transport.trpc.tasks.cancelWatch.mutate({ taskId: "t1" });
       },
       errorPolicy: "inline",
     }),
@@ -84,7 +84,7 @@ function MutationsHarness(props: {
     etaMutationOptions(transport, {
       mutationFn: async () => {
         props.setErrorKind("silentWire");
-        return transport.rpc("tasks", "cancelWatch", { taskId: "t1" });
+        return transport.trpc.tasks.cancelWatch.mutate({ taskId: "t1" });
       },
       errorPolicy: "silent",
     }),

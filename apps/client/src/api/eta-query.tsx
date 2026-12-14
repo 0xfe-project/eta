@@ -30,6 +30,11 @@ import {
   problemText,
 } from "../services/problem-text";
 import { settled } from "../shared/pending";
+import {
+  isTrpcHttpDisabledForHost,
+  isTrpcHttpProbedForHost,
+  probeTrpcCapabilityForHost,
+} from "./trpc";
 
 export type ErrorPolicy = "global" | "inline" | "silent";
 
@@ -47,9 +52,15 @@ export interface OriginClientLifecycle {
 }
 
 type HostInstance = ReturnType<typeof useHost>;
-type RuntimeHost = Pick<ReturnType<typeof createHost>, "state" | "paused"> & {
-  attachEffect?: (run: () => void) => void;
-};
+type RuntimeHost = Pick<ReturnType<typeof createHost>, "state" | "paused"> &
+  Partial<
+    Pick<
+      ReturnType<typeof createHost>,
+      "address" | "subscriptionWire" | "hasConnected"
+    >
+  > & {
+    attachEffect?: (run: () => void) => void;
+  };
 
 export interface ScopedQueryClient {
   (): QueryClient;
@@ -131,9 +142,31 @@ export function bindHostToQueryRuntime(host: RuntimeHost): () => void {
   let disposed = false;
 
   const syncOnline = () => {
-    const online =
-      (host.state?.().status ?? "open") === "open" &&
-      !(host.paused?.() ?? false);
+    const wireState = host.state?.();
+    const status = wireState?.status ?? "open";
+    const isPaused = host.paused?.() ?? false;
+    const address = host.address?.();
+    const wsSeenHello = status === "open" || (host.hasConnected?.() ?? false);
+    const hasHttpCapability =
+      (wireState?.supportsTrpc === true ||
+        (!wsSeenHello && isTrpcHttpProbedForHost(host))) &&
+      !isTrpcHttpDisabledForHost(host);
+
+    if (
+      address?.origin &&
+      !isPaused &&
+      !hasHttpCapability &&
+      !wsSeenHello &&
+      !disposed
+    ) {
+      void probeTrpcCapabilityForHost(host);
+    }
+
+    const canUseHttpWhileWsDown =
+      hasHttpCapability &&
+      !isPaused &&
+      (status === "connecting" || status === "reconnecting");
+    const online = (status === "open" && !isPaused) || canUseHttpWhileWsDown;
     if (!disposed && activeHostToken === token) {
       onlineManager.setOnline(online);
     }

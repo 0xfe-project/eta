@@ -218,6 +218,12 @@ export {
   type WireServer,
   type WireServerOptions,
 } from "./transport";
+export {
+  createEtaTrpcHandler,
+  createEtaTrpcRouter,
+  type EtaAppRouter,
+  type EtaTrpcContext,
+} from "./trpc";
 
 export {
   type FrameSink,

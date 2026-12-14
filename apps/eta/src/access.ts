@@ -37,6 +37,7 @@ import {
   INSTALL_DOWNLOAD_PATH,
   INSTALL_SCRIPT_PATH,
   LINK_PATH,
+  TRPC_PATH,
   WELL_KNOWN_HOST_PATH,
 } from "@eta/client-contracts";
 
@@ -370,7 +371,9 @@ export function createAccess(options: AccessOptions): Access {
         });
       }
 
-      if (url.pathname === "/ws" && !originAllowed(request)) {
+      const isTrpcPath =
+        url.pathname === TRPC_PATH || url.pathname.startsWith(`${TRPC_PATH}/`);
+      if ((url.pathname === "/ws" || isTrpcPath) && !originAllowed(request)) {
         return refuse(403, "origin not allowed");
       }
       if (gate === undefined) return undefined;
@@ -380,7 +383,7 @@ export function createAccess(options: AccessOptions): Access {
       // cannot follow a redirect, so this is for pages; a socket brings the cookie, a bearer or
       // `X-Eta-Token`.
       const offered = url.searchParams.get("token");
-      if (offered !== null && url.pathname !== "/ws") {
+      if (offered !== null && url.pathname !== "/ws" && !isTrpcPath) {
         if (!matches(offered, gate.token)) return refuse(401, "unauthorized");
         url.searchParams.delete("token");
         return new Response(null, {

@@ -69,6 +69,10 @@ export interface HostDatabaseFailure {
 
 /** Same-origin `POST` endpoint that trades a Bearer token for the session cookie (`204 No Content`). */
 export const AUTH_SESSION_PATH = "/auth/session";
+/** tRPC HTTP endpoint mounted alongside `/ws` on hosts whose `hello` advertises `trpc: true`. */
+export const TRPC_PATH = "/trpc";
+/** Header on `/.well-known/eta/host` (`"1"`) enabling cold-start tRPC capability discovery before `/ws`. */
+export const TRPC_CAPABILITY_HEADER = "x-eta-trpc";
 
 /**
  * The link's own version: what both sides must agree on to talk at all. It moves only when a

@@ -1,17 +1,9 @@
-import type {
-  RpcAction,
-  RpcArgs,
-  RpcResult,
-  RpcTarget,
-} from "@eta/client-contracts/rpc";
+import type { EtaTrpcClient } from "./trpc";
 import { useHost } from "../services/host";
 import { ensureEtaQueryBridge } from "./eta-query";
+import { createEtaTrpcClient } from "./trpc";
 
 ensureEtaQueryBridge();
-
-interface RpcCallOptions {
-  timeoutMs?: number;
-}
 
 interface HttpRequestInit extends RequestInit {
   timeoutMs?: number;
@@ -23,12 +15,7 @@ type HostInstance = ReturnType<typeof useHost>;
 
 export interface ApiTransport {
   host: HostInstance;
-  rpc: <T extends RpcTarget, A extends RpcAction<T>>(
-    target: T,
-    action: A,
-    args: RpcArgs<T, A>,
-    options?: RpcCallOptions,
-  ) => Promise<RpcResult<T, A>>;
+  trpc: EtaTrpcClient;
   http: (path: string, init?: HttpRequestInit) => Promise<Response>;
 }
 
@@ -55,19 +42,9 @@ function normalizeHeaders(
   return out;
 }
 
-/** Creates a typed RPC + authenticated HTTP transport bound to `host`. */
+/** Creates a typed tRPC + authenticated HTTP transport bound to `host`. */
 export function createTransport(host: HostInstance): ApiTransport {
-  function rpc<T extends RpcTarget, A extends RpcAction<T>>(
-    target: T,
-    action: A,
-    args: RpcArgs<T, A>,
-    options?: RpcCallOptions,
-  ): Promise<RpcResult<T, A>> {
-    return host.call<RpcResult<T, A>>(target, action, args, {
-      timeoutMs: options?.timeoutMs,
-      silent: true,
-    });
-  }
+  const trpc = createEtaTrpcClient(host, { defaultSilent: true });
 
   async function http(path: string, init?: HttpRequestInit): Promise<Response> {
     const address = host.address();
@@ -109,7 +86,7 @@ export function createTransport(host: HostInstance): ApiTransport {
     return response;
   }
 
-  return { host, rpc, http };
+  return { host, trpc, http };
 }
 
 /** Component hook returning a typed transport for the current Eta host. */
