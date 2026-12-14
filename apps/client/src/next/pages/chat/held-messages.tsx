@@ -556,7 +556,7 @@ function CollapseToggle(props: {
 }
 
 /**
- * Next UI floating queue & outbox panel above the composer:
+ * Next UI in-flow queue & outbox card above the composer:
  * - Held messages waiting on busy agents (`timeline.held`) with Pull back to edit & Delete
  * - Outgoing / failed deliveries (`deliveries`) with waitsFor status, Retry, Edit, and Discard
  * - Auto-collapses when 2+ queued/in-flight items accumulate while keeping failed cards visible
@@ -653,11 +653,9 @@ export function NextHeldMessages(props: {
         role="list"
         accessibilityLabel={uiText("queueLane")}
         style={{
-          ...nextElevation(c()).popoverStyle,
-          backgroundColor: nextElevation(c()).card,
+          ...nextElevation(c()).cardStyle,
           borderRadius: radius.lg,
           overflow: "hidden",
-          pointerEvents: "auto",
         }}
       >
         <If when={notice()}>
