@@ -312,7 +312,7 @@ function PaletteRow(props: {
       case "agent":
         return (
           <>
-            <WinkfoldAvatar seed={item.agent.id} size={rowAvatarSize} />
+            <WinkfoldAvatar id={item.agent.id} size={rowAvatarSize} />
             <LitText
               text={item.agent.name}
               query={props.query}

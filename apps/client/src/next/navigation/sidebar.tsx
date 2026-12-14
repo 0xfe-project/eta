@@ -30,6 +30,7 @@ import { PaneHandle } from "../../app/split-pane";
 import { uiText, useText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { resolveAgentAvatarSeed } from "../../shared/etavatar";
 import { buildInboxItems } from "../../shared/inbox-items";
 import { messageTime } from "../../shared/message-time";
 import {
@@ -513,7 +514,7 @@ function GroupChatRow(props: {
   const seeds = () =>
     props.group.participants
       .slice(0, 3)
-      .map((p) => host.agent(p.agentId)?.name ?? p.agentId);
+      .map((p) => resolveAgentAvatarSeed(host, p.agentId));
   const time = () =>
     relativeTime(
       Math.max(props.group.lastMessageAt ?? 0, props.group.updatedAt),
@@ -588,9 +589,7 @@ function CollapsedGroupRow(props: {
   const el = () => nextElevation(c());
   const leadSeed = () => {
     const first = props.group.participants[0];
-    return first
-      ? (host.agent(first.agentId)?.name ?? first.agentId)
-      : props.group.id;
+    return first ? resolveAgentAvatarSeed(host, first.agentId) : props.group.id;
   };
   const working = () =>
     props.group.participants.some((p) => p.status !== "idle");

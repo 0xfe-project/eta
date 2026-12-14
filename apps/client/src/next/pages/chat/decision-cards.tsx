@@ -534,7 +534,8 @@ export function NextQuestionCard(props: {
               }
               else={
                 <WinkfoldAvatar
-                  seed={props.interaction.agentId ?? "question"}
+                  id={props.interaction.agentId}
+                  seed={props.interaction.agentId ? undefined : "question"}
                   size={avatar.sm}
                   shape="circle"
                 />
@@ -1032,7 +1033,7 @@ export function NextTaskDraftModal(props: {
           >
             <If when={assigneeId()}>
               {(aid) => (
-                <WinkfoldAvatar seed={aid()} size={avatar.sm} shape="circle" />
+                <WinkfoldAvatar id={aid()} size={avatar.sm} shape="circle" />
               )}
             </If>
             <NextText variant="caption" tone="mutedInk">

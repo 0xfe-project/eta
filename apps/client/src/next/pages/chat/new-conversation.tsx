@@ -246,7 +246,7 @@ export function NextNewConversation(props: {
                       }}
                     >
                       <WinkfoldAvatar
-                        seed={agent().id}
+                        id={agent().id}
                         size={avatar.sm}
                         shape="circle"
                       />

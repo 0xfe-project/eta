@@ -65,7 +65,7 @@ const modalMaxListHeight = 280;
  * times so async `context` ring updates never unmount or blank out the avatar on macOS/Web.
  */
 function ContextRingAvatar(props: {
-  seed: string;
+  id: string;
   pct: number | null;
   working: boolean;
 }) {
@@ -120,7 +120,7 @@ function ContextRingAvatar(props: {
           }
         }}
       />
-      <WinkfoldAvatar seed={props.seed} size={cardAvatarSize} />
+      <WinkfoldAvatar id={props.id} size={cardAvatarSize} />
     </View>
   );
 }
@@ -224,7 +224,7 @@ function MemberInspectModal(props: {
         maxHeight: "100%",
       }}
       headerLeading={
-        <WinkfoldAvatar seed={props.member.agentId} size={inspectAvatarSize} />
+        <WinkfoldAvatar id={props.member.agentId} size={inspectAvatarSize} />
       }
       onClose={props.onClose}
     >
@@ -555,7 +555,7 @@ export function InviteAgentsModal(props: {
                   }}
                 >
                   <View style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}>
-                    <WinkfoldAvatar seed={agent().id} size={cardAvatarSize} />
+                    <WinkfoldAvatar id={agent().id} size={cardAvatarSize} />
                     <NextText variant="small" weight={weight.medium} lines={1}>
                       {agent().name}
                     </NextText>
@@ -780,7 +780,7 @@ function MemberCard(props: {
       >
         <View style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}>
           <ContextRingAvatar
-            seed={props.member.agentId}
+            id={props.member.agentId}
             pct={ctxPct()}
             working={working()}
           />

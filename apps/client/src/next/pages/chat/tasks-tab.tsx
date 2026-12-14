@@ -20,6 +20,7 @@ import {
   taskRunBadge,
   taskStatusLabel,
 } from "../../../shared/chat-helpers";
+import { resolveAgentAvatarSeed } from "../../../shared/etavatar";
 import { setTaskPanelSort, taskPanelSort } from "../../../shared/panel-sort";
 import {
   isTaskClosed,
@@ -665,7 +666,8 @@ function DockedTaskDetail(props: {
                   }}
                 >
                   <WinkfoldAvatar
-                    seed={item().createdBy.agentId ?? "user"}
+                    id={item().createdBy.agentId}
+                    seed={item().createdBy.agentId ? undefined : "user"}
                     size={avatar.sm}
                     shape="circle"
                   />
@@ -806,7 +808,7 @@ function DockedTaskDetail(props: {
                   entries={activity()}
                   runs={item().runs}
                   createdBy={item().createdBy}
-                  fallbackSeed={execId() ?? "agent"}
+                  fallbackSeed={resolveAgentAvatarSeed(host, execId())}
                   compact
                   onSelectTask={props.onSelectTask}
                   onPreviewArtifact={(art) => previewArtifact.set(art)}
@@ -1171,7 +1173,7 @@ function DockedTaskDetail(props: {
                     nextRunAt={nextAt()}
                     session={liveRun().sessionId}
                     senderName={senderName()}
-                    avatarSeed={aid()}
+                    avatarSeed={resolveAgentAvatarSeed(host, aid())}
                     onClose={() => inspectingRun.set(undefined)}
                   />
                 );
@@ -1268,7 +1270,7 @@ function TaskTreeRow(props: {
         </NextText>
         <If when={execId()}>
           {(aid) => (
-            <WinkfoldAvatar seed={aid()} size={rowAvatarSize} shape="circle" />
+            <WinkfoldAvatar id={aid()} size={rowAvatarSize} shape="circle" />
           )}
         </If>
       </View>

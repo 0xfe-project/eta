@@ -6,6 +6,7 @@ import type {
 import { cleanup, effect, signal, View } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { follow, followSession, useHost } from "../../../services/host";
+import { resolveAgentAvatarSeed } from "../../../shared/etavatar";
 import {
   activeTaskRun,
   latestExecutorRun,
@@ -201,7 +202,7 @@ export function NextTaskLiveRunStrip(props: {
               nextRunAt={nextAt()}
               session={liveRun().sessionId}
               senderName={runAgentName(liveRun())}
-              avatarSeed={runAgentId(liveRun())}
+              avatarSeed={resolveAgentAvatarSeed(host, runAgentId(liveRun()))}
               onClose={() => inspecting.set(undefined)}
             />
           );

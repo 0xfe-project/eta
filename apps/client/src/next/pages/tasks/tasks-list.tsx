@@ -333,7 +333,7 @@ export function NextTasksList(props: {
                                   <If when={execId()}>
                                     {(aid) => (
                                       <WinkfoldAvatar
-                                        seed={aid()}
+                                        id={aid()}
                                         size={avatar.sm}
                                         shape="circle"
                                       />

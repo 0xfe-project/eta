@@ -275,7 +275,7 @@ export function buildNextLeaderboardRows(options: {
       return {
         key: item.agentId ?? "__unassigned__",
         label,
-        seed: resolved ?? item.agentId ?? "unassigned",
+        seed: item.agentId ?? "unassigned",
         value: pickValue(item.cost, item.total),
         total: item.total,
         requests: item.requests,

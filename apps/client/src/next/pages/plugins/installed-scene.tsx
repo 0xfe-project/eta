@@ -1740,7 +1740,7 @@ export function InstalledScene(props: {
                                   }}
                                 >
                                   <WinkfoldAvatar
-                                    seed={ag().name}
+                                    id={ag().id}
                                     size={avatar.sm}
                                   />
                                   <NextText

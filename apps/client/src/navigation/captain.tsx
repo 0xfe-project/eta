@@ -5,6 +5,7 @@ import { avatar, space } from "../components/tokens";
 import { uiText, useText } from "../i18n";
 import { messageTime } from "../pages/chat/message-time";
 import { useHost } from "../services/host";
+import { resolveCaptainAvatarSeed } from "../shared/etavatar";
 import { CaptainContextRing } from "./captain-context-ring";
 
 /** A group row's height (chat-list-rows `groupRowHeight.regular`). */
@@ -14,7 +15,7 @@ const railCaptainHeight = 80;
 
 export function CaptainFace(props: { size: number }) {
   const host = useHost();
-  return <AgentFace id={host.captain()?.id ?? "Captain"} size={props.size} />;
+  return <AgentFace seed={resolveCaptainAvatarSeed(host)} size={props.size} />;
 }
 
 export function CaptainCard(props: {

@@ -247,6 +247,7 @@ try {
             github: "huacnlee/nsh-platform-harmonyos",
             tag: "v0.8.1",
           },
+          etavatar: meta.dependencies.etavatar,
           "nsh-browsers": meta.dependencies["nsh-browsers"],
           "nsh-directories": meta.dependencies["nsh-directories"],
           "nsh-fonts": meta.dependencies["nsh-fonts"],
