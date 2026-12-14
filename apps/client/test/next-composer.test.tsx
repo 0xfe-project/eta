@@ -347,3 +347,184 @@ test("NextHeldMessages action buttons render visible surfaces, flush left alignm
     }
   }
 });
+
+test("NextHeldMessages floats above composer with 0px layout-height impact and auto-collapses at 2+ items", async () => {
+  const storageKey = 'eta.composer.v2.["http://example.invalid","conv-1"]';
+  const app = await open(fixture, {
+    platform: "macos",
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+    storage: {
+      [storageKey]: JSON.stringify({
+        doc: null,
+        uploads: {},
+        outgoing: [
+          {
+            id: "fail-keep",
+            text: "Always visible failed delivery",
+            attachments: [],
+            failure: "Simulated send failure",
+            at: Date.now(),
+          },
+        ],
+      }),
+    },
+  });
+
+  await app.waitFor("id:next-held-messages");
+  await app.waitFor("id:next-outbox-item-fail-keep");
+
+  // Clear failed item first so we can measure true 0-item baseline.
+  await app.press("id:next-outbox-discard-fail-keep");
+  await app.waitUntil(() => !app.shows("id:next-outbox-item-fail-keep"));
+
+  // 0 queued items: NextHeldMessages renders nothing; capture baseline composer & stream heights.
+  await app.press("id:set-held-0");
+  await app.waitUntil(() => !app.shows("id:next-held-messages"));
+
+  const composer0 = app.layout("id:next-chat-composer")!;
+  const stream0 = app.layout("id:next-chat-stream")!;
+  const col0 = app.layout("id:next-composer-col")!;
+
+  const assertZeroHeightImpactAndFloating = () => {
+    const composer = app.layout("id:next-chat-composer")!;
+    const stream = app.layout("id:next-chat-stream")!;
+    const held = app.layout("id:next-held-messages")!;
+    const col = app.layout("id:next-composer-col")!;
+    expect(Math.abs(composer.height - composer0.height)).toBeLessThan(0.5);
+    expect(Math.abs(stream.height - stream0.height)).toBeLessThan(0.5);
+    expect(Math.abs(col.y - col0.y)).toBeLessThan(0.5);
+    expect(held.y + held.height).toBeLessThanOrEqual(col.y - space[8] + 0.5);
+  };
+
+  // 1 queued item: shown directly with no collapse bar, floating above composer with 0px impact.
+  await app.press("id:set-held-1");
+  await app.waitFor("id:next-held-item-held-1");
+  expect(app.shows("id:next-held-collapse-toggle")).toBe(false);
+  assertZeroHeightImpactAndFloating();
+
+  // 2 queued items: auto-collapses to first card + "+1 more queued" toggle.
+  await app.press("id:set-held-2");
+  await app.waitFor("id:next-held-collapse-toggle");
+  expect(app.shows("id:next-held-item-held-1")).toBe(true);
+  expect(app.shows("id:next-held-item-held-2")).toBe(false);
+  expect(app.texts()).toContain("+1 more queued");
+  expect(app.texts()).toContain("Expand");
+  assertZeroHeightImpactAndFloating();
+
+  // 3 queued items: auto-collapses to first card + "+2 more queued" toggle.
+  await app.press("id:set-held-3");
+  await app.waitFor("text:+2 more queued");
+  expect(app.shows("id:next-held-item-held-1")).toBe(true);
+  expect(app.shows("id:next-held-item-held-2")).toBe(false);
+  expect(app.shows("id:next-held-item-held-3")).toBe(false);
+  assertZeroHeightImpactAndFloating();
+
+  // Hovering collapse toggle introduces 0px layout jitter.
+  const toggleBefore = {
+    "id:next-held-collapse-toggle": app.layout("id:next-held-collapse-toggle")!,
+    "id:next-held-messages": app.layout("id:next-held-messages")!,
+  };
+  await app.hover("id:next-held-collapse-toggle");
+  assertNoHoverJitter(toggleBefore, {
+    "id:next-held-collapse-toggle": app.layout("id:next-held-collapse-toggle")!,
+    "id:next-held-messages": app.layout("id:next-held-messages")!,
+  });
+
+  // Expand -> shows all 3 cards inside scroll container and header "3 queued messages · Collapse".
+  await app.press("id:next-held-collapse-toggle");
+  await app.waitFor("id:next-held-scroll");
+  expect(app.shows("id:next-held-item-held-1")).toBe(true);
+  expect(app.shows("id:next-held-item-held-2")).toBe(true);
+  expect(app.shows("id:next-held-item-held-3")).toBe(true);
+  expect(app.texts()).toContain("3 queued messages");
+  expect(app.texts()).toContain("Collapse");
+  assertZeroHeightImpactAndFloating();
+
+  // Collapse again -> hides items 2-3.
+  await app.press("id:next-held-collapse-toggle");
+  await app.waitUntil(() => !app.shows("id:next-held-item-held-2"));
+  expect(app.shows("id:next-held-item-held-1")).toBe(true);
+  expect(app.shows("id:next-held-item-held-3")).toBe(false);
+  expect(app.texts()).toContain("+2 more queued");
+
+  // 5 queued items expanded -> capped at maxHeight 280px and still 0px height impact.
+  await app.press("id:set-held-5");
+  await app.waitFor("text:+4 more queued");
+  await app.press("id:next-held-collapse-toggle");
+  await app.waitFor("id:next-held-scroll");
+  expect(app.shows("id:next-held-item-held-5")).toBe(true);
+  expect(app.layout("id:next-held-scroll")!.height).toBeLessThanOrEqual(280.5);
+  assertZeroHeightImpactAndFloating();
+
+  // Draining back to 1 item hides the toggle and resets expanded state so growing to 3 auto-collapses.
+  await app.press("id:set-held-1");
+  await app.waitUntil(() => !app.shows("id:next-held-collapse-toggle"));
+  expect(app.shows("id:next-held-item-held-1")).toBe(true);
+
+  await app.press("id:set-held-3");
+  await app.waitFor("id:next-held-collapse-toggle");
+  expect(app.shows("id:next-held-item-held-2")).toBe(false);
+  expect(app.shows("id:next-held-item-held-3")).toBe(false);
+  expect(app.texts()).toContain("+2 more queued");
+});
+
+test("NextHeldMessages keeps failed outbox visible while auto-collapsed and allows @mention popover above queue", async () => {
+  const storageKey = 'eta.composer.v2.["http://example.invalid","conv-1"]';
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+    storage: {
+      [storageKey]: JSON.stringify({
+        doc: null,
+        uploads: {},
+        outgoing: [
+          {
+            id: "fail-1",
+            text: "Failed message stays visible",
+            attachments: [],
+            failure: "Simulated send failure",
+            at: Date.now(),
+          },
+        ],
+      }),
+    },
+  });
+
+  await app.waitFor("id:next-held-messages");
+  await app.press("id:set-held-3");
+  await app.waitFor("text:+2 more queued");
+
+  // Failed delivery stays visible outside the collapsed fold.
+  expect(app.shows("id:next-outbox-item-fail-1")).toBe(true);
+  expect(app.shows("id:next-held-item-held-1")).toBe(true);
+  expect(app.shows("id:next-held-item-held-2")).toBe(false);
+
+  // @mention popover still opens and inserts cleanly while floating queue is present.
+  await app.type("id:next-composer-input", "Ping @fa");
+  await app.waitFor("label:Mention Fable");
+  await app.press("label:Mention Fable");
+  await app.waitUntil(() => !app.shows("role:listbox"));
+  expect(app.texts().join("\n")).toContain("@Fable");
+});
+
+test("NextHeldMessages collapse toggle uses localized Chinese strings in zh-CN", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "zh-CN",
+  });
+
+  await app.waitFor("id:next-held-messages");
+  await app.press("id:set-held-3");
+  await app.waitFor("id:next-held-collapse-toggle");
+  expect(app.texts()).toContain("还有 2 条排队消息");
+  expect(app.texts()).toContain("展开");
+
+  await app.press("id:next-held-collapse-toggle");
+  await app.waitFor("id:next-held-scroll");
+  expect(app.texts()).toContain("共 3 条排队消息");
+  expect(app.texts()).toContain("收起");
+});

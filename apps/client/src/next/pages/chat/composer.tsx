@@ -58,7 +58,8 @@ function NextComposerSession(props: NextComposerProps) {
 
 /**
  * Floating docked desktop Chat composer matching concept v73:
- * - Blocked banner (archived / empty), NextHeldMessages queue/outbox bar, recipient bar
+ * - Floating NextHeldMessages queue/outbox panel anchored above the column,
+ *   blocked banner (archived / empty), recipient bar
  * - Elevated tonal composer card backed by shared eta-editor (`ChatInputField`)
  *   with Markdown list continuation, code blocks, @/# mentions, quotes, drafts, and + attachments.
  */
@@ -134,6 +135,41 @@ function NextComposerBody(
           gap: space[8],
         }}
       >
+        <View
+          testID="next-held-float"
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: "100%",
+            paddingBottom: space[8],
+            zIndex: 1,
+            pointerEvents: "box-none",
+          }}
+        >
+          <NextHeldMessages
+            messages={props.held ?? []}
+            sending={shownSending()}
+            conversationId={props.conversationId}
+            onPullBack={input.pullBack}
+            onRetry={(id) =>
+              retryOutgoing(
+                props.store,
+                host,
+                props.origin,
+                props.conversationId,
+                id,
+              )
+            }
+            onEdit={input.restore}
+            onDiscard={(id) => {
+              void props.store.edit({ outgoing: input.removeOutgoing(id) });
+              input.editor.focus();
+            }}
+            onSettled={() => input.editor.focus()}
+          />
+        </View>
+
         <If when={props.blocked}>
           <View
             testID="next-composer-blocked"
@@ -185,28 +221,6 @@ function NextComposerBody(
             </If>
           </View>
         </If>
-
-        <NextHeldMessages
-          messages={props.held ?? []}
-          sending={shownSending()}
-          conversationId={props.conversationId}
-          onPullBack={input.pullBack}
-          onRetry={(id) =>
-            retryOutgoing(
-              props.store,
-              host,
-              props.origin,
-              props.conversationId,
-              id,
-            )
-          }
-          onEdit={input.restore}
-          onDiscard={(id) => {
-            void props.store.edit({ outgoing: input.removeOutgoing(id) });
-            input.editor.focus();
-          }}
-          onSettled={() => input.editor.focus()}
-        />
 
         <If when={isGroup() && props.members.length > 0}>
           <View
@@ -291,6 +305,8 @@ function NextComposerBody(
         <View
           style={{
             position: "relative",
+            // design-value: stack composer card and its @/# mention popover above the floating queue (zIndex 1)
+            zIndex: 2,
             ...nextElevation(c()).popoverStyle,
             borderRadius: radius.lg,
             paddingTop: space[8],

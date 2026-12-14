@@ -5,13 +5,15 @@ import type {
 } from "@eta/client-contracts";
 import type { ViewStyle } from "nsh";
 import type { Outgoing } from "../../../shared/composer-draft";
+import type { QueuedItem } from "../../../shared/held-queue";
 import type { Delivery } from "../../../shared/outbox";
 import type { light } from "../../../shared/theme";
 import { fileSize } from "@eta/client-contracts/composer-draft";
-import { effect, keymap, signal, View } from "nsh";
+import { computed, effect, keymap, signal, untracked, View } from "nsh";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import { partitionHeldQueue } from "../../../shared/held-queue";
 import {
   attachmentsOf,
   formatWaitingNames,
@@ -26,9 +28,10 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextText } from "../../ui";
+import { KubaiIcon, NextScroll, NextText } from "../../ui";
 
 const MAX_NAMES = 3;
+const expandedListMaxHeight = 280;
 
 type Busy = "pull" | "drop";
 
@@ -118,6 +121,31 @@ export function heldActionButtonStyles(
   }
 }
 
+function collapseToggleStyles(c: typeof light): {
+  style: ViewStyle;
+  hoverStyle: ViewStyle;
+} {
+  const el = nextElevation(c);
+  return {
+    style: {
+      ...row,
+      justifyContent: "space-between",
+      gap: space[8],
+      height: control.md,
+      paddingHorizontal: space[12],
+      borderRadius: radius.md,
+      borderWidth: border.hair,
+      backgroundColor: el.isDark ? el.card : c.canvas,
+      borderColor: el.isDark ? el.cardBorder : c.border,
+      cursor: "pointer",
+    },
+    hoverStyle: {
+      backgroundColor: el.isDark ? el.cardHover : c.selected,
+      borderColor: el.isDark ? el.cardBorderHover : c.strong,
+    },
+  };
+}
+
 function spoken(
   key:
     | "queueLabel"
@@ -168,10 +196,360 @@ function AttachmentChips(props: { files: readonly AttachmentView[] }) {
   );
 }
 
+function HeldMessageCard(props: {
+  id: string;
+  message: MessageView;
+  index: number;
+  total: number;
+  busy: { id: string; kind: Busy } | undefined;
+  formatNames: (ids: readonly string[]) => string;
+  onTake: (message: MessageView, kind: Busy) => void;
+}) {
+  const c = colors();
+  const id = props.id;
+  const focused = signal(false);
+  const mine = () =>
+    props.busy?.id === id ? props.busy.kind : (undefined as Busy | undefined);
+  const names = () => props.formatNames(heldWokeIds(props.message));
+  const files = () => attachmentsOf(props.message);
+
+  effect(() => {
+    if (!focused()) return;
+    return keymap.bind(
+      {
+        e: () => props.onTake(props.message, "pull"),
+        delete: () => props.onTake(props.message, "drop"),
+      },
+      { when: "always" },
+    );
+  });
+
+  const head = () => {
+    const kind = mine();
+    const where =
+      props.index === 0
+        ? uiText("queueWaitsFor", { names: names() })
+        : uiText("queueAfterPrevious");
+    const doing =
+      kind === "pull"
+        ? ` · ${uiText("queuePulling")}`
+        : kind === "drop"
+          ? ` · ${uiText("queueDropping")}`
+          : "";
+    return `${uiText("queueQueued")} · ${where}${doing}`;
+  };
+
+  const actionBtn = (
+    testID: string,
+    label: string,
+    a11y: string,
+    tone: HeldActionTone,
+    press: () => void,
+  ) => {
+    const chrome = () => heldActionButtonStyles(c(), tone, Boolean(mine()));
+    return (
+      <View
+        testID={testID}
+        role="button"
+        accessibilityLabel={a11y}
+        accessibilityState={{ disabled: !!mine() }}
+        onPress={() => {
+          if (!mine()) press();
+        }}
+        hoverStyle={chrome().hoverStyle}
+        focusVisibleStyle={focusRing(c())}
+        style={chrome().style}
+      >
+        <NextText
+          variant="caption"
+          tone={chrome().textTone}
+          weight={chrome().textWeight}
+        >
+          {label}
+        </NextText>
+      </View>
+    );
+  };
+
+  return (
+    <View
+      testID={`next-held-item-${id}`}
+      focusable
+      onFocus={() => focused.set(true)}
+      onBlur={() => focused.set(false)}
+      accessibilityLabel={spoken("queueLabel", props.message.text, files())}
+      accessibilityState={{ busy: !!mine() }}
+      focusVisibleStyle={focusRing(c())}
+      style={{
+        ...nextElevation(c()).cardStyle,
+        borderRadius: radius.md,
+        paddingHorizontal: space[12],
+        paddingVertical: space[8],
+        gap: space[4],
+      }}
+    >
+      <View style={{ ...row, gap: space[8] }}>
+        <NextText variant="caption" tone="muted" lines={1} style={{ flex: 1 }}>
+          {head()}
+        </NextText>
+        <If when={props.total > 1 && !mine()}>
+          <NextText variant="caption" tone="faint">
+            {`${props.index + 1} / ${props.total}`}
+          </NextText>
+        </If>
+      </View>
+      <NextText variant="small" tone="ink" lines={2}>
+        {props.message.text}
+      </NextText>
+      <If when={files().length > 0}>
+        <AttachmentChips files={files()} />
+      </If>
+      <View style={{ ...row, paddingTop: space[4], gap: space[8] }}>
+        {actionBtn(
+          `next-held-pull-${id}`,
+          uiText("queuePullBack"),
+          spoken("queuePullBackLabel", props.message.text, files()),
+          "secondary",
+          () => props.onTake(props.message, "pull"),
+        )}
+        <View style={{ flex: 1 }} />
+        {actionBtn(
+          `next-held-drop-${id}`,
+          uiText("queueDrop"),
+          spoken("queueDropLabel", props.message.text, files()),
+          "destructive",
+          () => props.onTake(props.message, "drop"),
+        )}
+      </View>
+    </View>
+  );
+}
+
+function OutboxDeliveryCard(props: {
+  id: string;
+  delivery: Delivery;
+  formatNames: (ids: readonly string[]) => string;
+  onRetry: (id: string) => void;
+  onEdit: (message: Outgoing) => void;
+  onDiscard: (id: string) => void;
+}) {
+  const c = colors();
+  const id = props.id;
+  const names = () => props.formatNames(props.delivery.waitsFor);
+  const head = () => {
+    if (props.delivery.failure) {
+      return uiText("sendFailed", { reason: props.delivery.failure });
+    }
+    if (props.delivery.landed) {
+      return `${uiText("queueQueued")} · ${uiText("queueWaitsFor", { names: names() })}`;
+    }
+    if (props.delivery.waitsFor.length > 0) {
+      return `${uiText("sendingQueued")} · ${uiText("sendingWillQueue", { names: names() })}`;
+    }
+    return uiText("sendingMessage");
+  };
+
+  const actionLink = (
+    testID: string,
+    label: string,
+    tone: HeldActionTone,
+    press: () => void,
+  ) => {
+    const chrome = () => heldActionButtonStyles(c(), tone);
+    return (
+      <View
+        testID={testID}
+        role="button"
+        accessibilityLabel={label}
+        onPress={press}
+        hoverStyle={chrome().hoverStyle}
+        focusVisibleStyle={focusRing(c())}
+        style={chrome().style}
+      >
+        <NextText
+          variant="caption"
+          tone={chrome().textTone}
+          weight={chrome().textWeight}
+        >
+          {label}
+        </NextText>
+      </View>
+    );
+  };
+
+  return (
+    <View
+      testID={`next-outbox-item-${id}`}
+      accessibilityLabel={spoken(
+        props.delivery.failure
+          ? "sendFailedLabel"
+          : props.delivery.landed
+            ? "queueLabel"
+            : "sendingQueuedLabel",
+        props.delivery.message.text,
+        props.delivery.message.attachments,
+      )}
+      style={{
+        ...nextElevation(c()).cardStyle,
+        borderRadius: radius.md,
+        paddingHorizontal: space[12],
+        paddingVertical: space[8],
+        gap: space[4],
+        ...(props.delivery.failure
+          ? { backgroundColor: c().redFill }
+          : undefined),
+      }}
+    >
+      <NextText
+        variant="caption"
+        tone={props.delivery.failure ? "red" : "muted"}
+        lines={1}
+      >
+        {head()}
+      </NextText>
+      <View
+        style={{
+          gap: space[4],
+          opacity:
+            props.delivery.failure || props.delivery.landed ? 1 : opacity.muted,
+        }}
+      >
+        <NextText variant="small" tone="ink" lines={2}>
+          {props.delivery.message.text}
+        </NextText>
+        <If when={props.delivery.message.attachments.length > 0}>
+          <AttachmentChips files={props.delivery.message.attachments} />
+        </If>
+      </View>
+      <If when={props.delivery.failure}>
+        <View style={{ ...row, paddingTop: space[4], gap: space[8] }}>
+          {actionLink(
+            `next-outbox-retry-${id}`,
+            uiText("retry"),
+            "primary",
+            () => props.onRetry(id),
+          )}
+          {actionLink(
+            `next-outbox-edit-${id}`,
+            uiText("edit"),
+            "secondary",
+            () => props.onEdit(props.delivery.message),
+          )}
+          {actionLink(
+            `next-outbox-discard-${id}`,
+            uiText("discard"),
+            "destructiveOnTint",
+            () => props.onDiscard(id),
+          )}
+        </View>
+      </If>
+    </View>
+  );
+}
+
+function QueuedCards(props: {
+  items: readonly QueuedItem[];
+  heldTotal: number;
+  busy: { id: string; kind: Busy } | undefined;
+  formatNames: (ids: readonly string[]) => string;
+  onTake: (message: MessageView, kind: Busy) => void;
+  onRetry: (id: string) => void;
+  onEdit: (message: Outgoing) => void;
+  onDiscard: (id: string) => void;
+}) {
+  return (
+    <Each of={props.items} key={(item) => `${item.kind}:${item.id}`}>
+      {(item) => {
+        const initial = item();
+        if (initial.kind === "held") {
+          const heldItem = () => {
+            const next = item();
+            return next.kind === "held" ? next : initial;
+          };
+          return (
+            <HeldMessageCard
+              id={initial.id}
+              message={heldItem().message}
+              index={heldItem().heldIndex}
+              total={props.heldTotal}
+              busy={props.busy}
+              formatNames={props.formatNames}
+              onTake={props.onTake}
+            />
+          );
+        }
+        const sendingItem = () => {
+          const next = item();
+          return next.kind === "sending" ? next : initial;
+        };
+        return (
+          <OutboxDeliveryCard
+            id={initial.id}
+            delivery={sendingItem().delivery}
+            formatNames={props.formatNames}
+            onRetry={props.onRetry}
+            onEdit={props.onEdit}
+            onDiscard={props.onDiscard}
+          />
+        );
+      }}
+    </Each>
+  );
+}
+
+function CollapseToggle(props: {
+  collapsed: boolean;
+  count: number;
+  onToggle: () => void;
+}) {
+  const c = colors();
+  const chrome = () => collapseToggleStyles(c());
+  const label = () =>
+    props.collapsed
+      ? uiText("queueMoreCollapsed", { count: props.count })
+      : uiText("queueExpandedHeader", { count: props.count });
+  const action = () =>
+    uiText(props.collapsed ? "queueExpand" : "queueCollapse");
+  return (
+    <View
+      testID="next-held-collapse-toggle"
+      role="button"
+      accessibilityLabel={`${label()} · ${action()}`}
+      accessibilityState={{ expanded: !props.collapsed }}
+      onPress={props.onToggle}
+      hoverStyle={chrome().hoverStyle}
+      focusVisibleStyle={focusRing(c())}
+      style={chrome().style}
+    >
+      <NextText
+        variant="caption"
+        tone="mutedInk"
+        weight={weight.medium}
+        lines={1}
+        style={{ flex: 1 }}
+      >
+        {label()}
+      </NextText>
+      <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+        <NextText variant="caption" tone="muted" weight={weight.medium}>
+          {action()}
+        </NextText>
+        <KubaiIcon
+          name="down"
+          sm
+          tone="muted"
+          rotateDeg={props.collapsed ? 0 : 180}
+        />
+      </View>
+    </View>
+  );
+}
+
 /**
- * Next UI queue & outbox bar above the composer:
+ * Next UI floating queue & outbox panel above the composer:
  * - Held messages waiting on busy agents (`timeline.held`) with Pull back to edit & Delete
  * - Outgoing / failed deliveries (`deliveries`) with waitsFor status, Retry, Edit, and Discard
+ * - Auto-collapses when 2+ queued/in-flight items accumulate while keeping failed cards visible
  */
 export function NextHeldMessages(props: {
   messages: MessageView[];
@@ -187,10 +565,29 @@ export function NextHeldMessages(props: {
   const c = colors();
   const busy = signal<{ id: string; kind: Busy } | undefined>(undefined);
   const notice = signal("");
+  const expanded = signal(false);
+
   effect(() => {
     if (!notice()) return;
     const timer = setTimeout(() => notice.set(""), 6000);
     return () => clearTimeout(timer);
+  });
+
+  const partition = computed(() =>
+    partitionHeldQueue(props.messages, props.sending, expanded()),
+  );
+
+  let lastConversationId = props.conversationId;
+  effect(() => {
+    const convChanged = props.conversationId !== lastConversationId;
+    if (convChanged) lastConversationId = props.conversationId;
+    const canCollapse = partition().collapsible;
+    if (convChanged || !canCollapse) {
+      untracked(() => {
+        if (expanded()) expanded.set(false);
+        if (convChanged) notice.set("");
+      });
+    }
   });
 
   const nameOf = (agentId: string) => host.agent(agentId)?.name ?? agentId;
@@ -242,7 +639,16 @@ export function NextHeldMessages(props: {
         testID="next-held-messages"
         role="list"
         accessibilityLabel={uiText("queueLane")}
-        style={{ gap: space[4] }}
+        style={{
+          ...nextElevation(c()).popoverStyle,
+          backgroundColor: nextElevation(c()).isDark
+            ? nextElevation(c()).popover
+            : c().surface,
+          borderRadius: radius.lg,
+          padding: space[8],
+          gap: space[8],
+          pointerEvents: "auto",
+        }}
       >
         <If when={notice()}>
           <View
@@ -263,248 +669,69 @@ export function NextHeldMessages(props: {
           </View>
         </If>
 
-        <Each of={props.messages} key={(message) => message.id}>
-          {(message, index) => {
-            const id = message().id;
-            const focused = signal(false);
-            const mine = () =>
-              busy()?.id === id
-                ? busy()!.kind
-                : (undefined as Busy | undefined);
-            const names = () => formatNames(heldWokeIds(message()));
-            const files = () => attachmentsOf(message());
-            effect(() => {
-              if (!focused()) return;
-              return keymap.bind(
-                {
-                  e: () => void take(message(), "pull"),
-                  delete: () => void take(message(), "drop"),
-                },
-                { when: "always" },
-              );
-            });
-            const head = () => {
-              const kind = mine();
-              const where =
-                index() === 0
-                  ? uiText("queueWaitsFor", { names: names() })
-                  : uiText("queueAfterPrevious");
-              const doing =
-                kind === "pull"
-                  ? ` · ${uiText("queuePulling")}`
-                  : kind === "drop"
-                    ? ` · ${uiText("queueDropping")}`
-                    : "";
-              return `${uiText("queueQueued")} · ${where}${doing}`;
-            };
-            const actionBtn = (
-              testID: string,
-              label: string,
-              a11y: string,
-              tone: HeldActionTone,
-              press: () => void,
-            ) => {
-              const chrome = () =>
-                heldActionButtonStyles(c(), tone, Boolean(mine()));
-              return (
-                <View
-                  testID={testID}
-                  role="button"
-                  accessibilityLabel={a11y}
-                  accessibilityState={{ disabled: !!mine() }}
-                  onPress={() => {
-                    if (!mine()) press();
-                  }}
-                  hoverStyle={chrome().hoverStyle}
-                  focusVisibleStyle={focusRing(c())}
-                  style={chrome().style}
-                >
-                  <NextText
-                    variant="caption"
-                    tone={chrome().textTone}
-                    weight={chrome().textWeight}
-                  >
-                    {label}
-                  </NextText>
-                </View>
-              );
-            };
-            return (
-              <View
-                testID={`next-held-item-${id}`}
-                focusable
-                onFocus={() => focused.set(true)}
-                onBlur={() => focused.set(false)}
-                accessibilityLabel={spoken(
-                  "queueLabel",
-                  message().text,
-                  files(),
-                )}
-                accessibilityState={{ busy: !!mine() }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...nextElevation(c()).cardStyle,
-                  borderRadius: radius.md,
-                  paddingHorizontal: space[12],
-                  paddingVertical: space[8],
-                  gap: space[4],
-                }}
-              >
-                <View style={{ ...row, gap: space[8] }}>
-                  <NextText
-                    variant="caption"
-                    tone="muted"
-                    lines={1}
-                    style={{ flex: 1 }}
-                  >
-                    {head()}
-                  </NextText>
-                  <If when={props.messages.length > 1 && !mine()}>
-                    <NextText variant="caption" tone="faint">
-                      {`${index() + 1} / ${props.messages.length}`}
-                    </NextText>
-                  </If>
-                </View>
-                <NextText variant="small" tone="ink" lines={2}>
-                  {message().text}
-                </NextText>
-                <If when={files().length > 0}>
-                  <AttachmentChips files={files()} />
+        <If when={partition().queuedCount > 0}>
+          <If
+            when={partition().collapsible && expanded()}
+            else={
+              <View style={{ gap: space[4] }}>
+                <QueuedCards
+                  items={partition().visibleQueued}
+                  heldTotal={props.messages.length}
+                  busy={busy()}
+                  formatNames={formatNames}
+                  onTake={(message, kind) => void take(message, kind)}
+                  onRetry={props.onRetry}
+                  onEdit={props.onEdit}
+                  onDiscard={props.onDiscard}
+                />
+                <If when={partition().collapsible}>
+                  <CollapseToggle
+                    collapsed
+                    count={partition().hiddenCount}
+                    onToggle={() => expanded.set(true)}
+                  />
                 </If>
-                <View style={{ ...row, paddingTop: space[4], gap: space[8] }}>
-                  {actionBtn(
-                    `next-held-pull-${id}`,
-                    uiText("queuePullBack"),
-                    spoken("queuePullBackLabel", message().text, files()),
-                    "secondary",
-                    () => void take(message(), "pull"),
-                  )}
-                  <View style={{ flex: 1 }} />
-                  {actionBtn(
-                    `next-held-drop-${id}`,
-                    uiText("queueDrop"),
-                    spoken("queueDropLabel", message().text, files()),
-                    "destructive",
-                    () => void take(message(), "drop"),
-                  )}
-                </View>
               </View>
-            );
-          }}
-        </Each>
+            }
+          >
+            <View style={{ gap: space[4] }}>
+              <CollapseToggle
+                collapsed={false}
+                count={partition().queuedCount}
+                onToggle={() => expanded.set(false)}
+              />
+              <NextScroll
+                testID="next-held-scroll"
+                style={{ maxHeight: expandedListMaxHeight }}
+                contentStyle={{ gap: space[4], padding: space[2] }}
+                scrollbar={false}
+              >
+                <QueuedCards
+                  items={partition().visibleQueued}
+                  heldTotal={props.messages.length}
+                  busy={busy()}
+                  formatNames={formatNames}
+                  onTake={(message, kind) => void take(message, kind)}
+                  onRetry={props.onRetry}
+                  onEdit={props.onEdit}
+                  onDiscard={props.onDiscard}
+                />
+              </NextScroll>
+            </View>
+          </If>
+        </If>
 
-        <Each of={props.sending} key={(entry) => entry.message.id}>
-          {(entry) => {
-            const id = entry().message.id;
-            const names = () => formatNames(entry().waitsFor);
-            const head = () => {
-              if (entry().failure) {
-                return uiText("sendFailed", { reason: entry().failure! });
-              }
-              if (entry().landed) {
-                return `${uiText("queueQueued")} · ${uiText("queueWaitsFor", { names: names() })}`;
-              }
-              if (entry().waitsFor.length > 0) {
-                return `${uiText("sendingQueued")} · ${uiText("sendingWillQueue", { names: names() })}`;
-              }
-              return uiText("sendingMessage");
-            };
-            const actionLink = (
-              testID: string,
-              label: string,
-              tone: HeldActionTone,
-              press: () => void,
-            ) => {
-              const chrome = () => heldActionButtonStyles(c(), tone);
-              return (
-                <View
-                  testID={testID}
-                  role="button"
-                  accessibilityLabel={label}
-                  onPress={press}
-                  hoverStyle={chrome().hoverStyle}
-                  focusVisibleStyle={focusRing(c())}
-                  style={chrome().style}
-                >
-                  <NextText
-                    variant="caption"
-                    tone={chrome().textTone}
-                    weight={chrome().textWeight}
-                  >
-                    {label}
-                  </NextText>
-                </View>
-              );
-            };
-            return (
-              <View
-                testID={`next-outbox-item-${id}`}
-                accessibilityLabel={spoken(
-                  entry().failure
-                    ? "sendFailedLabel"
-                    : entry().landed
-                      ? "queueLabel"
-                      : "sendingQueuedLabel",
-                  entry().message.text,
-                  entry().message.attachments,
-                )}
-                style={{
-                  ...nextElevation(c()).cardStyle,
-                  borderRadius: radius.md,
-                  paddingHorizontal: space[12],
-                  paddingVertical: space[8],
-                  gap: space[4],
-                  ...(entry().failure
-                    ? { backgroundColor: c().redFill }
-                    : undefined),
-                }}
-              >
-                <NextText
-                  variant="caption"
-                  tone={entry().failure ? "red" : "muted"}
-                  lines={1}
-                >
-                  {head()}
-                </NextText>
-                <View
-                  style={{
-                    gap: space[4],
-                    opacity:
-                      entry().failure || entry().landed ? 1 : opacity.muted,
-                  }}
-                >
-                  <NextText variant="small" tone="ink" lines={2}>
-                    {entry().message.text}
-                  </NextText>
-                  <If when={entry().message.attachments.length > 0}>
-                    <AttachmentChips files={entry().message.attachments} />
-                  </If>
-                </View>
-                <If when={entry().failure}>
-                  <View style={{ ...row, paddingTop: space[4], gap: space[8] }}>
-                    {actionLink(
-                      `next-outbox-retry-${id}`,
-                      uiText("retry"),
-                      "primary",
-                      () => props.onRetry(id),
-                    )}
-                    {actionLink(
-                      `next-outbox-edit-${id}`,
-                      uiText("edit"),
-                      "secondary",
-                      () => props.onEdit(entry().message),
-                    )}
-                    {actionLink(
-                      `next-outbox-discard-${id}`,
-                      uiText("discard"),
-                      "destructiveOnTint",
-                      () => props.onDiscard(id),
-                    )}
-                  </View>
-                </If>
-              </View>
-            );
-          }}
+        <Each of={partition().failed} key={(entry) => entry.message.id}>
+          {(entry) => (
+            <OutboxDeliveryCard
+              id={entry().message.id}
+              delivery={entry()}
+              formatNames={formatNames}
+              onRetry={props.onRetry}
+              onEdit={props.onEdit}
+              onDiscard={props.onDiscard}
+            />
+          )}
         </Each>
       </View>
     </If>
