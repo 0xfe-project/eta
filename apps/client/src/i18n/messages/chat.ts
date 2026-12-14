@@ -377,6 +377,10 @@ export const chatMessages = {
     "没能撤回：{{reason}}",
   ],
   queueDropFailed: ["Could not delete it: {{reason}}", "没能删除：{{reason}}"],
+  queueMoreCollapsed: ["+{{count}} more queued", "还有 {{count}} 条排队消息"],
+  queueExpandedHeader: ["{{count}} queued messages", "共 {{count}} 条排队消息"],
+  queueExpand: ["Expand", "展开"],
+  queueCollapse: ["Collapse", "收起"],
   stopMember: ["Stop {{name}}", "停止 {{name}}"],
   waitsUntilFinishes: [
     "Waits until {{names}} finishes this turn",
