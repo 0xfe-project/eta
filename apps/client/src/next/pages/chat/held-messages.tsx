@@ -121,7 +121,15 @@ export function heldActionButtonStyles(
   }
 }
 
-function collapseToggleStyles(c: typeof light): {
+function dividerColor(c: typeof light): string {
+  const el = nextElevation(c);
+  return el.isDark ? el.cardBorder : c.border;
+}
+
+function collapseToggleStyles(
+  c: typeof light,
+  collapsed: boolean,
+): {
   style: ViewStyle;
   hoverStyle: ViewStyle;
 } {
@@ -133,15 +141,14 @@ function collapseToggleStyles(c: typeof light): {
       gap: space[8],
       height: control.md,
       paddingHorizontal: space[12],
-      borderRadius: radius.md,
-      borderWidth: border.hair,
-      backgroundColor: el.isDark ? el.card : c.canvas,
-      borderColor: el.isDark ? el.cardBorder : c.border,
+      backgroundColor: el.recessed,
+      borderTopWidth: collapsed ? border.hair : 0,
+      borderBottomWidth: collapsed ? 0 : border.hair,
+      borderColor: dividerColor(c),
       cursor: "pointer",
     },
     hoverStyle: {
       backgroundColor: el.isDark ? el.cardHover : c.selected,
-      borderColor: el.isDark ? el.cardBorderHover : c.strong,
     },
   };
 }
@@ -201,6 +208,7 @@ function HeldMessageCard(props: {
   message: MessageView;
   index: number;
   total: number;
+  divider: boolean;
   busy: { id: string; kind: Busy } | undefined;
   formatNames: (ids: readonly string[]) => string;
   onTake: (message: MessageView, kind: Busy) => void;
@@ -279,13 +287,14 @@ function HeldMessageCard(props: {
       onBlur={() => focused.set(false)}
       accessibilityLabel={spoken("queueLabel", props.message.text, files())}
       accessibilityState={{ busy: !!mine() }}
-      focusVisibleStyle={focusRing(c())}
+      focusVisibleStyle={focusRing(c(), "inset")}
       style={{
-        ...nextElevation(c()).cardStyle,
-        borderRadius: radius.md,
         paddingHorizontal: space[12],
-        paddingVertical: space[8],
+        paddingVertical: space[12],
         gap: space[4],
+        backgroundColor: "transparent",
+        borderTopWidth: props.divider ? border.hair : 0,
+        borderColor: dividerColor(c()),
       }}
     >
       <View style={{ ...row, gap: space[8] }}>
@@ -328,6 +337,7 @@ function HeldMessageCard(props: {
 function OutboxDeliveryCard(props: {
   id: string;
   delivery: Delivery;
+  divider: boolean;
   formatNames: (ids: readonly string[]) => string;
   onRetry: (id: string) => void;
   onEdit: (message: Outgoing) => void;
@@ -390,14 +400,12 @@ function OutboxDeliveryCard(props: {
         props.delivery.message.attachments,
       )}
       style={{
-        ...nextElevation(c()).cardStyle,
-        borderRadius: radius.md,
         paddingHorizontal: space[12],
-        paddingVertical: space[8],
+        paddingVertical: space[12],
         gap: space[4],
-        ...(props.delivery.failure
-          ? { backgroundColor: c().redFill }
-          : undefined),
+        backgroundColor: props.delivery.failure ? c().redFill : "transparent",
+        borderTopWidth: props.divider ? border.hair : 0,
+        borderColor: dividerColor(c()),
       }}
     >
       <NextText
@@ -459,7 +467,7 @@ function QueuedCards(props: {
 }) {
   return (
     <Each of={props.items} key={(item) => `${item.kind}:${item.id}`}>
-      {(item) => {
+      {(item, idx) => {
         const initial = item();
         if (initial.kind === "held") {
           const heldItem = () => {
@@ -472,6 +480,7 @@ function QueuedCards(props: {
               message={heldItem().message}
               index={heldItem().heldIndex}
               total={props.heldTotal}
+              divider={idx() > 0}
               busy={props.busy}
               formatNames={props.formatNames}
               onTake={props.onTake}
@@ -486,6 +495,7 @@ function QueuedCards(props: {
           <OutboxDeliveryCard
             id={initial.id}
             delivery={sendingItem().delivery}
+            divider={idx() > 0}
             formatNames={props.formatNames}
             onRetry={props.onRetry}
             onEdit={props.onEdit}
@@ -503,7 +513,7 @@ function CollapseToggle(props: {
   onToggle: () => void;
 }) {
   const c = colors();
-  const chrome = () => collapseToggleStyles(c());
+  const chrome = () => collapseToggleStyles(c(), props.collapsed);
   const label = () =>
     props.collapsed
       ? uiText("queueMoreCollapsed", { count: props.count })
@@ -518,7 +528,7 @@ function CollapseToggle(props: {
       accessibilityState={{ expanded: !props.collapsed }}
       onPress={props.onToggle}
       hoverStyle={chrome().hoverStyle}
-      focusVisibleStyle={focusRing(c())}
+      focusVisibleStyle={focusRing(c(), "inset")}
       style={chrome().style}
     >
       <NextText
@@ -631,6 +641,9 @@ export function NextHeldMessages(props: {
     }
   }
 
+  const hasFollowingItems = () =>
+    partition().queuedCount > 0 || partition().failed.length > 0;
+
   return (
     <If
       when={props.messages.length > 0 || props.sending.length > 0 || notice()}
@@ -641,25 +654,24 @@ export function NextHeldMessages(props: {
         accessibilityLabel={uiText("queueLane")}
         style={{
           ...nextElevation(c()).popoverStyle,
-          backgroundColor: nextElevation(c()).isDark
-            ? nextElevation(c()).popover
-            : c().surface,
+          backgroundColor: nextElevation(c()).card,
           borderRadius: radius.lg,
-          padding: space[8],
-          gap: space[8],
+          overflow: "hidden",
           pointerEvents: "auto",
         }}
       >
         <If when={notice()}>
           <View
+            testID="next-held-notice"
             role="alert"
             style={{
               ...row,
               gap: space[8],
               paddingHorizontal: space[12],
               paddingVertical: space[8],
-              borderRadius: radius.md,
               backgroundColor: c().warningFill,
+              borderBottomWidth: hasFollowingItems() ? border.hair : 0,
+              borderColor: dividerColor(c()),
             }}
           >
             <KubaiIcon name="warning" sm tone="warningInk" />
@@ -673,7 +685,7 @@ export function NextHeldMessages(props: {
           <If
             when={partition().collapsible && expanded()}
             else={
-              <View style={{ gap: space[4] }}>
+              <View>
                 <QueuedCards
                   items={partition().visibleQueued}
                   heldTotal={props.messages.length}
@@ -694,7 +706,7 @@ export function NextHeldMessages(props: {
               </View>
             }
           >
-            <View style={{ gap: space[4] }}>
+            <View>
               <CollapseToggle
                 collapsed={false}
                 count={partition().queuedCount}
@@ -703,7 +715,6 @@ export function NextHeldMessages(props: {
               <NextScroll
                 testID="next-held-scroll"
                 style={{ maxHeight: expandedListMaxHeight }}
-                contentStyle={{ gap: space[4], padding: space[2] }}
                 scrollbar={false}
               >
                 <QueuedCards
@@ -722,10 +733,11 @@ export function NextHeldMessages(props: {
         </If>
 
         <Each of={partition().failed} key={(entry) => entry.message.id}>
-          {(entry) => (
+          {(entry, idx) => (
             <OutboxDeliveryCard
               id={entry().message.id}
               delivery={entry()}
+              divider={partition().queuedCount > 0 || idx() > 0}
               formatNames={formatNames}
               onRetry={props.onRetry}
               onEdit={props.onEdit}

@@ -196,6 +196,7 @@ test("NextHeldMessages action buttons render visible surfaces, flush left alignm
   ] as const;
 
   const trackedSelectors = [
+    "id:next-held-messages",
     "id:next-held-item-held-1",
     "id:next-outbox-item-fail-1",
     ...actionSelectors,
@@ -210,7 +211,19 @@ test("NextHeldMessages action buttons render visible surfaces, flush left alignm
 
     const pal = palette(scheme);
     const el = nextElevation(pal);
-    const expectedLeftInset = space[12] + (el.isDark ? border.hair : 0);
+    const expectedLeftInset = space[12];
+    const outerBorder = el.isDark ? border.hair : 0;
+
+    // Single outer floating surface (`el.card`) wrapping flat full-bleed rows (no nested cards).
+    expect(app.viewStyle("id:next-held-messages")?.backgroundColor).toBe(
+      rgbaHex(el.card),
+    );
+    expect(app.viewStyle("id:next-outbox-item-fail-1")?.backgroundColor).toBe(
+      rgbaHex(pal.redFill),
+    );
+    expect(
+      app.viewStyle("id:next-held-item-held-1")?.backgroundColor ?? "#00000000",
+    ).toBe("#00000000");
 
     // Every action button has a visible resting surface distinct from its card background.
     expect(app.viewStyle("id:next-held-pull-held-1")?.backgroundColor).toBe(
@@ -266,12 +279,18 @@ test("NextHeldMessages action buttons render visible surfaces, flush left alignm
       expect(app.layout(sel)?.height).toBe(control.sm);
     }
 
-    // Left edge of the first button in each card aligns flush with the card body text (no 8px indent).
+    // Single-layer flush geometry: rows fill tray interior width with zero outer tray padding.
+    const tray = app.layout("id:next-held-messages")!;
     const heldCard = app.layout("id:next-held-item-held-1")!;
     const heldBody = app.layout(
       "id:next-held-item-held-1 >> text:Waiting for Fable",
     )!;
     const heldPull = app.layout("id:next-held-pull-held-1")!;
+    expect(Math.abs(heldCard.x - (tray.x + outerBorder))).toBeLessThan(0.5);
+    expect(Math.abs(heldCard.y - (tray.y + outerBorder))).toBeLessThan(0.5);
+    expect(
+      Math.abs(heldCard.width - (tray.width - outerBorder * 2)),
+    ).toBeLessThan(0.5);
     expect(Math.abs(heldPull.x - heldBody.x)).toBeLessThan(0.5);
     expect(Math.abs(heldPull.x - heldCard.x - expectedLeftInset)).toBeLessThan(
       0.5,
@@ -282,6 +301,18 @@ test("NextHeldMessages action buttons render visible surfaces, flush left alignm
       "id:next-outbox-item-fail-1 >> text:Failed message body",
     )!;
     const outboxRetry = app.layout("id:next-outbox-retry-fail-1")!;
+    expect(Math.abs(outboxCard.x - (tray.x + outerBorder))).toBeLessThan(0.5);
+    expect(
+      Math.abs(outboxCard.width - (tray.width - outerBorder * 2)),
+    ).toBeLessThan(0.5);
+    expect(
+      Math.abs(outboxCard.y - (heldCard.y + heldCard.height)),
+    ).toBeLessThan(0.5);
+    expect(
+      Math.abs(
+        outboxCard.y + outboxCard.height - (tray.y + tray.height - outerBorder),
+      ),
+    ).toBeLessThan(0.5);
     expect(Math.abs(outboxRetry.x - outboxBody.x)).toBeLessThan(0.5);
     expect(
       Math.abs(outboxRetry.x - outboxCard.x - expectedLeftInset),
@@ -398,11 +429,73 @@ test("NextHeldMessages floats above composer with 0px layout-height impact and a
     expect(held.y + held.height).toBeLessThanOrEqual(col.y - space[8] + 0.5);
   };
 
+  const assertSingleLayerFlush = (
+    state: "single" | "collapsed" | "expanded",
+    outerBorder: number,
+  ) => {
+    const tray = app.layout("id:next-held-messages")!;
+    const innerWidth = tray.width - outerBorder * 2;
+    const innerLeft = tray.x + outerBorder;
+    const innerTop = tray.y + outerBorder;
+    const innerBottom = tray.y + tray.height - outerBorder;
+
+    if (state === "single") {
+      const held1 = app.layout("id:next-held-item-held-1")!;
+      expect(Math.abs(held1.x - innerLeft)).toBeLessThan(0.5);
+      expect(Math.abs(held1.y - innerTop)).toBeLessThan(0.5);
+      expect(Math.abs(held1.width - innerWidth)).toBeLessThan(0.5);
+      expect(
+        Math.abs(held1.height - (tray.height - outerBorder * 2)),
+      ).toBeLessThan(0.5);
+      return;
+    }
+
+    const toggle = app.layout("id:next-held-collapse-toggle")!;
+    expect(Math.abs(toggle.x - innerLeft)).toBeLessThan(0.5);
+    expect(Math.abs(toggle.width - innerWidth)).toBeLessThan(0.5);
+
+    if (state === "collapsed") {
+      const held1 = app.layout("id:next-held-item-held-1")!;
+      expect(Math.abs(held1.x - innerLeft)).toBeLessThan(0.5);
+      expect(Math.abs(held1.y - innerTop)).toBeLessThan(0.5);
+      expect(Math.abs(held1.width - innerWidth)).toBeLessThan(0.5);
+      expect(Math.abs(toggle.y - (held1.y + held1.height))).toBeLessThan(0.5);
+      expect(Math.abs(toggle.y + toggle.height - innerBottom)).toBeLessThan(
+        0.5,
+      );
+      return;
+    }
+
+    const scroll = app.layout("id:next-held-scroll")!;
+    const held1 = app.layout("id:next-held-item-held-1")!;
+    const held2 = app.layout("id:next-held-item-held-2")!;
+    const held3 = app.layout("id:next-held-item-held-3")!;
+    expect(Math.abs(toggle.y - innerTop)).toBeLessThan(0.5);
+    expect(Math.abs(scroll.x - innerLeft)).toBeLessThan(0.5);
+    expect(Math.abs(scroll.width - innerWidth)).toBeLessThan(0.5);
+    expect(Math.abs(scroll.y - (toggle.y + toggle.height))).toBeLessThan(0.5);
+    expect(Math.abs(held1.x - innerLeft)).toBeLessThan(0.5);
+    expect(Math.abs(held1.width - innerWidth)).toBeLessThan(0.5);
+    expect(Math.abs(held2.x - innerLeft)).toBeLessThan(0.5);
+    expect(Math.abs(held2.y - (held1.y + held1.height))).toBeLessThan(0.5);
+    expect(Math.abs(held3.x - innerLeft)).toBeLessThan(0.5);
+    expect(Math.abs(held3.y - (held2.y + held2.height))).toBeLessThan(0.5);
+  };
+
+  const assertToggleNoJitter = async (selectors: readonly string[]) => {
+    const snap = () =>
+      Object.fromEntries(selectors.map((sel) => [sel, app.layout(sel)!]));
+    const before = snap();
+    await app.hover("id:next-held-collapse-toggle");
+    assertNoHoverJitter(before, snap());
+  };
+
   // 1 queued item: shown directly with no collapse bar, floating above composer with 0px impact.
   await app.press("id:set-held-1");
   await app.waitFor("id:next-held-item-held-1");
   expect(app.shows("id:next-held-collapse-toggle")).toBe(false);
   assertZeroHeightImpactAndFloating();
+  assertSingleLayerFlush("single", 0);
 
   // 2 queued items: auto-collapses to first card + "+1 more queued" toggle.
   await app.press("id:set-held-2");
@@ -420,17 +513,14 @@ test("NextHeldMessages floats above composer with 0px layout-height impact and a
   expect(app.shows("id:next-held-item-held-2")).toBe(false);
   expect(app.shows("id:next-held-item-held-3")).toBe(false);
   assertZeroHeightImpactAndFloating();
+  assertSingleLayerFlush("collapsed", 0);
 
   // Hovering collapse toggle introduces 0px layout jitter.
-  const toggleBefore = {
-    "id:next-held-collapse-toggle": app.layout("id:next-held-collapse-toggle")!,
-    "id:next-held-messages": app.layout("id:next-held-messages")!,
-  };
-  await app.hover("id:next-held-collapse-toggle");
-  assertNoHoverJitter(toggleBefore, {
-    "id:next-held-collapse-toggle": app.layout("id:next-held-collapse-toggle")!,
-    "id:next-held-messages": app.layout("id:next-held-messages")!,
-  });
+  await assertToggleNoJitter([
+    "id:next-held-collapse-toggle",
+    "id:next-held-item-held-1",
+    "id:next-held-messages",
+  ]);
 
   // Expand -> shows all 3 cards inside scroll container and header "3 queued messages · Collapse".
   await app.press("id:next-held-collapse-toggle");
@@ -441,10 +531,37 @@ test("NextHeldMessages floats above composer with 0px layout-height impact and a
   expect(app.texts()).toContain("3 queued messages");
   expect(app.texts()).toContain("Collapse");
   assertZeroHeightImpactAndFloating();
+  assertSingleLayerFlush("expanded", 0);
 
-  // Collapse again -> hides items 2-3.
+  // Hovering collapse toggle while expanded introduces 0px layout jitter.
+  await assertToggleNoJitter([
+    "id:next-held-collapse-toggle",
+    "id:next-held-scroll",
+    "id:next-held-item-held-1",
+    "id:next-held-messages",
+  ]);
+
+  // Verify Dark mode single-layer flush geometry & 0px collapse-toggle hover jitter (expanded & collapsed).
+  await app.hover("id:toggle-theme");
+  await app.press("id:toggle-theme");
+  assertSingleLayerFlush("expanded", border.hair);
+  await assertToggleNoJitter([
+    "id:next-held-collapse-toggle",
+    "id:next-held-scroll",
+    "id:next-held-messages",
+  ]);
   await app.press("id:next-held-collapse-toggle");
   await app.waitUntil(() => !app.shows("id:next-held-item-held-2"));
+  assertSingleLayerFlush("collapsed", border.hair);
+  await assertToggleNoJitter([
+    "id:next-held-collapse-toggle",
+    "id:next-held-item-held-1",
+    "id:next-held-messages",
+  ]);
+  await app.hover("id:toggle-theme");
+  await app.press("id:toggle-theme");
+
+  // Collapsed in Light mode -> hides items 2-3.
   expect(app.shows("id:next-held-item-held-1")).toBe(true);
   expect(app.shows("id:next-held-item-held-3")).toBe(false);
   expect(app.texts()).toContain("+2 more queued");
