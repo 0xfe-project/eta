@@ -6,7 +6,7 @@ import {
   lineCount,
   normalizeNewlines,
 } from "@eta/client-contracts/composer-doc";
-import { Clipboard, Text, View } from "nsh";
+import { Clipboard, computed, Text, View } from "nsh";
 import {
   defineExtension,
   insertContent,
@@ -39,6 +39,24 @@ interface Box {
   y: number;
   width: number;
   height: number;
+}
+
+interface CodeBlockItem {
+  pos: number;
+  node: DocNode;
+  box: Box;
+}
+
+const EMPTY_BLOCKS: CodeBlockItem[] = [];
+
+function hasCodeBlock(node: DocNode): boolean {
+  if (node.type === "codeBlock") return true;
+  const children = node.content;
+  if (!children) return false;
+  for (let i = 0; i < children.length; i++) {
+    if (hasCodeBlock(children[i]!)) return true;
+  }
+  return false;
 }
 
 const codeOf = (node: DocNode) =>
@@ -143,19 +161,25 @@ function CodeBlockChrome(props: { editor: EtaEditorHandle }) {
   const isNext = skin.style === "next";
   const el = () => nextElevation(c());
   const editor = props.editor;
-  const blocks = () => {
+  const blocks = computed<CodeBlockItem[]>(() => {
     editor.revision();
     editor.laidOut();
-    return blocksOf(editor.doc(), "codeBlock").flatMap(({ pos, node }) => {
+    const doc = editor.doc();
+    if (!hasCodeBlock(doc)) return EMPTY_BLOCKS;
+    const found = blocksOf(doc, "codeBlock");
+    if (found.length === 0) return EMPTY_BLOCKS;
+    const out: CodeBlockItem[] = [];
+    for (const { pos, node } of found) {
       let box: Box | null = null;
       try {
         box = editor.session.nodeRect(pos) as Box | null;
       } catch {
         box = null;
       }
-      return box ? [{ pos, node, box }] : [];
-    });
-  };
+      if (box) out.push({ pos, node, box });
+    }
+    return out.length === 0 ? EMPTY_BLOCKS : out;
+  });
   const caption = (value: string, tone: string) => (
     <Text
       style={{

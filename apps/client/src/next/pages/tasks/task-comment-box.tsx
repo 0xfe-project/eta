@@ -133,7 +133,7 @@ function NextTaskCommentBody(
       <View
         style={{
           position: "relative",
-          ...nextElevation(c()).popoverStyle,
+          ...nextElevation(c()).composerStyle,
           borderRadius: radius.lg,
           paddingVertical: space[8],
           paddingHorizontal: space[12],

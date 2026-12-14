@@ -6,7 +6,7 @@ import type {
 import type { ViewStyle } from "nsh";
 import type { EditorStyle } from "../shared/editor-skin-types";
 import { MAX_ATTACHMENTS } from "@eta/client-contracts";
-import { docToDraft, isBlankDoc } from "@eta/client-contracts/composer-doc";
+import { isBlankDoc } from "@eta/client-contracts/composer-doc";
 import { cleanup, effect, signal, untracked } from "nsh";
 import {
   attachment,
@@ -81,6 +81,7 @@ export function createTaskCommentInput(options: TaskCommentInputOptions) {
   const takesFiles = () => host.can("tasks.attach");
   const uploads = files.uploads(host, options.taskId);
   const files$ = attachment({ uploads, blocked: () => !takesFiles() });
+  const drafts = draft({ save: store.save });
   const limits = limit();
   const out = serialize(uploads);
 
@@ -115,7 +116,7 @@ export function createTaskCommentInput(options: TaskCommentInputOptions) {
         wide: options.wide,
       }),
       files$,
-      draft({ save: store.save }),
+      drafts,
       limits,
       out,
     ],
@@ -194,6 +195,7 @@ export function createTaskCommentInput(options: TaskCommentInputOptions) {
    */
   async function submit() {
     if (disabled()) return;
+    drafts.flush();
     const sent = out.read();
     const doc = editor.doc();
     let inBox = true;
@@ -219,6 +221,7 @@ export function createTaskCommentInput(options: TaskCommentInputOptions) {
             return;
           }
           editor.clear();
+          drafts.flush();
           inBox = false;
         },
         failed() {
@@ -231,6 +234,7 @@ export function createTaskCommentInput(options: TaskCommentInputOptions) {
           }
           if (isBlankDoc(editor.doc())) editor.setDoc(doc);
           else editor.insert(doc.content ?? [], 0);
+          drafts.flush();
           returned = JSON.stringify(editor.doc());
         },
         done() {
@@ -253,10 +257,7 @@ export function createTaskCommentInput(options: TaskCommentInputOptions) {
   const pick = () => void host.action(() => files$.pick(editor));
 
   /** The agents the draft @mentions now, read again as it changes. */
-  const mentions = () => {
-    out.state();
-    return docToDraft(editor.doc()).mentions;
-  };
+  const mentions = out.mentions;
 
   return {
     editor,

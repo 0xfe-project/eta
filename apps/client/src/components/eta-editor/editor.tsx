@@ -192,6 +192,12 @@ export function createEtaEditor(profile: EtaEditorProfile): EtaEditorHandle {
     }
     return files;
   }
+  let cachedRevision = -1;
+  let cachedDoc: DocNode | undefined;
+  const invalidateDoc = () => {
+    cachedRevision = -1;
+    cachedDoc = undefined;
+  };
   const handle: EtaEditorHandle = {
     session,
     revision,
@@ -203,16 +209,31 @@ export function createEtaEditor(profile: EtaEditorProfile): EtaEditorHandle {
     has: (name) => plugins.some((plugin) => plugin.name === name),
     rich,
     addFiles,
-    doc: () => session.getJSON() as DocNode,
-    clear: () =>
-      session.setContent({ type: "doc", content: [{ type: "paragraph" }] }),
-    setDoc: (doc) => session.setContent(asRich(doc)),
-    insert: (blocks, at) =>
+    doc: () => {
+      const rev = session.revision;
+      if (cachedDoc !== undefined && cachedRevision === rev) {
+        return cachedDoc;
+      }
+      cachedDoc = session.getJSON() as DocNode;
+      cachedRevision = rev;
+      return cachedDoc;
+    },
+    clear: () => {
+      invalidateDoc();
+      session.setContent({ type: "doc", content: [{ type: "paragraph" }] });
+    },
+    setDoc: (doc) => {
+      invalidateDoc();
+      session.setContent(asRich(doc));
+    },
+    insert: (blocks, at) => {
+      invalidateDoc();
       void session.run(
         at === undefined
           ? insertContent(blocks.map(asRich))
           : insertContentAt(at, blocks.map(asRich)),
-      ),
+      );
+    },
     onChange: (listener) => session.on("revision", listener),
     focus: () => session.focus(),
     view: {
@@ -254,14 +275,19 @@ export function createEtaEditor(profile: EtaEditorProfile): EtaEditorHandle {
     },
   };
   self.handle = handle;
-  session.on("revision", ({ revision: value }) => revision.set(value));
-  session.on("selectionUpdate", () => {
+  const stopRevision = session.on("revision", ({ revision: value }) => {
+    if (cachedRevision !== value) invalidateDoc();
+    revision.set(value);
+  });
+  const stopSelection = session.on("selectionUpdate", () => {
     const { type, anchor, head } = session.selection;
     ownSelection.set(type === "text" && anchor === head ? 0 : selectionMade());
   });
   const stops = plugins.map((plugin) => plugin.editor?.setup?.(handle));
   cleanup(() => {
     for (const stop of stops) stop?.();
+    stopRevision();
+    stopSelection();
   });
   return handle;
 }

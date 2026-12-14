@@ -1,7 +1,7 @@
 import type { MemberView, MessageView } from "@eta/client-contracts";
 import type { ChatWidth } from "../../../shared/appearance-types";
 import type { Delivery } from "../../../shared/outbox";
-import { View, windowSize } from "nsh";
+import { computed, View, windowSize } from "nsh";
 import {
   ChatInputField,
   createChatInput,
@@ -103,11 +103,12 @@ function NextComposerBody(
     quote: () => props.quote,
   });
 
-  const recipientNames = () =>
+  const recipientNames = computed(() =>
     input
       .target()
       .ids.map((id) => host.agent(id)?.name ?? id)
-      .join("、");
+      .join("、"),
+  );
 
   const shownSending = () => props.sending ?? input.queuing();
 
@@ -241,8 +242,9 @@ function NextComposerBody(
 
             <Each of={props.members} key={(m) => m.agentId}>
               {(member) => {
-                const active = () =>
-                  input.target().ids.includes(member().agentId);
+                const active = computed(() =>
+                  input.target().ids.includes(member().agentId),
+                );
                 const isSteward = () => member().agentId === props.steward;
                 const name = () =>
                   host.agent(member().agentId)?.name ?? member().agentId;
@@ -307,7 +309,7 @@ function NextComposerBody(
             position: "relative",
             // design-value: stack composer card and its @/# mention popover above the floating queue (zIndex 1)
             zIndex: 2,
-            ...nextElevation(c()).popoverStyle,
+            ...nextElevation(c()).composerStyle,
             borderRadius: radius.lg,
             paddingTop: space[8],
             paddingHorizontal: space[12],

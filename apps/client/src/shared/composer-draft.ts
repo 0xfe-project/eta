@@ -20,7 +20,15 @@ import {
   draftWithBlocks,
   pasteBlocksOf,
 } from "@eta/client-contracts/composer-draft";
-import { cleanup, computed, effect, signal, Storage } from "nsh";
+import {
+  batch,
+  cleanup,
+  computed,
+  effect,
+  signal,
+  Storage,
+  untracked,
+} from "nsh";
 import { isConnectionWireError } from "../services/host";
 import { problemText } from "../services/problem-text";
 import {
@@ -68,13 +76,28 @@ export interface Draft {
   sticky?: StickyTarget;
   outgoing: Outgoing[];
 }
-const empty = (): Draft => ({ doc: null, uploads: {}, outgoing: [] });
+function hasDocContent(node: DocNode | null | undefined): boolean {
+  if (!node) return false;
+  if (
+    node.type === "text" ||
+    node.type === "attachment" ||
+    node.type === "pasteBlock" ||
+    node.type === "mention"
+  ) {
+    return true;
+  }
+  return node.content?.some(hasDocContent) ?? false;
+}
 
 type Host = ReturnType<typeof useHost>;
 
 const opened = new Map<string, ReturnType<typeof createDraft>>();
 function createDraft(key: string, legacyKey: string) {
-  const value = signal<Draft>(empty());
+  let docState: DocNode | null = null;
+  const uploadsState = signal<Record<string, AttachmentView>>({});
+  const stickyState = signal<StickyTarget | undefined>(undefined);
+  const outgoingState = signal<Outgoing[]>([]);
+  const outgoing = () => outgoingState();
   const ready = signal(false);
   /** Messages the host took whose row has not come yet: they stay where they were shown. */
   const landed = signal<Record<string, Landed>>({});
@@ -84,38 +107,93 @@ function createDraft(key: string, legacyKey: string) {
   /** Upload states of this session's blocks: uploading, failed, done (the done ones persist). */
   const queue = createUploadQueue({
     onDone: (id, attachment) =>
-      void edit({ uploads: { ...value().uploads, [id]: attachment } }),
+      void edit({
+        uploads: { ...untracked(uploadsState), [id]: attachment },
+      }),
     onIdle: () => release(),
   });
   const { states, uploading } = queue;
   let users = 0;
-  let writes = Promise.resolve();
+  let dirty = false;
+  let writing: Promise<void> | null = null;
+  const snapshot = (): Draft => ({
+    doc: docState,
+    uploads: untracked(uploadsState),
+    sticky: untracked(stickyState),
+    outgoing: untracked(outgoingState),
+  });
   const unused = () =>
     !users &&
-    !busy() &&
-    !uploading() &&
+    !untracked(busy) &&
+    !untracked(uploading) &&
     // A failed upload keeps its bytes here for a retry, in this chat, while the app runs.
-    !queue.failed() &&
-    ready() &&
-    !value().outgoing.some((item) => !item.failure);
+    !untracked(queue.failed) &&
+    untracked(ready) &&
+    !untracked(outgoingState).some((item) => !item.failure);
   function release() {
     if (!unused()) return;
-    const pending = writes;
+    const pending = writing ?? Promise.resolve();
     void pending.then(() => {
-      if (unused() && writes === pending && opened.get(key)?.value === value)
+      if (
+        unused() &&
+        !dirty &&
+        !writing &&
+        opened.get(key)?.outgoing === outgoing
+      )
         opened.delete(key);
     });
   }
+  function scheduleWrite(): Promise<void> {
+    dirty = true;
+    if (!writing) {
+      writing = (async () => {
+        // Yield one microtask so synchronous bursts (e.g. forget + edit + clear + flush)
+        // coalesce into a single Storage write.
+        await Promise.resolve();
+        try {
+          while (dirty) {
+            dirty = false;
+            const next = snapshot();
+            try {
+              if (
+                hasDocContent(next.doc) ||
+                Object.keys(next.uploads).length ||
+                next.sticky ||
+                next.outgoing.length
+              ) {
+                await Storage.setItem(key, JSON.stringify(next));
+              } else {
+                await Storage.removeItem(key);
+              }
+            } catch {
+              // ignore storage write errors
+            }
+          }
+        } finally {
+          writing = null;
+          if (unused() && !dirty && opened.get(key)?.outgoing === outgoing) {
+            opened.delete(key);
+          }
+        }
+      })();
+    }
+    return writing;
+  }
   function adopt(saved: Draft) {
-    value.set(saved);
-    states.set(
-      Object.fromEntries(
-        Object.entries(saved.uploads).map(([id, attachment]) => [
-          id,
-          { state: "done", attachment } satisfies UploadState,
-        ]),
-      ),
-    );
+    docState = saved.doc;
+    batch(() => {
+      uploadsState.set(saved.uploads);
+      stickyState.set(saved.sticky);
+      outgoingState.set(saved.outgoing);
+      states.set(
+        Object.fromEntries(
+          Object.entries(saved.uploads).map(([id, attachment]) => [
+            id,
+            { state: "done", attachment } satisfies UploadState,
+          ]),
+        ),
+      );
+    });
   }
   const loaded = Storage.getItem(key)
     .then(async (raw) => {
@@ -157,35 +235,36 @@ function createDraft(key: string, legacyKey: string) {
       release();
     });
   function edit(patch: Partial<Draft>) {
-    const next = { ...value(), ...patch };
-    value.set(next);
-    // Coalesce queued keystrokes while preserving the order of writes on native storage.
-    writes = writes
-      .then(async () => {
-        if (value() !== next) return;
-        const blank =
-          !next.doc ||
-          !JSON.stringify(next.doc).match(
-            /"(text|attachment|pasteBlock|mention)"/,
-          );
-        if (
-          !blank ||
-          Object.keys(next.uploads).length ||
-          next.sticky ||
-          next.outgoing.length
-        )
-          await Storage.setItem(key, JSON.stringify(next));
-        else await Storage.removeItem(key);
-      })
-      .catch(() => {});
-    return writes;
+    if ("doc" in patch) docState = patch.doc ?? null;
+    if ("uploads" in patch || "sticky" in patch || "outgoing" in patch) {
+      batch(() => {
+        if ("uploads" in patch && patch.uploads !== undefined) {
+          uploadsState.set(patch.uploads);
+        }
+        if ("sticky" in patch) {
+          stickyState.set(patch.sticky);
+        }
+        if ("outgoing" in patch && patch.outgoing !== undefined) {
+          outgoingState.set(patch.outgoing);
+        }
+      });
+    }
+    return scheduleWrite();
   }
   /** The attachment plugin's view of this draft's uploads, for one host and chat. */
   function uploads(host: Host, conversationId: string) {
     return queue.uploads(host, conversationUploads(host, conversationId));
   }
   const entry = {
-    value,
+    doc: () => docState,
+    sticky: () => stickyState(),
+    outgoing,
+    value: (): Draft => ({
+      doc: docState,
+      uploads: uploadsState(),
+      sticky: stickyState(),
+      outgoing: outgoingState(),
+    }),
     landed,
     editing,
     loaded,
@@ -195,7 +274,7 @@ function createDraft(key: string, legacyKey: string) {
     states,
     uploads,
     release,
-    flushed: () => writes,
+    flushed: () => writing ?? Promise.resolve(),
     retain() {
       users++;
       cleanup(() => {
@@ -216,11 +295,11 @@ function createDraft(key: string, legacyKey: string) {
     remember: queue.remember,
     /** Takes back uploads the sent message did not carry (blocks taken out before sending). */
     forget(host: Host, conversationId: string, kept: readonly string[]) {
-      const left = Object.keys(value().uploads).filter(
+      const left = Object.keys(untracked(uploadsState)).filter(
         (id) => !kept.includes(id),
       );
       queue.clear(host, conversationUploads(host, conversationId), left);
-      edit({ uploads: {} });
+      void edit({ uploads: {} });
     },
   };
   return entry;
@@ -276,8 +355,7 @@ export async function drainOutbox(
   origin: string,
   conversationId: string,
 ) {
-  const { busy, edit, ready } = store;
-  const outgoing = () => store.value().outgoing;
+  const { busy, edit, outgoing, ready } = store;
   if (
     !ready() ||
     busy() ||
@@ -362,10 +440,8 @@ export function retryOutgoing(
 ) {
   store.edit({
     outgoing: store
-      .value()
-      .outgoing.map((item) =>
-        item.id === id ? { ...item, failure: undefined } : item,
-      ),
+      .outgoing()
+      .map((item) => (item.id === id ? { ...item, failure: undefined } : item)),
   });
   void drainOutbox(store, host, origin, conversationId);
 }
