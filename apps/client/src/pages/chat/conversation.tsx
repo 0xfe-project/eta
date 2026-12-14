@@ -151,7 +151,6 @@ export function Conversation(props: {
   const focus = signal<Focus | undefined>(undefined);
   const toEnd = signal(0);
   const paging = signal(false);
-  const model = signal("");
   const target = () => `conversations.${props.id}`;
   follow(target);
   const reloadArtifacts = follow(() => "artifacts");
@@ -586,7 +585,6 @@ export function Conversation(props: {
         drawer={props.layout !== "desktop" && drawer()}
         tab={panel}
         artifactFilters={artifactFilters}
-        model={model}
         info={info()}
         project={project()}
         members={members()}

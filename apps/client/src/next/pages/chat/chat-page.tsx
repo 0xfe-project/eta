@@ -817,6 +817,7 @@ export function NextChatPage(props: {
             userPickedRightTab = true;
             rightTab.set(next);
           }}
+          captain={isCaptainConversation()}
           conversationId={props.conversationId}
           conversationName={conversation()?.name ?? text("chat")}
           isGroup={(info()?.kind ?? conversation()?.kind) === "group"}
