@@ -7,14 +7,17 @@
  * per line on stdout.
  *
  * What it does, and deliberately does not do:
- * - `CreateDesktopW` + `STARTUPINFO.lpDesktop`, never `SwitchDesktop`: the desktop is never made
- *   the input desktop, so nothing appears on the user's screen and focus never moves.
- * - `PrintWindow(PW_RENDERFULLCONTENT)` for frames: measured on this machine, a Windows 11
- *   Notepad on a non-active desktop captures with its real pixels (not black).
- * - Input through UI Automation (`ValuePattern` for text) and posted window messages
- *   (`WM_LBUTTONDOWN`/`WM_LBUTTONUP`, `WM_CHAR`, `WM_KEYDOWN`), never global `SendInput`.
- * - No clipboard: `Ctrl+C`/`Ctrl+V` are answered from the realm's own VirtualClipboard by the
- *   driver, so the host clipboard is never read or written.
+ * - `CreateDesktopW` + `STARTUPINFO.lpDesktop`, never `SwitchDesktop` during background work:
+ *   the desktop is never made the input desktop, so nothing appears on the user's screen and focus
+ *   never moves.
+ * - Per-Monitor DPI Awareness V2 (`SetProcessDpiAwarenessContext(-4)`) so HiDPI displays do not
+ *   blur captures or skew click coordinates.
+ * - Multi-window compositing in `capture`: renders the main window via `PrintWindow` and composites
+ *   visible menus, dropdowns, popups, and modal `#32770` dialogs on the isolated desktop in Z-order.
+ * - Deepest child-window and popup hit-testing (`ChildWindowFromPointEx`) for mouse move, click,
+ *   drag, and horizontal/vertical wheel scrolling — never global `SendInput`.
+ * - Zero OS clipboard contamination: `Ctrl+C`/`Ctrl+V` are answered from the realm's own
+ *   `VirtualClipboard` plus zero-clipboard `read_text` (UIA `TextPattern`/`ValuePattern` / `WM_GETTEXT`).
  */
 export const HIDDEN_DESKTOP_WORKER_SCRIPT = String.raw`
 $ErrorActionPreference = "Stop"
@@ -36,6 +39,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 public static class EtaDesktop {
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -62,6 +66,16 @@ public static class EtaDesktop {
     public struct POINT { public int X, Y; }
 
     public delegate bool EnumProc(IntPtr hwnd, IntPtr lparam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+    public static void EnableDpiAwareness() {
+        try {
+            // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (HANDLE)-4
+            SetProcessDpiAwarenessContext(new IntPtr(-4));
+        } catch { }
+    }
 
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     public static extern IntPtr CreateDesktopW(string name, IntPtr device, IntPtr devmode, int flags, uint access, IntPtr sa);
@@ -94,6 +108,12 @@ public static class EtaDesktop {
     public static extern bool ScreenToClient(IntPtr hwnd, ref POINT pt);
 
     [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr ChildWindowFromPointEx(IntPtr parent, POINT pt, uint flags);
+
+    [DllImport("user32.dll", SetLastError = true)]
     public static extern bool ShowWindow(IntPtr hwnd, int nCmdShow);
 
     [DllImport("user32.dll", SetLastError = true)]
@@ -111,6 +131,9 @@ public static class EtaDesktop {
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageW(IntPtr hwnd, uint msg, IntPtr wparam, string lparam);
 
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageW(IntPtr hwnd, uint msg, IntPtr wparam, StringBuilder lparam);
+
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr SendMessageW(IntPtr hwnd, uint msg, IntPtr wparam, IntPtr lparam);
 
@@ -126,6 +149,9 @@ public static class EtaDesktop {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int GetWindowTextW(IntPtr hwnd, StringBuilder name, int max);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern short VkKeyScanW(char ch);
+
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     public static extern bool GetUserObjectInformationW(IntPtr handle, int index, StringBuilder info, int length, out int needed);
 
@@ -135,7 +161,15 @@ public static class EtaDesktop {
     [DllImport("user32.dll")]
     public static extern bool IsWindowVisible(IntPtr hwnd);
 
-    /// The name of the desktop the screen is on right now, or "" when it cannot be read.
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+
+    [DllImport("kernel32.dll")]
+    public static extern bool TerminateProcess(IntPtr process, uint code);
+
+    [DllImport("kernel32.dll")]
+    public static extern bool CloseHandle(IntPtr handle);
+
     public static string InputDesktopName() {
         IntPtr desk = OpenInputDesktop(0, false, 0x0100);
         if (desk == IntPtr.Zero) { return ""; }
@@ -149,32 +183,92 @@ public static class EtaDesktop {
         }
     }
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    public static bool IsIgnoredHelperWindow(IntPtr hwnd, int overlayPid) {
+        if (!IsWindowVisible(hwnd)) return true;
+        if (overlayPid > 0) {
+            uint pid;
+            GetWindowThreadProcessId(hwnd, out pid);
+            if ((int)pid == overlayPid) return true;
+        }
+        RECT r;
+        if (!GetWindowRect(hwnd, out r)) return true;
+        if ((r.Right - r.Left) < 4 || (r.Bottom - r.Top) < 4) return true;
+        var cls = new StringBuilder(128);
+        GetClassNameW(hwnd, cls, cls.Capacity);
+        string clsName = cls.ToString();
+        if (clsName == "IME" || clsName == "MSCTFIME UI" || clsName == "Progman" || clsName == "WorkerW" || clsName == "Shell_TrayWnd") {
+            return true;
+        }
+        var title = new StringBuilder(256);
+        GetWindowTextW(hwnd, title, title.Capacity);
+        string text = title.ToString();
+        if (text.StartsWith("__wg", StringComparison.Ordinal)) return true;
+        if (text.IndexOf("Dummy", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        return false;
+    }
 
-    [DllImport("kernel32.dll")]
-    public static extern bool TerminateProcess(IntPtr process, uint code);
+    /// Returns visible windows on the isolated desktop in top-to-bottom Z-order.
+    public static IntPtr[] ListVisibleDesktopWindows(IntPtr desktop, int overlayPid) {
+        var list = new List<IntPtr>();
+        if (desktop == IntPtr.Zero) return list.ToArray();
+        EnumDesktopWindows(desktop, delegate(IntPtr hwnd, IntPtr lparam) {
+            if (!IsIgnoredHelperWindow(hwnd, overlayPid)) {
+                list.Add(hwnd);
+            }
+            return true;
+        }, IntPtr.Zero);
+        return list.ToArray();
+    }
 
-    [DllImport("kernel32.dll")]
-    public static extern bool CloseHandle(IntPtr handle);
+    public static bool PrintWindowSmart(IntPtr hwnd, IntPtr hdc) {
+        // PW_RENDERFULLCONTENT (2) handles DWM/DirectComposition windows; fall back to flag 0
+        // (classic WM_PRINT) if flag 2 fails.
+        if (PrintWindow(hwnd, hdc, 2)) return true;
+        return PrintWindow(hwnd, hdc, 0);
+    }
+
+    public static string ReadWindowText(IntPtr hwnd) {
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return "";
+        int len = (int)SendMessageW(hwnd, 0x000E, IntPtr.Zero, IntPtr.Zero);     // WM_GETTEXTLENGTH
+        if (len <= 0) return "";
+        if (len > 65536) len = 65536;
+        var sb = new StringBuilder(len + 1);
+        SendMessageW(hwnd, 0x000D, (IntPtr)(len + 1), sb);                       // WM_GETTEXT
+        return sb.ToString();
+    }
+
+    public static bool IsCommonFileDialog(IntPtr hwnd) {
+        if (GetDlgItem(hwnd, 1148) != IntPtr.Zero) return true;
+        if (GetDlgItem(hwnd, 1152) != IntPtr.Zero) return true;
+        if (GetDlgItem(hwnd, 1) != IntPtr.Zero && FindWindowExW(hwnd, IntPtr.Zero, "ComboBoxEx32", null) != IntPtr.Zero) return true;
+        if (GetDlgItem(hwnd, 1) != IntPtr.Zero && FindWindowExW(hwnd, IntPtr.Zero, "DUIViewWndClassName", null) != IntPtr.Zero) return true;
+        return false;
+    }
 
     public static IntPtr FindFileDialog(IntPtr desktop, int rootPid) {
-        IntPtr found = IntPtr.Zero;
+        IntPtr owned = IntPtr.Zero;
+        IntPtr anyDialog = IntPtr.Zero;
         EnumDesktopWindows(desktop, delegate(IntPtr hwnd, IntPtr lparam) {
             if (!IsWindowVisible(hwnd)) return true;
             var cls = new StringBuilder(64);
             GetClassNameW(hwnd, cls, cls.Capacity);
             if (!string.Equals(cls.ToString(), "#32770", StringComparison.Ordinal)) return true;
-            uint pid;
-            GetWindowThreadProcessId(hwnd, out pid);
-            if (rootPid != 0 && (int)pid != rootPid) return true;
             var title = new StringBuilder(512);
             GetWindowTextW(hwnd, title, title.Capacity);
             if (title.Length == 0) return true;
-            found = hwnd;
-            return false;
+            if (!IsCommonFileDialog(hwnd)) return true;
+            uint pid;
+            GetWindowThreadProcessId(hwnd, out pid);
+            if (rootPid != 0 && (int)pid == rootPid) {
+                owned = hwnd;
+                return false;
+            }
+            if (anyDialog == IntPtr.Zero) {
+                anyDialog = hwnd;
+            }
+            return true;
         }, IntPtr.Zero);
-        return found;
+        return owned != IntPtr.Zero ? owned : anyDialog;
     }
 
     public static IntPtr FindDialogEdit(IntPtr dialog, int editControlId) {
@@ -226,7 +320,7 @@ public static class EtaDesktop {
             if (!string.Equals(cls.ToString(), "#32770", StringComparison.Ordinal)) return true;
             uint pid;
             GetWindowThreadProcessId(hwnd, out pid);
-            if (rootPid != 0 && (int)pid != rootPid) return true;
+            if (rootPid != 0 && (int)pid != rootPid && GetDlgItem(hwnd, 6) == IntPtr.Zero) return true;
             prompt = hwnd;
             return false;
         }, IntPtr.Zero);
@@ -239,26 +333,20 @@ public static class EtaDesktop {
         return PostMessageW(prompt, 0x0111, (IntPtr)6, IntPtr.Zero);
     }
 
-    public static IntPtr LargestWindow(IntPtr desktop, int preferredPid) {
+    public static IntPtr LargestWindow(IntPtr desktop, int preferredPid, int overlayPid) {
         IntPtr best = IntPtr.Zero;
         long bestArea = 0;
         IntPtr bestOwned = IntPtr.Zero;
         long bestOwnedArea = 0;
         EnumDesktopWindows(desktop, delegate(IntPtr hwnd, IntPtr lparam) {
+            if (IsIgnoredHelperWindow(hwnd, overlayPid)) return true;
             RECT r;
             if (!GetWindowRect(hwnd, out r)) return true;
             long area = (long)(r.Right - r.Left) * (r.Bottom - r.Top);
             if (area < 2500) return true;
-            // Helper windows (splash screens, DPI stubs such as "__wgLDummyWindowFodder", launcher
-            // shadows) are often the largest thing on a freshly attached desktop; adopting one would
-            // stream a blank picture and send every click to a window the app does not use.
-            if (!IsWindowVisible(hwnd)) return true;
             var title = new StringBuilder(512);
             GetWindowTextW(hwnd, title, 512);
-            var text = title.ToString();
-            if (text.Length == 0) return true;
-            if (text.StartsWith("__wg", StringComparison.Ordinal)) return true;
-            if (text.IndexOf("Dummy", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if (title.Length == 0) return true;
             if (area > bestArea) { bestArea = area; best = hwnd; }
             uint pid;
             GetWindowThreadProcessId(hwnd, out pid);
@@ -281,23 +369,88 @@ public static class EtaDesktop {
 
     public static bool FitToViewport(IntPtr hwnd, int width, int height) {
         if (width < 200 || height < 200) return false;
-        // Restore from maximized/minimized before positioning so the entire window fits inside the
-        // requested viewport instead of being silently cropped by PrintWindow.
         ShowWindow(hwnd, 9); // SW_RESTORE
         // SWP_NOZORDER (0x0004) | SWP_NOACTIVATE (0x0010)
         return SetWindowPos(hwnd, IntPtr.Zero, 0, 0, width, height, 0x0014);
     }
 
-    public static POINT WindowToClient(IntPtr hwnd, int winX, int winY) {
-        RECT r;
-        if (!GetWindowRect(hwnd, out r)) {
-            POINT raw; raw.X = winX; raw.Y = winY; return raw;
+    /// Returns true if candidate is a popup/menu/dialog/owned sub-window related to mainHwnd
+    /// (excluding unrelated sibling top-level apps sitting on the same desktop).
+    public static bool IsRelatedOverlayWindow(IntPtr candidate, IntPtr mainHwnd, int appPid) {
+        if (candidate == mainHwnd) return false;
+        IntPtr owner = GetWindow(candidate, 4); // GW_OWNER = 4
+        if (owner == mainHwnd) return true;
+        var cls = new StringBuilder(64);
+        GetClassNameW(candidate, cls, cls.Capacity);
+        string clsName = cls.ToString();
+        if (clsName == "#32768" || clsName == "ComboLBox" || clsName == "tooltips_class32" || clsName == "#32770") {
+            return true;
         }
-        POINT pt;
-        pt.X = r.Left + winX;
-        pt.Y = r.Top + winY;
-        ScreenToClient(hwnd, ref pt);
-        return pt;
+        uint pid;
+        GetWindowThreadProcessId(candidate, out pid);
+        if (appPid > 0 && (int)pid == appPid) return true;
+        if (owner != IntPtr.Zero) {
+            uint ownerPid;
+            GetWindowThreadProcessId(owner, out ownerPid);
+            if (appPid > 0 && (int)ownerPid == appPid) return true;
+        }
+        return false;
+    }
+
+    /// Returns visible popup/menu/dialog/owned windows strictly ABOVE mainHwnd in Z-order
+    /// (ordered top-to-bottom; iterate in reverse when compositing onto mainHwnd).
+    public static IntPtr[] ListWindowsAboveMain(IntPtr desktop, IntPtr mainHwnd, int appPid, int overlayPid) {
+        IntPtr[] all = ListVisibleDesktopWindows(desktop, overlayPid);
+        var above = new List<IntPtr>();
+        for (int i = 0; i < all.Length; i++) {
+            if (all[i] == mainHwnd) break;
+            if (IsRelatedOverlayWindow(all[i], mainHwnd, appPid)) {
+                above.Add(all[i]);
+            }
+        }
+        return above.ToArray();
+    }
+
+    /// Resolves the deepest visible child or floating popup window at (winX, winY) relative to mainHwnd.
+    public static IntPtr ResolveTargetAtPoint(IntPtr desktop, IntPtr mainHwnd, int appPid, int overlayPid, int winX, int winY, out POINT clientPt, out POINT screenPt) {
+        RECT mainRect;
+        if (!GetWindowRect(mainHwnd, out mainRect)) {
+            screenPt.X = winX;
+            screenPt.Y = winY;
+            clientPt.X = winX;
+            clientPt.Y = winY;
+            return mainHwnd;
+        }
+        screenPt.X = mainRect.Left + winX;
+        screenPt.Y = mainRect.Top + winY;
+
+        IntPtr topTarget = mainHwnd;
+        if (desktop != IntPtr.Zero) {
+            IntPtr[] above = ListWindowsAboveMain(desktop, mainHwnd, appPid, overlayPid);
+            for (int i = 0; i < above.Length; i++) {
+                RECT wr;
+                if (GetWindowRect(above[i], out wr)) {
+                    if (screenPt.X >= wr.Left && screenPt.X < wr.Right && screenPt.Y >= wr.Top && screenPt.Y < wr.Bottom) {
+                        topTarget = above[i];
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Walk down visible enabled children so buttons, menus, inputs, and list items receive input directly.
+        IntPtr cur = topTarget;
+        for (int depth = 0; depth < 16; depth++) {
+            POINT local = screenPt;
+            if (!ScreenToClient(cur, ref local)) break;
+            IntPtr child = ChildWindowFromPointEx(cur, local, 0x0001 | 0x0002 | 0x0004);
+            if (child == IntPtr.Zero || child == cur) break;
+            cur = child;
+        }
+
+        clientPt = screenPt;
+        ScreenToClient(cur, ref clientPt);
+        return cur;
     }
 
     public static void ActivateWindow(IntPtr hwnd) {
@@ -305,27 +458,42 @@ public static class EtaDesktop {
         PostMessageW(hwnd, 0x0007, IntPtr.Zero, IntPtr.Zero);                    // WM_SETFOCUS
     }
 
-    public static bool Move(IntPtr hwnd, int winX, int winY) {
-        POINT pt = WindowToClient(hwnd, winX, winY);
-        IntPtr lp = (IntPtr)((pt.Y << 16) | (pt.X & 0xFFFF));
-        return PostMessageW(hwnd, 0x0200, IntPtr.Zero, lp);                      // WM_MOUSEMOVE
+    public static IntPtr MoveAt(IntPtr desktop, IntPtr mainHwnd, int appPid, int overlayPid, int winX, int winY) {
+        POINT clientPt;
+        POINT screenPt;
+        IntPtr target = ResolveTargetAtPoint(desktop, mainHwnd, appPid, overlayPid, winX, winY, out clientPt, out screenPt);
+        IntPtr lp = (IntPtr)((clientPt.Y << 16) | (clientPt.X & 0xFFFF));
+        PostMessageW(target, 0x0200, IntPtr.Zero, lp);                           // WM_MOUSEMOVE
+        return target;
     }
 
-    public static bool Click(IntPtr hwnd, int winX, int winY, string button, bool doubleClick) {
-        POINT pt = WindowToClient(hwnd, winX, winY);
-        IntPtr lp = (IntPtr)((pt.Y << 16) | (pt.X & 0xFFFF));
-        ActivateWindow(hwnd);
-        if (!PostMessageW(hwnd, 0x0200, IntPtr.Zero, lp)) return false;          // WM_MOUSEMOVE
+    public static IntPtr ClickAt(IntPtr desktop, IntPtr mainHwnd, int appPid, int overlayPid, int winX, int winY, string button, bool doubleClick, out bool ok) {
+        POINT clientPt;
+        POINT screenPt;
+        IntPtr target = ResolveTargetAtPoint(desktop, mainHwnd, appPid, overlayPid, winX, winY, out clientPt, out screenPt);
+        IntPtr lp = (IntPtr)((clientPt.Y << 16) | (clientPt.X & 0xFFFF));
+        ActivateWindow(mainHwnd);
+        if (target != mainHwnd) {
+            ActivateWindow(target);
+        }
+        ok = PostMessageW(target, 0x0200, IntPtr.Zero, lp);                      // WM_MOUSEMOVE
+        if (!ok) return target;
         uint down = 0x0201; uint up = 0x0202; uint dbl = 0x0203; int wp = 1;
         if (button == "right") { down = 0x0204; up = 0x0205; dbl = 0x0206; wp = 2; }
         else if (button == "middle") { down = 0x0207; up = 0x0208; dbl = 0x0209; wp = 16; }
-        if (!PostMessageW(hwnd, down, (IntPtr)wp, lp)) return false;
-        if (!PostMessageW(hwnd, up, IntPtr.Zero, lp)) return false;
-        if (doubleClick) {
-            if (!PostMessageW(hwnd, dbl, (IntPtr)wp, lp)) return false;
-            return PostMessageW(hwnd, up, IntPtr.Zero, lp);
+        ok = PostMessageW(target, down, (IntPtr)wp, lp);
+        if (!ok) return target;
+        Thread.Sleep(10);
+        ok = PostMessageW(target, up, IntPtr.Zero, lp);
+        if (ok && doubleClick) {
+            Thread.Sleep(30);
+            ok = PostMessageW(target, dbl, (IntPtr)wp, lp);
+            if (ok) {
+                Thread.Sleep(10);
+                ok = PostMessageW(target, up, IntPtr.Zero, lp);
+            }
         }
-        return true;
+        return target;
     }
 
     public static bool CharTo(IntPtr hwnd, int ch) {
@@ -346,30 +514,63 @@ public static class EtaDesktop {
         return ok;
     }
 
-    public static bool Wheel(IntPtr hwnd, int delta) {
-        IntPtr wp = (IntPtr)((delta & 0xFFFF) << 16);
-        return PostMessageW(hwnd, 0x020A, wp, IntPtr.Zero);                      // WM_MOUSEWHEEL
+    public static bool WheelAt(IntPtr desktop, IntPtr mainHwnd, int appPid, int overlayPid, int winX, int winY, int deltaX, int deltaY) {
+        POINT clientPt;
+        POINT screenPt;
+        IntPtr target = ResolveTargetAtPoint(desktop, mainHwnd, appPid, overlayPid, winX, winY, out clientPt, out screenPt);
+        // WM_MOUSEWHEEL / WM_MOUSEHWHEEL lParam uses SCREEN coordinates per Win32 spec.
+        IntPtr screenLp = (IntPtr)((screenPt.Y << 16) | (screenPt.X & 0xFFFF));
+        bool ok = true;
+        if (deltaY != 0) {
+            int wheelDelta = -deltaY;
+            if (Math.Abs(wheelDelta) < 60) { wheelDelta = wheelDelta > 0 ? 120 : -120; }
+            IntPtr wp = (IntPtr)((wheelDelta & 0xFFFF) << 16);
+            ok = PostMessageW(target, 0x020A, wp, screenLp);                     // WM_MOUSEWHEEL
+        }
+        if (deltaX != 0) {
+            int hDelta = deltaX;
+            if (Math.Abs(hDelta) < 60) { hDelta = hDelta > 0 ? 120 : -120; }
+            IntPtr hwp = (IntPtr)((hDelta & 0xFFFF) << 16);
+            ok = PostMessageW(target, 0x020E, hwp, screenLp) && ok;              // WM_MOUSEHWHEEL
+        }
+        return ok;
     }
 
-    public static bool Drag(IntPtr hwnd, int fromX, int fromY, int toX, int toY) {
-        POINT start = WindowToClient(hwnd, fromX, fromY);
-        POINT end = WindowToClient(hwnd, toX, toY);
-        IntPtr startLp = (IntPtr)((start.Y << 16) | (start.X & 0xFFFF));
-        IntPtr endLp = (IntPtr)((end.Y << 16) | (end.X & 0xFFFF));
-        ActivateWindow(hwnd);
-        if (!PostMessageW(hwnd, 0x0200, IntPtr.Zero, startLp)) return false;     // WM_MOUSEMOVE
-        if (!PostMessageW(hwnd, 0x0201, (IntPtr)1, startLp)) return false;       // WM_LBUTTONDOWN (MK_LBUTTON)
-        const int steps = 4;
-        for (int i = 1; i <= steps; i++) {
-            int ix = start.X + ((end.X - start.X) * i) / steps;
-            int iy = start.Y + ((end.Y - start.Y) * i) / steps;
-            IntPtr stepLp = (IntPtr)((iy << 16) | (ix & 0xFFFF));
-            PostMessageW(hwnd, 0x0200, (IntPtr)1, stepLp);                       // WM_MOUSEMOVE + MK_LBUTTON
+    public static bool DragAt(IntPtr desktop, IntPtr mainHwnd, int appPid, int overlayPid, int fromX, int fromY, int toX, int toY) {
+        POINT startClient;
+        POINT startScreen;
+        IntPtr target = ResolveTargetAtPoint(desktop, mainHwnd, appPid, overlayPid, fromX, fromY, out startClient, out startScreen);
+        RECT mainRect;
+        POINT endClient;
+        if (GetWindowRect(mainHwnd, out mainRect)) {
+            endClient.X = mainRect.Left + toX;
+            endClient.Y = mainRect.Top + toY;
+            ScreenToClient(target, ref endClient);
+        } else {
+            endClient.X = toX;
+            endClient.Y = toY;
         }
-        return PostMessageW(hwnd, 0x0202, IntPtr.Zero, endLp);                   // WM_LBUTTONUP
+        IntPtr startLp = (IntPtr)((startClient.Y << 16) | (startClient.X & 0xFFFF));
+        IntPtr endLp = (IntPtr)((endClient.Y << 16) | (endClient.X & 0xFFFF));
+        ActivateWindow(mainHwnd);
+        if (target != mainHwnd) { ActivateWindow(target); }
+        if (!PostMessageW(target, 0x0200, IntPtr.Zero, startLp)) return false;   // WM_MOUSEMOVE
+        if (!PostMessageW(target, 0x0201, (IntPtr)1, startLp)) return false;     // WM_LBUTTONDOWN
+        Thread.Sleep(10);
+        const int steps = 10;
+        for (int i = 1; i <= steps; i++) {
+            int ix = startClient.X + ((endClient.X - startClient.X) * i) / steps;
+            int iy = startClient.Y + ((endClient.Y - startClient.Y) * i) / steps;
+            IntPtr stepLp = (IntPtr)((iy << 16) | (ix & 0xFFFF));
+            PostMessageW(target, 0x0200, (IntPtr)1, stepLp);                     // WM_MOUSEMOVE + MK_LBUTTON
+            Thread.Sleep(6);
+        }
+        return PostMessageW(target, 0x0202, IntPtr.Zero, endLp);                 // WM_LBUTTONUP
     }
 }
 "@
+
+[EtaDesktop]::EnableDpiAwareness()
 
 function Write-Reply($obj) {
   $obj["id"] = $script:currentId
@@ -378,7 +579,18 @@ function Write-Reply($obj) {
   $stdout.Flush()
 }
 
-function Get-Editable([IntPtr]$hwnd) {
+function Get-Editable([IntPtr]$hwnd, [IntPtr]$preferredHwnd) {
+  if ($preferredHwnd -ne [IntPtr]::Zero -and [EtaDesktop]::IsWindow($preferredHwnd)) {
+    try {
+      $prefEl = [System.Windows.Automation.AutomationElement]::FromHandle($preferredHwnd)
+      if ($null -ne $prefEl) {
+        $prefPat = $null
+        if ($prefEl.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$prefPat)) {
+          return $prefEl
+        }
+      }
+    } catch { }
+  }
   $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
   if ($null -eq $root) { return $null }
   foreach ($type in @([System.Windows.Automation.ControlType]::Edit, [System.Windows.Automation.ControlType]::Document)) {
@@ -389,7 +601,90 @@ function Get-Editable([IntPtr]$hwnd) {
   return $null
 }
 
-$state = @{ desktop = [IntPtr]::Zero; hwnd = [IntPtr]::Zero; process = [IntPtr]::Zero; pid = 0; name = ""; width = 1280; height = 800; overlay = [IntPtr]::Zero; returnDesktop = [IntPtr]::Zero; selectAll = $false }
+function Read-ControlText([IntPtr]$hwnd, [IntPtr]$preferredHwnd) {
+  $edit = Get-Editable $hwnd $preferredHwnd
+  if ($null -ne $edit) {
+    # Prefer active text selection (TextPattern.GetSelection) if present.
+    $textPat = $null
+    if ($edit.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$textPat)) {
+      try {
+        $ranges = $textPat.GetSelection()
+        if ($null -ne $ranges -and $ranges.Length -gt 0) {
+          $sel = [string]$ranges[0].GetText(65536)
+          if ($sel.Length -gt 0) { return $sel }
+        }
+      } catch { }
+    }
+    $valPat = $null
+    if ($edit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$valPat)) {
+      try {
+        $val = [string]$valPat.Current.Value
+        if ($val.Length -gt 0) { return $val }
+      } catch { }
+    }
+    if ($null -ne $textPat) {
+      try {
+        $all = [string]$textPat.DocumentRange.GetText(65536)
+        if ($all.Length -gt 0) { return $all }
+      } catch { }
+    }
+  }
+  if ($preferredHwnd -ne [IntPtr]::Zero -and [EtaDesktop]::IsWindow($preferredHwnd)) {
+    $raw = [EtaDesktop]::ReadWindowText($preferredHwnd)
+    if ($raw.Length -gt 0) { return $raw }
+  }
+  return ""
+}
+
+function Complete-FileDialogUia([IntPtr]$dlgHwnd, [string]$valueText, [string]$editAutoId, [string]$confirmAutoId) {
+  try {
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($dlgHwnd)
+    if ($null -eq $root) { return $false }
+    $editElem = $null
+    foreach ($candidateId in @($editAutoId, "1148", "FileNameControlHost", "1152")) {
+      if ([string]::IsNullOrEmpty($candidateId)) { continue }
+      $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, $candidateId)
+      $found = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+      if ($null -ne $found) { $editElem = $found; break }
+    }
+    if ($null -eq $editElem) { return $false }
+    $valPat = $null
+    if (-not $editElem.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$valPat)) {
+      return $false
+    }
+    $valPat.SetValue($valueText)
+    $btnCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, $(if ([string]::IsNullOrEmpty($confirmAutoId)) { "1" } else { $confirmAutoId }))
+    $btnElem = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
+    if ($null -ne $btnElem) {
+      $invPat = $null
+      if ($btnElem.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invPat)) {
+        $invPat.Invoke()
+        return $true
+      }
+    }
+    $null = [EtaDesktop]::PostMessageW($dlgHwnd, 0x0111, [IntPtr]1, [IntPtr]::Zero)
+    return $true
+  } catch {
+    return $false
+  }
+}
+
+$state = @{
+  desktop = [IntPtr]::Zero
+  hwnd = [IntPtr]::Zero
+  focusedHwnd = [IntPtr]::Zero
+  process = [IntPtr]::Zero
+  pid = 0
+  name = ""
+  width = 1280
+  height = 800
+  fitted = $false
+  overlay = [IntPtr]::Zero
+  overlayPid = 0
+  returnDesktop = [IntPtr]::Zero
+  returnDesktopName = "Default"
+  selectAll = $false
+}
 
 while ($true) {
   $line = $stdin.ReadLine()
@@ -409,6 +704,8 @@ while ($true) {
         $state.name = [string]$request.desktop
         $state.width = [int]$request.width
         $state.height = [int]$request.height
+        $state.fitted = $false
+        $state.focusedHwnd = [IntPtr]::Zero
         $desktop = [EtaDesktop]::CreateDesktopW($state.name, [IntPtr]::Zero, [IntPtr]::Zero, 0, 0x10000000, [IntPtr]::Zero)
         if ($desktop -eq [IntPtr]::Zero) {
           Write-Reply @{ ok = $false; error = "create_desktop_failed"; code = [Runtime.InteropServices.Marshal]::GetLastWin32Error() }
@@ -474,7 +771,7 @@ while ($true) {
         $hwnd = [IntPtr]::Zero
         for ($i = 0; $i -lt 60 -and $hwnd -eq [IntPtr]::Zero; $i++) {
           Start-Sleep -Milliseconds 200
-          $hwnd = [EtaDesktop]::LargestWindow($state.desktop, $state.pid)
+          $hwnd = [EtaDesktop]::LargestWindow($state.desktop, $state.pid, $state.overlayPid)
         }
         if ($hwnd -eq [IntPtr]::Zero) {
           Write-Reply @{ ok = $false; error = "window_not_found"; pid = $state.pid }
@@ -482,6 +779,7 @@ while ($true) {
         }
         $state.hwnd = $hwnd
         $null = [EtaDesktop]::FitToViewport($hwnd, $state.width, $state.height)
+        $state.fitted = $true
         Start-Sleep -Milliseconds 150
         $parts = [EtaDesktop]::Describe($hwnd).Split([char]1)
         $rect = New-Object EtaDesktop+RECT
@@ -499,13 +797,15 @@ while ($true) {
         $state.name = [string]$request.desktop
         $state.width = [int]$request.width
         $state.height = [int]$request.height
+        $state.fitted = $true
+        $state.focusedHwnd = [IntPtr]::Zero
         $desktop = [EtaDesktop]::OpenDesktopW($state.name, 0, $false, 0x00000001 -bor 0x00000002 -bor 0x00000008 -bor 0x00000100)
         if ($desktop -eq [IntPtr]::Zero) {
           Write-Reply @{ ok = $false; error = "open_desktop_failed"; code = [Runtime.InteropServices.Marshal]::GetLastWin32Error() }
           continue
         }
         $state.desktop = $desktop
-        $hwnd = [EtaDesktop]::LargestWindow($state.desktop, 0)
+        $hwnd = [EtaDesktop]::LargestWindow($state.desktop, 0, $state.overlayPid)
         if ($hwnd -eq [IntPtr]::Zero) {
           $null = [EtaDesktop]::CloseDesktop($state.desktop)
           $state.desktop = [IntPtr]::Zero
@@ -527,17 +827,19 @@ while ($true) {
       }
       "capture" {
         if ($state.hwnd -eq [IntPtr]::Zero -or -not [EtaDesktop]::IsWindow($state.hwnd)) {
-          $state.hwnd = [EtaDesktop]::LargestWindow($state.desktop, $state.pid)
+          $state.hwnd = [EtaDesktop]::LargestWindow($state.desktop, $state.pid, $state.overlayPid)
+          $state.fitted = $false
           if ($state.hwnd -eq [IntPtr]::Zero) { Write-Reply @{ ok = $false; error = "window_gone" }; continue }
         }
         $rect = New-Object EtaDesktop+RECT
         $null = [EtaDesktop]::GetWindowRect($state.hwnd, [ref]$rect)
         $w = [math]::Max($rect.Right - $rect.Left, 1)
         $h = [math]::Max($rect.Bottom - $rect.Top, 1)
-        # If the app opened larger than requested (e.g. maximized 2560x1600), resize it once to fit
-        # the viewport so PrintWindow never silently crops the right/bottom edges.
-        if ($w -gt $state.width -or $h -gt $state.height) {
+        # Resize once if oversized so PrintWindow never silently crops right/bottom edges,
+        # without thrashing apps that enforce a larger minimum window size.
+        if (-not $state.fitted -and ($w -gt ($state.width + 16) -or $h -gt ($state.height + 16))) {
           $null = [EtaDesktop]::FitToViewport($state.hwnd, $state.width, $state.height)
+          $state.fitted = $true
           Start-Sleep -Milliseconds 80
           $null = [EtaDesktop]::GetWindowRect($state.hwnd, [ref]$rect)
           $w = [math]::Max($rect.Right - $rect.Left, 1)
@@ -546,19 +848,53 @@ while ($true) {
         $bmp = New-Object System.Drawing.Bitmap($w, $h)
         $g = [System.Drawing.Graphics]::FromImage($bmp)
         $hdc = $g.GetHdc()
-        $painted = [EtaDesktop]::PrintWindow($state.hwnd, $hdc, 2)
+        $painted = [EtaDesktop]::PrintWindowSmart($state.hwnd, $hdc)
         $g.ReleaseHdc($hdc)
+
+        # Composite visible menus, dropdowns, popups, and modal dialogs strictly ABOVE mainHwnd
+        # in bottom-to-top Z-order so the agent sees everything without overwriting mainHwnd with
+        # unrelated background windows.
+        $aboveWindows = [EtaDesktop]::ListWindowsAboveMain($state.desktop, $state.hwnd, [int]$state.pid, $state.overlayPid)
+        for ($zi = $aboveWindows.Length - 1; $zi -ge 0; $zi--) {
+          $win = $aboveWindows[$zi]
+          $cr = New-Object EtaDesktop+RECT
+          if (-not [EtaDesktop]::GetWindowRect($win, [ref]$cr)) { continue }
+          $cw = $cr.Right - $cr.Left
+          $ch = $cr.Bottom - $cr.Top
+          if ($cw -lt 4 -or $ch -lt 4 -or $cw -gt 4096 -or $ch -gt 4096) { continue }
+          $ox = $cr.Left - $rect.Left
+          $oy = $cr.Top - $rect.Top
+          if ($ox + $cw -le 0 -or $oy + $ch -le 0 -or $ox -ge $w -or $oy -ge $h) { continue }
+          try {
+            $childBmp = New-Object System.Drawing.Bitmap($cw, $ch)
+            $cg = [System.Drawing.Graphics]::FromImage($childBmp)
+            $chdc = $cg.GetHdc()
+            $cPainted = [EtaDesktop]::PrintWindowSmart($win, $chdc)
+            $cg.ReleaseHdc($chdc)
+            $cg.Dispose()
+            if ($cPainted) {
+              $g.DrawImageUnscaled($childBmp, $ox, $oy)
+            }
+            $childBmp.Dispose()
+          } catch { }
+        }
+
         $g.Dispose()
         $ms = New-Object System.IO.MemoryStream
         $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
         $bmp.Dispose()
         $base64 = [Convert]::ToBase64String($ms.ToArray())
+        $ms.Dispose()
         $parts = [EtaDesktop]::Describe($state.hwnd).Split([char]1)
         Write-Reply @{ ok = $true; base64 = $base64; width = $w; height = $h; painted = $painted; title = $parts[1] }
       }
+      "read_text" {
+        $txt = Read-ControlText $state.hwnd $state.focusedHwnd
+        Write-Reply @{ ok = $true; text = $txt }
+      }
       "type" {
         $text = [string]$request.text
-        $edit = Get-Editable $state.hwnd
+        $edit = Get-Editable $state.hwnd $state.focusedHwnd
         $editHwnd = [IntPtr]::Zero
         $isDocument = $false
         if ($null -ne $edit) {
@@ -576,8 +912,6 @@ while ($true) {
             }
             $state.selectAll = $false
             $payload = $text
-            # A document control takes text, not keystrokes: an Enter it is asked to end with
-            # belongs inside the value. Posting VK_RETURN to the frame leaves Notepad on one line.
             if ($request.submit -and $isDocument) {
               $payload = $text + [string][char]13 + [string][char]10
               $enterHandled = $true
@@ -588,17 +922,24 @@ while ($true) {
         }
         if ($how -eq "none") {
           $state.selectAll = $false
-          $child = [EtaDesktop]::FindWindowExW($state.hwnd, [IntPtr]::Zero, "Edit", $null)
-          if ($child -eq [IntPtr]::Zero) { $child = [EtaDesktop]::FindWindowExW($state.hwnd, [IntPtr]::Zero, "RichEdit20W", $null) }
-          if ($child -ne [IntPtr]::Zero) {
-            foreach ($ch in $text.ToCharArray()) { $null = [EtaDesktop]::CharTo($child, [int][char]$ch) }
+          $charTarget = [IntPtr]::Zero
+          if ($state.focusedHwnd -ne [IntPtr]::Zero -and [EtaDesktop]::IsWindow($state.focusedHwnd)) {
+            $charTarget = $state.focusedHwnd
+          }
+          if ($charTarget -eq [IntPtr]::Zero) {
+            foreach ($clsName in @("Edit", "RichEdit20W", "RichEditD2DPT")) {
+              $foundChild = [EtaDesktop]::FindWindowExW($state.hwnd, [IntPtr]::Zero, $clsName, $null)
+              if ($foundChild -ne [IntPtr]::Zero) { $charTarget = $foundChild; break }
+            }
+          }
+          if ($charTarget -eq [IntPtr]::Zero) { $charTarget = $state.hwnd }
+          if ($charTarget -ne [IntPtr]::Zero -and [EtaDesktop]::IsWindow($charTarget)) {
+            foreach ($ch in $text.ToCharArray()) { $null = [EtaDesktop]::CharTo($charTarget, [int][char]$ch) }
             $how = "wm_char"
-            if ($editHwnd -eq [IntPtr]::Zero) { $editHwnd = $child }
+            if ($editHwnd -eq [IntPtr]::Zero) { $editHwnd = $charTarget }
           }
         }
         if ($request.submit -and -not $enterHandled) {
-          # Other controls read a line break as a keystroke; a document's own hwnd takes the
-          # character, so try that first and fall back to the frame.
           if ($editHwnd -ne [IntPtr]::Zero -and [EtaDesktop]::CharTo($editHwnd, 13)) {
             $enterHandled = $true
           } else {
@@ -610,6 +951,10 @@ while ($true) {
       "overlay" {
         # The in-realm overlay (switch back + quick chat) is its own STA process on the realm
         # desktop, so a WinForms message loop never competes with this worker's command loop.
+        $originDesk = [EtaDesktop]::InputDesktopName()
+        if (-not [string]::IsNullOrEmpty($originDesk) -and $originDesk -ne $state.name) {
+          $state.returnDesktopName = $originDesk
+        }
         $overlayScript = [string]$request.script
         $exe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
         $overlayArgs = @("-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", ('"' + $overlayScript + '"'))
@@ -617,6 +962,7 @@ while ($true) {
         if ($request.statusFile) { $overlayArgs += @("-StatusFile", ('"' + [string]$request.statusFile + '"')) }
         if ($request.readyFile) { $overlayArgs += @("-ReadyFile", ('"' + [string]$request.readyFile + '"')) }
         if ($request.title) { $overlayArgs += @("-Title", ('"' + [string]$request.title + '"')) }
+        $overlayArgs += @("-ReturnDesktop", ('"' + [string]$state.returnDesktopName + '"'))
         $overlayCmd = '"' + $exe + '" ' + ($overlayArgs -join " ")
         $osi = New-Object EtaDesktop+STARTUPINFO
         $osi.cb = [Runtime.InteropServices.Marshal]::SizeOf($osi)
@@ -630,37 +976,41 @@ while ($true) {
           continue
         }
         $state.overlay = $opi.hProcess
-        Write-Reply @{ ok = $true; pid = $opi.dwProcessId }
+        $state.overlayPid = [int]$opi.dwProcessId
+        Write-Reply @{ ok = $true; pid = $opi.dwProcessId; returnDesktop = $state.returnDesktopName }
       }
       "promote" {
-        # Never put the user in front of a desktop whose app has died: the overlay would be the only
-        # thing on screen, with nothing to show and no way to use it.
         if ($state.hwnd -eq [IntPtr]::Zero -or -not [EtaDesktop]::IsWindow($state.hwnd)) {
           Write-Reply @{ ok = $false; error = "window_gone" }
           continue
         }
-        # Remember the desktop the user is on now, so demote returns them exactly there.
         $current = [EtaDesktop]::OpenInputDesktop(0, $false, 0x10000000)
-        if ($current -ne [IntPtr]::Zero) { $state.returnDesktop = $current }
+        if ($current -ne [IntPtr]::Zero) {
+          if ($state.returnDesktop -ne [IntPtr]::Zero) {
+            $null = [EtaDesktop]::CloseDesktop($state.returnDesktop)
+          }
+          $state.returnDesktop = $current
+        }
         $switched = [EtaDesktop]::SwitchDesktop($state.desktop)
         if (-not $switched) {
           $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
           Write-Reply @{ ok = $false; error = "switch_desktop_failed"; code = $code }
           continue
         }
-        # SwitchDesktop only says the request was accepted. Read the input desktop back, so a
-        # listener that was not really moved is reported instead of honoured: the panel claims
-        # "Shown on your screen" from this reply.
         $null = Start-Sleep -Milliseconds 150
         $live = [EtaDesktop]::InputDesktopName()
         if ($live -ne $state.name) {
           Write-Reply @{ ok = $false; error = "switch_not_visible"; actual = $live }
           continue
         }
-        Write-Reply @{ ok = $true }
+        Write-Reply @{ ok = $true; returnDesktop = $state.returnDesktopName }
       }
       "demote" {
         $back = $state.returnDesktop
+        if ($back -eq [IntPtr]::Zero) {
+          $backName = if ([string]::IsNullOrEmpty($state.returnDesktopName)) { "Default" } else { $state.returnDesktopName }
+          $back = [EtaDesktop]::OpenDesktopW($backName, 0, $false, 0x10000000)
+        }
         if ($back -eq [IntPtr]::Zero) { $back = [EtaDesktop]::OpenDesktopW("Default", 0, $false, 0x10000000) }
         if ($back -eq [IntPtr]::Zero) {
           Write-Reply @{ ok = $false; error = "open_default_failed"; code = [Runtime.InteropServices.Marshal]::GetLastWin32Error() }
@@ -688,16 +1038,21 @@ while ($true) {
           } catch { $killed = $false }
           $null = [EtaDesktop]::CloseHandle($state.overlay)
           $state.overlay = [IntPtr]::Zero
+          $state.overlayPid = 0
         }
         Write-Reply @{ ok = $true; killed = $killed }
       }
       "key" {
         $map = @{
-          "enter" = 13; "return" = 13; "tab" = 9; "escape" = 27; "esc" = 27; "space" = 32;
-          "backspace" = 8; "delete" = 46; "up" = 38; "down" = 40; "left" = 37; "right" = 39;
-          "home" = 36; "end" = 35; "pageup" = 33; "pagedown" = 34;
+          "enter" = 13; "return" = 13; "tab" = 9; "escape" = 27; "esc" = 27; "space" = 32; "spacebar" = 32;
+          "backspace" = 8; "bksp" = 8; "delete" = 46; "del" = 46; "insert" = 45; "ins" = 45;
+          "up" = 38; "arrowup" = 38; "down" = 40; "arrowdown" = 40; "left" = 37; "arrowleft" = 37; "right" = 39; "arrowright" = 39;
+          "home" = 36; "end" = 35; "pageup" = 33; "pgup" = 33; "pagedown" = 34; "pgdn" = 34;
+          "capslock" = 20; "printscreen" = 44; "numlock" = 144;
           "f1" = 112; "f2" = 113; "f3" = 114; "f4" = 115; "f5" = 116; "f6" = 117;
-          "f7" = 118; "f8" = 119; "f9" = 120; "f10" = 121; "f11" = 122; "f12" = 123
+          "f7" = 118; "f8" = 119; "f9" = 120; "f10" = 121; "f11" = 122; "f12" = 123;
+          "f13" = 124; "f14" = 125; "f15" = 126; "f16" = 127; "f17" = 128; "f18" = 129;
+          "f19" = 130; "f20" = 131; "f21" = 132; "f22" = 133; "f23" = 134; "f24" = 135
         }
         $raw = ([string]$request.key).Trim()
         $name = $raw.ToLowerInvariant()
@@ -707,7 +1062,7 @@ while ($true) {
         $shortcut = $raw -replace "(?i)(control|ctrl|meta|alt|shift)\+", ""
         $shortLower = $shortcut.ToLowerInvariant()
 
-        $edit = Get-Editable $state.hwnd
+        $edit = Get-Editable $state.hwnd $state.focusedHwnd
         $pattern = $null
         $hasValue = ($null -ne $edit -and $edit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern))
         $editHwnd = [IntPtr]::Zero
@@ -725,7 +1080,6 @@ while ($true) {
         if ($hasCtrl -and -not $hasShift -and -not $hasAlt -and $shortLower -eq "a") {
           $state.selectAll = $true
           if ($editHwnd -ne [IntPtr]::Zero) {
-            # EM_SETSEL (0x00B1), wParam=0, lParam=-1 selects all text visually in Edit/RichEdit.
             $null = [EtaDesktop]::PostMessageW($editHwnd, 0x00B1, [IntPtr]::Zero, [IntPtr](-1))
           }
           Write-Reply @{ ok = $true; how = "select_all" }
@@ -739,14 +1093,22 @@ while ($true) {
           continue
         }
 
-        if (-not $hasCtrl -and -not $hasShift -and -not $hasAlt -and ($shortLower -eq "backspace" -or $shortLower -eq "delete")) {
+        if ($hasCtrl -and -not $hasShift -and -not $hasAlt -and $shortLower -eq "z" -and $editHwnd -ne [IntPtr]::Zero) {
+          # WM_UNDO (0x0304) works cleanly on Edit/RichEdit without inserting a literal 'z'.
+          $null = [EtaDesktop]::PostMessageW($editHwnd, 0x0304, [IntPtr]::Zero, [IntPtr]::Zero)
+          $state.selectAll = $false
+          Write-Reply @{ ok = $true; how = "wm_undo" }
+          continue
+        }
+
+        if (-not $hasCtrl -and -not $hasShift -and -not $hasAlt -and ($shortLower -eq "backspace" -or $shortLower -eq "delete" -or $shortLower -eq "del" -or $shortLower -eq "bksp")) {
           if ($hasValue) {
             $current = ""
             try { $current = [string]$pattern.Current.Value } catch { $current = "" }
             if ($state.selectAll) {
               $pattern.SetValue("")
               $state.selectAll = $false
-            } elseif ($current.Length -gt 0 -and $shortLower -eq "backspace") {
+            } elseif ($current.Length -gt 0 -and ($shortLower -eq "backspace" -or $shortLower -eq "bksp")) {
               $pattern.SetValue($current.Substring(0, $current.Length - 1))
             }
             Write-Reply @{ ok = $true; how = "value_delete" }
@@ -757,24 +1119,31 @@ while ($true) {
         $state.selectAll = $false
         $vk = $map[$name]
         if ($null -eq $vk) { $vk = $map[$shortLower] }
-        if ($null -eq $vk -and $shortcut.Length -eq 1) { $vk = [int][char]$shortcut.ToUpperInvariant() }
+        if ($null -eq $vk -and $shortcut.Length -eq 1) {
+          $ch = [char]$shortcut[0]
+          $scan = [EtaDesktop]::VkKeyScanW($ch)
+          if ($scan -ne -1) {
+            $vk = $scan -band 0xFF
+          } else {
+            $vk = [int][char]$shortcut.ToUpperInvariant()
+          }
+        }
         if ($null -eq $vk) { Write-Reply @{ ok = $false; error = "unknown_key" }; continue }
 
-        # When modifiers are present on a text-editable control (e.g. Ctrl+Z in Notepad), avoid
-        # posting bare WM_KEYDOWN letters into the text editor; for non-text apps (e.g. Blender
-        # Shift+A, Ctrl+N), post explicit modifier keydown/keyup around the target VK.
+        # On a text-editable control, posting WM_KEYDOWN with VK_CONTROL does not set the thread's
+        # async key-state bit, so TranslateMessage would type a literal letter into the document.
         if ($hasCtrl -and $hasValue) {
           Write-Reply @{ ok = $true; how = "ctrl_noop"; key = $raw }
           continue
         }
 
+        $targetHwnd = if ($editHwnd -ne [IntPtr]::Zero) { $editHwnd } elseif ($state.focusedHwnd -ne [IntPtr]::Zero -and [EtaDesktop]::IsWindow($state.focusedHwnd)) { $state.focusedHwnd } else { $state.hwnd }
         $sent = $false
         if ($hasCtrl -or $hasShift -or $hasAlt) {
           $mods = New-Object System.Collections.Generic.List[int]
           if ($hasCtrl) { $mods.Add(0x11) }
           if ($hasShift) { $mods.Add(0x10) }
           if ($hasAlt) { $mods.Add(0x12) }
-          $targetHwnd = if ($editHwnd -ne [IntPtr]::Zero) { $editHwnd } else { $state.hwnd }
           $sent = [EtaDesktop]::KeyChord($targetHwnd, $mods.ToArray(), $vk)
         } elseif ($vk -eq 13) {
           if ($hasValue -and $edit.Current.ControlType -eq [System.Windows.Automation.ControlType]::Document) {
@@ -787,34 +1156,38 @@ while ($true) {
           }
         }
         if (-not $sent) {
-          $targetHwnd = if ($editHwnd -ne [IntPtr]::Zero) { $editHwnd } else { $state.hwnd }
           $sent = [EtaDesktop]::KeyTo($targetHwnd, $vk)
         }
         Write-Reply @{ ok = $sent; vk = $vk }
       }
       "move" {
         $x = [int]$request.x; $y = [int]$request.y
-        $sent = [EtaDesktop]::Move($state.hwnd, $x, $y)
-        Write-Reply @{ ok = [bool]$sent; how = "wm_mousemove" }
+        $hit = [EtaDesktop]::MoveAt($state.desktop, $state.hwnd, [int]$state.pid, $state.overlayPid, $x, $y)
+        Write-Reply @{ ok = ($hit -ne [IntPtr]::Zero); how = "wm_mousemove"; targetHwnd = [int64]$hit }
       }
       "click" {
         $x = [int]$request.x; $y = [int]$request.y
         $button = if ($request.button) { [string]$request.button } else { "left" }
         $dbl = [bool]$request.doubleClick
-        # Always convert full-window coordinates (matching PrintWindow) into client coordinates via
-        # ScreenToClient so titlebar/border offsets never mis-click menus or buttons.
-        $sent = [EtaDesktop]::Click($state.hwnd, $x, $y, $button, $dbl)
-        Write-Reply @{ ok = [bool]$sent; how = $(if ($sent) { "click" } else { "none" }) }
+        $ok = $false
+        $hit = [EtaDesktop]::ClickAt($state.desktop, $state.hwnd, [int]$state.pid, $state.overlayPid, $x, $y, $button, $dbl, [ref]$ok)
+        if ($ok -and $hit -ne [IntPtr]::Zero) {
+          $state.focusedHwnd = $hit
+        }
+        Write-Reply @{ ok = [bool]$ok; how = $(if ($ok) { "click" } else { "none" }); targetHwnd = [int64]$hit }
       }
       "scroll" {
-        $delta = [int]$request.deltaY
-        $sent = [EtaDesktop]::Wheel($state.hwnd, (-1 * $delta))
-        Write-Reply @{ ok = $sent }
+        $x = if ($null -ne $request.x) { [int]$request.x } else { [int]($state.width / 2) }
+        $y = if ($null -ne $request.y) { [int]$request.y } else { [int]($state.height / 2) }
+        $dx = if ($null -ne $request.deltaX) { [int]$request.deltaX } else { 0 }
+        $dy = if ($null -ne $request.deltaY) { [int]$request.deltaY } else { 0 }
+        $sent = [EtaDesktop]::WheelAt($state.desktop, $state.hwnd, [int]$state.pid, $state.overlayPid, $x, $y, $dx, $dy)
+        Write-Reply @{ ok = [bool]$sent }
       }
       "drag" {
         $fx = [int]$request.fromX; $fy = [int]$request.fromY
         $tx = [int]$request.toX; $ty = [int]$request.toY
-        $sent = [EtaDesktop]::Drag($state.hwnd, $fx, $fy, $tx, $ty)
+        $sent = [EtaDesktop]::DragAt($state.desktop, $state.hwnd, [int]$state.pid, $state.overlayPid, $fx, $fy, $tx, $ty)
         Write-Reply @{ ok = [bool]$sent; how = "drag" }
       }
       "find_dialog" {
@@ -839,11 +1212,16 @@ while ($true) {
       "complete_dialog" {
         $dlgHwnd = [IntPtr]::new([int64]$request.hwnd)
         $valText = [string]$request.valueText
-        $editId = 1148
-        if ($request.editAutomationId -and ($request.editAutomationId -match '^\d+$')) { $editId = [int]$request.editAutomationId }
-        $btnId = 1
-        if ($request.confirmButtonAutomationId -and ($request.confirmButtonAutomationId -match '^\d+$')) { $btnId = [int]$request.confirmButtonAutomationId }
-        $done = [EtaDesktop]::CompleteFileDialog($dlgHwnd, $valText, $editId, $btnId)
+        $editAuto = if ($request.editAutomationId) { [string]$request.editAutomationId } else { "1148" }
+        $btnAuto = if ($request.confirmButtonAutomationId) { [string]$request.confirmButtonAutomationId } else { "1" }
+        $done = Complete-FileDialogUia $dlgHwnd $valText $editAuto $btnAuto
+        if (-not $done) {
+          $editId = 1148
+          if ($editAuto -match '^\d+$') { $editId = [int]$editAuto }
+          $btnId = 1
+          if ($btnAuto -match '^\d+$') { $btnId = [int]$btnAuto }
+          $done = [EtaDesktop]::CompleteFileDialog($dlgHwnd, $valText, $editId, $btnId)
+        }
         $overwriteConfirmed = $false
         if ($done -and $request.autoConfirmOverwrite -and $state.desktop -ne [IntPtr]::Zero) {
           Start-Sleep -Milliseconds 150
@@ -856,30 +1234,47 @@ while ($true) {
         # Let go of the desktop and the process handle without ending the app: a Computer Use app may
         # hold work that was never saved, so only the user, through an explicit confirmation, may end
         # it (the "terminate" command below).
+        if ($state.returnDesktop -ne [IntPtr]::Zero) { $null = [EtaDesktop]::CloseDesktop($state.returnDesktop) }
         if ($state.process -ne [IntPtr]::Zero) { $null = [EtaDesktop]::CloseHandle($state.process) }
         if ($state.desktop -ne [IntPtr]::Zero) { $null = [EtaDesktop]::CloseDesktop($state.desktop) }
         $state.desktop = [IntPtr]::Zero
+        $state.returnDesktop = [IntPtr]::Zero
         $state.hwnd = [IntPtr]::Zero
+        $state.focusedHwnd = [IntPtr]::Zero
         $state.process = [IntPtr]::Zero
         Write-Reply @{ ok = $true; ended = $false }
         break
       }
       "terminate" {
         $ended = $false
+        $ownerPid = 0
+        if ($state.hwnd -ne [IntPtr]::Zero -and [EtaDesktop]::IsWindow($state.hwnd)) {
+          $null = [EtaDesktop]::GetWindowThreadProcessId($state.hwnd, [ref]$ownerPid)
+        }
         if ($state.process -ne [IntPtr]::Zero) {
           $ended = [bool][EtaDesktop]::TerminateProcess($state.process, 0)
           $null = [EtaDesktop]::CloseHandle($state.process)
         } elseif ($state.pid -gt 0) {
-          # Restored realms adopted via "attach" only have the owner PID, not the original process handle.
           $hProc = [EtaDesktop]::OpenProcess(0x0001, $false, [int]$state.pid)
           if ($hProc -ne [IntPtr]::Zero) {
             $ended = [bool][EtaDesktop]::TerminateProcess($hProc, 0)
             $null = [EtaDesktop]::CloseHandle($hProc)
           }
         }
+        # For launcher-wrapped apps (e.g. Win11 Notepad), also end the actual window owner PID.
+        if ($ownerPid -gt 0 -and [int]$ownerPid -ne [int]$state.pid) {
+          $hOwner = [EtaDesktop]::OpenProcess(0x0001, $false, [int]$ownerPid)
+          if ($hOwner -ne [IntPtr]::Zero) {
+            if ([EtaDesktop]::TerminateProcess($hOwner, 0)) { $ended = $true }
+            $null = [EtaDesktop]::CloseHandle($hOwner)
+          }
+        }
+        if ($state.returnDesktop -ne [IntPtr]::Zero) { $null = [EtaDesktop]::CloseDesktop($state.returnDesktop) }
         if ($state.desktop -ne [IntPtr]::Zero) { $null = [EtaDesktop]::CloseDesktop($state.desktop) }
         $state.desktop = [IntPtr]::Zero
+        $state.returnDesktop = [IntPtr]::Zero
         $state.hwnd = [IntPtr]::Zero
+        $state.focusedHwnd = [IntPtr]::Zero
         $state.process = [IntPtr]::Zero
         Write-Reply @{ ok = $true; ended = $ended }
         break

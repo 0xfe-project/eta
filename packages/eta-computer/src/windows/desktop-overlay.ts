@@ -22,7 +22,8 @@ param(
   [Parameter(Mandatory = $true)][string]$ChatFile,
   [Parameter(Mandatory = $true)][string]$StatusFile,
   [Parameter(Mandatory = $true)][string]$ReadyFile,
-  [string]$Title = "ETA"
+  [string]$Title = "ETA",
+  [string]$ReturnDesktop = "Default"
 )
 
 $ErrorActionPreference = "Stop"
@@ -34,18 +35,28 @@ using System;
 using System.Runtime.InteropServices;
 
 public static class EtaOverlayDesk {
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+    public static void EnableDpiAwareness() {
+        try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
+    }
+
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     public static extern IntPtr OpenDesktopW(string name, int flags, bool inherit, uint access);
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool SwitchDesktop(IntPtr desktop);
 
-
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool CloseDesktop(IntPtr desktop);
 
-    public static bool BackToUserDesktop() {
-        IntPtr desk = OpenDesktopW("Default", 0, false, 0x10000000);
+    public static bool BackToUserDesktop(string desktopName) {
+        string target = string.IsNullOrEmpty(desktopName) ? "Default" : desktopName;
+        IntPtr desk = OpenDesktopW(target, 0, false, 0x10000000);
+        if (desk == IntPtr.Zero && target != "Default") {
+            desk = OpenDesktopW("Default", 0, false, 0x10000000);
+        }
         if (desk == IntPtr.Zero) return false;
         bool ok = SwitchDesktop(desk);
         CloseDesktop(desk);
@@ -54,26 +65,32 @@ public static class EtaOverlayDesk {
 }
 "@
 
+[EtaOverlayDesk]::EnableDpiAwareness()
+[System.Windows.Forms.Application]::EnableVisualStyles()
+
+function Write-OverlayDebug([string]$msg) {
+  if ($env:ETA_CU_OVERLAY_DEBUG -ne "1") { return }
+  try {
+    $log = Join-Path $env:TEMP "eta-cu-overlay-events.log"
+    $line = "{0:o} {1}" -f (Get-Date).ToUniversalTime(), $msg
+    [System.IO.File]::AppendAllText($log, $line + [char]10, (New-Object System.Text.UTF8Encoding $false))
+  } catch { }
+}
+
 function Write-ChatLine([string]$text) {
   $json = @{ text = $text; at = (Get-Date).ToUniversalTime().ToString("o") } | ConvertTo-Json -Compress
   $utf8 = New-Object System.Text.UTF8Encoding $false
   [System.IO.File]::AppendAllText($ChatFile, $json + [char]10, $utf8)
 }
 
-
 function Send-Back {
   # Tell the host first: it closes this overlay and releases the realm. Then switch the screen
   # ourselves, so the user is never stuck if the host is slow or gone.
   if ($script:leaving) { return }
   $script:leaving = $true
-  try {
-    # Outside the overlay's own directory, so it survives the host removing that directory.
-    $log = Join-Path $env:TEMP "eta-cu-overlay-events.log"
-    $line = "{0:o} send-back after {1}ms" -f (Get-Date).ToUniversalTime(), $script:uptime.ElapsedMilliseconds
-    [System.IO.File]::AppendAllText($log, $line + [char]10, (New-Object System.Text.UTF8Encoding $false))
-  } catch { }
+  Write-OverlayDebug ("send-back after {0}ms" -f $script:uptime.ElapsedMilliseconds)
   try { Write-ChatLine "__switch_back__" } catch { }
-  $null = [EtaOverlayDesk]::BackToUserDesktop()
+  $null = [EtaOverlayDesk]::BackToUserDesktop($ReturnDesktop)
   [System.Windows.Forms.Application]::Exit()
 }
 
@@ -191,11 +208,7 @@ $send.Add_Click($sendChat)
 $messageBox.Add_KeyDown({ param($sender, $e) if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Enter) { & $sendChat; $e.SuppressKeyPress = $true } })
 $quickBack.Add_Click({
   $cursor = [System.Windows.Forms.Cursor]::Position
-  try {
-    $log = Join-Path $env:TEMP "eta-cu-overlay-events.log"
-    $line = "{0:o} back-button clicked at ({1},{2}) after {3}ms" -f (Get-Date).ToUniversalTime(), $cursor.X, $cursor.Y, $script:uptime.ElapsedMilliseconds
-    [System.IO.File]::AppendAllText($log, $line + [char]10, (New-Object System.Text.UTF8Encoding $false))
-  } catch { }
+  Write-OverlayDebug ("back-button clicked at ({0},{1}) after {2}ms" -f $cursor.X, $cursor.Y, $script:uptime.ElapsedMilliseconds)
   # A click that was already travelling when the screen switched lands on this window; give it a
   # moment before the button means anything.
   if ($script:uptime.ElapsedMilliseconds -lt 1500) { return }
@@ -273,12 +286,16 @@ $form.Add_Shown({
   try { $messageBox.Focus() } catch { }
 })
 
+$form.Add_FormClosing({
+  # Closing the overlay via X or Alt+F4 must ALWAYS return the user to their original desktop
+  # instead of stranding them on a shell-less hidden desktop with no escape button.
+  if (-not $script:leaving) {
+    Send-Back
+  }
+})
+
 $form.Add_FormClosed({
-  try {
-    $log = Join-Path $env:TEMP "eta-cu-overlay-events.log"
-    $line = "{0:o} form closed leaving={1} after {2}ms" -f (Get-Date).ToUniversalTime(), $script:leaving, $script:uptime.ElapsedMilliseconds
-    [System.IO.File]::AppendAllText($log, $line + [char]10, (New-Object System.Text.UTF8Encoding $false))
-  } catch { }
+  Write-OverlayDebug ("form closed leaving={0} after {1}ms" -f $script:leaving, $script:uptime.ElapsedMilliseconds)
 })
 
 [System.Windows.Forms.Application]::Run($form)

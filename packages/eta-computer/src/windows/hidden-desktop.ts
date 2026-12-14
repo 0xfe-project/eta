@@ -126,6 +126,13 @@ export interface HiddenDesktopBackendSession {
   completeFileDialog?: (
     request: UiaDialogCompleteRequest,
   ) => Promise<UiaDialogCompleteResult>;
+  /**
+   * Read selected/control text directly from the app via UI Automation or `WM_GETTEXT` without
+   * touching the host OS clipboard.
+   */
+  readSelectedText?: () => Promise<string | undefined>;
+  /** Name of the user's original desktop recorded when promoting, if known. */
+  returnDesktopName?: () => string | undefined;
   close: () => Promise<void>;
 }
 
@@ -554,6 +561,8 @@ interface WorkerReply {
   found?: boolean | undefined;
   completed?: boolean | undefined;
   overwriteConfirmed?: boolean | undefined;
+  text?: string | undefined;
+  returnDesktop?: string | undefined;
 }
 
 /**
@@ -633,12 +642,23 @@ export class Win32PowerShellHiddenDesktopBackend
     if (typeof launched.title === "string" && launched.title !== "") {
       currentTitle = launched.title;
     }
+    if (
+      typeof launched.width === "number" &&
+      launched.width > 0 &&
+      typeof launched.height === "number" &&
+      launched.height > 0
+    ) {
+      currentViewport.width = launched.width;
+      currentViewport.height = launched.height;
+    }
+    let lastReturnDesktop = "Default";
 
     const session: HiddenDesktopBackendSession = {
       desktopName: request.desktopName,
       pid: launched.pid,
       title: () => currentTitle,
-      viewport: () => currentViewport,
+      viewport: () => ({ ...currentViewport }),
+      returnDesktopName: () => lastReturnDesktop,
       captureFrame: async () => {
         if (closed) {
           throw new HiddenDesktopError(
@@ -660,14 +680,19 @@ export class Win32PowerShellHiddenDesktopBackend
         if (typeof captured.title === "string" && captured.title !== "") {
           currentTitle = captured.title;
         }
+        if (
+          typeof captured.width === "number" &&
+          captured.width > 0 &&
+          typeof captured.height === "number" &&
+          captured.height > 0
+        ) {
+          currentViewport.width = captured.width;
+          currentViewport.height = captured.height;
+        }
         return {
           buffer,
           mimeType: "image/png",
-          viewport: {
-            width: captured.width ?? currentViewport.width,
-            height: captured.height ?? currentViewport.height,
-            scaleFactor: currentViewport.scaleFactor,
-          },
+          viewport: { ...currentViewport },
         };
       },
       dispatchMessage: async (message) => {
@@ -775,6 +800,12 @@ export class Win32PowerShellHiddenDesktopBackend
             request.target,
           );
         }
+        if (
+          typeof result.returnDesktop === "string" &&
+          result.returnDesktop !== ""
+        ) {
+          lastReturnDesktop = result.returnDesktop;
+        }
       },
       closeOverlay: async () => {
         await worker.call({ cmd: "close_overlay" }, 10_000);
@@ -826,6 +857,14 @@ export class Win32PowerShellHiddenDesktopBackend
           overwriteConfirmed: reply.overwriteConfirmed === true,
         };
       },
+      readSelectedText: async () => {
+        if (closed) return undefined;
+        const reply = await worker.call({ cmd: "read_text" }, 5_000);
+        if (reply.ok !== true || typeof reply.text !== "string") {
+          return undefined;
+        }
+        return reply.text;
+      },
       close: async () => {
         if (closed) return;
         closed = true;
@@ -848,7 +887,7 @@ class HiddenDesktopWorker {
   #closed = false;
   #seq = 0;
   readonly #pending = new Map<number, (reply: WorkerReply) => void>();
-  readonly #ready: Promise<void>;
+  #chain: Promise<unknown> = Promise.resolve();
 
   constructor() {
     // A script file, not `-Command -`: stdin is the command channel, and PowerShell would parse
@@ -891,7 +930,6 @@ class HiddenDesktopWorker {
         resolve({ ok: false, error: "worker_exited" });
       this.#pending.clear();
     });
-    this.#ready = Promise.resolve();
   }
 
   #settle(line: string): void {
@@ -913,21 +951,25 @@ class HiddenDesktopWorker {
     request: Record<string, unknown>,
     timeoutMs = 20_000,
   ): Promise<WorkerReply> {
-    if (this.#closed) return { ok: false, error: "worker_exited" };
-    await this.#ready;
-    const id = ++this.#seq;
-    const reply = new Promise<WorkerReply>((resolve) => {
-      const timer = setTimeout(() => {
-        this.#pending.delete(id);
-        resolve({ ok: false, error: "timeout" });
-      }, timeoutMs);
-      this.#pending.set(id, (value) => {
-        clearTimeout(timer);
-        resolve(value);
+    const run = async (): Promise<WorkerReply> => {
+      if (this.#closed) return { ok: false, error: "worker_exited" };
+      const id = ++this.#seq;
+      const reply = new Promise<WorkerReply>((resolve) => {
+        const timer = setTimeout(() => {
+          this.#pending.delete(id);
+          resolve({ ok: false, error: "timeout" });
+        }, timeoutMs);
+        this.#pending.set(id, (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        });
       });
-    });
-    this.#child.stdin.write(`${JSON.stringify({ id, ...request })}\n`);
-    return reply;
+      this.#child.stdin.write(`${JSON.stringify({ id, ...request })}\n`);
+      return await reply;
+    };
+    const next = this.#chain.then(run, run);
+    this.#chain = next.catch(() => {});
+    return await next;
   }
 
   async close(): Promise<void> {
@@ -940,7 +982,24 @@ class HiddenDesktopWorker {
     } catch {
       // Already gone.
     }
-    this.#child.kill();
+    await new Promise<void>((resolve) => {
+      if (this.#child.exitCode !== null) {
+        resolve();
+        return;
+      }
+      const timer = setTimeout(() => {
+        try {
+          this.#child.kill();
+        } catch {
+          // Ignore
+        }
+        resolve();
+      }, 1500);
+      this.#child.once("exit", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
     try {
       rmSync(this.#scriptPath, { force: true });
     } catch {
@@ -991,6 +1050,7 @@ export class HiddenDesktopDriver implements RealmDriver {
   private realm: ManagedRealm | null = null;
   private frameTimer: ReturnType<typeof setInterval> | undefined;
   private capturing = false;
+  private lastEmittedFrameData: string | null = null;
   private lastPointerPx: Point2D = { x: 0, y: 0 };
   private lastTypedText = "";
   private pickerState: ComputerPickerState = {
@@ -1120,7 +1180,7 @@ export class HiddenDesktopDriver implements RealmDriver {
     if (capture.isAllBlack === true || isBlankImageBuffer(capture.buffer)) {
       throw new HiddenDesktopError(
         "black_frame_detected",
-        `PrintWindow captured a blank frame (one flat colour, no picture) on hidden desktop "${this.desktopName}" for target "${this.targetExecutable}"; a GPU-composited window cannot be read back this way`,
+        `PrintWindow captured a blank frame (one flat colour, no picture) on hidden desktop "${this.desktopName}" for target "${this.targetExecutable}"; GPU-composited windows cannot be read back on an inactive Windows Home desktop (use Promote to view interactively, run via CLI/script args, or use Tier A Child Session on Windows Pro/Enterprise)`,
         this.targetExecutable,
       );
     }
@@ -1254,7 +1314,11 @@ export class HiddenDesktopDriver implements RealmDriver {
         const normalizedKey = action.key.trim().toLowerCase();
         // Intercept Ctrl+C / Control+C and Ctrl+V / Control+V inside VirtualClipboard
         if (normalizedKey === "ctrl+c" || normalizedKey === "control+c") {
-          const selected = this.getSelectedText?.() ?? this.lastTypedText;
+          const liveText = await session.readSelectedText?.();
+          const selected =
+            liveText !== undefined && liveText.length > 0
+              ? liveText
+              : (this.getSelectedText?.() ?? this.lastTypedText);
           ctx.clipboard.writeText(selected);
           await session.dispatchMessage({
             type: "key",
@@ -1434,7 +1498,8 @@ export class HiddenDesktopDriver implements RealmDriver {
     });
     const ready = await waitForFile(overlay.readyFile, 15_000);
     if (!ready) {
-      await session.closeOverlay?.();
+      await session.closeOverlay?.().catch(() => undefined);
+      rmSync(join(overlay.script, ".."), { recursive: true, force: true });
       throw new HiddenDesktopError(
         "desktop_closed",
         `The in-realm overlay for "${this.desktopName}" did not start; the screen was left alone`,
@@ -1450,7 +1515,10 @@ export class HiddenDesktopDriver implements RealmDriver {
     }
     this.promoted = true;
     this.overlay = overlay;
-    this.#startPromotionGuards(overlay);
+    this.#startPromotionGuards(
+      overlay,
+      session.returnDesktopName?.() ?? "Default",
+    );
     return overlay;
   }
 
@@ -1459,7 +1527,10 @@ export class HiddenDesktopDriver implements RealmDriver {
    * the worst case) the worker's own record of the desktop the user came from. If this process dies,
    * the heartbeat goes stale and the watchdog switches the screen back on its own.
    */
-  #startPromotionGuards(overlay: DesktopOverlayPaths): void {
+  #startPromotionGuards(
+    overlay: DesktopOverlayPaths,
+    returnDesktop = "Default",
+  ): void {
     // A promote that follows an earlier one must not leave the first heartbeat loop writing to a
     // directory that has since been removed.
     if (this.beatTimer !== undefined) {
@@ -1490,6 +1561,8 @@ export class HiddenDesktopDriver implements RealmDriver {
           overlay.beatFile,
           "-TimeoutSeconds",
           "12",
+          "-ReturnDesktop",
+          returnDesktop,
         ],
         { detached: true, stdio: "ignore", windowsHide: true },
       );
@@ -1547,9 +1620,12 @@ export class HiddenDesktopDriver implements RealmDriver {
   }
 
   stopFrameLoop(): void {
-    if (this.frameTimer === undefined) return;
-    clearInterval(this.frameTimer);
-    this.frameTimer = undefined;
+    if (this.frameTimer !== undefined) {
+      clearInterval(this.frameTimer);
+      this.frameTimer = undefined;
+    }
+    // Reset deduplication so re-subscribing immediately delivers a fresh frame.
+    this.lastEmittedFrameData = null;
   }
 
   async emitFrameOnce(): Promise<void> {
@@ -1558,11 +1634,20 @@ export class HiddenDesktopDriver implements RealmDriver {
     if (this.capturing) return;
     this.capturing = true;
     try {
-      const observation = await this.observe();
+      const session = await this.ensureStarted();
+      const capture = await session.captureFrame();
+      if (capture.isAllBlack === true || isBlankImageBuffer(capture.buffer)) {
+        return;
+      }
+      const data = capture.buffer.toString("base64");
+      if (data === this.lastEmittedFrameData) {
+        return;
+      }
+      this.lastEmittedFrameData = data;
       realm.emitFrame({
-        mimeType: "image/png",
-        data: observation.data,
-        viewport: observation.viewport,
+        mimeType: capture.mimeType ?? "image/png",
+        data,
+        viewport: capture.viewport ?? session.viewport(),
         at: Date.now(),
       });
     } catch {

@@ -5,8 +5,10 @@ import type {
   HiddenDesktopFrameCapture,
 } from "../src/windows/hidden-desktop";
 import { Buffer } from "node:buffer";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ManagedRealm } from "../src/manager";
+import { DESKTOP_OVERLAY_SCRIPT } from "../src/windows/desktop-overlay";
+import { DESKTOP_WATCHDOG_SCRIPT } from "../src/windows/desktop-watchdog";
 import {
   createPaintedPngBuffer,
   createSolidPngBuffer,
@@ -14,6 +16,7 @@ import {
   HiddenDesktopDriver,
   HiddenDesktopError,
 } from "../src/windows/hidden-desktop";
+import { HIDDEN_DESKTOP_WORKER_SCRIPT } from "../src/windows/hidden-desktop-worker";
 import {
   checkProcessTargetAllowed,
   probeWindowsCapabilities,
@@ -385,14 +388,23 @@ describe("hiddenDesktopDriver (Tier B Windows Isolation)", () => {
         const replaceSteps = await realm.act([
           { kind: "key", key: "Control+a" },
           { kind: "key", key: "Backspace" },
-          { kind: "type", text: "replaced-cleanly" },
+          { kind: "type", text: "part1-" },
+          { kind: "type", text: "part2" },
         ]);
-        expect(replaceSteps.completedSteps).toBe(3);
+        expect(replaceSteps.completedSteps).toBe(4);
         expect(replaceSteps.aborted).toBe(false);
         const replaced = await realm.observe({ format: "png" });
         expect(Buffer.from(replaced.data, "base64").length).not.toBe(
           Buffer.from(after.data, "base64").length,
         );
+
+        // Zero-OS-clipboard Ctrl+C reads full live document text ("part1-part2", not just the
+        // last typed chunk "part2") directly from Notepad via UIA into VirtualClipboard.
+        await realm.act([
+          { kind: "key", key: "Control+a" },
+          { kind: "key", key: "Control+c" },
+        ]);
+        expect(realm.clipboard.readText()).toContain("part1-part2");
         expect(driver.tier).toBe("hidden_desktop");
       } finally {
         await realm.close();
@@ -400,6 +412,113 @@ describe("hiddenDesktopDriver (Tier B Windows Isolation)", () => {
     },
     60_000,
   );
+
+  it("deduplicates unchanged live watch frames and resets dedup on re-subscribe", async () => {
+    const frameA = createPaintedPngBuffer(80, 60);
+    // Distinct painted frame with different dimensions -> different PNG payload
+    const frameB = createPaintedPngBuffer(96, 60);
+    let current = frameA;
+    let currentVp: ViewportSize = { width: 80, height: 60, scaleFactor: 1 };
+
+    const backend: HiddenDesktopBackend = {
+      launch: async (req) => ({
+        desktopName: req.desktopName,
+        pid: 4242,
+        title: () => "Paint",
+        viewport: () => currentVp,
+        captureFrame: async () => ({
+          buffer: current,
+          mimeType: "image/png",
+          viewport: currentVp,
+        }),
+        dispatchMessage: async () => {},
+        close: async () => {},
+      }),
+    };
+
+    const driver = new HiddenDesktopDriver({
+      id: "dedup_frames",
+      target: "mspaint.exe",
+      viewport: currentVp,
+      backend,
+    });
+    const realm = new ManagedRealm(driver, { id: "realm_dedup_frames" });
+    driver.bindRealm(realm);
+
+    const emitted: number[] = [];
+    const unwatch1 = realm.watch((ev) => {
+      if (ev.type === "frame") emitted.push(ev.frame.viewport.width);
+    });
+
+    await vi.waitFor(() => {
+      expect(emitted).toEqual([80]);
+    });
+    // Calling emitFrameOnce again with unchanged pixels must not re-emit.
+    await driver.emitFrameOnce();
+    expect(emitted).toEqual([80]);
+
+    // Changing pixels emits immediately.
+    current = frameB;
+    currentVp = { width: 96, height: 60, scaleFactor: 1 };
+    await driver.emitFrameOnce();
+    expect(emitted).toEqual([80, 96]);
+
+    // Unwatching and re-subscribing pushes a fresh frame even when pixels stayed the same.
+    unwatch1();
+    const unwatch2 = realm.watch((ev) => {
+      if (ev.type === "frame") emitted.push(ev.frame.viewport.width);
+    });
+    await vi.waitFor(() => {
+      expect(emitted).toEqual([80, 96, 96]);
+    });
+
+    unwatch2();
+    await realm.close();
+  });
+
+  it("reads live control text via readSelectedText on Ctrl+C without relying on lastTypedText", async () => {
+    const backend: HiddenDesktopBackend = {
+      launch: async (req) => ({
+        desktopName: req.desktopName,
+        pid: 5151,
+        title: () => "Preloaded Document",
+        viewport: () => req.viewport,
+        captureFrame: async () => ({
+          buffer: createPaintedPngBuffer(64, 64),
+          mimeType: "image/png",
+          viewport: req.viewport,
+        }),
+        dispatchMessage: async () => {},
+        readSelectedText: async () => "existing-text-from-app-control",
+        close: async () => {},
+      }),
+    };
+
+    const driver = new HiddenDesktopDriver({
+      id: "read_text_ctrl_c",
+      target: "notepad.exe",
+      backend,
+    });
+    const realm = new ManagedRealm(driver, { id: "realm_read_text" });
+
+    // Never typed anything first: Ctrl+C must still capture existing app text via readSelectedText.
+    await realm.act([{ kind: "key", key: "Ctrl+C" }]);
+    expect(realm.clipboard.readText()).toBe("existing-text-from-app-control");
+
+    await realm.close();
+  });
+
+  it("includes DPI awareness, FormClosing escape guard, ReturnDesktop, and CloseDesktop in Home scripts", () => {
+    expect(HIDDEN_DESKTOP_WORKER_SCRIPT).toContain("EnableDpiAwareness");
+    expect(HIDDEN_DESKTOP_WORKER_SCRIPT).toContain("ChildWindowFromPointEx");
+    expect(HIDDEN_DESKTOP_WORKER_SCRIPT).toContain("ListVisibleDesktopWindows");
+    expect(HIDDEN_DESKTOP_WORKER_SCRIPT).toContain("PrintWindowSmart");
+    expect(DESKTOP_OVERLAY_SCRIPT).toContain("Add_FormClosing");
+    expect(DESKTOP_OVERLAY_SCRIPT).toContain("$ReturnDesktop");
+    expect(DESKTOP_OVERLAY_SCRIPT).toContain("EnableDpiAwareness");
+    expect(DESKTOP_WATCHDOG_SCRIPT).toContain("CloseDesktop");
+    expect(DESKTOP_WATCHDOG_SCRIPT).toContain("$ReturnDesktop");
+  });
 
   /**
    * Requests and replies cross two encodings before they reach a window: UTF-8 into the worker's
