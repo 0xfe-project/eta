@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import process from "node:process";
+import { probeNativeChildSessionHost } from "./child-session-native";
 
 /**
  * Default denylist of sensitive / security-boundary executables and app identifiers.
@@ -160,29 +161,14 @@ function defaultQueryRegistryEdition(): string | undefined {
 
 function defaultQueryChildSessionsEnabled(): boolean | undefined {
   if (process.platform !== "win32") return undefined;
-  try {
-    const output = execFileSync(
-      "reg.exe",
-      [
-        "query",
-        "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Terminal Server",
-        "/v",
-        "fSingleSessionPerUser",
-      ],
-      {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-        timeout: 3000,
-        windowsHide: true,
-      },
+  const nativeProbe = probeNativeChildSessionHost();
+  if (nativeProbe !== undefined) {
+    return (
+      nativeProbe.childSessionsEnabled === true &&
+      nativeProbe.rdpControlAvailable === true
     );
-    if (/0x0\b/i.test(output)) {
-      return false;
-    }
-    return false;
-  } catch {
-    return false;
   }
+  return false;
 }
 
 function defaultIsServiceSession(

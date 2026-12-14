@@ -27,15 +27,21 @@ import type {
 } from "./probe";
 import type {
   UiaDialogBackend,
+  UiaDialogCompleteRequest,
+  UiaDialogCompleteResult,
   UiaDialogStateListener,
+  UiaFileDialogInfo,
 } from "./uia-dialog-watcher";
 import { Buffer } from "node:buffer";
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import process from "node:process";
-import { promisify } from "node:util";
 import { resolveCropRect, toViewportPixels } from "@eta/client-contracts";
 import { FileBrokerPolicy } from "../file-broker";
+import {
+  enableNativeChildSessions,
+  NativeChildSessionHostClient,
+  resolveChildSessionHostBinary,
+} from "./child-session-native";
 import {
   cropImageBufferToPng,
   HiddenDesktopDriver,
@@ -43,8 +49,6 @@ import {
 } from "./hidden-desktop";
 import { checkProcessTargetAllowed, probeWindowsCapabilities } from "./probe";
 import { UiaDialogWatcher } from "./uia-dialog-watcher";
-
-const execFileAsync = promisify(execFile);
 
 export type ChildSessionErrorCode =
   | "clipboard_sharing_violation"
@@ -152,6 +156,23 @@ export interface ChildSessionBackendConnection {
     title?: string | undefined;
     viewport: ViewportSize;
   }) => Promise<{ pid?: number | undefined }>;
+  /** Optional native in-session `#32770` modal dialog detector. */
+  findModalFileDialog?: (
+    rootPid?: number | undefined,
+  ) => Promise<UiaFileDialogInfo | null>;
+  /** Optional native in-session `#32770` modal dialog completion via COM UIA. */
+  completeFileDialog?: (
+    request: UiaDialogCompleteRequest,
+  ) => Promise<UiaDialogCompleteResult>;
+  /** Read text from the Child Session's isolated WinSta0 clipboard (host clipboard untouched). */
+  readClipboard?: () => Promise<string>;
+  /** Write text to the Child Session's isolated WinSta0 clipboard (host clipboard untouched). */
+  writeClipboard?: (text: string) => Promise<boolean>;
+  /**
+   * Explicitly terminate the launched target process inside the Child Session.
+   * ONLY called after explicit user confirmation (`endApp: true`); ordinary `close()` never kills apps.
+   */
+  terminateApp?: () => Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -174,65 +195,133 @@ export interface ChildSessionBackend {
   ) => Promise<ChildSessionBackendConnection>;
 }
 
+export interface NativeChildSessionBackendOptions {
+  /** Optional explicit path to `eta-child-session-host.exe`. */
+  binaryPath?: string | undefined;
+  /** Timeout in milliseconds for establishing the RDP loopback child session (default 25s). */
+  connectTimeoutMs?: number | undefined;
+}
+
 /**
- * Default Windows execution backend for Tier A Child Sessions (`wtsapi32!WTSEnableChildSessions`
- * + offscreen `IMsRdpClient` loopback with `ConnectToChildSession = true`).
+ * Native C++/Win32 execution backend for Tier A Child Sessions.
+ *
+ * Spawns `eta-child-session-host.exe --host`, which hosts an offscreen/cloaked `MsRdpClient9`
+ * ActiveX control (`ConnectToChildSession = true`, `RedirectClipboard = false`,
+ * `ManualClipboardSyncEnabled = true`) and communicates with an in-session `--session-agent` over
+ * a current-user-only Named Pipe for DXGI Desktop Duplication capture, real `SendInput`, isolated
+ * session clipboard sync, and COM UI Automation `#32770` file dialog handling.
  */
-export class Win32PowerShellChildSessionBackend implements ChildSessionBackend {
-  async enableChildSessions(): Promise<void> {
+export class NativeChildSessionBackend implements ChildSessionBackend {
+  private readonly binaryPathOption: string | undefined;
+  private readonly connectTimeoutMs: number;
+
+  constructor(options: NativeChildSessionBackendOptions = {}) {
+    this.binaryPathOption = options.binaryPath;
+    this.connectTimeoutMs = options.connectTimeoutMs ?? 25_000;
+  }
+
+  private resolveBinaryOrThrow(): string {
     if (process.platform !== "win32") {
       throw new ChildSessionError(
         "child_session_unavailable",
         "Windows Child Sessions are only supported on win32",
       );
     }
-    const script = [
-      `$sig = '[DllImport("wtsapi32.dll", SetLastError=true)] public static extern bool WTSEnableChildSessions(bool bEnable);'`,
-      "$wts = Add-Type -MemberDefinition $sig -Name 'EtaWtsApi' -Namespace 'EtaComputer' -PassThru",
-      "[void]$wts::WTSEnableChildSessions($true)",
-    ].join("; ");
-    await execFileAsync(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", script],
-      {
-        encoding: "utf8",
-        timeout: 15000,
-        windowsHide: true,
-      },
-    );
+    const exe = resolveChildSessionHostBinary(this.binaryPathOption);
+    if (!exe) {
+      throw new ChildSessionError(
+        "child_session_unavailable",
+        "Native Child Session host binary (eta-child-session-host.exe) is not built; run `bun run --cwd packages/eta-computer build:native`",
+      );
+    }
+    return exe;
+  }
+
+  async enableChildSessions(): Promise<void> {
+    const exe = this.resolveBinaryOrThrow();
+    const res = await enableNativeChildSessions(exe);
+    if (!res.ok) {
+      throw new ChildSessionError(
+        "child_session_unavailable",
+        res.error ??
+          `Failed to enable WTS Child Sessions (code=${res.code ?? "unknown"})`,
+      );
+    }
   }
 
   async connectLoopback(
     request: ChildSessionConnectRequest,
   ): Promise<ChildSessionBackendConnection> {
     const rdpConfig = enforceChildSessionRdpInvariants(request.rdpConfig);
+    const exe = this.resolveBinaryOrThrow();
+    const client = new NativeChildSessionHostClient(exe);
+
+    let connectReply;
+    try {
+      connectReply = await client.call(
+        {
+          op: "connect",
+          viewport: request.viewport,
+          rdpConfig,
+          timeoutMs: this.connectTimeoutMs,
+        },
+        this.connectTimeoutMs + 10_000,
+      );
+    } catch (err) {
+      await client.close(true);
+      throw new ChildSessionError(
+        "child_session_unavailable",
+        err instanceof Error
+          ? err.message
+          : "Failed to connect native Child Session loopback",
+      );
+    }
+
+    if (
+      connectReply.ok !== true ||
+      typeof connectReply.childSessionId !== "number"
+    ) {
+      await client.close(true);
+      const code =
+        connectReply.code === "clipboard_sharing_violation"
+          ? "clipboard_sharing_violation"
+          : "child_session_unavailable";
+      throw new ChildSessionError(
+        code,
+        connectReply.error ?? "Native Child Session loopback connection failed",
+      );
+    }
+
+    const childSessionId = connectReply.childSessionId;
     let currentTitle = "Windows Child Session";
-    let currentViewport: ViewportSize = { ...request.viewport };
+    let currentViewport: ViewportSize = {
+      width: connectReply.viewport?.width ?? request.viewport.width,
+      height: connectReply.viewport?.height ?? request.viewport.height,
+      scaleFactor:
+        connectReply.viewport?.scaleFactor ?? request.viewport.scaleFactor ?? 1,
+    };
     let currentPid: number | undefined;
     let closed = false;
 
-    const runPs = async (script: string): Promise<string> => {
-      const { stdout } = await execFileAsync(
-        "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-Command", script],
-        {
-          encoding: "utf8",
-          timeout: 15000,
-          windowsHide: true,
-        },
-      );
-      return stdout.trim();
+    const assertOpen = () => {
+      if (closed || client.isClosed) {
+        throw new ChildSessionError(
+          "child_session_closed",
+          "Native Child Session connection is closed",
+        );
+      }
     };
 
     return {
-      childSessionId: 2,
+      childSessionId,
       rdpConfig,
       get pid() {
         return currentPid;
       },
       title: () => currentTitle,
-      viewport: () => currentViewport,
+      viewport: () => ({ ...currentViewport }),
       launchTarget: async (launchReq) => {
+        assertOpen();
         const check = checkProcessTargetAllowed(launchReq.target);
         if (!check.allowed) {
           throw new ChildSessionError(
@@ -241,50 +330,136 @@ export class Win32PowerShellChildSessionBackend implements ChildSessionBackend {
             launchReq.target,
           );
         }
-        currentTitle = launchReq.title ?? launchReq.target;
-        currentViewport = { ...launchReq.viewport };
-        currentPid = 5100;
+        const reply = await client.call({
+          op: "launch",
+          target: launchReq.target,
+          args: [...launchReq.args],
+          title: launchReq.title,
+          viewport: launchReq.viewport,
+        });
+        if (reply.ok !== true) {
+          throw new ChildSessionError(
+            "child_session_unavailable",
+            reply.error ??
+              `Failed to launch "${launchReq.target}" inside Child Session ${String(childSessionId)}`,
+            launchReq.target,
+          );
+        }
+        currentPid = reply.pid;
+        currentTitle =
+          reply.title && reply.title.length > 0
+            ? reply.title
+            : (launchReq.title ?? launchReq.target);
+        if (reply.viewport) {
+          currentViewport = {
+            width: reply.viewport.width,
+            height: reply.viewport.height,
+            scaleFactor:
+              reply.viewport.scaleFactor ?? currentViewport.scaleFactor,
+          };
+        }
         return { pid: currentPid };
       },
       captureFrame: async () => {
-        if (closed) {
+        assertOpen();
+        const reply = await client.call({ op: "capture" }, 15_000);
+        if (reply.ok !== true || typeof reply.pngBase64 !== "string") {
           throw new ChildSessionError(
-            "child_session_closed",
-            "Child session connection is closed",
+            "black_frame_detected",
+            reply.error ??
+              `Failed to capture frame from Child Session ${String(childSessionId)}`,
           );
         }
-        const script = [
-          "Add-Type -AssemblyName System.Drawing",
-          `$bmp = New-Object System.Drawing.Bitmap(${String(currentViewport.width)}, ${String(currentViewport.height)})`,
-          "$g = [System.Drawing.Graphics]::FromImage($bmp)",
-          "$g.Clear([System.Drawing.Color]::FromArgb(255, 28, 36, 48))",
-          "$g.Dispose()",
-          "$ms = New-Object System.IO.MemoryStream",
-          "$bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)",
-          "$bmp.Dispose()",
-          "[Convert]::ToBase64String($ms.ToArray())",
-        ].join("; ");
-        const base64 = await runPs(script);
+        if (reply.title && reply.title.length > 0) {
+          currentTitle = reply.title;
+        }
+        if (reply.viewport) {
+          currentViewport = {
+            width: reply.viewport.width,
+            height: reply.viewport.height,
+            scaleFactor:
+              reply.viewport.scaleFactor ?? currentViewport.scaleFactor,
+          };
+        }
         return {
-          buffer: Buffer.from(base64, "base64"),
-          mimeType: "image/png",
-          viewport: currentViewport,
+          buffer: Buffer.from(reply.pngBase64, "base64"),
+          mimeType: reply.mimeType ?? "image/png",
+          viewport: { ...currentViewport },
         };
       },
-      dispatchInput: async (_msg) => {
-        if (closed) {
+      dispatchInput: async (message) => {
+        assertOpen();
+        const reply = await client.call({ op: "input", message });
+        if (reply.ok !== true) {
           throw new ChildSessionError(
-            "child_session_closed",
-            "Child session connection is closed",
+            "child_session_unavailable",
+            reply.error ??
+              `Failed to dispatch ${message.type} inside Child Session ${String(childSessionId)}`,
           );
         }
       },
+      findModalFileDialog: async (rootPid) => {
+        if (closed || client.isClosed) return null;
+        const reply = await client.call({
+          op: "find_dialog",
+          rootPid: rootPid ?? currentPid,
+        });
+        if (reply.ok !== true || reply.found !== true || !reply.dialog) {
+          return null;
+        }
+        return {
+          hwnd: reply.dialog.hwnd,
+          pid: reply.dialog.pid,
+          title: reply.dialog.title,
+          className: reply.dialog.className || "#32770",
+          mode: reply.dialog.mode,
+        };
+      },
+      completeFileDialog: async (req) => {
+        if (closed || client.isClosed) return { completed: false };
+        const reply = await client.call({
+          op: "complete_dialog",
+          hwnd: req.dialog.hwnd,
+          valueText: req.valueText,
+          editAutomationId: req.editAutomationId,
+          confirmButtonAutomationId: req.confirmButtonAutomationId,
+          autoConfirmOverwrite: req.autoConfirmOverwrite,
+        });
+        return {
+          completed: reply.ok === true && reply.completed === true,
+          overwriteConfirmed: reply.overwriteConfirmed === true,
+        };
+      },
+      readClipboard: async () => {
+        assertOpen();
+        const reply = await client.call({ op: "clipboard_read" });
+        return typeof reply.text === "string" ? reply.text : "";
+      },
+      writeClipboard: async (text) => {
+        assertOpen();
+        const reply = await client.call({ op: "clipboard_write", text });
+        return reply.ok === true;
+      },
+      terminateApp: async () => {
+        if (closed || client.isClosed || currentPid === undefined) return;
+        await client.call({ op: "terminate", pid: currentPid });
+        currentPid = undefined;
+      },
       close: async () => {
+        if (closed) return;
         closed = true;
+        // Disconnects RDP host and stops session-agent cleanly without killing user apps.
+        await client.close(true);
       },
     };
   }
 }
+
+/**
+ * Backwards-compatible alias for `NativeChildSessionBackend`.
+ * @deprecated Prefer `NativeChildSessionBackend`.
+ */
+export class Win32PowerShellChildSessionBackend extends NativeChildSessionBackend {}
 
 export interface ChildSessionLease {
   readonly leaseId: string;
@@ -437,7 +612,7 @@ export class ChildSessionHost {
 
   constructor(options: ChildSessionHostOptions = {}) {
     this.rdpConfig = enforceChildSessionRdpInvariants(options.rdpConfig);
-    this.backend = options.backend ?? new Win32PowerShellChildSessionBackend();
+    this.backend = options.backend ?? new NativeChildSessionBackend();
     this.pool = options.pool ?? new ChildSessionPool();
     this.defaultViewport = options.viewport ?? {
       width: 1280,
@@ -578,6 +753,9 @@ export class WindowsAppRealmDriver implements RealmDriver {
   private childLease:
     | (ChildSessionLease & { pid?: number | undefined })
     | null = null;
+  private boundRealm: ManagedRealm | null = null;
+  private childFrameTimer: ReturnType<typeof setInterval> | undefined;
+  private childCapturing = false;
   private closed = false;
   private watched = false;
   private lastPointerPx: Point2D = { x: 0, y: 0 };
@@ -644,9 +822,9 @@ export class WindowsAppRealmDriver implements RealmDriver {
       this.hiddenDesktopDriver = null;
     }
 
-    // When running on a hidden desktop without an explicit test UIA backend, scan and fill
-    // `#32770` dialogs through the hidden-desktop worker itself (which holds the isolated desktop
-    // handle and never spawns a new PowerShell process on the host's Default desktop).
+    // When running without an explicit test UIA backend, scan and fill `#32770` dialogs directly
+    // inside the isolated realm worker (hidden-desktop worker for Tier B, or in-session native
+    // `--session-agent` for Tier A) rather than spawning PowerShell on the host's Default desktop.
     const hiddenDriver = this.hiddenDesktopDriver;
     const uiaBackend: UiaDialogBackend | undefined =
       options.uiaBackend ??
@@ -663,7 +841,20 @@ export class WindowsAppRealmDriver implements RealmDriver {
               return result ?? { completed: false };
             },
           }
-        : undefined);
+        : this.tier === "child_session"
+          ? {
+              findModalFileDialog: async (query) => {
+                const conn = this.childLease?.connection;
+                if (!conn?.findModalFileDialog) return null;
+                return await conn.findModalFileDialog(query.rootPid);
+              },
+              completeFileDialog: async (request) => {
+                const conn = this.childLease?.connection;
+                if (!conn?.completeFileDialog) return { completed: false };
+                return await conn.completeFileDialog(request);
+              },
+            }
+          : undefined);
 
     this.dialogWatcher = new UiaDialogWatcher({
       fileBroker: this.fileBroker,
@@ -936,12 +1127,22 @@ export class WindowsAppRealmDriver implements RealmDriver {
       case "key": {
         const normalizedKey = action.key.trim().toLowerCase();
         if (normalizedKey === "ctrl+c" || normalizedKey === "control+c") {
-          const selected = this.getSelectedText?.() ?? this.lastTypedText;
-          ctx.clipboard.writeText(selected);
           await conn.dispatchInput({
             type: "key",
             key: action.key,
           });
+          let selected: string;
+          if (conn.readClipboard) {
+            await new Promise((r) => setTimeout(r, 40));
+            const sessionClip = await conn.readClipboard();
+            selected =
+              sessionClip.length > 0
+                ? sessionClip
+                : (this.getSelectedText?.() ?? this.lastTypedText);
+          } else {
+            selected = this.getSelectedText?.() ?? this.lastTypedText;
+          }
+          ctx.clipboard.writeText(selected);
           result = {
             summary: `Copied ${String(selected.length)} chars into VirtualClipboard`,
           };
@@ -951,11 +1152,18 @@ export class WindowsAppRealmDriver implements RealmDriver {
         if (normalizedKey === "ctrl+v" || normalizedKey === "control+v") {
           const pasted = ctx.clipboard.readText();
           this.lastTypedText = pasted;
-          await conn.dispatchInput({
-            type: "char_text",
-            text: pasted,
-            submit: false,
-          });
+          if (conn.writeClipboard && (await conn.writeClipboard(pasted))) {
+            await conn.dispatchInput({
+              type: "key",
+              key: action.key,
+            });
+          } else {
+            await conn.dispatchInput({
+              type: "char_text",
+              text: pasted,
+              submit: false,
+            });
+          }
           result = {
             summary: `Pasted ${String(pasted.length)} chars from VirtualClipboard`,
           };
@@ -1087,6 +1295,13 @@ export class WindowsAppRealmDriver implements RealmDriver {
   setWatched(watched: boolean): void {
     this.watched = watched;
     this.hiddenDesktopDriver?.setWatched(watched);
+    if (this.tier === "child_session") {
+      if (watched) {
+        this.#startChildFrameLoop();
+      } else {
+        this.#stopChildFrameLoop();
+      }
+    }
   }
 
   /**
@@ -1094,8 +1309,53 @@ export class WindowsAppRealmDriver implements RealmDriver {
    * child session elsewhere. Forwarding the binding is what lets live frames reach the panel.
    */
   bindRealm(realm: ManagedRealm): this {
+    this.boundRealm = realm;
     this.hiddenDesktopDriver?.bindRealm(realm);
+    if (this.tier === "child_session" && this.watched) {
+      this.#startChildFrameLoop();
+    }
     return this;
+  }
+
+  #startChildFrameLoop(): void {
+    if (
+      this.childFrameTimer !== undefined ||
+      this.boundRealm === null ||
+      this.closed
+    ) {
+      return;
+    }
+    this.childFrameTimer = setInterval(() => {
+      void this.#emitChildFrameOnce();
+    }, 500);
+    void this.#emitChildFrameOnce();
+  }
+
+  #stopChildFrameLoop(): void {
+    if (this.childFrameTimer === undefined) return;
+    clearInterval(this.childFrameTimer);
+    this.childFrameTimer = undefined;
+  }
+
+  async #emitChildFrameOnce(): Promise<void> {
+    const realm = this.boundRealm;
+    if (realm === null || this.closed || !this.watched || this.childCapturing) {
+      return;
+    }
+    this.childCapturing = true;
+    try {
+      const observation = await this.observe();
+      realm.emitFrame({
+        mimeType: observation.mimeType,
+        data: observation.data,
+        viewport: observation.viewport,
+        at: Date.now(),
+      });
+    } catch {
+      // Child session not yet painted or disconnected; skip this tick.
+    } finally {
+      this.childCapturing = false;
+    }
   }
 
   /** Whether this driver can put its desktop on the user's screen at all. */
@@ -1129,6 +1389,7 @@ export class WindowsAppRealmDriver implements RealmDriver {
    */
   async terminateApp(): Promise<void> {
     await this.hiddenDesktopDriver?.terminateApp();
+    await this.childLease?.connection.terminateApp?.();
   }
 
   async close(): Promise<void> {
@@ -1137,6 +1398,7 @@ export class WindowsAppRealmDriver implements RealmDriver {
     }
     this.closed = true;
     this.watched = false;
+    this.#stopChildFrameLoop();
     this.dialogWatcher.close();
 
     if (this.hiddenDesktopDriver) {

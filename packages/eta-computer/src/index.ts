@@ -6,6 +6,7 @@ export * from "./manager";
 export * from "./skill-bridge";
 export * from "./trajectory";
 export * from "./windows/child-session";
+export * from "./windows/child-session-native";
 export * from "./windows/hidden-desktop";
 export * from "./windows/probe";
 export * from "./windows/uia-dialog-watcher";
