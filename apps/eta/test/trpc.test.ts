@@ -73,20 +73,20 @@ describe("host /trpc endpoint, real Cordis plugins, and access control", () => {
       });
 
       // Real plugin ErrorProblem parity (places.list on nonexistent directory)
+      const missingDir = join(
+        await tempDir("eta-trpc-missing-"),
+        "definitely-missing-eta-trpc-dir",
+      );
       let wsError: { message: string; problem?: unknown } | undefined;
       try {
-        await wsClient.call("places", "list", {
-          path: "/definitely-missing-eta-trpc-dir",
-        });
+        await wsClient.call("places", "list", { path: missingDir });
       } catch (error) {
         wsError = error as { message: string; problem?: unknown };
       }
 
       let httpError: TRPCClientError<EtaAppRouter> | undefined;
       try {
-        await trpc.places.list.query({
-          path: "/definitely-missing-eta-trpc-dir",
-        });
+        await trpc.places.list.query({ path: missingDir });
       } catch (error) {
         httpError = error as TRPCClientError<EtaAppRouter>;
       }
