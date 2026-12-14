@@ -1,1 +1,1 @@
-export { ModelSelect, useModels } from "../ui/select";
+export { ModelSelect, selectTriggerStyles, useModels } from "../ui/select";

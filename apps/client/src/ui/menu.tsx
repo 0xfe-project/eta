@@ -43,6 +43,8 @@ export function ActionMenu(props: {
   leading?: JSX.Element;
   /** The colour of the value and its caret. */
   valueTone?: keyof typeof light;
+  /** Overrides the caret/icon colour without changing the value label's colour. */
+  caretTone?: keyof typeof light;
   truncateValue?: boolean;
   triggerStyle?: ViewStyle;
   /** The trigger's hover, for a trigger on a row whose own hover is the default one. */
@@ -174,7 +176,7 @@ export function ActionMenu(props: {
                     : icon.sm
                   : (props.iconSize ?? icon.md)
               }
-              tone={props.valueTone}
+              tone={props.caretTone ?? props.valueTone}
             />
           </If>
         </View>

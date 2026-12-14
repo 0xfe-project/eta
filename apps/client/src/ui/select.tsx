@@ -1,6 +1,7 @@
 import type { LlmModel, ProvidersView } from "@eta/client-contracts";
 import type { TextStyle, ViewRef, ViewStyle } from "nsh";
 import type { SelectProps } from "nsh/base";
+import type { light } from "../components/theme";
 import { etaModelThinking } from "@eta/client-contracts";
 import { safeArea, signal, View, windowSize } from "nsh";
 import { Select } from "nsh/base";
@@ -286,6 +287,24 @@ export function useModels() {
   };
 }
 
+/** Trigger resting and hover chrome shared by `ModelSelect` and matching `ActionMenu` selects. */
+export function selectTriggerStyles(c: typeof light): {
+  style: ViewStyle;
+  hoverStyle: ViewStyle;
+} {
+  return {
+    style: {
+      height: control.md,
+      backgroundColor: c.canvas,
+      borderColor: c.border,
+    },
+    hoverStyle: {
+      backgroundColor: c.selected,
+      borderColor: c.strong,
+    },
+  };
+}
+
 export function ModelSelect(props: {
   value: string;
   placeholder?: string;
@@ -462,19 +481,15 @@ export function ModelSelect(props: {
           }}
           onLayout={rememberTrigger}
           hoverStyle={
-            canHover
-              ? { backgroundColor: c().selected, borderColor: c().strong }
-              : undefined
+            canHover ? selectTriggerStyles(c()).hoverStyle : undefined
           }
           focusVisibleStyle={focusRing(c())}
           style={{
             ...row,
-            height: control.md,
             gap: space[8],
             paddingHorizontal: space[8],
             borderWidth: 1,
-            borderColor: c().border,
-            backgroundColor: c().canvas,
+            ...selectTriggerStyles(c()).style,
             cursor: "pointer",
             ...props.triggerStyle,
           }}
