@@ -14,6 +14,7 @@ export {
   NextMessagesSkeleton,
   NextQuoteSkeleton,
 } from "./skeleton";
+export { NextSpinner } from "./spinner";
 export { TaskGlyph } from "./task-glyph";
 export { NextText } from "./text";
 export { TonalCard } from "./tonal-card";

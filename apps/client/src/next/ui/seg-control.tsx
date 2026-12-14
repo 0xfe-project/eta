@@ -1,7 +1,7 @@
 import type { ViewStyle } from "nsh";
 import { View } from "nsh";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
-import { radius, space, weight } from "../../shared/tokens";
+import { opacity, radius, space, weight } from "../../shared/tokens";
 import { NextText } from "./text";
 
 export interface SegOption<T extends string | number = string> {
@@ -20,6 +20,8 @@ export function SegControl<T extends string | number = string>(props: {
   value: T;
   options: readonly SegOption<T>[];
   onChange: (value: T) => void;
+  disabled?: boolean;
+  accessibilityLabel?: string;
   testID?: string;
   style?: ViewStyle;
 }) {
@@ -30,6 +32,8 @@ export function SegControl<T extends string | number = string>(props: {
     <View
       testID={props.testID}
       role="tablist"
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityState={props.disabled ? { disabled: true } : undefined}
       style={{
         ...row,
         alignSelf: "flex-start",
@@ -38,6 +42,7 @@ export function SegControl<T extends string | number = string>(props: {
         borderRadius: radius.lg,
         gap: space[2],
         flexShrink: 0,
+        opacity: props.disabled ? opacity.disabled : 1,
         ...props.style,
       }}
     >
@@ -48,10 +53,17 @@ export function SegControl<T extends string | number = string>(props: {
             <View
               role="tab"
               accessibilityLabel={opt().label}
-              accessibilityState={{ selected: active() }}
-              onPress={() => props.onChange(opt().value)}
+              accessibilityState={{
+                selected: active(),
+                ...(props.disabled ? { disabled: true } : {}),
+              }}
+              onPress={() => {
+                if (!props.disabled) props.onChange(opt().value);
+              }}
               hoverStyle={
-                active() ? undefined : { backgroundColor: el().cardHover }
+                props.disabled || active()
+                  ? undefined
+                  : { backgroundColor: el().cardHover }
               }
               focusVisibleStyle={focusRing(c(), "inset")}
               style={{
@@ -61,7 +73,7 @@ export function SegControl<T extends string | number = string>(props: {
                 borderRadius: radius.md,
                 gap: space[4],
                 ...(active() ? el().cardStyle : el().cardGhostStyle),
-                cursor: "pointer",
+                cursor: props.disabled ? "default" : "pointer",
               }}
             >
               <If when={opt().dotColor}>

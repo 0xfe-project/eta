@@ -1,6 +1,6 @@
 import type { JSX, ViewStyle } from "nsh";
 import type { KubaiIconName } from "../../ui/kubai-icon";
-import { View } from "nsh";
+import { cleanup, createMotion, effect, reduceMotion, View } from "nsh";
 import { Input } from "nsh/base";
 import {
   colors,
@@ -15,12 +15,13 @@ import {
 import {
   border,
   control,
+  icon,
   opacity,
   radius,
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextSelect, NextText } from "../../ui";
+import { KubaiIcon, NextSelect, NextSpinner, NextText } from "../../ui";
 
 // design-value: concept v73 .set-row min-height is 54px
 const setRowMinHeight = 54;
@@ -34,6 +35,9 @@ const toggleKnobOffsetOff = 2;
 const formInputHeight = 32;
 const formTextareaMinHeight = 76;
 const pillPadX = 6;
+const progressSweepWidth = 72;
+const progressTrackTravel = 240;
+const progressSweepDurationMs = 1400;
 
 /**
  * Grouped settings section: quiet uppercase/medium header + tonal `surface` card.
@@ -86,6 +90,8 @@ export function SetRow(props: {
   children?: JSX.Element;
   divider?: boolean;
   onPress?: () => void;
+  accessibilityLabel?: string;
+  accessibilityState?: { expanded?: boolean; disabled?: boolean };
   testID?: string;
   style?: ViewStyle;
 }) {
@@ -94,6 +100,8 @@ export function SetRow(props: {
     <View
       testID={props.testID}
       role={props.onPress ? "button" : undefined}
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityState={props.accessibilityState}
       onPress={props.onPress}
       hoverStyle={props.onPress ? { backgroundColor: c().selected } : undefined}
       focusVisibleStyle={props.onPress ? focusRing(c()) : undefined}
@@ -118,7 +126,14 @@ export function SetRow(props: {
             <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
               <If when={props.title}>
                 {(title) => (
-                  <NextText variant="body" weight={weight.medium} lines={1}>
+                  <NextText
+                    variant="body"
+                    weight={weight.medium}
+                    lines={props.titleBadge ? undefined : 1}
+                    style={
+                      props.titleBadge ? { paddingRight: space[4] } : undefined
+                    }
+                  >
                     {title()}
                   </NextText>
                 )}
@@ -229,17 +244,21 @@ export function SetToggle(props: {
 }
 
 /**
- * Status pill badge matching v73 `.pill` (`green` | `warning` | `red` | `muted`).
+ * Status pill badge matching v73 `.pill` (`blue` | `green` | `warning` | `red` | `muted`).
  */
 export function SetPill(props: {
   label: string;
-  tone?: "green" | "warning" | "red" | "muted";
+  tone?: "blue" | "green" | "warning" | "red" | "muted";
   mono?: boolean;
+  busy?: boolean;
+  testID?: string;
 }) {
   const c = colors();
   const tone = () => props.tone ?? "muted";
   const bg = () => {
     switch (tone()) {
+      case "blue":
+        return c().blueFill;
       case "green":
         return c().greenFill;
       case "warning":
@@ -252,6 +271,8 @@ export function SetPill(props: {
   };
   const fg = () => {
     switch (tone()) {
+      case "blue":
+        return "blue" as const;
       case "green":
         return "green" as const;
       case "warning":
@@ -264,7 +285,10 @@ export function SetPill(props: {
   };
   return (
     <View
+      testID={props.testID}
       style={{
+        ...row,
+        gap: space[4],
         paddingVertical: space[2],
         paddingHorizontal: pillPadX,
         borderRadius: radius.sm,
@@ -272,6 +296,9 @@ export function SetPill(props: {
         flexShrink: 0,
       }}
     >
+      <If when={props.busy}>
+        <NextSpinner size={icon.sm} tone={fg()} />
+      </If>
       <NextText
         variant="caption"
         tone={fg()}
@@ -292,6 +319,7 @@ export function SetButton(props: {
   tone?: "primary" | "secondary" | "danger" | "quiet";
   icon?: KubaiIconName;
   disabled?: boolean;
+  busy?: boolean;
   onPress: () => void;
   testID?: string;
   style?: ViewStyle;
@@ -299,6 +327,7 @@ export function SetButton(props: {
   const c = colors();
   const el = () => nextElevation(c());
   const tone = () => props.tone ?? "secondary";
+  const isDisabled = () => Boolean(props.disabled || props.busy);
   const bg = () => {
     switch (tone()) {
       case "primary":
@@ -334,12 +363,15 @@ export function SetButton(props: {
       testID={props.testID}
       role="button"
       accessibilityLabel={props.label}
-      accessibilityState={{ disabled: props.disabled }}
+      accessibilityState={{
+        disabled: isDisabled(),
+        ...(props.busy ? { busy: true } : {}),
+      }}
       onPress={() => {
-        if (!props.disabled) props.onPress();
+        if (!isDisabled()) props.onPress();
       }}
       hoverStyle={
-        props.disabled
+        isDisabled()
           ? undefined
           : {
               backgroundColor:
@@ -363,13 +395,34 @@ export function SetButton(props: {
           ? { borderWidth: border.hair, borderColor: el().cardBorder }
           : {}),
         boxShadow: boxShadow(),
-        opacity: props.disabled ? opacity.disabled : 1,
-        cursor: props.disabled ? "default" : "pointer",
+        opacity: isDisabled() ? opacity.disabled : 1,
+        cursor: isDisabled() ? "default" : "pointer",
         flexShrink: 0,
         ...props.style,
       }}
     >
-      <If when={props.icon}>{(name) => <KubaiIcon name={name()} sm />}</If>
+      <If
+        when={props.busy}
+        else={
+          <If when={props.icon}>
+            {(name) => (
+              <KubaiIcon
+                name={name()}
+                sm
+                tone={
+                  tone() === "primary"
+                    ? "buttonInk"
+                    : tone() === "danger"
+                      ? "red"
+                      : undefined
+                }
+              />
+            )}
+          </If>
+        }
+      >
+        <NextSpinner size={icon.sm} tone={textTone()} />
+      </If>
       <NextText
         variant="small"
         tone={textTone()}
@@ -543,12 +596,13 @@ export function SetFormField(props: {
 }
 
 /**
- * Status banner inside modals (test connection result / save error).
+ * Status banner inside modals and sections.
  */
 export function SetStatusBanner(props: {
   tone: "green" | "warning" | "red" | "muted";
   text: string;
   detail?: string;
+  testID?: string;
 }) {
   const c = colors();
   const bg = () => {
@@ -577,6 +631,7 @@ export function SetStatusBanner(props: {
   };
   return (
     <View
+      testID={props.testID}
       style={{
         backgroundColor: bg(),
         borderRadius: radius.md,
@@ -594,6 +649,97 @@ export function SetStatusBanner(props: {
             {detail()}
           </NextText>
         )}
+      </If>
+    </View>
+  );
+}
+
+/**
+ * Tonal linear progress bar supporting determinate (0–100%) and indeterminate states.
+ */
+export function SetProgressBar(props: {
+  percent?: number;
+  label: string;
+  tone?: "blue" | "green" | "warning" | "red";
+  testID?: string;
+}) {
+  const c = colors();
+  const sweep = createMotion();
+  const clamped = () =>
+    props.percent === undefined
+      ? undefined
+      : Math.max(0, Math.min(100, Math.round(props.percent)));
+  const fillColor = () => {
+    switch (props.tone) {
+      case "green":
+        return c().green;
+      case "warning":
+        return c().warning;
+      case "red":
+        return c().red;
+      default:
+        return c().blue;
+    }
+  };
+
+  effect(() => {
+    if (clamped() !== undefined || reduceMotion()) {
+      sweep.stop();
+      sweep.reset();
+      return;
+    }
+    void sweep.play({
+      keyframes: {
+        translateX: [-progressSweepWidth, progressTrackTravel],
+      },
+      duration: progressSweepDurationMs,
+      easing: "easeInOut",
+      iterations: "infinite",
+    });
+  });
+  cleanup(() => sweep.stop());
+
+  return (
+    <View
+      testID={props.testID}
+      role="progressbar"
+      accessibilityLabel={props.label}
+      accessibilityValue={
+        clamped() === undefined
+          ? undefined
+          : { min: 0, max: 100, now: clamped()! }
+      }
+      style={{
+        width: "100%",
+        height: space[4],
+        borderRadius: radius.pill,
+        backgroundColor: c().border,
+        overflow: "hidden",
+      }}
+    >
+      <If
+        when={clamped() !== undefined}
+        else={
+          <View
+            style={{
+              height: space[4],
+              width: reduceMotion() ? "100%" : progressSweepWidth,
+              borderRadius: radius.pill,
+              backgroundColor: fillColor(),
+              opacity: reduceMotion() ? opacity.muted : 1,
+              ...(reduceMotion() ? {} : sweep.style),
+            }}
+          />
+        }
+      >
+        <View
+          style={{
+            height: space[4],
+            width: `${clamped() ?? 0}%`,
+            borderRadius: radius.pill,
+            backgroundColor: fillColor(),
+          }}
+        />
       </If>
     </View>
   );
