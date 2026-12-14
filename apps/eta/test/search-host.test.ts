@@ -95,7 +95,9 @@ describe("conversations.search", () => {
     const group = await groupWithAgent(w);
     const ids: string[] = [];
     for (const text of ["needle one", "needle two", "needle three"]) {
-      ids.push((await w.send(group.id, text)).message.id);
+      const sent = await w.send(group.id, text);
+      await w.settled(group.id, sent.replies[0]!.id);
+      ids.push(sent.message.id);
     }
     await until(
       async () => (await search(w, { query: "needle" })).hits.length === 3,

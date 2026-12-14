@@ -735,7 +735,10 @@ export class Engine {
     if (input.clientId !== undefined) {
       if (input.clientId === "" || input.clientId.length > 128)
         throw new Error("clientId must be 1 to 128 characters");
-      const earlier = this.#timeline.get(input.clientId);
+      const earlier = this.#timeline.findByClientId(
+        conversation.id,
+        input.clientId,
+      );
       if (earlier !== undefined) {
         if (
           earlier.conversationId !== conversation.id ||
@@ -1665,22 +1668,36 @@ export class Engine {
     });
   }
 
+  #deliverFor(replyId: string): MessageView | undefined {
+    const outcome = this.#timeline.deliverAndCoalesce(
+      replyId,
+      (owner, fromIds, toId) => {
+        this.#attachments.reassign(owner, fromIds, toId);
+      },
+    );
+    if (outcome === undefined) return undefined;
+    if (outcome.delivered !== undefined) this.#tellMessaged(outcome.delivered);
+    if (outcome.changed) this.#changed([outcome.reply.conversationId]);
+    return outcome.reply;
+  }
+
   async #execute(replyId: string): Promise<void> {
-    const reply = this.#timeline.get(replyId);
-    // Stopped before its turn, or gone with its conversation: nothing to run.
-    if (reply === undefined || reply.status !== "queued") return;
-    // The message this reply answers reached its lane, so it is a message now. Idempotent: a
-    // message that was never held is not `queued` and this touches nothing. That is the message
-    // the reply was queued for (`replyToId`), not the thread's root: Captain's assignment sent from
-    // inside its own turn carries that turn's root, and delivering the root left it held for good.
-    const answered = reply.replyToId ?? reply.rootMessageId;
-    if (answered !== null) {
-      const held = this.#timeline.get(answered);
-      this.#timeline.deliver(answered);
-      // It became a message of the conversation just now; a replay or a second reply finds it delivered.
-      if (held?.data.held !== undefined)
-        this.#tellMessaged(this.#timeline.get(held.id)!);
+    if (this.#closing) {
+      const pending = this.#timeline.get(replyId);
+      if (pending === undefined || pending.status !== "queued") return;
+      const answered = pending.replyToId ?? pending.rootMessageId;
+      if (answered !== null) this.#timeline.deliver(answered);
+      this.#timeline.finish(replyId, {
+        status: "failed",
+        text: RESTART_TEXT,
+        data: { ...pending.data, code: "restart" },
+      });
+      this.#changed([pending.conversationId]);
+      return;
     }
+    const reply = this.#deliverFor(replyId);
+    // Stopped before its turn, absorbed into an earlier batch, or gone with its conversation: nothing to run.
+    if (reply === undefined) return;
     const { conversationId } = reply;
     const fail = (code: string, text: string): void => {
       this.#timeline.finish(replyId, {
@@ -1690,7 +1707,6 @@ export class Engine {
       });
       this.#changed([conversationId]);
     };
-    if (this.#closing) return fail("restart", RESTART_TEXT);
 
     const conversation = this.#conversations.get(conversationId);
     const agent = this.#agents.get(reply.agentId ?? "");

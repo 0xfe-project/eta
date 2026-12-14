@@ -3,6 +3,7 @@ import type {
   MemberView,
   MessageView,
   ProjectResults,
+  TimelineSection,
 } from "@eta/client-contracts";
 import type { DocNode } from "@eta/client-contracts/composer-doc";
 import type { PasteRange } from "@eta/client-contracts/composer-draft";
@@ -41,7 +42,12 @@ import {
 } from "../shared/composer-draft";
 import { toggleStickyRecipient } from "../shared/composer-recipients";
 import { activeReply } from "../shared/member-status";
-import { attachmentsOf, deliveries, waitsForOf } from "../shared/outbox";
+import {
+  attachmentsOf,
+  deliveries,
+  shownMessageIds,
+  waitsForOf,
+} from "../shared/outbox";
 import { EditorSurfaceSkin } from "./editor-skin";
 
 export { openComposerDraft, retryOutgoing };
@@ -332,7 +338,13 @@ export function createChatInput(options: ChatInputOptions) {
     deliveries({
       outgoing: outgoing(),
       landed: store.landed(),
-      shown: new Set(options.held().map((message) => message.id)),
+      shown: shownMessageIds(
+        host.section<TimelineSection>(
+          `conversations.${conversationId}`,
+          "timeline",
+        )?.messages ?? [],
+        options.held(),
+      ),
     }).filter((entry) => entry.waitsFor.length),
   );
 

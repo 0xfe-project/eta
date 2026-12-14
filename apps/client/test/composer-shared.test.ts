@@ -21,6 +21,7 @@ import {
   formatWaitingNames,
   heldWokeIds,
   outgoingRow,
+  shownMessageIds,
   waitsForOf,
 } from "../src/shared/outbox";
 
@@ -222,4 +223,62 @@ test("shared outbox helpers compute waitsForOf, deliveries, outgoingRow, and hel
       separator: ", ",
     }),
   ).toBe("A1, A2");
+});
+
+test("shownMessageIds includes absorbed mergedIds so deliveries settles coalesced landed entries", () => {
+  const m1 = {
+    id: "m1",
+    conversationId: "conv-1",
+    seq: 1,
+    kind: "message",
+    author: "user",
+    agentId: null,
+    text: "one\n\ntwo",
+    thinking: "",
+    status: "done",
+    revision: 2,
+    mentions: [],
+    rootMessageId: "m1",
+    replyToId: null,
+    data: { woke: ["a1"], mergedIds: ["m2", 123, "m3"] },
+    createdAt: 1,
+    updatedAt: 2,
+  } as MessageView;
+  const h1 = {
+    id: "h1",
+    conversationId: "conv-1",
+    seq: 2,
+    kind: "message",
+    author: "user",
+    agentId: null,
+    text: "held",
+    thinking: "",
+    status: "done",
+    revision: 1,
+    mentions: [],
+    rootMessageId: "h1",
+    replyToId: null,
+    data: { held: true, mergedIds: ["h2"] },
+    createdAt: 3,
+    updatedAt: 3,
+  } as MessageView;
+
+  const shown = shownMessageIds([m1], [h1]);
+  expect([...shown].sort()).toEqual(["h1", "h2", "m1", "m2", "m3"]);
+
+  const pending = deliveries({
+    outgoing: [],
+    landed: {
+      m2: {
+        message: { id: "m2", text: "two", attachments: [], at: 200 },
+        held: ["a1"],
+      },
+      m4: {
+        message: { id: "m4", text: "four", attachments: [], at: 300 },
+        held: ["a1"],
+      },
+    },
+    shown,
+  });
+  expect(pending.map((entry) => entry.message.id)).toEqual(["m4"]);
 });

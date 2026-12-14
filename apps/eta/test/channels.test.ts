@@ -5108,6 +5108,79 @@ describe("mirroring a conversation to its channel's senders", () => {
     ).toHaveLength(1);
   });
 
+  it("coalesces consecutive held messages from the same sender without duplicate headers and mirrors once, while keeping different senders separate", async () => {
+    const first = gate();
+    const { models, requests } = scriptedModels(async (request) => {
+      if (request.index === 0) {
+        await first.opened;
+        return say("on initial");
+      }
+      return say("answered channel");
+    });
+    const { a, b, joined } = twoBots();
+    const t = await setup(joined, {}, { models });
+    const { group } = await inGroup(t, { senders: ["42", "43"], mirror: true });
+    await t.add({
+      name: "B",
+      token: "222:BBB-token_b",
+      target: { kind: "group", id: group.id },
+      allowedSenders: ["52"],
+      mirror: true,
+    });
+    await t.channels.tick();
+
+    const initial = await t.w.send(group.id, "busy now");
+    await t.w.settled(group.id, initial.replies[0]!.id, ["working"]);
+
+    // Same sender "42" sends two messages, then different sender "43" sends one.
+    a.updates.push(
+      dm(1, 42, "first from ann", "Ann"),
+      dm(2, 42, "second from ann", "Ann"),
+      dm(3, 43, "from ben", "Ben"),
+    );
+    await t.channels.tick();
+    await until(() => t.w.held(group.id).length === 3);
+
+    first.open();
+    await until(
+      () =>
+        t.w
+          .rows(group.id)
+          .filter((row) => row.author === "agent" && row.status === "done")
+          .length === 3,
+    );
+    await later();
+
+    const channelRows = t.external(group.id);
+    expect(channelRows).toHaveLength(2);
+    expect(channelRows[0]!.text).toBe(
+      '> telegram · account My bot · from "Ann"\n\nfirst from ann\n\nsecond from ann',
+    );
+    expect(channelRows[1]!.text).toBe(
+      '> telegram · account My bot · from "Ben"\n\nfrom ben',
+    );
+    expect(requests).toHaveLength(3);
+    expect(requests[1]!.last).toContain("first from ann\n\nsecond from ann");
+    expect(requests[2]!.last).toContain("from ben");
+
+    // Bot A receives one reply for Ann's coalesced batch and one for Ben (plus mirror to each).
+    expect(
+      a
+        .sent()
+        .filter(
+          (sent) => sent.chat_id === 42 && sent.text === "answered channel",
+        ),
+    ).toHaveLength(2);
+    // Bot B receives mirrored userSaid ONCE for Ann's coalesced message without duplicate quote header.
+    const bWords = b
+      .sent()
+      .filter((sent) => sent.chat_id === 52)
+      .map((sent) => String(sent.text));
+    expect(bWords.filter((text) => text.includes("first from ann"))).toEqual([
+      "Ann (Telegram):\nfirst from ann\n\nsecond from ann",
+    ]);
+  });
+
   it("says in one line that names the file that an image from eta could not be sent to a sender, keeps the message in eta, and logs the failure", async () => {
     const { models } = scriptedModels(() => say("on it"));
     const t = await setup(telegram(), {}, { models });
