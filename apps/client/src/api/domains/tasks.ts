@@ -34,7 +34,7 @@ export const tasksApi = {
     update: (transport: ApiTransport) =>
       etaMutationOptions(transport, {
         mutationFn: (vars: TaskArgs["update"]) =>
-          transport.rpc("tasks", "update", vars),
+          transport.trpc.tasks.update.mutate(vars),
         optimisticRow: (vars: TaskArgs["update"]) => {
           const fields: Record<string, unknown> = {};
           if (vars.status !== undefined) fields.status = vars.status;
@@ -51,14 +51,14 @@ export const tasksApi = {
     cancelWatch: (transport: ApiTransport) =>
       etaMutationOptions(transport, {
         mutationFn: (vars: TaskArgs["cancelWatch"]) =>
-          transport.rpc("tasks", "cancelWatch", vars),
+          transport.trpc.tasks.cancelWatch.mutate(vars),
         errorPolicy: "global" as const,
       }),
 
     archive: (transport: ApiTransport) =>
       etaMutationOptions(transport, {
         mutationFn: (vars: TaskArgs["archive"]) =>
-          transport.rpc("tasks", "archive", vars),
+          transport.trpc.tasks.archive.mutate(vars),
         optimisticRow: (vars: TaskArgs["archive"]) => ({
           id: vars.taskId,
           fields: { archivedAt: Date.now() },
@@ -69,7 +69,7 @@ export const tasksApi = {
     unarchive: (transport: ApiTransport) =>
       etaMutationOptions(transport, {
         mutationFn: (vars: TaskArgs["unarchive"]) =>
-          transport.rpc("tasks", "unarchive", vars),
+          transport.trpc.tasks.unarchive.mutate(vars),
         optimisticRow: (vars: TaskArgs["unarchive"]) =>
           vars.taskId
             ? { id: vars.taskId, fields: { archivedAt: null } }
@@ -80,21 +80,21 @@ export const tasksApi = {
     rerun: (transport: ApiTransport) =>
       etaMutationOptions(transport, {
         mutationFn: (vars: TaskArgs["rerun"]) =>
-          transport.rpc("tasks", "rerun", vars),
+          transport.trpc.tasks.rerun.mutate(vars),
         errorPolicy: "global" as const,
       }),
 
     interrupt: (transport: ApiTransport) =>
       etaMutationOptions(transport, {
         mutationFn: (vars: TaskArgs["interrupt"]) =>
-          transport.rpc("tasks", "interrupt", vars),
+          transport.trpc.tasks.interrupt.mutate(vars),
         errorPolicy: "global" as const,
       }),
 
     remove: (transport: ApiTransport) =>
       etaMutationOptions(transport, {
         mutationFn: (vars: TaskArgs["delete"]) =>
-          transport.rpc("tasks", "delete", vars),
+          transport.trpc.tasks.delete.mutate(vars),
         errorPolicy: "global" as const,
       }),
   },

@@ -20,7 +20,7 @@ import {
   fromWebSocket,
   initialWireState,
   Wire,
-  WireError,
+  wireErrorOf,
 } from "@eta/client-contracts/wire";
 import {
   appInfo,
@@ -172,7 +172,8 @@ export function deliverFrame(events: WireSocketEvents, frame: string): void {
 
 /** Whether `problem` is a connection-level wire failure (not a server-side refusal). */
 export function isConnectionWireError(problem: unknown): boolean {
-  return problem instanceof WireError && problem.code !== "server";
+  const wireError = wireErrorOf(problem);
+  return wireError !== undefined && wireError.code !== "server";
 }
 
 export interface HostOptions {

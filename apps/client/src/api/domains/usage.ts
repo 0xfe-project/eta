@@ -1,4 +1,8 @@
-import type { UsageQueryResult, UsageWindow } from "@eta/client-contracts";
+import type {
+  UsageQueryResult,
+  UsageSubscriptionsResult,
+  UsageWindow,
+} from "@eta/client-contracts";
 import type { QueryClient } from "tanstack-query-nsh";
 import type { ApiTransport } from "../transport";
 import { keepPreviousData, queryOptions, skipToken } from "tanstack-query-nsh";
@@ -16,7 +20,7 @@ export const usageApi = {
         queryKey: queryKeys.usage.report(window, effectiveProvider),
         queryFn: transport.host.can("usage.query")
           ? () =>
-              transport.rpc("usage", "query", {
+              transport.trpc.usage.query.query({
                 window,
                 provider:
                   effectiveProvider === "all" ? null : effectiveProvider,
@@ -30,7 +34,7 @@ export const usageApi = {
       queryOptions({
         queryKey: queryKeys.usage.subscriptions(),
         queryFn: transport.host.can("usage.subscriptions")
-          ? () => transport.rpc("usage", "subscriptions", { fresh: false })
+          ? () => transport.trpc.usage.subscriptions.query({ fresh: false })
           : skipToken,
         staleTime: 0,
         meta: { errorPolicy: "inline" as const },
@@ -43,23 +47,17 @@ export const usageApi = {
         mutationFn: async () => {
           const [, freshSubs] = await Promise.all([
             transport.host.can("llm.refresh")
-              ? transport.rpc("llm", "refresh", {})
+              ? transport.trpc.llm.refresh.mutate({})
               : Promise.resolve(undefined),
             transport.host.can("usage.subscriptions")
-              ? transport
-                  .rpc("usage", "subscriptions", { fresh: true })
+              ? transport.trpc.usage.subscriptions
+                  .query({ fresh: true })
                   .catch(() => undefined)
               : Promise.resolve(undefined),
           ]);
           return freshSubs;
         },
-        onSuccess: (
-          freshSubs:
-            | Awaited<
-                ReturnType<typeof transport.rpc<"usage", "subscriptions">>
-              >
-            | undefined,
-        ) => {
+        onSuccess: (freshSubs: UsageSubscriptionsResult | undefined) => {
           if (freshSubs) {
             client.setQueryData(queryKeys.usage.subscriptions(), freshSubs);
           }

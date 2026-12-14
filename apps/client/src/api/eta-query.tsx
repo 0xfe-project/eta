@@ -30,6 +30,7 @@ import {
   problemText,
 } from "../services/problem-text";
 import { settled } from "../shared/pending";
+import { isTrpcHttpDisabledForHost } from "./trpc";
 
 export type ErrorPolicy = "global" | "inline" | "silent";
 
@@ -47,9 +48,12 @@ export interface OriginClientLifecycle {
 }
 
 type HostInstance = ReturnType<typeof useHost>;
-type RuntimeHost = Pick<ReturnType<typeof createHost>, "state" | "paused"> & {
-  attachEffect?: (run: () => void) => void;
-};
+type RuntimeHost = Pick<ReturnType<typeof createHost>, "state" | "paused"> &
+  Partial<
+    Pick<ReturnType<typeof createHost>, "address" | "subscriptionWire">
+  > & {
+    attachEffect?: (run: () => void) => void;
+  };
 
 export interface ScopedQueryClient {
   (): QueryClient;
@@ -131,9 +135,15 @@ export function bindHostToQueryRuntime(host: RuntimeHost): () => void {
   let disposed = false;
 
   const syncOnline = () => {
-    const online =
-      (host.state?.().status ?? "open") === "open" &&
-      !(host.paused?.() ?? false);
+    const wireState = host.state?.();
+    const status = wireState?.status ?? "open";
+    const isPaused = host.paused?.() ?? false;
+    const canFallbackHttp =
+      wireState?.supportsTrpc === true &&
+      status === "reconnecting" &&
+      !isPaused &&
+      !isTrpcHttpDisabledForHost(host);
+    const online = (status === "open" && !isPaused) || canFallbackHttp;
     if (!disposed && activeHostToken === token) {
       onlineManager.setOnline(online);
     }

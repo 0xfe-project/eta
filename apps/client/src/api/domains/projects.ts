@@ -9,7 +9,7 @@ export const projectsApi = {
         queryKey: queryKeys.projects.directory(projectId, dirPath),
         queryFn: projectId
           ? () =>
-              transport.rpc("projects", "directory", {
+              transport.trpc.projects.directory.query({
                 projectId,
                 ...(dirPath ? { path: dirPath } : {}),
               })
@@ -28,7 +28,7 @@ export const projectsApi = {
         queryKey: queryKeys.projects.readFile(projectId, path),
         queryFn:
           projectId && path && options?.enabled !== false
-            ? () => transport.rpc("projects", "readFile", { projectId, path })
+            ? () => transport.trpc.projects.readFile.query({ projectId, path })
             : skipToken,
         staleTime: 15_000,
         meta: { errorPolicy: options?.errorPolicy ?? ("inline" as const) },
@@ -45,7 +45,7 @@ export const projectsApi = {
         queryFn:
           path && options?.enabled !== false
             ? () =>
-                transport.rpc("projects", "readPath", {
+                transport.trpc.projects.readPath.query({
                   path,
                   ...(projectId === undefined ? {} : { projectId }),
                 })

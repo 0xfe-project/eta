@@ -75,6 +75,20 @@ test("bindHostToQueryRuntime bridges WS online status, pause flag, and nsh lifec
 
     host.state.update((prev) => ({ ...prev, status: "reconnecting" }));
     expect(onlineManager.isOnline()).toBe(false);
+
+    // New hosts supporting tRPC HTTP stay online while WS reconnects unless paused or latched off.
+    host.state.update((prev) => ({
+      ...prev,
+      status: "reconnecting",
+      supportsTrpc: true,
+    }));
+    expect(onlineManager.isOnline()).toBe(true);
+
+    host.paused.set(true);
+    expect(onlineManager.isOnline()).toBe(false);
+
+    host.paused.set(false);
+    expect(onlineManager.isOnline()).toBe(true);
   } finally {
     dispose();
   }
@@ -130,7 +144,7 @@ test("createScopedQueryClient retains cache across same-origin reconnects and cl
   expect(getQueryClientsForOrigin(originBeta)).toEqual([]);
 });
 
-test("createTransport sends silent typed rpc calls and guards disconnected http calls", async () => {
+test("createTransport sends silent typed trpc calls and guards disconnected http calls", async () => {
   const host = createHost();
   const seenCalls: Array<{
     target: string;
@@ -154,11 +168,9 @@ test("createTransport sends silent typed rpc calls and guards disconnected http 
   );
 
   host.address.set({ origin: "http://alpha.invalid", token: "secret-tok" });
-  const res = await transport.rpc(
-    "usage",
-    "subscriptions",
+  const res = await transport.trpc.usage.subscriptions.query(
     { fresh: true },
-    { timeoutMs: 2500 },
+    { context: { timeoutMs: 2500 } },
   );
   expect(res).toEqual({ subscriptions: [], observedAt: null });
   expect(seenCalls).toEqual([

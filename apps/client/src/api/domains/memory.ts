@@ -82,7 +82,7 @@ export const memoryApi = {
         queryFn:
           target && transport.host.can("memory.inspect")
             ? () =>
-                transport.rpc("memory", "inspect", {
+                transport.trpc.memory.inspect.query({
                   ...memoryTargetArgs(target.scope, target.id),
                   includeArchived,
                 })
@@ -105,7 +105,7 @@ export const memoryApi = {
         queryFn:
           target && trimmed !== "" && transport.host.can("memory.inspect")
             ? () =>
-                transport.rpc("memory", "inspect", {
+                transport.trpc.memory.inspect.query({
                   ...memoryTargetArgs(target.scope, target.id),
                   query: trimmed,
                   includeArchived: true,
@@ -130,7 +130,7 @@ export const memoryApi = {
         queryFn:
           target && slug && transport.host.can("memory.inspect")
             ? () =>
-                transport.rpc("memory", "inspect", {
+                transport.trpc.memory.inspect.query({
                   ...memoryTargetArgs(target.scope, target.id),
                   topic: slug,
                 })
@@ -153,7 +153,7 @@ export const memoryApi = {
         queryFn:
           target && month && transport.host.can("memory.inspect")
             ? () =>
-                transport.rpc("memory", "inspect", {
+                transport.trpc.memory.inspect.query({
                   ...memoryTargetArgs(target.scope, target.id),
                   month,
                 })
@@ -174,7 +174,7 @@ export const memoryApi = {
     ) =>
       etaMutationOptions(transport, {
         mutationFn: (patch: Partial<MemoryGovernanceSettings>) =>
-          transport.rpc("memory", "setSettings", patch),
+          transport.trpc.memory.setSettings.mutate(patch),
         errorPolicy,
         ...callbacks,
       }),
@@ -189,7 +189,7 @@ export const memoryApi = {
     ) =>
       etaMutationOptions(transport, {
         mutationFn: (vars: MemoryScopeVars) =>
-          transport.rpc("memory", "consolidate", {
+          transport.trpc.memory.consolidate.mutate({
             ...memoryTargetArgs(vars.scope, vars.id),
             force: true,
           }),
@@ -211,7 +211,7 @@ export const memoryApi = {
     ) =>
       etaMutationOptions(transport, {
         mutationFn: (vars: MemoryEntryVars) =>
-          transport.rpc("memory", "archive", {
+          transport.trpc.memory.archive.mutate({
             ...memoryTargetArgs(vars.scope, vars.id),
             id: vars.entryId,
           }),
@@ -233,7 +233,7 @@ export const memoryApi = {
     ) =>
       etaMutationOptions(transport, {
         mutationFn: (vars: MemoryEntryVars) =>
-          transport.rpc("memory", "restore", {
+          transport.trpc.memory.restore.mutate({
             ...memoryTargetArgs(vars.scope, vars.id),
             id: vars.entryId,
           }),
