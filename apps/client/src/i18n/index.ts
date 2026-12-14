@@ -340,6 +340,10 @@ const messages = {
   nextQuestionSkipped: ["Skipped", "已跳过"],
   nextMultiSelect: ["Multi-select", "可多选"],
   nextBackToLatest: ["Back to latest", "回到最新"],
+  nextSidebarDropHere: ["Drop items here", "拖拽导航项到此处"],
+  nextMoveToMore: ["Move to More", "移到「更多」"],
+  nextMoveOutOfMore: ["Move out of More", "移出「更多」"],
+  nextResetDefaultOrder: ["Restore default order", "恢复默认顺序"],
   pickerCopied: ["Copied source location", "已复制源码位置"],
   pickerCopyFailed: ["Could not copy source location", "无法复制源码位置"],
 } as const;

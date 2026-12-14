@@ -30,6 +30,10 @@ import {
 import { openComposerDraft } from "../../../shared/composer-draft";
 import { latestWindow, paged, shownRows } from "../../../shared/history-window";
 import { keptMessages } from "../../../shared/kept-messages";
+import {
+  rightTabOrder,
+  rightTabsHydrated,
+} from "../../../shared/next-layout-order";
 import { deliveries, outgoingRow, waitsForOf } from "../../../shared/outbox";
 import {
   colors,
@@ -228,9 +232,6 @@ export function NextChatPage(props: {
   const host = useHost();
   const c = colors();
   const text = useText();
-  const rightTab = signal<NextRightTab>(
-    props.dockedTaskId ? "tasks" : "members",
-  );
   const localDockedTaskId = signal(props.dockedTaskId ?? "");
   const dockedTaskId = () =>
     props.onDockedTaskChange ? (props.dockedTaskId ?? "") : localDockedTaskId();
@@ -238,6 +239,17 @@ export function NextChatPage(props: {
     if (props.onDockedTaskChange) props.onDockedTaskChange(taskId);
     else localDockedTaskId.set(taskId);
   };
+  let userPickedRightTab = Boolean(props.dockedTaskId);
+  let syncedStoredRightTab = false;
+  const rightTab = signal<NextRightTab>(
+    props.dockedTaskId ? "tasks" : (rightTabOrder()[0] ?? "members"),
+  );
+  effect(() => {
+    if (syncedStoredRightTab || userPickedRightTab || dockedTaskId()) return;
+    if (!rightTabsHydrated()) return;
+    syncedStoredRightTab = true;
+    rightTab.set(rightTabOrder()[0] ?? "members");
+  });
   const previewArtifact = signal<
     { artifact: ArtifactView; version?: number } | undefined
   >(undefined);
@@ -638,7 +650,10 @@ export function NextChatPage(props: {
 
   function openDockedTask(taskId: string) {
     setDockedTaskId(taskId);
-    if (taskId) rightTab.set("tasks");
+    if (taskId) {
+      userPickedRightTab = true;
+      rightTab.set("tasks");
+    }
   }
 
   return (
@@ -798,7 +813,10 @@ export function NextChatPage(props: {
 
         <NextRightSidebar
           tab={rightTab()}
-          onTabChange={rightTab.set}
+          onTabChange={(next) => {
+            userPickedRightTab = true;
+            rightTab.set(next);
+          }}
           conversationId={props.conversationId}
           conversationName={conversation()?.name ?? text("chat")}
           isGroup={(info()?.kind ?? conversation()?.kind) === "group"}
