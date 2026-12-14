@@ -235,14 +235,33 @@ export class ComputerRealmMirrors {
   }
 
   detach(): void {
+    const wire = this.#wire;
     for (const stop of this.#stops.splice(0)) stop();
     for (const mirror of this.#mirrors.values()) {
       this.#cool(mirror);
       mirror.off();
+      wire?.forget?.(mirror.target);
     }
     this.#mirrors.clear();
     this.#followed.clear();
     this.#wire = undefined;
+  }
+
+  /** Drop every mirrored computer realm and capability entry belonging to a removed machine. */
+  dropMachine(machineId: string): void {
+    const wire = this.#wire;
+    let changed = this.#followed.delete(machineId);
+    for (const [realmId, mirror] of this.#mirrors) {
+      if (mirror.machineId !== machineId) continue;
+      this.#cool(mirror);
+      mirror.off();
+      wire?.forget?.(mirror.target);
+      this.#mirrors.delete(realmId);
+      changed = true;
+    }
+    if (changed && wire?.registry.hasState("computer")) {
+      wire.pushNow("computer");
+    }
   }
 
   /**

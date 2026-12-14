@@ -3,6 +3,7 @@ import type { ArtifactArgs, ArtifactResults } from "./artifacts";
 import type { DataArgs, DataResults } from "./backups";
 import type { CaptainArgs, CaptainResults } from "./captain";
 import type { ChannelArgs, ChannelResults } from "./channels";
+import type { ComputerArgs, ComputerResults } from "./computer";
 import type { DiagnosticsArgs, DiagnosticsResults } from "./diagnostics";
 import type { InboxArgs, InboxResults } from "./inbox";
 import type { LlmArgs, LlmResults } from "./llm";
@@ -58,6 +59,7 @@ export interface EtaRpcSchema {
   billing: RpcTargetMethods<BillingArgs, BillingResults>;
   captain: RpcTargetMethods<CaptainArgs, CaptainResults>;
   channels: RpcTargetMethods<ChannelArgs, ChannelResults>;
+  computer: RpcTargetMethods<ComputerArgs, ComputerResults>;
   conversations: RpcTargetMethods<ConversationArgs, ConversationResults>;
   data: RpcTargetMethods<DataArgs, DataResults>;
   diagnostics: RpcTargetMethods<DiagnosticsArgs, DiagnosticsResults>;

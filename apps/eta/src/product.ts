@@ -2482,8 +2482,8 @@ export function createProduct(options: {
                 },
                 machineId,
               ),
-            remove: async (machineId) =>
-              await removeMachine(
+            remove: async (machineId) => {
+              const removed = await removeMachine(
                 {
                   dataDir,
                   db,
@@ -2510,7 +2510,10 @@ export function createProduct(options: {
                   },
                 },
                 machineId,
-              ),
+              );
+              computerMirrors.dropMachine(machineId);
+              return removed;
+            },
             changed: () => {
               changed();
               // The limit may have moved: runs that were waiting for a slot can start.

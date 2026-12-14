@@ -18,6 +18,9 @@ import type {
   CHANNEL_ACTIONS,
   ChannelArgs,
   ChannelResults,
+  COMPUTER_ROOT_ACTIONS,
+  ComputerArgs,
+  ComputerResults,
   ConversationArgs,
   ConversationResults,
   DATA_ACTIONS,
@@ -101,13 +104,14 @@ function typedRpc<T extends RpcTarget, A extends RpcAction<T>>(
 }
 
 describe("etaRpcSchema type contracts", () => {
-  it("keeps Args and Results action keys 1:1 across all 24 targets", () => {
+  it("keeps Args and Results action keys 1:1 across all 25 targets", () => {
     expectTypeOf<keyof AcpArgs>().toEqualTypeOf<keyof AcpResults>();
     expectTypeOf<keyof AgentArgs>().toEqualTypeOf<keyof AgentResults>();
     expectTypeOf<keyof ArtifactArgs>().toEqualTypeOf<keyof ArtifactResults>();
     expectTypeOf<keyof BillingArgs>().toEqualTypeOf<keyof BillingResults>();
     expectTypeOf<keyof CaptainArgs>().toEqualTypeOf<keyof CaptainResults>();
     expectTypeOf<keyof ChannelArgs>().toEqualTypeOf<keyof ChannelResults>();
+    expectTypeOf<keyof ComputerArgs>().toEqualTypeOf<keyof ComputerResults>();
     expectTypeOf<keyof ConversationArgs>().toEqualTypeOf<
       keyof ConversationResults
     >();
@@ -150,6 +154,9 @@ describe("etaRpcSchema type contracts", () => {
     >();
     expectTypeOf<(typeof CHANNEL_ACTIONS)[number]>().toEqualTypeOf<
       RpcAction<"channels">
+    >();
+    expectTypeOf<(typeof COMPUTER_ROOT_ACTIONS)[number]>().toEqualTypeOf<
+      RpcAction<"computer">
     >();
     expectTypeOf<(typeof CONVERSATION_ACTIONS)[number]>().toEqualTypeOf<
       RpcAction<"conversations">

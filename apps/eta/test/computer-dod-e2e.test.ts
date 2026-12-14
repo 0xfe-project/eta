@@ -474,6 +474,10 @@ describe("t12: Definition-of-Done E2E Acceptance Gates (G1-G6)", () => {
       target: "notepad.exe",
       title: "Isolated Notepad",
       hiddenDesktopBackend: desktopMock.backend,
+      uiaBackend: {
+        findModalFileDialog: async () => null,
+        completeFileDialog: async () => ({ completed: false }),
+      },
       probeOptions: {
         platform: "win32",
         queryChildSessionsEnabled: () => false,
@@ -486,7 +490,6 @@ describe("t12: Definition-of-Done E2E Acceptance Gates (G1-G6)", () => {
     const browserRealm = manager.register(browserDriver, {
       id: "realm_browser_g1",
     });
-    browserDriver.bindRealm(browserRealm);
     const appRealm = manager.register(appDriver, {
       id: "realm_app_g1",
     });

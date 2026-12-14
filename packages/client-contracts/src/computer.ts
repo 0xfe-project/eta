@@ -258,6 +258,51 @@ export const COMPUTER_ACTIONS = [
 ] as const;
 export type ComputerAction = (typeof COMPUTER_ACTIONS)[number];
 
+/** Wire actions exposed on the root `computer` target (includes `setGroundingModel`). */
+export const COMPUTER_ROOT_ACTIONS = [
+  "setGroundingModel",
+  ...COMPUTER_ACTIONS,
+] as const;
+export type ComputerRootAction = (typeof COMPUTER_ROOT_ACTIONS)[number];
+
+/** Arguments for every RPC action on the root `computer` target. */
+export interface ComputerArgs {
+  setGroundingModel: {
+    model?: string | null | undefined;
+    modelId?: string | null | undefined;
+    groundingModel?: string | null | undefined;
+  };
+  takeover: { realmId: string; reason?: string | undefined };
+  release: { realmId: string; reason?: string | undefined };
+  pause: { realmId: string; reason?: string | undefined };
+  resume: { realmId: string; reason?: string | undefined };
+  stop: { realmId: string; reason?: string | undefined };
+  input: { realmId: string; input: ComputerUserInput };
+  resolvePicker: { realmId: string; files: string[] };
+  promote: { realmId: string; reason?: string | undefined };
+  demote: { realmId: string; reason?: string | undefined };
+  close: {
+    realmId: string;
+    reason?: string | undefined;
+    endApp?: boolean | undefined;
+  };
+}
+
+/** Result payloads for every RPC action on the root `computer` target. */
+export interface ComputerResults {
+  setGroundingModel: { groundingModel: string | null };
+  takeover: ComputerRealmView;
+  release: ComputerRealmView;
+  pause: ComputerRealmView;
+  resume: ComputerRealmView;
+  stop: ComputerRealmView;
+  input: ComputerRealmView;
+  resolvePicker: ComputerPickerState;
+  promote: ComputerRealmView;
+  demote: ComputerRealmView;
+  close: ComputerRealmView;
+}
+
 /** Manual user input forwarded from `<ComputerViewport />` while `controller === "user"`. */
 export type ComputerUserInput =
   | {
