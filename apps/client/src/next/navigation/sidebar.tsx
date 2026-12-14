@@ -4,10 +4,27 @@ import type {
   MessageView,
   RoutineSummary,
 } from "@eta/client-contracts";
+import type {
+  Bounds,
+  ContextMenuEvent,
+  GestureResponderEvent,
+  PanResponderGestureState,
+  Point,
+  PressEvent,
+  TouchProps,
+} from "nsh";
+import type { MenuItem } from "nsh/desktop";
+import type { Message } from "../../i18n";
 import type { HostAddress } from "../../services/host";
+import type {
+  SidebarNavBucket,
+  SidebarNavDropTarget,
+  SidebarUtilityNavId,
+} from "../../shared/next-layout-order";
 import type { Page } from "../../shared/routes";
 import type { KubaiIconName } from "../ui/kubai-icon";
-import { signal, View } from "nsh";
+import { cleanup, Overlay, PanResponder, signal, View } from "nsh";
+import { isAvailable as desktopAvailable, Menu } from "nsh/desktop";
 import { paneWidth } from "../../app/pane-width";
 import { PaneHandle } from "../../app/split-pane";
 import { uiText, useText } from "../../i18n";
@@ -16,7 +33,16 @@ import { useLoadState } from "../../services/load-status";
 import { buildInboxItems } from "../../shared/inbox-items";
 import { messageTime } from "../../shared/message-time";
 import {
+  isDefaultSidebarNavLayout,
+  moveSidebarNavItem,
+  resetSidebarNavLayout,
+  resolveSidebarNavDrop,
+  setSidebarNavLayout,
+  sidebarNavLayout,
+} from "../../shared/next-layout-order";
+import {
   colors,
+  fill,
   focusRing,
   grow,
   nextElevation,
@@ -26,6 +52,8 @@ import {
   avatar,
   border,
   control,
+  layer,
+  opacity,
   radius,
   space,
   weight,
@@ -48,12 +76,72 @@ const collapsedRailWidth = 56;
 const numBadgeHeight = 16;
 // design-value: status dot indicator on collapsed group rail items
 const collapsedDotSize = 6;
+// design-value: 5px pointer drag activation threshold to distinguish drags from clicks
+const navDragThreshold = 5;
 
-function NumBadge(props: { count: number; tone: "red" | "blue" | "warning" }) {
+interface UtilityNavItemMeta {
+  icon: KubaiIconName;
+  labelKey: Message;
+  testID: string;
+}
+
+const UTILITY_NAV_ITEMS: Record<SidebarUtilityNavId, UtilityNavItemMeta> = {
+  pending: { icon: "bell", labelKey: "pending", testID: "next-nav-pending" },
+  tasks: { icon: "tasks", labelKey: "tasks", testID: "next-nav-tasks" },
+  routines: {
+    icon: "routines",
+    labelKey: "routines",
+    testID: "next-nav-routines",
+  },
+  plugins: {
+    icon: "plugins",
+    labelKey: "plugins",
+    testID: "next-nav-plugins",
+  },
+  usage: { icon: "usage", labelKey: "usage", testID: "next-nav-usage" },
+};
+
+interface SidebarDragState {
+  id: SidebarUtilityNavId;
+  sourceBucket: SidebarNavBucket;
+  ghostLeft: number;
+  ghostTop: number;
+  ghostWidth: number;
+  target: SidebarNavDropTarget | null;
+}
+
+interface WebContextMenuState {
+  at: Point;
+  items: ReadonlyArray<
+    | { type: "separator" }
+    | { label: string; disabled?: boolean; onSelect: () => void }
+  >;
+}
+
+function clampValue(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function currentPagePoint(
+  e: GestureResponderEvent,
+  g: PanResponderGestureState,
+  fallback: Point,
+): Point {
+  const x = Number.isFinite(e.pageX) ? e.pageX : g.moveX || fallback.x + g.dx;
+  const y = Number.isFinite(e.pageY) ? e.pageY : g.moveY || fallback.y + g.dy;
+  return { x, y };
+}
+
+function NumBadge(props: {
+  count: number;
+  tone: "red" | "blue" | "warning";
+  testID?: string;
+}) {
   const c = colors();
   const el = () => nextElevation(c());
   return (
     <View
+      testID={props.testID}
       style={{
         minWidth: numBadgeHeight,
         height: numBadgeHeight,
@@ -122,9 +210,16 @@ function SidebarNavItem(props: {
   collapsed?: boolean;
   badgeCount?: number;
   badgeTone?: "red" | "blue" | "warning";
+  badgeTestID?: string;
   chevronOpen?: boolean;
   muted?: boolean;
-  onPress: () => void;
+  onPress: (e: PressEvent) => void;
+  onPressDown?: (e: PressEvent) => void;
+  onContextMenu?: (e: ContextMenuEvent) => void;
+  onLayout?: (e: { bounds: Bounds }) => void;
+  panHandlers?: TouchProps;
+  dragDimmed?: boolean;
+  dropHighlighted?: boolean;
   testID?: string;
 }) {
   const c = colors();
@@ -139,11 +234,17 @@ function SidebarNavItem(props: {
       accessibilityState={
         props.active !== undefined ? { selected: props.active } : undefined
       }
+      {...(props.panHandlers ?? {})}
       onPress={props.onPress}
+      onPressDown={props.onPressDown}
+      onContextMenu={props.onContextMenu}
+      onLayout={props.onLayout}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
       hoverStyle={
-        props.active ? undefined : { backgroundColor: el().cardHover }
+        props.active || props.dropHighlighted
+          ? undefined
+          : { backgroundColor: el().cardHover }
       }
       focusVisibleStyle={focusRing(c(), "inset")}
       style={{
@@ -152,7 +253,16 @@ function SidebarNavItem(props: {
         paddingVertical: space[4],
         paddingHorizontal: props.collapsed ? space[4] : space[8],
         borderRadius: radius.md,
-        ...(props.active ? el().cardStyle : el().cardGhostStyle),
+        ...(props.active
+          ? el().cardStyle
+          : props.dropHighlighted
+            ? {
+                backgroundColor: c().selectedSoft,
+                borderWidth: border.hair,
+                borderColor: c().ring,
+              }
+            : el().cardGhostStyle),
+        opacity: props.dragDimmed ? opacity.disabled : undefined,
         cursor: "pointer",
       }}
     >
@@ -169,18 +279,225 @@ function SidebarNavItem(props: {
           </NextText>
         </If>
       </View>
-      <If when={!props.collapsed && (props.badgeCount ?? 0) > 0}>
-        <NumBadge count={props.badgeCount!} tone={props.badgeTone ?? "red"} />
-      </If>
-      <If when={!props.collapsed && props.chevronOpen !== undefined}>
-        <KubaiIcon
-          name="down"
-          sm
-          tone="faint"
-          rotateDeg={props.chevronOpen ? 0 : -90}
-        />
+      <If
+        when={
+          !props.collapsed &&
+          ((props.badgeCount ?? 0) > 0 || props.chevronOpen !== undefined)
+        }
+      >
+        <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+          <If when={(props.badgeCount ?? 0) > 0}>
+            <NumBadge
+              testID={props.badgeTestID}
+              count={props.badgeCount!}
+              tone={props.badgeTone ?? "red"}
+            />
+          </If>
+          <If when={props.chevronOpen !== undefined}>
+            <KubaiIcon
+              name="down"
+              sm
+              tone="faint"
+              rotateDeg={props.chevronOpen ? 0 : -90}
+            />
+          </If>
+        </View>
       </If>
     </View>
+  );
+}
+
+function DraggableSidebarNavItem(props: {
+  id: SidebarUtilityNavId;
+  bucket: SidebarNavBucket;
+  active: boolean;
+  collapsed: boolean;
+  badgeCount?: number;
+  dragDimmed: boolean;
+  onNavigate: (id: SidebarUtilityNavId) => void;
+  onContextMenu: (
+    id: SidebarUtilityNavId,
+    bucket: SidebarNavBucket,
+    e: ContextMenuEvent,
+  ) => void;
+  onFrameLayout: (
+    id: SidebarUtilityNavId,
+    bucket: SidebarNavBucket,
+    bounds: Bounds,
+  ) => void;
+  onFrameRemove: (id: SidebarUtilityNavId, bucket: SidebarNavBucket) => void;
+  getStartFrameInNav: (
+    id: SidebarUtilityNavId,
+    bucket: SidebarNavBucket,
+  ) => Bounds | null;
+  onDragStart: (id: SidebarUtilityNavId, bucket: SidebarNavBucket) => void;
+  onDragMove: (
+    id: SidebarUtilityNavId,
+    bucket: SidebarNavBucket,
+    pointerYInNav: number,
+    ghostLeft: number,
+    ghostTop: number,
+    ghostWidth: number,
+  ) => void;
+  onDragEnd: (
+    id: SidebarUtilityNavId,
+    bucket: SidebarNavBucket,
+    pointerYInNav: number | null,
+    cancelled: boolean,
+  ) => void;
+}) {
+  const text = useText();
+  const meta = () => UTILITY_NAV_ITEMS[props.id];
+
+  let pressOffset: Point | null = null;
+  let originPage: Point | null = null;
+  let startFrameInNav: Bounds | null = null;
+  let suppressNextPress = false;
+
+  cleanup(() => {
+    props.onFrameRemove(props.id, props.bucket);
+  });
+
+  function computeDragPositions(
+    e: GestureResponderEvent,
+    g: PanResponderGestureState,
+  ) {
+    const startFrame =
+      startFrameInNav ?? props.getStartFrameInNav(props.id, props.bucket);
+    if (!startFrame) return null;
+    startFrameInNav = startFrame;
+
+    const origin = originPage ?? { x: g.x0, y: g.y0 };
+    const page = currentPagePoint(e, g, origin);
+    const totalDx = page.x - origin.x;
+    const totalDy = page.y - origin.y;
+    const grabX = clampValue(
+      pressOffset?.x ?? startFrame.size.width / 2,
+      0,
+      startFrame.size.width,
+    );
+    const grabY = clampValue(
+      pressOffset?.y ?? startFrame.size.height / 2,
+      0,
+      startFrame.size.height,
+    );
+    const pointerYInNav = startFrame.origin.y + grabY + totalDy;
+    const ghostLeft = Math.max(space[4], page.x - grabX);
+    const ghostTop = Math.max(space[4], page.y - grabY);
+
+    return {
+      pointerYInNav,
+      ghostLeft,
+      ghostTop,
+      ghostWidth: startFrame.size.width,
+      totalDx,
+    };
+  }
+
+  const responder = PanResponder.create({
+    onStartShouldSetPanResponder: (e, g) => {
+      suppressNextPress = false;
+      pressOffset = { x: e.locationX, y: e.locationY };
+      originPage = {
+        x: Number.isFinite(e.pageX) ? e.pageX : g.x0,
+        y: Number.isFinite(e.pageY) ? e.pageY : g.y0,
+      };
+      return false;
+    },
+    onMoveShouldSetPanResponder: (e, g) => {
+      if (props.collapsed) return false;
+      if (Math.hypot(g.dx, g.dy) < navDragThreshold) return false;
+      if (!originPage) {
+        originPage = { x: g.x0, y: g.y0 };
+      }
+      if (!pressOffset) {
+        pressOffset = { x: e.locationX - g.dx, y: e.locationY - g.dy };
+      }
+      startFrameInNav = props.getStartFrameInNav(props.id, props.bucket);
+      return Boolean(startFrameInNav);
+    },
+    onPanResponderGrant: (e, g) => {
+      suppressNextPress = true;
+      props.onDragStart(props.id, props.bucket);
+      const pos = computeDragPositions(e, g);
+      if (pos) {
+        props.onDragMove(
+          props.id,
+          props.bucket,
+          pos.pointerYInNav,
+          pos.ghostLeft,
+          pos.ghostTop,
+          pos.ghostWidth,
+        );
+      }
+    },
+    onPanResponderMove: (e, g) => {
+      const pos = computeDragPositions(e, g);
+      if (pos) {
+        props.onDragMove(
+          props.id,
+          props.bucket,
+          pos.pointerYInNav,
+          pos.ghostLeft,
+          pos.ghostTop,
+          pos.ghostWidth,
+        );
+      }
+    },
+    onPanResponderRelease: (e, g) => {
+      const pos = computeDragPositions(e, g);
+      props.onDragEnd(
+        props.id,
+        props.bucket,
+        pos ? pos.pointerYInNav : null,
+        false,
+      );
+      pressOffset = null;
+      originPage = null;
+      startFrameInNav = null;
+      setTimeout(() => {
+        suppressNextPress = false;
+      }, 0);
+    },
+    onPanResponderTerminate: () => {
+      props.onDragEnd(props.id, props.bucket, null, true);
+      pressOffset = null;
+      originPage = null;
+      startFrameInNav = null;
+      setTimeout(() => {
+        suppressNextPress = false;
+      }, 0);
+    },
+  });
+
+  return (
+    <SidebarNavItem
+      testID={meta().testID}
+      icon={meta().icon}
+      label={text(meta().labelKey)}
+      active={props.active}
+      collapsed={props.collapsed}
+      badgeCount={props.badgeCount}
+      badgeTone="red"
+      dragDimmed={props.dragDimmed}
+      panHandlers={responder.panHandlers}
+      onLayout={({ bounds }) =>
+        props.onFrameLayout(props.id, props.bucket, bounds)
+      }
+      onPressDown={(e) => {
+        suppressNextPress = false;
+        pressOffset = e.position;
+        originPage = e.pagePosition;
+      }}
+      onPress={(e) => {
+        if (e.clickCount !== 0 && suppressNextPress) {
+          suppressNextPress = false;
+          return;
+        }
+        props.onNavigate(props.id);
+      }}
+      onContextMenu={(e) => props.onContextMenu(props.id, props.bucket, e)}
+    />
   );
 }
 
@@ -335,12 +652,20 @@ export function NextSidebar(props: {
   const c = colors();
   const text = useText();
   const host = useHost();
+  const layout = () => sidebarNavLayout();
   const moreOpen = signal(
-    props.page === "routines" ||
-      props.page === "plugins" ||
-      props.page === "usage",
+    sidebarNavLayout().more.includes(props.page as SidebarUtilityNavId),
   );
+  const dragState = signal<SidebarDragState | null>(null);
+  const webMenu = signal<WebContextMenuState | null>(null);
   const el = () => nextElevation(c());
+
+  const pinnedFrames = new Map<SidebarUtilityNavId, Bounds>();
+  const moreFrames = new Map<SidebarUtilityNavId, Bounds>();
+  let moreHeaderFrame: Bounds | null = null;
+  let moreListFrame: Bounds | null = null;
+  let dragStartedWithMoreCollapsed = false;
+  let autoExpandedDuringDrag = false;
 
   const inboxCount = () =>
     buildInboxItems({
@@ -353,6 +678,9 @@ export function NextSidebar(props: {
   const lastCaptainReply = () => host.captainConversation()?.lastMessageAt;
   const captainWorking = () => host.captain()?.status === "working";
 
+  const moreBadgeCount = () =>
+    !moreOpen() && layout().more.includes("pending") ? inboxCount() : 0;
+
   const groupsLoad = useLoadState({ targets: () => ["conversations"] });
   const groups = () =>
     host
@@ -363,6 +691,195 @@ export function NextSidebar(props: {
           Math.max(b.lastMessageAt ?? 0, b.updatedAt) -
           Math.max(a.lastMessageAt ?? 0, a.updatedAt),
       );
+
+  function handleFrameLayout(
+    id: SidebarUtilityNavId,
+    bucket: SidebarNavBucket,
+    bounds: Bounds,
+  ) {
+    if (bucket === "pinned") {
+      pinnedFrames.set(id, bounds);
+    } else {
+      moreFrames.set(id, bounds);
+    }
+  }
+
+  function handleFrameRemove(
+    id: SidebarUtilityNavId,
+    bucket: SidebarNavBucket,
+  ) {
+    if (bucket === "pinned") {
+      pinnedFrames.delete(id);
+    } else {
+      moreFrames.delete(id);
+    }
+  }
+
+  function getStartFrameInNav(
+    id: SidebarUtilityNavId,
+    bucket: SidebarNavBucket,
+  ): Bounds | null {
+    if (bucket === "pinned") {
+      return pinnedFrames.get(id) ?? null;
+    }
+    const frame = moreFrames.get(id);
+    if (!frame || !moreListFrame) return null;
+    return {
+      origin: {
+        x: moreListFrame.origin.x + frame.origin.x,
+        y: moreListFrame.origin.y + frame.origin.y,
+      },
+      size: frame.size,
+    };
+  }
+
+  function computeDropTarget(
+    id: SidebarUtilityNavId,
+    sourceBucket: SidebarNavBucket,
+    pointerYInNav: number,
+  ): SidebarNavDropTarget | null {
+    return resolveSidebarNavDrop({
+      layout: layout(),
+      draggedId: id,
+      sourceBucket,
+      pointerY: pointerYInNav,
+      moreOpen: moreOpen(),
+      pinnedFrames,
+      moreHeaderFrame,
+      moreListFrame,
+      moreFrames,
+    });
+  }
+
+  function handleDragStart(
+    _id: SidebarUtilityNavId,
+    _bucket: SidebarNavBucket,
+  ) {
+    dragStartedWithMoreCollapsed = !moreOpen();
+    autoExpandedDuringDrag = false;
+    webMenu.set(null);
+  }
+
+  function handleDragMove(
+    id: SidebarUtilityNavId,
+    bucket: SidebarNavBucket,
+    pointerYInNav: number,
+    ghostLeft: number,
+    ghostTop: number,
+    ghostWidth: number,
+  ) {
+    const target = computeDropTarget(id, bucket, pointerYInNav);
+    if (target?.bucket === "more" && !moreOpen()) {
+      moreOpen.set(true);
+      autoExpandedDuringDrag = true;
+    }
+    dragState.set({
+      id,
+      sourceBucket: bucket,
+      ghostLeft,
+      ghostTop,
+      ghostWidth,
+      target,
+    });
+  }
+
+  function handleDragEnd(
+    id: SidebarUtilityNavId,
+    bucket: SidebarNavBucket,
+    pointerYInNav: number | null,
+    cancelled: boolean,
+  ) {
+    const active = dragState();
+    const target =
+      !cancelled && pointerYInNav !== null
+        ? (computeDropTarget(id, bucket, pointerYInNav) ??
+          active?.target ??
+          null)
+        : !cancelled
+          ? (active?.target ?? null)
+          : null;
+
+    if (!cancelled && target && !target.isNoOp) {
+      setSidebarNavLayout(
+        moveSidebarNavItem(layout(), id, target.bucket, target.targetIndex),
+      );
+      if (autoExpandedDuringDrag) {
+        if (
+          (dragStartedWithMoreCollapsed &&
+            target.bucket === "more" &&
+            target.overMoreHeader) ||
+          target.bucket === "pinned"
+        ) {
+          moreOpen.set(false);
+        }
+      }
+    } else if (autoExpandedDuringDrag && dragStartedWithMoreCollapsed) {
+      moreOpen.set(false);
+    }
+
+    dragState.set(null);
+    dragStartedWithMoreCollapsed = false;
+    autoExpandedDuringDrag = false;
+  }
+
+  function openContextMenu(
+    items: WebContextMenuState["items"],
+    at: Point,
+  ): void {
+    if (desktopAvailable) {
+      void Menu.popup(items as readonly MenuItem[], at);
+      return;
+    }
+    webMenu.set({ at, items });
+  }
+
+  function handleNavItemContextMenu(
+    id: SidebarUtilityNavId,
+    bucket: SidebarNavBucket,
+    e: ContextMenuEvent,
+  ) {
+    const current = layout();
+    const items: WebContextMenuState["items"] = [
+      bucket === "pinned"
+        ? {
+            label: text("nextMoveToMore"),
+            onSelect: () => {
+              setSidebarNavLayout(moveSidebarNavItem(layout(), id, "more", 0));
+            },
+          }
+        : {
+            label: text("nextMoveOutOfMore"),
+            onSelect: () => {
+              const latest = layout();
+              setSidebarNavLayout(
+                moveSidebarNavItem(latest, id, "pinned", latest.pinned.length),
+              );
+            },
+          },
+      { type: "separator" },
+      {
+        label: text("nextResetDefaultOrder"),
+        disabled: isDefaultSidebarNavLayout(current),
+        onSelect: () => {
+          resetSidebarNavLayout();
+        },
+      },
+    ];
+    openContextMenu(items, e.pagePosition);
+  }
+
+  function handleMoreContextMenu(e: ContextMenuEvent) {
+    const items: WebContextMenuState["items"] = [
+      {
+        label: text("nextResetDefaultOrder"),
+        disabled: isDefaultSidebarNavLayout(layout()),
+        onSelect: () => {
+          resetSidebarNavLayout();
+        },
+      },
+    ];
+    openContextMenu(items, e.pagePosition);
+  }
 
   return (
     <View
@@ -449,60 +966,148 @@ export function NextSidebar(props: {
         </If>
       </View>
 
-      {/* Utility navigation: 待处理, 任务, 更多 (collapsible: 自动化, 插件, 用量) */}
-      <View web={{ element: "nav" }} style={{ gap: space[1], flexShrink: 0 }}>
-        <SidebarNavItem
-          testID="next-nav-pending"
-          icon="bell"
-          label={text("pending")}
-          active={props.page === "pending"}
-          collapsed={props.collapsed}
-          badgeCount={inboxCount()}
-          badgeTone="red"
-          onPress={() => props.onNavigate("pending")}
-        />
-        <SidebarNavItem
-          testID="next-nav-tasks"
-          icon="tasks"
-          label={text("tasks")}
-          active={props.page === "tasks"}
-          collapsed={props.collapsed}
-          onPress={() => props.onNavigate("tasks")}
-        />
+      {/* Utility navigation: customizable pinned items + 更多 (collapsible group) */}
+      <View
+        web={{ element: "nav" }}
+        style={{ position: "relative", gap: space[1], flexShrink: 0 }}
+      >
+        <If
+          when={
+            !props.collapsed &&
+            layout().pinned.length === 0 &&
+            dragState()?.sourceBucket === "more" &&
+            dragState()?.target?.bucket === "pinned"
+          }
+        >
+          <View
+            testID="next-nav-pinned-drop-zone"
+            style={{
+              ...row,
+              justifyContent: "center",
+              paddingVertical: space[4],
+              paddingHorizontal: space[8],
+              borderRadius: radius.md,
+              borderWidth: border.hair,
+              borderStyle: "dashed",
+              borderColor: c().ring,
+              backgroundColor: c().selectedSoft,
+            }}
+          >
+            <NextText variant="caption" tone="ink" lines={1}>
+              {text("nextSidebarDropHere")}
+            </NextText>
+          </View>
+        </If>
+
+        <Each of={layout().pinned} key={(id) => id}>
+          {(id) => (
+            <DraggableSidebarNavItem
+              id={id()}
+              bucket="pinned"
+              active={props.page === id()}
+              collapsed={props.collapsed}
+              badgeCount={id() === "pending" ? inboxCount() : undefined}
+              dragDimmed={dragState()?.id === id()}
+              onNavigate={(navId) => props.onNavigate(navId)}
+              onContextMenu={handleNavItemContextMenu}
+              onFrameLayout={handleFrameLayout}
+              onFrameRemove={handleFrameRemove}
+              getStartFrameInNav={getStartFrameInNav}
+              onDragStart={handleDragStart}
+              onDragMove={handleDragMove}
+              onDragEnd={handleDragEnd}
+            />
+          )}
+        </Each>
+
         <If when={!props.collapsed}>
           <SidebarNavItem
             testID="next-nav-more"
             icon="more"
             label={text("more")}
             muted
+            badgeCount={moreBadgeCount()}
+            badgeTone="red"
+            badgeTestID="next-nav-more-badge"
             chevronOpen={moreOpen()}
+            dropHighlighted={Boolean(dragState()?.target?.overMoreHeader)}
+            onLayout={({ bounds }) => {
+              moreHeaderFrame = bounds;
+            }}
             onPress={() => moreOpen.set(!moreOpen())}
+            onContextMenu={handleMoreContextMenu}
           />
           <If when={moreOpen()}>
-            <View style={{ gap: space[1], paddingLeft: space[8] }}>
-              <SidebarNavItem
-                testID="next-nav-routines"
-                icon="routines"
-                label={text("routines")}
-                active={props.page === "routines"}
-                onPress={() => props.onNavigate("routines")}
-              />
-              <SidebarNavItem
-                testID="next-nav-plugins"
-                icon="plugins"
-                label={text("plugins")}
-                active={props.page === "plugins"}
-                onPress={() => props.onNavigate("plugins")}
-              />
-              <SidebarNavItem
-                testID="next-nav-usage"
-                icon="usage"
-                label={text("usage")}
-                active={props.page === "usage"}
-                onPress={() => props.onNavigate("usage")}
-              />
+            <View
+              onLayout={({ bounds }) => {
+                moreListFrame = bounds;
+              }}
+              style={{ gap: space[1], paddingLeft: space[8] }}
+            >
+              <If when={layout().more.length === 0}>
+                <View
+                  testID="next-nav-more-empty-hint"
+                  style={{
+                    ...row,
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.md,
+                    borderWidth: border.hair,
+                    borderStyle: "dashed",
+                    borderColor:
+                      dragState()?.target?.bucket === "more"
+                        ? c().ring
+                        : el().surfaceBorder,
+                    backgroundColor:
+                      dragState()?.target?.bucket === "more"
+                        ? c().selectedSoft
+                        : "transparent",
+                  }}
+                >
+                  <NextText variant="caption" tone="muted" lines={1}>
+                    {text("nextSidebarDropHere")}
+                  </NextText>
+                </View>
+              </If>
+              <Each of={layout().more} key={(id) => id}>
+                {(id) => (
+                  <DraggableSidebarNavItem
+                    id={id()}
+                    bucket="more"
+                    active={props.page === id()}
+                    collapsed={false}
+                    badgeCount={id() === "pending" ? inboxCount() : undefined}
+                    dragDimmed={dragState()?.id === id()}
+                    onNavigate={(navId) => props.onNavigate(navId)}
+                    onContextMenu={handleNavItemContextMenu}
+                    onFrameLayout={handleFrameLayout}
+                    onFrameRemove={handleFrameRemove}
+                    getStartFrameInNav={getStartFrameInNav}
+                    onDragStart={handleDragStart}
+                    onDragMove={handleDragMove}
+                    onDragEnd={handleDragEnd}
+                  />
+                )}
+              </Each>
             </View>
           </If>
+        </If>
+
+        <If when={dragState()?.target && !dragState()!.target!.isNoOp}>
+          <View
+            testID="next-nav-drop-indicator"
+            style={{
+              position: "absolute",
+              pointerEvents: "none",
+              left: dragState()!.target!.indented ? space[8] : 0,
+              right: 0,
+              top: Math.max(0, dragState()!.target!.indicatorY - border.hair),
+              height: border.thick,
+              borderRadius: radius.pill,
+              backgroundColor: c().ring,
+              zIndex: layer.sticky,
+            }}
+          />
         </If>
       </View>
 
@@ -648,6 +1253,121 @@ export function NextSidebar(props: {
       </View>
       <If when={!props.collapsed}>
         <PaneHandle pane="sidebar" />
+      </If>
+
+      {/* Floating drag ghost */}
+      <If when={dragState()}>
+        {(drag) => {
+          const meta = () => UTILITY_NAV_ITEMS[drag().id];
+          return (
+            <Overlay
+              style={{ ...fill, zIndex: layer.toast, pointerEvents: "none" }}
+            >
+              <View
+                testID="next-nav-drag-ghost"
+                style={{
+                  position: "absolute",
+                  pointerEvents: "none",
+                  left: drag().ghostLeft,
+                  top: drag().ghostTop,
+                  width: drag().ghostWidth,
+                  ...row,
+                  justifyContent: "space-between",
+                  paddingVertical: space[4],
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.md,
+                  ...el().popoverStyle,
+                }}
+              >
+                <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+                  <KubaiIcon name={meta().icon} />
+                  <NextText
+                    variant="small"
+                    tone="ink"
+                    weight={weight.strong}
+                    lines={1}
+                  >
+                    {text(meta().labelKey)}
+                  </NextText>
+                </View>
+                <If when={drag().id === "pending" && inboxCount() > 0}>
+                  <NumBadge count={inboxCount()} tone="red" />
+                </If>
+              </View>
+            </Overlay>
+          );
+        }}
+      </If>
+
+      {/* Web context menu fallback */}
+      <If when={webMenu()}>
+        {(menu) => (
+          <Overlay
+            anchor={menu().at}
+            placement="bottom"
+            align="start"
+            offset={space[2]}
+            onPressOutside={() => webMenu.set(null)}
+            onCancel={() => webMenu.set(null)}
+          >
+            <View
+              testID="next-nav-context-menu"
+              style={{
+                padding: space[4],
+                borderRadius: radius.md,
+                gap: space[2],
+                ...el().popoverStyle,
+              }}
+            >
+              <Each of={menu().items}>
+                {(entry) => {
+                  const item = entry();
+                  if ("type" in item) {
+                    return (
+                      <View
+                        style={{
+                          height: border.hair,
+                          backgroundColor: el().surfaceBorder,
+                          marginVertical: space[2],
+                        }}
+                      />
+                    );
+                  }
+                  return (
+                    <View
+                      role="menuitem"
+                      disabled={item.disabled}
+                      onPress={() => {
+                        if (item.disabled) return;
+                        webMenu.set(null);
+                        item.onSelect();
+                      }}
+                      hoverStyle={
+                        item.disabled
+                          ? undefined
+                          : { backgroundColor: el().cardHover }
+                      }
+                      style={{
+                        paddingVertical: space[4],
+                        paddingHorizontal: space[8],
+                        borderRadius: radius.sm,
+                        opacity: item.disabled ? opacity.disabled : undefined,
+                        cursor: item.disabled ? "default" : "pointer",
+                      }}
+                    >
+                      <NextText
+                        variant="small"
+                        tone={item.disabled ? "muted" : "ink"}
+                      >
+                        {item.label}
+                      </NextText>
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+          </Overlay>
+        )}
       </If>
     </View>
   );
