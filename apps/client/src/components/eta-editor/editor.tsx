@@ -4,6 +4,7 @@ import type {
 } from "@eta/client-contracts/composer-doc";
 import type { ViewStyle } from "nsh";
 import type { RichEditorFile, RichEditorSession, RichNodeJSON } from "nsh/base";
+import type { NodeViewRenderer } from "./node-view";
 import type { TextPlugin } from "./plugin";
 import { MAX_ATTACHMENT_BYTES } from "@eta/client-contracts";
 import { classifyClipboard } from "@eta/client-contracts/composer-doc";
@@ -22,6 +23,7 @@ import { nameOfUri, readUri } from "../../shared/local-file";
 import { colors, densityDefaults } from "../theme";
 import { baseText, editorLook, useTextTheme } from "./look";
 import { asRich, markdownToDoc } from "./markdown";
+import { NodeViews } from "./node-view";
 import { refusedFile, tooLarge } from "./plugins/attachment";
 import { LineRoom } from "./room";
 import { selectionMade, shownSelection } from "./shown-selection";
@@ -190,6 +192,12 @@ export function createEtaEditor(profile: EtaEditorProfile): EtaEditorHandle {
     }
     return files;
   }
+  let cachedRevision = -1;
+  let cachedDoc: DocNode | undefined;
+  const invalidateDoc = () => {
+    cachedRevision = -1;
+    cachedDoc = undefined;
+  };
   const handle: EtaEditorHandle = {
     session,
     revision,
@@ -201,16 +209,31 @@ export function createEtaEditor(profile: EtaEditorProfile): EtaEditorHandle {
     has: (name) => plugins.some((plugin) => plugin.name === name),
     rich,
     addFiles,
-    doc: () => session.getJSON() as DocNode,
-    clear: () =>
-      session.setContent({ type: "doc", content: [{ type: "paragraph" }] }),
-    setDoc: (doc) => session.setContent(asRich(doc)),
-    insert: (blocks, at) =>
+    doc: () => {
+      const rev = session.revision;
+      if (cachedDoc !== undefined && cachedRevision === rev) {
+        return cachedDoc;
+      }
+      cachedDoc = session.getJSON() as DocNode;
+      cachedRevision = rev;
+      return cachedDoc;
+    },
+    clear: () => {
+      invalidateDoc();
+      session.setContent({ type: "doc", content: [{ type: "paragraph" }] });
+    },
+    setDoc: (doc) => {
+      invalidateDoc();
+      session.setContent(asRich(doc));
+    },
+    insert: (blocks, at) => {
+      invalidateDoc();
       void session.run(
         at === undefined
           ? insertContent(blocks.map(asRich))
           : insertContentAt(at, blocks.map(asRich)),
-      ),
+      );
+    },
     onChange: (listener) => session.on("revision", listener),
     focus: () => session.focus(),
     view: {
@@ -252,14 +275,19 @@ export function createEtaEditor(profile: EtaEditorProfile): EtaEditorHandle {
     },
   };
   self.handle = handle;
-  session.on("revision", ({ revision: value }) => revision.set(value));
-  session.on("selectionUpdate", () => {
+  const stopRevision = session.on("revision", ({ revision: value }) => {
+    if (cachedRevision !== value) invalidateDoc();
+    revision.set(value);
+  });
+  const stopSelection = session.on("selectionUpdate", () => {
     const { type, anchor, head } = session.selection;
     ownSelection.set(type === "text" && anchor === head ? 0 : selectionMade());
   });
   const stops = plugins.map((plugin) => plugin.editor?.setup?.(handle));
   cleanup(() => {
     for (const stop of stops) stop?.();
+    stopRevision();
+    stopSelection();
   });
   return handle;
 }
@@ -297,6 +325,11 @@ export function EtaEditor(props: {
   const editor = props.editor;
   const room = signal(0);
   const layers = editor.plugins.filter((plugin) => plugin.editor?.contentLayer);
+  const nodeViews = new Map<string, NodeViewRenderer>();
+  for (const plugin of editor.plugins) {
+    for (const [name, view] of Object.entries(plugin.editor?.nodeViews ?? {}))
+      nodeViews.set(name, view);
+  }
   return (
     <View
       onLayout={({ bounds }) => {
@@ -311,55 +344,57 @@ export function EtaEditor(props: {
       <Each of={editor.plugins.filter((plugin) => plugin.editor?.header)}>
         {(plugin) => plugin().editor!.header!()}
       </Each>
-      <LineRoom.Provider value={room}>
-        <RichEditor
-          editor={editor.session}
-          testID={props.testID ?? "eta-editor"}
-          accessibilityLabel={props.label}
-          placeholder={props.placeholder}
-          editable={props.editable ?? true}
-          autoFocus={props.autoFocus}
-          onFocus={() => editor.view.focused(true)}
-          onBlur={() => editor.view.focused(false)}
-          onCompositionChange={({ composing }) =>
-            editor.view.composing(composing)
-          }
-          onPasteFiles={({ paste }) =>
-            editor.view.pasteFiles(paste.files, paste.uris)
-          }
-          onFileDrop={({ uris }) => editor.view.dropFiles(uris)}
-          onContentSizeChange={() => editor.view.laidOut()}
-          contentLayer={
-            layers.length ? (
-              <Each of={layers}>
-                {(plugin) => plugin().editor!.contentLayer!(editor)}
-              </Each>
-            ) : undefined
-          }
-          classes={looks().classes}
-          styles={{
-            ...looks().own,
-            nodes: looks().nodes,
-            marks: looks().marks,
-            root: {
-              maxHeight: props.maxHeight,
-              minHeight: props.minHeight,
-              overflow: props.clip ? "hidden" : undefined,
-            },
-            content: {
-              paddingTop: pad().top,
-              paddingBottom: pad().bottom,
-              paddingLeft: pad().left,
-              paddingRight: pad().right,
-              ...baseText(theme(), props.variant ?? density().editor),
-            },
-            placeholder: { color: c().muted },
-            caret: { backgroundColor: c().ink },
-            selection: { backgroundColor: c().selected },
-            composition: { textDecorationLine: "underline" },
-          }}
-        />
-      </LineRoom.Provider>
+      <NodeViews.Provider value={nodeViews}>
+        <LineRoom.Provider value={room}>
+          <RichEditor
+            editor={editor.session}
+            testID={props.testID ?? "eta-editor"}
+            accessibilityLabel={props.label}
+            placeholder={props.placeholder}
+            editable={props.editable ?? true}
+            autoFocus={props.autoFocus}
+            onFocus={() => editor.view.focused(true)}
+            onBlur={() => editor.view.focused(false)}
+            onCompositionChange={({ composing }) =>
+              editor.view.composing(composing)
+            }
+            onPasteFiles={({ paste }) =>
+              editor.view.pasteFiles(paste.files, paste.uris)
+            }
+            onFileDrop={({ uris }) => editor.view.dropFiles(uris)}
+            onContentSizeChange={() => editor.view.laidOut()}
+            contentLayer={
+              layers.length ? (
+                <Each of={layers}>
+                  {(plugin) => plugin().editor!.contentLayer!(editor)}
+                </Each>
+              ) : undefined
+            }
+            classes={looks().classes}
+            styles={{
+              ...looks().own,
+              nodes: looks().nodes,
+              marks: looks().marks,
+              root: {
+                maxHeight: props.maxHeight,
+                minHeight: props.minHeight,
+                overflow: props.clip ? "hidden" : undefined,
+              },
+              content: {
+                paddingTop: pad().top,
+                paddingBottom: pad().bottom,
+                paddingLeft: pad().left,
+                paddingRight: pad().right,
+                ...baseText(theme(), props.variant ?? density().editor),
+              },
+              placeholder: { color: c().muted },
+              caret: { backgroundColor: c().ink },
+              selection: { backgroundColor: c().selected },
+              composition: { textDecorationLine: "underline" },
+            }}
+          />
+        </LineRoom.Provider>
+      </NodeViews.Provider>
     </View>
   );
 }

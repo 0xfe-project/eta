@@ -1,9 +1,8 @@
 import type { RunBlock } from "@eta/client-contracts";
-import type { JSX, MotionSpec, ScrollRef, ViewProps } from "nsh";
-import { cleanup, context, createMotion, signal, View } from "nsh";
+import type { JSX, ScrollRef, ViewProps } from "nsh";
+import { context, signal, View } from "nsh";
 import { uiText } from "../../../i18n";
 import { ProcessDetails } from "../../../services/process-detail";
-import { motion } from "../../../shared/motion";
 import {
   formatProcessTally,
   toolTally,
@@ -11,7 +10,15 @@ import {
 } from "../../../shared/process-helpers";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { layer, radius, space } from "../../../shared/tokens";
-import { KubaiIcon, NextMarkdown, NextScroll, NextText } from "../../ui";
+import {
+  KubaiIcon,
+  NextMarkdown,
+  NextScroll,
+  NextSpinner,
+  NextText,
+} from "../../ui";
+
+export { NextSpinner };
 
 /** A step's row height in a reply's process. */
 const stepRowHeight = 32;
@@ -24,24 +31,6 @@ const tallyKinds = 3;
 
 /** Wide enough for any tally line, so an unseen candidate lays out at its own width. */
 const unboundedWidth = 10000; // design-value: measuring width, never drawn
-
-const spinTurn: MotionSpec = {
-  keyframes: { rotate: [0, 360] },
-  duration: motion.spin,
-  easing: "linear",
-};
-
-/** Compact Kubai spinner for live process steps and headers. */
-export function NextSpinner() {
-  const spin = createMotion();
-  void spin.play({ ...spinTurn, iterations: "infinite" });
-  cleanup(() => spin.stop());
-  return (
-    <View style={spin.style} accessibilityElementsHidden>
-      <KubaiIcon name="refresh" sm />
-    </View>
-  );
-}
 
 /** The process window's scroll, for a step folded while it holds the window's top. */
 const ProcessScroll = context<{ reveal: (top: number) => void } | undefined>(

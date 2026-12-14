@@ -65,56 +65,6 @@ export function taskMentionMembers(params: {
   }));
 }
 
-/**
- * Finds an active `@query` at the end of `text` (at start or after whitespace) for mention
- * autocomplete, returning `{ start, query }` or `undefined`.
- */
-export function activeMentionQuery(
-  text: string,
-): { start: number; query: string } | undefined {
-  const match = text.match(/(?:^|\s)@([^\s@]*)$/);
-  if (!match) return undefined;
-  const full = match[0];
-  const atOffset = full.lastIndexOf("@");
-  const start = (match.index ?? 0) + atOffset;
-  return { start, query: match[1] ?? "" };
-}
-
-/** Replaces the active `@query` at `start` with `@name `. */
-export function applyMentionSelection(
-  text: string,
-  start: number,
-  name: string,
-): string {
-  return `${text.slice(0, start)}@${name} `;
-}
-
-/** Extracts mentioned agent IDs from `text` by matching `@Name` tokens against `members`. */
-export function extractMentionsFromText(
-  text: string,
-  members: readonly TaskMentionMember[],
-): string[] {
-  if (!text.includes("@") || members.length === 0) return [];
-  const sorted = [...members].sort((a, b) => b.name.length - a.name.length);
-  const found: string[] = [];
-  const seen = new Set<string>();
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] !== "@") continue;
-    if (i > 0 && !/\s/.test(text[i - 1]!)) continue;
-    const rest = text.slice(i + 1);
-    const matched = sorted.find((m) => {
-      if (!rest.startsWith(m.name)) return false;
-      const after = rest[m.name.length];
-      return after === undefined || /[\s.,!?;:)\]]/.test(after);
-    });
-    if (matched && !seen.has(matched.id)) {
-      seen.add(matched.id);
-      found.push(matched.id);
-    }
-  }
-  return found;
-}
-
 /** Formats the wake-routing preview line under a task comment box. */
 export function commentRouteLine(
   route: TaskCommentRoute | undefined,

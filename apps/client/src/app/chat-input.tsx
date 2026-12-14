@@ -7,8 +7,13 @@ import type {
 import type { DocNode } from "@eta/client-contracts/composer-doc";
 import type { PasteRange } from "@eta/client-contracts/composer-draft";
 import type { MenuItem } from "@eta/client-contracts/composer-menu";
+import type {
+  ComposerTarget,
+  StickyTarget,
+} from "@eta/client-contracts/composer-target";
 import type { ViewStyle } from "nsh";
 import type { Outgoing } from "../shared/composer-draft";
+import type { EditorStyle } from "../shared/editor-skin-types";
 import { MAX_ATTACHMENTS } from "@eta/client-contracts";
 import { DOC_NODES, isBlankDoc } from "@eta/client-contracts/composer-doc";
 import {
@@ -37,11 +42,41 @@ import {
 import { toggleStickyRecipient } from "../shared/composer-recipients";
 import { activeReply } from "../shared/member-status";
 import { attachmentsOf, deliveries, waitsForOf } from "../shared/outbox";
+import { EditorSurfaceSkin } from "./editor-skin";
 
 export { openComposerDraft, retryOutgoing };
 
 /** Quotes already put in a draft: a composer made again (the chat opened again) skips them. */
 const quoted = new WeakSet<object>();
+
+function sameStrings(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function sameSticky(
+  a: StickyTarget | undefined,
+  b: StickyTarget | undefined,
+): boolean {
+  if (a === b) return true;
+  if (typeof a === "string" || typeof b === "string" || !a || !b) {
+    return false;
+  }
+  return sameStrings(a, b);
+}
+
+function sameComposerTarget(a: ComposerTarget, b: ComposerTarget): boolean {
+  return (
+    a.kind === b.kind &&
+    sameSticky(a.sticky, b.sticky) &&
+    sameStrings(a.ids, b.ids) &&
+    sameStrings(a.mentions, b.mentions)
+  );
+}
 
 export interface ChatInputOptions {
   conversationId: string;
@@ -107,6 +142,7 @@ export function createChatInput(options: ChatInputOptions) {
 
   const uploads = store.uploads(host, conversationId);
   const files$ = attachment({ uploads, blocked: options.blocked });
+  const drafts = draft({ save: (doc) => edit({ doc }) });
   const limits = limit();
   const out = serialize(uploads);
   const quotes = quote();
@@ -131,7 +167,7 @@ export function createChatInput(options: ChatInputOptions) {
   }
 
   const editor = chatText.createEditor({
-    doc: untracked(() => store.value().doc),
+    doc: untracked(() => store.doc()),
     plugins: [
       submitKeys({
         onSubmit: () => send(),
@@ -154,7 +190,7 @@ export function createChatInput(options: ChatInputOptions) {
         wide: options.wide,
       }),
       files$,
-      draft({ save: (doc) => edit({ doc }) }),
+      drafts,
       limits,
       quotes,
       out,
@@ -169,20 +205,23 @@ export function createChatInput(options: ChatInputOptions) {
     return out.text();
   });
 
-  const target = computed(() => {
-    const steward = options.steward();
-    return composerTarget({
-      text: text(),
-      members: members(),
-      sticky: store.value().sticky,
-      steward: steward
-        ? {
-            id: steward,
-            name: host.agent(steward)?.name ?? steward,
-          }
-        : undefined,
-    });
-  });
+  const target = computed(
+    () => {
+      const steward = options.steward();
+      return composerTarget({
+        text: text(),
+        members: members(),
+        sticky: store.sticky(),
+        steward: steward
+          ? {
+              id: steward,
+              name: host.agent(steward)?.name ?? steward,
+            }
+          : undefined,
+      });
+    },
+    { equals: sameComposerTarget },
+  );
 
   const names = () =>
     target()
@@ -288,7 +327,7 @@ export function createChatInput(options: ChatInputOptions) {
     !options.blocked() &&
     state().files <= MAX_ATTACHMENTS;
 
-  const outgoing = () => store.value().outgoing;
+  const outgoing = () => store.outgoing();
   const queuing = computed(() =>
     deliveries({
       outgoing: outgoing(),
@@ -303,6 +342,7 @@ export function createChatInput(options: ChatInputOptions) {
 
   function send() {
     if (!sendable()) return;
+    drafts.flush();
     const targetAtSend = target();
     const sent = out.read();
     store.forget(
@@ -332,6 +372,7 @@ export function createChatInput(options: ChatInputOptions) {
       ],
     });
     editor.clear();
+    drafts.flush();
     flush();
     editor.focus();
   }
@@ -394,6 +435,7 @@ export type ChatInputController = ReturnType<typeof createChatInput>;
 /** Shared rich editor surface wrapping `chatText.Editor` for both UI versions. */
 export function ChatInputField(props: {
   controller: ChatInputController;
+  surface?: EditorStyle;
   testID?: string;
   label?: string;
   placeholder: string;
@@ -405,17 +447,19 @@ export function ChatInputField(props: {
   style?: ViewStyle;
 }) {
   return (
-    <chatText.Editor
-      editor={props.controller.editor}
-      testID={props.testID}
-      label={props.label ?? uiText("message")}
-      placeholder={props.placeholder}
-      editable={props.editable}
-      autoFocus={props.autoFocus}
-      maxHeight={props.maxHeight}
-      minHeight={props.minHeight}
-      padding={props.padding}
-      style={props.style}
-    />
+    <EditorSurfaceSkin surface={props.surface}>
+      <chatText.Editor
+        editor={props.controller.editor}
+        testID={props.testID}
+        label={props.label ?? uiText("message")}
+        placeholder={props.placeholder}
+        editable={props.editable}
+        autoFocus={props.autoFocus}
+        maxHeight={props.maxHeight}
+        minHeight={props.minHeight}
+        padding={props.padding}
+        style={props.style}
+      />
+    </EditorSurfaceSkin>
   );
 }

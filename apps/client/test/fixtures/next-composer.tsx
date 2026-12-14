@@ -103,6 +103,58 @@ function Fixture() {
     updatedAt: now - 5_000,
   };
 
+  const makeExtraHeld = (index: number): MessageView => ({
+    id: `held-${index}`,
+    conversationId: "conv-1",
+    seq: 98 + index,
+    kind: "message",
+    author: "user",
+    agentId: null,
+    text: `Queued message ${index}`,
+    thinking: "",
+    status: "done",
+    revision: 0,
+    mentions: ["fable"],
+    rootMessageId: `held-${index}`,
+    replyToId: null,
+    data: { held: true, woke: ["fable"] },
+    createdAt: now - (6 - index) * 1_000,
+    updatedAt: now - (6 - index) * 1_000,
+  });
+
+  const extraHeld = [
+    makeExtraHeld(2),
+    makeExtraHeld(3),
+    makeExtraHeld(4),
+    makeExtraHeld(5),
+  ];
+
+  function setHeldCount(count: number) {
+    const next = [heldMessage, ...extraHeld].slice(0, count);
+    host.state.update((s) => {
+      const targetKey = "conversations.conv-1";
+      const prev = s.targets[targetKey];
+      const tl = prev?.sections.timeline as TimelineSection | undefined;
+      if (!prev || !tl) return s;
+      return {
+        ...s,
+        targets: {
+          ...s.targets,
+          [targetKey]: {
+            ...prev,
+            sections: {
+              ...prev.sections,
+              timeline: {
+                ...tl,
+                held: next,
+              },
+            },
+          },
+        },
+      };
+    });
+  }
+
   host.state.update((s) => ({
     ...s,
     status: "open",
@@ -339,11 +391,23 @@ function Fixture() {
     return {};
   }) as typeof host.call;
 
+  const theme = signal<"light" | "dark">("light");
+
   return (
-    <Palette.Provider value={() => palette("light")}>
+    <Palette.Provider value={() => palette(theme())}>
       <Host.Provider value={host}>
         <View style={{ ...grow }}>
           <View style={{ flexDirection: "row", gap: 8, padding: 8 }}>
+            <View
+              testID="toggle-theme"
+              role="button"
+              accessibilityLabel="Toggle theme"
+              onPress={() =>
+                theme.update((prev) => (prev === "light" ? "dark" : "light"))
+              }
+            >
+              <Text>Theme</Text>
+            </View>
             <View
               testID="switch-conv-1"
               role="button"
@@ -383,6 +447,46 @@ function Fixture() {
               onPress={() => failNextSend.update((v) => !v)}
             >
               <Text>Fail send</Text>
+            </View>
+            <View
+              testID="set-held-0"
+              role="button"
+              accessibilityLabel="Set held 0"
+              onPress={() => setHeldCount(0)}
+            >
+              <Text>H0</Text>
+            </View>
+            <View
+              testID="set-held-1"
+              role="button"
+              accessibilityLabel="Set held 1"
+              onPress={() => setHeldCount(1)}
+            >
+              <Text>H1</Text>
+            </View>
+            <View
+              testID="set-held-2"
+              role="button"
+              accessibilityLabel="Set held 2"
+              onPress={() => setHeldCount(2)}
+            >
+              <Text>H2</Text>
+            </View>
+            <View
+              testID="set-held-3"
+              role="button"
+              accessibilityLabel="Set held 3"
+              onPress={() => setHeldCount(3)}
+            >
+              <Text>H3</Text>
+            </View>
+            <View
+              testID="set-held-5"
+              role="button"
+              accessibilityLabel="Set held 5"
+              onPress={() => setHeldCount(5)}
+            >
+              <Text>H5</Text>
             </View>
             <Text testID="last-send-payload">{lastSendPayload()}</Text>
             <Text testID="last-unarchive">{lastUnarchive()}</Text>

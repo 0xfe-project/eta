@@ -6,7 +6,6 @@ import type {
   DiagnosticsStatus,
   ExportTest,
   MachineView,
-  MarketSettings,
   PrivateNetworkEntryReason,
   ProvidersView,
   TaskBoardSettings,
@@ -30,7 +29,6 @@ import {
   TASK_DRAFT_TIMEOUT_MINUTES,
 } from "@eta/client-contracts";
 import {
-  appInfo,
   cleanup,
   Clipboard,
   colorScheme,
@@ -50,9 +48,7 @@ import {
   uiText,
   useText,
 } from "../../../i18n";
-import { clientUpdatable, clientUpdate } from "../../../services/client-update";
-import { useHost } from "../../../services/host";
-import { useLoadState } from "../../../services/load-status";
+import { follow, useHost } from "../../../services/host";
 import {
   createPermissionReading,
   macPermissions,
@@ -72,6 +68,7 @@ import {
   askPermission,
   permission,
 } from "../../../services/system-notifications";
+import { askRuntimes } from "../../../shared/agent-runtimes";
 import {
   formatBrowserName,
   listInstalledBrowsers,
@@ -84,8 +81,6 @@ import {
   acpMachines,
   acpReachable,
   parsePrivateNetworkError,
-  validateMarketProxyUrl,
-  validateMarketSourceUrl,
 } from "../../../shared/settings-builders";
 import { Fonts, palette, row } from "../../../shared/theme";
 import { border, radius, space } from "../../../shared/tokens";
@@ -95,14 +90,7 @@ import {
   webSearchModeOf,
   webSearchProviderOf,
 } from "../../../shared/web-search";
-import {
-  Modal,
-  NextEmptyState,
-  NextListSkeleton,
-  NextText,
-  SegControl,
-  TaskGlyph,
-} from "../../ui";
+import { Modal, NextText, SegControl, TaskGlyph } from "../../ui";
 import { NextFontPicker } from "./next-font-picker";
 import {
   SetButton,
@@ -116,7 +104,6 @@ import {
 } from "./settings-primitives";
 
 const minutesInputWidth = 68;
-const sourceNameWidth = 140;
 const proxyFieldWidth = 200;
 const confirmModalWidth = 440;
 const useLang = () => () => (formatLocale().startsWith("zh") ? "zh" : "en");
@@ -1204,566 +1191,66 @@ export function DiagnosticsSection() {
   );
 }
 
-export function UpdatesSection() {
-  const host = useHost();
-  const lang = useLang();
-  const checking = signal(false);
-  const busy = signal(false);
-  const notice = signal<{ tone: "green" | "red"; text: string } | undefined>(
-    undefined,
-  );
-  const check = () => host.upgradeCheck();
-  const status = () => host.upgrade();
-  const appVersion = appInfo().version ?? "dev";
-
-  async function checkUpdates() {
-    if (checking()) return;
-    checking.set(true);
-    notice.set(undefined);
-    try {
-      if (host.can("upgrade.check")) await host.checkUpgrade();
-      if (clientUpdatable) await clientUpdate.check();
-    } catch (cause) {
-      notice.set({ tone: "red", text: problemText(cause) });
-    } finally {
-      checking.set(false);
-    }
-  }
-
-  async function startHostUpgrade() {
-    const latest = check()?.latest;
-    if (busy() || !latest || !host.can("upgrade.start")) return;
-    busy.set(true);
-    notice.set(undefined);
-    try {
-      await host.call("upgrade", "start", { target: latest });
-      notice.set({
-        tone: "green",
-        text:
-          lang() === "zh"
-            ? `已启动宿主更新至 ${latest}`
-            : `Started host upgrade to ${latest}`,
-      });
-    } catch (cause) {
-      notice.set({ tone: "red", text: problemText(cause) });
-    } finally {
-      busy.set(false);
-    }
-  }
-
-  async function setPrerelease(prerelease: boolean) {
-    if (busy() || !host.can("upgrade.setPrerelease")) return;
-    busy.set(true);
-    notice.set(undefined);
-    try {
-      await host.call("upgrade", "setPrerelease", { prerelease });
-      await host.checkUpgrade();
-    } catch (cause) {
-      notice.set({ tone: "red", text: problemText(cause) });
-    } finally {
-      busy.set(false);
-    }
-  }
-
-  return (
-    <View testID="next-settings-updates" style={{ gap: space[24] }}>
-      <SetSection title={lang() === "zh" ? "版本信息" : "Version & Updates"}>
-        <SetRow
-          title={lang() === "zh" ? "宿主版本" : "Host Version"}
-          description={
-            check()
-              ? `${check()!.version}${check()!.latest ? ` → ${check()!.latest}` : ""}`
-              : host.state().build || "—"
-          }
-          descriptionMono
-          trailing={
-            <View style={{ ...row, gap: space[8] }}>
-              <If when={check()}>
-                {(c) => (
-                  <SetPill
-                    label={
-                      status()?.state === "running"
-                        ? lang() === "zh"
-                          ? "更新中…"
-                          : "Updating…"
-                        : c().available
-                          ? lang() === "zh"
-                            ? "有新版本"
-                            : "Update available"
-                          : lang() === "zh"
-                            ? "已是最新"
-                            : "Up to date"
-                    }
-                    tone={c().available ? "warning" : "green"}
-                  />
-                )}
-              </If>
-              <If
-                when={
-                  check()?.available &&
-                  check()?.latest &&
-                  host.can("upgrade.start") &&
-                  status()?.state !== "running"
-                }
-              >
-                <SetButton
-                  testID="next-updates-install-host-btn"
-                  label={lang() === "zh" ? "立即更新" : "Update Host"}
-                  tone="primary"
-                  disabled={busy()}
-                  onPress={() => void startHostUpgrade()}
-                />
-              </If>
-              <SetButton
-                testID="next-updates-check-btn"
-                label={uiText("checkForUpdates")}
-                icon="refresh"
-                disabled={checking() || !host.can("upgrade.check")}
-                onPress={() => void checkUpdates()}
-              />
-            </View>
-          }
-        />
-        <SetRow
-          divider
-          title={lang() === "zh" ? "桌面端版本" : "Client Version"}
-          description={
-            clientUpdate.offer()
-              ? `${appVersion} → ${clientUpdate.offer()!.version}`
-              : appVersion
-          }
-          descriptionMono
-          trailing={
-            <View style={{ ...row, gap: space[8] }}>
-              <SetPill
-                label={
-                  clientUpdate.ready()
-                    ? lang() === "zh"
-                      ? "准备就绪"
-                      : "Ready"
-                    : clientUpdate.offer()
-                      ? lang() === "zh"
-                        ? "有新版本"
-                        : "Update available"
-                      : lang() === "zh"
-                        ? "已是最新"
-                        : "Up to date"
-                }
-                tone={
-                  clientUpdate.offer() && !clientUpdate.ready()
-                    ? "warning"
-                    : "green"
-                }
-              />
-              <If when={clientUpdatable && clientUpdate.offer()}>
-                <SetButton
-                  label={
-                    clientUpdate.ready()
-                      ? uiText("restartToUpdate")
-                      : uiText("downloadUpdate")
-                  }
-                  tone="primary"
-                  disabled={clientUpdate.busy()}
-                  onPress={() => {
-                    if (clientUpdate.ready()) void clientUpdate.restart();
-                    else void clientUpdate.download();
-                  }}
-                />
-              </If>
-            </View>
-          }
-        />
-        <If when={check() && host.can("upgrade.setPrerelease")}>
-          <SetRow
-            divider
-            title={
-              lang() === "zh"
-                ? "预发布版本（Prerelease）"
-                : "Prerelease Channel"
-            }
-            description={
-              lang() === "zh"
-                ? "开启后将接收测试版宿主发布"
-                : "Receive prerelease host builds when checking for updates"
-            }
-            trailing={
-              <SetToggle
-                label="Prerelease"
-                checked={check()?.prerelease ?? false}
-                disabled={busy() || status()?.state === "running"}
-                onChange={(on) => void setPrerelease(on)}
-              />
-            }
-          />
-        </If>
-      </SetSection>
-
-      <If when={notice()}>
-        {(msg) => <SetStatusBanner tone={msg().tone} text={msg().text} />}
-      </If>
-    </View>
-  );
-}
-
-export function PluginsSettingsSection(props: {
-  onNavigatePlugins?: () => void;
-}) {
-  const host = useHost();
-  const pluginsLoad = useLoadState({ targets: () => ["plugins"] });
-  const lang = useLang();
-  const settings = signal<MarketSettings | undefined>(undefined);
-  const name = signal("");
-  const url = signal("");
-  const proxy = signal("");
-  const busy = signal(false);
-  const error = signal("");
-  const hasKey = signal<boolean | undefined>(undefined);
-  const typedKey = signal("");
-
-  const sources = () => settings()?.sources ?? [];
-  const hasComposio = () => sources().some((s) => s.kind === "composio");
-
-  async function callMarket(
-    method: string,
-    args: Record<string, unknown>,
-  ): Promise<boolean> {
-    if (busy()) return false;
-    busy.set(true);
-    error.set("");
-    try {
-      const result = await host.call<MarketSettings>("plugins", method, args);
-      settings.set(result);
-      proxy.set(result.proxy);
-      return true;
-    } catch (cause) {
-      error.set(problemText(cause));
-      return false;
-    } finally {
-      busy.set(false);
-    }
-  }
-
-  async function readComposioKey() {
-    try {
-      const res = await host.call<{ hasKey: boolean }>(
-        "plugins",
-        "composioStatus",
-        {},
-      );
-      if (hasKey() === undefined) hasKey.set(res.hasKey);
-    } catch {
-      // Optional on hosts without composioStatus
-    }
-  }
-
-  async function saveComposioKey() {
-    const clean = typedKey().trim();
-    if (!clean) {
-      error.set(uiText("composioKeyEmpty"));
-      return;
-    }
-    if (busy()) return;
-    busy.set(true);
-    error.set("");
-    try {
-      const res = await host.call<{ hasKey: boolean }>(
-        "plugins",
-        "composioSetKey",
-        { key: clean },
-      );
-      hasKey.set(res.hasKey);
-      typedKey.set("");
-      busy.set(false);
-      await callMarket("marketSettings", {});
-    } catch (cause) {
-      error.set(problemText(cause));
-      busy.set(false);
-    }
-  }
-
-  async function clearComposioKey() {
-    if (busy()) return;
-    busy.set(true);
-    error.set("");
-    try {
-      const res = await host.call<{ hasKey: boolean }>(
-        "plugins",
-        "composioClearKey",
-        {},
-      );
-      hasKey.set(res.hasKey);
-      typedKey.set("");
-      busy.set(false);
-      await callMarket("marketSettings", {});
-    } catch (cause) {
-      error.set(problemText(cause));
-      busy.set(false);
-    }
-  }
-
-  effect(() => {
-    host.subscriptionWire();
-    untracked(() => {
-      if (host.state().status === "open") {
-        void callMarket("marketSettings", {}).then((ok) => {
-          if (ok && hasComposio()) void readComposioKey();
-        });
-      }
-    });
-  });
-
-  async function addSource() {
-    const clean = url().trim();
-    if (!clean) return;
-    const problem = validateMarketSourceUrl(
-      clean,
-      sources().map((s) => s.url),
-    );
-    if (problem === "invalid") {
-      error.set(uiText("pluginsSourceInvalid"));
-      return;
-    }
-    if (problem === "duplicate") {
-      error.set(uiText("pluginsSourceDuplicate"));
-      return;
-    }
-    if (
-      await callMarket("marketAddSource", { url: clean, name: name().trim() })
-    ) {
-      name.set("");
-      url.set("");
-    }
-  }
-
-  async function saveProxy() {
-    const clean = proxy().trim();
-    if (!validateMarketProxyUrl(clean)) {
-      error.set(uiText("pluginsProxyInvalid"));
-      return;
-    }
-    await callMarket("marketSetProxy", { proxy: clean });
-  }
-
-  return (
-    <View testID="next-settings-plugins" style={{ gap: space[24] }}>
-      <SetSection
-        title={uiText("pluginsSourcesTitle")}
-        trailing={
-          props.onNavigatePlugins ? (
-            <SetButton
-              label={lang() === "zh" ? "打开插件页" : "Open Plugins"}
-              onPress={props.onNavigatePlugins}
-            />
-          ) : undefined
-        }
-      >
-        <If
-          when={sources().length}
-          else={
-            <NextEmptyState
-              testID="next-settings-plugins-empty"
-              size="card"
-              load={pluginsLoad}
-              loading={
-                <NextListSkeleton
-                  label={uiText("loadingPluginSources")}
-                  compact
-                  rows={2}
-                />
-              }
-              empty={{
-                title: uiText("pluginsNoSources"),
-                description: uiText("pluginsSourcesHint"),
-              }}
-            />
-          }
-        >
-          <Each of={sources()} key={(s) => s.url}>
-            {(item, idx) => (
-              <SetRow
-                divider={idx() > 0}
-                title={item().name || item().url}
-                description={
-                  item().kind === "composio" && hasKey() === false
-                    ? uiText("composioSourceNeedsKey")
-                    : item().url
-                }
-                descriptionMono={item().kind !== "composio"}
-                trailing={
-                  <View style={{ ...row, gap: space[8] }}>
-                    <SetToggle
-                      label={item().name || item().url}
-                      checked={item().enabled}
-                      disabled={
-                        busy() ||
-                        (item().kind === "composio" && hasKey() === false)
-                      }
-                      onChange={(enabled) =>
-                        void callMarket("marketSetSourceEnabled", {
-                          url: item().url,
-                          enabled,
-                        })
-                      }
-                    />
-                    <If when={item().kind !== "composio"}>
-                      <SetButton
-                        label={uiText("pluginsRemove")}
-                        tone="quiet"
-                        disabled={busy()}
-                        onPress={() =>
-                          void callMarket("marketRemoveSource", {
-                            url: item().url,
-                          })
-                        }
-                      />
-                    </If>
-                  </View>
-                }
-              />
-            )}
-          </Each>
-        </If>
-        <SetRow divider>
-          <View style={{ ...row, gap: space[8], flex: 1 }}>
-            <SetInput
-              label={uiText("pluginsSourceName")}
-              value={name()}
-              placeholder={uiText("pluginsSourceName")}
-              onChange={name.set}
-              style={{ width: sourceNameWidth }}
-            />
-            <SetInput
-              label={uiText("pluginsSourceUrl")}
-              value={url()}
-              placeholder="https://…"
-              mono
-              onChange={(v) => {
-                url.set(v);
-                error.set("");
-              }}
-              onSubmit={() => void addSource()}
-              style={{ flex: 1, minWidth: 0 }}
-            />
-            <SetButton
-              label={uiText("pluginsAddSource")}
-              disabled={busy() || !url().trim()}
-              onPress={() => void addSource()}
-            />
-          </View>
-        </SetRow>
-      </SetSection>
-
-      <If when={hasComposio()}>
-        <SetSection title={uiText("composioKeyTitle")}>
-          <SetRow
-            title={
-              hasKey() ? uiText("composioKeySet") : uiText("composioKeyNone")
-            }
-            trailing={
-              <View style={{ ...row, gap: space[8] }}>
-                <SetInput
-                  label={uiText("composioKeyField")}
-                  placeholder={uiText("composioKeyField")}
-                  value={typedKey()}
-                  masked
-                  mono
-                  onChange={typedKey.set}
-                  onSubmit={() => void saveComposioKey()}
-                  style={{ width: proxyFieldWidth }}
-                />
-                <If when={hasKey()}>
-                  <SetButton
-                    label={uiText("composioKeyClear")}
-                    tone="quiet"
-                    disabled={busy()}
-                    onPress={() => void clearComposioKey()}
-                  />
-                </If>
-                <SetButton
-                  label={
-                    hasKey()
-                      ? uiText("composioKeyReplace")
-                      : uiText("composioKeySave")
-                  }
-                  tone="primary"
-                  disabled={busy()}
-                  onPress={() => void saveComposioKey()}
-                />
-              </View>
-            }
-          />
-        </SetSection>
-      </If>
-
-      <SetSection title={uiText("pluginsProxyTitle")}>
-        <SetRow
-          title={uiText("pluginsProxy")}
-          description={uiText("pluginsProxyHint")}
-          trailing={
-            <View style={{ ...row, gap: space[8] }}>
-              <SetInput
-                label={uiText("pluginsProxy")}
-                value={proxy()}
-                placeholder="https://mirror.example.com"
-                mono
-                onChange={(v) => {
-                  proxy.set(v);
-                  error.set("");
-                }}
-                onSubmit={() => void saveProxy()}
-                style={{ width: proxyFieldWidth }}
-              />
-              <SetButton
-                label={uiText("pluginsProxySave")}
-                disabled={busy()}
-                onPress={() => void saveProxy()}
-              />
-            </View>
-          }
-        />
-      </SetSection>
-
-      <If when={error()}>
-        {(msg) => <SetStatusBanner tone="red" text={msg()} />}
-      </If>
-    </View>
-  );
-}
-
 export function RuntimesSection() {
   const host = useHost();
   const text = useText();
   const lang = useLang();
+  follow(() => "machines");
   const lists = signal<Record<string, AgentRuntimeInfo[] | null>>({});
   const probing = signal<Record<string, boolean>>({});
   const machines = () => acpMachines(host.list<MachineView>("machines"));
+  const asked = new Set<string>();
+  const inFlight = new Set<string>();
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+  });
 
   async function probe(machine: MachineView, fresh: boolean) {
-    if (!host.can("agents.runtimes") || !acpReachable(machine)) return;
-    probing.set({ ...probing(), [machine.id]: true });
+    if (
+      !untracked(() => host.can("agents.runtimes")) ||
+      !acpReachable(machine) ||
+      inFlight.has(machine.id)
+    ) {
+      return;
+    }
+    inFlight.add(machine.id);
+    untracked(() =>
+      probing.update((prev) => ({ ...prev, [machine.id]: true })),
+    );
     try {
-      const res = await host.call<{ runtimes: AgentRuntimeInfo[] }>(
-        "agents",
-        "runtimes",
-        {
-          ...(machine.kind === "primary" ? {} : { machineId: machine.id }),
-          ...(fresh ? { fresh: true } : {}),
-        },
-        { timeoutMs: 30_000 },
+      const runtimes = await askRuntimes(
+        host,
+        machine.kind === "primary" ? undefined : machine.id,
+        fresh,
       );
-      lists.set({ ...lists(), [machine.id]: res.runtimes });
+      if (alive) {
+        lists.update((prev) => ({ ...prev, [machine.id]: runtimes }));
+      }
     } catch {
-      lists.set({ ...lists(), [machine.id]: null });
+      if (alive) {
+        lists.update((prev) => ({ ...prev, [machine.id]: null }));
+      }
     } finally {
-      probing.set({ ...probing(), [machine.id]: false });
+      inFlight.delete(machine.id);
+      if (alive) {
+        probing.update((prev) => ({ ...prev, [machine.id]: false }));
+      }
     }
   }
 
   effect(() => {
+    if (!host.can("agents.runtimes")) return;
     for (const m of machines()) {
-      if (acpReachable(m) && !(m.id in lists())) {
-        void probe(m, false);
+      if (!acpReachable(m)) {
+        asked.delete(m.id);
+        continue;
       }
+      if (asked.has(m.id)) continue;
+      asked.add(m.id);
+      untracked(() => {
+        void probe(m, false);
+      });
     }
   });
 
@@ -1791,11 +1278,29 @@ export function RuntimesSection() {
         <Each of={machines()} key={(m) => m.id}>
           {(machine) => {
             const items = () => lists()[machine().id];
+            const emptyTitle = () => {
+              if (!acpReachable(machine())) {
+                return uiText("runtimesOffline", { name: machine().name });
+              }
+              const list = items();
+              if (list === undefined) {
+                return host.can("agents.runtimes")
+                  ? uiText("loadingEllipsis")
+                  : uiText("runtimesHostUnsupported");
+              }
+              if (list === null) {
+                return lang() === "zh"
+                  ? "无法读取运行时列表"
+                  : "Could not read runtimes";
+              }
+              return uiText("runtimesNoneFound", { name: machine().name });
+            };
             return (
               <SetSection
                 title={`${machine().name}${machine().kind === "primary" ? (lang() === "zh" ? " · 主节点" : " · Primary") : ""}`}
                 trailing={
                   <SetButton
+                    testID={`next-runtimes-refresh-${machine().id}`}
                     label={lang() === "zh" ? "重新探测" : "Refresh"}
                     icon="refresh"
                     disabled={
@@ -1806,16 +1311,10 @@ export function RuntimesSection() {
                 }
               >
                 <If
-                  when={items()?.length}
+                  when={acpReachable(machine()) ? items()?.length : 0}
                   else={
                     <SetRow
-                      title={
-                        items() === undefined
-                          ? uiText("loadingEllipsis")
-                          : lang() === "zh"
-                            ? "无法读取运行时列表"
-                            : "Could not read runtimes"
-                      }
+                      title={emptyTitle()}
                       description={uiText("runtimesHint")}
                     />
                   }

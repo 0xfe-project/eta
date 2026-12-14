@@ -182,6 +182,7 @@ export interface NextElevation {
   cardGhostStyle: ViewStyle;
   surfaceStyle: ViewStyle;
   popoverStyle: ViewStyle;
+  composerStyle: ViewStyle;
 }
 
 /** Compute Next UI tonal elevation surfaces, borders, and shadows from the active palette. */
@@ -219,6 +220,12 @@ export function nextElevation(c: typeof light): NextElevation {
       popoverStyle: {
         backgroundColor: c.canvas,
         boxShadow: [...shadow.float],
+      },
+      composerStyle: {
+        backgroundColor: c.canvas,
+        borderWidth: border.hair,
+        borderColor: c.border,
+        boxShadow: [...shadow.composer],
       },
     };
   }
@@ -277,6 +284,12 @@ export function nextElevation(c: typeof light): NextElevation {
       borderWidth: border.hair,
       borderColor: popoverBorder,
       boxShadow: [...shadow.float],
+    },
+    composerStyle: {
+      backgroundColor: popover,
+      borderWidth: border.hair,
+      borderColor: popoverBorder,
+      boxShadow: [...shadow.composer],
     },
   };
 }

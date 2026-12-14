@@ -17,10 +17,12 @@ import type {
 } from "../../../shared/appearance-types";
 import type { Flavor, PaletteId } from "../../../shared/palettes";
 import type { SettingsSectionId } from "../../../shared/settings-sections";
+import type { UpdatesSectionProps } from "./section-updates";
 import type { SettingsBadge } from "./settings-nav";
 import { effect, signal, View } from "nsh";
 import { useSavedHosts } from "../../../app/saved-hosts";
 import { uiText, useText } from "../../../i18n";
+import { clientUpdate } from "../../../services/client-update";
 import { follow, useHost } from "../../../services/host";
 import { needsAttention } from "../../../shared/channel-model";
 import { findSettingsSection } from "../../../shared/settings-sections";
@@ -34,16 +36,16 @@ import { HostsSection, MachinesSection } from "./crud-machines-hosts";
 import { McpServersSection } from "./crud-mcp";
 import { ModelServicesSection } from "./crud-models";
 import { MemorySection } from "./section-memory";
+import { PluginsSettingsSection } from "./section-plugins";
+import { UpdatesSection } from "./section-updates";
 import {
   AppearanceSection,
   ArchivedSection,
   DiagnosticsSection,
   NetworkSection,
   NotificationsSection,
-  PluginsSettingsSection,
   RuntimesSection,
   TasksSection,
-  UpdatesSection,
 } from "./sections-general";
 import { SettingsNav } from "./settings-nav";
 
@@ -75,6 +77,7 @@ export interface NextSettingsPageProps {
   onConnect: () => void;
   onSwitchHost?: (address: HostAddress) => void;
   onNavigatePlugins?: () => void;
+  updatesOverride?: Omit<UpdatesSectionProps, "onConnect">;
   onBack: () => void;
 }
 
@@ -119,6 +122,7 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
   let checkingUpgrade = false;
   effect(() => {
     if (
+      activeSection() === "updates" ||
       checkingUpgrade ||
       host.upgradeCheck() ||
       host.state().status !== "open" ||
@@ -214,8 +218,14 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
       }
       case "updates": {
         const check = host.upgradeCheck();
-        return check?.available
-          ? { text: check.latest ?? "new", tone: "warning" }
+        if (check?.available) {
+          return { text: check.latest ?? "new", tone: "warning" };
+        }
+        const clientOffer =
+          props.updatesOverride?.clientUpdateState?.offer() ??
+          clientUpdate.offer();
+        return clientOffer
+          ? { text: clientOffer.version, tone: "warning" }
           : undefined;
       }
       default:
@@ -333,7 +343,10 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
               <DiagnosticsSection />
             </If>
             <If when={activeSection() === "updates"}>
-              <UpdatesSection />
+              <UpdatesSection
+                onConnect={props.onConnect}
+                {...props.updatesOverride}
+              />
             </If>
           </View>
         </NextScroll>

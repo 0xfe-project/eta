@@ -1,15 +1,11 @@
-import type {
-  BoardTaskStatus,
-  MessageView,
-  TaskRunView,
-} from "@eta/client-contracts";
+import type { BoardTaskStatus, TaskRunView } from "@eta/client-contracts";
 import { signal, View } from "nsh";
 import { Input } from "nsh/base";
+import { useMutation } from "tanstack-query-nsh";
 import { tasksApi } from "../../../api/domains/tasks";
 import { useTransport } from "../../../api/transport";
+import { useSubscription } from "../../../api/use-subscription";
 import { uiText, useText } from "../../../i18n";
-import { useMutation } from "../../../query/use-mutation";
-import { useSubscription } from "../../../query/use-subscription";
 import { useHost } from "../../../services/host";
 import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
 import {
@@ -21,7 +17,7 @@ import {
   taskRunTag,
   watchFutureTime,
 } from "../../../shared/task-facts";
-import { activeTaskRun } from "../../../shared/task-runs";
+import { nextTaskRunAt } from "../../../shared/task-runs";
 import {
   colors,
   focusRing,
@@ -790,34 +786,26 @@ export function NextTaskDetailPane(props: {
 
             <If when={inspectingRun()}>
               {(run) => {
-                const aid =
-                  run().agentId ??
+                const liveRun = () =>
+                  item().runs.find((entry) => entry.id === run().id) ?? run();
+                const aid = () =>
+                  liveRun().agentId ??
                   item().assigneeAgentId ??
                   item().createdBy.agentId ??
                   "agent";
-                const senderName =
-                  run().agentId === null
+                const senderName = () =>
+                  liveRun().agentId === null
                     ? assigneeName()
-                    : (host.agent(run().agentId)?.name ?? text("nextExecutor"));
-                const syntheticReply = {
-                  id: `task-run-${run().id}`,
-                  conversationId: item().conversationId ?? "",
-                  sender: { kind: "agent", agentId: aid },
-                  text: "",
-                  status: activeTaskRun(run())
-                    ? "streaming"
-                    : run().status === "failed"
-                      ? "failed"
-                      : "sent",
-                  createdAt: run().startedAt ?? Date.now(),
-                  data: {},
-                } as unknown as MessageView;
+                    : (host.agent(liveRun().agentId)?.name ??
+                      text("nextExecutor"));
+                const nextAt = () => nextTaskRunAt(item().runs, liveRun());
                 return (
                   <NextProcessModal
-                    reply={syntheticReply}
-                    session={run().sessionId}
-                    senderName={senderName}
-                    avatarSeed={aid}
+                    taskRun={liveRun()}
+                    nextRunAt={nextAt()}
+                    session={liveRun().sessionId}
+                    senderName={senderName()}
+                    avatarSeed={aid()}
                     onClose={() => inspectingRun.set(undefined)}
                   />
                 );

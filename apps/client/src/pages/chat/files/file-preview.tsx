@@ -8,6 +8,7 @@ import type { ScrollRef } from "nsh";
 import type { TextViewLinkPressEvent } from "nsh/base";
 import type { Layout } from "../../../components";
 import { computed, effect, Image, signal, untracked, View } from "nsh";
+import { useQuery } from "tanstack-query-nsh";
 import { projectsApi } from "../../../api/domains/projects";
 import { useTransport } from "../../../api/transport";
 import {
@@ -35,7 +36,6 @@ import {
   space,
 } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
-import { useQuery } from "../../../query/use-query";
 import { pathPreviewSupport } from "../../../services/local-files";
 import {
   baseName,

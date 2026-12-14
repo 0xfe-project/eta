@@ -1,10 +1,8 @@
 import type {
   ArtifactView,
-  BoardTaskDetail,
   InboxResponse,
   MessageView,
   RunView,
-  TaskActivityView,
   TaskMoveAnswer,
   TaskMoveCause,
   TaskResults,
@@ -15,6 +13,8 @@ import type { NextInboxItem } from "../../../shared/inbox-items";
 import { draftStatus } from "@eta/client-contracts";
 import { effect, openUrl, signal, View } from "nsh";
 import { Input } from "nsh/base";
+import { tasksApi } from "../../../api/domains/tasks";
+import { useSubscription } from "../../../api/use-subscription";
 import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
 import {
@@ -67,12 +67,16 @@ import {
   CaptainBloomAvatar,
   KubaiIcon,
   Modal,
+  NextDetailSkeleton,
+  NextEmptyState,
   NextMarkdown,
+  NextQuoteSkeleton,
   NextScroll,
   NextText,
   WinkfoldAvatar,
 } from "../../ui";
 import { NextTaskDraftModal } from "../chat/decision-cards";
+import { NextSpinner } from "../chat/process-step";
 
 const previewBarHeight = 44;
 const detailMaxWidth = 680;
@@ -232,6 +236,804 @@ function InboxAvatar(props: { item: NextInboxItem; size: number }) {
   );
 }
 
+function InboxQuestionSourceContext(props: {
+  conversationId: string;
+  replyId: string;
+}) {
+  const host = useHost();
+  const c = colors();
+  const text = useText();
+
+  const convLoad = useSubscription(() => ({
+    target: `conversations.${props.conversationId}`,
+    ready: (reader) =>
+      Boolean(reader.section<TimelineSection>("timeline")) || reader.exists,
+    select: (reader) => reader.section<TimelineSection>("timeline"),
+  }));
+
+  const sourceLines = () => {
+    const timeline = convLoad.data();
+    const sourceMsg = timeline?.messages.find((m) => m.id === props.replyId);
+    if (!sourceMsg) return [];
+    const wokeMsg = sourceMsg.replyToId
+      ? timeline?.messages.find((m) => m.id === sourceMsg.replyToId)
+      : undefined;
+    const authorName = (msg: MessageView) => {
+      if (msg.author === "user") return text("nextYou");
+      if (msg.author === "captain") return host.captain()?.name ?? "Captain";
+      return host.agent(msg.agentId)?.name ?? text("nextAgent");
+    };
+    const lines: { who: string; body: string }[] = [];
+    if (wokeMsg?.text.trim()) {
+      lines.push({ who: authorName(wokeMsg), body: wokeMsg.text.trim() });
+    }
+    if (sourceMsg.text.trim()) {
+      lines.push({ who: authorName(sourceMsg), body: sourceMsg.text.trim() });
+    }
+    return lines;
+  };
+
+  return (
+    <If
+      when={convLoad.status() === "ready"}
+      else={
+        <NextEmptyState
+          testID="next-inbox-question-source-error"
+          size="row"
+          load={convLoad}
+          loading={
+            <NextQuoteSkeleton
+              testID="next-inbox-question-source-loading"
+              label={uiText("loadingConversation")}
+            />
+          }
+          empty={{ title: "" }}
+          style={{
+            paddingLeft: space[12],
+            paddingRight: 0,
+            paddingVertical: space[2],
+            borderLeftWidth: border.thick,
+            borderColor: c().border,
+          }}
+        />
+      }
+    >
+      <If when={sourceLines().length > 0}>
+        <View
+          testID="next-inbox-question-source"
+          style={{
+            gap: space[8],
+            paddingLeft: space[12],
+            borderLeftWidth: border.thick,
+            borderColor: c().border,
+          }}
+        >
+          <NextText variant="caption" tone="muted">
+            {uiText("pendingFromConversation")}
+          </NextText>
+          <Each of={sourceLines()}>
+            {(line) => (
+              <View style={{ gap: space[2] }}>
+                <NextText
+                  variant="caption"
+                  tone="mutedInk"
+                  weight={weight.medium}
+                >
+                  {line().who}
+                </NextText>
+                <NextText
+                  variant="small"
+                  tone="mutedInk"
+                  lines={sourceContextLines}
+                >
+                  {line().body}
+                </NextText>
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
+    </If>
+  );
+}
+
+function InboxTaskPreviewBody(props: {
+  item: Extract<NextInboxItem, { variant: "review" | "blocked" }>;
+  agentName: string;
+  busy: boolean;
+  busyAction: string;
+  replyText: string;
+  onReplyTextChange: (value: string) => void;
+  onRequestMarkDone: () => void;
+  onSendComment: () => void;
+  onRequestRerun: () => void;
+  onOpenTaskPage: (taskId: string) => void;
+  onPreviewArtifact: (art: {
+    id: string;
+    title: string;
+    version?: number;
+  }) => void;
+}) {
+  const host = useHost();
+  const c = colors();
+  const fonts = Fonts();
+  const text = useText();
+  const shadowSet = () =>
+    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+
+  const taskLoad = useSubscription(() =>
+    tasksApi.subscriptions.detail(props.item.task.id),
+  );
+  // Artifacts resolve link titles without blocking task detail readiness.
+  follow(() => "artifacts");
+
+  const taskDetail = () => taskLoad.data()?.detail;
+  const taskActivity = () => taskLoad.data()?.activity ?? [];
+
+  const taskSummary = () =>
+    extractTaskSummaryComment(taskActivity(), props.item.task);
+
+  const recentTaskEntries = () =>
+    extractRecentTaskActivity(taskActivity(), taskSummary()?.id);
+
+  const taskPulls = () => {
+    const comments = taskActivity().filter((ev) => ev.kind === "comment");
+    return extractPullRequests([
+      taskSummary()?.body,
+      taskDetail()?.description,
+      ...comments.map((ev) => ev.body),
+    ]);
+  };
+
+  const taskArtifacts = () => {
+    const allArtifacts =
+      host.section<ArtifactView[]>("artifacts", "list") ?? [];
+    return (taskDetail()?.artifacts ?? []).map((ref) => {
+      const found = allArtifacts.find((art) => art.id === ref.artifactId);
+      return {
+        id: ref.artifactId,
+        title: found?.title ?? ref.title,
+        version: ref.version,
+      };
+    });
+  };
+
+  const waitsOnCancelled = () =>
+    props.item.variant === "blocked" &&
+    isTaskWaitingOnCancelled(props.item.task);
+
+  const blockedError = () => {
+    if (props.item.variant !== "blocked") return "";
+    return taskBlockReason(props.item.task, taskDetail()) ?? "";
+  };
+
+  return (
+    <If
+      when={taskLoad.status() === "ready"}
+      else={
+        <NextEmptyState
+          testID="next-inbox-task-load-state"
+          size="card"
+          load={taskLoad}
+          loading={
+            <NextDetailSkeleton
+              label={uiText("loadingTask")}
+              style={{ padding: 0 }}
+            />
+          }
+          empty={{ title: uiText("loadFailedMissing") }}
+        />
+      }
+    >
+      <View
+        testID={
+          props.item.variant === "review"
+            ? "next-inbox-review-controls"
+            : "next-inbox-blocked-controls"
+        }
+        style={{ gap: space[12] }}
+      >
+        {/* Blocked reason banner */}
+        <If when={props.item.variant === "blocked" && blockedError()}>
+          {(err) => (
+            <View
+              testID="next-inbox-blocked-reason"
+              style={{
+                paddingVertical: space[8],
+                paddingHorizontal: space[12],
+                borderRadius: radius.lg,
+                backgroundColor: c().redFill,
+              }}
+            >
+              <NextText variant="small" tone="red">
+                {`${text("nextBlockReason")} · ${err()}`}
+              </NextText>
+            </View>
+          )}
+        </If>
+
+        {/* Executor finish_task summary (Markdown) or fallback description */}
+        <If
+          when={taskSummary()}
+          else={
+            <If when={taskDetail()?.description?.trim()}>
+              {(desc) => (
+                <NextMarkdown
+                  text={{ text: desc() }}
+                  variant="small"
+                  selectable
+                />
+              )}
+            </If>
+          }
+        >
+          {(summary) => (
+            <View
+              testID="next-inbox-task-summary"
+              style={{
+                paddingVertical: space[12],
+                paddingHorizontal: space[12],
+                borderRadius: radius.lg,
+                ...nextElevation(c()).surfaceStyle,
+                gap: space[8],
+              }}
+            >
+              <NextText variant="caption" tone="muted" mono>
+                {uiText("pendingSummaryFrom", {
+                  executor: props.agentName,
+                  when: relativeTime(summary().createdAt),
+                })}
+              </NextText>
+              <NextMarkdown
+                text={{ text: summary().body ?? "" }}
+                variant="small"
+                selectable
+              />
+            </View>
+          )}
+        </If>
+
+        {/* GitHub Pull Request links & Task Artifacts */}
+        <If when={taskPulls().length + taskArtifacts().length > 0}>
+          <View
+            testID="next-inbox-task-links"
+            style={{ ...row, flexWrap: "wrap", gap: space[8] }}
+          >
+            <Each of={taskPulls()} key={(pr) => pr.url}>
+              {(pull) => (
+                <View
+                  testID={`next-inbox-pr-${pull().number}`}
+                  role="button"
+                  accessibilityLabel={pull().url}
+                  onPress={() => void host.action(() => openUrl(pull().url))}
+                  hoverStyle={{
+                    backgroundColor: nextElevation(c()).cardHover,
+                  }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    height: control.md,
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.md,
+                    backgroundColor: c().canvas,
+                    boxShadow: [...shadowSet().btn],
+                    cursor: "pointer",
+                  }}
+                >
+                  <KubaiIcon name="link" sm />
+                  <NextText variant="small" weight={weight.medium} mono>
+                    {uiText("pendingPullRequest", {
+                      number: pull().number,
+                    })}
+                  </NextText>
+                  <KubaiIcon name="external" sm />
+                </View>
+              )}
+            </Each>
+
+            <Each of={taskArtifacts()} key={(art) => art.id}>
+              {(art) => (
+                <View
+                  testID={`next-inbox-artifact-${art().id}`}
+                  role="button"
+                  accessibilityLabel={art().title}
+                  onPress={() =>
+                    props.onPreviewArtifact({
+                      id: art().id,
+                      title: art().title,
+                      version: art().version,
+                    })
+                  }
+                  hoverStyle={{
+                    backgroundColor: nextElevation(c()).cardHover,
+                  }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    height: control.md,
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.md,
+                    backgroundColor: c().canvas,
+                    boxShadow: [...shadowSet().btn],
+                    cursor: "pointer",
+                  }}
+                >
+                  <KubaiIcon name="artifact" sm />
+                  <NextText variant="small" weight={weight.medium}>
+                    {art().title}
+                  </NextText>
+                </View>
+              )}
+            </Each>
+          </View>
+        </If>
+
+        {/* Recent comments / artifact publications (excluding summary) */}
+        <If when={recentTaskEntries().length > 0}>
+          <View
+            style={{
+              paddingVertical: space[12],
+              paddingHorizontal: space[12],
+              borderRadius: radius.lg,
+              ...nextElevation(c()).surfaceStyle,
+              gap: space[8],
+            }}
+          >
+            <NextText variant="caption" tone="faint" mono>
+              {text("nextRecentComments")}
+            </NextText>
+            <Each of={recentTaskEntries()} key={(ev) => ev.id}>
+              {(ev) => {
+                const artRef = () => extractActivityArtifactRef(ev());
+                const who = () => {
+                  const actor = ev().actor;
+                  if (actor.kind === "user") return text("nextYou");
+                  if (actor.kind === "agent" && actor.agentId) {
+                    return host.agent(actor.agentId)?.name ?? actor.agentId;
+                  }
+                  return actor.kind;
+                };
+                return (
+                  <If
+                    when={artRef()}
+                    else={
+                      <View style={{ gap: space[2] }}>
+                        <NextText variant="caption" tone="muted">
+                          {`${who()} · ${relativeTime(ev().createdAt)}`}
+                        </NextText>
+                        <NextMarkdown
+                          text={{ text: ev().body ?? "" }}
+                          variant="small"
+                          selectable
+                        />
+                      </View>
+                    }
+                  >
+                    {(art) => (
+                      <View
+                        role="button"
+                        onPress={() =>
+                          props.onPreviewArtifact({
+                            id: art().artifactId,
+                            title: art().title,
+                            version: art().version,
+                          })
+                        }
+                        hoverStyle={{ backgroundColor: c().selectedSoft }}
+                        style={{
+                          ...row,
+                          gap: space[8],
+                          paddingVertical: space[4],
+                          paddingHorizontal: space[8],
+                          borderRadius: radius.md,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <KubaiIcon name="artifact" sm />
+                        <NextText
+                          variant="small"
+                          weight={weight.medium}
+                          style={{ flex: 1 }}
+                        >
+                          {art().title}
+                        </NextText>
+                        <NextText variant="caption" tone="faint" mono>
+                          {relativeTime(ev().createdAt)}
+                        </NextText>
+                      </View>
+                    )}
+                  </If>
+                );
+              }}
+            </Each>
+          </View>
+        </If>
+
+        {/* Review Action Bar */}
+        <If when={props.item.variant === "review"}>
+          <View style={{ ...row, gap: space[8], paddingTop: space[4] }}>
+            <View
+              testID="next-inbox-mark-done"
+              role="button"
+              accessibilityState={{
+                disabled: props.busy,
+                busy:
+                  props.busyAction === "done" ||
+                  props.busyAction === "done-check",
+              }}
+              onPress={props.onRequestMarkDone}
+              hoverStyle={props.busy ? undefined : { opacity: opacity.hover }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                ...row,
+                gap: space[4],
+                height: control.md,
+                paddingHorizontal: space[12],
+                borderRadius: radius.md,
+                backgroundColor: c().button,
+                boxShadow: [...shadowSet().primary],
+                opacity: props.busy ? opacity.disabled : 1,
+                cursor: props.busy ? "default" : "pointer",
+              }}
+            >
+              <KubaiIcon name="check" sm tone="buttonInk" />
+              <NextText variant="small" tone="buttonInk" weight={weight.strong}>
+                {text("nextQuickMarkDone")}
+              </NextText>
+            </View>
+
+            <Input
+              testID="next-inbox-review-input"
+              accessibilityLabel={text("nextSendBackPlaceholder")}
+              value={props.replyText}
+              onChange={({ value }) => props.onReplyTextChange(value)}
+              submitBehavior="submit"
+              onSubmit={props.onSendComment}
+              placeholder={text("nextSendBackPlaceholder")}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                height: control.md,
+                paddingHorizontal: space[8],
+                borderRadius: radius.md,
+                backgroundColor: c().canvas,
+                boxShadow: [...shadowSet().btn],
+                fontFamily: fontFamily(fonts().interface, nextSansFont),
+                fontSize: replyFontSize,
+                color: c().ink,
+                placeholderColor: c().faint,
+              }}
+            />
+
+            <If when={props.replyText.trim().length > 0}>
+              <View
+                testID="next-inbox-send-back"
+                role="button"
+                accessibilityState={{
+                  disabled: props.busy,
+                  busy: props.busyAction === "comment",
+                }}
+                onPress={props.onSendComment}
+                hoverStyle={
+                  props.busy
+                    ? undefined
+                    : { backgroundColor: nextElevation(c()).cardHover }
+                }
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  height: control.md,
+                  paddingHorizontal: space[12],
+                  borderRadius: radius.md,
+                  backgroundColor: c().canvas,
+                  boxShadow: [...shadowSet().btn],
+                  opacity: props.busy ? opacity.disabled : 1,
+                  cursor: props.busy ? "default" : "pointer",
+                }}
+              >
+                <NextText variant="small" weight={weight.medium}>
+                  {text("nextSendBack")}
+                </NextText>
+              </View>
+            </If>
+          </View>
+        </If>
+
+        {/* Blocked Action Bar */}
+        <If when={props.item.variant === "blocked"}>
+          <If
+            when={waitsOnCancelled()}
+            else={
+              <View style={{ ...row, gap: space[8], paddingTop: space[4] }}>
+                <View
+                  testID="next-inbox-rerun"
+                  role="button"
+                  accessibilityState={{
+                    disabled: props.busy,
+                    busy: props.busyAction === "rerun",
+                  }}
+                  onPress={props.onRequestRerun}
+                  hoverStyle={
+                    props.busy
+                      ? undefined
+                      : { backgroundColor: nextElevation(c()).cardHover }
+                  }
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    height: control.md,
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.md,
+                    backgroundColor: c().canvas,
+                    boxShadow: [...shadowSet().btn],
+                    opacity: props.busy ? opacity.disabled : 1,
+                    cursor: props.busy ? "default" : "pointer",
+                  }}
+                >
+                  <KubaiIcon name="refresh" sm />
+                  <NextText variant="small" weight={weight.medium}>
+                    {text("nextQuickRerun")}
+                  </NextText>
+                </View>
+
+                <Input
+                  testID="next-inbox-blocked-input"
+                  accessibilityLabel={text("nextWakeExecutorPlaceholder")}
+                  value={props.replyText}
+                  onChange={({ value }) => props.onReplyTextChange(value)}
+                  submitBehavior="submit"
+                  onSubmit={props.onSendComment}
+                  placeholder={text("nextWakeExecutorPlaceholder")}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    height: control.md,
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.md,
+                    backgroundColor: c().canvas,
+                    boxShadow: [...shadowSet().btn],
+                    fontFamily: fontFamily(fonts().interface, nextSansFont),
+                    fontSize: replyFontSize,
+                    color: c().ink,
+                    placeholderColor: c().faint,
+                  }}
+                />
+
+                <If when={props.replyText.trim().length > 0}>
+                  <View
+                    testID="next-inbox-blocked-reply"
+                    role="button"
+                    accessibilityState={{
+                      disabled: props.busy,
+                      busy: props.busyAction === "comment",
+                    }}
+                    onPress={props.onSendComment}
+                    hoverStyle={
+                      props.busy
+                        ? undefined
+                        : {
+                            backgroundColor: nextElevation(c()).cardHover,
+                          }
+                    }
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      ...row,
+                      height: control.md,
+                      paddingHorizontal: space[12],
+                      borderRadius: radius.md,
+                      backgroundColor: c().canvas,
+                      boxShadow: [...shadowSet().btn],
+                      opacity: props.busy ? opacity.disabled : 1,
+                      cursor: props.busy ? "default" : "pointer",
+                    }}
+                  >
+                    <NextText variant="small" weight={weight.medium}>
+                      {text("nextReply")}
+                    </NextText>
+                  </View>
+                </If>
+              </View>
+            }
+          >
+            <View style={{ ...row, gap: space[8], paddingTop: space[4] }}>
+              <View
+                testID="next-inbox-decide-on-task"
+                role="button"
+                onPress={() => props.onOpenTaskPage(props.item.task.id)}
+                hoverStyle={{ opacity: opacity.hover }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  gap: space[4],
+                  height: control.md,
+                  paddingHorizontal: space[12],
+                  borderRadius: radius.md,
+                  backgroundColor: c().button,
+                  boxShadow: [...shadowSet().primary],
+                  cursor: "pointer",
+                }}
+              >
+                <NextText
+                  variant="small"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                >
+                  {uiText("pendingDecideOnTask")}
+                </NextText>
+              </View>
+            </View>
+          </If>
+        </If>
+      </View>
+    </If>
+  );
+}
+
+function InboxRoutinePreviewBody(props: {
+  item: Extract<NextInboxItem, { variant: "routine" }>;
+  busy: boolean;
+  busyAction: string;
+  onMarkSeen: () => void;
+  onOpenRoutines: () => void;
+}) {
+  const c = colors();
+  const text = useText();
+  const shadowSet = () =>
+    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+
+  const routineLoad = useSubscription(() => ({
+    target: `routines.${props.item.routine.id}`,
+    ready: (reader) => reader.exists,
+    select: (reader) => reader.list<RunView>("runs"),
+  }));
+
+  const routineLatest = () => latestAttentionRun(props.item.routine);
+  const routineFullRun = () => {
+    const latest = routineLatest();
+    if (!latest) return undefined;
+    return (routineLoad.data() ?? []).find((item) => item.id === latest.id);
+  };
+  const routineRecent = () => recentAttentionRuns(props.item.routine, 3);
+
+  return (
+    <View testID="next-inbox-routine-controls" style={{ gap: space[12] }}>
+      {/* Latest run headline stays immediately visible */}
+      <If when={routineLatest()}>
+        {(latest) => (
+          <View style={{ ...row, gap: space[8] }}>
+            <If when={latest().status === "failed"}>
+              <KubaiIcon name="warning" sm />
+            </If>
+            <NextText
+              variant="body"
+              weight={weight.medium}
+              tone={latest().status === "failed" ? "red" : "ink"}
+            >
+              {latest().status === "failed"
+                ? (latest().title ?? uiText("pendingRunFailed"))
+                : (latest().title ?? uiText("noReport"))}
+            </NextText>
+          </View>
+        )}
+      </If>
+
+      {/* Gate report body, recent runs, and Mark Read behind routines.<id> readiness */}
+      <If
+        when={routineLoad.status() === "ready"}
+        else={
+          <NextEmptyState
+            testID="next-inbox-routine-load-state"
+            size="card"
+            load={routineLoad}
+            loading={
+              <NextDetailSkeleton
+                label={uiText("loadingRoutine")}
+                style={{ padding: 0 }}
+              />
+            }
+            empty={{ title: uiText("loadFailedMissing") }}
+          />
+        }
+      >
+        <If when={routineFullRun()?.report ?? routineFullRun()?.error}>
+          {(content) => (
+            <View
+              testID="next-inbox-routine-report"
+              style={{
+                paddingVertical: space[12],
+                paddingHorizontal: space[12],
+                borderRadius: radius.lg,
+                ...nextElevation(c()).surfaceStyle,
+              }}
+            >
+              <NextMarkdown
+                text={{ text: content() }}
+                variant="small"
+                selectable
+              />
+            </View>
+          )}
+        </If>
+
+        <If when={routineRecent().length > 1}>
+          <View style={{ gap: space[4] }}>
+            <NextText variant="caption" tone="muted">
+              {uiText("pendingRoutineReports")}
+            </NextText>
+            <Each of={routineRecent()} key={(item) => item.id}>
+              {(runItem) => (
+                <View
+                  role="button"
+                  onPress={props.onOpenRoutines}
+                  hoverStyle={{
+                    backgroundColor: nextElevation(c()).cardHover,
+                  }}
+                  style={{
+                    ...row,
+                    gap: space[8],
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.md,
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText variant="caption" tone="muted" mono>
+                    {routineTime(runItem().startedAt)}
+                  </NextText>
+                  <NextText
+                    variant="small"
+                    tone={runItem().status === "failed" ? "red" : "ink"}
+                    lines={1}
+                    style={{ flex: 1 }}
+                  >
+                    {runItem().title ??
+                      (runItem().status === "failed"
+                        ? uiText("pendingRunFailed")
+                        : uiText("noReport"))}
+                  </NextText>
+                </View>
+              )}
+            </Each>
+          </View>
+        </If>
+
+        <View style={{ ...row, gap: space[8], paddingTop: space[4] }}>
+          <View
+            testID="next-inbox-routine-seen"
+            role="button"
+            accessibilityState={{
+              disabled: props.busy,
+              busy: props.busyAction === "seen",
+            }}
+            onPress={props.onMarkSeen}
+            hoverStyle={props.busy ? undefined : { opacity: opacity.hover }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              ...row,
+              gap: space[4],
+              height: control.md,
+              paddingHorizontal: space[12],
+              borderRadius: radius.md,
+              backgroundColor: c().button,
+              boxShadow: [...shadowSet().primary],
+              opacity: props.busy ? opacity.disabled : 1,
+              cursor: props.busy ? "default" : "pointer",
+            }}
+          >
+            <KubaiIcon name="check" sm tone="buttonInk" />
+            <NextText variant="small" tone="buttonInk" weight={weight.strong}>
+              {text("nextMarkRead")}
+            </NextText>
+          </View>
+        </View>
+      </If>
+    </View>
+  );
+}
+
 export function NextInboxPreview(props: {
   item: NextInboxItem;
   onOpenTarget: (item: NextInboxItem) => void;
@@ -258,32 +1060,30 @@ export function NextInboxPreview(props: {
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
-  // Follow task + artifacts when previewing a review or blocked task
-  const taskTarget = () =>
-    props.item.taskId ? `tasks.${props.item.taskId}` : undefined;
-  follow(taskTarget);
-  follow(() => (props.item.taskId ? "artifacts" : undefined));
-
-  // Follow conversation timeline for question source context
-  const questionConvTarget = () =>
-    props.item.variant === "question" && props.item.conversationId
-      ? `conversations.${props.item.conversationId}`
-      : undefined;
-  follow(questionConvTarget);
-
-  // Follow routine detail runs for routine report / error body
-  const routineTarget = () =>
-    props.item.routineId ? `routines.${props.item.routineId}` : undefined;
-  follow(routineTarget);
-
-  const taskDetail = () => {
-    const t = taskTarget();
-    return t ? host.section<BoardTaskDetail>(t, "task") : undefined;
+  const questionSourceTargets = () => {
+    if (
+      props.item.variant !== "question" ||
+      !props.item.conversationId ||
+      !props.item.interaction.replyId
+    ) {
+      return [];
+    }
+    return [
+      {
+        key: `${props.item.conversationId}:${props.item.interaction.replyId}`,
+        conversationId: props.item.conversationId,
+        replyId: props.item.interaction.replyId,
+      },
+    ];
   };
-  const taskActivity = () => {
-    const t = taskTarget();
-    return t ? host.list<TaskActivityView>(t, "activity") : [];
-  };
+
+  const taskItems = () =>
+    props.item.variant === "review" || props.item.variant === "blocked"
+      ? [props.item]
+      : [];
+
+  const routineItems = () =>
+    props.item.variant === "routine" ? [props.item] : [];
 
   // Reset per-item local drafts when switching items
   let lastItemId = "";
@@ -335,85 +1135,6 @@ export function NextInboxPreview(props: {
 
   const pill = () => pillSpec(props.item, text);
 
-  // Question source context (conversation messages leading up to the question)
-  const questionSourceLines = () => {
-    if (props.item.variant !== "question") return [];
-    const target = questionConvTarget();
-    const replyId = props.item.interaction.replyId;
-    if (!target || !replyId) return [];
-    const timeline = host.section<TimelineSection>(target, "timeline");
-    const sourceMsg = timeline?.messages.find((m) => m.id === replyId);
-    if (!sourceMsg) return [];
-    const wokeMsg = sourceMsg.replyToId
-      ? timeline?.messages.find((m) => m.id === sourceMsg.replyToId)
-      : undefined;
-    const authorName = (msg: MessageView) => {
-      if (msg.author === "user") return text("nextYou");
-      if (msg.author === "captain") return host.captain()?.name ?? "Captain";
-      return host.agent(msg.agentId)?.name ?? text("nextAgent");
-    };
-    const lines: { who: string; body: string }[] = [];
-    if (wokeMsg?.text.trim()) {
-      lines.push({ who: authorName(wokeMsg), body: wokeMsg.text.trim() });
-    }
-    if (sourceMsg.text.trim()) {
-      lines.push({ who: authorName(sourceMsg), body: sourceMsg.text.trim() });
-    }
-    return lines;
-  };
-
-  // Task summary, PRs, artifacts, recent activity, and blocked reason
-  const taskSummary = () => {
-    if (props.item.variant !== "review" && props.item.variant !== "blocked") {
-      return undefined;
-    }
-    return extractTaskSummaryComment(taskActivity(), props.item.task);
-  };
-
-  const recentTaskEntries = () => {
-    if (props.item.variant !== "review" && props.item.variant !== "blocked") {
-      return [];
-    }
-    return extractRecentTaskActivity(taskActivity(), taskSummary()?.id);
-  };
-
-  const taskPulls = () => {
-    if (props.item.variant !== "review" && props.item.variant !== "blocked") {
-      return [];
-    }
-    const comments = taskActivity().filter((ev) => ev.kind === "comment");
-    return extractPullRequests([
-      taskSummary()?.body,
-      taskDetail()?.description,
-      ...comments.map((ev) => ev.body),
-    ]);
-  };
-
-  const taskArtifacts = () => {
-    if (props.item.variant !== "review" && props.item.variant !== "blocked") {
-      return [];
-    }
-    const allArtifacts =
-      host.section<ArtifactView[]>("artifacts", "list") ?? [];
-    return (taskDetail()?.artifacts ?? []).map((ref) => {
-      const found = allArtifacts.find((art) => art.id === ref.artifactId);
-      return {
-        id: ref.artifactId,
-        title: found?.title ?? ref.title,
-        version: ref.version,
-      };
-    });
-  };
-
-  const waitsOnCancelled = () =>
-    props.item.variant === "blocked" &&
-    isTaskWaitingOnCancelled(props.item.task);
-
-  const blockedError = () => {
-    if (props.item.variant !== "blocked") return "";
-    return taskBlockReason(props.item.task, taskDetail()) ?? "";
-  };
-
   // Proposal fields
   const proposalRows = () => {
     if (props.item.variant !== "proposal") return [];
@@ -431,26 +1152,6 @@ export function NextInboxPreview(props: {
       props.item.operation.payload.summary;
     return typeof desc === "string" ? desc.trim() : "";
   };
-
-  // Routine latest run + full report/error
-  const routineLatest = () =>
-    props.item.variant === "routine"
-      ? latestAttentionRun(props.item.routine)
-      : undefined;
-
-  const routineFullRun = () => {
-    const target = routineTarget();
-    const latest = routineLatest();
-    if (!target || !latest) return undefined;
-    return host
-      .list<RunView>(target, "runs")
-      .find((item) => item.id === latest.id);
-  };
-
-  const routineRecent = () =>
-    props.item.variant === "routine"
-      ? recentAttentionRuns(props.item.routine, 3)
-      : [];
 
   // Actions
   async function answerQuestion(response: InboxResponse, actionKey: string) {
@@ -557,31 +1258,37 @@ export function NextInboxPreview(props: {
     const msg = props.item.message;
     const data = draftData(msg);
     busyAction.set("confirm-draft");
-    await host.action(() =>
-      host.call<TaskResults["confirmDraft"]>("tasks", "confirmDraft", {
-        conversationId: msg.conversationId,
-        messageId: msg.id,
-        edits: {
-          title: draftTitle(msg),
-          description: data.description ?? "",
-          status: draftStatus(data),
-        },
-      }),
-    );
-    busyAction.set("");
+    try {
+      await host.action(() =>
+        host.call<TaskResults["confirmDraft"]>("tasks", "confirmDraft", {
+          conversationId: msg.conversationId,
+          messageId: msg.id,
+          edits: {
+            title: draftTitle(msg),
+            description: data.description ?? "",
+            status: draftStatus(data),
+          },
+        }),
+      );
+    } finally {
+      busyAction.set("");
+    }
   }
 
   async function discardDraft() {
     if (props.item.variant !== "draft" || busy()) return;
     const msg = props.item.message;
     busyAction.set("discard-draft");
-    await host.action(() =>
-      host.call<TaskResults["discardDraft"]>("tasks", "discardDraft", {
-        conversationId: msg.conversationId,
-        messageId: msg.id,
-      }),
-    );
-    busyAction.set("");
+    try {
+      await host.action(() =>
+        host.call<TaskResults["discardDraft"]>("tasks", "discardDraft", {
+          conversationId: msg.conversationId,
+          messageId: msg.id,
+        }),
+      );
+    } finally {
+      busyAction.set("");
+    }
   }
 
   async function markRoutineSeen() {
@@ -775,41 +1482,14 @@ export function NextInboxPreview(props: {
               </If>
 
               {/* Conversation SourceContext (what led to this question) */}
-              <If when={questionSourceLines().length > 0}>
-                <View
-                  testID="next-inbox-question-source"
-                  style={{
-                    gap: space[8],
-                    paddingLeft: space[12],
-                    borderLeftWidth: border.thick,
-                    borderColor: c().border,
-                  }}
-                >
-                  <NextText variant="caption" tone="muted">
-                    {uiText("pendingFromConversation")}
-                  </NextText>
-                  <Each of={questionSourceLines()}>
-                    {(line) => (
-                      <View style={{ gap: space[2] }}>
-                        <NextText
-                          variant="caption"
-                          tone="mutedInk"
-                          weight={weight.medium}
-                        >
-                          {line().who}
-                        </NextText>
-                        <NextText
-                          variant="small"
-                          tone="mutedInk"
-                          lines={sourceContextLines}
-                        >
-                          {line().body}
-                        </NextText>
-                      </View>
-                    )}
-                  </Each>
-                </View>
-              </If>
+              <Each of={questionSourceTargets()} key={(src) => src.key}>
+                {(src) => (
+                  <InboxQuestionSourceContext
+                    conversationId={src().conversationId}
+                    replyId={src().replyId}
+                  />
+                )}
+              </Each>
 
               <If
                 when={
@@ -984,475 +1664,25 @@ export function NextInboxPreview(props: {
           </If>
 
           {/* Variant 2 & 3: Task In Review or Blocked */}
-          <If
-            when={
-              props.item.variant === "review" ||
-              props.item.variant === "blocked"
-            }
-          >
-            <View
-              testID={
-                props.item.variant === "review"
-                  ? "next-inbox-review-controls"
-                  : "next-inbox-blocked-controls"
-              }
-              style={{ gap: space[12] }}
-            >
-              {/* Blocked reason banner */}
-              <If when={props.item.variant === "blocked" && blockedError()}>
-                {(err) => (
-                  <View
-                    testID="next-inbox-blocked-reason"
-                    style={{
-                      paddingVertical: space[8],
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.lg,
-                      backgroundColor: c().redFill,
-                    }}
-                  >
-                    <NextText variant="small" tone="red">
-                      {`${text("nextBlockReason")} · ${err()}`}
-                    </NextText>
-                  </View>
-                )}
-              </If>
-
-              {/* Executor finish_task summary (Markdown) or fallback description */}
-              <If
-                when={taskSummary()}
-                else={
-                  <If when={taskDetail()?.description?.trim()}>
-                    {(desc) => (
-                      <NextMarkdown
-                        text={{ text: desc() }}
-                        variant="small"
-                        selectable
-                      />
-                    )}
-                  </If>
-                }
-              >
-                {(summary) => (
-                  <View
-                    testID="next-inbox-task-summary"
-                    style={{
-                      paddingVertical: space[12],
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.lg,
-                      ...nextElevation(c()).surfaceStyle,
-                      gap: space[8],
-                    }}
-                  >
-                    <NextText variant="caption" tone="muted" mono>
-                      {uiText("pendingSummaryFrom", {
-                        executor: agentName(),
-                        when: relativeTime(summary().createdAt),
-                      })}
-                    </NextText>
-                    <NextMarkdown
-                      text={{ text: summary().body ?? "" }}
-                      variant="small"
-                      selectable
-                    />
-                  </View>
-                )}
-              </If>
-
-              {/* GitHub Pull Request links & Task Artifacts */}
-              <If when={taskPulls().length + taskArtifacts().length > 0}>
-                <View
-                  testID="next-inbox-task-links"
-                  style={{ ...row, flexWrap: "wrap", gap: space[8] }}
-                >
-                  <Each of={taskPulls()} key={(pr) => pr.url}>
-                    {(pull) => (
-                      <View
-                        testID={`next-inbox-pr-${pull().number}`}
-                        role="button"
-                        accessibilityLabel={pull().url}
-                        onPress={() =>
-                          void host.action(() => openUrl(pull().url))
-                        }
-                        hoverStyle={{
-                          backgroundColor: nextElevation(c()).cardHover,
-                        }}
-                        focusVisibleStyle={focusRing(c())}
-                        style={{
-                          ...row,
-                          gap: space[4],
-                          height: control.md,
-                          paddingHorizontal: space[12],
-                          borderRadius: radius.md,
-                          backgroundColor: c().canvas,
-                          boxShadow: [...shadowSet().btn],
-                          cursor: "pointer",
-                        }}
-                      >
-                        <KubaiIcon name="link" sm />
-                        <NextText variant="small" weight={weight.medium} mono>
-                          {uiText("pendingPullRequest", {
-                            number: pull().number,
-                          })}
-                        </NextText>
-                        <KubaiIcon name="external" sm />
-                      </View>
-                    )}
-                  </Each>
-
-                  <Each of={taskArtifacts()} key={(art) => art.id}>
-                    {(art) => (
-                      <View
-                        testID={`next-inbox-artifact-${art().id}`}
-                        role="button"
-                        accessibilityLabel={art().title}
-                        onPress={() =>
-                          previewArtifact.set({
-                            id: art().id,
-                            title: art().title,
-                            version: art().version,
-                          })
-                        }
-                        hoverStyle={{
-                          backgroundColor: nextElevation(c()).cardHover,
-                        }}
-                        focusVisibleStyle={focusRing(c())}
-                        style={{
-                          ...row,
-                          gap: space[4],
-                          height: control.md,
-                          paddingHorizontal: space[12],
-                          borderRadius: radius.md,
-                          backgroundColor: c().canvas,
-                          boxShadow: [...shadowSet().btn],
-                          cursor: "pointer",
-                        }}
-                      >
-                        <KubaiIcon name="artifact" sm />
-                        <NextText variant="small" weight={weight.medium}>
-                          {art().title}
-                        </NextText>
-                      </View>
-                    )}
-                  </Each>
-                </View>
-              </If>
-
-              {/* Recent comments / artifact publications (excluding summary) */}
-              <If when={recentTaskEntries().length > 0}>
-                <View
-                  style={{
-                    paddingVertical: space[12],
-                    paddingHorizontal: space[12],
-                    borderRadius: radius.lg,
-                    ...nextElevation(c()).surfaceStyle,
-                    gap: space[8],
-                  }}
-                >
-                  <NextText variant="caption" tone="faint" mono>
-                    {text("nextRecentComments")}
-                  </NextText>
-                  <Each of={recentTaskEntries()} key={(ev) => ev.id}>
-                    {(ev) => {
-                      const artRef = () => extractActivityArtifactRef(ev());
-                      const who = () => {
-                        const actor = ev().actor;
-                        if (actor.kind === "user") return text("nextYou");
-                        if (actor.kind === "agent" && actor.agentId) {
-                          return (
-                            host.agent(actor.agentId)?.name ?? actor.agentId
-                          );
-                        }
-                        return actor.kind;
-                      };
-                      return (
-                        <If
-                          when={artRef()}
-                          else={
-                            <View style={{ gap: space[2] }}>
-                              <NextText variant="caption" tone="muted">
-                                {`${who()} · ${relativeTime(ev().createdAt)}`}
-                              </NextText>
-                              <NextMarkdown
-                                text={{ text: ev().body ?? "" }}
-                                variant="small"
-                                selectable
-                              />
-                            </View>
-                          }
-                        >
-                          {(art) => (
-                            <View
-                              role="button"
-                              onPress={() =>
-                                previewArtifact.set({
-                                  id: art().artifactId,
-                                  title: art().title,
-                                  version: art().version,
-                                })
-                              }
-                              hoverStyle={{ backgroundColor: c().selectedSoft }}
-                              style={{
-                                ...row,
-                                gap: space[8],
-                                paddingVertical: space[4],
-                                paddingHorizontal: space[8],
-                                borderRadius: radius.md,
-                                cursor: "pointer",
-                              }}
-                            >
-                              <KubaiIcon name="artifact" sm />
-                              <NextText
-                                variant="small"
-                                weight={weight.medium}
-                                style={{ flex: 1 }}
-                              >
-                                {art().title}
-                              </NextText>
-                              <NextText variant="caption" tone="faint" mono>
-                                {relativeTime(ev().createdAt)}
-                              </NextText>
-                            </View>
-                          )}
-                        </If>
-                      );
-                    }}
-                  </Each>
-                </View>
-              </If>
-
-              {/* Review Action Bar */}
-              <If when={props.item.variant === "review"}>
-                <View style={{ ...row, gap: space[8], paddingTop: space[4] }}>
-                  <View
-                    testID="next-inbox-mark-done"
-                    role="button"
-                    accessibilityState={{
-                      disabled: busy(),
-                      busy:
-                        busyAction() === "done" ||
-                        busyAction() === "done-check",
-                    }}
-                    onPress={() => void requestMarkTaskDone()}
-                    hoverStyle={busy() ? undefined : { opacity: opacity.hover }}
-                    focusVisibleStyle={focusRing(c())}
-                    style={{
-                      ...row,
-                      gap: space[4],
-                      height: control.md,
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.md,
-                      backgroundColor: c().button,
-                      boxShadow: [...shadowSet().primary],
-                      opacity: busy() ? opacity.disabled : 1,
-                      cursor: busy() ? "default" : "pointer",
-                    }}
-                  >
-                    <KubaiIcon name="check" sm tone="buttonInk" />
-                    <NextText
-                      variant="small"
-                      tone="buttonInk"
-                      weight={weight.strong}
-                    >
-                      {text("nextQuickMarkDone")}
-                    </NextText>
-                  </View>
-
-                  <Input
-                    testID="next-inbox-review-input"
-                    accessibilityLabel={text("nextSendBackPlaceholder")}
-                    value={replyText()}
-                    onChange={({ value }) => replyText.set(value)}
-                    submitBehavior="submit"
-                    onSubmit={() => void sendTaskComment()}
-                    placeholder={text("nextSendBackPlaceholder")}
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      height: control.md,
-                      paddingHorizontal: space[8],
-                      borderRadius: radius.md,
-                      backgroundColor: c().canvas,
-                      boxShadow: [...shadowSet().btn],
-                      fontFamily: fontFamily(fonts().interface, nextSansFont),
-                      fontSize: replyFontSize,
-                      color: c().ink,
-                      placeholderColor: c().faint,
-                    }}
-                  />
-
-                  <If when={replyText().trim().length > 0}>
-                    <View
-                      testID="next-inbox-send-back"
-                      role="button"
-                      accessibilityState={{
-                        disabled: busy(),
-                        busy: busyAction() === "comment",
-                      }}
-                      onPress={() => void sendTaskComment()}
-                      hoverStyle={
-                        busy()
-                          ? undefined
-                          : { backgroundColor: nextElevation(c()).cardHover }
-                      }
-                      focusVisibleStyle={focusRing(c())}
-                      style={{
-                        ...row,
-                        height: control.md,
-                        paddingHorizontal: space[12],
-                        borderRadius: radius.md,
-                        backgroundColor: c().canvas,
-                        boxShadow: [...shadowSet().btn],
-                        opacity: busy() ? opacity.disabled : 1,
-                        cursor: busy() ? "default" : "pointer",
-                      }}
-                    >
-                      <NextText variant="small" weight={weight.medium}>
-                        {text("nextSendBack")}
-                      </NextText>
-                    </View>
-                  </If>
-                </View>
-              </If>
-
-              {/* Blocked Action Bar */}
-              <If when={props.item.variant === "blocked"}>
-                <If
-                  when={waitsOnCancelled()}
-                  else={
-                    <View
-                      style={{ ...row, gap: space[8], paddingTop: space[4] }}
-                    >
-                      <View
-                        testID="next-inbox-rerun"
-                        role="button"
-                        accessibilityState={{
-                          disabled: busy(),
-                          busy: busyAction() === "rerun",
-                        }}
-                        onPress={() => {
-                          if (!busy()) rerunConfirm.set(true);
-                        }}
-                        hoverStyle={
-                          busy()
-                            ? undefined
-                            : { backgroundColor: nextElevation(c()).cardHover }
-                        }
-                        focusVisibleStyle={focusRing(c())}
-                        style={{
-                          ...row,
-                          gap: space[4],
-                          height: control.md,
-                          paddingHorizontal: space[12],
-                          borderRadius: radius.md,
-                          backgroundColor: c().canvas,
-                          boxShadow: [...shadowSet().btn],
-                          opacity: busy() ? opacity.disabled : 1,
-                          cursor: busy() ? "default" : "pointer",
-                        }}
-                      >
-                        <KubaiIcon name="refresh" sm />
-                        <NextText variant="small" weight={weight.medium}>
-                          {text("nextQuickRerun")}
-                        </NextText>
-                      </View>
-
-                      <Input
-                        testID="next-inbox-blocked-input"
-                        accessibilityLabel={text("nextWakeExecutorPlaceholder")}
-                        value={replyText()}
-                        onChange={({ value }) => replyText.set(value)}
-                        submitBehavior="submit"
-                        onSubmit={() => void sendTaskComment()}
-                        placeholder={text("nextWakeExecutorPlaceholder")}
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          height: control.md,
-                          paddingHorizontal: space[8],
-                          borderRadius: radius.md,
-                          backgroundColor: c().canvas,
-                          boxShadow: [...shadowSet().btn],
-                          fontFamily: fontFamily(
-                            fonts().interface,
-                            nextSansFont,
-                          ),
-                          fontSize: replyFontSize,
-                          color: c().ink,
-                          placeholderColor: c().faint,
-                        }}
-                      />
-
-                      <If when={replyText().trim().length > 0}>
-                        <View
-                          testID="next-inbox-blocked-reply"
-                          role="button"
-                          accessibilityState={{
-                            disabled: busy(),
-                            busy: busyAction() === "comment",
-                          }}
-                          onPress={() => void sendTaskComment()}
-                          hoverStyle={
-                            busy()
-                              ? undefined
-                              : {
-                                  backgroundColor: nextElevation(c()).cardHover,
-                                }
-                          }
-                          focusVisibleStyle={focusRing(c())}
-                          style={{
-                            ...row,
-                            height: control.md,
-                            paddingHorizontal: space[12],
-                            borderRadius: radius.md,
-                            backgroundColor: c().canvas,
-                            boxShadow: [...shadowSet().btn],
-                            opacity: busy() ? opacity.disabled : 1,
-                            cursor: busy() ? "default" : "pointer",
-                          }}
-                        >
-                          <NextText variant="small" weight={weight.medium}>
-                            {text("nextReply")}
-                          </NextText>
-                        </View>
-                      </If>
-                    </View>
-                  }
-                >
-                  <View style={{ ...row, gap: space[8], paddingTop: space[4] }}>
-                    <View
-                      testID="next-inbox-decide-on-task"
-                      role="button"
-                      onPress={() => {
-                        if (props.item.taskId) {
-                          props.onOpenTaskPage(props.item.taskId);
-                        }
-                      }}
-                      hoverStyle={{ opacity: opacity.hover }}
-                      focusVisibleStyle={focusRing(c())}
-                      style={{
-                        ...row,
-                        gap: space[4],
-                        height: control.md,
-                        paddingHorizontal: space[12],
-                        borderRadius: radius.md,
-                        backgroundColor: c().button,
-                        boxShadow: [...shadowSet().primary],
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText
-                        variant="small"
-                        tone="buttonInk"
-                        weight={weight.strong}
-                      >
-                        {uiText("pendingDecideOnTask")}
-                      </NextText>
-                    </View>
-                  </View>
-                </If>
-              </If>
-            </View>
-          </If>
+          <Each of={taskItems()} key={(it) => it.task.id}>
+            {(taskItem) => (
+              <InboxTaskPreviewBody
+                item={taskItem()}
+                agentName={agentName()}
+                busy={busy()}
+                busyAction={busyAction()}
+                replyText={replyText()}
+                onReplyTextChange={(value) => replyText.set(value)}
+                onRequestMarkDone={() => void requestMarkTaskDone()}
+                onSendComment={() => void sendTaskComment()}
+                onRequestRerun={() => {
+                  if (!busy()) rerunConfirm.set(true);
+                }}
+                onOpenTaskPage={props.onOpenTaskPage}
+                onPreviewArtifact={(art) => previewArtifact.set(art)}
+              />
+            )}
+          </Each>
 
           {/* Variant 4: Task Draft */}
           <If
@@ -1576,11 +1806,22 @@ export function NextInboxPreview(props: {
                         borderRadius: radius.md,
                         backgroundColor: c().button,
                         boxShadow: [...shadowSet().primary],
-                        opacity: busy() ? opacity.disabled : 1,
+                        opacity:
+                          busy() && busyAction() !== "confirm-draft"
+                            ? opacity.disabled
+                            : 1,
                         cursor: busy() ? "default" : "pointer",
                       }}
                     >
-                      <KubaiIcon name="check" sm tone="buttonInk" />
+                      <If
+                        when={busyAction() === "confirm-draft"}
+                        else={<KubaiIcon name="check" sm tone="buttonInk" />}
+                      >
+                        <NextSpinner
+                          tone="buttonInk"
+                          testID="next-inbox-draft-confirm-spinner"
+                        />
+                      </If>
                       <NextText
                         variant="small"
                         tone="buttonInk"
@@ -1633,13 +1874,23 @@ export function NextInboxPreview(props: {
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
+                        gap: space[4],
                         height: control.md,
                         paddingHorizontal: space[12],
                         borderRadius: radius.md,
-                        opacity: busy() ? opacity.disabled : 1,
+                        opacity:
+                          busy() && busyAction() !== "discard-draft"
+                            ? opacity.disabled
+                            : 1,
                         cursor: busy() ? "default" : "pointer",
                       }}
                     >
+                      <If when={busyAction() === "discard-draft"}>
+                        <NextSpinner
+                          tone="red"
+                          testID="next-inbox-draft-discard-spinner"
+                        />
+                      </If>
                       <NextText
                         variant="small"
                         tone="red"
@@ -1776,131 +2027,18 @@ export function NextInboxPreview(props: {
             </View>
           </If>
 
-          {/* Variant 5: Routine Alert / Report */}
-          <If when={props.item.variant === "routine"}>
-            <View
-              testID="next-inbox-routine-controls"
-              style={{ gap: space[12] }}
-            >
-              {/* Latest run headline */}
-              <If when={routineLatest()}>
-                {(latest) => (
-                  <View style={{ ...row, gap: space[8] }}>
-                    <If when={latest().status === "failed"}>
-                      <KubaiIcon name="warning" sm />
-                    </If>
-                    <NextText
-                      variant="body"
-                      weight={weight.medium}
-                      tone={latest().status === "failed" ? "red" : "ink"}
-                    >
-                      {latest().status === "failed"
-                        ? (latest().title ?? uiText("pendingRunFailed"))
-                        : (latest().title ?? uiText("noReport"))}
-                    </NextText>
-                  </View>
-                )}
-              </If>
-
-              {/* Full Markdown report or error from routines.<id> subscription */}
-              <If when={routineFullRun()?.report ?? routineFullRun()?.error}>
-                {(content) => (
-                  <View
-                    testID="next-inbox-routine-report"
-                    style={{
-                      paddingVertical: space[12],
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.lg,
-                      ...nextElevation(c()).surfaceStyle,
-                    }}
-                  >
-                    <NextMarkdown
-                      text={{ text: content() }}
-                      variant="small"
-                      selectable
-                    />
-                  </View>
-                )}
-              </If>
-
-              {/* Recent runs list when multiple reports/failures exist */}
-              <If when={routineRecent().length > 1}>
-                <View style={{ gap: space[4] }}>
-                  <NextText variant="caption" tone="muted">
-                    {uiText("pendingRoutineReports")}
-                  </NextText>
-                  <Each of={routineRecent()} key={(item) => item.id}>
-                    {(runItem) => (
-                      <View
-                        role="button"
-                        onPress={() => props.onOpenRoutines()}
-                        hoverStyle={{
-                          backgroundColor: nextElevation(c()).cardHover,
-                        }}
-                        style={{
-                          ...row,
-                          gap: space[8],
-                          paddingVertical: space[4],
-                          paddingHorizontal: space[8],
-                          borderRadius: radius.md,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <NextText variant="caption" tone="muted" mono>
-                          {routineTime(runItem().startedAt)}
-                        </NextText>
-                        <NextText
-                          variant="small"
-                          tone={runItem().status === "failed" ? "red" : "ink"}
-                          lines={1}
-                          style={{ flex: 1 }}
-                        >
-                          {runItem().title ??
-                            (runItem().status === "failed"
-                              ? uiText("pendingRunFailed")
-                              : uiText("noReport"))}
-                        </NextText>
-                      </View>
-                    )}
-                  </Each>
-                </View>
-              </If>
-
-              <View style={{ ...row, gap: space[8], paddingTop: space[4] }}>
-                <View
-                  testID="next-inbox-routine-seen"
-                  role="button"
-                  accessibilityState={{
-                    disabled: busy(),
-                    busy: busyAction() === "seen",
-                  }}
-                  onPress={() => void markRoutineSeen()}
-                  hoverStyle={busy() ? undefined : { opacity: opacity.hover }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    ...row,
-                    gap: space[4],
-                    height: control.md,
-                    paddingHorizontal: space[12],
-                    borderRadius: radius.md,
-                    backgroundColor: c().button,
-                    boxShadow: [...shadowSet().primary],
-                    opacity: busy() ? opacity.disabled : 1,
-                    cursor: busy() ? "default" : "pointer",
-                  }}
-                >
-                  <KubaiIcon name="check" sm tone="buttonInk" />
-                  <NextText
-                    variant="small"
-                    tone="buttonInk"
-                    weight={weight.strong}
-                  >
-                    {text("nextMarkRead")}
-                  </NextText>
-                </View>
-              </View>
-            </View>
-          </If>
+          {/* Variant 6: Routine Alert / Report */}
+          <Each of={routineItems()} key={(it) => it.routine.id}>
+            {(routineItem) => (
+              <InboxRoutinePreviewBody
+                item={routineItem()}
+                busy={busy()}
+                busyAction={busyAction()}
+                onMarkSeen={() => void markRoutineSeen()}
+                onOpenRoutines={props.onOpenRoutines}
+              />
+            )}
+          </Each>
         </View>
       </NextScroll>
 

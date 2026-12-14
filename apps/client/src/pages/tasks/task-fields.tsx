@@ -1,9 +1,14 @@
 import type { BoardTaskDetail } from "@eta/client-contracts";
 import type { JSX, TextStyle } from "nsh";
 import type { TaskDetailState } from "./task-detail-state";
-import { MAX_ATTACHMENTS } from "@eta/client-contracts";
-import { docToDraft, isBlankDoc } from "@eta/client-contracts/composer-doc";
-import { cleanup, effect, signal, View } from "nsh";
+import { signal, View } from "nsh";
+import {
+  commentFilesKey,
+  createTaskCommentInput,
+  openCommentFiles,
+  openTaskCommentDraft,
+  TaskCommentInputField,
+} from "../../app/task-comment-input";
 import {
   Button,
   colors,
@@ -16,16 +21,6 @@ import {
   textFaces,
 } from "../../components";
 import { CheckControl } from "../../components/check-control";
-import {
-  attachment,
-  chatText,
-  draft,
-  limit,
-  mention,
-  openDocDraft,
-  serialize,
-  submitKeys,
-} from "../../components/eta-editor";
 import { touchScreen } from "../../components/menu";
 import { Spinner } from "../../components/spinner";
 import { StatusDot } from "../../components/status-dot";
@@ -40,12 +35,6 @@ import {
 } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
-import {
-  commentDraftKey as draftKey,
-  commentFilesKey as filesKey,
-  taskMentionMembers,
-} from "../../shared/comment-route";
-import { openCommentFiles } from "./comment-files";
 import { useCommentRoute } from "./comment-route";
 import { ActorName } from "./creator";
 import { activeExternalWait, externalWaitPhase, taskMoment } from "./facts";
@@ -65,150 +54,6 @@ const fieldLabelWidth = 68;
 /** The comment box's foot, under the editor: `regular` is the chat composer's (composer.tsx). */
 const footHeight = { compact: 28, regular: 32, phone: 40 } as const;
 
-/**
- * The comment box: the chat's text (`chatText`: Markdown as you type, code blocks, long pastes
- * folded) with `@` for the task's agents and a draft kept per task. Its keys are the chat's: ⏎ or
- * the Comment button posts, ⇧⏎ is a new line (in a list or a code block ⏎ is theirs, as in the
- * chat). No files: a task's comment carries text only.
- */
-function useCommentEditor(
-  state: TaskDetailState,
-  origin: string | undefined,
-  /** Sent as a note: it wakes nobody (#790). */
-  note: () => boolean,
-) {
-  const host = useHost();
-  const { post, posting, task } = state;
-  const store = openDocDraft(draftKey(origin, state.id));
-  const files = openCommentFiles(filesKey(origin, state.id));
-  const takesFiles = () => host.can("tasks.attach");
-  const uploads = files.uploads(host, state.id);
-  const files$ = attachment({ uploads, blocked: () => !takesFiles() });
-  const limits = limit();
-  const out = serialize(uploads);
-  // Upload states change without the document changing: re-read them for the Comment button.
-  effect(() => {
-    files.queue.states();
-    out.refresh();
-  });
-  // The task's own agents first (its executor, who ran in it, who spoke on it), then the others.
-  const members = () => {
-    const item = task();
-    const conversation = item?.conversationId
-      ? host.conversation(item.conversationId)
-      : undefined;
-    return taskMentionMembers({
-      task: item,
-      activity: state.activity(),
-      agents: host.agents(),
-      projects: host.projects(),
-      conversation,
-    });
-  };
-  const editor = chatText.createEditor({
-    doc: store.doc(),
-    plugins: [
-      submitKeys({ onSubmit: () => void submit() }),
-      mention({ members, describe: () => uiText("askForAReply") }),
-      files$,
-      draft({ save: store.save }),
-      limits,
-      out,
-    ],
-  });
-  const disabled = () => {
-    const now = out.state();
-    return (
-      posting() ||
-      now.blank ||
-      now.uploading > 0 ||
-      now.failed > 0 ||
-      now.files > MAX_ATTACHMENTS ||
-      limits.tooLong()
-    );
-  };
-  let alive = true;
-  cleanup(() => {
-    alive = false;
-  });
-  /**
-   * Posts what is in the box, and empties it as the comment goes (its draft and files with it):
-   * the comment is on the timeline then, so its words are not left in the box too. If the host
-   * refuses it, the box takes it back as it was (words, mentions, files): alone if the box is
-   * still empty, else above what was written since, which stays. The toast's Retry posts it again
-   * and, if the box holds just what came back, empties the box again.
-   */
-  async function submit() {
-    if (disabled()) return;
-    const sent = out.read();
-    const doc = editor.doc();
-    // Whether the comment's words are in the box, and how the box was when they came back: a
-    // retry takes them out again only if the box is as it came back (else they are being edited).
-    let inBox = true;
-    let returned: string | undefined;
-    await post(
-      sent.text,
-      sent.mentions,
-      sent.attachments,
-      {
-        sent() {
-          if (!inBox) return;
-          if (!alive) {
-            // The box is gone, and its draft still holds the comment that came back: it goes.
-            if (JSON.stringify(store.doc()) === JSON.stringify(doc)) {
-              store.save({ type: "doc", content: [{ type: "paragraph" }] });
-              inBox = false;
-            }
-            return;
-          }
-          if (
-            returned !== undefined &&
-            JSON.stringify(editor.doc()) !== returned
-          )
-            return;
-          editor.clear();
-          inBox = false;
-        },
-        failed() {
-          if (inBox) return;
-          inBox = true;
-          if (!alive) {
-            // The box is gone: its draft takes the comment back, for when it opens again.
-            const saved = store.doc();
-            if (!saved || isBlankDoc(saved)) store.save(doc);
-            return;
-          }
-          if (isBlankDoc(editor.doc())) editor.setDoc(doc);
-          else editor.insert(doc.content ?? [], 0);
-          returned = JSON.stringify(editor.doc());
-        },
-        done() {
-          if (!alive) return;
-          // The uploads it carried are its own now; ones added to the box since stay there (and
-          // while one of those is still uploading the queue is left as it is).
-          const now = out.state();
-          if (now.uploading > 0 || now.failed > 0) return;
-          files.sent(
-            host,
-            state.id,
-            sent.attachments.map((file) => file.id),
-            out.read().attachments,
-          );
-        },
-      },
-      note() ? false : undefined,
-    );
-  }
-  /** ＋: pick files from the device. */
-  const pick = () => void host.action(() => files$.pick(editor));
-  /** The agents the draft @mentions now, read again as it changes. */
-  const mentions = () => {
-    out.state();
-    return docToDraft(editor.doc()).mentions;
-  };
-  return { editor, submit, disabled, limits, pick, takesFiles, mentions };
-}
-
 export function TaskCommentBox(props: {
   state: TaskDetailState;
   /** The chat's task panel: the box `inset` in from its sides, the hint drawn by the panel. */
@@ -216,8 +61,8 @@ export function TaskCommentBox(props: {
 }) {
   const host = useHost();
   const origin = host.address()?.origin;
-  const store = openDocDraft(draftKey(origin, props.state.id));
-  const files = openCommentFiles(filesKey(origin, props.state.id));
+  const store = openTaskCommentDraft(origin, props.state.id);
+  const files = openCommentFiles(commentFilesKey(origin, props.state.id));
   const c = colors();
   const phone = () => props.state.phone();
   return (
@@ -244,7 +89,8 @@ export function TaskCommentBox(props: {
           <TaskQuestions state={props.state} />
           <CommentBox
             state={props.state}
-            origin={origin}
+            store={store}
+            files={files}
             phone={phone()}
             hint={props.panelInset === undefined || phone()}
           />
@@ -260,7 +106,8 @@ export function TaskCommentBox(props: {
  */
 function CommentBox(props: {
   state: TaskDetailState;
-  origin: string | undefined;
+  store: ReturnType<typeof openTaskCommentDraft>;
+  files: ReturnType<typeof openCommentFiles>;
   phone: boolean;
   /** The parent's line over the box (the chat's panel draws its own). */
   hint: boolean;
@@ -269,9 +116,17 @@ function CommentBox(props: {
   const type = textFaces();
   const host = useHost();
   const note = signal(false);
-  const { editor, submit, disabled, limits, pick, takesFiles, mentions } =
-    useCommentEditor(props.state, props.origin, note);
-  const preview = useCommentRoute(props.state, mentions, note);
+  const input = createTaskCommentInput({
+    taskId: props.state.id,
+    store: props.store,
+    files: props.files,
+    task: props.state.task,
+    activity: props.state.activity,
+    note,
+    posting: props.state.posting,
+    post: props.state.post,
+  });
+  const preview = useCommentRoute(props.state, input.mentions, note);
   const { posting } = props.state;
   // In the conversation panel (compact): small text and a 28px foot; on a task's page the regular
   // body text and a 32px foot, the chat composer's. The button is 24 in both, 32 on a phone.
@@ -284,7 +139,7 @@ function CommentBox(props: {
       <If when={props.hint}>
         <TaskCommentHint state={props.state} />
       </If>
-      <If when={limits.tooLong()}>
+      <If when={input.tooLong()}>
         <Label tone="warning" variant="caption">
           {uiText("composerTooLong")}
         </Label>
@@ -292,13 +147,13 @@ function CommentBox(props: {
       <View
         style={{
           borderWidth: 1,
-          borderColor: editor.focused() ? c().ink : c().strong,
+          borderColor: input.editor.focused() ? c().ink : c().strong,
           backgroundColor: c().canvas,
           flexShrink: 0,
         }}
       >
-        <chatText.Editor
-          editor={editor}
+        <TaskCommentInputField
+          controller={input}
           label={uiText("comment")}
           placeholder={uiText("commentPlaceholder")}
           minHeight={line() + pad * 2}
@@ -320,11 +175,11 @@ function CommentBox(props: {
             paddingRight: space[4],
           }}
         >
-          <If when={takesFiles()}>
+          <If when={input.takesFiles()}>
             <View
               role="button"
               accessibilityLabel={uiText("attachFiles")}
-              onPress={pick}
+              onPress={input.pick}
               hoverStyle={{ opacity: opacity.muted }}
               focusVisibleStyle={focusRing(c())}
               style={{
@@ -370,13 +225,13 @@ function CommentBox(props: {
             label={uiText("comment")}
             accessibilityLabel={uiText("sendComment")}
             size={props.phone ? control.lg : control.sm}
-            labelTone={disabled() && !posting() ? "muted" : "ink"}
+            labelTone={input.disabled() && !posting() ? "muted" : "ink"}
             // While a comment is on its way the button is busy (#380: a spinner after a moment,
             // shown for a while at least) and takes no press; ⏎ waits the same (`disabled`).
             busy={posting()}
-            disabled={disabled() && !posting()}
+            disabled={input.disabled() && !posting()}
             style={{ paddingHorizontal: props.phone ? space[16] : space[12] }}
-            onPress={() => void submit()}
+            onPress={() => void input.submit()}
           />
         </View>
       </View>

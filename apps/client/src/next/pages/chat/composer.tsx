@@ -1,7 +1,7 @@
 import type { MemberView, MessageView } from "@eta/client-contracts";
 import type { ChatWidth } from "../../../shared/appearance-types";
 import type { Delivery } from "../../../shared/outbox";
-import { View, windowSize } from "nsh";
+import { computed, View, windowSize } from "nsh";
 import {
   ChatInputField,
   createChatInput,
@@ -58,7 +58,8 @@ function NextComposerSession(props: NextComposerProps) {
 
 /**
  * Floating docked desktop Chat composer matching concept v73:
- * - Blocked banner (archived / empty), NextHeldMessages queue/outbox bar, recipient bar
+ * - Floating NextHeldMessages queue/outbox panel anchored above the column,
+ *   blocked banner (archived / empty), recipient bar
  * - Elevated tonal composer card backed by shared eta-editor (`ChatInputField`)
  *   with Markdown list continuation, code blocks, @/# mentions, quotes, drafts, and + attachments.
  */
@@ -102,11 +103,12 @@ function NextComposerBody(
     quote: () => props.quote,
   });
 
-  const recipientNames = () =>
+  const recipientNames = computed(() =>
     input
       .target()
       .ids.map((id) => host.agent(id)?.name ?? id)
-      .join("、");
+      .join("、"),
+  );
 
   const shownSending = () => props.sending ?? input.queuing();
 
@@ -134,6 +136,41 @@ function NextComposerBody(
           gap: space[8],
         }}
       >
+        <View
+          testID="next-held-float"
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: "100%",
+            paddingBottom: space[8],
+            zIndex: 1,
+            pointerEvents: "box-none",
+          }}
+        >
+          <NextHeldMessages
+            messages={props.held ?? []}
+            sending={shownSending()}
+            conversationId={props.conversationId}
+            onPullBack={input.pullBack}
+            onRetry={(id) =>
+              retryOutgoing(
+                props.store,
+                host,
+                props.origin,
+                props.conversationId,
+                id,
+              )
+            }
+            onEdit={input.restore}
+            onDiscard={(id) => {
+              void props.store.edit({ outgoing: input.removeOutgoing(id) });
+              input.editor.focus();
+            }}
+            onSettled={() => input.editor.focus()}
+          />
+        </View>
+
         <If when={props.blocked}>
           <View
             testID="next-composer-blocked"
@@ -186,28 +223,6 @@ function NextComposerBody(
           </View>
         </If>
 
-        <NextHeldMessages
-          messages={props.held ?? []}
-          sending={shownSending()}
-          conversationId={props.conversationId}
-          onPullBack={input.pullBack}
-          onRetry={(id) =>
-            retryOutgoing(
-              props.store,
-              host,
-              props.origin,
-              props.conversationId,
-              id,
-            )
-          }
-          onEdit={input.restore}
-          onDiscard={(id) => {
-            void props.store.edit({ outgoing: input.removeOutgoing(id) });
-            input.editor.focus();
-          }}
-          onSettled={() => input.editor.focus()}
-        />
-
         <If when={isGroup() && props.members.length > 0}>
           <View
             testID="next-recipient-bar"
@@ -227,8 +242,9 @@ function NextComposerBody(
 
             <Each of={props.members} key={(m) => m.agentId}>
               {(member) => {
-                const active = () =>
-                  input.target().ids.includes(member().agentId);
+                const active = computed(() =>
+                  input.target().ids.includes(member().agentId),
+                );
                 const isSteward = () => member().agentId === props.steward;
                 const name = () =>
                   host.agent(member().agentId)?.name ?? member().agentId;
@@ -291,7 +307,9 @@ function NextComposerBody(
         <View
           style={{
             position: "relative",
-            ...nextElevation(c()).popoverStyle,
+            // design-value: stack composer card and its @/# mention popover above the floating queue (zIndex 1)
+            zIndex: 2,
+            ...nextElevation(c()).composerStyle,
             borderRadius: radius.lg,
             paddingTop: space[8],
             paddingHorizontal: space[12],
@@ -302,6 +320,7 @@ function NextComposerBody(
         >
           <ChatInputField
             controller={input}
+            surface="next"
             testID="next-composer-input"
             label={text("nextMessagePlaceholder")}
             placeholder={

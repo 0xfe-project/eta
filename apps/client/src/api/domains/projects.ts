@@ -1,6 +1,5 @@
 import type { ApiTransport } from "../transport";
-import { skipToken } from "@tanstack/query-core";
-import { queryOptions } from "../../query/use-query";
+import { queryOptions, skipToken } from "tanstack-query-nsh";
 import { queryKeys } from "../keys";
 
 export const projectsApi = {

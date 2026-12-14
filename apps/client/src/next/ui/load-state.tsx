@@ -348,10 +348,14 @@ function StateBody(props: {
  */
 export function NextEmptyState(props: NextEmptyStateProps) {
   const size = () => props.size ?? "page";
-  // Read once so a skeleton passed as JSX does not recreate and restart its reveal timer.
-  const loadingEl = computed(() => props.loading);
-  const status = (): EmptyStatus =>
-    props.status ?? props.load?.shown() ?? "empty";
+  const status = computed<EmptyStatus>(
+    () => props.status ?? props.load?.shown() ?? "empty",
+  );
+  // Build once per "loading" visit so NextRevealed timers stay stable while loading,
+  // shimmer cleanups run on exit, and error -> retry -> loading mounts a fresh node.
+  const loadingEl = computed(() =>
+    status() === "loading" ? props.loading : null,
+  );
 
   const resolvedError = (): NextEmptyFailure | null => {
     if (props.error === null) return null;

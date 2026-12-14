@@ -12,6 +12,7 @@ import {
   mcpNameTaken,
 } from "@eta/client-contracts";
 import { effect, signal, View } from "nsh";
+import { useMutation, useQuery } from "tanstack-query-nsh";
 import { mcpApi } from "../../../api/domains/mcp";
 import { useTransport } from "../../../api/transport";
 import {
@@ -31,8 +32,6 @@ import { BackButton } from "../../../components/navigation-buttons";
 import { ToggleSwitch } from "../../../components/toggle-switch";
 import { control, icon, space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
-import { useMutation } from "../../../query/use-mutation";
-import { useQuery } from "../../../query/use-query";
 import { problemText } from "../../../services/problem-text";
 
 import { EntityRow } from "../section";
@@ -100,9 +99,11 @@ export function McpServerForm(props: {
     props.projects.find((item) => item.id === id)?.display ?? id;
 
   effect(() => {
-    const res = fileQuery.result();
-    if (!res.isFetching && res.isError) {
-      outcome.set({ kind: "readFailed", message: problemText(res.error) });
+    if (!fileQuery.isFetching() && fileQuery.isError()) {
+      outcome.set({
+        kind: "readFailed",
+        message: problemText(fileQuery.error()),
+      });
     }
   });
 

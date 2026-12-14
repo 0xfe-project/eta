@@ -1,11 +1,11 @@
 import type { BoardTaskDetail } from "@eta/client-contracts";
 import { WireError } from "@eta/client-contracts/wire";
 import { mount, signal, Text, View } from "nsh";
+import { useMutation, useQuery } from "tanstack-query-nsh";
 import { tasksApi } from "../../src/api/domains/tasks";
+import { etaMutationOptions, queryErrorText } from "../../src/api/eta-query";
 import { useTransport } from "../../src/api/transport";
-import { useMutation } from "../../src/query/use-mutation";
-import { useQuery } from "../../src/query/use-query";
-import { useSubscription } from "../../src/query/use-subscription";
+import { useSubscription } from "../../src/api/use-subscription";
 import { createHost, Host, useHost } from "../../src/services/host";
 
 function Btn(props: { label: string; onPress: () => void }) {
@@ -54,33 +54,41 @@ function MutationsHarness(props: {
 
   const taskSub = useSubscription(() => tasksApi.subscriptions.detail("t1"));
 
-  const globalUpdateMutation = useMutation(() => ({
-    ...tasksApi.mutations.update(transport),
-    invalidates: (_data, vars) => [["counter"], ["scoped", vars.taskId]],
-  }));
+  const globalUpdateMutation = useMutation(() =>
+    etaMutationOptions(transport, {
+      ...tasksApi.mutations.update(transport),
+      invalidates: (_data, vars) => [["counter"], ["scoped", vars.taskId]],
+    }),
+  );
 
-  const arrayInvalidateMutation = useMutation(() => ({
-    mutationFn: async () =>
-      transport.rpc("tasks", "cancelWatch", { taskId: "t1" }),
-    invalidates: [["counter"]],
-    errorPolicy: "inline",
-  }));
+  const arrayInvalidateMutation = useMutation(() =>
+    etaMutationOptions(transport, {
+      mutationFn: async () =>
+        transport.rpc("tasks", "cancelWatch", { taskId: "t1" }),
+      invalidates: [["counter"]],
+      errorPolicy: "inline",
+    }),
+  );
 
-  const inlineMutation = useMutation(() => ({
-    mutationFn: async () => {
-      props.setErrorKind("inline");
-      return transport.rpc("tasks", "cancelWatch", { taskId: "t1" });
-    },
-    errorPolicy: "inline",
-  }));
+  const inlineMutation = useMutation(() =>
+    etaMutationOptions(transport, {
+      mutationFn: async () => {
+        props.setErrorKind("inline");
+        return transport.rpc("tasks", "cancelWatch", { taskId: "t1" });
+      },
+      errorPolicy: "inline",
+    }),
+  );
 
-  const silentMutation = useMutation(() => ({
-    mutationFn: async () => {
-      props.setErrorKind("silentWire");
-      return transport.rpc("tasks", "cancelWatch", { taskId: "t1" });
-    },
-    errorPolicy: "silent",
-  }));
+  const silentMutation = useMutation(() =>
+    etaMutationOptions(transport, {
+      mutationFn: async () => {
+        props.setErrorKind("silentWire");
+        return transport.rpc("tasks", "cancelWatch", { taskId: "t1" });
+      },
+      errorPolicy: "silent",
+    }),
+  );
 
   const detail = () => taskSub.data()?.detail as BoardTaskDetail | undefined;
 
@@ -94,8 +102,8 @@ function MutationsHarness(props: {
       <Text>{`hostError:${host.error()}`}</Text>
       <Text>{`globalPending:${globalUpdateMutation.isPending()}`}</Text>
       <Text>{`globalError:${globalUpdateMutation.isError()}`}</Text>
-      <Text>{`inlineError:${inlineMutation.errorText()}`}</Text>
-      <Text>{`silentError:${silentMutation.errorText()}`}</Text>
+      <Text>{`inlineError:${queryErrorText(inlineMutation.error())}`}</Text>
+      <Text>{`silentError:${queryErrorText(silentMutation.error())}`}</Text>
 
       <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
         <Btn

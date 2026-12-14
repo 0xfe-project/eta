@@ -19,7 +19,10 @@ import { useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { FileScope } from "../../../services/local-files";
-import { collectPendingChatDecisions } from "../../../shared/chat-decisions";
+import {
+  collectPendingChatDecisions,
+  filterOffScreenDecisions,
+} from "../../../shared/chat-decisions";
 import {
   visibleQueueMessages,
   visibleTimelineRows,
@@ -27,6 +30,10 @@ import {
 import { openComposerDraft } from "../../../shared/composer-draft";
 import { latestWindow, paged, shownRows } from "../../../shared/history-window";
 import { keptMessages } from "../../../shared/kept-messages";
+import {
+  rightTabOrder,
+  rightTabsHydrated,
+} from "../../../shared/next-layout-order";
 import { deliveries, outgoingRow, waitsForOf } from "../../../shared/outbox";
 import {
   colors,
@@ -225,9 +232,6 @@ export function NextChatPage(props: {
   const host = useHost();
   const c = colors();
   const text = useText();
-  const rightTab = signal<NextRightTab>(
-    props.dockedTaskId ? "tasks" : "members",
-  );
   const localDockedTaskId = signal(props.dockedTaskId ?? "");
   const dockedTaskId = () =>
     props.onDockedTaskChange ? (props.dockedTaskId ?? "") : localDockedTaskId();
@@ -235,6 +239,17 @@ export function NextChatPage(props: {
     if (props.onDockedTaskChange) props.onDockedTaskChange(taskId);
     else localDockedTaskId.set(taskId);
   };
+  let userPickedRightTab = Boolean(props.dockedTaskId);
+  let syncedStoredRightTab = false;
+  const rightTab = signal<NextRightTab>(
+    props.dockedTaskId ? "tasks" : (rightTabOrder()[0] ?? "members"),
+  );
+  effect(() => {
+    if (syncedStoredRightTab || userPickedRightTab || dockedTaskId()) return;
+    if (!rightTabsHydrated()) return;
+    syncedStoredRightTab = true;
+    rightTab.set(rightTabOrder()[0] ?? "members");
+  });
   const previewArtifact = signal<
     { artifact: ArtifactView; version?: number } | undefined
   >(undefined);
@@ -250,8 +265,14 @@ export function NextChatPage(props: {
   const editingDraft = signal<
     { draft: MessageView; mode: "edit" | "preview" } | undefined
   >(undefined);
+  const quote = signal<{ conversationId: string; text: string } | undefined>(
+    undefined,
+  );
+  const settledMessages = signal<Record<string, MessageView>>({});
+  const visibleMessageIds = signal<ReadonlySet<string> | undefined>(undefined);
   let jumpToken = 0;
   let claimedFocusToken = 0;
+  let hadTimeline = false;
 
   const target = () =>
     props.conversationId ? `conversations.${props.conversationId}` : undefined;
@@ -274,6 +295,10 @@ export function NextChatPage(props: {
       exhaustedHistory.set(false);
       scrollRequest.set(undefined);
       editingDraft.set(undefined);
+      quote.set(undefined);
+      settledMessages.set({});
+      hadTimeline = false;
+      visibleMessageIds.set(undefined);
     }
   });
 
@@ -315,6 +340,34 @@ export function NextChatPage(props: {
     const t = target();
     return t ? host.section<TimelineSection>(t, "timeline") : undefined;
   };
+  hadTimeline = Boolean(timeline());
+  effect(() => {
+    void props.conversationId;
+    const loaded = Boolean(timeline());
+    if (loaded && !hadTimeline) {
+      hadTimeline = true;
+      visibleMessageIds.set(undefined);
+    }
+  });
+  effect(() => {
+    const tlMessages = timeline()?.messages;
+    if (!tlMessages || tlMessages.length === 0) return;
+    const settled = settledMessages();
+    const ids = Object.keys(settled);
+    if (ids.length === 0) return;
+    let changed = false;
+    const next: Record<string, MessageView> = {};
+    for (const id of ids) {
+      const entry = settled[id]!;
+      const live = tlMessages.find((m) => m.id === id);
+      if (live && live.revision >= entry.revision) {
+        changed = true;
+      } else {
+        next[id] = entry;
+      }
+    }
+    if (changed) settledMessages.set(next);
+  });
   const held = () => timeline()?.held ?? [];
   const queued = computed(() => visibleQueueMessages(held()));
   const outbox = computed(() =>
@@ -333,7 +386,7 @@ export function NextChatPage(props: {
     const store = outbox();
     if (!store) return [];
     return deliveries({
-      outgoing: store.value().outgoing,
+      outgoing: store.outgoing(),
       landed: store.landed(),
       shown: shownIds(),
     });
@@ -347,12 +400,12 @@ export function NextChatPage(props: {
     const kind = info()?.kind ?? conversation()?.kind;
     const memberViews = members();
     if (!store || !kind || !memberViews.length || !store.ready()) return;
-    const unplaced = store.value().outgoing.filter((item) => !item.waitsFor);
+    const unplaced = store.outgoing().filter((item) => !item.waitsFor);
     if (!unplaced.length) return;
     const steward = info()?.stewardId ?? conversation()?.stewardId;
     untracked(() =>
       store.edit({
-        outgoing: store.value().outgoing.map((item) =>
+        outgoing: store.outgoing().map((item) =>
           item.waitsFor
             ? item
             : {
@@ -375,21 +428,39 @@ export function NextChatPage(props: {
   );
 
   const keep = keptMessages();
-  const messages = (): MessageView[] => {
+  const messages = computed<MessageView[]>(() => {
     const tl = timeline();
     if (!tl) return [];
-    const base = keep(
-      visibleTimelineRows(windowState(), tl.messages, tl.held ?? []),
+    const settled = settledMessages();
+    const visible = visibleTimelineRows(
+      windowState(),
+      tl.messages,
+      tl.held ?? [],
     );
+    const overlaid =
+      Object.keys(settled).length === 0
+        ? visible
+        : visible.map((row) => {
+            const patched = settled[row.id];
+            return patched && patched.revision >= row.revision ? patched : row;
+          });
+    const base = keep(overlaid);
     const optimistic = windowState().detached
       ? []
       : onTheWay()
           .filter((entry) => entry.waitsFor.length === 0 && !entry.failure)
           .map((entry) => outgoingRow(props.conversationId, entry.message));
     return optimistic.length ? [...base, ...optimistic] : base;
-  };
+  });
 
   function patchWindowMessage(updated: MessageView) {
+    if (updated.conversationId === props.conversationId) {
+      settledMessages.update((prev) => {
+        const existing = prev[updated.id];
+        if (existing && existing.revision > updated.revision) return prev;
+        return { ...prev, [updated.id]: updated };
+      });
+    }
     const current = windowState();
     if (!current.rows.some((r) => r.id === updated.id)) return;
     windowState.set({
@@ -417,6 +488,13 @@ export function NextChatPage(props: {
       publishedDrafts: host.section<MessageView[]>("tasks", "drafts"),
       loadedMessages: messages(),
       historyExhausted: historyExhausted(),
+    }),
+  );
+
+  const offScreenDecisions = computed(() =>
+    filterOffScreenDecisions(pendingDecisions(), {
+      visibleMessageIds: visibleMessageIds(),
+      loadedMessages: messages(),
     }),
   );
 
@@ -473,6 +551,7 @@ export function NextChatPage(props: {
           }),
         );
         if (page && props.conversationId === convId) {
+          visibleMessageIds.set(undefined);
           windowState.set(
             paged(windowState(), page, timeline()?.messages ?? [], {
               toward: "around",
@@ -486,6 +565,7 @@ export function NextChatPage(props: {
         !targetReq.messageId.startsWith("tail:")
       ) {
         if (windowState().detached) {
+          visibleMessageIds.set(undefined);
           windowState.set(latestWindow);
         }
         for (let pageCount = 0; pageCount < 20; pageCount += 1) {
@@ -512,6 +592,7 @@ export function NextChatPage(props: {
             }),
           );
           if (!page || props.conversationId !== convId) break;
+          visibleMessageIds.set(undefined);
           windowState.set(
             paged(currentWindow, page, timeline()?.messages ?? [], {
               toward: "before",
@@ -533,6 +614,7 @@ export function NextChatPage(props: {
   }
 
   function returnToLatest() {
+    visibleMessageIds.set(undefined);
     windowState.set(latestWindow);
     exhaustedHistory.set(false);
     const latest = timeline()?.messages.at(-1);
@@ -568,7 +650,10 @@ export function NextChatPage(props: {
 
   function openDockedTask(taskId: string) {
     setDockedTaskId(taskId);
-    if (taskId) rightTab.set("tasks");
+    if (taskId) {
+      userPickedRightTab = true;
+      rightTab.set("tasks");
+    }
   }
 
   return (
@@ -646,7 +731,7 @@ export function NextChatPage(props: {
             />
 
             <NextPendingJumpBar
-              items={pendingDecisions()}
+              items={offScreenDecisions()}
               chatWidth={props.chatWidth}
               busy={pagingJump()}
               detached={windowState().detached}
@@ -676,6 +761,10 @@ export function NextChatPage(props: {
               onPending={props.onPending}
               onEditDraft={(draft, mode) => editingDraft.set({ draft, mode })}
               onMessageUpdated={patchWindowMessage}
+              onVisibleMessageIds={visibleMessageIds.set}
+              onQuote={(conversationId, text) =>
+                quote.set({ conversationId, text })
+              }
             />
 
             <NextComposer
@@ -716,6 +805,7 @@ export function NextChatPage(props: {
               }}
               held={queued()}
               sending={queuing()}
+              quote={quote()}
               disabled={!props.conversationId}
             />
           </If>
@@ -723,7 +813,10 @@ export function NextChatPage(props: {
 
         <NextRightSidebar
           tab={rightTab()}
-          onTabChange={rightTab.set}
+          onTabChange={(next) => {
+            userPickedRightTab = true;
+            rightTab.set(next);
+          }}
           captain={isCaptainConversation()}
           conversationId={props.conversationId}
           conversationName={conversation()?.name ?? text("chat")}

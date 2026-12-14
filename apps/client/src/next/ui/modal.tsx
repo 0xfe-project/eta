@@ -2,6 +2,7 @@ import type { JSX, ViewStyle } from "nsh";
 import { cleanup, Overlay, signal, View } from "nsh";
 import { createDismissable } from "../../shared/dismissable";
 import { fade, fadeIn, fadeOut, motion, passing } from "../../shared/motion";
+import { NotificationDepth } from "../../shared/notification-depth";
 import {
   colors,
   fill,
@@ -18,6 +19,7 @@ import {
   weight,
 } from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
+import { NextNotificationHost } from "./notifications";
 import { NextScroll } from "./scroll";
 import { NextText } from "./text";
 
@@ -68,144 +70,188 @@ export function Modal(props: {
     enabled: () => props.dismissible !== false && !leaving(),
   });
 
+  const parentDepth = NotificationDepth();
+  const modalDepth = () => parentDepth() + 1;
+
   return (
-    <Overlay style={fill}>
-      <View
-        style={{
-          ...fill,
-          zIndex: layer.modal,
-          alignItems: "center",
-          justifyContent: "center",
-          padding: space[24],
-        }}
-      >
-        <View
-          style={{
-            ...fill,
-            backgroundColor: el().scrim,
-            ...shade.style(),
-            pointerEvents: leaving() ? "none" : "auto",
-          }}
-          onPress={props.dismissible === false ? undefined : close}
-        />
-        <View
-          testID={props.testID}
-          role="dialog"
-          accessibilityLabel={props.title}
-          style={{
-            width: props.width ?? defaultModalWidth,
-            maxWidth: "100%",
-            // design-value: concept v73 .modal-dialog max-height is 82vh
-            maxHeight: props.panelStyle?.height !== undefined ? "100%" : "82%",
-            ...el().popoverStyle,
-            borderRadius: radius.lg,
-            overflow: "hidden",
-            ...props.panelStyle,
-            ...lift.style(),
-            pointerEvents: leaving() ? "none" : "auto",
-          }}
-        >
+    <>
+      <Overlay style={fill}>
+        <NotificationDepth.Provider value={modalDepth}>
           <View
             style={{
-              ...row,
-              justifyContent: "space-between",
-              gap: space[12],
-              paddingTop: space[16],
-              paddingHorizontal: space[20],
-              paddingBottom: space[12],
-              flexShrink: 0,
+              ...fill,
+              zIndex: layer.modal,
+              alignItems: "center",
+              justifyContent: "center",
+              padding: space[24],
             }}
           >
-            <View style={{ ...row, flex: 1, minWidth: 0, gap: space[12] }}>
-              {props.headerLeading}
-              <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                <NextText variant="body" weight={weight.strong} lines={1}>
-                  {props.title}
-                </NextText>
-                <If when={props.subtitle}>
-                  {(sub) => (
-                    <NextText
-                      variant={props.subtitleMono ? "caption" : "small"}
-                      tone="muted"
-                      mono={props.subtitleMono}
-                      lines={1}
-                    >
-                      {sub()}
+            <View
+              style={{
+                ...fill,
+                backgroundColor: el().scrim,
+                ...shade.style(),
+                pointerEvents: leaving() ? "none" : "auto",
+              }}
+              onPress={props.dismissible === false ? undefined : close}
+            />
+            <View
+              testID={props.testID}
+              role="dialog"
+              accessibilityLabel={props.title}
+              style={{
+                width: props.width ?? defaultModalWidth,
+                maxWidth: "100%",
+                // design-value: concept v73 .modal-dialog max-height is 82vh
+                maxHeight:
+                  props.panelStyle?.height !== undefined ? "100%" : "82%",
+                ...el().popoverStyle,
+                borderRadius: radius.lg,
+                overflow: "hidden",
+                ...props.panelStyle,
+                ...lift.style(),
+                pointerEvents: leaving() ? "none" : "auto",
+              }}
+            >
+              <View
+                style={{
+                  ...row,
+                  justifyContent: "space-between",
+                  gap: space[12],
+                  paddingTop: space[16],
+                  paddingHorizontal: space[20],
+                  paddingBottom: space[12],
+                  flexShrink: 0,
+                }}
+              >
+                <View style={{ ...row, flex: 1, minWidth: 0, gap: space[12] }}>
+                  {props.headerLeading}
+                  <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                    <NextText variant="body" weight={weight.strong} lines={1}>
+                      {props.title}
                     </NextText>
-                  )}
-                </If>
+                    <If when={props.subtitle}>
+                      {(sub) => (
+                        <NextText
+                          variant={props.subtitleMono ? "caption" : "small"}
+                          tone="muted"
+                          mono={props.subtitleMono}
+                          lines={1}
+                        >
+                          {sub()}
+                        </NextText>
+                      )}
+                    </If>
+                  </View>
+                </View>
+                <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+                  {props.headerActions}
+                  <If when={props.dismissible !== false}>
+                    <View
+                      role="button"
+                      accessibilityLabel="Close"
+                      onPress={close}
+                      hoverStyle={{ backgroundColor: el().cardHover }}
+                      focusVisibleStyle={focusRing(c())}
+                      style={{
+                        width: control.sm,
+                        height: control.sm,
+                        borderRadius: radius.md,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <KubaiIcon name="close" sm />
+                    </View>
+                  </If>
+                </View>
               </View>
-            </View>
-            <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-              {props.headerActions}
-              <If when={props.dismissible !== false}>
-                <View
-                  role="button"
-                  accessibilityLabel="Close"
-                  onPress={close}
-                  hoverStyle={{ backgroundColor: el().cardHover }}
-                  focusVisibleStyle={focusRing(c())}
+              <If
+                when={props.scroll !== false}
+                else={
+                  <View
+                    style={{
+                      flex: 1,
+                      minHeight: 0,
+                      paddingHorizontal: space[20],
+                      paddingBottom: space[16],
+                    }}
+                  >
+                    {props.children}
+                  </View>
+                }
+              >
+                <NextScroll
                   style={{
-                    width: control.sm,
-                    height: control.sm,
-                    borderRadius: radius.md,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    cursor: "pointer",
+                    flexGrow: props.panelStyle?.height ? 1 : 0,
+                    flexShrink: 1,
+                    minHeight: 0,
+                    paddingHorizontal: space[20],
+                    paddingBottom: space[16],
+                  }}
+                  scrollbar={false}
+                >
+                  {props.children}
+                </NextScroll>
+              </If>
+              <If when={props.footer}>
+                <View
+                  style={{
+                    ...row,
+                    justifyContent: "space-between",
+                    gap: space[8],
+                    paddingVertical: space[12],
+                    paddingHorizontal: space[20],
+                    backgroundColor: el().recessed,
+                    borderTopWidth: el().isDark ? border.hair : 0,
+                    borderColor: el().surfaceBorder,
+                    flexShrink: 0,
                   }}
                 >
-                  <KubaiIcon name="close" sm />
+                  {props.footer}
                 </View>
               </If>
             </View>
           </View>
-          <If
-            when={props.scroll !== false}
-            else={
-              <View
-                style={{
-                  flex: 1,
-                  minHeight: 0,
-                  paddingHorizontal: space[20],
-                  paddingBottom: space[16],
-                }}
-              >
-                {props.children}
-              </View>
-            }
-          >
-            <NextScroll
-              style={{
-                flexGrow: props.panelStyle?.height ? 1 : 0,
-                flexShrink: 1,
-                minHeight: 0,
-                paddingHorizontal: space[20],
-                paddingBottom: space[16],
-              }}
-              scrollbar={false}
-            >
-              {props.children}
-            </NextScroll>
-          </If>
-          <If when={props.footer}>
-            <View
-              style={{
-                ...row,
-                justifyContent: "space-between",
-                gap: space[8],
-                paddingVertical: space[12],
-                paddingHorizontal: space[20],
-                backgroundColor: el().recessed,
-                borderTopWidth: el().isDark ? border.hair : 0,
-                borderColor: el().surfaceBorder,
-                flexShrink: 0,
-              }}
-            >
-              {props.footer}
-            </View>
-          </If>
-        </View>
-      </View>
-    </Overlay>
+        </NotificationDepth.Provider>
+      </Overlay>
+      <NextNotificationHost active={!leaving()} depth={modalDepth()} />
+    </>
+  );
+}
+
+/**
+ * Full-window Next UI overlay wrapper that lifts `NotificationDepth` and mounts
+ * `NextNotificationHost` above its layer so global toasts, progress cards, and host errors
+ * stay visible and interactive over full-screen overlays (lightbox, host restart, app update).
+ */
+export function NextFullscreenOverlay(props: {
+  active?: boolean;
+  zIndex?: number;
+  dismissible?: boolean;
+  overFocused?: boolean;
+  onDismiss?: () => void;
+  children?: JSX.Element;
+}) {
+  const parentDepth = NotificationDepth();
+  const overlayDepth = () => parentDepth() + 1;
+  createDismissable({
+    onDismiss: () => props.onDismiss?.(),
+    enabled: () => Boolean(props.dismissible && props.onDismiss),
+    overFocused: props.overFocused,
+  });
+  return (
+    <>
+      <Overlay style={{ ...fill, zIndex: props.zIndex ?? layer.modal }}>
+        <NotificationDepth.Provider value={overlayDepth}>
+          {props.children}
+        </NotificationDepth.Provider>
+      </Overlay>
+      <NextNotificationHost
+        active={props.active !== false}
+        depth={overlayDepth()}
+      />
+    </>
   );
 }

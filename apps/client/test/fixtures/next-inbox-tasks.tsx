@@ -402,6 +402,34 @@ function Fixture() {
     },
   ];
 
+  const detail814: BoardTaskDetail = {
+    ...taskBlocked,
+    description: "Verify Windows signing configuration.",
+    projectId: "proj-1",
+    originConversationId: "conv-eta",
+    children: [],
+    artifacts: [],
+    runs: [
+      {
+        id: "run-814-1",
+        agentId: "neon",
+        status: "failed",
+        queueReason: null,
+        machineId: "m-1",
+        sessionId: "sess-neon",
+        continuesRunId: null,
+        workspace: "/tmp/worktree-814",
+        nudged: false,
+        error: "Signing certificate validation failed",
+        createdAt: fiveMinsAgo - 120_000,
+        startedAt: fiveMinsAgo - 120_000,
+        finishedAt: fiveMinsAgo - 100_000,
+      },
+    ],
+  } as unknown as BoardTaskDetail;
+
+  const activity814: TaskActivityView[] = [];
+
   host.state.update((s) => ({
     ...s,
     status: "open",
@@ -485,6 +513,11 @@ function Fixture() {
       },
       "tasks.task-810": {
         sections: { task: detail810, activity: activity810 },
+        revisions: {},
+        version: 0,
+      },
+      "tasks.task-814": {
+        sections: { task: detail814, activity: activity814 },
         revisions: {},
         version: 0,
       },

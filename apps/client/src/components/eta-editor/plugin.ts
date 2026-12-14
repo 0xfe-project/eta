@@ -6,6 +6,7 @@ import type {
   RichEditorPlugin,
   RichExtension,
   RichExtensionClass,
+  RichNodeViewProps,
   RichPluginSpec,
   TextViewCodeAction,
   TextViewCustomNode,
@@ -21,6 +22,8 @@ interface EditorPart {
   rich?: boolean;
   /** What it draws in the text's own layer (a code block's header), scrolling with it. */
   contentLayer?: (editor: EtaEditorHandle) => JSX.Element;
+  /** Node view renderers by node type name (dispatched via `EtaNodeView`). */
+  nodeViews?: Record<string, (props: RichNodeViewProps) => JSX.Element>;
   /** Extensions: node types (with their views), keys and kernel plugins, by priority; made per
    * editor when they depend on it (`rich`: keys for nodes only formatted text has). */
   extensions?:

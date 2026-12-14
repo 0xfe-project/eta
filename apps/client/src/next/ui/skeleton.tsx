@@ -2,7 +2,14 @@ import type { JSX, ViewStyle } from "nsh";
 import { cleanup, createMotion, effect, reduceMotion, View } from "nsh";
 import { shownWhile } from "../../shared/pending";
 import { colors, nextElevation, row } from "../../shared/theme";
-import { avatar, icon, opacity, radius, space } from "../../shared/tokens";
+import {
+  avatar,
+  border,
+  icon,
+  opacity,
+  radius,
+  space,
+} from "../../shared/tokens";
 
 const barHeight = { line: 12, title: 20, row: 36, reply: 36 } as const;
 const barWidth = {
@@ -167,6 +174,36 @@ export function NextMessagesSkeleton(props: {
           <NextSkeletonBar width={barWidth.reply} height={barHeight.reply} />
         </View>
         <MessageBars width={barWidth.reply} />
+      </View>
+    </NextRevealed>
+  );
+}
+
+/** Loading · inline quote / source context: compact tonal bars inside a left-bordered quote slot. */
+export function NextQuoteSkeleton(props: {
+  label: string;
+  testID?: string;
+  style?: ViewStyle;
+}) {
+  const c = colors();
+  return (
+    <NextRevealed>
+      <View
+        testID={props.testID}
+        role="progressbar"
+        accessibilityLabel={props.label}
+        accessibilityState={{ busy: true }}
+        style={{
+          gap: space[8],
+          paddingLeft: space[12],
+          borderLeftWidth: border.thick,
+          borderColor: c().border,
+          ...props.style,
+        }}
+      >
+        <NextSkeletonBar width={barWidth.meta} height={barHeight.line} />
+        <NextSkeletonBar width={barWidth.message} height={barHeight.line} />
+        <NextSkeletonBar width={barWidth.reply} height={barHeight.line} />
       </View>
     </NextRevealed>
   );

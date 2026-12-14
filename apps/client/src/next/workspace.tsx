@@ -25,6 +25,7 @@ import {
   iconVariantPreference,
   setActiveIconVariant,
 } from "../app/appearance-preferences";
+import { NextEditorSkinScope } from "../app/editor-skin";
 import { useText } from "../i18n";
 import { follow, useHost } from "../services/host";
 import { link, workspaceLocation } from "../shared/routes";
@@ -70,6 +71,8 @@ export interface NextWorkspaceProps {
   onSwitchHost?: (address: HostAddress) => void;
   phoneSetupDismissedFor?: string;
   onDismissPhoneSetup?: (origin: string) => void;
+  /** When `true`, `App.tsx` owns the global `NextClientUpdateNotice` strip across pre-workspace and workspace states. */
+  updateNoticeManaged?: boolean;
 }
 
 /**
@@ -301,143 +304,147 @@ export function NextWorkspace(props: NextWorkspaceProps) {
       : conversation();
 
   return (
-    <View
-      testID="next-workspace"
-      style={{
-        ...grow,
-        backgroundColor: c().canvas,
-      }}
-    >
-      <If when={host.disconnected()}>
-        <NextReconnectingBanner
-          onReconnect={() => host.reconnect()}
-          onConnect={props.onConnect}
-        />
-      </If>
-
+    <NextEditorSkinScope>
       <View
+        testID="next-workspace"
         style={{
-          ...row,
           ...grow,
-          alignItems: "stretch",
-          minHeight: 0,
+          backgroundColor: c().canvas,
         }}
       >
-        <If when={page() !== "settings"}>
-          <NextSidebar
-            page={page()}
-            selectedConversation={conversation()}
-            collapsed={collapsed()}
-            onToggleCollapse={() => collapsed.set(!collapsed())}
-            onNavigate={navigate}
-            onSelectConversation={selectConversation}
-            onCreateGroup={() => newGroup.set(true)}
-            onSearch={() => searching.set(true)}
-            onSwitchHost={props.onSwitchHost}
-            onAddHost={props.onConnect}
-            onManageHosts={() => openSettings("hosts")}
+        <If when={host.disconnected()}>
+          <NextReconnectingBanner
+            onReconnect={() => host.reconnect()}
+            onConnect={props.onConnect}
           />
         </If>
 
-        <If when={page() === "chat" || page() === "captain"}>
-          <NextChatPage
-            conversationId={activeChatConversation()}
-            chatWidth={props.chatWidth}
-            dockedTaskId={dockedTask()}
-            focusMessage={chatFocus()}
-            onDockedTaskChange={dockedTask.set}
-            onNavigateCaptain={() => navigate("captain")}
-            onNewConversation={() => newGroup.set(true)}
-            onPending={openPending}
+        <View
+          style={{
+            ...row,
+            ...grow,
+            alignItems: "stretch",
+            minHeight: 0,
+          }}
+        >
+          <If when={page() !== "settings"}>
+            <NextSidebar
+              page={page()}
+              selectedConversation={conversation()}
+              collapsed={collapsed()}
+              onToggleCollapse={() => collapsed.set(!collapsed())}
+              onNavigate={navigate}
+              onSelectConversation={selectConversation}
+              onCreateGroup={() => newGroup.set(true)}
+              onSearch={() => searching.set(true)}
+              onSwitchHost={props.onSwitchHost}
+              onAddHost={props.onConnect}
+              onManageHosts={() => openSettings("hosts")}
+            />
+          </If>
+
+          <If when={page() === "chat" || page() === "captain"}>
+            <NextChatPage
+              conversationId={activeChatConversation()}
+              chatWidth={props.chatWidth}
+              dockedTaskId={dockedTask()}
+              focusMessage={chatFocus()}
+              onDockedTaskChange={dockedTask.set}
+              onNavigateCaptain={() => navigate("captain")}
+              onNewConversation={() => newGroup.set(true)}
+              onPending={openPending}
+            />
+          </If>
+          <If when={page() === "pending"}>
+            <NextInboxPage
+              initialFocus={focusedInbox()}
+              onOpenTaskInChat={openTaskInChat}
+              onOpenConversation={selectConversation}
+              onOpenTaskPage={openTaskPage}
+              onOpenRoutines={() => navigate("routines")}
+            />
+          </If>
+          <If when={page() === "tasks"}>
+            <NextTasksPage
+              initialTaskId={focusedTask()}
+              onOpenTaskInChat={openTaskInChat}
+            />
+          </If>
+          <If when={page() === "routines"}>
+            <AutomationsPage headerTrailing={headerControls()} />
+          </If>
+          <If when={page() === "plugins"}>
+            <View style={{ ...grow, backgroundColor: c().canvas }}>
+              <PluginsPage onSettings={() => openSettings("plugins")} />
+            </View>
+          </If>
+          <If when={page() === "usage"}>
+            <View style={{ ...grow, backgroundColor: c().canvas }}>
+              <UsagePage onOpenModelServices={() => openSettings("models")} />
+            </View>
+          </If>
+          <If when={page() === "settings"}>
+            <NextSettingsPage
+              initialSection={settingsSection()}
+              theme={props.theme}
+              onTheme={props.onTheme}
+              paletteId={props.paletteId}
+              onPalette={props.onPalette}
+              flavor={props.flavor}
+              onFlavor={props.onFlavor}
+              chatWidth={props.chatWidth}
+              onChatWidth={props.onChatWidth}
+              chatRail={props.chatRail}
+              onChatRail={props.onChatRail}
+              onFonts={props.onFonts}
+              uiVersion={props.uiVersion}
+              onUiVersion={props.onUiVersion}
+              iconVariant={props.iconVariant ?? iconVariantPreference()}
+              onIconVariant={props.onIconVariant ?? setActiveIconVariant}
+              notifications={props.notifications}
+              onConnect={props.onConnect}
+              onSwitchHost={props.onSwitchHost}
+              onNavigatePlugins={() => navigate("plugins")}
+              onBack={() => navigate(previousPage())}
+            />
+          </If>
+        </View>
+
+        <If when={!props.updateNoticeManaged}>
+          <NextClientUpdateNotice />
+        </If>
+
+        <If when={searching()}>
+          <NextSearchPalette
+            onClose={() => searching.set(false)}
+            onGroup={selectConversation}
+            onTask={openTaskPage}
+            onMessage={(conversationId) => selectConversation(conversationId)}
+            onAgent={openAgent}
+            onArtifact={previewArtifact.set}
+            onAction={runAction}
+            onCreateTask={() => openTaskPage()}
           />
         </If>
-        <If when={page() === "pending"}>
-          <NextInboxPage
-            initialFocus={focusedInbox()}
-            onOpenTaskInChat={openTaskInChat}
-            onOpenConversation={selectConversation}
-            onOpenTaskPage={openTaskPage}
-            onOpenRoutines={() => navigate("routines")}
-          />
+
+        <If when={previewArtifact()}>
+          {(artifact) => (
+            <ArtifactPreviewModal
+              artifact={artifact()}
+              onClose={() => previewArtifact.set(undefined)}
+            />
+          )}
         </If>
-        <If when={page() === "tasks"}>
-          <NextTasksPage
-            initialTaskId={focusedTask()}
-            onOpenTaskInChat={openTaskInChat}
-          />
-        </If>
-        <If when={page() === "routines"}>
-          <AutomationsPage headerTrailing={headerControls()} />
-        </If>
-        <If when={page() === "plugins"}>
-          <View style={{ ...grow, backgroundColor: c().canvas }}>
-            <PluginsPage onSettings={() => openSettings("plugins")} />
-          </View>
-        </If>
-        <If when={page() === "usage"}>
-          <View style={{ ...grow, backgroundColor: c().canvas }}>
-            <UsagePage onOpenModelServices={() => openSettings("models")} />
-          </View>
-        </If>
-        <If when={page() === "settings"}>
-          <NextSettingsPage
-            initialSection={settingsSection()}
-            theme={props.theme}
-            onTheme={props.onTheme}
-            paletteId={props.paletteId}
-            onPalette={props.onPalette}
-            flavor={props.flavor}
-            onFlavor={props.onFlavor}
-            chatWidth={props.chatWidth}
-            onChatWidth={props.onChatWidth}
-            chatRail={props.chatRail}
-            onChatRail={props.onChatRail}
-            onFonts={props.onFonts}
-            uiVersion={props.uiVersion}
-            onUiVersion={props.onUiVersion}
-            iconVariant={props.iconVariant ?? iconVariantPreference()}
-            onIconVariant={props.onIconVariant ?? setActiveIconVariant}
-            notifications={props.notifications}
-            onConnect={props.onConnect}
-            onSwitchHost={props.onSwitchHost}
-            onNavigatePlugins={() => navigate("plugins")}
-            onBack={() => navigate(previousPage())}
+        <If when={newGroup()}>
+          <NextNewConversation
+            onOpen={(id) => {
+              newGroup.set(false);
+              selectConversation(id);
+            }}
+            onClose={() => newGroup.set(false)}
           />
         </If>
       </View>
-
-      <NextClientUpdateNotice />
-
-      <If when={searching()}>
-        <NextSearchPalette
-          onClose={() => searching.set(false)}
-          onGroup={selectConversation}
-          onTask={openTaskPage}
-          onMessage={(conversationId) => selectConversation(conversationId)}
-          onAgent={openAgent}
-          onArtifact={previewArtifact.set}
-          onAction={runAction}
-          onCreateTask={() => openTaskPage()}
-        />
-      </If>
-
-      <If when={previewArtifact()}>
-        {(artifact) => (
-          <ArtifactPreviewModal
-            artifact={artifact()}
-            onClose={() => previewArtifact.set(undefined)}
-          />
-        )}
-      </If>
-      <If when={newGroup()}>
-        <NextNewConversation
-          onOpen={(id) => {
-            newGroup.set(false);
-            selectConversation(id);
-          }}
-          onClose={() => newGroup.set(false)}
-        />
-      </If>
-    </View>
+    </NextEditorSkinScope>
   );
 }

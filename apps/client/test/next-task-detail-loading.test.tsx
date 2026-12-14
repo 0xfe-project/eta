@@ -39,6 +39,7 @@ test("NextTaskDetailPane and DockedTaskDetail show NextDetailSkeleton when summa
   await app.press("id:test-mode-docked");
   await app.clock!.runFor(motion.reveal + 50);
   expect(app.shows("id:next-docked-task-loading-shell")).toBe(true);
+  expect(app.layout("id:next-docked-top-bar")?.height).toBe(40);
   expect(app.shows("label:Loading task…")).toBe(true);
   expect(app.shows("id:next-docked-reply-input")).toBe(false);
 
@@ -54,6 +55,7 @@ test("NextTaskDetailPane and DockedTaskDetail show NextDetailSkeleton when summa
   await app.clock!.runFor(motion.minShown + 50);
   await app.waitFor("id:next-docked-task-detail");
   expect(app.shows("id:next-docked-top-bar")).toBe(true);
+  expect(app.layout("id:next-docked-top-bar")?.height).toBe(40);
   expect(app.shows("id:next-docked-scroll")).toBe(true);
   expect(app.shows("id:next-docked-composer-zone")).toBe(true);
   expect(app.shows("id:next-docked-reply-input")).toBe(true);
@@ -65,8 +67,13 @@ test("NextTaskDetailPane and DockedTaskDetail show NextDetailSkeleton when summa
   await app.press("id:next-docked-goal-toggle");
   expect(app.texts().join(" ")).toContain("end-of-goal");
 
-  // External wait banner & dependency row
-  expect(app.shows("id:next-docked-external-wait")).toBe(true);
+  // External wait banner docked in Zone C & dependency row
+  expect(
+    app.shows("id:next-docked-composer-zone >> id:next-docked-external-wait"),
+  ).toBe(true);
+  expect(
+    app.shows("id:next-docked-scroll >> id:next-docked-external-wait"),
+  ).toBe(false);
   expect(app.shows("id:next-docked-edge-task-2")).toBe(true);
 
   // All 7 statuses in status picker

@@ -14,6 +14,7 @@ import type {
   WireSocketEvents,
   WireState,
 } from "@eta/client-contracts/wire";
+import type { JSX } from "nsh";
 import type { WebSocketConnection } from "websocket";
 import {
   fromWebSocket,
@@ -533,9 +534,44 @@ export function createHost(options: HostOptions = {}) {
   };
 }
 
-export const Host = context<ReturnType<typeof createHost> | undefined>(
-  undefined,
-);
+type HostValue = ReturnType<typeof createHost> | undefined;
+type HostProviderBridge = (
+  getHost: () => HostValue,
+  getChildren: () => JSX.Element,
+) => JSX.Element;
+
+let hostProviderBridge: HostProviderBridge | undefined;
+
+/**
+ * Registers a wrapper applied by `<Host.Provider>` (used by `api/eta-query.tsx`
+ * so standalone host fixtures get a lazy `QueryClientContext` without circular imports).
+ */
+export function setHostProviderBridge(bridge: HostProviderBridge): void {
+  hostProviderBridge = bridge;
+}
+
+const RawHost = context<HostValue>(undefined);
+const rawHostProvider = RawHost.Provider;
+const BridgedProvider = (props: {
+  value: HostValue;
+  children?: JSX.Element;
+}) => {
+  return rawHostProvider({
+    value: props.value,
+    get children() {
+      return hostProviderBridge
+        ? hostProviderBridge(
+            () => props.value,
+            () => props.children,
+          )
+        : props.children;
+    },
+  });
+};
+
+export const Host = Object.assign(RawHost, {
+  Provider: BridgedProvider,
+});
 export function useHost() {
   const host = Host();
   if (!host) throw new Error("The Eta host context is missing.");

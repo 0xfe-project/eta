@@ -12,10 +12,15 @@ import type {
 } from "@eta/client-contracts";
 import type { MentionRef } from "@eta/client-contracts/composer-markdown";
 import type { JSX, ListRef, ViewRef } from "nsh";
+import type {
+  QuoteSelectionController,
+  TextSelection,
+} from "../../../app/quote-selection";
 import type { LoadState } from "../../../services/load-status";
 import type { ChatWidth } from "../../../shared/appearance-types";
 import type { FoldedTimelineMessage } from "../../../shared/chat-timeline";
 import {
+  draftStatus,
   publishedRefs,
   replyRunBlocks,
   savedArtifacts,
@@ -26,15 +31,19 @@ import {
 import { pasteBlocksOf } from "@eta/client-contracts/composer-draft";
 import { mentionLabel } from "@eta/client-contracts/composer-target";
 import {
+  batch,
   cleanup,
   computed,
+  context,
   effect,
   List,
+  Overlay,
   platform,
   reduceMotion,
   signal,
   View,
 } from "nsh";
+import { createQuoteSelection } from "../../../app/quote-selection";
 import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { ProcessDetails } from "../../../services/process-detail";
@@ -102,11 +111,15 @@ import {
 const attachmentTileHeight = 102;
 const attachmentTileBasis = 220;
 const attachmentTileMax = 260;
+// design-value: match 10px caption text inside 18px mini draft action button
+const draftActionSpinnerSize = 10;
 // design-value: concept v73 .wf-av is 20px
 const messageAvatarSize = 20;
 // design-value: concept v73 user bubble max-width is 80%
 const userBubbleMaxWidth = "80%";
 // Height (px) of the live process scroll window, matching legacy ProcessWindow.
+const EMPTY_RECIPIENTS: string[] = [];
+const EMPTY_ADDITIONS: MessageView[] = [];
 const processWindowHeight = 176;
 // design-value: centered system notice max width matching legacy noticeWidth (560px)
 const noticeMaxWidth = 560;
@@ -116,6 +129,11 @@ function attachedFiles(message: MessageView): AttachmentView[] {
     ? (message.data.attachments as AttachmentView[])
     : [];
 }
+
+/** Test-only hook observing `AttachmentTile` view mount/unmount and node reference identity. */
+export const AttachmentTileRefProbe = context<
+  ((key: string, node: ViewRef | null) => void) | undefined
+>(undefined);
 
 interface ResolvedAttachment {
   key: string;
@@ -128,6 +146,7 @@ interface ResolvedAttachment {
   artifact?: ArtifactView;
   artifactVersion?: number;
   task?: BoardTaskView;
+  taskId?: string;
   draftMessage?: MessageView;
   draftPending?: boolean;
 }
@@ -175,9 +194,21 @@ function AttachmentTile(props: {
   const c = colors();
   const text = useText();
   const hovered = signal(false);
-  const busy = signal(false);
+  const busy = signal<"" | "confirm" | "discard">("");
+  const isBusy = () => busy() !== "";
+  const refProbe = AttachmentTileRefProbe();
+  const probeKey = props.item.key;
+  let mountedNode: ViewRef | null = null;
+  cleanup(() => {
+    if (mountedNode) refProbe?.(probeKey, null);
+  });
 
   function attachContextMenu(node: ViewRef | null) {
+    if (node !== mountedNode) {
+      if (mountedNode && !node) refProbe?.(probeKey, null);
+      mountedNode = node;
+      if (node) refProbe?.(probeKey, node);
+    }
     if (!node || platform.os !== "web") return;
     const item = props.item;
     if (item.kind !== "artifact" || !item.artifact) return;
@@ -203,38 +234,71 @@ function AttachmentTile(props: {
     });
   }
 
+  function enrichedSettledMessage(res: {
+    message?: MessageView;
+    task?: { assigneeAgentId?: string | null };
+  }): MessageView | undefined {
+    if (!res.message) return undefined;
+    if (
+      res.task?.assigneeAgentId &&
+      res.message.data?.assigneeAgentId === undefined
+    ) {
+      return {
+        ...res.message,
+        data: {
+          ...res.message.data,
+          assigneeAgentId: res.task.assigneeAgentId,
+        },
+      };
+    }
+    return res.message;
+  }
+
   async function confirmDraft() {
     const msg = props.item.draftMessage;
-    if (!msg || busy()) return;
-    busy.set(true);
+    if (!msg || isBusy()) return;
+    busy.set("confirm");
     const data = draftData(msg);
-    const res = await host.action(() =>
-      host.call<TaskResults["confirmDraft"]>("tasks", "confirmDraft", {
-        conversationId: msg.conversationId,
-        messageId: msg.id,
-        edits: {
-          title: draftTitle(msg),
-          description: data.description ?? "",
-          status: data.status ?? "todo",
-        },
-      }),
-    );
-    if (res?.message) props.onMessageUpdated?.(res.message);
-    busy.set(false);
+    try {
+      const res = await host.action(() =>
+        host.call<TaskResults["confirmDraft"]>("tasks", "confirmDraft", {
+          conversationId: msg.conversationId,
+          messageId: msg.id,
+          edits: {
+            title: draftTitle(msg),
+            description: data.description ?? "",
+            status: draftStatus(data),
+          },
+        }),
+      );
+      const settled = res ? enrichedSettledMessage(res) : undefined;
+      batch(() => {
+        if (settled) props.onMessageUpdated?.(settled);
+        busy.set("");
+      });
+    } finally {
+      if (busy() !== "") busy.set("");
+    }
   }
 
   async function rejectDraft() {
     const msg = props.item.draftMessage;
-    if (!msg || busy()) return;
-    busy.set(true);
-    const res = await host.action(() =>
-      host.call<TaskResults["discardDraft"]>("tasks", "discardDraft", {
-        conversationId: msg.conversationId,
-        messageId: msg.id,
-      }),
-    );
-    if (res?.message) props.onMessageUpdated?.(res.message);
-    busy.set(false);
+    if (!msg || isBusy()) return;
+    busy.set("discard");
+    try {
+      const res = await host.action(() =>
+        host.call<TaskResults["discardDraft"]>("tasks", "discardDraft", {
+          conversationId: msg.conversationId,
+          messageId: msg.id,
+        }),
+      );
+      batch(() => {
+        if (res?.message) props.onMessageUpdated?.(res.message);
+        busy.set("");
+      });
+    } finally {
+      if (busy() !== "") busy.set("");
+    }
   }
 
   function handlePress(event?: {
@@ -257,8 +321,9 @@ function AttachmentTile(props: {
         return;
       }
       props.onOpenArtifact(artifact, item.artifactVersion);
-    } else if (item.kind === "task" && item.task) {
-      props.onOpenTask(item.task.id);
+    } else if (item.kind === "task") {
+      const openId = item.taskId ?? item.task?.id;
+      if (openId) props.onOpenTask(openId);
     }
   }
 
@@ -346,8 +411,11 @@ function AttachmentTile(props: {
         accessibilityLabel={
           props.item.kind === "draft" ? props.item.title : undefined
         }
+        accessibilityState={
+          props.item.kind === "draft" ? { disabled: isBusy() } : undefined
+        }
         onPress={
-          props.item.kind === "draft"
+          props.item.kind === "draft" && !isBusy()
             ? () => {
                 if (props.item.draftMessage) {
                   props.onEditDraft?.(props.item.draftMessage, "preview");
@@ -357,7 +425,12 @@ function AttachmentTile(props: {
         }
         style={{
           gap: space[4],
-          cursor: props.item.kind === "draft" ? "pointer" : undefined,
+          cursor:
+            props.item.kind === "draft"
+              ? isBusy()
+                ? "default"
+                : "pointer"
+              : undefined,
         }}
       >
         <View
@@ -402,13 +475,20 @@ function AttachmentTile(props: {
       </View>
 
       <View
+        testID="next-att-tile-footer"
         style={{
           ...row,
+          height: control.sm,
           justifyContent: "space-between",
           gap: space[8],
         }}
       >
-        <NextText variant="caption" tone="muted" lines={1} style={{ flex: 1 }}>
+        <NextText
+          variant="caption"
+          tone="muted"
+          lines={1}
+          style={{ flex: 1, minWidth: 0 }}
+        >
           {props.item.meta}
         </NextText>
 
@@ -426,18 +506,27 @@ function AttachmentTile(props: {
               testID="next-draft-edit-btn"
               role="button"
               accessibilityLabel={text("nextEdit")}
-              onPress={() => {
-                if (props.item.draftMessage) {
-                  props.onEditDraft?.(props.item.draftMessage, "edit");
-                }
-              }}
-              hoverStyle={{ backgroundColor: c().selected }}
+              accessibilityState={{ disabled: isBusy() }}
+              onPress={
+                isBusy()
+                  ? undefined
+                  : () => {
+                      if (props.item.draftMessage) {
+                        props.onEditDraft?.(props.item.draftMessage, "edit");
+                      }
+                    }
+              }
+              hoverStyle={
+                isBusy() ? undefined : { backgroundColor: c().selected }
+              }
               focusVisibleStyle={focusRing(c())}
               style={{
+                ...row,
                 paddingVertical: space[2],
                 paddingHorizontal: space[4],
                 borderRadius: radius.sm,
-                cursor: "pointer",
+                opacity: isBusy() ? opacity.disabled : 1,
+                cursor: isBusy() ? "default" : "pointer",
               }}
             >
               <KubaiIcon name="pencil" sm />
@@ -446,16 +535,33 @@ function AttachmentTile(props: {
               testID="next-draft-reject-btn"
               role="button"
               accessibilityLabel={text("nextDiscard")}
-              onPress={() => void rejectDraft()}
-              hoverStyle={{ backgroundColor: c().selected }}
+              accessibilityState={{
+                disabled: isBusy(),
+                busy: busy() === "discard",
+              }}
+              onPress={isBusy() ? undefined : () => void rejectDraft()}
+              hoverStyle={
+                isBusy() ? undefined : { backgroundColor: c().selected }
+              }
               focusVisibleStyle={focusRing(c())}
               style={{
+                ...row,
+                gap: space[4],
                 paddingVertical: space[2],
                 paddingHorizontal: space[8],
                 borderRadius: radius.sm,
-                cursor: "pointer",
+                opacity:
+                  isBusy() && busy() !== "discard" ? opacity.disabled : 1,
+                cursor: isBusy() ? "default" : "pointer",
               }}
             >
+              <If when={busy() === "discard"}>
+                <NextSpinner
+                  size={draftActionSpinnerSize}
+                  tone="muted"
+                  testID="next-draft-reject-spinner"
+                />
+              </If>
               <NextText variant="caption" tone="muted">
                 {text("nextDiscard")}
               </NextText>
@@ -464,16 +570,32 @@ function AttachmentTile(props: {
               testID="next-draft-confirm-btn"
               role="button"
               accessibilityLabel={text("nextConfirm")}
-              onPress={() => void confirmDraft()}
+              accessibilityState={{
+                disabled: isBusy(),
+                busy: busy() === "confirm",
+              }}
+              onPress={isBusy() ? undefined : () => void confirmDraft()}
+              hoverStyle={isBusy() ? undefined : { opacity: opacity.hover }}
               focusVisibleStyle={focusRing(c())}
               style={{
+                ...row,
+                gap: space[4],
                 paddingVertical: space[2],
                 paddingHorizontal: space[8],
                 borderRadius: radius.sm,
                 backgroundColor: c().button,
-                cursor: "pointer",
+                opacity:
+                  isBusy() && busy() !== "confirm" ? opacity.disabled : 1,
+                cursor: isBusy() ? "default" : "pointer",
               }}
             >
+              <If when={busy() === "confirm"}>
+                <NextSpinner
+                  size={draftActionSpinnerSize}
+                  tone="buttonInk"
+                  testID="next-draft-confirm-spinner"
+                />
+              </If>
               <NextText
                 variant="caption"
                 tone="buttonInk"
@@ -504,6 +626,10 @@ function AgentMessageRow(props: {
   onOpenTask: (taskId: string) => void;
   onEditDraft?: (draft: MessageView, initialMode: "edit" | "preview") => void;
   onMessageUpdated?: (message: MessageView) => void;
+  onSelectionChange?: (
+    event: TextSelection,
+    reply: ViewRef | undefined,
+  ) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -512,6 +638,7 @@ function AgentMessageRow(props: {
   const processOpen = signal(false);
   const processCollapsed = signal(false);
   const stopping = signal(false);
+  let replyRef: ViewRef | undefined;
 
   let previousId: string | undefined;
   effect(() => {
@@ -849,17 +976,29 @@ function AgentMessageRow(props: {
       </If>
 
       <If when={showAnswer()}>
-        <NextMarkdown
-          text={{
-            text: props.message.text ?? "",
-            blocks: pasteBlocksOf(
-              props.message.data ?? {},
-              props.message.text ?? "",
-            ),
-            mentions: props.mentionRefs,
-            files: attachedFiles(props.message),
+        <View
+          testID="next-reply-answer"
+          ref={(node) => {
+            replyRef = node ?? undefined;
           }}
-        />
+        >
+          <NextMarkdown
+            text={{
+              text: props.message.text ?? "",
+              blocks: pasteBlocksOf(
+                props.message.data ?? {},
+                props.message.text ?? "",
+              ),
+              mentions: props.mentionRefs,
+              files: attachedFiles(props.message),
+            }}
+            onSelectionChange={
+              props.onSelectionChange
+                ? (event) => props.onSelectionChange?.(event, replyRef)
+                : undefined
+            }
+          />
+        </View>
       </If>
 
       <If when={props.attachments.length > 0}>
@@ -976,6 +1115,53 @@ function SystemNoticeRow(props: { message: MessageView }) {
 // Duration (ms) a jumped-to card displays its accent highlight ring.
 const jumpHighlightMs = 2500;
 
+function NextQuoteSelectionOverlay(props: {
+  controller: QuoteSelectionController;
+}) {
+  const c = colors();
+  return (
+    <If when={props.controller.current()}>
+      {(current) => (
+        <Overlay
+          anchor={current().at}
+          placement="top"
+          align={"origin" in current().at ? "center" : "end"}
+          offset={space[4]}
+          onTouchStartCapture={props.controller.pressStart}
+          onTouchEndCapture={props.controller.pressEnd}
+          onTouchCancelCapture={props.controller.pressEnd}
+        >
+          <View
+            testID="next-quote-selection-btn"
+            role="button"
+            accessibilityLabel={uiText("quoteSelection")}
+            onPressDown={props.controller.pressStart}
+            onPressUp={props.controller.pressEnd}
+            onPress={props.controller.quote}
+            hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              ...row,
+              height: control.md,
+              paddingHorizontal: space[12],
+              gap: space[4],
+              borderRadius: radius.md,
+              ...nextElevation(c()).popoverStyle,
+              boxShadow: [...nextElevation(c()).shadow.float],
+              cursor: "pointer",
+            }}
+          >
+            <KubaiIcon name="return" sm />
+            <NextText variant="caption" weight={weight.medium}>
+              {uiText("quoteSelection")}
+            </NextText>
+          </View>
+        </Overlay>
+      )}
+    </If>
+  );
+}
+
 /**
  * Desktop Chat message stream with centered column, compact expandable process strip,
  * inline decision cards (`ask_user`, Captain `proposal`, `task_draft`), and jump-to-card highlight.
@@ -999,6 +1185,8 @@ export function NextMessageStream(props: {
   onPending?: (focus?: string) => void;
   onEditDraft?: (draft: MessageView, initialMode: "edit" | "preview") => void;
   onMessageUpdated?: (message: MessageView) => void;
+  onVisibleMessageIds?: (ids: ReadonlySet<string>) => void;
+  onQuote?: (conversationId: string, text: string) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -1017,10 +1205,16 @@ export function NextMessageStream(props: {
     { cardKey?: string; messageId?: string } | undefined
   >(undefined);
 
+  const quoteSelection = createQuoteSelection({
+    phone: () => false,
+    onQuote: (conversationId, text) => props.onQuote?.(conversationId, text),
+  });
+
   cleanup(() => {
     clearTimeout(highlightTimer);
     clearTimeout(scrollSettleTimer);
     clearTimeout(initialEndTimer);
+    quoteSelection.dispose();
   });
 
   function flashTarget(cardKey?: string, messageId?: string) {
@@ -1040,7 +1234,7 @@ export function NextMessageStream(props: {
     listRef?.scrollToOffset({ offset, animated }),
   );
 
-  const mentionRefs = (): MentionRef[] => {
+  const mentionRefs = computed<MentionRef[]>(() => {
     const members = props.members ?? [];
     if (members.length === 0) return [];
     const named = members.map((m) => ({
@@ -1051,17 +1245,44 @@ export function NextMessageStream(props: {
       id: m.id,
       label: mentionLabel(m, named),
     }));
-  };
+  });
 
-  const visibleMessages = () => filterTimelineMessages(props.messages);
-  const indexed = () => indexInserts(visibleMessages());
-  const foldedMessages = () => foldConsecutiveAgentCards(indexed().rows);
+  const visibleMessages = computed(() =>
+    filterTimelineMessages(props.messages),
+  );
+  const indexed = computed(() => indexInserts(visibleMessages()));
+  let prevFoldedById = new Map<string, FoldedTimelineMessage>();
+  let prevFoldedList: FoldedTimelineMessage[] = [];
+  const foldedMessages = computed<FoldedTimelineMessage[]>(() => {
+    const raw = foldConsecutiveAgentCards(indexed().rows);
+    const nextById = new Map<string, FoldedTimelineMessage>();
+    const kept = raw.map((entry) => {
+      const prev = prevFoldedById.get(entry.primary.id);
+      const same =
+        prev !== undefined &&
+        prev.primary === entry.primary &&
+        prev.cardOnly === entry.cardOnly &&
+        prev.cardMessages.length === entry.cardMessages.length &&
+        prev.cardMessages.every((msg, i) => msg === entry.cardMessages[i]);
+      const chosen = same ? prev : entry;
+      nextById.set(chosen.primary.id, chosen);
+      return chosen;
+    });
+    prevFoldedById = nextById;
+    if (
+      kept.length === prevFoldedList.length &&
+      kept.every((item, i) => item === prevFoldedList[i])
+    ) {
+      return prevFoldedList;
+    }
+    prevFoldedList = kept;
+    return kept;
+  });
   const insertingId = signal<string | undefined>(undefined);
-  const insertDrafts = new Map<string, string>();
   const recipientsOf = (messageId: string) =>
-    indexed().recipients.get(messageId) ?? [];
+    indexed().recipients.get(messageId) ?? EMPTY_RECIPIENTS;
   const additionsOf = (messageId: string) =>
-    indexed().additions.get(messageId) ?? [];
+    indexed().additions.get(messageId) ?? EMPTY_ADDITIONS;
 
   const questionsByReplyId = computed(() => {
     const byId = new Map<string, InteractionView>();
@@ -1171,6 +1392,36 @@ export function NextMessageStream(props: {
     return { entries, tailQ, tailP };
   });
 
+  let lastVisibleConv = props.conversationId;
+  let hadVisibleEntries = false;
+  let lastVisibleKey: string | undefined;
+  let lastEntriesKey = "";
+
+  function emitVisibleMessageIds(ids: ReadonlySet<string>) {
+    if (!props.onVisibleMessageIds) return;
+    const key = [...ids].sort().join("\0");
+    if (key === lastVisibleKey) return;
+    lastVisibleKey = key;
+    props.onVisibleMessageIds(ids);
+  }
+
+  effect(() => {
+    const convId = props.conversationId;
+    const entries = streamModel().entries;
+    const entriesKey = entries.map((e) => e.primary.id).join("\0");
+    if (convId !== lastVisibleConv || entriesKey !== lastEntriesKey) {
+      lastVisibleConv = convId;
+      lastEntriesKey = entriesKey;
+      lastVisibleKey = undefined;
+    }
+    if (entries.length > 0) {
+      hadVisibleEntries = true;
+    } else if (hadVisibleEntries) {
+      hadVisibleEntries = false;
+      emitVisibleMessageIds(new Set());
+    }
+  });
+
   effect(() => {
     if (props.conversationId !== lastConv) {
       lastConv = props.conversationId;
@@ -1178,6 +1429,7 @@ export function NextMessageStream(props: {
       shownUserMsgId = undefined;
       appliedScrollToken = 0;
       highlighted.set(undefined);
+      quoteSelection.dismiss();
     }
     const msgs = visibleMessages();
     if (msgs.length === 0) {
@@ -1246,11 +1498,32 @@ export function NextMessageStream(props: {
     }, 0);
   });
 
-  function taskAttachment(task: BoardTaskView): ResolvedAttachment {
+  function cardRowTaskId(message: MessageView): string | undefined {
+    const data = message.data ?? {};
+    const taskId =
+      typeof data.taskId === "string" && data.taskId.trim() !== ""
+        ? data.taskId
+        : undefined;
+    if (!taskId) return undefined;
+    if (
+      message.kind === "task_card" ||
+      (message.kind === "message" &&
+        message.author === "captain" &&
+        typeof data.captainAssignmentId === "string")
+    ) {
+      return taskId;
+    }
+    return undefined;
+  }
+
+  function taskAttachment(
+    task: BoardTaskView,
+    key = `task:${task.id}`,
+  ): ResolvedAttachment {
     const execId = taskExecutorId(task);
     const assignee = execId ? (host.agent(execId)?.name ?? "") : "";
     return {
-      key: `task:${task.id}`,
+      key,
       kind: "task",
       typeLabel: `#${task.number}`,
       pillText: taskStatusLabel(task.status),
@@ -1258,10 +1531,56 @@ export function NextMessageStream(props: {
       title: task.title,
       meta: assignee || text("nextUnassigned"),
       task,
+      taskId: task.id,
     };
   }
 
-  function resolveAttachments(message: MessageView): ResolvedAttachment[] {
+  function fallbackTaskAttachment(
+    message: MessageView,
+    taskId: string,
+    key: string,
+  ): ResolvedAttachment {
+    const data = message.data ?? {};
+    const number =
+      typeof data.number === "number" && Number.isFinite(data.number)
+        ? data.number
+        : typeof data.taskNumber === "number" &&
+            Number.isFinite(data.taskNumber)
+          ? data.taskNumber
+          : undefined;
+    const status =
+      typeof data.status === "string" && data.status.trim() !== ""
+        ? data.status
+        : "todo";
+    const title =
+      typeof data.title === "string" && data.title.trim() !== ""
+        ? data.title.trim()
+        : (message.text ?? "").trim() || uiText("draftNoTitle");
+    const assigneeId =
+      (typeof data.assignee === "string" && data.assignee.trim()) ||
+      (typeof data.assigneeAgentId === "string" &&
+        data.assigneeAgentId.trim()) ||
+      (message.author === "captain" ? message.mentions[0] : message.agentId) ||
+      "";
+    const assigneeName = assigneeId
+      ? (host.agent(assigneeId)?.name ?? assigneeId)
+      : "";
+    return {
+      key,
+      kind: "task",
+      typeLabel: number !== undefined ? `#${number}` : text("nextTaskPrefix"),
+      pillText: taskStatusLabel(status),
+      pillTone: taskPillTone(status),
+      title,
+      meta: assigneeName || text("nextUnassigned"),
+      taskId,
+    };
+  }
+
+  function resolveAttachments(
+    message: MessageView,
+    groupCardTaskIds?: ReadonlySet<string>,
+  ): ResolvedAttachment[] {
     const out: ResolvedAttachment[] = [];
     const data = message.data ?? {};
     const steps = activeReply(message.status)
@@ -1294,32 +1613,33 @@ export function NextMessageStream(props: {
     }
 
     const seenTaskIds = new Set<string>();
-    const pushTask = (task: BoardTaskView | undefined) => {
+    const pushTask = (task: BoardTaskView | undefined, key?: string) => {
       if (!task || seenTaskIds.has(task.id)) return;
       seenTaskIds.add(task.id);
-      out.push(taskAttachment(task));
+      out.push(taskAttachment(task, key));
     };
 
-    const taskId = typeof data.taskId === "string" ? data.taskId : undefined;
-    if (
-      taskId &&
-      (message.kind === "task_card" ||
-        (message.kind === "message" &&
-          message.author === "captain" &&
-          typeof data.captainAssignmentId === "string"))
-    ) {
-      pushTask(host.tasks().find((t) => t.id === taskId));
+    const cardTaskId = cardRowTaskId(message);
+    if (cardTaskId) {
+      seenTaskIds.add(cardTaskId);
+      const cardKey = `card:${message.id}`;
+      const found = host.tasks().find((t) => t.id === cardTaskId);
+      out.push(
+        found
+          ? taskAttachment(found, cardKey)
+          : fallbackTaskAttachment(message, cardTaskId, cardKey),
+      );
     }
 
     const tasks = host.tasks();
     for (const ref of createdTaskRefs(steps)) {
-      pushTask(
-        tasks.find(
-          (t) =>
-            (ref.id !== undefined && t.id === ref.id) ||
-            (ref.number !== undefined && t.number === ref.number),
-        ),
+      const found = tasks.find(
+        (t) =>
+          (ref.id !== undefined && t.id === ref.id) ||
+          (ref.number !== undefined && t.number === ref.number),
       );
+      if (!found || groupCardTaskIds?.has(found.id)) continue;
+      pushTask(found);
     }
 
     if (message.kind === "task_draft") {
@@ -1330,7 +1650,7 @@ export function NextMessageStream(props: {
         ? (host.agent(assigneeId)?.name ?? assigneeId)
         : text("nextUnassigned");
       out.push({
-        key: `draft:${message.id}`,
+        key: `card:${message.id}`,
         kind: "draft",
         typeLabel: text("nextTaskDraft"),
         pillText: discarded
@@ -1350,11 +1670,22 @@ export function NextMessageStream(props: {
   function resolveGroupAttachments(
     groupMessages: readonly MessageView[],
   ): ResolvedAttachment[] {
+    const cardTaskIds = new Set<string>();
+    for (const msg of groupMessages) {
+      const id = cardRowTaskId(msg);
+      if (id) cardTaskIds.add(id);
+    }
     const out: ResolvedAttachment[] = [];
     const seen = new Set<string>();
+    const emittedTaskIds = new Set<string>();
     for (const msg of groupMessages) {
-      for (const att of resolveAttachments(msg)) {
+      for (const att of resolveAttachments(msg, cardTaskIds)) {
         if (seen.has(att.key)) continue;
+        const tid = att.taskId ?? att.task?.id;
+        if (tid) {
+          if (emittedTaskIds.has(tid)) continue;
+          emittedTaskIds.add(tid);
+        }
         seen.add(att.key);
         out.push(att);
       }
@@ -1363,228 +1694,274 @@ export function NextMessageStream(props: {
   }
 
   return (
-    <List
-      ref={(node) => {
-        listRef = node ?? undefined;
-      }}
-      testID="next-chat-stream"
-      style={{ flex: 1, minHeight: 0 }}
-      each={streamModel().entries}
-      keyExtractor={(entry) => entry.primary.id}
-      initialScrollAtEnd
-      maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 2 }}
-      // design-value: a virtual list's first guess at a row's height, not a drawn size
-      estimatedItemSize={134}
-      scrollEventThrottle={onWindows ? 16 : undefined}
-      onScroll={onWindows ? glide.onScroll : undefined}
-      contentStyle={{
-        paddingTop: space[12],
-        paddingBottom: space[12],
-        paddingHorizontal: space[20],
-        gap: space[20],
-      }}
-      empty={() => (
-        <NextEmptyState
-          testID="next-chat-messages-empty"
-          size="page"
-          load={props.load}
-          loading={
-            <NextMessagesSkeleton label={uiText("loadingConversation")} />
+    <View style={{ flex: 1, minHeight: 0, position: "relative" }}>
+      <List
+        ref={(node) => {
+          listRef = node ?? undefined;
+        }}
+        testID="next-chat-stream"
+        style={{ flex: 1, minHeight: 0 }}
+        each={streamModel().entries}
+        keyExtractor={(entry) => entry.primary.id}
+        initialScrollAtEnd
+        maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 2 }}
+        // design-value: a virtual list's first guess at a row's height, not a drawn size
+        estimatedItemSize={134}
+        scrollEventThrottle={onWindows ? 16 : undefined}
+        onScroll={(event) => {
+          quoteSelection.dismiss();
+          if (onWindows) glide.onScroll(event);
+        }}
+        onViewableItemsChange={({ viewableItems }) => {
+          if (!props.onVisibleMessageIds) return;
+          const convId = props.conversationId;
+          if (
+            convId &&
+            viewableItems.length > 0 &&
+            viewableItems.every(
+              (token) =>
+                Boolean(token.item.primary.conversationId) &&
+                token.item.primary.conversationId !== convId,
+            )
+          ) {
+            return;
           }
-          empty={{
-            icon: "chat",
-            title: text("nextNoMessagesYet"),
-          }}
-        />
-      )}
-    >
-      {(entry) => {
-        const msg = () => entry().primary;
-        const tailQuestion = () => streamModel().tailQ.get(msg().id);
-        const tailProposal = () => streamModel().tailP.get(msg().id);
-        const proposalOp = () =>
-          tailProposal() ??
-          operationForProposalMessage(
-            msg(),
-            host.list<CaptainOperationView>("captain", "operations"),
-          );
-        const isUser = () => msg().author === "user";
-        const reviewItems = () => reviewItemsOf(msg());
-        const isReview = () => reviewItems().length > 0;
-        const isNotice = () =>
-          !isReview() &&
-          !proposalOp() &&
-          !channelMarkOf(msg()) &&
-          isSystemNotice(msg());
-        const renderInsertTrigger = (align: "start" | "end") => (
-          <NextInsertTrigger
-            message={msg()}
-            recipients={recipientsOf(msg().id)}
-            open={insertingId() === msg().id}
-            align={align}
-            drafts={insertDrafts}
-            onOpen={() => insertingId.set(msg().id)}
-            onClose={() => {
-              if (insertingId() === msg().id) insertingId.set(undefined);
+          const ids = new Set<string>();
+          for (const token of viewableItems) {
+            if (
+              convId &&
+              token.item.primary.conversationId &&
+              token.item.primary.conversationId !== convId
+            ) {
+              continue;
+            }
+            ids.add(token.item.primary.id);
+            for (const cardMsg of token.item.cardMessages) {
+              ids.add(cardMsg.id);
+            }
+          }
+          emitVisibleMessageIds(ids);
+        }}
+        contentStyle={{
+          paddingTop: space[12],
+          paddingBottom: space[12],
+          paddingHorizontal: space[20],
+          gap: space[20],
+        }}
+        empty={() => (
+          <NextEmptyState
+            testID="next-chat-messages-empty"
+            size="page"
+            load={props.load}
+            loading={
+              <NextMessagesSkeleton label={uiText("loadingConversation")} />
+            }
+            empty={{
+              icon: "chat",
+              title: text("nextNoMessagesYet"),
             }}
           />
-        );
-        const rowContent = (
-          <View
-            testID="next-chat-stream-col"
-            style={{
-              width: "100%",
-              maxWidth: chatMaxWidth(props.chatWidth ?? "standard"),
-              alignSelf: "center",
-            }}
-          >
-            <If
-              when={tailQuestion()}
-              else={
-                <If
-                  when={proposalOp()}
-                  else={
-                    <If
-                      when={isReview()}
-                      else={
-                        <If
-                          when={isNotice()}
-                          else={
-                            <If
-                              when={isUser()}
-                              else={
-                                <AgentMessageRow
-                                  message={msg()}
-                                  members={props.members ?? []}
-                                  hideBody={entry().cardOnly}
-                                  mentionRefs={mentionRefs()}
-                                  attachments={resolveGroupAttachments(
-                                    entry().cardMessages,
-                                  )}
-                                  questions={
-                                    questionsByReplyId().get(msg().id) ?? []
-                                  }
-                                  isCardHighlighted={isCardHighlighted}
-                                  highlightedMessage={
-                                    isMessageHighlighted(msg().id) &&
-                                    !highlighted()?.cardKey
-                                  }
-                                  insertAction={renderInsertTrigger("end")}
-                                  additions={additionsOf(msg().id)}
-                                  onOpenArtifact={props.onOpenArtifact}
-                                  onOpenTask={props.onOpenTask}
-                                  onEditDraft={props.onEditDraft}
-                                  onMessageUpdated={props.onMessageUpdated}
-                                />
-                              }
-                            >
-                              <View
-                                style={{
-                                  alignItems: "flex-end",
-                                  gap: space[4],
-                                }}
+        )}
+      >
+        {(entry) => {
+          const msg = () => entry().primary;
+          const tailQuestion = () => streamModel().tailQ.get(msg().id);
+          const tailProposal = () => streamModel().tailP.get(msg().id);
+          const proposalOp = () =>
+            tailProposal() ??
+            operationForProposalMessage(
+              msg(),
+              host.list<CaptainOperationView>("captain", "operations"),
+            );
+          const isUser = () => msg().author === "user";
+          const reviewItems = () => reviewItemsOf(msg());
+          const isReview = () => reviewItems().length > 0;
+          const isNotice = () =>
+            !isReview() &&
+            !proposalOp() &&
+            !channelMarkOf(msg()) &&
+            isSystemNotice(msg());
+          const renderInsertTrigger = (align: "start" | "end") => (
+            <NextInsertTrigger
+              message={msg()}
+              recipients={recipientsOf(msg().id)}
+              open={insertingId() === msg().id}
+              align={align}
+              onOpen={() => insertingId.set(msg().id)}
+              onClose={() => {
+                if (insertingId() === msg().id) insertingId.set(undefined);
+              }}
+            />
+          );
+          const rowContent = (
+            <View
+              testID="next-chat-stream-col"
+              style={{
+                width: "100%",
+                maxWidth: chatMaxWidth(props.chatWidth ?? "standard"),
+                alignSelf: "center",
+              }}
+            >
+              <If
+                when={tailQuestion()}
+                else={
+                  <If
+                    when={proposalOp()}
+                    else={
+                      <If
+                        when={isReview()}
+                        else={
+                          <If
+                            when={isNotice()}
+                            else={
+                              <If
+                                when={isUser()}
+                                else={
+                                  <AgentMessageRow
+                                    message={msg()}
+                                    members={props.members ?? []}
+                                    hideBody={entry().cardOnly}
+                                    mentionRefs={mentionRefs()}
+                                    attachments={resolveGroupAttachments(
+                                      entry().cardMessages,
+                                    )}
+                                    questions={
+                                      questionsByReplyId().get(msg().id) ?? []
+                                    }
+                                    isCardHighlighted={isCardHighlighted}
+                                    highlightedMessage={
+                                      isMessageHighlighted(msg().id) &&
+                                      !highlighted()?.cardKey
+                                    }
+                                    insertAction={renderInsertTrigger("end")}
+                                    additions={additionsOf(msg().id)}
+                                    onOpenArtifact={props.onOpenArtifact}
+                                    onOpenTask={props.onOpenTask}
+                                    onEditDraft={props.onEditDraft}
+                                    onMessageUpdated={props.onMessageUpdated}
+                                    onSelectionChange={
+                                      props.onQuote
+                                        ? (event, reply) =>
+                                            quoteSelection.select(
+                                              msg(),
+                                              event,
+                                              reply,
+                                            )
+                                        : undefined
+                                    }
+                                  />
+                                }
                               >
                                 <View
                                   style={{
-                                    ...nextElevation(c()).surfaceStyle,
-                                    paddingVertical: space[8],
-                                    paddingHorizontal: space[12],
-                                    borderRadius: radius.lg,
-                                    maxWidth: userBubbleMaxWidth,
+                                    alignItems: "flex-end",
+                                    gap: space[4],
                                   }}
                                 >
-                                  <NextMarkdown
-                                    text={{
-                                      text: msg().text ?? "",
-                                      blocks: pasteBlocksOf(
-                                        msg().data ?? {},
-                                        msg().text ?? "",
-                                      ),
-                                      mentions: mentionRefs(),
-                                      files: attachedFiles(msg()),
+                                  <View
+                                    testID={`next-user-bubble-${msg().id}`}
+                                    style={{
+                                      ...nextElevation(c()).surfaceStyle,
+                                      paddingVertical: space[8],
+                                      paddingHorizontal: space[12],
+                                      borderRadius: radius.lg,
+                                      maxWidth: userBubbleMaxWidth,
                                     }}
-                                  />
+                                  >
+                                    <NextMarkdown
+                                      text={{
+                                        text: msg().text ?? "",
+                                        blocks: pasteBlocksOf(
+                                          msg().data ?? {},
+                                          msg().text ?? "",
+                                        ),
+                                        mentions: mentionRefs(),
+                                        files: attachedFiles(msg()),
+                                      }}
+                                    />
+                                    <NextInsertedAdditions
+                                      inline
+                                      additions={additionsOf(msg().id)}
+                                      mentionRefs={mentionRefs()}
+                                      attachedFiles={attachedFiles}
+                                    />
+                                  </View>
+                                  {renderInsertTrigger("end")}
                                 </View>
-                                <NextInsertedAdditions
-                                  additions={additionsOf(msg().id)}
-                                  mentionRefs={mentionRefs()}
-                                  attachedFiles={attachedFiles}
-                                  maxWidth={userBubbleMaxWidth}
-                                />
-                                {renderInsertTrigger("end")}
-                              </View>
-                            </If>
-                          }
-                        >
-                          <SystemNoticeRow message={msg()} />
-                        </If>
-                      }
-                    >
-                      <View style={{ gap: space[8] }}>
-                        <NextCaptainReview
-                          items={reviewItems()}
-                          time={messageTime(msg().createdAt, false)}
-                          action={renderInsertTrigger("end")}
-                          onOpenTask={props.onOpenTask}
-                          onPending={props.onPending}
-                        />
-                        <NextInsertedAdditions
-                          additions={additionsOf(msg().id)}
-                          mentionRefs={mentionRefs()}
-                          attachedFiles={attachedFiles}
-                        />
-                      </View>
-                    </If>
-                  }
-                >
-                  {(op) => (
-                    <View style={{ gap: space[8] }}>
-                      <NextProposalCard
-                        operation={op()}
-                        time={messageTime(msg().createdAt, false)}
-                        action={
-                          tailProposal()
-                            ? undefined
-                            : renderInsertTrigger("end")
+                              </If>
+                            }
+                          >
+                            <SystemNoticeRow message={msg()} />
+                          </If>
                         }
-                        highlighted={
-                          isCardHighlighted(`p:${op().id}`) ||
-                          isMessageHighlighted(msg().id)
-                        }
-                        highlightId={`p:${op().id}`}
-                      />
-                      <If when={!tailProposal()}>
-                        <NextInsertedAdditions
-                          additions={additionsOf(msg().id)}
-                          mentionRefs={mentionRefs()}
-                          attachedFiles={attachedFiles}
-                        />
+                      >
+                        <View style={{ gap: space[8] }}>
+                          <NextCaptainReview
+                            items={reviewItems()}
+                            time={messageTime(msg().createdAt, false)}
+                            action={renderInsertTrigger("end")}
+                            onOpenTask={props.onOpenTask}
+                            onPending={props.onPending}
+                          />
+                          <NextInsertedAdditions
+                            additions={additionsOf(msg().id)}
+                            mentionRefs={mentionRefs()}
+                            attachedFiles={attachedFiles}
+                          />
+                        </View>
                       </If>
-                    </View>
-                  )}
-                </If>
-              }
-            >
-              {(q) => (
-                <NextQuestionCard
-                  interaction={q()}
-                  showAgentHeader
-                  highlighted={
-                    isCardHighlighted(`q:${q().id}`) ||
-                    isMessageHighlighted(msg().id)
-                  }
-                  highlightId={`q:${q().id}`}
-                />
-              )}
-            </If>
-          </View>
-        );
-        return onWindows ? (
-          <View onWheel={glide.onWheel}>{rowContent}</View>
-        ) : (
-          rowContent
-        );
-      }}
-    </List>
+                    }
+                  >
+                    {(op) => (
+                      <View style={{ gap: space[8] }}>
+                        <NextProposalCard
+                          operation={op()}
+                          time={messageTime(msg().createdAt, false)}
+                          action={
+                            tailProposal()
+                              ? undefined
+                              : renderInsertTrigger("end")
+                          }
+                          highlighted={
+                            isCardHighlighted(`p:${op().id}`) ||
+                            isMessageHighlighted(msg().id)
+                          }
+                          highlightId={`p:${op().id}`}
+                        />
+                        <If when={!tailProposal()}>
+                          <NextInsertedAdditions
+                            additions={additionsOf(msg().id)}
+                            mentionRefs={mentionRefs()}
+                            attachedFiles={attachedFiles}
+                          />
+                        </If>
+                      </View>
+                    )}
+                  </If>
+                }
+              >
+                {(q) => (
+                  <NextQuestionCard
+                    interaction={q()}
+                    showAgentHeader
+                    highlighted={
+                      isCardHighlighted(`q:${q().id}`) ||
+                      isMessageHighlighted(msg().id)
+                    }
+                    highlightId={`q:${q().id}`}
+                  />
+                )}
+              </If>
+            </View>
+          );
+          return onWindows ? (
+            <View onWheel={glide.onWheel}>{rowContent}</View>
+          ) : (
+            rowContent
+          );
+        }}
+      </List>
+      <NextQuoteSelectionOverlay controller={quoteSelection} />
+    </View>
   );
 }

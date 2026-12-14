@@ -31,8 +31,9 @@ export interface UseSubscriptionResult<TData> extends LoadState {
 }
 
 /**
- * Reactive Wire target subscription hook aligning status/error/retry semantics with `useQuery`
- * while reading sections through `host.section`/`host.list` (preserving `optimisticRow` overlays).
+ * Reactive Wire target subscription hook aligning `Accessor` calls (`sub.data()`,
+ * `sub.isPending()`, `sub.isError()`, `sub.isSuccess()`) with `tanstack-query-nsh`
+ * while preserving `LoadState` compatibility and `host.section`/`host.list` overlays.
  */
 export function useSubscription<TData>(
   options: () => SubscriptionOptions<TData>,

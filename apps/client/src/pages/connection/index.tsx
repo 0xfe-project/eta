@@ -1,3 +1,4 @@
+import type { JSX } from "nsh";
 import type { Layout } from "../../components";
 import type { HostAddress } from "../../services/host";
 import type { ConnectionFailure, Diagnosis } from "./diagnostics";
@@ -78,6 +79,7 @@ export function Connection(props: {
   choosingHost?: boolean;
   activeOrigin?: string;
   activeConnected?: boolean;
+  backdrop?: JSX.Element;
   onCancel?: () => void;
   onConnect: (address: HostAddress) => void;
 }) {
@@ -418,7 +420,7 @@ export function Connection(props: {
   return (
     <View style={{ ...grow, backgroundColor: c().canvas }}>
       <If when={!phone()}>
-        <WorkspaceSkeleton layout={props.layout} backdrop />
+        {props.backdrop ?? <WorkspaceSkeleton layout={props.layout} backdrop />}
       </If>
       <View
         style={{

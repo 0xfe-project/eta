@@ -263,6 +263,7 @@ export function NextTaskTimeline(props: {
               <If when={props.onInspectRun && run()}>
                 {(item) => (
                   <View
+                    testID={`next-task-event-log-${line.entry.id}`}
                     role="button"
                     accessibilityLabel={uiText("executionLog")}
                     onPress={() => props.onInspectRun?.(item())}
