@@ -9,6 +9,7 @@ import type { PasteRange } from "@eta/client-contracts/composer-draft";
 import type { MenuItem } from "@eta/client-contracts/composer-menu";
 import type { ViewStyle } from "nsh";
 import type { Outgoing } from "../shared/composer-draft";
+import type { EditorStyle } from "../shared/editor-skin-types";
 import { MAX_ATTACHMENTS } from "@eta/client-contracts";
 import { DOC_NODES, isBlankDoc } from "@eta/client-contracts/composer-doc";
 import {
@@ -37,6 +38,7 @@ import {
 import { toggleStickyRecipient } from "../shared/composer-recipients";
 import { activeReply } from "../shared/member-status";
 import { attachmentsOf, deliveries, waitsForOf } from "../shared/outbox";
+import { EditorSurfaceSkin } from "./editor-skin";
 
 export { openComposerDraft, retryOutgoing };
 
@@ -394,6 +396,7 @@ export type ChatInputController = ReturnType<typeof createChatInput>;
 /** Shared rich editor surface wrapping `chatText.Editor` for both UI versions. */
 export function ChatInputField(props: {
   controller: ChatInputController;
+  surface?: EditorStyle;
   testID?: string;
   label?: string;
   placeholder: string;
@@ -405,17 +408,19 @@ export function ChatInputField(props: {
   style?: ViewStyle;
 }) {
   return (
-    <chatText.Editor
-      editor={props.controller.editor}
-      testID={props.testID}
-      label={props.label ?? uiText("message")}
-      placeholder={props.placeholder}
-      editable={props.editable}
-      autoFocus={props.autoFocus}
-      maxHeight={props.maxHeight}
-      minHeight={props.minHeight}
-      padding={props.padding}
-      style={props.style}
-    />
+    <EditorSurfaceSkin surface={props.surface}>
+      <chatText.Editor
+        editor={props.controller.editor}
+        testID={props.testID}
+        label={props.label ?? uiText("message")}
+        placeholder={props.placeholder}
+        editable={props.editable}
+        autoFocus={props.autoFocus}
+        maxHeight={props.maxHeight}
+        minHeight={props.minHeight}
+        padding={props.padding}
+        style={props.style}
+      />
+    </EditorSurfaceSkin>
   );
 }

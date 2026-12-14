@@ -1,15 +1,19 @@
 import type { TextStyle } from "nsh";
 import type { RichEditorStyles, TextViewStyles } from "nsh/base";
+import type { EditorStyle } from "../../shared/editor-skin-types";
 import type { light, TextFace, TextVariant } from "../theme";
 import {
   colors,
   fontFamily,
   Fonts,
   monoFontFamily,
+  nextMonoFont,
+  nextSansFont,
   textFaces,
   textStyle,
 } from "../theme";
 import * as tokens from "../tokens";
+import { EtaEditorSkinContext } from "./skin";
 
 // The look of a text, said once for the editor (nsh `RichEditor`) and for the text shown
 // (nsh `TextView`). A plugin says it by part (`TextParts`, TextView's names); each side turns the
@@ -27,6 +31,8 @@ export interface TextTheme {
   font: string;
   /** The monospace family stack. */
   mono: string;
+  /** The active UI style driving prose and code-block surfaces. */
+  style: EditorStyle;
 }
 
 /** The theme a text is drawn with, as it changes (in a component). */
@@ -34,12 +40,19 @@ export function useTextTheme(): () => TextTheme {
   const c = colors();
   const fonts = Fonts();
   const type = textFaces();
+  const skin = EtaEditorSkinContext();
+  const isNext = skin.style === "next";
   return () => ({
     colors: c(),
     tokens,
     face: type,
-    font: fontFamily(fonts().interface),
-    mono: monoFontFamily(fonts()),
+    font: isNext
+      ? fontFamily(fonts().interface, nextSansFont)
+      : fontFamily(fonts().interface),
+    mono: isNext
+      ? fontFamily(fonts().mono, fontFamily(fonts().interface, nextMonoFont))
+      : monoFontFamily(fonts()),
+    style: skin.style,
   });
 }
 

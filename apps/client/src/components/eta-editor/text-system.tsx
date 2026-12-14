@@ -112,6 +112,7 @@ function styles(
     looks.set(theme.colors, byTheme);
   }
   const key = [
+    theme.style,
     theme.font,
     theme.mono,
     variant,

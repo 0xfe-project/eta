@@ -318,6 +318,7 @@ function NextComposerBody(
         >
           <ChatInputField
             controller={input}
+            surface="next"
             testID="next-composer-input"
             label={text("nextMessagePlaceholder")}
             placeholder={

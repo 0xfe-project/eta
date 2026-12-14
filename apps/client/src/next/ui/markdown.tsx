@@ -21,6 +21,7 @@ import {
 import { uiText } from "../../i18n";
 import { Host } from "../../services/host";
 import { MarkdownPicture, useShownLocal } from "../../services/local-files";
+import { PictureModes } from "../../services/picture-mode";
 import { useAttachmentPictures } from "../../services/pictures";
 import {
   lineEnds,
@@ -46,14 +47,18 @@ import {
   textStyle,
 } from "../../shared/theme";
 import { border, icon, radius, space, weight } from "../../shared/tokens";
+import { NextPastePreview } from "./editor-skin";
 import { KubaiIcon } from "./kubai-icon";
-import { NextPictureCards, NextPictureLightbox } from "./markdown-pictures";
+import {
+  NextPictureCards,
+  NextPictureChip,
+  NextPictureLightbox,
+} from "./markdown-pictures";
 import { NextText } from "./text";
 
 const EMPTY: TextViewDocument = { blocks: [] };
 const pasteChipMaxWidth = 280;
-const pastePreviewMaxWidth = 420;
-const pastePreviewLines = 12;
+const NEXT_PICTURE = "nextPicture";
 
 /** Test-only hook letting headless tests trigger `TextView`'s selection handler on a rendered `NextMarkdown`. */
 export const MarkdownSelectionTestHook = context<
@@ -69,18 +74,6 @@ function asLines(text: string): TextViewInline[] {
       ...(at ? [{ type: "break" } as const] : []),
       ...(line ? [{ type: "text", text: line } as const] : []),
     ]);
-}
-
-function NextPastePreview(props: { text: string }) {
-  const lines = () => props.text.split("\n");
-  return (
-    <View style={{ maxWidth: pastePreviewMaxWidth, padding: space[8] }}>
-      <NextText variant="caption" mono lines={pastePreviewLines}>
-        {lines().slice(0, pastePreviewLines).join("\n") +
-          (lines().length > pastePreviewLines ? "\n…" : "")}
-      </NextText>
-    </View>
-  );
 }
 
 const MENTION_EXT = standIn(DOC_NODES.mention);
@@ -245,13 +238,41 @@ export function NextMarkdown(props: {
   const fonts = Fonts();
   const face = textFaces();
   const local = useShownLocal();
+  const pictureModes = PictureModes();
+  const expandedPictures = () => pictureModes.mode() === "expanded";
   const host = Host();
   const ofFile = host ? useAttachmentPictures() : undefined;
   const openedPicture = signal<number | undefined>(undefined);
   const openedPastes = signal<ReadonlySet<string>>(new Set());
   const knownPictures = new Map<string, NextShownPicture>();
 
-  function pictureOfFile(node: TextViewInline): NextShownPicture | undefined {
+  function pictureOf(node: TextViewInline): NextShownPicture | undefined {
+    if (node.type === "image") {
+      const key = `image:${node.src}`;
+      let picture = knownPictures.get(key);
+      if (!picture) {
+        const onMachine = local.pictureOf(node);
+        if (onMachine) {
+          knownPictures.set(key, onMachine);
+          knownPictures.set(onMachine.key, onMachine);
+          return onMachine;
+        }
+      }
+      if (!picture) {
+        const name = node.alt || node.title || uiText("pictureUnnamed");
+        const src = node.src;
+        picture = {
+          key,
+          name,
+          caption: name,
+          src: () => src,
+          failed: () => false,
+          load: () => {},
+        };
+        knownPictures.set(key, picture);
+      }
+      return picture;
+    }
     if (node.type !== "custom" || node.name !== DOC_NODES.file) {
       return undefined;
     }
@@ -280,17 +301,21 @@ export function NextMarkdown(props: {
   }
 
   const source = computed(() => viewSource(props.text));
-  const hasPictureFile = computed(() =>
-    source().stands.some(
-      (stand) =>
-        stand.type === DOC_NODES.file &&
-        isPictureType(String(stand.attrs?.contentType ?? "")),
-    ),
-  );
+  const hasPictures = computed(() => {
+    const current = source();
+    return (
+      current.markdown.includes("![") ||
+      current.stands.some(
+        (stand) =>
+          stand.type === DOC_NODES.file &&
+          isPictureType(String(stand.attrs?.contentType ?? "")),
+      )
+    );
+  });
   const direct = computed(() => {
     const current = source();
     return (
-      !hasPictureFile() &&
+      !hasPictures() &&
       openedPastes().size === 0 &&
       readsDirectly(current.markdown, current.stands)
     );
@@ -312,7 +337,7 @@ export function NextMarkdown(props: {
     if (!doc) return [];
     const out: NextShownPicture[] = [];
     someInline(doc, (node) => {
-      const picture = pictureOfFile(node);
+      const picture = pictureOf(node);
       if (picture && !out.includes(picture)) out.push(picture);
     });
     return out;
@@ -322,9 +347,24 @@ export function NextMarkdown(props: {
     if (!doc) return undefined;
     const opened = openedPastes();
     const hasPics = pictures().length > 0;
+    const expanded = expandedPictures();
     if (!hasPics && opened.size === 0) return doc;
     return swapInline(doc, (node) => {
-      if (hasPics && pictureOfFile(node)) return [];
+      if (hasPics) {
+        const picture = pictureOf(node);
+        if (picture) {
+          return expanded
+            ? []
+            : [
+                {
+                  type: "custom",
+                  name: NEXT_PICTURE,
+                  attributes: { key: picture.key },
+                  text: picture.name,
+                },
+              ];
+        }
+      }
       if (
         opened.size > 0 &&
         node.type === "custom" &&
@@ -430,6 +470,17 @@ export function NextMarkdown(props: {
               </View>
             );
           }
+          if (node.name === NEXT_PICTURE) {
+            const picture = knownPictures.get(node.attributes?.key ?? "");
+            return picture ? (
+              <NextPictureChip
+                picture={picture}
+                onOpen={() => openPicture(picture.key)}
+              />
+            ) : (
+              <Text style={{ color: c().ink }}>{node.text ?? ""}</Text>
+            );
+          }
           if (node.name === DOC_NODES.file) {
             const fileName = node.attributes?.name ?? node.text ?? "";
             return (
@@ -500,7 +551,9 @@ export function NextMarkdown(props: {
         }}
       />
       <If when={pictures().length > 0}>
-        <NextPictureCards pictures={pictures()} onOpen={openPicture} />
+        <If when={expandedPictures()}>
+          <NextPictureCards pictures={pictures()} onOpen={openPicture} />
+        </If>
         <NextPictureLightbox
           pictures={pictures}
           index={openedPicture}

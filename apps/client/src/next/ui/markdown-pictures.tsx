@@ -1,3 +1,5 @@
+import type { JSX } from "nsh";
+import type { EditorPicture } from "../../shared/editor-skin-types";
 import {
   cleanup,
   effect,
@@ -7,10 +9,21 @@ import {
   Scroll,
   signal,
   View,
+  windowSize,
 } from "nsh";
+import { Tooltip as BaseTooltip } from "nsh/base";
 import { uiText } from "../../i18n";
 import { createDismissable } from "../../shared/dismissable";
-import { colors, fill, focusRing, isDarkCanvas, row } from "../../shared/theme";
+import { editorChipMaxWidth } from "../../shared/editor-skin-types";
+import {
+  colors,
+  fill,
+  focusRing,
+  isDarkCanvas,
+  nextElevation,
+  row,
+  textFaces,
+} from "../../shared/theme";
 import {
   border,
   control,
@@ -263,11 +276,12 @@ function LightboxOverlay(props: {
   createDismissable({
     onDismiss: () => props.onIndex(undefined),
     enabled: () => true,
+    overFocused: true,
   });
 
   const unbindKeys = keymap.bind(
     { left: () => step(-1), right: () => step(1) },
-    { when: "always" },
+    { when: "always", overFocused: true },
   );
   cleanup(() => {
     if (typeof unbindKeys === "function") unbindKeys();
@@ -276,6 +290,7 @@ function LightboxOverlay(props: {
   return (
     <Overlay style={fill}>
       <View
+        testID="next-picture-lightbox"
         role="dialog"
         accessibilityLabel={uiText("pictureTitle", {
           index: props.index() + 1,
@@ -462,5 +477,164 @@ export function NextPictureLightbox(props: {
         onIndex={props.onIndex}
       />
     </If>
+  );
+}
+
+const defaultPreviewMax = 720;
+const compactPreviewSize = 248;
+const compactPreviewDelay = 300;
+const previewViewportRatio = 0.9;
+const previewHeightRatio = 0.7;
+const previewSizedAspect = 0.75;
+
+function NextPicturePreviewTooltip(props: {
+  picture: EditorPicture;
+  size?: number;
+  delay?: number;
+}) {
+  const c = colors();
+  const el = () => nextElevation(c());
+  const outer = () =>
+    Math.min(
+      windowSize().width * previewViewportRatio,
+      props.size ?? defaultPreviewMax,
+    );
+  const width = () => outer() - space[8] - space[2];
+  const height = () =>
+    props.size
+      ? props.size * previewSizedAspect
+      : windowSize().height * previewHeightRatio;
+  const adapted = (): NextShownPicture => ({
+    ...props.picture,
+    name: props.picture.caption,
+    load: () => {},
+  });
+
+  return (
+    <BaseTooltip
+      delay={props.delay ?? compactPreviewDelay}
+      placement="top"
+      align="start"
+      offset={space[4]}
+      margin={space[8]}
+      style={{
+        ...el().popoverStyle,
+        borderRadius: radius.lg,
+        borderWidth: border.hair,
+        borderColor: el().isDark ? el().popoverBorder : c().border,
+        gap: space[4],
+        padding: space[4],
+        maxWidth: outer(),
+        pointerEvents: "none",
+      }}
+    >
+      <View
+        testID="next-picture-preview"
+        style={{
+          borderRadius: radius.md,
+          overflow: "hidden",
+          pointerEvents: "none",
+        }}
+      >
+        <LightboxImage
+          picture={adapted()}
+          maxWidth={width()}
+          maxHeight={height()}
+        />
+      </View>
+      <NextText
+        variant="caption"
+        tone="muted"
+        mono
+        lines={1}
+        style={{ minWidth: 0, flexShrink: 1 }}
+      >
+        {props.picture.caption}
+      </NextText>
+    </BaseTooltip>
+  );
+}
+
+/** Hover preview tooltip for Next UI picture chips in composers and compact `NextMarkdown`. */
+export function nextPicturePreview(
+  picture: EditorPicture,
+  size?: number,
+  delay = 200,
+): JSX.Element {
+  return (
+    <NextPicturePreviewTooltip picture={picture} size={size} delay={delay} />
+  );
+}
+
+/** Compact inline picture chip rendered inside `NextMarkdown` when `PictureModes` is `"compact"`. */
+export function NextPictureChip(props: {
+  picture: NextShownPicture;
+  detail?: string;
+  label?: string;
+  onOpen: () => void;
+}) {
+  const c = colors();
+  const type = textFaces();
+  const el = () => nextElevation(c());
+  effect(() => props.picture.load());
+
+  return (
+    <View
+      testID="next-picture-chip"
+      role="button"
+      tooltip={nextPicturePreview(
+        props.picture,
+        compactPreviewSize,
+        compactPreviewDelay,
+      )}
+      accessibilityLabel={props.label ?? openLabel(props.picture)}
+      onPress={props.onOpen}
+      focusVisibleStyle={focusRing(c(), "inset")}
+      hoverStyle={{
+        backgroundColor: el().cardHover,
+        borderColor: el().isDark ? el().cardBorderHover : c().strong,
+      }}
+      style={{
+        ...row,
+        gap: space[4],
+        maxWidth: editorChipMaxWidth,
+        height: type("small").line + space[8],
+        paddingLeft: props.picture.src() ? space[2] : space[8],
+        paddingRight: space[8],
+        borderRadius: radius.md,
+        borderWidth: border.hair,
+        borderColor: el().isDark ? el().cardBorder : c().border,
+        backgroundColor: el().isDark ? el().cardActive : c().selected,
+        cursor: "zoom-in",
+      }}
+    >
+      <If when={props.picture.src()} else={<KubaiIcon name="file" sm />}>
+        {(src) => (
+          <Image
+            src={src()}
+            fadeDuration={0}
+            style={{
+              width: type("small").line,
+              height: type("small").line,
+              borderRadius: radius.sm,
+              objectFit: "cover",
+            }}
+          />
+        )}
+      </If>
+      <NextText
+        variant="small"
+        tone="ink"
+        lines={1}
+        style={{ flexShrink: 1, minWidth: 0 }}
+      >
+        {props.picture.name}
+      </NextText>
+      <If when={props.detail}>
+        <NextText variant="small" tone="faint" lines={1}>
+          {props.detail!}
+        </NextText>
+      </If>
+    </View>
   );
 }

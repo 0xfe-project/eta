@@ -95,6 +95,7 @@ function NextInsertBody(props: {
 
       <InsertInputField
         controller={input}
+        surface="next"
         testID="next-insert-input"
         label={uiText("insertMessage")}
         placeholder={uiText("addToThisTurn")}

@@ -4,6 +4,7 @@ import type {
   TaskActivityView,
 } from "@eta/client-contracts";
 import type { ViewStyle } from "nsh";
+import type { EditorStyle } from "../shared/editor-skin-types";
 import { MAX_ATTACHMENTS } from "@eta/client-contracts";
 import { docToDraft, isBlankDoc } from "@eta/client-contracts/composer-doc";
 import { cleanup, effect, signal, untracked } from "nsh";
@@ -25,6 +26,7 @@ import {
   commentFilesKey,
   taskMentionMembers,
 } from "../shared/comment-route";
+import { EditorSurfaceSkin } from "./editor-skin";
 
 export { commentFilesKey, openCommentFiles };
 
@@ -275,6 +277,7 @@ export type TaskCommentInputController = ReturnType<
 /** Shared rich editor surface wrapping `chatText.Editor` for task comment boxes. */
 export function TaskCommentInputField(props: {
   controller: TaskCommentInputController;
+  surface?: EditorStyle;
   testID?: string;
   label?: string;
   placeholder: string;
@@ -288,19 +291,21 @@ export function TaskCommentInputField(props: {
   style?: ViewStyle;
 }) {
   return (
-    <chatText.Editor
-      editor={props.controller.editor}
-      testID={props.testID}
-      label={props.label ?? uiText("comment")}
-      placeholder={props.placeholder}
-      editable={props.editable}
-      autoFocus={props.autoFocus}
-      minHeight={props.minHeight}
-      maxHeight={props.maxHeight}
-      clip={props.clip}
-      padding={props.padding}
-      variant={props.variant}
-      style={props.style}
-    />
+    <EditorSurfaceSkin surface={props.surface}>
+      <chatText.Editor
+        editor={props.controller.editor}
+        testID={props.testID}
+        label={props.label ?? uiText("comment")}
+        placeholder={props.placeholder}
+        editable={props.editable}
+        autoFocus={props.autoFocus}
+        minHeight={props.minHeight}
+        maxHeight={props.maxHeight}
+        clip={props.clip}
+        padding={props.padding}
+        variant={props.variant}
+        style={props.style}
+      />
+    </EditorSurfaceSkin>
   );
 }

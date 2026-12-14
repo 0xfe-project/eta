@@ -1,5 +1,6 @@
 import type { ConversationResults, MessageView } from "@eta/client-contracts";
 import type { ViewStyle } from "nsh";
+import type { EditorStyle } from "../shared/editor-skin-types";
 import { effect, signal, untracked } from "nsh";
 import {
   chatText,
@@ -12,6 +13,7 @@ import {
 import { uiText } from "../i18n";
 import { useHost } from "../services/host";
 import { problemText } from "../services/problem-text";
+import { EditorSurfaceSkin } from "./editor-skin";
 
 /** Opens the persisted `EtaEditor` draft document for a steer/insert popover. */
 export function openInsertDraft(
@@ -129,6 +131,7 @@ export type InsertInputController = ReturnType<typeof createInsertInput>;
 /** Shared rich editor surface wrapping `chatText.Editor` for steer/insert popovers. */
 export function InsertInputField(props: {
   controller: InsertInputController;
+  surface?: EditorStyle;
   testID?: string;
   label?: string;
   placeholder?: string;
@@ -141,18 +144,20 @@ export function InsertInputField(props: {
   style?: ViewStyle;
 }) {
   return (
-    <chatText.Editor
-      editor={props.controller.editor}
-      testID={props.testID}
-      label={props.label ?? uiText("insertMessage")}
-      placeholder={props.placeholder ?? uiText("addToThisTurn")}
-      autoFocus={props.autoFocus}
-      variant={props.variant}
-      minHeight={props.minHeight}
-      maxHeight={props.maxHeight}
-      clip={props.clip}
-      padding={props.padding}
-      style={props.style}
-    />
+    <EditorSurfaceSkin surface={props.surface}>
+      <chatText.Editor
+        editor={props.controller.editor}
+        testID={props.testID}
+        label={props.label ?? uiText("insertMessage")}
+        placeholder={props.placeholder ?? uiText("addToThisTurn")}
+        autoFocus={props.autoFocus}
+        variant={props.variant}
+        minHeight={props.minHeight}
+        maxHeight={props.maxHeight}
+        clip={props.clip}
+        padding={props.padding}
+        style={props.style}
+      />
+    </EditorSurfaceSkin>
   );
 }
