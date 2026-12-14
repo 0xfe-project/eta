@@ -36,6 +36,7 @@ import { HostsSection, MachinesSection } from "./crud-machines-hosts";
 import { McpServersSection } from "./crud-mcp";
 import { ModelServicesSection } from "./crud-models";
 import { MemorySection } from "./section-memory";
+import { PluginsSettingsSection } from "./section-plugins";
 import { UpdatesSection } from "./section-updates";
 import {
   AppearanceSection,
@@ -43,7 +44,6 @@ import {
   DiagnosticsSection,
   NetworkSection,
   NotificationsSection,
-  PluginsSettingsSection,
   RuntimesSection,
   TasksSection,
 } from "./sections-general";

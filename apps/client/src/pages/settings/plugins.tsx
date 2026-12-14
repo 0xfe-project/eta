@@ -1,5 +1,4 @@
-import type { MarketSettings, MarketSource } from "@eta/client-contracts";
-import { effect, signal, untracked, View } from "nsh";
+import { View } from "nsh";
 import {
   Button,
   colors,
@@ -10,188 +9,96 @@ import {
   SmoothScroll,
 } from "../../components";
 import { EmptyState } from "../../components/empty-state";
+import { StatusDot } from "../../components/status-dot";
 import { ToggleSwitch } from "../../components/toggle-switch";
 import { control, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { useHost } from "../../services/host";
-import {
-  validateMarketProxyUrl,
-  validateMarketSourceUrl,
-} from "../../shared/settings-builders";
-import { clearMarketCache } from "../plugins/market";
+import { usePluginMarketSettings } from "../../shared/plugin-market-settings";
+import { SectionHeader } from "./section";
 
-/** How wide the source and proxy fields grow, and the hint above the proxy. */
+/** How wide the source, key, proxy, and cache cards grow. */
 const fieldWidth = 560;
-const hintWidth = 760;
 
-/** An address the market may read: http or https, and not in the list already. */
-function sourceProblem(
-  address: string,
-  sources: readonly MarketSource[],
-): string | undefined {
-  const issue = validateMarketSourceUrl(
-    address,
-    sources.map((item) => item.url),
-  );
-  if (issue === "invalid") return uiText("pluginsSourceInvalid");
-  if (issue === "duplicate") return uiText("pluginsSourceDuplicate");
-  return undefined;
-}
-
-/** The settings of the plugin market: where it reads plugins from, and the GitHub proxy. */
+/** The settings of the plugin market: where it reads plugins from, Composio key, GitHub proxy, and cache. */
 export function PluginSettings(props: { phone?: boolean }) {
-  const host = useHost();
   const c = colors();
-  const settings = signal<MarketSettings>();
-  const name = signal("");
-  const address = signal("");
-  const proxy = signal("");
-  const problem = signal("");
-  const proxyProblem = signal("");
-  const busy = signal(false);
-  /** Whether the host holds a key; unknown (undefined) until it has said, which is not "no key". */
-  const hasKey = signal<boolean>();
-  const typedKey = signal("");
-  const keyProblem = signal("");
-  const sources = () => settings()?.sources ?? [];
+  const ctrl = usePluginMarketSettings();
 
-  async function call(
-    method: string,
-    args: Record<string, unknown>,
-  ): Promise<boolean> {
-    if (busy()) return false;
-    busy.set(true);
-    const result = await host.action(() =>
-      host.call<MarketSettings>("plugins", method, args),
-    );
-    busy.set(false);
-    if (!result) return false;
-    settings.set(result);
-    proxy.set(result.proxy);
-    if (method !== "marketSettings") clearMarketCache(host);
-    return true;
-  }
-  const hasComposio = () => sources().some((item) => item.kind === "composio");
-  /** The key is written and never read back: the host only says whether one is set. */
-  async function keyCall(method: string, args: Record<string, unknown>) {
-    if (busy()) return;
-    busy.set(true);
-    const result = await host.action(() =>
-      host.call<{ hasKey: boolean }>("plugins", method, args),
-    );
-    busy.set(false);
-    if (result) {
-      hasKey.set(result.hasKey);
-      clearMarketCache(host);
-    }
-    return result;
-  }
-  async function saveKey() {
-    const clean = typedKey().trim();
-    if (clean === "") {
-      keyProblem.set(uiText("composioKeyEmpty"));
-      return;
-    }
-    keyProblem.set("");
-    if (await keyCall("composioSetKey", { key: clean })) {
-      typedKey.set("");
-      // The source is on only with a key: read the list again.
-      await call("marketSettings", {});
-    }
-  }
-  async function clearKey() {
-    keyProblem.set("");
-    if (await keyCall("composioClearKey", {})) {
-      typedKey.set("");
-      await call("marketSettings", {});
-    }
-  }
-  /** Read only: it holds nothing busy, and it never overwrites what a save has said since. */
-  async function readKey() {
-    const result = await host.action(() =>
-      host.call<{ hasKey: boolean }>("plugins", "composioStatus", {}),
-    );
-    if (result && hasKey() === undefined) hasKey.set(result.hasKey);
-  }
-  /** Whether the sources have been read: an empty list is "none" only once they were. */
-  const read = signal<"loading" | "error" | "empty">("loading");
-  const readSources = () => {
-    read.set("loading");
-    void call("marketSettings", {}).then((ok) => {
-      read.set(ok ? "empty" : "error");
-      if (ok && hasComposio()) void readKey();
-    });
-  };
-  effect(() => {
-    host.subscriptionWire();
-    untracked(readSources);
+  const inset = () => (props.phone ? space[16] : space[24]);
+  const controlSize = () => (props.phone ? control.touch : control.md);
+  const savingProxy = () =>
+    ctrl.pendingAction() === "proxySave" && !ctrl.clearingProxy();
+  const clearingProxyNow = () =>
+    ctrl.pendingAction() === "proxySave" && ctrl.clearingProxy();
+  const cardStyle = () => ({
+    borderWidth: 1,
+    borderColor: c().border,
+    padding: space[12],
+    gap: space[8],
+    maxWidth: fieldWidth,
   });
-
-  async function add() {
-    const clean = address().trim();
-    const found = sourceProblem(clean, sources());
-    problem.set(found ?? "");
-    if (found) return;
-    if (await call("marketAddSource", { url: clean, name: name().trim() })) {
-      name.set("");
-      address.set("");
-    }
-  }
-  async function saveProxy() {
-    const clean = proxy().trim();
-    if (!validateMarketProxyUrl(clean)) {
-      proxyProblem.set(uiText("pluginsProxyInvalid"));
-      return;
-    }
-    proxyProblem.set("");
-    await call("marketSetProxy", { proxy: clean });
-  }
 
   const field = (
     label: string,
     value: () => string,
     onChange: (value: string) => void,
-    onSubmit?: () => void,
+    options?: {
+      placeholder?: string;
+      masked?: boolean;
+      onSubmit?: () => void;
+    },
   ) => (
-    <Field
-      label={label}
-      placeholder={label}
-      value={value()}
-      compact
-      onSubmit={onSubmit}
-      onChange={onChange}
-      style={
-        props.phone
-          ? { height: control.touch, paddingHorizontal: space[12] }
-          : undefined
-      }
-    />
+    <View style={{ gap: space[4] }}>
+      <Label variant="small" tone="muted">
+        {label}
+      </Label>
+      <Field
+        label={label}
+        placeholder={options?.placeholder ?? label}
+        value={value()}
+        masked={options?.masked}
+        compact
+        onSubmit={options?.onSubmit}
+        onChange={onChange}
+        style={
+          props.phone
+            ? { height: control.touch, paddingHorizontal: space[12] }
+            : undefined
+        }
+      />
+    </View>
   );
-  const inset = props.phone ? space[16] : space[24];
+
   return (
     <SmoothScroll style={grow} scrollbar={false}>
+      <SectionHeader
+        title={uiText("pluginsSourcesTitle")}
+        count={
+          ctrl.loadStatus() === "ready" ? ctrl.sources().length : undefined
+        }
+        description={uiText("pluginsSourcesHint")}
+        phone={props.phone}
+      />
+
       <View
         style={{
-          paddingHorizontal: inset,
-          paddingTop: space[12],
-          paddingBottom: space[16],
+          paddingHorizontal: inset(),
+          paddingVertical: space[12],
           gap: space[12],
         }}
       >
-        <Label weight={weight.regular}>{uiText("pluginsSourcesTitle")}</Label>
-        <Label variant="small" tone="muted">
-          {uiText("pluginsSourcesHint")}
-        </Label>
         <If
-          when={sources().length}
+          when={ctrl.loadStatus() === "ready" && ctrl.sources().length > 0}
           else={
             <EmptyState
               size="card"
-              status={read()}
+              status={ctrl.emptyStatus()}
               loading={uiText("loadingPluginSources")}
               error={{
                 title: uiText("pluginSourcesDidNotLoad"),
-                retry: readSources,
+                description: ctrl.loadError() || undefined,
+                retry: () => void ctrl.reload(),
+                retrying: ctrl.retrying(),
               }}
               empty={{
                 art: "plugins",
@@ -203,175 +110,311 @@ export function PluginSettings(props: { phone?: boolean }) {
           }
         >
           <View style={{ borderWidth: 1, borderColor: c().border }}>
-            <Each of={sources()} key={(item) => item.url}>
-              {(item) => (
-                <View
-                  style={{
-                    ...row,
-                    gap: space[12],
-                    padding: space[8],
-                    borderBottomWidth: 1,
-                    borderColor: c().border,
-                  }}
-                >
-                  <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                    <Label lines={1}>{item().name || item().url}</Label>
-                    <If when={item().kind === "composio" && hasKey() === false}>
-                      <Label variant="small" tone="muted" lines={1}>
-                        {uiText("composioSourceNeedsKey")}
-                      </Label>
-                    </If>
-                    <If when={item().name && item().kind !== "composio"}>
-                      <Label
-                        variant="small"
-                        tone="muted"
-                        lines={1}
-                        style={{ userSelect: "text" }}
-                      >
-                        {item().url}
-                      </Label>
-                    </If>
-                  </View>
-                  <ToggleSwitch
-                    label={uiText("pluginsSourceEnabled", {
-                      name: item().name || item().url,
-                    })}
-                    checked={item().enabled}
-                    disabled={
-                      busy() ||
-                      (item().kind === "composio" && hasKey() === false)
-                    }
-                    onChange={(enabled) =>
-                      void call("marketSetSourceEnabled", {
-                        url: item().url,
-                        enabled,
-                      })
-                    }
-                  />
-                  <If when={item().kind !== "composio"}>
-                    <Button
-                      label={uiText("pluginsRemove")}
-                      accessibilityLabel={uiText("pluginsRemoveSource", {
-                        name: item().name || item().url,
+            <Each of={ctrl.sources()} key={(item) => item.url}>
+              {(item, idx) => {
+                const sourceTitle = () => item().name || item().url;
+                const isComposio = () => item().kind === "composio";
+                const needsKey = () => isComposio() && ctrl.hasKey() === false;
+                const removeAction = () => `remove:${item().url}`;
+
+                return (
+                  <View
+                    style={{
+                      ...row,
+                      gap: space[12],
+                      paddingHorizontal: space[12],
+                      paddingVertical: space[8],
+                      borderTopWidth: idx() > 0 ? 1 : 0,
+                      borderColor: c().border,
+                    }}
+                  >
+                    <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                      <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
+                        <Label lines={1}>{sourceTitle()}</Label>
+                        <Label variant="caption" tone="muted">
+                          {isComposio()
+                            ? uiText("pluginsSourceBuiltIn")
+                            : uiText("pluginsSourceGit")}
+                        </Label>
+                      </View>
+                      <If when={needsKey()}>
+                        <Label variant="small" tone="muted" lines={1}>
+                          {uiText("composioSourceNeedsKey")}
+                        </Label>
+                      </If>
+                      <If when={Boolean(item().name) && !isComposio()}>
+                        <Label
+                          variant="small"
+                          tone="muted"
+                          lines={1}
+                          style={{ userSelect: "text" }}
+                        >
+                          {item().url}
+                        </Label>
+                      </If>
+                    </View>
+                    <ToggleSwitch
+                      label={uiText("pluginsSourceEnabled", {
+                        name: sourceTitle(),
                       })}
-                      size={props.phone ? control.touch : control.md}
-                      disabled={busy()}
-                      onPress={() =>
-                        void call("marketRemoveSource", { url: item().url })
+                      checked={item().enabled}
+                      disabled={ctrl.isBusy() || needsKey()}
+                      onChange={(enabled) =>
+                        void ctrl.toggleSource(item().url, enabled)
                       }
                     />
-                  </If>
-                </View>
-              )}
+                    <If when={!isComposio()}>
+                      <Button
+                        label={uiText("pluginsRemove")}
+                        accessibilityLabel={uiText("pluginsRemoveSource", {
+                          name: sourceTitle(),
+                        })}
+                        size={controlSize()}
+                        busy={ctrl.pendingAction() === removeAction()}
+                        disabled={
+                          ctrl.isBusy() &&
+                          ctrl.pendingAction() !== removeAction()
+                        }
+                        onPress={() => void ctrl.removeSource(item().url)}
+                      />
+                    </If>
+                  </View>
+                );
+              }}
             </Each>
           </View>
         </If>
-        <View style={{ gap: space[8], maxWidth: fieldWidth }}>
-          {field(uiText("pluginsSourceName"), name, name.set)}
+
+        <View style={cardStyle()}>
+          {field(
+            uiText("pluginsSourceName"),
+            ctrl.sourceName,
+            ctrl.setSourceName,
+          )}
           {field(
             uiText("pluginsSourceUrl"),
-            address,
-            address.set,
-            () => void add(),
+            ctrl.sourceUrl,
+            ctrl.setSourceUrl,
+            {
+              placeholder: "https://…",
+              onSubmit: () => void ctrl.addSource(),
+            },
           )}
-          <If when={problem()}>
-            <Label variant="small" tone="mutedInk">
-              {problem()}
-            </Label>
+          <If when={ctrl.sourceError()}>
+            {(msg) => (
+              <Label variant="small" tone="red">
+                {msg()}
+              </Label>
+            )}
+          </If>
+          <If when={ctrl.noticeFor("source")}>
+            {(msg) => (
+              <Label variant="small" tone="green">
+                {msg()}
+              </Label>
+            )}
           </If>
           <View style={{ ...row, justifyContent: "flex-end" }}>
             <Button
               label={uiText("pluginsAddSource")}
               tone="primary"
               icon="plus"
-              size={props.phone ? control.touch : control.md}
-              disabled={busy()}
-              onPress={() => void add()}
+              size={controlSize()}
+              busy={ctrl.pendingAction() === "add"}
+              disabled={ctrl.isBusy() && ctrl.pendingAction() !== "add"}
+              onPress={() => void ctrl.addSource()}
             />
           </View>
         </View>
+      </View>
 
-        <If when={hasComposio()}>
-          <Label weight={weight.regular} style={{ paddingTop: space[8] }}>
-            {uiText("composioKeyTitle")}
-          </Label>
-          {/* design-value: a cap of its own, not a token */}
-          <View style={{ gap: space[8], maxWidth: 560 }}>
-            <If when={hasKey() !== undefined}>
-              <Label variant="small" weight={weight.regular}>
-                {hasKey()
-                  ? uiText("composioKeySet")
-                  : uiText("composioKeyNone")}
-              </Label>
+      <If when={ctrl.hasComposio()}>
+        <SectionHeader
+          title={uiText("composioKeyTitle")}
+          description={uiText("composioKeyHint")}
+          phone={props.phone}
+        />
+
+        <View
+          style={{
+            paddingHorizontal: inset(),
+            paddingVertical: space[12],
+          }}
+        >
+          <View style={cardStyle()}>
+            <If when={ctrl.hasKey() !== undefined}>
+              <View style={{ ...row, gap: space[8] }}>
+                <StatusDot color={ctrl.hasKey() ? c().green : c().warning} />
+                <Label variant="small" weight={weight.regular}>
+                  {ctrl.hasKey()
+                    ? uiText("composioKeySet")
+                    : uiText("composioKeyNone")}
+                </Label>
+              </View>
             </If>
-            <Field
-              label={uiText("composioKeyField")}
-              placeholder={uiText("composioKeyField")}
-              value={typedKey()}
-              masked
-              onChange={typedKey.set}
-              onSubmit={() => void saveKey()}
-              style={{ height: props.phone ? space[40] : control.md }}
-            />
-            <If when={keyProblem()}>
-              <Label variant="small" tone="mutedInk">
-                {keyProblem()}
-              </Label>
+            {field(
+              uiText("composioKeyField"),
+              ctrl.keyDraft,
+              ctrl.setKeyDraft,
+              {
+                masked: true,
+                onSubmit: () => void ctrl.saveComposioKey(),
+              },
+            )}
+            <If when={ctrl.keyError()}>
+              {(msg) => (
+                <Label variant="small" tone="red">
+                  {msg()}
+                </Label>
+              )}
+            </If>
+            <If when={ctrl.noticeFor("key")}>
+              {(msg) => (
+                <Label variant="small" tone="green">
+                  {msg()}
+                </Label>
+              )}
             </If>
             <View style={{ ...row, justifyContent: "flex-end", gap: space[8] }}>
-              <If when={hasKey()}>
+              <If when={ctrl.hasKey()}>
                 <Button
                   label={uiText("composioKeyClear")}
-                  size={props.phone ? control.touch : control.md}
-                  disabled={busy()}
-                  onPress={() => void clearKey()}
+                  tone="danger"
+                  size={controlSize()}
+                  busy={ctrl.pendingAction() === "keyClear"}
+                  disabled={
+                    ctrl.isBusy() && ctrl.pendingAction() !== "keyClear"
+                  }
+                  onPress={() => void ctrl.clearComposioKey()}
                 />
               </If>
               <Button
                 label={
-                  hasKey()
+                  ctrl.hasKey()
                     ? uiText("composioKeyReplace")
                     : uiText("composioKeySave")
                 }
                 tone="primary"
-                size={props.phone ? control.touch : control.md}
-                disabled={busy()}
-                onPress={() => void saveKey()}
+                size={controlSize()}
+                busy={ctrl.pendingAction() === "keySave"}
+                disabled={ctrl.isBusy() && ctrl.pendingAction() !== "keySave"}
+                onPress={() => void ctrl.saveComposioKey()}
               />
             </View>
           </View>
-        </If>
+        </View>
+      </If>
 
-        <Label weight={weight.regular} style={{ paddingTop: space[8] }}>
-          {uiText("pluginsProxyTitle")}
-        </Label>
-        <Label variant="small" tone="muted" style={{ maxWidth: hintWidth }}>
-          {uiText("pluginsProxyHint")}
-        </Label>
-        <If when={settings()}>
-          <View style={{ gap: space[8], maxWidth: fieldWidth }}>
+      <If when={ctrl.settings()}>
+        <SectionHeader
+          title={uiText("pluginsProxyTitle")}
+          description={uiText("pluginsProxyHint")}
+          phone={props.phone}
+        />
+
+        <View
+          style={{
+            paddingHorizontal: inset(),
+            paddingTop: space[12],
+            paddingBottom: space[24],
+            gap: space[12],
+          }}
+        >
+          <View style={cardStyle()}>
+            <View style={{ ...row, gap: space[8] }}>
+              <StatusDot color={ctrl.savedProxy() ? c().green : c().faint} />
+              <Label variant="small" tone="mutedInk">
+                {ctrl.savedProxy()
+                  ? uiText("pluginsProxyEnabled")
+                  : uiText("pluginsProxyDisabled")}
+              </Label>
+            </View>
             {field(
               uiText("pluginsProxy"),
-              proxy,
-              proxy.set,
-              () => void saveProxy(),
+              ctrl.proxyDraft,
+              ctrl.setProxyDraft,
+              {
+                placeholder: "https://mirror.example.com",
+                onSubmit: () => void ctrl.saveProxy(),
+              },
             )}
-            <If when={proxyProblem()}>
-              <Label variant="small" tone="mutedInk">
-                {proxyProblem()}
-              </Label>
+            <If when={ctrl.proxyError()}>
+              {(msg) => (
+                <Label variant="small" tone="red">
+                  {msg()}
+                </Label>
+              )}
             </If>
-            <View style={{ ...row, justifyContent: "flex-end" }}>
+            <If when={ctrl.noticeFor("proxy")}>
+              {(msg) => (
+                <Label variant="small" tone="green">
+                  {msg()}
+                </Label>
+              )}
+            </If>
+            <View style={{ ...row, justifyContent: "flex-end", gap: space[8] }}>
+              <If when={ctrl.savedProxy()}>
+                <Button
+                  label={uiText("clear")}
+                  size={controlSize()}
+                  busy={clearingProxyNow()}
+                  disabled={ctrl.isBusy() && !clearingProxyNow()}
+                  onPress={() => void ctrl.clearProxy()}
+                />
+              </If>
               <Button
                 label={uiText("pluginsProxySave")}
-                size={props.phone ? control.touch : control.md}
-                disabled={busy()}
-                onPress={() => void saveProxy()}
+                tone="primary"
+                size={controlSize()}
+                busy={savingProxy()}
+                disabled={
+                  (!ctrl.proxyDirty() && !savingProxy()) ||
+                  (ctrl.isBusy() && !savingProxy())
+                }
+                onPress={() => void ctrl.saveProxy()}
               />
             </View>
           </View>
-        </If>
-      </View>
+
+          <If when={ctrl.canClearCache()}>
+            <View style={cardStyle()}>
+              <View style={{ ...row, gap: space[12] }}>
+                <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                  <Label weight={weight.regular}>
+                    {uiText("marketCacheTitle")}
+                  </Label>
+                  <Label variant="small" tone="muted">
+                    {uiText("marketCacheHint")}
+                  </Label>
+                </View>
+                <Button
+                  label={uiText("marketClearCache")}
+                  size={controlSize()}
+                  busy={ctrl.pendingAction() === "clearCache"}
+                  disabled={
+                    ctrl.isBusy() && ctrl.pendingAction() !== "clearCache"
+                  }
+                  onPress={() => void ctrl.clearCache()}
+                />
+              </View>
+              <If when={ctrl.cacheError()}>
+                {(msg) => (
+                  <Label variant="small" tone="red">
+                    {msg()}
+                  </Label>
+                )}
+              </If>
+              <If when={ctrl.noticeFor("cache")}>
+                {(msg) => (
+                  <Label variant="small" tone="green">
+                    {msg()}
+                  </Label>
+                )}
+              </If>
+            </View>
+          </If>
+        </View>
+      </If>
     </SmoothScroll>
   );
 }

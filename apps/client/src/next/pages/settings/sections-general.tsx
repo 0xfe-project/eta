@@ -6,7 +6,6 @@ import type {
   DiagnosticsStatus,
   ExportTest,
   MachineView,
-  MarketSettings,
   PrivateNetworkEntryReason,
   ProvidersView,
   TaskBoardSettings,
@@ -50,7 +49,6 @@ import {
   useText,
 } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
-import { useLoadState } from "../../../services/load-status";
 import {
   createPermissionReading,
   macPermissions,
@@ -83,8 +81,6 @@ import {
   acpMachines,
   acpReachable,
   parsePrivateNetworkError,
-  validateMarketProxyUrl,
-  validateMarketSourceUrl,
 } from "../../../shared/settings-builders";
 import { Fonts, palette, row } from "../../../shared/theme";
 import { border, radius, space } from "../../../shared/tokens";
@@ -94,14 +90,7 @@ import {
   webSearchModeOf,
   webSearchProviderOf,
 } from "../../../shared/web-search";
-import {
-  Modal,
-  NextEmptyState,
-  NextListSkeleton,
-  NextText,
-  SegControl,
-  TaskGlyph,
-} from "../../ui";
+import { Modal, NextText, SegControl, TaskGlyph } from "../../ui";
 import { NextFontPicker } from "./next-font-picker";
 import {
   SetButton,
@@ -115,7 +104,6 @@ import {
 } from "./settings-primitives";
 
 const minutesInputWidth = 68;
-const sourceNameWidth = 140;
 const proxyFieldWidth = 200;
 const confirmModalWidth = 440;
 const useLang = () => () => (formatLocale().startsWith("zh") ? "zh" : "en");
@@ -1198,331 +1186,6 @@ export function DiagnosticsSection() {
             {uiText("diagnosticsClearBody")}
           </NextText>
         </Modal>
-      </If>
-    </View>
-  );
-}
-
-export function PluginsSettingsSection(props: {
-  onNavigatePlugins?: () => void;
-}) {
-  const host = useHost();
-  const pluginsLoad = useLoadState({ targets: () => ["plugins"] });
-  const lang = useLang();
-  const settings = signal<MarketSettings | undefined>(undefined);
-  const name = signal("");
-  const url = signal("");
-  const proxy = signal("");
-  const busy = signal(false);
-  const error = signal("");
-  const hasKey = signal<boolean | undefined>(undefined);
-  const typedKey = signal("");
-
-  const sources = () => settings()?.sources ?? [];
-  const hasComposio = () => sources().some((s) => s.kind === "composio");
-
-  async function callMarket(
-    method: string,
-    args: Record<string, unknown>,
-  ): Promise<boolean> {
-    if (busy()) return false;
-    busy.set(true);
-    error.set("");
-    try {
-      const result = await host.call<MarketSettings>("plugins", method, args);
-      settings.set(result);
-      proxy.set(result.proxy);
-      return true;
-    } catch (cause) {
-      error.set(problemText(cause));
-      return false;
-    } finally {
-      busy.set(false);
-    }
-  }
-
-  async function readComposioKey() {
-    try {
-      const res = await host.call<{ hasKey: boolean }>(
-        "plugins",
-        "composioStatus",
-        {},
-      );
-      if (hasKey() === undefined) hasKey.set(res.hasKey);
-    } catch {
-      // Optional on hosts without composioStatus
-    }
-  }
-
-  async function saveComposioKey() {
-    const clean = typedKey().trim();
-    if (!clean) {
-      error.set(uiText("composioKeyEmpty"));
-      return;
-    }
-    if (busy()) return;
-    busy.set(true);
-    error.set("");
-    try {
-      const res = await host.call<{ hasKey: boolean }>(
-        "plugins",
-        "composioSetKey",
-        { key: clean },
-      );
-      hasKey.set(res.hasKey);
-      typedKey.set("");
-      busy.set(false);
-      await callMarket("marketSettings", {});
-    } catch (cause) {
-      error.set(problemText(cause));
-      busy.set(false);
-    }
-  }
-
-  async function clearComposioKey() {
-    if (busy()) return;
-    busy.set(true);
-    error.set("");
-    try {
-      const res = await host.call<{ hasKey: boolean }>(
-        "plugins",
-        "composioClearKey",
-        {},
-      );
-      hasKey.set(res.hasKey);
-      typedKey.set("");
-      busy.set(false);
-      await callMarket("marketSettings", {});
-    } catch (cause) {
-      error.set(problemText(cause));
-      busy.set(false);
-    }
-  }
-
-  effect(() => {
-    host.subscriptionWire();
-    untracked(() => {
-      if (host.state().status === "open") {
-        void callMarket("marketSettings", {}).then((ok) => {
-          if (ok && hasComposio()) void readComposioKey();
-        });
-      }
-    });
-  });
-
-  async function addSource() {
-    const clean = url().trim();
-    if (!clean) return;
-    const problem = validateMarketSourceUrl(
-      clean,
-      sources().map((s) => s.url),
-    );
-    if (problem === "invalid") {
-      error.set(uiText("pluginsSourceInvalid"));
-      return;
-    }
-    if (problem === "duplicate") {
-      error.set(uiText("pluginsSourceDuplicate"));
-      return;
-    }
-    if (
-      await callMarket("marketAddSource", { url: clean, name: name().trim() })
-    ) {
-      name.set("");
-      url.set("");
-    }
-  }
-
-  async function saveProxy() {
-    const clean = proxy().trim();
-    if (!validateMarketProxyUrl(clean)) {
-      error.set(uiText("pluginsProxyInvalid"));
-      return;
-    }
-    await callMarket("marketSetProxy", { proxy: clean });
-  }
-
-  return (
-    <View testID="next-settings-plugins" style={{ gap: space[24] }}>
-      <SetSection
-        title={uiText("pluginsSourcesTitle")}
-        trailing={
-          props.onNavigatePlugins ? (
-            <SetButton
-              label={lang() === "zh" ? "打开插件页" : "Open Plugins"}
-              onPress={props.onNavigatePlugins}
-            />
-          ) : undefined
-        }
-      >
-        <If
-          when={sources().length}
-          else={
-            <NextEmptyState
-              testID="next-settings-plugins-empty"
-              size="card"
-              load={pluginsLoad}
-              loading={
-                <NextListSkeleton
-                  label={uiText("loadingPluginSources")}
-                  compact
-                  rows={2}
-                />
-              }
-              empty={{
-                title: uiText("pluginsNoSources"),
-                description: uiText("pluginsSourcesHint"),
-              }}
-            />
-          }
-        >
-          <Each of={sources()} key={(s) => s.url}>
-            {(item, idx) => (
-              <SetRow
-                divider={idx() > 0}
-                title={item().name || item().url}
-                description={
-                  item().kind === "composio" && hasKey() === false
-                    ? uiText("composioSourceNeedsKey")
-                    : item().url
-                }
-                descriptionMono={item().kind !== "composio"}
-                trailing={
-                  <View style={{ ...row, gap: space[8] }}>
-                    <SetToggle
-                      label={item().name || item().url}
-                      checked={item().enabled}
-                      disabled={
-                        busy() ||
-                        (item().kind === "composio" && hasKey() === false)
-                      }
-                      onChange={(enabled) =>
-                        void callMarket("marketSetSourceEnabled", {
-                          url: item().url,
-                          enabled,
-                        })
-                      }
-                    />
-                    <If when={item().kind !== "composio"}>
-                      <SetButton
-                        label={uiText("pluginsRemove")}
-                        tone="quiet"
-                        disabled={busy()}
-                        onPress={() =>
-                          void callMarket("marketRemoveSource", {
-                            url: item().url,
-                          })
-                        }
-                      />
-                    </If>
-                  </View>
-                }
-              />
-            )}
-          </Each>
-        </If>
-        <SetRow divider>
-          <View style={{ ...row, gap: space[8], flex: 1 }}>
-            <SetInput
-              label={uiText("pluginsSourceName")}
-              value={name()}
-              placeholder={uiText("pluginsSourceName")}
-              onChange={name.set}
-              style={{ width: sourceNameWidth }}
-            />
-            <SetInput
-              label={uiText("pluginsSourceUrl")}
-              value={url()}
-              placeholder="https://…"
-              mono
-              onChange={(v) => {
-                url.set(v);
-                error.set("");
-              }}
-              onSubmit={() => void addSource()}
-              style={{ flex: 1, minWidth: 0 }}
-            />
-            <SetButton
-              label={uiText("pluginsAddSource")}
-              disabled={busy() || !url().trim()}
-              onPress={() => void addSource()}
-            />
-          </View>
-        </SetRow>
-      </SetSection>
-
-      <If when={hasComposio()}>
-        <SetSection title={uiText("composioKeyTitle")}>
-          <SetRow
-            title={
-              hasKey() ? uiText("composioKeySet") : uiText("composioKeyNone")
-            }
-            trailing={
-              <View style={{ ...row, gap: space[8] }}>
-                <SetInput
-                  label={uiText("composioKeyField")}
-                  placeholder={uiText("composioKeyField")}
-                  value={typedKey()}
-                  masked
-                  mono
-                  onChange={typedKey.set}
-                  onSubmit={() => void saveComposioKey()}
-                  style={{ width: proxyFieldWidth }}
-                />
-                <If when={hasKey()}>
-                  <SetButton
-                    label={uiText("composioKeyClear")}
-                    tone="quiet"
-                    disabled={busy()}
-                    onPress={() => void clearComposioKey()}
-                  />
-                </If>
-                <SetButton
-                  label={
-                    hasKey()
-                      ? uiText("composioKeyReplace")
-                      : uiText("composioKeySave")
-                  }
-                  tone="primary"
-                  disabled={busy()}
-                  onPress={() => void saveComposioKey()}
-                />
-              </View>
-            }
-          />
-        </SetSection>
-      </If>
-
-      <SetSection title={uiText("pluginsProxyTitle")}>
-        <SetRow
-          title={uiText("pluginsProxy")}
-          description={uiText("pluginsProxyHint")}
-          trailing={
-            <View style={{ ...row, gap: space[8] }}>
-              <SetInput
-                label={uiText("pluginsProxy")}
-                value={proxy()}
-                placeholder="https://mirror.example.com"
-                mono
-                onChange={(v) => {
-                  proxy.set(v);
-                  error.set("");
-                }}
-                onSubmit={() => void saveProxy()}
-                style={{ width: proxyFieldWidth }}
-              />
-              <SetButton
-                label={uiText("pluginsProxySave")}
-                disabled={busy()}
-                onPress={() => void saveProxy()}
-              />
-            </View>
-          }
-        />
-      </SetSection>
-
-      <If when={error()}>
-        {(msg) => <SetStatusBanner tone="red" text={msg()} />}
       </If>
     </View>
   );
