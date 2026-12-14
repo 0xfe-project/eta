@@ -15,6 +15,9 @@
   "web": {
     "base": "/"
   },
+  "window": {
+    "restoreBounds": true
+  },
   "capabilities": {
     "network": {
       "hosts": ["*"]
