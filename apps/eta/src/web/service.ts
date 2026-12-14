@@ -1,355 +1,602 @@
 /**
- * Reading the web, in this process: a page as Markdown (`@searxng-js/sex-scrape`) and a search
- * through SearXNG (`@searxng-js/sex-search`). No service of ours stands in between: the libraries
- * are called here, on the host, for every session (a daemon's sessions reach them over
- * `tool.call`, like the other product tools).
+ * Web search in the host process, with three modes:
  *
- * - **Fetching** goes through sex-egress, whose SSRF guard stays on: loopback, private, link-local
- *   and metadata addresses are refused, and the request is pinned to the address it checked. The
- *   proxy is the one eta's network settings put in the environment, read at each call, since
- *   those settings are applied after the product is made.
- * - **Searching** asks an external SearXNG when the host was given one (`--searxng-url`), and
- *   otherwise the prebuilt SearXNG the library runs as a child of this process, started on the
- *   first search and gone with the host. Where no prebuilt binary exists there is no search.
- * - **Errors** are the libraries' `AppError`, the host's own refusals included, so a tool has one
- *   kind of failure to describe.
- * - **Logs**: the libraries write nothing themselves; their warnings and errors arrive on
- *   `node:diagnostics_channel` and go to the host's `warn`.
- *
- * Both run on Bun, as the whole host does. On Bun the libraries' optional Node peers (`undici` for
- * requests, `marked` for Markdown to HTML, `yaml` for SearXNG's proxy settings) are not used.
+ * - **`off` (default)**: zero background processes, `web_search` is not registered.
+ * - **`searxng`**: built-in `@searxng-js/searxng` (`startServer()`), started lazily on the first
+ *   search and stopped cleanly on mode switch or host shutdown (or external `--searxng-url`).
+ * - **`provider`**: third-party HTTP search providers via `@searxng-js/searchkit`
+ *   (`createSearch({ provider })`), zero child processes, API key stored in config.
  */
-import type { Document } from "@searxng-js/sex-scrape";
-import type { SearchData, SearchRequest } from "@searxng-js/sex-search";
-import { subscribe, unsubscribe } from "node:diagnostics_channel";
+import type { WebSearchProviderId } from "@eta/client-contracts";
+import type { WebSearchSecretConfig } from "@eta/server";
+import type { FetchTransport, SearchProvider } from "@searxng-js/searchkit";
+import type {
+  Category,
+  FetchLike,
+  SearxngClient,
+  SearxngServer,
+  StartServerOptions,
+  TimeRange,
+} from "@searxng-js/searxng";
 import process from "node:process";
-import { TARGETS } from "@searxng-js/searxng";
-import { ExtractPool } from "@searxng-js/sex-page";
-import { AppError, scrapeUrl } from "@searxng-js/sex-scrape";
-import { search } from "@searxng-js/sex-search";
-import { SearxngService } from "@searxng-js/sex-searxng";
-import pLimit from "p-limit";
+import {
+  brave,
+  context,
+  createSearch,
+  exa,
+  firecrawl,
+  linkup,
+  parallel,
+  perplexity,
+  SearchError,
+  serpapi,
+  serper,
+  tavily,
+  tinyfish,
+  valyu,
+  you,
+} from "@searxng-js/searchkit";
+import {
+  createClient,
+  SearxngError,
+  startServer,
+  StartServerError,
+  TARGETS,
+} from "@searxng-js/searxng";
 
 export interface WebOptions {
-  /** An external SearXNG (its base URL). Without one the host runs the prebuilt one, where it can. */
+  /** External SearXNG base URL from `--searxng-url` or `ETA_SEARXNG_URL`. */
   searxngUrl?: string | undefined;
-  /**
-   * Let fetches reach loopback and private addresses. Only a test sets it, for its fixture site on
-   * 127.0.0.1; a host never does, and nothing a user configures turns it on.
-   */
-  allowPrivateNetwork?: boolean | undefined;
-  /** How long one page may take, in ms. */
-  timeoutMs?: number | undefined;
-  /** The most of a page's Markdown one call returns, in UTF-8 bytes. */
-  pageBytes?: number | undefined;
-  /** The platform, for a test that asks about one without a prebuilt SearXNG. */
+  /** Override platform detection (tests only). */
   platform?: { os: string; cpu: string } | undefined;
+  /** Override `startServer` (tests only). */
+  startSearxng?:
+    | ((options?: StartServerOptions) => Promise<SearxngServer>)
+    | undefined;
+  /** Override fetch transport for `@searxng-js/searchkit` (tests only). */
+  fetch?: FetchTransport | undefined;
+  /** Override fetch for `@searxng-js/searxng` client (tests only). */
+  searxngFetch?: FetchLike | undefined;
+  /** Per-search timeout in ms (default 30_000). */
+  timeoutMs?: number | undefined;
   warn: (message: string) => void;
 }
 
-/** A page as one call returns it: a part of its Markdown, and where the rest starts. */
-export interface PageSlice {
-  title: string | undefined;
-  /** Where the page was in the end, after redirects. */
-  url: string;
-  /** What the library could not honour, or noticed about the page. */
-  warning: string | undefined;
-  /** The part of the Markdown this call returns. */
-  markdown: string;
-  /** Where it starts and ends, in characters of the whole Markdown. */
-  start: number;
-  end: number;
-  total: number;
+export interface WebSearchRequest {
+  query: string;
+  limit?: number;
+  sources?: readonly ("web" | "news")[];
+  includeDomains?: readonly string[];
+  excludeDomains?: readonly string[];
+  timeRange?: TimeRange;
+  lang?: string;
 }
 
-export interface SearchOutcome {
-  data: SearchData;
-  warning: string | undefined;
+interface WebSearchItem {
+  title?: string | undefined;
+  url?: string | undefined;
+  snippet?: string | undefined;
+  date?: string | undefined;
 }
 
-/** The channels the libraries publish their log lines on. */
-const CHANNELS = ["scrape", "search", "searxng", "page"].map(
-  (name) => `searxng-js:sex:${name}`,
-);
+export interface WebSearchOutcome {
+  web: WebSearchItem[];
+  news: WebSearchItem[];
+  warning?: string | undefined;
+}
+
+export class WebSearchError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.code = code;
+    this.name = "WebSearchError";
+  }
+}
 
 const DEFAULT_TIMEOUT_MS = 30_000;
-/** The same budget a file read has (`@eta/execution`'s `DEFAULT_MAX_BYTES`). */
-const DEFAULT_PAGE_BYTES = 50 * 1024;
-/** A page larger than this is refused by the fetch, before any of it is read into Markdown. */
-const MAX_BODY_BYTES = 10 * 1024 * 1024;
-/** Pages kept so that reading on (`offset`) does not fetch the page again. */
-const CACHE_ENTRIES = 16;
-const CACHE_TTL_MS = 10 * 60 * 1000;
+const DEFAULT_RESULTS = 5;
 
-interface CachedPage {
-  title: string | undefined;
-  url: string;
-  warning: string | undefined;
-  markdown: string;
-  at: number;
-}
+const PROVIDER_FACTORIES: Record<
+  WebSearchProviderId,
+  (options: { apiKey: string; fetch?: FetchTransport }) => SearchProvider
+> = {
+  brave,
+  tavily,
+  exa,
+  serper,
+  serpapi,
+  perplexity,
+  you,
+  linkup,
+  parallel,
+  firecrawl,
+  context,
+  tinyfish,
+  valyu,
+};
 
 export class Web {
   private readonly options: WebOptions;
-  private readonly extractPool: ExtractPool;
-  private readonly scrapeLimit = pLimit(4);
-  private readonly searchDomainLimit = pLimit(4);
   private readonly timeoutMs: number;
-  private readonly pageBytes: number;
-  private readonly pages = new Map<string, CachedPage>();
-  private searxng: SearxngService | undefined;
-  private readonly listener = (message: unknown, name: string | symbol) =>
-    this.log(message, String(name));
-  /** Whether `search` can run: given a SearXNG, or on a platform with a prebuilt one. */
-  readonly searchable: boolean;
+  private readonly platformSupported: boolean;
+  private readonly startSearxngFn: (
+    options?: StartServerOptions,
+  ) => Promise<SearxngServer>;
+  private config: WebSearchSecretConfig | undefined;
+  private configKey = "";
+  private searxngServer: SearxngServer | undefined;
+  private searxngStarting: Promise<SearxngServer> | undefined;
+  private searxngStopping: Promise<void> | undefined;
   private closed = false;
+  private warnedUnsupported = false;
+  private warnedUnusable = false;
 
   constructor(options: WebOptions) {
     this.options = options;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    this.pageBytes = options.pageBytes ?? DEFAULT_PAGE_BYTES;
-    // Workers start on the first page and stay until `close`; extraction is CPU work, and a big
-    // page must not stall every session's event loop.
-    this.extractPool = new ExtractPool({
-      size: 2,
-      taskTimeoutMs: Math.max(10_000, this.timeoutMs),
-    });
-    const external =
-      options.searxngUrl !== undefined && options.searxngUrl !== "";
+    this.startSearxngFn = options.startSearxng ?? startServer;
     const os = options.platform?.os ?? process.platform;
     const cpu = options.platform?.cpu ?? process.arch;
-    this.searchable =
-      external ||
+    this.platformSupported =
+      options.startSearxng !== undefined ||
       TARGETS.some((target) => target.os === os && target.cpu === cpu);
-    if (!this.searchable)
-      options.warn(
-        `[eta] web: no prebuilt SearXNG for ${os}-${cpu}, so agents have no web_search; ` +
-          "give the host one with --searxng-url (or ETA_SEARXNG_URL)",
-      );
-    for (const name of CHANNELS) subscribe(name, this.listener);
   }
 
-  /**
-   * A part of a page's Markdown, from character `offset` on and at most `pageBytes` long, ending
-   * at a line break where one is near. Reading on from an offset uses the copy the first call
-   * fetched, when it is recent; the start of a page is always fetched again.
-   */
-  async fetchPage(
-    url: string,
-    options: { onlyMainContent?: boolean | undefined; offset?: number },
-    signal?: AbortSignal,
-  ): Promise<PageSlice> {
-    const onlyMainContent = options.onlyMainContent ?? true;
-    const offset = options.offset ?? 0;
-    const key = `${onlyMainContent ? "main" : "all"} ${url}`;
-    let page = offset > 0 ? this.cached(key) : undefined;
-    if (page === undefined) {
-      page = await this.scrape(url, onlyMainContent, signal);
-      this.remember(key, page);
-      // The model may well go on with the address the page ended up at.
-      if (page.url !== url)
-        this.remember(`${onlyMainContent ? "main" : "all"} ${page.url}`, page);
+  /** Effective mode: explicit config wins; otherwise CLI `--searxng-url` enables SearXNG; else `off`. */
+  private effectiveMode(): "off" | "searxng" | "provider" {
+    if (this.config !== undefined) return this.config.mode;
+    if (this.cliSearxngUrl() !== undefined) return "searxng";
+    return "off";
+  }
+
+  private cliSearxngUrl(): string | undefined {
+    const raw = this.options.searxngUrl?.trim();
+    return raw !== undefined && raw.length > 0
+      ? raw.replace(/\/+$/, "")
+      : undefined;
+  }
+
+  private effectiveSearxngUrl(): string | undefined {
+    const fromConfig = this.config?.searxngUrl?.trim();
+    if (fromConfig !== undefined && fromConfig.length > 0)
+      return fromConfig.replace(/\/+$/, "");
+    return this.cliSearxngUrl();
+  }
+
+  /** Whether `web_search` is currently usable and should be registered in agent sessions. */
+  get searchable(): boolean {
+    if (this.closed) return false;
+    const mode = this.effectiveMode();
+    if (mode === "off") return false;
+    if (mode === "searxng") {
+      return this.effectiveSearxngUrl() !== undefined || this.platformSupported;
     }
-    const total = page.markdown.length;
-    if (offset > 0 && offset >= total)
-      throw new AppError(
-        "BAD_REQUEST",
-        `offset ${offset} is past the end of the page (${total} characters)`,
-      );
-    const { text, end } = sliceText(page.markdown, offset, this.pageBytes);
-    return {
-      title: page.title,
-      url: page.url,
-      warning: page.warning,
-      markdown: text,
-      start: offset,
-      end,
-      total,
-    };
+    return (
+      this.config?.provider !== undefined &&
+      this.config.apiKey !== undefined &&
+      this.config.apiKey.trim().length > 0
+    );
   }
 
-  /** Search through SearXNG; `searchable` says whether there is one to ask. */
-  async search(
-    request: SearchRequest,
-    signal?: AbortSignal,
-  ): Promise<SearchOutcome> {
-    const searxng = this.searxngService();
-    const { data, warning } = await search(
-      {
-        settings: this.settings(),
-        scrapeLimit: this.scrapeLimit,
-        extractPool: this.extractPool,
-        searchDomainLimit: this.searchDomainLimit,
-        // The search waits for a SearXNG that is still starting within its signal and timeout.
-        searxng,
-      },
-      request,
-      signal,
+  /** Whether a managed SearXNG child process is currently running or starting. */
+  get hasManagedServer(): boolean {
+    return (
+      this.searxngServer !== undefined || this.searxngStarting !== undefined
     );
-    return { data, warning };
+  }
+
+  /** Apply updated `web.search` configuration, stopping any unneeded SearXNG child process. */
+  setSearchConfig(config: WebSearchSecretConfig | undefined): void {
+    const key = JSON.stringify(config ?? null);
+    if (key === this.configKey) return;
+    this.configKey = key;
+    this.config = config;
+
+    const usesManagedSearxng =
+      !this.closed &&
+      this.effectiveMode() === "searxng" &&
+      this.effectiveSearxngUrl() === undefined &&
+      this.platformSupported;
+
+    if (!usesManagedSearxng) {
+      void this.stopManagedSearxng();
+    }
+
+    if (
+      this.effectiveMode() === "searxng" &&
+      !this.searchable &&
+      !this.warnedUnsupported
+    ) {
+      this.warnedUnsupported = true;
+      const os = this.options.platform?.os ?? process.platform;
+      const cpu = this.options.platform?.cpu ?? process.arch;
+      this.options.warn(
+        `[eta] web: no prebuilt SearXNG for ${os}-${cpu}; configure an external SearXNG URL or a third-party search provider in Settings -> Network`,
+      );
+    }
+  }
+
+  async search(
+    request: WebSearchRequest,
+    signal?: AbortSignal,
+  ): Promise<WebSearchOutcome> {
+    if (this.closed)
+      throw new WebSearchError("INTERNAL_ERROR", "the host is stopping");
+    const mode = this.effectiveMode();
+    if (mode === "off")
+      throw new WebSearchError(
+        "SEARCH_DISABLED",
+        "web_search is disabled in Settings -> Network",
+      );
+    if (!this.searchable)
+      throw new WebSearchError(
+        "SEARCH_BACKEND_UNAVAILABLE",
+        mode === "provider"
+          ? "web_search provider is missing an API key"
+          : "this host has no SearXNG to search with",
+      );
+
+    if (mode === "searxng") {
+      return await this.searchWithSearxng(request, signal);
+    }
+    return await this.searchWithProvider(request, signal);
   }
 
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    for (const name of CHANNELS) unsubscribe(name, this.listener);
-    this.pages.clear();
-    await this.extractPool.close();
-    await this.searxng?.close();
+    await this.stopManagedSearxng();
   }
 
-  private async scrape(
-    url: string,
-    onlyMainContent: boolean,
-    signal: AbortSignal | undefined,
-  ): Promise<CachedPage> {
-    const { document } = await scrapeUrl(
-      {
-        settings: this.settings(),
-        scrapeLimit: this.scrapeLimit,
-        extractPool: this.extractPool,
-      },
-      url,
-      { formats: ["markdown"], onlyMainContent, removeBase64Images: true },
-      signal === undefined ? {} : { signal },
+  private async searchWithSearxng(
+    request: WebSearchRequest,
+    signal?: AbortSignal,
+  ): Promise<WebSearchOutcome> {
+    const limit = request.limit ?? DEFAULT_RESULTS;
+    const client = await this.getSearxngClient(signal);
+    const categories = mapSearxngCategories(request.sources);
+    const q = buildSearxngQuery(
+      request.query,
+      request.includeDomains,
+      request.excludeDomains,
     );
-    return pageOf(document, url);
-  }
 
-  private settings() {
-    const proxyUrl = proxyFromEnvironment();
+    const requestOptions = signal === undefined ? undefined : { signal };
+    const sources = request.sources ?? ["web"];
+    const wantsNews = sources.includes("news");
+    const wantsWeb = sources.includes("web");
+
+    const dropped = { count: 0 };
+    const web: WebSearchItem[] = [];
+    const news: WebSearchItem[] = [];
+    const warnings: string[] = [];
+
+    try {
+      if (wantsWeb) {
+        const res = await client.search(
+          {
+            q,
+            categories: categories.filter((c) => c !== "news"),
+            ...(request.lang === undefined ? {} : { language: request.lang }),
+            ...(request.timeRange === undefined
+              ? {}
+              : { timeRange: request.timeRange }),
+          },
+          requestOptions,
+        );
+        web.push(
+          ...usable(
+            res.results.map((r) => ({
+              title: r.title,
+              url: r.url ?? undefined,
+              snippet: r.content,
+              date: r.publishedDate ?? r.pubdate ?? undefined,
+            })),
+            limit,
+            dropped,
+          ),
+        );
+        if (res.unresponsive_engines.length > 0) {
+          warnings.push(
+            `Some engines failed: ${res.unresponsive_engines.map(([e]) => e).join(", ")}`,
+          );
+        }
+      }
+
+      if (wantsNews) {
+        const res = await client.search(
+          {
+            q,
+            categories: ["news"],
+            ...(request.lang === undefined ? {} : { language: request.lang }),
+            ...(request.timeRange === undefined
+              ? {}
+              : { timeRange: request.timeRange }),
+          },
+          requestOptions,
+        );
+        news.push(
+          ...usable(
+            res.results.map((r) => ({
+              title: r.title,
+              url: r.url ?? undefined,
+              snippet: r.content,
+              date: r.publishedDate ?? r.pubdate ?? undefined,
+            })),
+            limit,
+            dropped,
+          ),
+        );
+      }
+    } catch (error) {
+      if (error instanceof WebSearchError) throw error;
+      if (error instanceof SearxngError) {
+        throw new WebSearchError(
+          "SEARCH_ERROR",
+          `SearXNG returned HTTP ${error.status}`,
+          { cause: error },
+        );
+      }
+      if (signal?.aborted) {
+        throw new WebSearchError("ABORTED", "search aborted", { cause: error });
+      }
+      throw new WebSearchError(
+        "SEARCH_ERROR",
+        error instanceof Error ? error.message : String(error),
+        { cause: error },
+      );
+    }
+
+    if (dropped.count > 0 && !this.warnedUnusable) {
+      this.warnedUnusable = true;
+      this.options.warn(
+        `[eta] web: search: left out ${dropped.count} result(s) with no openable URL; said once per run`,
+      );
+    }
+
     return {
-      allowPrivateNetwork: this.options.allowPrivateNetwork === true,
-      userAgent: "eta (+https://github.com/0xfe-project/eta)",
-      timeout: this.timeoutMs,
-      maxBodyBytes: MAX_BODY_BYTES,
-      ...(proxyUrl === undefined ? {} : { proxyUrl }),
+      web,
+      news,
+      ...(warnings.length > 0 ? { warning: warnings.join("; ") } : {}),
     };
   }
 
-  /** Made on the first search, so the managed SearXNG gets the proxy eta's settings applied. */
-  private searxngService(): SearxngService {
-    if (this.closed)
-      throw new AppError("INTERNAL_ERROR", "the host is stopping");
-    if (!this.searchable)
-      throw new AppError(
+  private async searchWithProvider(
+    request: WebSearchRequest,
+    signal?: AbortSignal,
+  ): Promise<WebSearchOutcome> {
+    const providerId = this.config?.provider;
+    const apiKey = this.config?.apiKey?.trim();
+    if (providerId === undefined || apiKey === undefined || apiKey === "") {
+      throw new WebSearchError(
         "SEARCH_BACKEND_UNAVAILABLE",
-        "this host has no SearXNG to search with",
+        "web_search provider is missing an API key",
       );
-    if (this.searxng === undefined) {
-      const external = this.options.searxngUrl ?? "";
-      const proxyUrl = proxyFromEnvironment();
-      this.searxng = new SearxngService(
-        external !== ""
-          ? { url: external.replace(/\/+$/, "") }
-          : proxyUrl === undefined
+    }
+    const factory = PROVIDER_FACTORIES[providerId];
+    const adapter = factory({
+      apiKey,
+      ...(this.options.fetch === undefined
+        ? {}
+        : { fetch: this.options.fetch }),
+    });
+    const client = createSearch({
+      provider: adapter,
+      timeoutMs: this.timeoutMs,
+    });
+    const limit = request.limit ?? DEFAULT_RESULTS;
+    try {
+      const response = await client.web.search(
+        {
+          query: request.query,
+          limit,
+          ...(request.includeDomains === undefined
             ? {}
-            : { proxyUrl },
+            : { includeDomains: request.includeDomains }),
+          ...(request.excludeDomains === undefined
+            ? {}
+            : { excludeDomains: request.excludeDomains }),
+        },
+        signal === undefined ? undefined : { signal },
+      );
+      const dropped = { count: 0 };
+      const web = usable(
+        response.results.map((r) => ({
+          title: r.title,
+          url: r.url,
+          snippet: r.snippet ?? r.highlights?.join(" "),
+        })),
+        limit,
+        dropped,
+      );
+      return {
+        web,
+        news: [],
+        ...(response.warnings.length > 0
+          ? {
+              warning: response.warnings
+                .map((w) => `${w.code} (${w.provider})`)
+                .join("; "),
+            }
+          : {}),
+      };
+    } catch (error) {
+      if (error instanceof SearchError) {
+        const statusPart =
+          error.status === undefined ? "" : ` (HTTP ${error.status})`;
+        throw new WebSearchError(
+          error.code.toUpperCase(),
+          `search failed with ${error.code}${statusPart}`,
+          { cause: error },
+        );
+      }
+      throw new WebSearchError(
+        "SEARCH_ERROR",
+        error instanceof Error ? error.message : String(error),
+        { cause: error },
       );
     }
-    return this.searxng;
   }
 
-  private cached(key: string): CachedPage | undefined {
-    const page = this.pages.get(key);
-    if (page === undefined) return undefined;
-    if (Date.now() - page.at > CACHE_TTL_MS) {
-      this.pages.delete(key);
-      return undefined;
+  private async getSearxngClient(signal?: AbortSignal): Promise<SearxngClient> {
+    const external = this.effectiveSearxngUrl();
+    if (external !== undefined) {
+      return createClient({
+        baseUrl: external,
+        timeoutMs: this.timeoutMs,
+        ...(this.options.searxngFetch === undefined
+          ? {}
+          : { fetch: this.options.searxngFetch }),
+      });
     }
-    return page;
+    const server = await this.ensureManagedSearxng(signal);
+    return server.client;
   }
 
-  private remember(key: string, page: CachedPage): void {
-    this.pages.delete(key);
-    this.pages.set(key, page);
-    while (this.pages.size > CACHE_ENTRIES) {
-      const oldest = this.pages.keys().next().value;
-      if (oldest === undefined) break;
-      this.pages.delete(oldest);
+  private async ensureManagedSearxng(
+    signal?: AbortSignal,
+  ): Promise<SearxngServer> {
+    if (this.searxngStopping !== undefined) {
+      await this.searxngStopping;
+    }
+    if (this.searxngServer !== undefined) return this.searxngServer;
+
+    if (this.searxngStarting === undefined) {
+      this.searxngStarting = this.startSearxngFn()
+        .then((server) => {
+          this.searxngServer = server;
+          void server.exited.then(() => {
+            if (this.searxngServer === server) {
+              this.searxngServer = undefined;
+            }
+          });
+          return server;
+        })
+        .catch((error: unknown) => {
+          if (error instanceof StartServerError) {
+            throw new WebSearchError(
+              "SEARCH_BACKEND_UNAVAILABLE",
+              error.message,
+              { cause: error },
+            );
+          }
+          throw error;
+        })
+        .finally(() => {
+          this.searxngStarting = undefined;
+        });
+    }
+
+    if (signal === undefined) return await this.searxngStarting;
+    if (signal.aborted) {
+      throw new WebSearchError(
+        "ABORTED",
+        "search aborted while starting SearXNG",
+      );
+    }
+    return await new Promise<SearxngServer>((resolve, reject) => {
+      const onAbort = () =>
+        reject(
+          new WebSearchError(
+            "ABORTED",
+            "search aborted while starting SearXNG",
+          ),
+        );
+      signal.addEventListener("abort", onAbort, { once: true });
+      this.searxngStarting!.then(
+        (server) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(server);
+        },
+        (error: unknown) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(error);
+        },
+      );
+    });
+  }
+
+  private async stopManagedSearxng(): Promise<void> {
+    if (this.searxngStopping !== undefined) {
+      await this.searxngStopping;
+      return;
+    }
+    const pending = this.searxngStarting;
+    const running = this.searxngServer;
+    if (pending === undefined && running === undefined) return;
+
+    this.searxngStopping = (async () => {
+      let target = running;
+      if (target === undefined && pending !== undefined) {
+        try {
+          target = await pending;
+        } catch {
+          target = undefined;
+        }
+      }
+      if (target !== undefined) {
+        if (this.searxngServer === target) {
+          this.searxngServer = undefined;
+        }
+        await target.stop();
+      }
+    })().finally(() => {
+      this.searxngStopping = undefined;
+    });
+    await this.searxngStopping;
+  }
+}
+
+function mapSearxngCategories(
+  sources: readonly ("web" | "news")[] | undefined,
+): Category[] {
+  if (sources === undefined || sources.length === 0) return ["general"];
+  const mapped: Category[] = [];
+  for (const s of sources) {
+    mapped.push(s === "news" ? "news" : "general");
+  }
+  return mapped;
+}
+
+function buildSearxngQuery(
+  query: string,
+  includeDomains: readonly string[] | undefined,
+  excludeDomains: readonly string[] | undefined,
+): string {
+  const parts = [query];
+  if (includeDomains && includeDomains.length > 0) {
+    if (includeDomains.length === 1) {
+      parts.push(`site:${includeDomains[0]}`);
+    } else {
+      parts.push(`(${includeDomains.map((d) => `site:${d}`).join(" OR ")})`);
     }
   }
+  if (excludeDomains && excludeDomains.length > 0) {
+    for (const d of excludeDomains) {
+      parts.push(`-site:${d}`);
+    }
+  }
+  return parts.join(" ");
+}
 
-  private log(message: unknown, channel: string): void {
-    if (typeof message !== "object" || message === null) return;
-    const { level, msg, fields } = message as {
-      level?: unknown;
-      msg?: unknown;
-      fields?: unknown;
-    };
-    // The host has one level for what it says to the operator; the libraries' debug and info
-    // lines (every page fetched, SearXNG's own output) are not for it.
-    if (level !== "warn" && level !== "error") return;
-    const extra =
-      typeof fields === "object" && fields !== null
-        ? Object.entries(fields)
-            .map(
-              ([k, v]) =>
-                ` ${k}=${typeof v === "string" ? v : JSON.stringify(v)}`,
-            )
-            .join("")
-        : "";
-    this.options.warn(
-      `[eta] web: ${channel.slice("searxng-js:sex:".length)}: ${String(msg)}${extra}`,
-    );
+function openableUrl(url: string | undefined): boolean {
+  if (url === undefined || !/^https?:\/\/[^/?#\\\s]/i.test(url)) return false;
+  try {
+    const { hostname } = new URL(url);
+    return hostname.includes(".") || hostname.startsWith("[");
+  } catch {
+    return false;
   }
 }
 
-function pageOf(document: Document, url: string): CachedPage {
-  const metadata = document.metadata ?? {};
-  return {
-    title: metadata.title === "" ? undefined : metadata.title,
-    url: metadata.url ?? metadata.sourceURL ?? url,
-    warning: document.warning,
-    markdown: document.markdown ?? "",
-    at: Date.now(),
-  };
-}
-
-/**
- * The proxy eta's network settings left in the environment (`@eta/server`'s `initializeNetwork`),
- * as the one URL the libraries take. Loopback is in `NO_PROXY` there, and a fetch never goes to
- * loopback, so `NO_PROXY` has nothing to add.
- */
-function proxyFromEnvironment(): string | undefined {
-  for (const key of [
-    "HTTPS_PROXY",
-    "https_proxy",
-    "HTTP_PROXY",
-    "http_proxy",
-  ]) {
-    const value = process.env[key];
-    if (value !== undefined && value.trim() !== "") return value.trim();
-  }
-  return undefined;
-}
-
-/**
- * `text` from character `start`, at most `maxBytes` of UTF-8. A cut in the middle of the text goes
- * back to the last line break in the second half of the part, so a line is not split when it can
- * be helped, and never between the two halves of a surrogate pair.
- */
-export function sliceText(
-  text: string,
-  start: number,
-  maxBytes: number,
-): { text: string; end: number } {
-  let bytes = 0;
-  let end = start;
-  while (end < text.length) {
-    const code = text.codePointAt(end) ?? 0;
-    const width = code > 0xffff ? 2 : 1;
-    const size = code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
-    if (bytes + size > maxBytes) break;
-    bytes += size;
-    end += width;
-  }
-  if (end < text.length) {
-    const lineBreak = text.lastIndexOf("\n", end - 1);
-    if (lineBreak >= start + (end - start) / 2) end = lineBreak + 1;
-  }
-  // A budget smaller than the first character still moves on.
-  if (end === start && start < text.length)
-    end = start + ((text.codePointAt(start) ?? 0) > 0xffff ? 2 : 1);
-  return { text: text.slice(start, end), end };
+function usable<T extends { url?: string | undefined }>(
+  results: readonly T[],
+  limit: number,
+  dropped: { count: number },
+): T[] {
+  const kept = results.filter((result) => openableUrl(result.url));
+  dropped.count += results.length - kept.length;
+  return kept.slice(0, limit);
 }

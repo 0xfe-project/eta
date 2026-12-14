@@ -12,10 +12,10 @@
  * a 0.4.0-rc.3 one is already past it, which is the rc → next answer the workflow could not ask
  * until there was a seed for an rc.
  */
-import type { Database } from "bun:sqlite";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   chooseSeed,
@@ -24,6 +24,7 @@ import {
   readManifest,
   restoreSeed,
 } from "../../../scripts/upgrade-e2e/seed";
+import { AgentStore } from "../src/agents/store";
 import {
   applyMigrations,
   databasePath,
@@ -63,6 +64,21 @@ async function upgraded(version: string) {
   const applied = applyMigrations(db, loadMigrations());
   return { seed, home, dataDir, db, before, applied };
 }
+
+const emailTables = (db: Database): string[] =>
+  db
+    .query<{ name: string }, []>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE 'email\\_%' ESCAPE '\\' OR name = 'session_email')",
+    )
+    .all()
+    .map(({ name }) => name);
+
+const emailCredentials = (db: Database): number =>
+  db
+    .query<{ n: number }, []>(
+      "SELECT count(*) AS n FROM credential WHERE integration = 'email'",
+    )
+    .get()!.n;
 
 describe("the seeds a release upgrades", () => {
   it("has the ones the versions in flight need", () => {
@@ -130,8 +146,31 @@ describe("the seeds a release upgrades", () => {
   it("is already past it at 0.4.0-rc.3, which is what an rc upgrade has to do: only what came after", async () => {
     const { before, applied } = await upgraded("0.4.0-rc.3");
     expect(before.at(-1)).toBe("0054-task-archive");
-    expect(applied).toEqual(["0055-steward-only-in-groups", "0056-places"]);
+    // Every migration this tree has after 0054, in order, and nothing it had already.
+    const after = loadMigrations()
+      .map((migration) => migration.id)
+      .filter((id) => id > "0054-task-archive");
+    expect(after.length).toBeGreaterThan(0);
+    expect(applied).toEqual(after);
   });
+
+  /*
+   * Every seed was made with a mailbox signed in (an account and its sealed password). After the
+   * upgrade there is no email: not a table, not a credential.
+   */
+  for (const version of seeds)
+    it(`${version}: drops the mailbox and its password`, async () => {
+      const { seed, db } = await upgraded(version);
+      const old = new Database(join(seed, "data", "eta.sqlite"), {
+        readonly: true,
+      });
+      open.push(old);
+      expect(emailTables(old)).toContain("email_account");
+      expect(emailCredentials(old)).toBe(1);
+
+      expect(emailTables(db)).toEqual([]);
+      expect(emailCredentials(db)).toBe(0);
+    });
 
   /*
    * Every seed's group follows its project's steward (Ada, a member) and every agent has its own
@@ -169,5 +208,15 @@ describe("the seeds a release upgrades", () => {
           )
           .get()!.n,
       ).toBe(0);
+    });
+
+  // No agent from before had a face of its own: each still draws it from its id.
+  for (const version of seeds)
+    it(`${version}: leaves every agent the face its id draws`, async () => {
+      const { db } = await upgraded(version);
+      const agents = new AgentStore(db).list();
+      expect(agents.length).toBeGreaterThan(0);
+      for (const agent of agents)
+        expect(agent).toMatchObject({ avatarSeed: null, avatarSeeds: [] });
     });
 });

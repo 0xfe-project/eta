@@ -49,9 +49,11 @@ const listed = new WeakMap<
 >();
 
 /**
- * The conversations without Captain's own one: the private conversation whose only member is
- * Captain. Captain's word is in the agents list, so until that list has come nothing is left out.
- * The same arrays in give the same array out, so a selector that reads it does not render again.
+ * The conversations without Captain's own one. A host lists it under its own kind, `captain`, if
+ * at all (today's leaves it out of the list); a host that lists it as the group of one it is gives
+ * a single member, which Captain's word in the agents list tells apart from an ordinary agent's own
+ * chat. The same arrays in give the same array out, so a selector that reads it does not render
+ * again.
  */
 export function withoutCaptainConversation(
   conversations: readonly ConversationSummary[],
@@ -62,17 +64,14 @@ export function withoutCaptainConversation(
   const captains = new Set(
     (agents ?? []).filter(isCaptain).map((agent) => agent.id),
   );
-  const kept =
-    captains.size === 0
-      ? [...conversations]
-      : conversations.filter(
-          (conversation) =>
-            !(
-              conversation.kind === "direct" &&
-              conversation.participants.length === 1 &&
-              captains.has(conversation.participants[0]!.agentId)
-            ),
-        );
+  const kept = conversations.filter(
+    (conversation) =>
+      conversation.kind !== "captain" &&
+      !(
+        conversation.participants.length === 1 &&
+        captains.has(conversation.participants[0]!.agentId)
+      ),
+  );
   listed.set(conversations, { agents, kept });
   return kept;
 }

@@ -68,8 +68,6 @@ function info(readSeq: number): ConversationInfo {
     projectId: "p",
     kind: "group",
     name: "Group",
-    goal: "",
-    decided: "",
     archived: false,
     stewardId: null,
     readSeq,

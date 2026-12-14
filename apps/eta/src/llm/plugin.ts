@@ -20,6 +20,7 @@ import type {
 import type { CatalogModel, Gateway } from "./gateway";
 import type { GatewayModels } from "./models";
 import { Args, productPlugin, publish } from "../wire";
+import { modelConfig } from "./models";
 import { LlmError } from "./problems";
 
 export interface LlmPluginDeps {
@@ -32,10 +33,19 @@ export interface LlmPluginDeps {
   quotaMs?: number | undefined;
 }
 
-/** What a client sees of a catalog entry: no model-layer facts. */
+/**
+ * What a client sees of a catalog entry: how it thinks, as the session's model layer states it
+ * (so a picker offers the levels a run sends), and no other model-layer facts.
+ */
 function view(model: CatalogModel): LlmModel {
   const { reasoningLevels: _levels, image: _image, ...rest } = model;
-  return rest;
+  const { reasoning, reasoningEfforts, thinkingMode } = modelConfig(model);
+  return {
+    ...rest,
+    ...(reasoning === undefined ? {} : { reasoning }),
+    ...(reasoningEfforts === undefined ? {} : { reasoningEfforts }),
+    ...(thinkingMode === undefined ? {} : { thinkingMode }),
+  };
 }
 
 export function llmPlugin(deps: LlmPluginDeps, applied: () => void) {
@@ -101,9 +111,13 @@ export function llmPlugin(deps: LlmPluginDeps, applied: () => void) {
         })();
         return syncing;
       };
+      let quotaRead = 0;
       const readQuota = async (): Promise<void> => {
         try {
-          quota = await gateway.usage();
+          const read = ++quotaRead;
+          const next = await gateway.usage();
+          if (read !== quotaRead) return;
+          quota = next;
           if (!closed) wire.pushNow("llm");
         } catch (error) {
           warn(`[eta] llm: could not read quota: ${String(error)}`);
@@ -123,10 +137,11 @@ export function llmPlugin(deps: LlmPluginDeps, applied: () => void) {
 
       const registrations = [
         wire.handle("llm", "refresh", async () => {
+          const read = ++quotaRead;
           const checked = await explained(() => gateway.refresh());
           connections = checked.connections;
           catalog = checked.models;
-          quota = checked.quota;
+          if (read === quotaRead) quota = checked.quota;
           await models.update(catalog);
           wire.pushNow("llm");
           return { result: {} };
@@ -164,12 +179,17 @@ export function llmPlugin(deps: LlmPluginDeps, applied: () => void) {
             throw new Error("llm.setEnabled needs enabled");
           const id = args.string("id");
           await explained(() => gateway.setEnabled(id, enabled));
+          quotaRead++;
+          quota = quota.filter((item) => item.connectionId !== id);
           await sync();
+          if (enabled) void readQuota();
           return { result: {} };
         }),
         wire.handle("llm", "remove", async (call) => {
           const id = new Args(call).string("id");
           await explained(() => gateway.remove(id));
+          quotaRead++;
+          quota = quota.filter((item) => item.connectionId !== id);
           await sync();
           return { result: {} };
         }),

@@ -18,14 +18,7 @@ export type {
   CompactionRequestState,
   CompactionSummarizer,
 } from "./kernel/compaction";
-export {
-  ConfigService,
-  RETRY_DEFAULTS,
-  validateCompactionSettings,
-  validateKernelConfig,
-  validateRetryPolicy,
-  validateToolNames,
-} from "./kernel/config";
+export { ConfigService, RETRY_DEFAULTS } from "./kernel/config";
 export type {
   DelegatedRunResult,
   RunDelegate,
@@ -33,8 +26,6 @@ export type {
 } from "./kernel/delegate";
 export {
   DEFAULT_MAX_INTERRUPTS,
-  type GenerateOptions,
-  generateWithRetry,
   type GenerationInterrupt,
   type GenerationObserver,
 } from "./kernel/generation";
@@ -70,6 +61,7 @@ export {
   type KernelModels,
   kernelThinking,
   providerReasoning,
+  reasoningOption,
   type RecordedAssistantMessage,
   recordThinking,
   THINKING_LEVELS,
@@ -96,6 +88,7 @@ export {
   type RunnerJournal,
   type RunnerOptions,
   type RunResult,
+  type ToolBatchOutcome,
   toToolResultMessage,
 } from "./kernel/runner";
 export { TaskService } from "./kernel/tasks";
@@ -128,6 +121,7 @@ export {
 } from "./types/config";
 export * from "./types/entries";
 export {
+  type BackgroundEvents,
   type CompactionEvents,
   type ContextPartStats,
   type Emit,
@@ -142,6 +136,8 @@ export {
   type On,
   type PersonaEvents,
   type PromptEvents,
+  type RuntimeBackgroundTask,
+  type RuntimeTaskStop,
   type StateEvents,
   type StorageEvents,
   type SubagentEvents,
@@ -157,6 +153,10 @@ export * from "./types/tasks";
 export {
   addUsage,
   emptyUsage,
+  reportedField,
   sessionTokenTotal,
   subtractUsage,
+  tokensReported,
+  unreportedUsage,
+  withUsageEvidence,
 } from "./types/usage";

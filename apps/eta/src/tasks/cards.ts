@@ -19,17 +19,24 @@ import type {
  *
  * One row, three states, and that is the point: the conversation keeps its history, the card is
  * where the proposal was, and there is no second copy of the task to drift. A task has at most one
- * card per conversation (only a confirmed draft makes one, and a draft is confirmed once). Making
- * or linking a task in any other way puts no card in a timeline, and deleting a task leaves its
- * cards behind, marked, because what a reader still has is the card.
+ * card per conversation (only a confirmed draft or Captain's `dispatch_task` makes one, and a draft
+ * is confirmed once). Making or linking a task in any other way puts no card in a timeline, and
+ * deleting a task leaves its cards behind, marked, because what a reader still has is the card.
  */
 import type { Database } from "bun:sqlite";
 import type { AgentStore } from "../agents/store";
 import type { ConversationStore } from "../conversations/store";
 import type { Timeline } from "../conversations/timeline";
+import type { MachineStore } from "../machines/store";
+import type { ProjectStore } from "../projects/store";
 import type { TaskRecord, TaskStore } from "./store";
 import { draftStatus } from "@eta/client-contracts";
-import { resolveAssignee } from "./assignee";
+import { checkExternalAgentProject } from "../agents/bounds";
+import {
+  assigneeScopeFor,
+  CAPTAIN_ASSIGNEE_ERROR,
+  resolveAssignee,
+} from "./assignee";
 
 /** What the agent says about the work it proposes. */
 export interface DraftInput {
@@ -78,18 +85,28 @@ export interface TaskCardsDeps {
   tasks: TaskStore;
   timeline: Timeline;
   conversations: ConversationStore;
+  projects: ProjectStore;
+  machines: MachineStore;
   /** Who an assignee is: a draft names it as the user did, the task keeps the registry's id. */
   agents: Pick<AgentStore, "get" | "list">;
   /** The newest version of each artifact published for a task, for the card to list. */
   artifactsOf: (taskId: string) => TaskArtifactRef[];
 }
 
-/** What a card carries: the task's facts, and the turn the proposal came out of. */
-function cardData(
+interface TaskCardExtra {
+  turnMessageId?: string | undefined;
+  captainAssignmentId?: string | undefined;
+  captainRound?: number | undefined;
+  captainNote?: string | undefined;
+  taskNumber?: number | undefined;
+}
+
+/** What a card carries: the task's facts, plus the turn or Captain dispatch it came out of. */
+export function taskCardData(
   task: TaskRecord,
   summary: string,
   artifacts: TaskArtifactRef[],
-  turnMessageId?: string | undefined,
+  extra: TaskCardExtra = {},
 ): TaskCardData {
   return {
     taskId: task.id,
@@ -101,7 +118,36 @@ function cardData(
     comments: task.comments,
     summary,
     artifacts,
-    ...(turnMessageId === undefined ? {} : { turnMessageId }),
+    ...(extra.turnMessageId === undefined
+      ? {}
+      : { turnMessageId: extra.turnMessageId }),
+    ...(extra.captainAssignmentId === undefined
+      ? {}
+      : { captainAssignmentId: extra.captainAssignmentId }),
+    ...(extra.captainRound === undefined
+      ? {}
+      : { captainRound: extra.captainRound }),
+    ...(extra.captainNote === undefined
+      ? {}
+      : { captainNote: extra.captainNote }),
+    ...(extra.taskNumber === undefined ? {} : { taskNumber: extra.taskNumber }),
+  };
+}
+
+function preservedExtra(data: Record<string, unknown>): TaskCardExtra {
+  return {
+    turnMessageId:
+      typeof data.turnMessageId === "string" ? data.turnMessageId : undefined,
+    captainAssignmentId:
+      typeof data.captainAssignmentId === "string"
+        ? data.captainAssignmentId
+        : undefined,
+    captainRound:
+      typeof data.captainRound === "number" ? data.captainRound : undefined,
+    captainNote:
+      typeof data.captainNote === "string" ? data.captainNote : undefined,
+    taskNumber:
+      typeof data.taskNumber === "number" ? data.taskNumber : undefined,
   };
 }
 
@@ -130,9 +176,23 @@ export class TaskCards {
       throw new Error(`no such conversation: ${input.conversationId}`);
     const title = input.draft.title.trim();
     if (title === "") throw new Error("a task needs a title");
-    // An assignee nobody is, or more than one agent is, is refused now, while the proposer can
-    // still name it again; the draft keeps the id, so the card and the task agree.
-    const assignee = resolveAssignee(input.draft.assignee, this.#deps.agents);
+    // An assignee nobody is, or not in this group, or Captain, is refused now, while the proposer
+    // can still name it again; the draft keeps the id, so the card and the task agree.
+    const scope = assigneeScopeFor(input.conversationId, conversations);
+    const assignee = resolveAssignee(
+      input.draft.assignee,
+      this.#deps.agents,
+      scope,
+    );
+    if (
+      assignee === undefined &&
+      this.#deps.agents.get(input.agentId)?.systemRole === "captain"
+    )
+      throw new Error(CAPTAIN_ASSIGNEE_ERROR);
+    const project = this.#deps.projects.get(conversation.projectId);
+    const executor = this.#deps.agents.get(assignee ?? input.agentId);
+    if (executor !== undefined && project !== undefined)
+      checkExternalAgentProject(executor, project, this.#deps.machines);
     // The draft belongs to the turn that is writing it: that row says both where the draft came
     // from (the range of messages below) and where the page should draw it.
     const turn = this.#turnOf(input.conversationId, input.agentId);
@@ -184,6 +244,8 @@ export class TaskCards {
     conversationId: string;
     messageId: string;
     fields: ConfirmFields;
+    /** Set when the host confirms a draft nobody decided on; the task's first entry says so. */
+    auto?: "timeout" | undefined;
   }): {
     task: TaskRecord;
     message: MessageView;
@@ -208,11 +270,33 @@ export class TaskCards {
     }
 
     const draft = row.data as unknown as TaskDraftData;
+    if (draft.discarded) throw new Error("that draft was discarded");
     const title = (input.fields.title ?? draft.title).trim();
     if (title === "") throw new Error("a task needs a title");
-    // Resolved again: a draft written before assignees were resolved may hold a name, and the
-    // agent it named may have been renamed or removed since.
-    const assignee = resolveAssignee(draft.assignee, this.#deps.agents);
+    // Resolved again: a draft written before assignees were resolved may hold a name, the agent
+    // it named may have been renamed, removed, or removed from the group since.
+    const scope = assigneeScopeFor(
+      input.conversationId,
+      this.#deps.conversations,
+    );
+    const assignee = resolveAssignee(draft.assignee, this.#deps.agents, scope);
+    if (assignee === undefined && row.agentId !== null) {
+      const drafter = this.#deps.agents.get(row.agentId);
+      if (drafter?.systemRole === "captain")
+        throw new Error(CAPTAIN_ASSIGNEE_ERROR);
+      if (scope?.memberIds !== undefined && !scope.memberIds.has(row.agentId))
+        throw new Error(
+          `agent "${drafter?.name ?? row.agentId}" (${row.agentId}) is no longer a member of group "${scope.conversationName ?? ""}"`,
+        );
+    }
+    const conversation = this.#deps.conversations.get(input.conversationId);
+    const project =
+      conversation === undefined
+        ? undefined
+        : this.#deps.projects.get(conversation.projectId);
+    const executor = this.#deps.agents.get(assignee ?? row.agentId ?? "");
+    if (executor !== undefined && project !== undefined)
+      checkExternalAgentProject(executor, project, this.#deps.machines);
     return db.transaction(() => {
       const task = tasks.create({
         title,
@@ -230,17 +314,24 @@ export class TaskCards {
           ?.projectId,
         workspaceMode: draft.workspace ?? "local",
         conversationId: input.conversationId,
-        origin: { draftId: row.id },
+        origin: {
+          draftId: row.id,
+          ...(input.auto === undefined ? {} : { auto: input.auto }),
+        },
       });
       // The card keeps the draft's place in the conversation, including the turn it belongs to.
       const message = timeline.retype(row.id, "task_card", {
-        ...cardData(
-          task,
-          "",
-          this.#deps.artifactsOf(task.id),
-          draft.turnMessageId,
-        ),
+        ...taskCardData(task, "", this.#deps.artifactsOf(task.id), {
+          turnMessageId: draft.turnMessageId,
+        }),
       })!;
+      this.#told(
+        row,
+        `created as task #${task.number}`,
+        title,
+        input.auto,
+        task,
+      );
       return {
         task,
         message,
@@ -249,6 +340,98 @@ export class TaskCards {
         parentId: draft.parentId,
       };
     })();
+  }
+
+  /**
+   * Discard a draft: the row stays where it is, marked, and no task is made. Only a draft that
+   * still waits is discarded; a confirmed or an already discarded one is refused, so confirming
+   * and discarding exclude each other.
+   */
+  discard(input: {
+    conversationId: string;
+    messageId: string;
+    /** Set when the host discards a draft nobody decided on, so the card does not say the user did. */
+    auto?: "timeout" | undefined;
+  }): MessageView {
+    const { timeline } = this.#deps;
+    const row = timeline.get(input.messageId);
+    if (
+      row === undefined ||
+      row.conversationId !== input.conversationId ||
+      (row.kind !== "task_draft" && row.kind !== "task_card")
+    )
+      throw new Error("no such task draft");
+    if (row.kind === "task_card")
+      throw new Error("that draft was already confirmed");
+    if ((row.data as unknown as TaskDraftData).discarded)
+      throw new Error("that draft was already discarded");
+    const message = timeline.setData(row.id, {
+      ...row.data,
+      discarded: true,
+      ...(input.auto === undefined ? {} : { autoHandled: input.auto }),
+    })!;
+    this.#told(
+      row,
+      "discarded, no task was made",
+      String(row.data.title ?? ""),
+      input.auto,
+    );
+    return message;
+  }
+
+  /** All drafts still waiting for a decision, oldest first. */
+  pending(): MessageView[] {
+    return this.#deps.timeline.pendingDrafts();
+  }
+
+  /** The drafts still waiting that were written at or before `cutoff`. */
+  pendingBefore(cutoff: number): MessageView[] {
+    return this.#deps.timeline.pendingDraftsBefore(cutoff);
+  }
+
+  /** Keep why the host could not confirm a draft on the draft; it stays pending. */
+  failAuto(messageId: string, error: string): MessageView | undefined {
+    const row = this.#deps.timeline.get(messageId);
+    if (row === undefined || row.kind !== "task_draft") return undefined;
+    return this.#deps.timeline.setData(row.id, {
+      ...row.data,
+      autoFailure: error,
+    });
+  }
+
+  /**
+   * Tell the agent that proposed a draft what became of it. A system row, like the steward's: it
+   * wakes nobody, and the drafter reads it at its next wake with the rest of what it missed, so an
+   * agent that is gone or idle is not called back by it. A draft has one outcome (confirming twice
+   * makes no second row, a discarded one cannot be decided again), so it is told once. A draft
+   * with no agent behind it has nobody to tell. `auto` says the host decided it on a timeout.
+   */
+  #told(
+    row: MessageView,
+    outcome: string,
+    title: string,
+    auto?: "timeout",
+    task?: TaskRecord,
+  ): void {
+    if (row.agentId === null) return;
+    const { agents, timeline } = this.#deps;
+    const name = agents.get(row.agentId)?.name ?? "an agent that is gone";
+    const who =
+      auto === undefined
+        ? "The user decided on"
+        : "Nobody decided in time on, so the host settled,";
+    timeline.system(
+      row.conversationId,
+      `${who} the task draft “${title}” by ${name}: ${outcome}.`,
+      {
+        event: "task_draft_decided",
+        draftId: row.id,
+        agentId: row.agentId,
+        outcome: task === undefined ? "discarded" : "created",
+        decidedBy: auto ?? "user",
+        ...(task === undefined ? {} : { taskId: task.id, number: task.number }),
+      },
+    );
   }
 
   /**
@@ -264,15 +447,14 @@ export class TaskCards {
     const task = tasks.get(taskId);
     const touched = new Set<string>();
     for (const card of cards) {
-      const turnMessageId = card.data.turnMessageId as string | undefined;
       const fresh =
         task === undefined
           ? undefined
-          : cardData(
+          : taskCardData(
               task,
               tasks.lastComment(taskId),
               this.#deps.artifactsOf(taskId),
-              turnMessageId,
+              preservedExtra(card.data),
             );
       // A deleted task: the card stays as the record of what was proposed, and says so rather
       // than pointing at nothing.

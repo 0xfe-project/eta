@@ -1,16 +1,19 @@
 /**
  * The parts of `scripts/upgrade-e2e` that decide something without a service: what the seed check
  * leaves out on a host that has since started (the Captain a later build makes for itself, and
- * nothing else), and how the button's driver reads the pre-release switch. The views are over the
- * real schema, so a migration that renames what they read breaks this, not a release.
+ * nothing else), how the button's driver reads the pre-release switch, and whether the workflow
+ * still runs for the client files the browser scenario presses. The views are over the real schema,
+ * so a migration that renames what they read breaks this, not a release.
  *
  * The real runs are `upgrade-cross.yml` (between releases, over `test/upgrade-seed`) and
- * `upgrade-e2e.yml`.
+ * `host-upgrade-e2e.yml`.
  */
 import type { Database } from "bun:sqlite";
 import type { Check } from "../../../scripts/upgrade-e2e/button";
 import type { Manifest } from "../../../scripts/upgrade-e2e/seed";
 import { Buffer } from "node:buffer";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { hasPrereleaseSwitch } from "../../../scripts/upgrade-e2e/button";
 import {
@@ -23,9 +26,13 @@ import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 const SAMPLES = [
   "SELECT name, model FROM agent ORDER BY name",
   "SELECT name FROM conversation ORDER BY name",
+  "SELECT key FROM setting ORDER BY key",
 ];
 
-/** What a seed holds: a person's agents (one of them called Captain), a group and a direct talk. */
+/**
+ * What a seed holds: a person's agents (one of them called Captain), a group and a talk with each
+ * agent alone (a private chat, before 0061 made those groups of one), and a setting of the person's.
+ */
 function seedDatabase(): Database {
   const db = openDatabase(":memory:");
   applyMigrations(db, loadMigrations());
@@ -37,13 +44,14 @@ function seedDatabase(): Database {
       ('mine', 'Captain', 'fake:m1', 1, 1);
     INSERT INTO conversation (id, project_id, kind, name, created_at, updated_at) VALUES
       ('group', 'p', 'group', 'Seed talk', 1, 1),
-      ('ada-direct', 'p', 'direct', 'Ada alone', 1, 1),
-      ('mine-direct', 'p', 'direct', 'My Captain alone', 1, 1);
+      ('ada-direct', 'p', 'group', 'Ada alone', 1, 1),
+      ('mine-direct', 'p', 'group', 'My Captain alone', 1, 1);
     INSERT INTO participant (conversation_id, agent_id, invited_at) VALUES
       ('group', 'ada', 1),
       ('group', 'mine', 1),
       ('ada-direct', 'ada', 1),
       ('mine-direct', 'mine', 1);
+    INSERT INTO setting (key, value, updated_at) VALUES ('approvals', '"ask"', 1);
   `);
   return db;
 }
@@ -56,7 +64,10 @@ function manifestOf(db: Database): Manifest {
     version: "0.0.0",
     home: "/tmp/eta-seed-home",
     counts: Object.fromEntries(
-      ["agent", "conversation", "participant"].map((t) => [t, count(t)]),
+      ["agent", "conversation", "participant", "setting"].map((t) => [
+        t,
+        count(t),
+      ]),
     ),
     samples: Object.fromEntries(
       SAMPLES.map((query) => [query, db.query(query).all()]),
@@ -66,16 +77,22 @@ function manifestOf(db: Database): Manifest {
   };
 }
 
-/** What a later build adds when it starts: Captain, its direct talk, and a place in the group. */
+/**
+ * What a later build adds when it starts: Captain, its own conversation, a place in the group, and
+ * the settings it keeps about its own database.
+ */
 function hostStarted(db: Database): void {
   db.exec(`
     INSERT INTO agent (id, name, model, system_role, created_at, updated_at) VALUES
       ('captain', 'Captain', 'fake:m2', 'captain', 2, 2);
     INSERT INTO conversation (id, project_id, kind, name, created_at, updated_at) VALUES
-      ('captain-direct', 'home', 'direct', 'Captain', 2, 2);
+      ('captain-direct', 'home', 'captain', 'Captain', 2, 2);
     INSERT INTO participant (conversation_id, agent_id, invited_at) VALUES
       ('captain-direct', 'captain', 2),
       ('group', 'captain', 2);
+    INSERT INTO setting (key, value, updated_at) VALUES
+      ('database.mark', '{}', 2),
+      ('database.checkedAt', '2', 2);
   `);
 }
 
@@ -155,6 +172,37 @@ describe("leaveOutSystemData", () => {
     ]);
   });
 
+  it("leaves out the host's own database settings, and nothing else", () => {
+    const db = seedDatabase();
+    const manifest = manifestOf(db);
+    hostStarted(db);
+    db.exec(
+      "UPDATE main.setting SET value = '\"never\"' WHERE key = 'approvals'",
+    );
+    db.exec(
+      "INSERT INTO main.setting (key, value, updated_at) VALUES ('theme', '\"dark\"', 2)",
+    );
+    leaveOutSystemData(db);
+    expect(problemsIn(manifest, db, KEY)).toEqual([
+      `SELECT key FROM setting ORDER BY key: [{"key":"approvals"},{"key":"theme"}], was [{"key":"approvals"}]`,
+    ]);
+    db.exec("DELETE FROM main.setting WHERE key NOT LIKE 'database.%'");
+    expect(problemsIn(manifest, db, KEY)).toContain("setting: 0 rows of 1");
+  });
+
+  it("leaves out the host's own database settings on a build from before system agents", () => {
+    const db = openDatabase(":memory:");
+    db.exec(`
+      CREATE TABLE agent (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+      CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
+      INSERT INTO setting VALUES ('approvals', '"ask"', 1), ('database.mark', '{}', 2);
+    `);
+    leaveOutSystemData(db);
+    expect(db.query("SELECT key FROM setting").all()).toEqual([
+      { key: "approvals" },
+    ]);
+  });
+
   it("reads the tables, not the views over them", () => {
     const db = seedDatabase();
     const manifest = manifestOf(db);
@@ -192,13 +240,37 @@ describe("hasPrereleaseSwitch", () => {
     ...(prerelease === undefined ? {} : { prerelease }),
   });
 
-  it("is there when the page answers yes or no", () => {
+  it("is there when the page answers yes or no, and not when the field is missing or null", () => {
     expect(hasPrereleaseSwitch(check(true))).toBe(true);
     expect(hasPrereleaseSwitch(check(false))).toBe(true);
-  });
-
-  it("is not there when the field is missing or null", () => {
     expect(hasPrereleaseSwitch(check(undefined))).toBe(false);
     expect(hasPrereleaseSwitch(check(null))).toBe(false);
+  });
+});
+
+describe("host-upgrade-e2e.yml's trigger pattern", () => {
+  const { env } = Bun.YAML.parse(
+    readFileSync(
+      join(
+        import.meta.dirname,
+        "../../../.github/workflows/host-upgrade-e2e.yml",
+      ),
+      "utf8",
+    ),
+  ) as { env: Record<"trigger_pattern", string> };
+  const triggerPattern = new RegExp(env.trigger_pattern);
+
+  it("matches host upgrade, service, and update-UI paths on both PR and main, and excludes unrelated client UI", () => {
+    expect(
+      triggerPattern.test("apps/client/src/pages/settings/updates/update.tsx"),
+    ).toBe(true);
+    expect(triggerPattern.test("apps/eta/src/upgrade/upgrade.ts")).toBe(true);
+    expect(triggerPattern.test("apps/daemon/src/swap.ts")).toBe(true);
+    expect(triggerPattern.test(".github/workflows/host-upgrade-e2e.yml")).toBe(
+      true,
+    );
+    expect(triggerPattern.test("apps/client/src/components/controls.tsx")).toBe(
+      false,
+    );
   });
 });

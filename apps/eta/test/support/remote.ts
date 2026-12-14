@@ -39,7 +39,10 @@ export async function remoteWorld(
   const traffic = { in: [] as string[], out: [] as string[] };
   const daemon = await startDaemon(w.host, w.client, {
     ...daemonOptions,
-    tap: (direction, text) => traffic[direction].push(text),
+    tap: (direction, text) => {
+      traffic[direction].push(text);
+      daemonOptions.tap?.(direction, text);
+    },
   });
   await approve(w.client, daemon);
   const dir = await tempDir("eta-remote-project-");

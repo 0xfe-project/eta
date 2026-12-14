@@ -5,6 +5,11 @@
  * said *to* it. Everything else, the user's other messages and what the other agents answered,
  * arrives with the next wake: the rows after the agent's `lastSeq`, with who said them, and then
  * the message that woke it. Pure, so the rule about what counts as seen is read in one place.
+ *
+ * Each earlier row says who it was for and whether they have answered, a reply still being written
+ * stands in its place as a line saying so, and the section ends by saying it is background: an
+ * agent once took a question the user had put to another agent, who was answering it right then,
+ * for one put to itself.
  */
 import type { MessageView } from "@eta/client-contracts";
 
@@ -19,6 +24,21 @@ const IN_FLIGHT = new Set([
   "waiting_for_input",
   "stopping",
 ]);
+
+const BACKGROUND =
+  "(The above is background: handled already, or not for you. Answer only the message below, unless it asks you to take up something above.)";
+
+/** What a member named in a task's result is told to do with it. */
+const TASK_RESULT =
+  "(This is a task's result, posted here by its executor, and you are named in it. The user is often away: follow it up yourself. Read the work (get_task shows the task and its timeline) and check it against what the task asked and what was agreed here. If it is good, say so here. If it is not, comment on the task what is missing: that carries the executor on. Tell the user only what needs their decision.)";
+
+/** What a member named in a mid-task `ask_group` question is told to do with it. */
+const TASK_QUESTION =
+  "(This is a mid-task question from a running task's executor, and you are named in it. Answer directly here in the group using the group's history and project memory — if the executor is waiting for a reply, your group answer wakes it automatically. Use comment_task only if you also need to steer the task directly, and do not take the task over.)";
+
+/** What a task's maker is told when an executor's `ask_user` question is routed to the group. */
+const TASK_ASK =
+  "(The executor of a task you made asked the user a question, and it came to you first here in the group so you can check the group's full history and project memory. Answer it yourself with answer_task_question — passing the interaction id shown above and a one-sentence basis — ONLY if what was agreed here, the task description, or project memory settles it. When it involves anything irreversible, spending money, sending outside, deleting, granting access/authorization, the user's personal preference, or when in doubt, call escalate_task_question to send it to the user's Inbox. Do not use comment_task for this.)";
 
 export interface Briefing {
   text: string;
@@ -37,11 +57,13 @@ export function briefing(input: {
   /** The row that woke it. */
   trigger: MessageView;
   nameOf: (message: MessageView) => string;
+  /** An agent's name, for the agents a row was sent to. */
+  agentName: (agentId: string) => string;
   /** Lines naming the files a row came with, where the agent can open them. */
   filesOf?: (message: MessageView) => readonly string[];
 }): Briefing {
   const filesOf = input.filesOf ?? (() => []);
-  const earlier: string[] = [];
+  const earlier: { seq: number; text: string }[] = [];
   let seen = input.lastSeq;
   // A reply still being written is not readable yet, and the mark must not move past it, or its
   // text would never be shown once it lands. Everything after it is shown now and shown again.
@@ -54,15 +76,33 @@ export function briefing(input: {
     }
     if (IN_FLIGHT.has(row.status)) {
       blocked = true;
+      // Its text is not final, but that it is being written is news: left out, a question being
+      // answered right now reads as one nobody took up. Not for another agent answering the same
+      // message as this one: that is not an earlier message.
+      if (row.replyToId === input.trigger.id) continue;
+      const to = input.rows.find((other) => other.id === row.replyToId);
+      earlier.push({
+        seq: row.seq,
+        text: `- ${input.nameOf(row)} is still writing a reply${
+          to === undefined
+            ? ""
+            : ` to ${possessive(input.nameOf(to))} message above`
+        }`,
+      });
       continue;
     }
     if (!blocked) seen = Math.max(seen, row.seq);
     // A reply that ended with nothing to say (stopped before it began) is not news.
     const files = filesOf(row);
     if (row.text.trim() === "" && files.length === 0) continue;
-    earlier.push(
-      [`- ${input.nameOf(row)}: ${clip(row.text)}`, ...files].join("\n"),
-    );
+    const to = addressee(row, input);
+    earlier.push({
+      seq: row.seq,
+      text: [
+        `- ${input.nameOf(row)}: ${clip(row.text, row.seq)}${to === "" ? "" : ` ${to}`}`,
+        ...files,
+      ].join("\n"),
+    });
   }
 
   const omitted = Math.max(0, earlier.length - MAX_EARLIER);
@@ -71,8 +111,13 @@ export function briefing(input: {
   if (lines.length > 0) {
     parts.push(
       "Since you last looked:",
-      ...(omitted > 0 ? [`(${omitted} earlier messages left out)`] : []),
-      ...lines,
+      ...(omitted > 0
+        ? [
+            `(${omitted} earlier messages left out, seq ${earlier[0]!.seq}–${earlier[omitted - 1]!.seq}; use history to read them)`,
+          ]
+        : []),
+      ...lines.map((line) => line.text),
+      BACKGROUND,
       "",
     );
   }
@@ -80,10 +125,82 @@ export function briefing(input: {
     `${input.nameOf(input.trigger)} says:`,
     input.trigger.text,
     ...filesOf(input.trigger),
+    ...(input.trigger.data.event === "task_result" ? ["", TASK_RESULT] : []),
+    ...(input.trigger.data.event === "task_question"
+      ? ["", TASK_QUESTION]
+      : []),
+    ...(input.trigger.data.event === "task_ask" ? ["", TASK_ASK] : []),
   );
   return { text: parts.join("\n"), seen };
 }
 
-function clip(text: string): string {
-  return text.length <= MAX_TEXT ? text : `${text.slice(0, MAX_TEXT)}...`;
+/**
+ * Who a row was sent to and whether they have answered it: `(to Opus; Opus replied)`. The agents
+ * it woke (`data.woke`, or the names of an agent's mention) and the ones whose turn it steered
+ * (`data.joined`); empty for a row that went to nobody.
+ */
+function addressee(
+  row: MessageView,
+  input: {
+    me: string;
+    rows: readonly MessageView[];
+    agentName: (agentId: string) => string;
+  },
+): string {
+  const ids = (key: string): string[] =>
+    Array.isArray(row.data[key])
+      ? (row.data[key] as unknown[]).filter(
+          (id): id is string => typeof id === "string",
+        )
+      : [];
+  const woke = Array.isArray(row.data.woke)
+    ? ids("woke")
+    : row.kind === "mention"
+      ? row.mentions
+      : [];
+  const targets = [...new Set([...woke, ...ids("joined")])];
+  if (targets.length === 0) return "";
+  const name = (id: string) => (id === input.me ? "you" : input.agentName(id));
+  const to = targets.map((id) =>
+    id === input.me ? `${input.agentName(id)} — you` : input.agentName(id),
+  );
+  const replies = input.rows.filter(
+    (reply) =>
+      reply.author === "agent" &&
+      reply.replyToId === row.id &&
+      reply.agentId !== null &&
+      targets.includes(reply.agentId),
+  );
+  // Replied: a reply of theirs that ended with something said. A reply still running is noted
+  // too, so a question being answered right now is not taken up twice.
+  const replied = targets.filter((id) =>
+    replies.some(
+      (reply) =>
+        reply.agentId === id &&
+        !IN_FLIGHT.has(reply.status) &&
+        reply.text.trim() !== "",
+    ),
+  );
+  const answering = targets.filter(
+    (id) =>
+      !replied.includes(id) &&
+      replies.some(
+        (reply) => reply.agentId === id && IN_FLIGHT.has(reply.status),
+      ),
+  );
+  const notes = [`to ${to.join(", ")}`];
+  if (replied.length > 0) notes.push(`${replied.map(name).join(", ")} replied`);
+  if (answering.length > 0)
+    notes.push(`${answering.map(name).join(", ")} still answering`);
+  return `(${notes.join("; ")})`;
+}
+
+function possessive(name: string): string {
+  return name.endsWith("s") ? `${name}'` : `${name}'s`;
+}
+
+function clip(text: string, seq: number): string {
+  return text.length <= MAX_TEXT
+    ? text
+    : `${text.slice(0, MAX_TEXT)}... (seq ${seq}; use history to read the full message)`;
 }

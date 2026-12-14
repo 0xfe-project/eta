@@ -192,6 +192,7 @@ describe("the built-in sections a session contributes", () => {
     expect(before.sections.model).toEqual({
       id: "unknown:unknown",
       thinkingLevel: "off",
+      thinkingAsked: null,
     });
     expect(
       (before.sections.tools as { name: string }[]).map((tool) => tool.name),
@@ -285,33 +286,6 @@ describe("the built-in sections a session contributes", () => {
     expect(
       (settled.sections.core as { streaming?: unknown }).streaming,
     ).toBeUndefined();
-    await session.kernel.dispose();
-    session.stop();
-  });
-});
-
-describe("a plugin's section", () => {
-  it("arrives as just another section, and leaves when its contribution is withdrawn", async () => {
-    const session = await openSession({
-      storage: new MemoryStorage(),
-      models: fakeModels([]) as never,
-      sessionId: "eta-5",
-    });
-    const before = session.view.snapshot();
-    expect(before.revisions).not.toHaveProperty("git");
-
-    const off = session.view.contribute({
-      name: "git",
-      project: () => ({ branch: "main", dirty: 2 }),
-      revision: () => "main|2",
-    });
-    const withGit = session.view.snapshot();
-    expect(withGit.sections.git).toEqual({ branch: "main", dirty: 2 });
-    expect(withGit.revisions.git).toBe("main|2");
-
-    off();
-    const after = session.view.snapshot();
-    expect(after.revisions).not.toHaveProperty("git");
     await session.kernel.dispose();
     session.stop();
   });

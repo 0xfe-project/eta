@@ -1,4 +1,6 @@
 import type {
+  BoardTaskDetail,
+  BoardTaskView,
   TaskActor,
   TaskArchivedFilter,
   TaskWorkspaceMode,
@@ -14,7 +16,8 @@ import type {
  * `create`, whose call is the user pressing "Create" (`TaskBoard.make`).
  */
 import type { CallFrame } from "@eta/client-wire-proto";
-import type { SettingStore } from "../inbox/setting";
+import type { AttachmentStore } from "../conversations/attachments";
+import type { SettingStore } from "../settings/store";
 import type {
   DependencyInput,
   FieldsInput,
@@ -22,7 +25,9 @@ import type {
   TaskBoard,
 } from "./board";
 import type { TaskRunner } from "./runner";
+import type { TaskSteps } from "./steps";
 import type { WorkspaceChoice } from "./tools";
+import type { TaskUsageStore } from "./usage";
 import { TASK_ARCHIVED_FILTERS } from "@eta/client-contracts";
 import { Args, productPlugin, publish } from "../wire";
 import { boardSettings, saveBoardSettings } from "./archiver";
@@ -30,12 +35,21 @@ import { boardSettings, saveBoardSettings } from "./archiver";
 export interface TasksDeps {
   board: TaskBoard;
   runner: TaskRunner;
+  /** What the tasks' runs used, in tokens (`tasks.usage`, and each task's `usage` section). */
+  usage?: Pick<
+    TaskUsageStore,
+    "ofTask" | "onChange" | "ancestorsOf" | "briefs"
+  >;
+  /** The plan of each task's executor (each task's `steps` section). */
+  steps?: Pick<TaskSteps, "ofRuns" | "onChange">;
   /** The workspace a task made in a conversation gets, when its parent does not say. */
   workspaceFor?: WorkspaceChoice;
   /** Where the board's settings (how soon quiet tasks are archived) are kept. */
   settings: Pick<SettingStore, "get" | "set">;
   /** The settings changed: a shorter wait may have made tasks due now. */
   settingsChanged?: () => void;
+  /** Files attached to comments (`attach`, `unattach`, `attachment`). */
+  attachments?: AttachmentStore;
 }
 
 /** `archived` as a call sends it: absent is the board without the archived tasks. */
@@ -124,7 +138,50 @@ function newTasksOf(call: CallFrame): NewTaskInput[] {
 }
 
 export function tasksPlugin(deps: TasksDeps, applied: () => void) {
-  const { board, runner, workspaceFor, settings } = deps;
+  const { board, runner, workspaceFor, settings, usage, steps } = deps;
+  const attachmentsOf = (): AttachmentStore => {
+    if (deps.attachments === undefined)
+      throw new Error("this host takes no files with a comment");
+    return deps.attachments;
+  };
+  /** The task's id, once it is known to exist: a file is only ever a real task's. */
+  const taskOf = (taskId: string): string => {
+    const task = board.find(taskId);
+    if (task === undefined) throw new Error(`no such task: ${taskId}`);
+    return task.id;
+  };
+  // The board's tasks with their usage in brief, read in one pass for the whole list.
+  /** A task with what its parked run waits on (background work or an external watch). */
+  const withRuntimeState = <T extends BoardTaskView>(task: T): T => {
+    const pending = runner.pendingOf(task.id);
+    const activeWatch = runner.activeWatchOf(task.id);
+    if (pending === undefined && activeWatch === undefined) return task;
+    return {
+      ...task,
+      ...(pending === undefined ? {} : { pending }),
+      ...(activeWatch === undefined ? {} : { activeWatch }),
+    };
+  };
+  const detailOf = (id: string): BoardTaskDetail | undefined => {
+    const detail = board.detail(id);
+    if (detail === undefined) return undefined;
+    const watchDetail = runner.watchDetailOf(id);
+    return withRuntimeState(
+      watchDetail === undefined ? detail : { ...detail, watchDetail },
+    );
+  };
+  const listed = (all: BoardTaskView[]): BoardTaskView[] => {
+    const tasks = all.map(withRuntimeState);
+    if (usage === undefined) return tasks;
+    const { own, withSubtasks } = usage.briefs();
+    return tasks.map((task) => ({
+      ...task,
+      usage: own.get(task.id) ?? null,
+      ...(withSubtasks.has(task.id)
+        ? { usageWithSubtasks: withSubtasks.get(task.id)! }
+        : {}),
+    }));
+  };
 
   return productPlugin(
     "tasks",
@@ -136,8 +193,14 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
         targets.set(
           id,
           publish(wire, `tasks.${id}`, {
-            task: () => board.detail(id)!,
+            task: () => detailOf(id)!,
             activity: () => board.activity(id),
+            ...(usage === undefined
+              ? {}
+              : { usage: () => usage.ofTask(id, true) }),
+            ...(steps === undefined
+              ? {}
+              : { steps: () => steps.ofRuns(board.detail(id)!.runs) }),
           }),
         );
       };
@@ -149,19 +212,50 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
           wire,
           "tasks",
           {
-            list: () => board.list(),
-            archived: () => board.list({ archived: "only" }),
+            list: () => listed(board.list()),
+            archived: () => listed(board.list({ archived: "only" })),
+            drafts: () => board.pendingDrafts(),
             settings: () => boardSettings(settings),
           },
           { eager: true },
         ),
+
+        // A run's tokens were counted: its task's page moved, and so did every task above it,
+        // whose section adds its subtasks in. Paced: a busy run is counted on every request.
+        usage?.onChange((taskId) => {
+          wire.push("tasks");
+          for (const id of [taskId, ...usage.ancestorsOf(taskId)])
+            if (targets.has(id)) wire.push(`tasks.${id}`);
+        }) ?? (() => undefined),
+
+        // A step of the executor's plan moved: its task's page, paced like the usage.
+        steps?.onChange((taskId) => {
+          if (targets.has(taskId)) wire.push(`tasks.${taskId}`);
+        }) ?? (() => undefined),
+
+        wire.handle("tasks", "usage", (call) => {
+          if (usage === undefined)
+            throw new Error("tasks.usage: this host does not count usage");
+          const args = new Args(call);
+          const taskId = args.string("taskId");
+          if (board.detail(taskId) === undefined)
+            throw new Error(`tasks.usage: no task ${taskId}`);
+          return {
+            result: {
+              usage: usage.ofTask(
+                taskId,
+                args.optionalBoolean("includeSubtasks") ?? false,
+              ),
+            },
+          };
+        }),
 
         wire.handle("tasks", "list", (call) => {
           const archived = archivedFilterOf(
             (call.args as Record<string, unknown> | undefined)?.archived,
             "tasks.list",
           );
-          return { result: { tasks: board.list({ archived }) } };
+          return { result: { tasks: listed(board.list({ archived })) } };
         }),
 
         wire.handle("tasks", "archive", (call) => {
@@ -188,10 +282,29 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
           const raw = (call.args ?? {}) as Record<string, unknown>;
           const saved = saveBoardSettings(settings, {
             archiveAfterDays: raw.archiveAfterDays,
+            reactToResults: raw.reactToResults,
+            autoAnswerAsks: raw.autoAnswerAsks,
+            draftTimeout: raw.draftTimeout,
           });
           wire.pushNow("tasks");
           deps.settingsChanged?.();
           return { result: { settings: saved } };
+        }),
+
+        // A run parked on background work, or that work moving: the card and the page say so.
+        runner.onPending((taskId) => {
+          wire.pushNow("tasks");
+          if (targets.has(taskId)) wire.pushNow(`tasks.${taskId}`);
+        }),
+
+        // An external wait created, updated, or ended: the card and the page say so.
+        runner.onWatch((taskId) => {
+          wire.pushNow("tasks");
+          if (targets.has(taskId)) wire.pushNow(`tasks.${taskId}`);
+        }),
+
+        board.onDraftsChange(() => {
+          wire.pushNow("tasks");
         }),
 
         board.onChange(({ taskId, kind }) => {
@@ -210,8 +323,24 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
             args.string("taskId"),
             fieldsOf(args),
             USER,
+            {
+              start: args.optionalBoolean("start"),
+              stopRun: args.optionalBoolean("stopRun"),
+            },
           );
           return { result: { task } };
+        }),
+
+        wire.handle("tasks", "moveAnswer", (call) => {
+          const args = new Args(call);
+          return {
+            result: {
+              answer: board.moveAnswer(
+                args.string("taskId"),
+                args.string("status"),
+              ),
+            },
+          };
         }),
 
         wire.handle("tasks", "comment", (call) => {
@@ -219,12 +348,66 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
           return {
             result: board.comment(
               args.string("taskId"),
-              args.string("body"),
+              args.optionalString("body") ?? "",
               USER,
               {
                 clientId: args.optionalString("clientId"),
                 mentions: args.strings("mentions"),
+                attachments: args.strings("attachments"),
+                wake: args.optionalBoolean("wake"),
               },
+            ),
+          };
+        }),
+
+        // Whom a draft comment of the user would wake, for the composer to say before it is sent.
+        wire.handle("tasks", "commentRoute", (call) => {
+          const args = new Args(call);
+          return {
+            result: {
+              route: board.routeComment(args.string("taskId"), USER, {
+                mentions: args.strings("mentions"),
+                wake: args.optionalBoolean("wake"),
+              }),
+            },
+          };
+        }),
+
+        // A comment's files, as a message's: uploaded first, claimed by the comment that carries them.
+        wire.handle("tasks", "attach", async (call) => {
+          const args = new Args(call);
+          const taskId = args.string("taskId");
+          const attachment = await attachmentsOf().receive({
+            owner: { taskId: taskOf(taskId) },
+            uploadId: args.string("uploadId"),
+            name: args.string("name"),
+            contentType:
+              args.optionalString("contentType") || "application/octet-stream",
+            index: args.integer("index"),
+            last: args.optionalBoolean("last") ?? false,
+            data: args.optionalString("data") ?? "",
+          });
+          return { result: { attachment } };
+        }),
+
+        wire.handle("tasks", "unattach", async (call) => {
+          const args = new Args(call);
+          return {
+            result: {
+              removed: await attachmentsOf().remove(
+                { taskId: taskOf(args.string("taskId")) },
+                args.string("attachmentId"),
+              ),
+            },
+          };
+        }),
+
+        wire.handle("tasks", "attachment", async (call) => {
+          const args = new Args(call);
+          return {
+            result: await attachmentsOf().picture(
+              { taskId: taskOf(args.string("taskId")) },
+              args.string("attachmentId"),
             ),
           };
         }),
@@ -254,6 +437,12 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
               ),
             },
           };
+        }),
+
+        wire.handle("tasks", "cancelWatch", (call) => {
+          const taskId = new Args(call).string("taskId");
+          runner.cancelWatch(taskId);
+          return { result: { task: detailOf(taskId)! } };
         }),
 
         wire.handle("tasks", "rerun", (call) => {
@@ -347,6 +536,16 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
               conversationId: args.string("conversationId"),
               messageId: args.string("messageId"),
               edits: editsOf(call),
+            }),
+          };
+        }),
+
+        wire.handle("tasks", "discardDraft", (call) => {
+          const args = new Args(call);
+          return {
+            result: board.discardDraft({
+              conversationId: args.string("conversationId"),
+              messageId: args.string("messageId"),
             }),
           };
         }),

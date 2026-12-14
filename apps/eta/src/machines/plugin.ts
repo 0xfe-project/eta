@@ -3,7 +3,7 @@
  *
  * The list is the database, whose `status` the hub keeps true (a daemon is `online` exactly while
  * its link is up). What can be done: name a machine, make an install code for a new one, approve
- * a pending one by its fingerprint, revoke one, bring one's daemon up to date, look at the tailnet
+ * a pending one by its fingerprint, remove one, bring one's daemon up to date, look at the tailnet
  * for computers to add, and put the daemon on one of them over SSH.
  *
  * An install over SSH takes a while (a build is tens of megabytes): the call returns at once and
@@ -11,6 +11,9 @@
  */
 import type {
   MachineInstallView,
+  MachineRemovePreview,
+  MachineRemoveResult,
+  MachineResults,
   MachineView,
   TailnetPeerView,
 } from "@eta/client-contracts";
@@ -26,19 +29,30 @@ import { installCommand } from "./install-script";
 export interface MachinesDeps {
   machines: MachineStore;
   hub: MachineHub;
+  removePreview: (machineId: string) => MachineRemovePreview;
+  remove: (machineId: string) => Promise<MachineRemoveResult>;
   changed: () => void;
-  /** Where a daemon should dial when the caller does not say: this host's own address. */
+  /** Where a daemon should dial when the caller does not say: best daemon-reachable address. */
   defaultUrl: () => Promise<string>;
-  /** This host's tailnet address, when it listens there. */
-  tailnetUrl: () => Promise<string | undefined>;
+  /** Where a phone should dial when the caller does not say; defaults to `defaultUrl`. */
+  phoneUrl?: (() => Promise<string>) | undefined;
+  /** All reachable addresses & Tailscale HTTPS status for this host. */
+  addresses: () => Promise<MachineResults["addresses"]>;
+  /** Toggle Tailscale HTTPS (`tailscale serve`) on this host. */
+  setTailscaleServe?:
+    | ((input: {
+        enabled: boolean;
+        port?: number;
+      }) => Promise<MachineResults["setTailscaleServe"]>)
+    | undefined;
   /** Tailscale on this host, for discovery; without it the tailnet is never looked at. */
   tailscale?: Tailscale | undefined;
   /** The daemon builds carried, what `install` sends. */
   builds?: DaemonBuilds | undefined;
   /** How `install` reaches a computer. */
   ssh: SshRunner;
-  /** The token a client needs, when the host asks for one. */
-  accessToken?: string | undefined;
+  /** The live token a client needs, when the host asks for one. */
+  accessToken?: string | (() => string | undefined) | undefined;
   now?: (() => number) | undefined;
 }
 
@@ -64,10 +78,14 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
     build: deps.hub.buildOf(machine),
   });
 
-  const urlFor = async (asked: string | undefined, action: string) =>
+  const urlFor = async (
+    asked: string | undefined,
+    action: string,
+    fallback: () => Promise<string> = deps.defaultUrl,
+  ) =>
     originOf(
       asked === undefined || asked.trim() === ""
-        ? await deps.defaultUrl()
+        ? await fallback()
         : asked.trim(),
       action,
     );
@@ -125,12 +143,15 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
           const url = await urlFor(
             new Args(call).optionalString("url"),
             "phoneLink",
+            deps.phoneUrl ?? deps.defaultUrl,
           );
+          const token =
+            typeof deps.accessToken === "function"
+              ? deps.accessToken()
+              : deps.accessToken;
           const query = new URLSearchParams({
             address: url,
-            ...(deps.accessToken === undefined
-              ? {}
-              : { token: deps.accessToken }),
+            ...(token === undefined ? {} : { token }),
           });
           return { result: { link: `eta://connect?${query}`, url } };
         }),
@@ -142,10 +163,13 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
           );
           return { result: { machine: viewOf(machine) } };
         }),
-        wire.handle("machines", "revoke", (call) => {
+        wire.handle("machines", "removePreview", (call) => {
           const args = new Args(call);
-          const machine = deps.hub.revoke(args.string("machineId"));
-          return { result: { machine: viewOf(machine) } };
+          return { result: deps.removePreview(args.string("machineId")) };
+        }),
+        wire.handle("machines", "remove", async (call) => {
+          const args = new Args(call);
+          return { result: await deps.remove(args.string("machineId")) };
         }),
         wire.handle("machines", "upgrade", async (call) => {
           const machine = await deps.hub.upgrade(
@@ -176,7 +200,6 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
               machines.find(
                 (machine) =>
                   machine.kind === "daemon" &&
-                  machine.status !== "revoked" &&
                   machine.name.toLowerCase() === peer.name.toLowerCase(),
               );
             return {
@@ -206,8 +229,26 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
           };
         }),
         wire.handle("machines", "addresses", async () => ({
-          result: { tailnet: (await deps.tailnetUrl()) ?? null },
+          result: await deps.addresses(),
         })),
+        wire.handle("machines", "setTailscaleServe", async (call) => {
+          const args = new Args(call);
+          const enabled = args.optionalBoolean("enabled");
+          if (enabled === undefined)
+            throw new Error("machines.setTailscaleServe needs enabled");
+          const port = args.optionalInteger("port");
+          if (port !== undefined && (port < 1 || port > 65_535))
+            throw new Error(
+              "machines.setTailscaleServe: port must be between 1 and 65535",
+            );
+          if (deps.setTailscaleServe === undefined)
+            throw new Error("Tailscale Serve is not available on this host");
+          return {
+            result: await deps.setTailscaleServe(
+              port === undefined ? { enabled } : { enabled, port },
+            ),
+          };
+        }),
         wire.handle("machines", "install", async (call) => {
           const args = new Args(call);
           const host = args.string("host").trim();

@@ -1,3 +1,4 @@
+import type { SessionCompaction } from "@eta/client-contracts";
 /**
  * The bundled `sessions` plugin (S11).
  *
@@ -11,8 +12,9 @@
  * state sender and the sink — the same three doors a client uses.
  */
 import type { ServerFrame, StateSnapshot } from "@eta/client-wire-proto";
-import type { CompactionSummarizer } from "@eta/core";
+import type { CompactionSummarizer, KernelEvents } from "@eta/core";
 import type { SessionRuntime, SessionRuntimes } from "../src/runtimes";
+import { DEFAULT_COMPACTION_SETTINGS, kernelEmit, kernelOn } from "@eta/core";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { Context } from "cordis";
 import { describe, expect, it } from "vitest";
@@ -102,16 +104,6 @@ async function until(
 }
 
 describe("what the plugin puts on the pipe", () => {
-  it("registers the sidebar as an eager state target", async () => {
-    const h = await harness();
-    await h.load();
-    expect(h.wire.registry.eagerTargets()).toEqual(["sessions"]);
-    const sidebar = h.state("sessions");
-    expect(sidebar?.sections.list).toEqual([]);
-    expect(sidebar?.revisions).toHaveProperty("list");
-    await h.unload();
-  });
-
   it("registers a state target per open session, and takes it away on close", async () => {
     const h = await harness();
     await h.load();
@@ -426,15 +418,15 @@ describe("the row a session keeps", () => {
       session: forked,
       text: "a question only the fork asks",
     });
+    const forkedOpen = h.manager
+      .openSessions()
+      .find((open) => open.meta.id === forked);
     await until(
       () =>
-        h.manager
-          .session(forked)
-          .then((open) => open?.session.runner.running === false) instanceof
-        Promise,
-    );
-    await until(
-      () => h.state(`sessions.${forked}`)?.sections.transcript !== undefined,
+        forkedOpen?.session.runner.running === false &&
+        JSON.stringify(
+          h.state(`sessions.${forked}`)?.sections.transcript,
+        ).includes("only the fork asks"),
     );
     const sourceText = JSON.stringify(
       h.state(`sessions.${source}`)?.sections.transcript,
@@ -523,6 +515,215 @@ describe("compacting on demand", () => {
   });
 });
 
+describe("what a client sees of a compaction", () => {
+  const compactionOf = (h: Harness, session: string) =>
+    h.state(`sessions.${session}`)?.sections.compaction as
+      | SessionCompaction
+      | undefined;
+
+  it("says it is compacting while it is, refuses a second ask, and says how it ended", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const summarizer: CompactionSummarizer = {
+      summarize: async (request) => {
+        await held;
+        return {
+          summary: "briefly",
+          retainedTail: [],
+          tokensBefore: request.estimatedTokens,
+        };
+      },
+    };
+    const h = await harness(undefined, { compaction: summarizer });
+    await h.load();
+    const { session } = (await h.call("sessions", "create", {
+      cwd: "/work/eta",
+    })) as { session: string };
+    const managed = h.manager
+      .openSessions()
+      .find((open) => open.meta.id === session)!;
+    const events: string[] = [];
+    kernelOn(managed.session.kernel.ctx)("compaction:start", ({ reason }) =>
+      events.push(`start:${reason}`),
+    );
+    kernelOn(managed.session.kernel.ctx)("compaction:end", ({ status }) =>
+      events.push(`end:${status}`),
+    );
+    await h.call("sessions", "prompt", { session, text: "hello" });
+    await until(() => managed.session.runner.running === false);
+    expect(compactionOf(h, session)).toEqual({
+      active: null,
+      last: null,
+      manual: { supported: true },
+    });
+
+    const compacting = h.call("sessions", "compact", { session });
+    await until(() => compactionOf(h, session)?.active !== null);
+    expect(compactionOf(h, session)?.active).toMatchObject({
+      reason: "manual",
+    });
+    expect(events).toEqual(["start:manual"]);
+    await expect(h.call("sessions", "compact", { session })).rejects.toThrow(
+      /compaction_busy/,
+    );
+
+    release();
+    expect(await compacting).toEqual({ session, compacted: true });
+    expect(events).toEqual(["start:manual", "end:completed"]);
+    expect(compactionOf(h, session)).toMatchObject({
+      active: null,
+      last: { reason: "manual", status: "completed" },
+    });
+    expect(compactionOf(h, session)?.last?.tokensBefore).toBeGreaterThan(0);
+    // And the ring has a number to land on: what is left, counted from the text (the fake
+    // model reports no window, so that is all the reading can say).
+    const context = h.state(`sessions.${session}`)?.sections.context as {
+      used: number | null;
+    };
+    expect(context.used).toBeGreaterThan(0);
+    await h.unload();
+  });
+
+  it("says a failed compaction failed, and why", async () => {
+    const h = await harness(undefined, {
+      compaction: {
+        summarize: async () => {
+          throw new Error("the model is down");
+        },
+      },
+    });
+    await h.load();
+    const { session } = (await h.call("sessions", "create", {
+      cwd: "/work/eta",
+    })) as { session: string };
+    expect(await h.call("sessions", "compact", { session })).toEqual({
+      session,
+      compacted: false,
+    });
+    expect(compactionOf(h, session)).toMatchObject({
+      active: null,
+      last: { status: "failed", error: "the model is down" },
+    });
+    // The context was not touched, so it is counted again, not left blank.
+    const context = h.state(`sessions.${session}`)?.sections.context as {
+      reason: string | null;
+    };
+    expect(context.reason).not.toBe("compacted");
+    await h.unload();
+  });
+
+  it("says a session with no summarizer cannot be asked", async () => {
+    const h = await harness();
+    await h.load();
+    const { session } = (await h.call("sessions", "create", {
+      cwd: "/work/eta",
+    })) as { session: string };
+    expect(compactionOf(h, session)?.manual).toEqual({
+      supported: false,
+      reason: "no summarizer is configured",
+    });
+    await h.unload();
+  });
+
+  it("tells a runtime's compaction too: around a /compact, and when the runtime starts one itself", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const runtimes: SessionRuntimes = {
+      open: () => ({
+        models: { getModel: () => undefined } as never,
+        delegate: { run: async () => ({ status: "completed" }) },
+        compact: async () => {
+          await held;
+          return { runtime: "Claude Code", outcome: "completed" };
+        },
+        manualCompaction: () => ({ supported: true }),
+        dispose: async () => undefined,
+      }),
+    };
+    const h = await harness(undefined, { runtimes });
+    await h.load();
+    const { session } = (await h.call("sessions", "create", {
+      cwd: "/work/eta",
+      runtime: "claude",
+    })) as { session: string };
+    const managed = h.manager
+      .openSessions()
+      .find((open) => open.meta.id === session)!;
+    const told: KernelEvents["compaction:runtime"][] = [];
+    kernelOn(managed.session.kernel.ctx)("compaction:runtime", (event) =>
+      told.push(event),
+    );
+    const emit = (event: KernelEvents["compaction:runtime"]) =>
+      kernelEmit(managed.session.kernel.ctx)("compaction:runtime", event);
+
+    const compacting = h.call("sessions", "compact", { session });
+    await until(() => compactionOf(h, session)?.active !== null);
+    expect(compactionOf(h, session)?.active).toMatchObject({
+      reason: "manual",
+    });
+    await expect(h.call("sessions", "compact", { session })).rejects.toThrow(
+      /compaction_busy/,
+    );
+    release();
+    expect(await compacting).toMatchObject({ compacted: true });
+    expect(told.map(({ phase, status }) => [phase, status])).toEqual([
+      ["start", undefined],
+      ["end", "completed"],
+    ]);
+    expect(compactionOf(h, session)?.last).toMatchObject({
+      status: "completed",
+    });
+
+    // The runtime compacting on its own, between turns.
+    emit({ phase: "start", reason: "threshold", at: 10 });
+    expect(compactionOf(h, session)?.active).toEqual({
+      reason: "threshold",
+      startedAt: 10,
+    });
+    emit({ phase: "end", reason: "threshold", at: 20, status: "completed" });
+    expect(compactionOf(h, session)).toMatchObject({
+      active: null,
+      last: { reason: "threshold", status: "completed", endedAt: 20 },
+    });
+    await h.unload();
+  });
+
+  it("says a runtime that declares no way to compact has none, with its reason", async () => {
+    const runtimes: SessionRuntimes = {
+      open: () => ({
+        models: { getModel: () => undefined } as never,
+        delegate: { run: async () => ({ status: "completed" }) },
+        compact: async () => ({ runtime: "Qwen Code", outcome: "unsupported" }),
+        manualCompaction: () => ({
+          supported: false,
+          reason: "no completion signal",
+        }),
+        dispose: async () => undefined,
+      }),
+    };
+    const h = await harness(undefined, { runtimes });
+    await h.load();
+    const { session } = (await h.call("sessions", "create", {
+      cwd: "/work/eta",
+      runtime: "qwen",
+    })) as { session: string };
+    expect(compactionOf(h, session)?.manual).toEqual({
+      supported: false,
+      reason: "no completion signal",
+    });
+    expect(await h.call("sessions", "compact", { session })).toEqual({
+      session,
+      compacted: false,
+      runtime: { runtime: "Qwen Code", outcome: "unsupported" },
+    });
+    expect(compactionOf(h, session)).toMatchObject({
+      active: null,
+      last: { status: "declined" },
+    });
+    await h.unload();
+  });
+});
+
 describe("compacting a session an external runtime answers in", () => {
   const onRuntime = async (compact?: SessionRuntime["compact"]) => {
     const runtimes: SessionRuntimes = {
@@ -606,13 +807,15 @@ describe("a session that is only in the store", () => {
       h.manager.openSessions().find((open) => open.meta.id === session)?.session
         .runner.running === false;
     await until(running);
-    // Opened, attached (its state target exists) and focused, just as if it had been created.
+    // Opened and attached (its state target exists), just as if it had been created.
     expect(h.wire.targets().map((target) => target.name)).toContain(
       `sessions.${session}`,
     );
+    // And the prompt ran on it: the model answered into the reopened session.
+    expect(models.calls).toHaveLength(1);
     expect(
-      h.manager.session(session).then((open) => open !== undefined),
-    ).toBeInstanceOf(Promise);
+      JSON.stringify(h.state(`sessions.${session}`)?.sections.transcript),
+    ).toContain("an answer");
     await h.unload();
   });
 });
@@ -871,11 +1074,13 @@ describe("choosing how the next turn is generated", () => {
     expect(row?.ok === true ? row.meta.model : undefined).toBe(
       "fake:fake-model",
     );
-    // The journal holds the configuration now, so a replay comes back on this model rather
-    // than on whatever the caller would default to.
-    const journaled = await h.manager.list();
-    expect(journaled.some((listing) => listing.id === session)).toBe(true);
+    // A replay comes back on this model rather than on whatever the caller would default to:
+    // close it, so the session asked for next is assembled again from what was written.
+    const live = open();
+    await h.manager.close(session);
     const reopened = (await h.manager.session(session))?.session;
+    expect(reopened).toBeDefined();
+    expect(reopened).not.toBe(live);
     expect(reopened?.config.model).toEqual({
       provider: "fake",
       modelId: "fake-model",
@@ -892,6 +1097,57 @@ describe("choosing how the next turn is generated", () => {
         (error: Error) => expect(error.message).toContain("busy"),
       );
     await until(() => open()?.runner.running === false);
+    await h.unload();
+  });
+
+  it("answers a model switch without waiting for the compaction it starts", async () => {
+    // A summarizer that never answers is what a slow provider looks like from here: the
+    // switch is written before the re-measure, so the answer must not wait on it.
+    const asked: string[] = [];
+    const summarizer: CompactionSummarizer = {
+      summarize: (request) => {
+        asked.push(request.reason);
+        return new Promise(() => undefined);
+      },
+    };
+    const h = await harness(
+      fakeModels([
+        assistantMessage({
+          content: [{ type: "text", text: "x".repeat(400) }],
+        }),
+      ]),
+      { compaction: summarizer },
+    );
+    await h.load();
+    const { session } = (await h.call("sessions", "create", {
+      cwd: "/work/eta",
+    })) as { session: string };
+    const open = () =>
+      h.manager.openSessions().find((entry) => entry.meta.id === session)
+        ?.session;
+    await h.call("sessions", "prompt", { session, text: "y".repeat(400) });
+    await until(() => open()?.runner.running === false);
+    // The history no longer fits: the switch's re-measure has to compact.
+    open()?.kernel.config.update({
+      compaction: { ...DEFAULT_COMPACTION_SETTINGS, maxContextTokens: 10 },
+    });
+
+    const timedOut = Symbol("timed out");
+    const answered = await Promise.race([
+      h.call("sessions", "modelSet", { session, model: "fake:fake-model" }),
+      new Promise((resolve) => setTimeout(resolve, 1_000, timedOut)),
+    ]);
+    expect(answered).toEqual({
+      model: "fake:fake-model",
+      thinkingLevel: "off",
+    });
+    // The compaction did start, and is still waiting on the summarizer.
+    await until(() => asked.length === 1);
+    expect(asked).toEqual(["threshold"]);
+    expect(open()?.config.model).toEqual({
+      provider: "fake",
+      modelId: "fake-model",
+    });
     await h.unload();
   });
 
@@ -1180,9 +1436,8 @@ describe("history and search", () => {
     const { session: first } = (await h.call("sessions", "create", {
       cwd: "/work/one",
     })) as { session: string };
-    const { session: second } = (await h.call("sessions", "create", {
-      cwd: "/work/two",
-    })) as { session: string };
+    // A second one that never says it: held, searched, and not a hit.
+    await h.call("sessions", "create", { cwd: "/work/two" });
     await h.call("sessions", "prompt", {
       session: first,
       text: "what does the wire look like?",
@@ -1215,12 +1470,24 @@ describe("history and search", () => {
       ).hits,
     ).toEqual([]);
 
-    // A session that was never opened is not searched: a search is over what this plugin holds.
-    await h.manager.close(second);
-    const afterClose = (await h.call("sessions", "search", {
-      query: "wire",
-    })) as { hits: { session: string }[] };
-    expect(afterClose.hits.map((hit) => hit.session)).not.toContain(second);
+    // A session this plugin does not hold is not searched, even when it says the word: a search
+    // is over what the plugin holds. Opening it through the plugin is what puts it in.
+    const unheld = await h.manager.create({ cwd: "/work/three" });
+    unheld.session.log.recordMessage({
+      role: "user",
+      content: [{ type: "text", text: "the wire, said where nobody looks" }],
+      timestamp: Date.now(),
+    });
+    const search = async () =>
+      (
+        (await h.call("sessions", "search", { query: "wire" })) as {
+          hits: { session: string }[];
+        }
+      ).hits.map((hit) => hit.session);
+    expect(await search()).toEqual([first]);
+    await h.call("sessions", "focus", { session: unheld.meta.id });
+    expect((await search()).sort()).toEqual([first, unheld.meta.id].sort());
+    await h.manager.closeAll();
     await h.unload();
   });
 });

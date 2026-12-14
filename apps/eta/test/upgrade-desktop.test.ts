@@ -1,7 +1,6 @@
 /**
  * The desktop app as the host's service, from the host's side: what it is asked over the app's
- * port, and the host that already serves a data directory. The app's side of the port is
- * `apps/desktop/test/service.test.ts`.
+ * port, and the host that already serves a data directory.
  */
 import type { ServiceStatus } from "@eta/daemon";
 import { writeFile } from "node:fs/promises";
@@ -204,6 +203,33 @@ describe("a host already serving the data directory", () => {
     ).toBeUndefined();
   });
 
+  it("preserves tunnelUrl recorded by a running host", async () => {
+    const dataDir = await tempDir();
+    const forget = recordRunning(dataDir, {
+      pid: 4243,
+      hostname: "127.0.0.1",
+      port: 8791,
+      tokenFile: "/t",
+      tunnelUrl: "https://recorded.trycloudflare.com",
+      version: "1.0.0",
+    });
+    expect(
+      await findRunningHost({
+        dataDir,
+        pid: 1,
+        isAlive: (pid) => pid === 4243,
+        up: async () => true,
+        installed: none,
+      }),
+    ).toEqual({
+      address: "http://127.0.0.1:8791",
+      tokenFile: "/t",
+      tunnelUrl: "https://recorded.trycloudflare.com",
+      from: "record",
+    });
+    forget();
+  });
+
   it("leaves another process's record where it is", async () => {
     const dataDir = await tempDir();
     const forget = recordRunning(dataDir, {
@@ -252,6 +278,7 @@ describe("a host already serving the data directory", () => {
       dataDir,
       pid: 1,
       up: async () => true,
+      accountDataDir: () => dataDir,
       installed: service(["/usr/bin/eta-host", "--port", "8790"]),
     });
     expect(found).toEqual({
@@ -264,6 +291,7 @@ describe("a host already serving the data directory", () => {
         dataDir,
         pid: 1,
         up: async () => true,
+        accountDataDir: () => dataDir,
         installed: service([
           "/usr/bin/eta-host",
           "--port",
@@ -282,6 +310,20 @@ describe("a host already serving the data directory", () => {
         dataDir,
         pid: 1,
         up: async () => true,
+        accountDataDir: () => dataDir,
+        installed: service(["/usr/bin/eta-host", "--port", "8790", "--tunnel"]),
+      }),
+    ).toEqual({
+      address: "http://127.0.0.1:8790",
+      tokenFile: join(dataDir, "access-token"),
+      from: "service",
+    });
+    expect(
+      await findRunningHost({
+        dataDir,
+        pid: 1,
+        up: async () => true,
+        accountDataDir: () => dataDir,
         installed: service(["/usr/bin/eta-host"], false),
       }),
     ).toBeUndefined();
@@ -290,11 +332,38 @@ describe("a host already serving the data directory", () => {
         dataDir,
         pid: 1,
         up: async () => true,
+        accountDataDir: () => dataDir,
         installed: async () => {
           throw new Error("no systemd here");
         },
       }),
     ).toBeUndefined();
+  });
+
+  it("is not the computer's service for a host started with another home", async () => {
+    const dataDir = await tempDir();
+    const installed = async () => ({
+      argv: ["/usr/bin/eta-host", "--port", "8790"],
+      status: async (): Promise<ServiceStatus> => ({
+        running: true,
+        crashed: false,
+        restarting: false,
+        pid: 77,
+      }),
+    });
+    const asked = (accountDataDir: () => string | undefined) =>
+      findRunningHost({
+        dataDir,
+        pid: 1,
+        up: async () => true,
+        accountDataDir,
+        installed,
+      });
+    expect(
+      await asked(() => join(dataDir, "elsewhere", ".eta")),
+    ).toBeUndefined();
+    // Nothing says where the account's home is: the service still counts.
+    expect(await asked(() => undefined)).toMatchObject({ from: "service" });
   });
 
   it("is reached on loopback when it listens everywhere", () => {

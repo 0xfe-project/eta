@@ -1,0 +1,33 @@
+{
+  "name": "@eta/client",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "bun ../../scripts/nsh-client.ts run App.tsx --target web",
+    "dev:native": "bun ../../scripts/nsh-client.ts run App.tsx",
+    "package:web": "bun ../../scripts/nsh-client.ts package App.tsx --target web --out dist",
+    "client:check": "bun ../../scripts/nsh-client.ts check",
+    "client:test": "bun ../../scripts/nsh-client.ts test",
+    "typecheck": "bun run client:check",
+    "test": "bun run client:test",
+    "lint": "eslint --cache --cache-location node_modules/.cache/eslint . && ast-grep test --skip-snapshot-tests && bun scripts/check-design-values.ts && bun scripts/subset-fonts.ts --check",
+    "templates": "bun scripts/agent-templates.ts",
+    "package": "bun ../../scripts/nsh-client.ts package App.tsx",
+    "publish:ios": "bun ../../scripts/nsh-client.ts publish ios",
+    "publish:android": "bun ../../scripts/nsh-client.ts publish android"
+  },
+  "dependencies": {
+    "@botiverse/oar": "0.136.0",
+    "@eta/client-contracts": "*",
+    "blobatar": "2.7.0",
+    "es-module-lexer": "2.3.2",
+    "html2canvas-pro": "2.6.4",
+    "jsqr": "^1.4.0",
+    "kubai-icons": "0.23.1",
+    "qrcode-generator": "^2.0.4",
+    "tanstack-query-nsh": "0.1.1-alpha.0"
+  },
+  "devDependencies": {
+    "@ast-grep/cli": "0.51.3"
+  }
+}

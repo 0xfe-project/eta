@@ -1,0 +1,140 @@
+{
+  "_note": "Real reads of 2026-12-05 (oar 0.136 accountUsage through eta), windows as the runtimes reported them. No account e-mail, id or token was in them; machine ids are dropped.",
+  "signedIn": {
+    "claude": {
+      "kind": "available",
+      "plan": "max",
+      "rateLimited": false,
+      "windows": [
+        {
+          "label": "Current session",
+          "usedRatio": 0.71,
+          "resetsAt": "2026-12-05T05:30:00.552Z",
+          "id": "five_hour",
+          "durationMs": 18000000,
+          "scope": {
+            "kind": "account"
+          }
+        },
+        {
+          "label": "Current week (all models)",
+          "usedRatio": 0.19,
+          "resetsAt": "2026-12-11T00:00:00.552Z",
+          "id": "seven_day",
+          "durationMs": 604800000,
+          "scope": {
+            "kind": "account"
+          }
+        },
+        {
+          "label": "Current week (Fable)",
+          "usedRatio": 0.0,
+          "resetsAt": "2026-12-11T00:00:00.000Z",
+          "id": "model_scoped:Fable",
+          "durationMs": 604800000,
+          "scope": {
+            "kind": "model",
+            "name": "Fable"
+          }
+        }
+      ]
+    },
+    "codex": {
+      "kind": "available",
+      "plan": "free",
+      "rateLimited": false,
+      "windows": [
+        {
+          "label": "Codex · 30 days",
+          "usedRatio": 0.32,
+          "resetsAt": "2026-12-17T06:56:18.000Z",
+          "id": "codex:primary",
+          "durationMs": 2592000000,
+          "scope": {
+            "kind": "account"
+          }
+        }
+      ]
+    },
+    "antigravity": {
+      "kind": "available",
+      "rateLimited": false,
+      "windows": [
+        {
+          "label": "Gemini Models · Weekly Limit",
+          "usedRatio": 0.689426,
+          "resetsAt": "2026-12-08T13:22:30.000Z",
+          "id": "gemini-weekly",
+          "durationMs": 604800000,
+          "scope": {
+            "kind": "models",
+            "name": "Gemini Models"
+          }
+        },
+        {
+          "label": "Gemini Models · Five Hour Limit",
+          "usedRatio": 0.113286,
+          "resetsAt": "2026-12-05T05:32:05.000Z",
+          "id": "gemini-5h",
+          "durationMs": 18000000,
+          "scope": {
+            "kind": "models",
+            "name": "Gemini Models"
+          }
+        },
+        {
+          "label": "Claude and GPT models · Weekly Limit",
+          "usedRatio": 0.0,
+          "resetsAt": "1970-01-01T00:00:00.000Z",
+          "id": "3p-weekly",
+          "durationMs": 604800000,
+          "scope": {
+            "kind": "models",
+            "name": "Claude and GPT models"
+          }
+        },
+        {
+          "label": "Claude and GPT models · Five Hour Limit",
+          "usedRatio": 0.0,
+          "resetsAt": "1970-01-01T00:00:00.000Z",
+          "id": "3p-5h",
+          "durationMs": 18000000,
+          "scope": {
+            "kind": "models",
+            "name": "Claude and GPT models"
+          }
+        }
+      ]
+    },
+    "grok": {
+      "kind": "available",
+      "plan": "SuperGrok Lite",
+      "rateLimited": false,
+      "windows": [
+        {
+          "label": "Weekly included usage",
+          "usedRatio": 0.27,
+          "resetsAt": "2026-12-09T08:06:46.780Z",
+          "id": "Weekly included usage",
+          "scope": {
+            "kind": "account"
+          }
+        }
+      ]
+    }
+  },
+  "other": {
+    "claudeWithoutSubscription": {
+      "kind": "unsupported",
+      "reason": "quota_unavailable"
+    },
+    "signedOut": {
+      "kind": "reauth_required",
+      "reason": "not_authenticated"
+    },
+    "codexBadLogin": {
+      "kind": "error",
+      "detail": "Failed to read Codex account usage"
+    }
+  }
+}

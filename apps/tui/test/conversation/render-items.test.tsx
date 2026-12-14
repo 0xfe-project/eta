@@ -30,8 +30,6 @@ const GREEN_BRIGHT = "\u001B[92m";
 const FG_OFF = "\u001B[39m";
 const BOLD = "\u001B[1m";
 const BOLD_OFF = "\u001B[22m";
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHAR = /[\u0000-\u001F\u007F-\u009F]/;
 
 const author = (
   name: string,
@@ -286,11 +284,9 @@ describe("author", () => {
     );
   });
 
-  it("names the frame in one line without control characters", () => {
-    const frame = draw(author("Wri\u0007ter\u001B[2J\nnext", "a1")).frame;
-    expect(frame?.name).not.toMatch(CONTROL_CHAR);
-    expect(frame?.name).not.toContain("\n");
-    expect(frame?.name).toContain("Wri");
+  it("names the frame on one line: control characters out, its lines joined by a space", () => {
+    expect(draw(author("Cy\u0007")).frame?.name).toBe("Cy");
+    expect(draw(author("Dee\nEve")).frame?.name).toBe("Dee Eve");
   });
 
   it("is the only kind with a frame", () => {
@@ -417,6 +413,29 @@ describe("outcome", () => {
       "✗ The run hit an error",
     ]);
     expect(draw(outcome("run-error", undefined, "x")).lines[0]).toContain(RED);
+  });
+
+  it("says why a reply was stopped without its run", () => {
+    expect(
+      draw(outcome("stopped", "stop_unanswered", ""), { width: 200 }).plain,
+    ).toEqual([
+      "■ Stopped · It did not stop when asked, so it was stopped here",
+    ]);
+    expect(
+      draw(outcome("stopped", "stop_unreachable", "no such session"), {
+        locale: "zh",
+        width: 200,
+      }).plain,
+    ).toEqual(["■ 已停止 · 没能通知它停下（no such session），已在这边停止"]);
+    expect(
+      draw(outcome("stopped", "link_lost", ""), { width: 200 }).plain,
+    ).toEqual([
+      "■ Stopped · The link to its machine was lost, so it was stopped here",
+    ]);
+    // Stopped by its run, it says no more.
+    expect(draw(outcome("stopped", undefined, "")).plain).toEqual([
+      "■ Stopped",
+    ]);
   });
 
   it("speaks Chinese under zh", () => {

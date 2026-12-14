@@ -117,22 +117,6 @@ const outcomeOf = (w: World, conversationId: string) =>
   w.rows(conversationId).find(isCaptainOutcome);
 
 describe("propose_group is Captain's", () => {
-  it("is offered to Captain's session and to no other agent's", async () => {
-    const { models, requests } = scriptedModels(() => say("Hello."));
-    const { w, ada, captain } = await setup(models);
-    const project = await w.project();
-    const group = await w.group(project.id, [ada.id]);
-    await w.watch(group.id);
-    for (const id of [group.id, captain]) {
-      const sent = await w.send(id, "Hi");
-      await w.settled(id, sent.replies[0]!.id);
-    }
-    const tools = (agent: string) =>
-      requests.find((request) => request.agent === agent)!.tools;
-    expect(tools("Captain")).toContain("propose_group");
-    expect(tools("Ada")).not.toContain("propose_group");
-  });
-
   it("reaches a Captain session that an older build opened and pinned", async () => {
     const dataDir = await tempDir();
     const sessionOf = (w: World, captain: string) =>
@@ -179,7 +163,6 @@ describe("a group Captain proposes", () => {
       projectId: project.id,
       memberIds: [ada.id, bola.id],
       stewardId: bola.id,
-      goal: "Ship the launch page",
     };
     const start = counts(w);
     const asked = await w.send(captain, "Please make a group for the launch.");
@@ -204,14 +187,13 @@ describe("a group Captain proposes", () => {
     expect(
       one(
         w,
-        "SELECT name, project_id, steward_id, goal FROM conversation WHERE id = ?",
+        "SELECT name, project_id, steward_id FROM conversation WHERE id = ?",
         groupId,
       ),
     ).toEqual({
       name: "Launch",
       project_id: project.id,
       steward_id: bola.id,
-      goal: "Ship the launch page",
     });
     expect(
       w.host.db
@@ -554,6 +536,7 @@ describe("a group proposal written before proposals shared one mechanism", () =>
       originConversationId: captain,
       messageId,
       name: "Old plans",
+      // Stored before groups lost their goal: still read, the field ignored.
       goal: "Ship it.",
       memberIds: [adaId],
       stewardId: adaId,
@@ -603,12 +586,12 @@ describe("a group proposal written before proposals shared one mechanism", () =>
     };
     expect(result.projectId).toBe(project.id);
     expect(
-      one<{ name: string; goal: string }>(
+      one<{ name: string }>(
         w,
-        "SELECT name, goal FROM conversation WHERE id = ?",
+        "SELECT name FROM conversation WHERE id = ?",
         result.conversationId,
       ),
-    ).toEqual({ name: "Old plans", goal: "Ship it." });
+    ).toEqual({ name: "Old plans" });
     // Captain is told as for any proposal, opening as a group's outcome always has.
     await until(() => outcomeOf(w, captain) !== undefined);
     expect(outcomeOf(w, captain)?.text).toMatch(

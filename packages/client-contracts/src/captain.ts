@@ -1,6 +1,7 @@
 import type { CallFrame } from "@eta/client-wire-proto";
-import type { AgentRuntime, MessageView } from "./product";
-import type { RoutineSchedule } from "./routines";
+import type { ThinkingLevel } from "./data";
+import type { AgentRuntime, ConversationSummary, MessageView } from "./product";
+import type { RoutineSchedule, RoutineTrigger } from "./routines";
 import type { BoardTaskDetail, BoardTaskStatus } from "./tasks";
 
 export const CAPTAIN_ACTIONS = [
@@ -63,6 +64,15 @@ export interface CaptainIdentityView {
   createdAt: number;
 }
 
+/**
+ * The `identity` section of the `captain` target: Captain, and its conversation as a row of
+ * `conversations.list` would show it (last message, unread, members and their sessions). Captain's
+ * conversation is not in that list, so this is where a client reads it.
+ */
+export interface CaptainIdentitySection extends CaptainIdentityView {
+  conversation: ConversationSummary | null;
+}
+
 export interface CaptainAssignmentTargetView {
   id: string;
   agentId: string;
@@ -107,7 +117,6 @@ export interface CaptainGroupProposal {
   /** The card's row in that conversation. */
   messageId: string;
   name: string;
-  goal: string | null;
   memberIds: string[];
   /** One of `memberIds`, or null: the group has no steward. */
   stewardId: string | null;
@@ -142,10 +151,12 @@ export interface CaptainAgentProposal {
   /** What the agent is for, and when it should retire: one sentence, read on the card. */
   purpose: string;
   instructions: string;
-  /** The id of an existing persona card: the agent's `persona` is this id, never the card's text. */
+  /** The id of an existing persona card (empty for external runtimes; never the card's text). */
   persona: string;
   model: string;
   runtime: AgentRuntime;
+  /** The id of the machine it runs on; null follows the project (`"eta"` only). */
+  machineId?: string | null;
   plugins: string[];
 }
 
@@ -168,9 +179,10 @@ export interface CaptainRoutineProposal {
   messageId: string;
   name: string;
   brief: string;
-  schedule: RoutineSchedule;
+  schedule: RoutineSchedule | null;
+  trigger?: RoutineTrigger | null;
   timezone: string;
-  /** The schedule as a person reads it, in English: "every Mon at 09:00". */
+  /** The schedule / trigger as a person reads it, in English: "every Mon at 09:00". */
   scheduleText: string;
 }
 
@@ -217,7 +229,11 @@ const LEGACY_PROPOSAL_EVENTS: Record<string, string> = {
 export function captainProposalOf<P = Record<string, unknown>>(
   message: Pick<MessageView, "data">,
 ): CaptainProposalRow<P> | undefined {
-  const { event, kind, operationId, proposal } = message.data as {
+  const data = message.data as Record<string, unknown> | null | undefined;
+  if (data === null || data === undefined || typeof data !== "object") {
+    return undefined;
+  }
+  const { event, kind, operationId, proposal } = data as {
     event?: unknown;
     kind?: unknown;
     operationId?: unknown;
@@ -264,7 +280,7 @@ const LEGACY_OUTCOME_KEYS = ["captainGroupOutcome", "captainAgentOutcome"];
  * outcome this way, so a client from before the shared mark keeps skipping it.
  */
 const LEGACY_GROUP_OUTCOME =
-  /^Your proposed group "[\s\S]*" \(operation [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\) was (?:confirmed|rejected) by the user/;
+  /^Your proposed group "[\s\S]*" \(operation ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\) was (?:confirmed|rejected) by the user/;
 
 /** Whether a row is the message that tells Captain how a proposal it made ended; clients skip it. */
 export function isCaptainOutcome(
@@ -276,6 +292,40 @@ export function isCaptainOutcome(
     if (typeof outcome === "object" && outcome !== null) return true;
   }
   return LEGACY_GROUP_OUTCOME.test(message.text);
+}
+
+/** The operation id of a Captain proposal-outcome row, if present (including legacy rows). */
+export function captainOutcomeOperationId(
+  message: Pick<MessageView, "author" | "kind" | "text" | "data">,
+): string | undefined {
+  if (message.author !== "system" || message.kind !== "message")
+    return undefined;
+  for (const key of ["captainOutcome", ...LEGACY_OUTCOME_KEYS]) {
+    const outcome = message.data[key];
+    if (
+      typeof outcome === "object" &&
+      outcome !== null &&
+      "operationId" in outcome &&
+      typeof outcome.operationId === "string"
+    )
+      return outcome.operationId;
+  }
+  return LEGACY_GROUP_OUTCOME.exec(message.text)?.[1];
+}
+
+/** Whether a row is a Supervisor `<captain-review>` prompt row. */
+export function isCaptainReview(
+  message: Pick<MessageView, "author" | "kind" | "text" | "data">,
+): boolean {
+  if (message.author !== "system" || message.kind !== "message") return false;
+  if (
+    typeof message.data.captainReview === "object" &&
+    message.data.captainReview !== null
+  )
+    return true;
+  const open = message.text.indexOf("<captain-review>");
+  const close = message.text.lastIndexOf("</captain-review>");
+  return open >= 0 && close > open;
 }
 
 export interface CaptainPromptVersionView {
@@ -313,6 +363,7 @@ export interface CaptainSettingsView {
 }
 
 export interface CaptainSections {
+  /** The host sends a `CaptainIdentitySection`; a client that needs only the identity reads this. */
   identity: CaptainIdentityView | null;
   assignments: CaptainAssignmentView[];
   operations: CaptainOperationView[];
@@ -331,7 +382,7 @@ export interface CaptainAssignInput {
 export interface CaptainArgs {
   ensure: Record<string, never>;
   direct: Record<string, never>;
-  setModel: { model: string };
+  setModel: { model: string; thinkingLevel?: ThinkingLevel | null };
   assign: CaptainAssignInput;
   decideOperation: {
     operationId: string;
@@ -376,7 +427,11 @@ export interface CaptainArgs {
 export interface CaptainResults {
   ensure: { identity: CaptainIdentityView; created: boolean };
   direct: { identity: CaptainIdentityView; conversationId: string };
-  setModel: { identity: CaptainIdentityView };
+  setModel: {
+    identity: CaptainIdentityView;
+    /** The level cleared because the new model does not take it. */
+    thinkingCleared?: ThinkingLevel;
+  };
   assign: {
     assignment: CaptainAssignmentView;
     messageId: string;
@@ -405,4 +460,29 @@ export interface CaptainTaskControl {
   task: BoardTaskDetail;
   action: "continue" | "pause" | "interrupt" | "cancel" | "rerun" | "delete";
   status?: BoardTaskStatus;
+}
+
+/**
+ * Whether a held message is a notice the host queued for an agent rather than one somebody wrote:
+ * a proposal's outcome or a review prompt. It is context for the agent's next turn, so the queue
+ * above the composer leaves it out; a channel's message is `system` too but comes from a person,
+ * so it stays.
+ */
+export function isAgentNotice(
+  message: Pick<MessageView, "author" | "kind" | "text" | "data">,
+): boolean {
+  return isCaptainOutcome(message) || isCaptainReview(message);
+}
+
+/**
+ * Whether the queue above the composer leaves a held message out: a notice for an agent (see
+ * `isAgentNotice`), or a message Captain wrote (an assignment, a follow-up or a task card it sends
+ * into a group while the agent is busy). Captain's messages still go to the agent and show in the
+ * transcript once a lane takes them; only the queue is the user's own, so it lists what the user,
+ * a channel or another agent is waiting to say.
+ */
+export function isHiddenFromQueue(
+  message: Pick<MessageView, "author" | "kind" | "text" | "data">,
+): boolean {
+  return message.author === "captain" || isAgentNotice(message);
 }

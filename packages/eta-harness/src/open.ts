@@ -44,12 +44,18 @@ import type {
   KernelTool,
   RunnerOptions,
   StoredTask,
+  ToolBatchOutcome,
 } from "@eta/core";
 import type { GoalEntry } from "@eta/core/session";
 import type { StorageService } from "@eta/core/storage";
 import type { TSchema } from "typebox";
 import type { EsmSession } from "./esm";
-import type { MemoryExtractionOutcome, MemoryFile, MemoryFs } from "./memory";
+import type {
+  MemoryCache,
+  MemoryExtractionOutcome,
+  MemoryFs,
+  MemorySessionKind,
+} from "./memory";
 import type {
   EtaPromptSection,
   EtaPromptState,
@@ -67,22 +73,31 @@ import {
   sessionScope,
 } from "@eta/core";
 import { recordGoalEntries, SessionLog } from "@eta/core/session";
+import { setValue } from "@eta/core/storage";
 import { AskRegistry, createAskUserTool } from "./ask";
 import { CompactionService } from "./compaction-service";
 import { ESM_TOOL_NAMES, openEsmSession } from "./esm";
 import { imageLimitsFor } from "./image-limits";
-import { JournalingService, SESSION_CONFIG, TASKS_STATE } from "./journaling";
-import { extractMemoryAtRunEnd, MemoryCache } from "./memory";
+import {
+  CACHE_SESSION_ID,
+  JournalingService,
+  SESSION_CONFIG,
+  TASKS_STATE,
+} from "./journaling";
+import { SessionMemoryController } from "./memory-session";
 import { MetricsService } from "./metrics";
+import { agentsFileOf } from "./project";
 import {
   composeEtaSystemPrompt,
   DEFAULT_SYSTEM_PROMPT,
   etaPromptBlockChars,
   etaPromptSectionsDetailed,
+  formatTaskReminder,
   renderActivePersona,
   renderAgentBlock,
+  renderAgentsReference,
+  renderCurrentSteps,
   renderPlatformBlock,
-  taskReminderMessage,
 } from "./prompts";
 import { convertToLlm } from "./prompts/summaries";
 import { RunPump } from "./pump";
@@ -204,6 +219,18 @@ export interface SessionMemoryOptions {
   cwd: string;
   /** The agent's home, for the `~/.eta` label. Optional. */
   home?: string | undefined;
+  /** Optional path to the agent-private `MEMORY.md` (follows the agent across projects). */
+  agentMemoryPath?: string | undefined;
+  /** Author label attached to notes written by this session (e.g. agent name). */
+  author?: string | undefined;
+  /** Session kind used to enforce write-time provenance gates. */
+  sessionKind?: MemorySessionKind | undefined;
+  /** Soft-archive extraction removals into `memory/_archive/` (default true). */
+  softArchive?: boolean | undefined;
+  /** Auto-consolidate hot memory when exceeding soft cap (default true). */
+  autoConsolidate?: boolean | (() => boolean) | undefined;
+  /** Retention window for pruning `memory/_archive/` (days, default 30). */
+  trashDays?: number | (() => number) | undefined;
   /**
    * The one-shot call the extraction makes. Without it memory is read and never
    * written — a session without a model that may spend tokens on notes.
@@ -317,6 +344,13 @@ const REMOVED_TOOLS: ReadonlySet<string> = new Set([
   // The GitHub connection's; a host started with `--github` pinned them on every session.
   "open_pull_request",
   "draft_issue",
+  // The mailbox's; every agent session of a host that had email pinned them.
+  "list_emails",
+  "read_email",
+  "send_email",
+  "reply",
+  // Removed in #1426; every host session opened before it pinned `web_fetch`.
+  "web_fetch",
 ]);
 
 /** Replay a journal and hand back a session ready to run. */
@@ -410,6 +444,14 @@ export async function openSession(
           mcp: options.esm.mcp,
         });
 
+  // Shared session memory controller: sets up project + optional agent layers,
+  // frozen snapshot, tail delta sync, memory tools, and run-end extraction.
+  const memoryController =
+    options.memory === undefined
+      ? undefined
+      : await SessionMemoryController.open(options.memory);
+  const memory = memoryController?.projectCache;
+
   const installedTools: HarnessTool<unknown, TSchema, unknown>[] = [
     ...(esm?.tools ?? []),
     ...(createStepTools(kernel.tasks) as HarnessTool<
@@ -417,6 +459,7 @@ export async function openSession(
       TSchema,
       unknown
     >[]),
+    ...(memoryController?.tools ?? []),
     ...(ask === undefined
       ? []
       : [
@@ -551,10 +594,142 @@ export async function openSession(
   });
 
   const transcript = log.transcript();
+
+  // Track ledger mutations occurring inside a main-loop tool batch (including
+  // mutations performed via `esmrun` + `eta.platform.*` or nested `eta.ask`),
+  // plus a simple dirty flag for any step mutation since the last snapshot sent
+  // to the model.
+  let inToolBatch = false;
+  let ledgerMutatedInBatch = false;
+  let stepsDirty =
+    kernel.tasks.list().length > 0 && needsPostCompactionStepSync(transcript);
+  const stopBatchTrackers = [
+    kernelOn(kernel.ctx)("turn:start", () => {
+      inToolBatch = false;
+      ledgerMutatedInBatch = false;
+    }),
+    kernelOn(kernel.ctx)("tool:start", () => {
+      if (!inToolBatch) {
+        inToolBatch = true;
+        ledgerMutatedInBatch = false;
+      }
+    }),
+    kernelOn(kernel.ctx)("turn:run-end", () => {
+      inToolBatch = false;
+      ledgerMutatedInBatch = false;
+    }),
+    kernelOn(kernel.ctx)("task:created", () => {
+      stepsDirty = true;
+      if (inToolBatch) ledgerMutatedInBatch = true;
+    }),
+    kernelOn(kernel.ctx)("task:updated", () => {
+      stepsDirty = true;
+      if (inToolBatch) ledgerMutatedInBatch = true;
+    }),
+    kernelOn(kernel.ctx)("task:removed", () => {
+      stepsDirty = true;
+      if (inToolBatch) ledgerMutatedInBatch = true;
+    }),
+  ];
+
+  // Unified post-batch tool-result finalizer: runs once after every call in a
+  // turn's batch has settled (in call order, including blocked, unknown, and
+  // throwing calls) so step-ledger deltas and due reminders attach strictly
+  // append-only onto the batch's trailing non-terminating `tool_result`.
+  const finalizeHarnessToolBatch = (
+    batch: readonly ToolBatchOutcome[],
+  ): readonly ToolBatchOutcome[] => {
+    const mutatedInBatch = ledgerMutatedInBatch;
+    inToolBatch = false;
+    ledgerMutatedInBatch = false;
+
+    let targetIndex = -1;
+    for (let i = batch.length - 1; i >= 0; i -= 1) {
+      if (!isTerminatingToolResult(batch[i]!.result)) {
+        targetIndex = i;
+        break;
+      }
+    }
+
+    const batchHasStepTool = batch.some((item) =>
+      taskReminder.isStepTool(item.name),
+    );
+    const stepsTouched = batchHasStepTool || mutatedInBatch;
+    const nonTerminatingNames = batch
+      .filter((item) => !isTerminatingToolResult(item.result))
+      .map((item) => item.name);
+    const reminderDue = taskReminder.consumeForBatch(
+      stepsTouched ? batch.map((item) => item.name) : nonTerminatingNames,
+      { stepsTouched },
+    );
+
+    if (targetIndex < 0) return batch;
+
+    const liveTasks = kernel.tasks.list();
+    const target = batch[targetIndex]!;
+    let suffix: string | undefined;
+    if (reminderDue) {
+      // `formatTaskReminder` already carries `renderCurrentSteps(liveTasks)` when
+      // tasks exist (which is required for a reminder to be due).
+      suffix = formatTaskReminder(undefined, liveTasks);
+      stepsDirty = false;
+    } else if (stepsDirty) {
+      const renderedDelta = renderCurrentSteps(liveTasks);
+      stepsDirty = false;
+      if (
+        !(
+          target.name === "list_steps" &&
+          toolResultPlainText(target.result) === renderedDelta
+        )
+      ) {
+        suffix = renderedDelta;
+      }
+    }
+
+    if (suffix === undefined) return batch;
+    const next = batch.slice();
+    next[targetIndex] = {
+      ...target,
+      result: appendToolResultText(target.result, suffix),
+    };
+    return next;
+  };
+
+  // Resolve a stable prompt-cache key: an explicit `runner.sessionId` or
+  // `options.sessionId` wins, and any resolved non-empty key is persisted in
+  // storage so reopening the same session without repeating `sessionId` reuses
+  // the same `prompt_cache_key`.
+  const hasRunnerSessionId = options.runner?.sessionId !== undefined;
+  let cacheSessionId: string | undefined = hasRunnerSessionId
+    ? options.runner?.sessionId
+    : options.sessionId !== undefined && options.sessionId.length > 0
+      ? options.sessionId
+      : undefined;
+  const storedCacheId = (await options.storage.getValue(CACHE_SESSION_ID))
+    ?.value;
+  if (!hasRunnerSessionId && cacheSessionId === undefined) {
+    if (typeof storedCacheId === "string" && storedCacheId.length > 0) {
+      cacheSessionId = storedCacheId;
+    } else {
+      cacheSessionId = crypto.randomUUID();
+    }
+  }
+  if (
+    cacheSessionId !== undefined &&
+    cacheSessionId.length > 0 &&
+    storedCacheId !== cacheSessionId
+  ) {
+    await journaling.writeValues([setValue(CACHE_SESSION_ID, cacheSessionId)]);
+  }
+
+  let pendingMemoryRefresh: Promise<unknown> | undefined;
+
+  const callerFinalizeToolBatch = options.runner?.finalizeToolBatch;
   const runner = new Runner(kernel, {
-    // The caller's runner options come first, so an explicit `systemPrompt` from
-    // the host wins over the assembly below.
+    // The caller's runner options come first, so an explicit `systemPrompt` or
+    // `sessionId` from the host wins over the assembly below.
     ...options.runner,
+    sessionId: cacheSessionId,
     models: options.models,
     // A summary standing in for history becomes text here; without it a session that
     // compacts could never run again (the kernel refuses to invent prompt text).
@@ -564,37 +739,77 @@ export async function openSession(
     journal: journaling,
     ...(compaction === undefined ? {} : { compaction }),
     initialTranscript: transcript,
+    finalizeToolBatch: async (batch) => {
+      let fromCaller = batch;
+      if (callerFinalizeToolBatch !== undefined) {
+        try {
+          const next = await callerFinalizeToolBatch(
+            batch.map((item) => ({ ...item })),
+          );
+          if (next !== undefined) {
+            const byId = new Map(next.map((item) => [item.id, item]));
+            fromCaller = batch.map((item) => byId.get(item.id) ?? item);
+          }
+        } catch {
+          fromCaller = batch;
+        }
+      }
+      return finalizeHarnessToolBatch(fromCaller);
+    },
     ...(options.runner?.systemPrompt === undefined
       ? {
-          systemPrompt: async () =>
+          systemPrompt: async () => {
+            // Wait for any in-flight post-compaction snapshot refresh so the very
+            // first turn after compaction always gets the rebuilt memory prefix.
+            if (pendingMemoryRefresh !== undefined) {
+              await pendingMemoryRefresh;
+            }
+            // Sync any mid-session memory changes as an append-only user message
+            // so the frozen system-prompt prefix stays byte-identical for caching.
+            if (memoryController !== undefined) {
+              const delta = await memoryController.syncDelta();
+              if (delta !== undefined) {
+                runner.adoptTranscript([
+                  {
+                    role: "user",
+                    content: [{ type: "text", text: delta }],
+                    timestamp: Date.now(),
+                  },
+                ]);
+              }
+            }
             // eslint-disable-next-line ts/no-use-before-define -- only read when a prompt is composed, after the assembly below
-            composeEtaSystemPrompt(base, (await refreshPrompt()).state),
+            const { state } = await refreshPrompt();
+            // eslint-disable-next-line ts/no-use-before-define -- only read when a prompt is composed, after the assembly below
+            return composeEtaSystemPrompt(base, state);
+          },
         }
       : {}),
-    // The cadence's nudge rides with the request it was due for: drained once, so a
-    // turn that is never sent does not spend it, and never written to the transcript
-    // (which is what keeps it out of the journal, out of compaction's view, and out
-    // of the cacheable prefix).
-    transientMessages: () =>
-      taskReminder.drain() ? taskReminderMessage() : undefined,
   });
-
-  // Memory: one cache per session, so the block is re-read when a file changes and
-  // the extraction writes exactly where the block reads. The cache is the only
-  // reader — a note written a moment ago has to be in the next prompt.
-  const memory =
-    options.memory === undefined
-      ? undefined
-      : new MemoryCache(options.memory.fs, options.memory.home ?? "");
-  const memoryTarget: MemoryFile | undefined =
-    options.memory === undefined
-      ? undefined
-      : (await memory!.load(options.memory.cwd)).target;
 
   // The prompt: composed per request so the adaptive blocks are current, in the
   // order a provider cache wants (stable first). A caller's own runner prompt
   // overrides the whole thing — the harness supplies a default, not a policy.
   const base = options.baseSystemPrompt ?? DEFAULT_SYSTEM_PROMPT;
+  // Resolve project AGENTS.md once at session open so the stable prompt prefix stays
+  // immutable across turns (prompt caching). Only built-in harness sessions get this
+  // pointer; delegated external runtimes load project instructions natively.
+  const projectCwd =
+    options.cwd !== undefined && options.cwd.length > 0
+      ? options.cwd
+      : options.platform?.cwd !== undefined && options.platform.cwd.length > 0
+        ? options.platform.cwd
+        : undefined;
+  const agentsFile =
+    options.runner?.delegate === undefined
+      ? (options.platform?.agentsFile ??
+        (projectCwd === undefined ? undefined : agentsFileOf(projectCwd)))
+      : undefined;
+  // Step updates are intentionally excluded from `systemPrompt` so mutating the
+  // task ledger never invalidates the prefix KV cache ahead of `tools[]` and the
+  // transcript. Instead, live `<current_steps>` updates reach the model via
+  // append-only `tool_result`s and tail reminders, while the UI view's `tasks`
+  // contribution continues to serve live tasks directly from `kernel.tasks`.
   const promptState = async (): Promise<EtaPromptState> => {
     // The platform section: who this agent is here, then where the app's files live.
     // Both describe the deployment rather than the conversation, so it stays stable.
@@ -603,17 +818,25 @@ export async function openSession(
         ? []
         : [renderAgentBlock(options.agentPrompt)]),
       ...(options.platform === undefined
-        ? []
+        ? agentsFile === undefined
+          ? []
+          : [renderAgentsReference(agentsFile)]
         : [
             renderPlatformBlock({
               ...options.platform,
+              agentsFile,
               realm: esm !== undefined,
+              // Read when the prompt is composed, so the host's tools (registered after
+              // assembly) are counted: the artifact paragraph follows `publish_artifact`.
+              tools: kernel.config.read("activeToolNames"),
               ...(options.esm?.mcp === undefined
                 ? {}
                 : {
+                    // Order is not meaningful, but it is part of the provider's prefix.
                     mcpServers: options.esm.mcp
                       .servers()
-                      .map((server) => server.name),
+                      .map((server) => server.name)
+                      .sort(),
                   }),
             }),
           ]),
@@ -622,9 +845,9 @@ export async function openSession(
       .join("\n\n");
     const persona = renderActivePersona(kernel.persona).text;
     const memoryBlock =
-      memory === undefined
+      memoryController === undefined
         ? await options.memorySource?.()
-        : (await memory.load(options.memory!.cwd)).text;
+        : memoryController.frozenText;
     // What the view shows the Context panel: the last blocks a generation used, and
     // the size of what memory said. Both are reads of what already happened, so the
     // frame never waits on I/O.
@@ -639,7 +862,6 @@ export async function openSession(
               status: kernel.goal.current.status,
             },
           }),
-      tasks: kernel.tasks.list(),
       ...(persona.length === 0 ? {} : { persona }),
       ...(options.skillsSection === undefined ||
       options.skillsSection.length === 0
@@ -648,7 +870,10 @@ export async function openSession(
       ...(platformText.length === 0 ? {} : { platform: platformText }),
       ...(memoryBlock === undefined || memoryBlock.length === 0
         ? {}
-        : { memory: memoryBlock }),
+        : {
+            memory: memoryBlock,
+            ...(memory !== undefined ? { memoryFrozen: true } : {}),
+          }),
     };
   };
   // One refresh, two consumers: the runner composes its system prompt from the state
@@ -680,25 +905,25 @@ export async function openSession(
   // The end of a run is when a stretch of work stops being read: ask what was worth
   // keeping. Off the run's critical path (the boundary does not wait for it) and
   // never fatal — a provider that is down costs a note, not a turn.
-  const memoryOptions = options.memory;
+  const stopMemoryRunStart =
+    memoryController === undefined
+      ? undefined
+      : kernelOn(kernel.ctx)("turn:run-start", () => {
+          memoryController.markRunStart();
+        });
+  const stopMemoryTaintWatch =
+    memoryController === undefined
+      ? undefined
+      : kernelOn(kernel.ctx)("tool:end", (event) => {
+          memoryController.observeToolCall(event.toolName, event.result);
+        });
   const stopExtraction =
-    memoryOptions?.call === undefined || memoryTarget === undefined
+    memoryController === undefined || options.memory?.call === undefined
       ? undefined
       : kernelOn(kernel.ctx)("turn:run-end", () => {
-          void extractMemoryAtRunEnd(
-            {
-              fs: memoryOptions.fs,
-              target: memoryTarget,
-              call: memoryOptions.call!,
-              ...(memoryOptions.minTranscriptChars === undefined
-                ? {}
-                : { minTranscriptChars: memoryOptions.minTranscriptChars }),
-            },
-            // The journal is the transcript of record: what a run wrote is what
-            // the extraction reads, whether or not the host kept its own copy.
-            journaling.transcript(),
-            memoryOptions.onExtraction,
-          );
+          // The journal is the transcript of record: what a run wrote is what
+          // the extraction reads, whether or not the host kept its own copy.
+          void memoryController.extractAtRunEnd(journaling.transcript());
         });
 
   // A request whose *content* the provider refuses fails before the stream
@@ -839,6 +1064,28 @@ export async function openSession(
   const stopPromptRefresh = kernelOn(kernel.ctx)("persona:switched", () => {
     void refreshPrompt();
   });
+  // Compaction replaces old tool results with a summary, so mark steps dirty if
+  // tasks exist and rebuild the frozen memory snapshot (cache is rebuilt anyway).
+  const stopCompactionStepSync = kernelOn(kernel.ctx)(
+    "compaction:end",
+    (event) => {
+      if (event.status !== "completed") return;
+      if (kernel.tasks.list().length > 0) {
+        stepsDirty = true;
+      }
+      if (memoryController !== undefined) {
+        const refresh = memoryController
+          .refreshSnapshot()
+          .then(() => refreshPrompt())
+          .finally(() => {
+            if (pendingMemoryRefresh === refresh) {
+              pendingMemoryRefresh = undefined;
+            }
+          });
+        pendingMemoryRefresh = refresh;
+      }
+    },
+  );
 
   return {
     kernel,
@@ -875,9 +1122,105 @@ export async function openSession(
       stopDelta?.();
       esm?.dispose();
       stopMediaRepair();
+      stopMemoryRunStart?.();
+      stopMemoryTaintWatch?.();
       stopExtraction?.();
       stopPromptRefresh();
+      stopCompactionStepSync();
+      for (const off of stopBatchTrackers) off();
       stopGoalEntries();
     },
   };
+}
+
+function needsPostCompactionStepSync(
+  messages: readonly AgentMessage[],
+): boolean {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const role = messages[i]?.role;
+    if (role === "toolResult") return false;
+    if (role === "compactionSummary") return true;
+  }
+  return false;
+}
+
+function isTerminatingToolResult(result: unknown): boolean {
+  return (
+    typeof result === "object" &&
+    result !== null &&
+    (result as { terminate?: unknown }).terminate === true
+  );
+}
+
+/** Read the exact plain text of a single-text-block (or string) tool result. */
+function toolResultPlainText(result: unknown): string | undefined {
+  if (typeof result === "string") return result;
+  if (typeof result !== "object" || result === null) return undefined;
+  const content = (result as { content?: unknown }).content;
+  if (Array.isArray(content) && content.length === 1) {
+    const part = content[0] as { type?: unknown; text?: unknown } | undefined;
+    if (part?.type === "text" && typeof part.text === "string")
+      return part.text;
+  }
+  return undefined;
+}
+
+/** Stringify an unstructured tool result using the same rules as `Runner`. */
+function stringifyUnstructuredResult(raw: unknown): string {
+  if (typeof raw === "string") return raw;
+  try {
+    return JSON.stringify(raw) ?? "";
+  } catch {
+    return String(raw);
+  }
+}
+
+/**
+ * Append a trailing text suffix (e.g. `<current_steps>` or `<system-reminder>`)
+ * onto a tool result of any shape while preserving `isError`, `details`,
+ * `terminate`, arbitrary business fields, and existing content blocks (including images).
+ */
+function appendToolResultText(result: unknown, suffix: string): unknown {
+  if (typeof result === "string") {
+    return result.length > 0 ? `${result}\n\n${suffix}` : suffix;
+  }
+  if (typeof result === "object" && result !== null) {
+    const record = result as Record<string, unknown>;
+    if (
+      Array.isArray(record.content) &&
+      record.content.length > 0 &&
+      record.content.every(
+        (part) =>
+          typeof part === "object" &&
+          part !== null &&
+          typeof (part as { type?: unknown }).type === "string",
+      )
+    ) {
+      return {
+        ...record,
+        content: [...record.content, { type: "text", text: suffix }],
+      };
+    }
+    const serialized = stringifyUnstructuredResult(result);
+    return {
+      ...(Array.isArray(result) ? {} : record),
+      ...(typeof record.isError === "boolean"
+        ? { isError: record.isError }
+        : {}),
+      ...("details" in record && record.details !== undefined
+        ? { details: record.details }
+        : {}),
+      ...("terminate" in record && record.terminate === true
+        ? { terminate: true }
+        : {}),
+      content: [
+        {
+          type: "text",
+          text: serialized.length > 0 ? `${serialized}\n\n${suffix}` : suffix,
+        },
+      ],
+    };
+  }
+  const serialized = stringifyUnstructuredResult(result);
+  return serialized.length > 0 ? `${serialized}\n\n${suffix}` : suffix;
 }

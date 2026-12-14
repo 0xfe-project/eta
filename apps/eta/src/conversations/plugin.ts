@@ -8,25 +8,35 @@
  */
 import type { ConversationSummary } from "@eta/client-contracts";
 import type { AgentStore } from "../agents/store";
+import type { MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
+import type { SearchService } from "../search/service";
 import type { AttachmentStore } from "./attachments";
 import type { Engine } from "./engine";
+import type { ConversationPolicies } from "./policy";
 import type { ConversationRecord, ConversationStore } from "./store";
 import type { ConversationTargets } from "./targets";
-import type { Timeline } from "./timeline";
+import type { HistoryAnchor, Timeline } from "./timeline";
+import type { MemberPending } from "./views";
+import { checkExternalAgentProject } from "../agents/bounds";
 import { Args, productPlugin, publish } from "../wire";
-import { createGroup } from "./groups";
+import { createGroup, groupNamed } from "./groups";
 import { announceSteward } from "./steward";
 import { summaryOf } from "./views";
 
 export interface ConversationsDeps {
   agents: AgentStore;
+  machines: MachineStore;
   projects: ProjectStore;
   conversations: ConversationStore;
+  policies: ConversationPolicies;
   timeline: Timeline;
   engine: Engine;
   attachments: AttachmentStore;
   targets: ConversationTargets;
+  /** The background work of members' sessions, shared with `targets`. */
+  pending: MemberPending;
+  search: SearchService;
   changed: (conversations?: readonly string[] | "all") => void;
   created: (conversationId: string) => void;
 }
@@ -35,12 +45,29 @@ export interface ConversationsDeps {
 const PAGE = 50;
 const MAX_PAGE = 200;
 
+function historyAnchor(args: Args): HistoryAnchor {
+  const beforeSeq = args.optionalInteger("beforeSeq");
+  const aroundSeq = args.optionalInteger("aroundSeq");
+  const afterSeq = args.optionalInteger("afterSeq");
+  const given = [beforeSeq, aroundSeq, afterSeq].filter(
+    (seq) => seq !== undefined,
+  );
+  if (given.length > 1)
+    throw new Error(
+      "conversations.history takes at most one of beforeSeq, aroundSeq, afterSeq",
+    );
+  if (aroundSeq !== undefined) return { kind: "around", seq: aroundSeq };
+  if (afterSeq !== undefined) return { kind: "after", seq: afterSeq };
+  if (beforeSeq !== undefined) return { kind: "before", seq: beforeSeq };
+  return { kind: "newest" };
+}
+
 export function conversationsPlugin(
   deps: ConversationsDeps,
   applied: () => void,
 ) {
   const { agents, conversations, timeline, engine } = deps;
-  const views = { conversations, timeline };
+  const views = { conversations, timeline, pending: deps.pending };
 
   const existing = (id: string): ConversationRecord => {
     const conversation = conversations.get(id);
@@ -49,12 +76,18 @@ export function conversationsPlugin(
     return conversation;
   };
 
-  /** The private chat with the Captain agent. */
-  const isCaptains = (conversation: ConversationRecord): boolean =>
-    conversation.kind === "direct" &&
-    conversations
-      .participants(conversation.id)
-      .some((p) => agents.get(p.agentId)?.systemRole === "captain");
+  const policyOf = (conversation: ConversationRecord) =>
+    deps.policies.of(conversation.kind);
+
+  /** Who is in it is the conversation's to say: some kinds have their members fixed. */
+  const changeable = (conversation: ConversationRecord): ConversationRecord => {
+    const policy = policyOf(conversation);
+    if (!policy.canChangeMembers(conversation))
+      throw new Error(
+        policy.membersFixed ?? "who is in this conversation cannot be changed",
+      );
+    return conversation;
+  };
 
   const summary = (conversation: ConversationRecord): ConversationSummary =>
     summaryOf(views, conversation);
@@ -69,12 +102,27 @@ export function conversationsPlugin(
     (ctx) => {
       const { wire } = ctx;
       engine.attach(ctx.sessions);
+      deps.pending.attach(ctx.sessions);
       deps.targets.attach(wire);
       const offs = [
+        // A member's background work moved: its badge, in the conversation and in the list.
+        ctx.sessions.onBackground((sessionId) => {
+          const side = conversations.ofSession(sessionId);
+          if (side === undefined) return;
+          wire.pushNow("conversations");
+          wire.pushNow(`conversations.${side.conversationId}`);
+        }),
+        () => deps.pending.detach(),
         publish(
           wire,
           "conversations",
-          { list: () => conversations.list().map(summary) },
+          {
+            list: () =>
+              conversations
+                .list()
+                .filter((conversation) => deps.policies.listed(conversation))
+                .map(summary),
+          },
           { eager: true },
         ),
 
@@ -100,30 +148,28 @@ export function conversationsPlugin(
           return { result: { conversationId: id, recalled } };
         }),
 
-        wire.handle("conversations", "steerHeld", async (call) => {
-          const args = new Args(call);
-          const id = args.string("conversationId");
-          existing(id);
-          return {
-            result: await engine.steerHeld(id, args.string("messageId")),
-          };
-        }),
-
         wire.handle("conversations", "update", (call) => {
           const args = new Args(call);
           const id = args.string("conversationId");
           const current = existing(id);
           const name = args.optionalString("name")?.trim();
           if (name === "") throw new Error("a conversation needs a name");
+          // Two live groups of a project with one name are two rows nobody can tell apart: the
+          // same rule Captain's proposals keep. Archived groups and other projects' do not count.
+          if (name !== undefined && current.kind === "group") {
+            const clash = groupNamed(conversations, current.projectId, name);
+            if (clash !== undefined && clash.id !== id)
+              throw new Error(
+                `a group named "${name}" already exists in this project`,
+              );
+          }
           const archived = args.optionalBoolean("archived");
-          // Captain's conversation is the way to Captain: archived, Captain would leave the sidebar
-          // with nothing that brings it back.
-          if (archived === true && isCaptains(current))
-            throw new Error("Captain's conversation cannot be archived");
+          const refused = policyOf(current).updateRefusal(current, {
+            archived,
+          });
+          if (refused !== undefined) throw new Error(refused);
           const conversation = conversations.update(id, {
             name,
-            goal: args.optionalString("goal"),
-            decided: args.optionalString("decided"),
             archived,
           })!;
           deps.changed([id]);
@@ -132,9 +178,9 @@ export function conversationsPlugin(
 
         wire.handle("conversations", "invite", (call) => {
           const args = new Args(call);
-          const conversation = existing(args.string("conversationId"));
-          if (conversation.kind === "direct")
-            throw new Error("a private chat is the agent and the user");
+          const conversation = changeable(
+            existing(args.string("conversationId")),
+          );
           // One agent (`agentId`) or a group of them (`agentIds`), never both. A group goes in
           // as one: every agent is checked first and the rows land in one transaction, so a
           // missing one leaves the conversation as it was. One already a member is no change,
@@ -149,7 +195,16 @@ export function conversationsPlugin(
           if (agentIds.length === 0)
             throw new Error("conversations.invite needs agentIds");
           // Which one is missing is the error: `no such agent: <id>`.
-          for (const id of agentIds) agent(id);
+          const project = deps.projects.get(conversation.projectId);
+          for (const id of agentIds) {
+            agent(id);
+            if (project !== undefined)
+              checkExternalAgentProject(
+                agents.get(id)!,
+                project,
+                deps.machines,
+              );
+          }
           conversations.addParticipants(conversation.id, agentIds);
           deps.changed([conversation.id]);
           return { result: { conversation: summary(conversation) } };
@@ -157,10 +212,10 @@ export function conversationsPlugin(
 
         wire.handle("conversations", "remove", (call) => {
           const args = new Args(call);
-          const conversation = existing(args.string("conversationId"));
+          const conversation = changeable(
+            existing(args.string("conversationId")),
+          );
           const agentId = args.string("agentId");
-          if (conversation.kind === "direct")
-            throw new Error("a private chat is the agent and the user");
           // What the member was answering stops with it; its session stays, as a record.
           engine.stopMember(conversation.id, agentId);
           // A steward that leaves takes the role with it: the group has none until someone is
@@ -218,6 +273,7 @@ export function conversationsPlugin(
             blocks: args.integerPairs("blocks"),
             mentions: args.strings("mentions"),
             mode,
+            into: args.optionalString("into"),
             clientId: args.optionalString("clientId"),
             attachments: args.strings("attachments"),
           });
@@ -229,7 +285,7 @@ export function conversationsPlugin(
           const id = args.string("conversationId");
           existing(id);
           const attachment = await deps.attachments.receive({
-            conversationId: id,
+            owner: { conversationId: id },
             uploadId: args.string("uploadId"),
             name: args.string("name"),
             contentType:
@@ -248,11 +304,29 @@ export function conversationsPlugin(
           return {
             result: {
               removed: await deps.attachments.remove(
-                id,
+                { conversationId: id },
                 args.string("attachmentId"),
               ),
             },
           };
+        }),
+
+        wire.handle("conversations", "attachment", async (call) => {
+          const args = new Args(call);
+          const id = args.string("conversationId");
+          existing(id);
+          return {
+            result: await deps.attachments.picture(
+              { conversationId: id },
+              args.string("attachmentId"),
+            ),
+          };
+        }),
+
+        wire.handle("conversations", "resetContext", (call) => {
+          const id = new Args(call).string("conversationId");
+          existing(id);
+          return { result: { cleared: engine.resetContext(id) } };
         }),
 
         wire.handle("conversations", "stop", (call) => {
@@ -284,12 +358,26 @@ export function conversationsPlugin(
             1,
             Math.min(MAX_PAGE, args.optionalInteger("limit") ?? PAGE),
           );
-          const page = timeline.page(
-            id,
-            args.optionalInteger("beforeSeq"),
-            limit,
-          );
+          const page = timeline.history(id, historyAnchor(args), limit);
           return { result: { conversationId: id, ...page } };
+        }),
+
+        wire.handle("conversations", "search", (call) => {
+          const args = new Args(call);
+          const query = args.optionalString("query");
+          if (query === undefined)
+            throw new Error("conversations.search needs query");
+          const cursor = args.optionalString("cursor");
+          const limit = args.optionalInteger("limit");
+          const snippetBefore = args.optionalInteger("snippetBefore");
+          return {
+            result: deps.search.search({
+              query,
+              ...(cursor === undefined ? {} : { cursor }),
+              ...(limit === undefined ? {} : { limit }),
+              ...(snippetBefore === undefined ? {} : { snippetBefore }),
+            }),
+          };
         }),
       ];
       return () => {

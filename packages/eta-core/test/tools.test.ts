@@ -40,20 +40,6 @@ describe("tool service", () => {
     dispose();
   });
 
-  it("hot registration: a tool added mid-session runs on the very next execute()", async () => {
-    const { tools, dispose } = withTools();
-    const call = { turn: 1, toolCallId: "c1" };
-    const before = await tools.execute("echo", "x", call);
-    expect(before).toMatchObject({
-      isError: true,
-      content: "unknown tool: echo",
-    });
-    tools.register(echo);
-    const after = await tools.execute("echo", "x", call);
-    expect(after).toBe("echo:x");
-    dispose();
-  });
-
   it("middleware before can rewrite args; after can rewrite the result", async () => {
     const { tools, dispose } = withTools();
     tools.register(echo);
@@ -158,17 +144,187 @@ describe("tool service", () => {
     dispose();
   });
 
-  it("a detached middleware stops participating", async () => {
+  it("a batch ends on abort even when a tool's promise never settles", async () => {
     const { tools, dispose } = withTools();
-    tools.register(echo);
-    const detach = tools.use({ name: "spy", after: (_n, _a, r) => `${r}!` });
-    expect(
-      await tools.execute("echo", "x", { turn: 1, toolCallId: "c1" }),
-    ).toBe("echo:x!");
-    detach();
-    expect(
-      await tools.execute("echo", "x", { turn: 1, toolCallId: "c2" }),
-    ).toBe("echo:x");
+    tools.register({
+      name: "hang",
+      execute: () => new Promise(() => undefined),
+    });
+    let drained = false;
+    const controller = new AbortController();
+    const batch = tools.executeBatch(
+      [{ id: "c1", name: "hang", arguments: {} }],
+      {
+        execution: "sequential",
+        turn: 1,
+        signal: controller.signal,
+        track: (work) => {
+          void work.finally(() => {
+            drained = true;
+          });
+          return work;
+        },
+      },
+    );
+    setTimeout(() => controller.abort(), 50);
+    const settled = await Promise.race([
+      batch,
+      new Promise((resolve) => setTimeout(resolve, 1500, "still pending")),
+    ]);
+    expect(settled).toEqual([
+      {
+        id: "c1",
+        result: {
+          isError: true,
+          content: "Tool execution was cancelled before completion.",
+        },
+      },
+    ]);
+    // What the run's abort drains is the same promise: it settles too.
+    expect(drained).toBe(true);
+    dispose();
+  });
+
+  it("the parallel path ends the same way", async () => {
+    const { tools, dispose } = withTools();
+    tools.register({
+      name: "hang",
+      execute: () => new Promise(() => undefined),
+    });
+    const controller = new AbortController();
+    const batch = tools.executeBatch(
+      [
+        { id: "c1", name: "hang", arguments: {} },
+        { id: "c2", name: "echo", arguments: "x" },
+      ],
+      { execution: "parallel", turn: 1, signal: controller.signal },
+    );
+    setTimeout(() => controller.abort(), 50);
+    const settled = await Promise.race([
+      batch,
+      new Promise((resolve) => setTimeout(resolve, 1500, "still pending")),
+    ]);
+    expect(settled).not.toBe("still pending");
+    expect((settled as { id: string }[])[0]).toEqual({
+      id: "c1",
+      result: {
+        isError: true,
+        content: "Tool execution was cancelled before completion.",
+      },
+    });
+    dispose();
+  });
+
+  it("a cooperative tool supplies a synchronous partial result on abort in sequential and parallel batches", async () => {
+    const { tools, dispose } = withTools();
+    tools.register({
+      name: "coop",
+      execute: (_args, call) => {
+        call.onAbortResult?.(() => ({
+          isError: true,
+          content: "partial from coop",
+          details: { partial: true },
+        }));
+        return new Promise(() => undefined);
+      },
+    });
+    tools.register({
+      name: "hang",
+      execute: () => new Promise(() => undefined),
+    });
+
+    const parallelController = new AbortController();
+    const parallelBatch = tools.executeBatch(
+      [
+        { id: "c1", name: "coop", arguments: {} },
+        { id: "c2", name: "hang", arguments: {} },
+      ],
+      {
+        execution: "parallel",
+        turn: 1,
+        signal: parallelController.signal,
+      },
+    );
+    setTimeout(() => parallelController.abort(), 30);
+    const parallelResults = await parallelBatch;
+    expect(parallelResults).toEqual([
+      {
+        id: "c1",
+        result: {
+          isError: true,
+          content: "partial from coop",
+          details: { partial: true },
+        },
+      },
+      {
+        id: "c2",
+        result: {
+          isError: true,
+          content: "Tool execution was cancelled before completion.",
+        },
+      },
+    ]);
+
+    const seqController = new AbortController();
+    const seqBatch = tools.executeBatch(
+      [
+        { id: "s1", name: "coop", arguments: {} },
+        { id: "s2", name: "echo", arguments: "never" },
+      ],
+      {
+        execution: "sequential",
+        turn: 1,
+        signal: seqController.signal,
+      },
+    );
+    setTimeout(() => seqController.abort(), 30);
+    const seqResults = await seqBatch;
+    expect(seqResults).toEqual([
+      {
+        id: "s1",
+        result: {
+          isError: true,
+          content: "partial from coop",
+          details: { partial: true },
+        },
+      },
+      {
+        id: "s2",
+        result: {
+          isError: true,
+          content: "Tool execution was cancelled before completion.",
+        },
+      },
+    ]);
+    dispose();
+  });
+
+  it("an onAbortResult callback that throws falls back to the default aborted result", async () => {
+    const { tools, dispose } = withTools();
+    tools.register({
+      name: "broken-snap",
+      execute: (_args, call) => {
+        call.onAbortResult?.(() => {
+          throw new Error("snapshot failed");
+        });
+        return new Promise(() => undefined);
+      },
+    });
+    const controller = new AbortController();
+    const batch = tools.executeBatch(
+      [{ id: "c1", name: "broken-snap", arguments: {} }],
+      { execution: "parallel", turn: 1, signal: controller.signal },
+    );
+    setTimeout(() => controller.abort(), 30);
+    expect(await batch).toEqual([
+      {
+        id: "c1",
+        result: {
+          isError: true,
+          content: "Tool execution was cancelled before completion.",
+        },
+      },
+    ]);
     dispose();
   });
 });

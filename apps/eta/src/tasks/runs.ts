@@ -105,8 +105,9 @@ export class TaskRunStore {
     this.#db
       .query(
         `INSERT INTO task_run
-           (id, task_id, machine_id, continues_run_id, agent_id, created_at, last_event_at, waits_for_deps)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, task_id, machine_id, continues_run_id, agent_id, created_at, last_event_at, waits_for_deps,
+            usage_counted)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'live')`,
       )
       .run(
         id,
@@ -200,6 +201,48 @@ export class TaskRunStore {
     );
   }
 
+  /** Open runs targeting a specific machine. */
+  openOn(machineId: string): RunRecord[] {
+    return this.#db
+      .query<Row, [string]>(
+        `SELECT * FROM task_run
+          WHERE machine_id = ? AND status IN ('queued', 'starting', 'running')
+          ORDER BY created_at, rowid`,
+      )
+      .all(machineId)
+      .map(recordOf);
+  }
+
+  /** Open runs belonging to an agent (either as mentioned lane or task executor). */
+  openOfAgent(agentId: string): RunRecord[] {
+    return this.#db
+      .query<Row, [string, string]>(
+        `SELECT r.* FROM task_run r
+          JOIN task t ON t.id = r.task_id
+          WHERE r.status IN ('queued', 'starting', 'running')
+            AND (
+              r.agent_id = ?
+              OR (r.agent_id IS NULL AND COALESCE(t.assignee_agent, t.created_by_agent) = ?)
+            )
+          ORDER BY r.created_at, r.rowid`,
+      )
+      .all(agentId, agentId)
+      .map(recordOf);
+  }
+
+  /** Open runs targeting `machineId` or any agent in `agentIds`, deduplicated by run id. */
+  openForMachineOrAgents(
+    machineId: string,
+    agentIds: readonly string[],
+  ): RunRecord[] {
+    const byId = new Map<string, RunRecord>();
+    for (const run of this.openOn(machineId)) byId.set(run.id, run);
+    for (const agentId of agentIds) {
+      for (const run of this.openOfAgent(agentId)) byId.set(run.id, run);
+    }
+    return [...byId.values()];
+  }
+
   /** How many runs are starting or going on a machine: the slots it has used. */
   activeOn(machineId: string): number {
     return this.#db
@@ -234,12 +277,16 @@ export class TaskRunStore {
     );
   }
 
-  /** queued -> starting. False when the run was stopped while it waited. */
+  /**
+   * queued -> starting. False when the run was stopped while it waited. A run queued by an older
+   * version starts under this one, so its usage is counted as it goes from here, like a new run's.
+   */
   start(id: string): boolean {
     return (
       this.#db
         .query(
-          `UPDATE task_run SET status = 'starting', queue_reason = NULL, started_at = ?, last_event_at = ?
+          `UPDATE task_run SET status = 'starting', queue_reason = NULL, started_at = ?, last_event_at = ?,
+              usage_counted = 'live'
             WHERE id = ? AND status = 'queued'`,
         )
         .run(Date.now(), Date.now(), id).changes > 0
@@ -320,6 +367,12 @@ export class TaskRunStore {
         "SELECT * FROM task_run WHERE status IN ('starting', 'running')",
       )
       .all();
-    return going.flatMap((row) => this.finish(row.id, "failed", error) ?? []);
+    return going.flatMap(
+      (row) =>
+        this.finish(row.id, "failed", error, {
+          code: "restart",
+          retryable: true,
+        }) ?? [],
+    );
   }
 }

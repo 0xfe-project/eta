@@ -95,7 +95,6 @@ function membersOf(db: Database, conversationId: string): string[] {
 function after(db: Database, conversationId: string): string[] {
   const conversation = new ConversationStore(db).get(conversationId)!;
   return routeUserMessage({
-    kind: conversation.kind,
     members: membersOf(db, conversationId),
     mentions: [],
     steward: conversation.stewardId,
@@ -341,6 +340,8 @@ describe("0055-steward-only-in-groups", () => {
     expect([...projectMachinesOf({ projects, conversations }, "ada")]).toEqual([
       "m2",
     ]);
+    // The current store reads the current schema: bring the rest of the migrations in first.
+    applyMigrations(db, loadMigrations());
     const memory = new CaptainMemory({
       db,
       dataDir: await tempDir("eta-other-data-"),

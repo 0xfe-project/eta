@@ -31,11 +31,15 @@ class Socket {
   }
 }
 
-const hello = (state: Record<string, object> = {}) => ({
+const hello = (
+  state: Record<string, object> = {},
+  extra: { heartbeat?: true; build?: string } = {},
+) => ({
   type: "hello",
   ops: [{ name: "a.go", target: "a", action: "go" }],
   mounted: [],
   state,
+  ...extra,
 });
 
 const snapshot = (value: unknown, revision = "1") => ({
@@ -43,7 +47,9 @@ const snapshot = (value: unknown, revision = "1") => ({
   revisions: { s: revision },
 });
 
-function setup() {
+function setup(
+  timing: { heartbeatMs?: number; heartbeatTimeoutMs?: number } = {},
+) {
   let state = initialWireState();
   const store = {
     getState: () => state,
@@ -62,6 +68,7 @@ function setup() {
     store,
     initialRetryMs: 100,
     maxRetryMs: 400,
+    ...timing,
     open: (events) => {
       const socket = new Socket(events);
       sockets.push(socket);
@@ -252,5 +259,197 @@ describe("hello", () => {
     last().receive(hello({ settings: snapshot("c", "3") }));
     expect(state().missing).toEqual({});
     expect(state().targets.settings?.sections.s).toBe("c");
+  });
+});
+
+describe("state for a target", () => {
+  it("forgets a target's missing mark once state for it arrives", () => {
+    const { wire, last, state } = setup();
+    last().events.open();
+    last().receive(hello());
+    wire.subscribe("t");
+    last().receive({
+      type: "event",
+      target: "t",
+      name: "target:missing",
+      data: null,
+    });
+    expect(state().missing).toEqual({ t: true });
+    last().receive({
+      type: "state",
+      target: "t",
+      version: 1,
+      snapshot: snapshot("found"),
+    });
+    expect(state().missing).toEqual({});
+    expect(state().targets.t?.sections.s).toBe("found");
+  });
+
+  it("keeps a released eager target still against a frame already on its way, and follows it again on a new subscription", () => {
+    const { wire, last, state } = setup();
+    last().events.open();
+    last().receive(hello({ eager: snapshot("a") }));
+    const release = wire.subscribe("eager");
+    last().receive({
+      type: "state",
+      target: "eager",
+      version: 3,
+      snapshot: snapshot("b", "2"),
+    });
+    release();
+    // The frame the host sent before it heard the unsubscribe.
+    last().receive({
+      type: "state",
+      target: "eager",
+      version: 4,
+      snapshot: snapshot("late", "9"),
+    });
+    expect(state().targets.eager).toMatchObject({
+      version: 0,
+      sections: { s: "b" },
+    });
+
+    wire.subscribe("eager");
+    last().receive({
+      type: "state",
+      target: "eager",
+      version: 1,
+      snapshot: snapshot("c", "3"),
+    });
+    expect(state().targets.eager).toMatchObject({
+      version: 1,
+      sections: { s: "c" },
+    });
+  });
+});
+
+const pings = (socket: Socket) =>
+  socket.sent.filter((frame) => frame.op === "ping").length;
+
+describe("the heartbeat", () => {
+  function greeted() {
+    const world = setup({ heartbeatMs: 1_000, heartbeatTimeoutMs: 500 });
+    world.last().events.open();
+    world.last().receive(hello({}, { heartbeat: true }));
+    return world;
+  }
+
+  it("pings a host that answers pings, and an answer keeps the connection", () => {
+    const { sockets, last, state } = greeted();
+    vi.advanceTimersByTime(1_000);
+    expect(pings(last())).toBe(1);
+    last().receive({ type: "pong" });
+    vi.advanceTimersByTime(1_000);
+    expect(pings(last())).toBe(2);
+    // Any frame is an answer, not only a pong.
+    vi.advanceTimersByTime(400);
+    last().receive({ type: "event", target: "a", name: "x", data: null });
+    vi.advanceTimersByTime(600);
+    expect(pings(last())).toBe(3);
+    expect(state().status).toBe("open");
+    expect(sockets).toHaveLength(1);
+  });
+
+  it("counts a connection that stops answering as dropped, and reconnects", async () => {
+    const { wire, sockets, last, state, seen } = greeted();
+    const socket = last();
+    const waiting = wire.call("a", "go").catch((error: unknown) => error);
+    vi.advanceTimersByTime(1_000);
+    expect(pings(socket)).toBe(1);
+    vi.advanceTimersByTime(499);
+    expect(state().status).toBe("open");
+    vi.advanceTimersByTime(1);
+    expect(state().status).toBe("reconnecting");
+    expect(socket.closed).toBe(true);
+    expect(seen.at(-1)).toBe("dropped");
+    // The call it was waiting on is rejected, not sent again.
+    expect(await waiting).toMatchObject({ code: "disconnected" });
+    // Its late close changes nothing.
+    socket.events.close();
+    vi.advanceTimersByTime(100);
+    expect(sockets).toHaveLength(2);
+    expect(last().sent.filter((frame) => frame.op === "call")).toEqual([]);
+  });
+
+  it("never pings a host whose hello does not offer it, so its silence is no drop", () => {
+    const { sockets, last, state } = setup({
+      heartbeatMs: 1_000,
+      heartbeatTimeoutMs: 500,
+    });
+    last().events.open();
+    last().receive(hello());
+    vi.advanceTimersByTime(60_000);
+    expect(pings(last())).toBe(0);
+    expect(state().status).toBe("open");
+    expect(sockets).toHaveLength(1);
+  });
+});
+
+describe("an attempt that never hears hello", () => {
+  it("is given up on and retried", () => {
+    const { sockets, last, state, seen } = setup({ heartbeatTimeoutMs: 500 });
+    const stuck = last();
+    stuck.events.open();
+    vi.advanceTimersByTime(499);
+    expect(sockets).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(stuck.closed).toBe(true);
+    expect(state().status).toBe("reconnecting");
+    expect(seen).toEqual(["failed"]);
+    vi.advanceTimersByTime(100);
+    expect(sockets).toHaveLength(2);
+    last().receive(hello());
+    vi.advanceTimersByTime(60_000);
+    expect(state().status).toBe("open");
+  });
+});
+
+describe("waking", () => {
+  it("reconnects at once instead of waiting out a long pause", () => {
+    const { wire, sockets, last } = setup();
+    // In the background: every attempt fails, and the pause grows to its cap.
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const before = sockets.length;
+      last().events.close();
+      while (sockets.length === before) vi.advanceTimersByTime(50);
+    }
+    last().events.close();
+    const before = sockets.length;
+    wire.wake();
+    expect(sockets).toHaveLength(before + 1);
+    // And the pause starts over from the first one.
+    last().events.close();
+    vi.advanceTimersByTime(100);
+    expect(sockets).toHaveLength(before + 2);
+  });
+
+  it("checks a connection that looks open at once, and replaces it when nobody answers", () => {
+    const { wire, sockets, last, state } = setup({
+      heartbeatMs: 15_000,
+      heartbeatTimeoutMs: 500,
+    });
+    last().events.open();
+    last().receive(hello({}, { heartbeat: true }));
+    wire.wake();
+    expect(pings(last())).toBe(1);
+    vi.advanceTimersByTime(500);
+    expect(state().status).toBe("reconnecting");
+    vi.advanceTimersByTime(100);
+    expect(sockets).toHaveLength(2);
+  });
+});
+
+describe("the host's build", () => {
+  it("is what the last hello said, and gone after a hello from a host that says none", () => {
+    const { last, state } = setup();
+    last().events.open();
+    last().receive(hello({}, { build: "0.5.0" }));
+    expect(state().build).toBe("0.5.0");
+
+    last().events.close();
+    vi.advanceTimersByTime(100);
+    last().events.open();
+    last().receive(hello());
+    expect(state().build).toBeUndefined();
   });
 });

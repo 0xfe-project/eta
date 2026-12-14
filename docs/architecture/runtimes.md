@@ -38,10 +38,10 @@ and hears of later ones only when it is opened again.
 Two adapters implement the seam, and `apps/eta/src/host.ts` and `apps/daemon/src/node.ts` compose
 them:
 
-| Package            | Runtime ids                         | Reached through                            |
-| ------------------ | ----------------------------------- | ------------------------------------------ |
-| `@eta/runtime-oar` | `claude`, `codex`, `opencode`, `pi` | `@botiverse/oar`                           |
-| `@eta/runtime-acp` | `acp.<id>`                          | `@agentclientprotocol/sdk` (ACP v1), stdio |
+| Package            | Runtime ids                                                                                                                 | Reached through                            |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `@eta/runtime-oar` | `claude`, `codex`, `opencode`, `pi`, `antigravity`, `grok`, `qwen`, `qoder`, `codebuddy`, `devin`, `dsh`, `factory`, `kimi` | `@botiverse/oar`                           |
+| `@eta/runtime-acp` | `acp.<id>`                                                                                                                  | `@agentclientprotocol/sdk` (ACP v1), stdio |
 
 What both share lives in `@eta/runtime-kit`; neither adapter depends on the other.
 

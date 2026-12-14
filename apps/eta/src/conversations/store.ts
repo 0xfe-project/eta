@@ -1,4 +1,3 @@
-import type { ConversationKind } from "@eta/client-contracts";
 /**
  * The conversations and who takes part in them.
  *
@@ -7,14 +6,18 @@ import type { ConversationKind } from "@eta/client-contracts";
  * shown the timeline. What was said lives in the timeline (`timeline.ts`).
  */
 import type { Database } from "bun:sqlite";
+import type { SessionSettings } from "./places";
+
+type PendingSettings = Omit<SessionSettings, "model"> & {
+  model?: string | null;
+};
 
 export interface ConversationRecord {
   id: string;
   projectId: string;
-  kind: ConversationKind;
+  /** What kind of conversation it is: `group`, or a kind another module registered (`policy.ts`). */
+  kind: string;
   name: string;
-  goal: string;
-  decided: string;
   /** Who takes a user message that names nobody: a member, or null for none. */
   stewardId: string | null;
   archived: boolean;
@@ -39,8 +42,6 @@ interface ConversationRow {
   project_id: string;
   kind: string;
   name: string;
-  goal: string;
-  decided: string;
   steward_id: string | null;
   archived: number;
   read_seq: number;
@@ -61,10 +62,8 @@ interface ParticipantRow {
 const conversationOf = (row: ConversationRow): ConversationRecord => ({
   id: row.id,
   projectId: row.project_id,
-  kind: row.kind as ConversationKind,
+  kind: row.kind,
   name: row.name,
-  goal: row.goal,
-  decided: row.decided,
   stewardId: row.steward_id,
   archived: row.archived === 1,
   readSeq: row.read_seq,
@@ -116,23 +115,20 @@ export class ConversationStore {
       .map(conversationOf);
   }
 
-  /** The private chat with an agent in a project, if it has one. */
-  directOf(projectId: string, agentId: string): ConversationRecord | undefined {
-    const row = this.#db
-      .query<ConversationRow, [string, string]>(
-        `SELECT c.* FROM conversation c
-           JOIN participant p ON p.conversation_id = c.id
-          WHERE c.kind = 'direct' AND c.project_id = ? AND p.agent_id = ?
-          ORDER BY c.created_at LIMIT 1`,
+  /** The conversations of a kind, oldest first. */
+  ofKind(kind: string): ConversationRecord[] {
+    return this.#db
+      .query<ConversationRow, [string]>(
+        "SELECT * FROM conversation WHERE kind = ? ORDER BY created_at, id",
       )
-      .get(projectId, agentId);
-    return row === null ? undefined : conversationOf(row);
+      .all(kind)
+      .map(conversationOf);
   }
 
   /** Make a conversation with its first members, in one write. */
   create(input: {
     projectId: string;
-    kind: ConversationKind;
+    kind: string;
     name: string;
     agentIds: readonly string[];
     /** One of `agentIds`, or none. */
@@ -164,8 +160,6 @@ export class ConversationStore {
     id: string,
     patch: {
       name?: string | undefined;
-      goal?: string | undefined;
-      decided?: string | undefined;
       archived?: boolean | undefined;
     },
   ): ConversationRecord | undefined {
@@ -173,13 +167,11 @@ export class ConversationStore {
     if (current === undefined) return undefined;
     this.#db
       .query(
-        `UPDATE conversation SET name = ?, goal = ?, decided = ?, archived = ?, updated_at = ?
+        `UPDATE conversation SET name = ?, archived = ?, updated_at = ?
           WHERE id = ?`,
       )
       .run(
         patch.name ?? current.name,
-        patch.goal ?? current.goal,
-        patch.decided ?? current.decided,
         (patch.archived ?? current.archived) ? 1 : 0,
         Date.now(),
         id,
@@ -211,29 +203,6 @@ export class ConversationStore {
       )
       .run(seq, id).changes;
     return changed === 0 ? undefined : this.get(id);
-  }
-
-  /** Private chats the agent is in, put away. Returns the ones that moved. */
-  archiveDirectOf(agentId: string): string[] {
-    const ids = this.#db
-      .query<{ id: string }, [string]>(
-        `SELECT c.id FROM conversation c
-           JOIN participant p ON p.conversation_id = c.id
-          WHERE c.kind = 'direct' AND c.archived = 0 AND p.agent_id = ?`,
-      )
-      .all(agentId)
-      .map((row) => row.id);
-    for (const id of ids) this.update(id, { archived: true });
-    return ids;
-  }
-
-  /** Rename the private chats in a project, which carry their agent's name. */
-  renameDirect(projectId: string, name: string): void {
-    this.#db
-      .query(
-        "UPDATE conversation SET name = ?, updated_at = ? WHERE project_id = ? AND kind = 'direct'",
-      )
-      .run(name, Date.now(), projectId);
   }
 
   participants(conversationId: string): ParticipantRecord[] {
@@ -355,6 +324,71 @@ export class ConversationStore {
       .map((row) => row.session_id);
   }
 
+  /** Stack edits to different settings while a session is busy or its machine is away. */
+  queueSessionSettings(
+    agentId: string,
+    settings: PendingSettings | null,
+  ): void {
+    if (settings === null) {
+      this.#db
+        .query(
+          "UPDATE participant SET pending_settings = NULL WHERE agent_id = ?",
+        )
+        .run(agentId);
+      return;
+    }
+    const rows = this.#db
+      .query<
+        { conversation_id: string; pending_settings: string | null },
+        [string]
+      >(
+        "SELECT conversation_id, pending_settings FROM participant WHERE agent_id = ?",
+      )
+      .all(agentId);
+    const update = this.#db.query(
+      "UPDATE participant SET pending_settings = ? WHERE conversation_id = ? AND agent_id = ?",
+    );
+    for (const row of rows) {
+      const pending = JSON.parse(
+        row.pending_settings ?? "{}",
+      ) as PendingSettings;
+      update.run(
+        JSON.stringify({ ...pending, ...settings }),
+        row.conversation_id,
+        agentId,
+      );
+    }
+  }
+
+  pendingSessionSettings(
+    sessionId: string,
+  ): { saved: string; settings: PendingSettings } | undefined {
+    const saved = this.#db
+      .query<{ pending_settings: string | null }, [string]>(
+        "SELECT pending_settings FROM participant WHERE session_id = ?",
+      )
+      .get(sessionId)?.pending_settings;
+    if (saved === null || saved === undefined) return undefined;
+    return { saved, settings: JSON.parse(saved) as PendingSettings };
+  }
+
+  /** Clear only the settings that were tried. A newer edit may have arrived during the call. */
+  finishSessionSettings(
+    sessionId: string,
+    saved: string,
+    remaining: PendingSettings,
+  ): void {
+    this.#db
+      .query(
+        "UPDATE participant SET pending_settings = ? WHERE session_id = ? AND pending_settings = ?",
+      )
+      .run(
+        Object.keys(remaining).length === 0 ? null : JSON.stringify(remaining),
+        sessionId,
+        saved,
+      );
+  }
+
   /** The sessions that run on a machine, by the participants that hold them. */
   sessionsOn(machineId: string): string[] {
     return this.#db
@@ -367,6 +401,36 @@ export class ConversationStore {
       )
       .all(machineId)
       .map((row) => row.session_id);
+  }
+
+  /**
+   * Forget every member's session in the conversation, so the next wake of each makes a new one
+   * with an empty context. The old sessions' journals stay. Returns the session ids let go.
+   */
+  clearSessions(conversationId: string): string[] {
+    return this.#db.transaction(() => {
+      const ids = this.#db
+        .query<{ session_id: string }, [string]>(
+          "SELECT session_id FROM participant WHERE conversation_id = ? AND session_id IS NOT NULL",
+        )
+        .all(conversationId)
+        .map((row) => row.session_id);
+      this.#db
+        .query(
+          "UPDATE participant SET session_id = NULL, pending_settings = NULL WHERE conversation_id = ?",
+        )
+        .run(conversationId);
+      return ids;
+    })();
+  }
+
+  /** Clear any participant session pointers tied to a machine being removed. */
+  clearSessionsOnMachine(machineId: string): void {
+    this.#db
+      .query(
+        "UPDATE participant SET session_id = NULL, pending_settings = NULL WHERE machine_id = ?",
+      )
+      .run(machineId);
   }
 
   /** The member has been shown the timeline up to `seq`. Only ever forward. */

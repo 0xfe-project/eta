@@ -7,8 +7,9 @@
  * the commit the project's checkout is on. The worktree lives outside the project's directory, in
  * the machine's own eta data (`<data dir>/worktrees/<project id>/task-<number>` on the primary,
  * `~/.eta/worktrees/...` on a daemon's machine): the project's `git status` stays clean, the path
- * is a function of the task (so a rerun finds its way back to the same files), and nothing
- * deletes it, since it holds the work that is being reviewed. A task in `local` mode works in the
+ * is a function of the task (so a rerun finds its way back to the same files), and it
+ * stays while the task is open, since it holds the work that is being reviewed; a finished,
+ * archived or deleted task's clean worktree is removed (`removeWorktree`). A task in `local` mode works in the
  * project's directory itself.
  */
 import type { TaskWorkspaceMode } from "@eta/client-contracts";
@@ -37,6 +38,96 @@ async function isGitRepo(
   if (result.code === 127 || result.timedOut === true)
     throw new Error(result.stderr.trim() || "the machine did not answer");
   return result.code === 0;
+}
+
+/**
+ * Take a task's worktree away once the task is finished, archived or deleted. Only a clean one
+ * goes: uncommitted work is left where it is, and the branch always stays (it holds the commits,
+ * and a task brought back makes its worktree again from it). Says what it did.
+ */
+export async function removeWorktree(
+  transport: SshTransport,
+  input: { projectPath: string; path: string },
+): Promise<"removed" | "kept" | "absent"> {
+  const script = [
+    `wt=${shellQuote(input.path)}`,
+    `[ -d "$wt" ] || { echo absent; exit 0; }`,
+    `cd ${shellQuote(input.projectPath)} 2>/dev/null || { echo absent; exit 0; }`,
+    `if [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]; then echo kept; exit 0; fi`,
+    `git worktree remove "$wt" >&2 || exit 5`,
+    `echo removed`,
+  ].join("\n");
+  const result = await transport.run(script, { timeoutMs: TIMEOUT_MS });
+  if (result.code !== 0)
+    throw new Error(
+      result.stderr.trim() ||
+        `could not remove the worktree (exit ${result.code})`,
+    );
+  const said = result.stdout.trim();
+  return said === "removed" || said === "kept" ? said : "absent";
+}
+
+/** What of a task's worktree the user cannot see yet: see `undelivered`. */
+export interface Undelivered {
+  /** The branch checked out, or null on a detached HEAD. */
+  branch: string | null;
+  /** How many paths `git status` lists, and the first few of them. */
+  changes: number;
+  changed: string[];
+  /** Commits on HEAD that no remote has; with no remote, that no other local branch has. */
+  unpushed: number;
+  /** Whether the repository has a remote at all. */
+  hasRemote: boolean;
+}
+
+/**
+ * Whether a task's worktree holds work the user cannot see from outside it: uncommitted changes,
+ * or commits no remote has. One cheap script through the machine's transport. Anything that goes
+ * wrong (the machine is away, the path is gone, it is not a git work tree) is null: this only
+ * informs, so it never fails anything.
+ */
+export async function undelivered(
+  transport: SshTransport,
+  path: string,
+): Promise<Undelivered | null> {
+  const script = [
+    `cd ${shellQuote(path)} 2>/dev/null || exit 3`,
+    `git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 3`,
+    `branch=$(git symbolic-ref --short -q HEAD)`,
+    `if [ -n "$(git remote)" ]; then`,
+    `  remote=1`,
+    `  unpushed=$(git rev-list --count HEAD --not --remotes) || exit 4`,
+    `else`,
+    `  remote=0`,
+    // Without a remote, what only this branch has: the commits made on it.
+    `  unpushed=$(git rev-list --count HEAD --not $(git for-each-ref --format='%(refname)' refs/heads | grep -vxF "refs/heads/$branch")) || exit 4`,
+    `fi`,
+    `status=$(git status --porcelain) || exit 4`,
+    `printf '%s\\n%s\\n%s\\n%s\\n' "$branch" "$remote" "$unpushed" "$status"`,
+  ].join("\n");
+  try {
+    const result = await transport.run(script, { timeoutMs: 15_000 });
+    if (result.code !== 0 || result.timedOut === true) return null;
+    const [branch = "", remote = "", unpushed = "", ...status] =
+      result.stdout.split("\n");
+    const count = Number(unpushed.trim());
+    if (!Number.isInteger(count)) return null;
+    // eta's own project memory (`.eta/MEMORY.md`, which the harness writes where the session
+    // works) is not the work.
+    const changed = status
+      .filter((line) => line.trim() !== "")
+      .map((line) => line.slice(3))
+      .filter((file) => !file.replace(/"/g, "").split("/").includes(".eta"));
+    return {
+      branch: branch.trim() === "" ? null : branch.trim(),
+      changes: changed.length,
+      changed: changed.slice(0, 5),
+      unpushed: count,
+      hasRemote: remote.trim() === "1",
+    };
+  } catch {
+    return null;
+  }
 }
 
 export interface Worktree {

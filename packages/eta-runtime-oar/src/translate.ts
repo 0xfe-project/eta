@@ -23,15 +23,23 @@
  * A call to one of the host's tools is told as the host's: under its own name, with the `details`
  * it left, on the same terms as a call the kernel ran itself (`HostCalls`).
  */
-import type { Event, TokenTotals, ToolOutputPart } from "@botiverse/oar";
+import type {
+  Event,
+  RawEvent,
+  TokenTotals,
+  ToolOutputPart,
+} from "@botiverse/oar";
 import type {
   AgentMessage,
   AssistantMessage,
   AssistantMessageEvent,
+  KernelEvents,
   RunDelegateContext,
   Usage,
 } from "@eta/core";
 import type { HostCalls } from "./host-calls";
+import { unreportedUsage, withUsageEvidence } from "@eta/core";
+import { ClaudeTurnContext } from "./claude-context";
 
 type Block = AssistantMessage["content"][number];
 
@@ -104,10 +112,37 @@ interface PendingCall {
   output?: string;
   /** The steps the runtime's subagent took inside this call, deeper subagents flattened in. */
   children: OarChildStep[];
+  /** The runtime's MCP gateway tool this call was called through (e.g. Grok's `use_tool`, Antigravity's `call_mcp_tool`). */
+  via?: string;
+  /** Whether this call targets an `eta` host tool directly (not through a gateway). */
+  host?: boolean;
   runtimeTask?: OarRuntimeTask;
 }
 
 /** What the translator needs from the run: where to say things, and who is talking. */
+/**
+ * A runtime's own compaction, as the session is told it: it starts and ends inside the runtime,
+ * by the runtime's decision, unless a `/compact` (which the delegate tells itself) asked for it.
+ */
+export function runtimeCompaction(
+  event: Extract<Event, { kind: "compaction_started" | "compaction_ended" }>,
+): KernelEvents["compaction:runtime"] {
+  if (event.kind === "compaction_started")
+    return { phase: "start", reason: "threshold", at: event.receivedAt };
+  return {
+    phase: "end",
+    reason: "threshold",
+    at: event.receivedAt,
+    status:
+      event.outcome === "completed"
+        ? "completed"
+        : event.outcome === "failed"
+          ? "failed"
+          : "declined",
+    ...(event.reason === undefined ? {} : { error: event.reason }),
+  };
+}
+
 export interface TranslatorTarget {
   readonly runId: string;
   readonly emit: RunDelegateContext["emit"];
@@ -133,12 +168,15 @@ export function emptyUsage(): Usage {
   };
 }
 
-/** What the running total grew by: the usage of whatever happened in between. */
+/**
+ * What the running total grew by: the usage of whatever happened in between. A runtime that has not
+ * reported a total yet has said nothing, and that is told apart from zero (`unreportedUsage`).
+ */
 export function usageBetween(
   before: TokenTotals | undefined,
   after: TokenTotals | undefined,
 ): Usage {
-  if (after === undefined) return emptyUsage();
+  if (after === undefined) return unreportedUsage();
   const grew = (key: keyof TokenTotals): number =>
     Math.max(0, (after[key] ?? 0) - (before?.[key] ?? 0));
   const cacheRead = grew("cacheRead");
@@ -146,15 +184,20 @@ export function usageBetween(
   // oar counts cache reads and writes as part of input; eta counts them beside it.
   const input = Math.max(0, grew("input") - cacheRead - cacheWrite);
   const output = grew("output");
-  return {
-    ...emptyUsage(),
-    input,
-    output,
-    cacheRead,
-    cacheWrite,
-    ...(after.reasoning === undefined ? {} : { reasoning: grew("reasoning") }),
-    totalTokens: input + output + cacheRead + cacheWrite,
-  };
+  return withUsageEvidence(
+    {
+      ...emptyUsage(),
+      input,
+      output,
+      cacheRead,
+      cacheWrite,
+      ...(after.reasoning === undefined
+        ? {}
+        : { reasoning: grew("reasoning") }),
+      totalTokens: input + output + cacheRead + cacheWrite,
+    },
+    after,
+  );
 }
 
 /** A call's arguments as an object: JSON when the runtime gave JSON, its words otherwise. */
@@ -196,14 +239,19 @@ export class Translator {
   readonly #identity: TranslatorIdentity;
   readonly #calls: HostCalls;
   #open: OpenMessage | undefined;
+  #hadMessage = false;
   readonly #pending = new Map<string, PendingCall>();
   /** The root call each runtime task belongs to, until that call's result is written. */
   readonly #tasks = new Map<string, string>();
+  /** Subagent calls started through an MCP gateway, keyed by child callId. */
+  readonly #childVia = new Map<string, string>();
   /** The running total the last message was charged up to. */
   #charged: TokenTotals | undefined;
   /** The running total the runtime reported last. */
   #reported: TokenTotals | undefined;
   #model: string;
+  readonly #claude: ClaudeTurnContext | undefined;
+  #claudeUsage: { seq: number; hasReading: boolean } | undefined;
 
   constructor(
     target: TranslatorTarget,
@@ -218,12 +266,17 @@ export class Translator {
     this.#calls = calls;
     this.#model = identity.model;
     this.#charged = charged;
-    this.#reported = charged;
+    this.#claude =
+      identity.provider === "claude" ? new ClaudeTurnContext() : undefined;
   }
 
   /** The total charged so far, for the next run of the same runtime session to start from. */
   get charged(): TokenTotals | undefined {
     return this.#charged;
+  }
+
+  seeRaw(record: RawEvent): void {
+    this.#claude?.see(record);
   }
 
   see(event: Event): void {
@@ -271,16 +324,96 @@ export class Translator {
       case "tool_call_progress":
         this.#progress(event.callId, event);
         break;
-      case "usage":
+      case "compaction_started":
+      case "compaction_ended":
+        this.#observe(event, null, null, "compacted");
+        this.#target.emit("compaction:runtime", runtimeCompaction(event));
+        break;
+      case "usage": {
+        const context = event.usage.context;
+        const hasReading =
+          context !== undefined &&
+          context.tokens !== null &&
+          context.tokens !== 0;
+        if (this.#claude) this.#claudeUsage = { seq: event.seq, hasReading };
+        if (context && (this.#claude === undefined || hasReading)) {
+          const { tokens, contextWindow, percent } = context;
+          // Without last, OAR leaves the Codex window null and only has cumulative input.
+          const used =
+            this.#identity.provider === "codex" && contextWindow === null
+              ? null
+              : tokens;
+          const inconsistent =
+            percent !== null &&
+            used !== null &&
+            contextWindow !== null &&
+            contextWindow > 0 &&
+            Math.round(percent) !== Math.round((100 * used) / contextWindow);
+          this.#observe(
+            event,
+            used,
+            contextWindow,
+            inconsistent ? "inconsistent" : undefined,
+          );
+        }
         if (event.usage.tokens !== undefined)
           this.#reported = event.usage.tokens;
         break;
+      }
+      case "turn_ended": {
+        const result = this.#claude?.result(event.seq);
+        const usage =
+          this.#claudeUsage?.seq === event.seq ? this.#claudeUsage : undefined;
+        if (
+          (result || usage) &&
+          !usage?.hasReading &&
+          event.outcome.kind === "completed"
+        ) {
+          if (result?.reading && result.model === this.#model)
+            this.#observe(event, result.reading.used, result.reading.window);
+          else this.#observe(event, null, null, "missing");
+        }
+        break;
+      }
       case "model":
-        this.#model = event.model;
+        if (this.#model !== event.model) {
+          this.#model = event.model;
+          this.#observe(event, null, null, "model");
+        }
         break;
       default:
         break;
     }
+  }
+
+  #takeUsage(): Usage {
+    const report = this.#reported;
+    if (!report) return unreportedUsage();
+    const usage = usageBetween(this.#charged, report);
+    // Optional counters may disappear temporarily. Keep their last charged baseline.
+    this.#charged = { ...this.#charged, ...report };
+    this.#reported = undefined;
+    return usage;
+  }
+
+  #observe(
+    event: Event,
+    used: number | null,
+    window: number | null,
+    reason?: "compacted" | "model" | "inconsistent" | "missing",
+  ): void {
+    this.#target.emit("context:observed", {
+      runId: this.#target.runId,
+      nativeSessionId: event.sessionId,
+      model: this.#model,
+      observedAt: event.receivedAt,
+      ...(event.kind === "compaction_ended" && event.outcome === "completed"
+        ? { compactedAt: event.receivedAt }
+        : {}),
+      used,
+      window,
+      ...(reason ? { reason } : {}),
+    });
   }
 
   /**
@@ -288,6 +421,12 @@ export class Translator {
    * gets a result that says so, or the transcript would hold a call nobody answered.
    */
   finish(outcome: "completed" | "aborted" | "failed", error?: string): void {
+    this.#claude?.reset();
+    this.#claudeUsage = undefined;
+    this.#childVia.clear();
+    if (!this.#open && (this.#reported || !this.#hadMessage))
+      this.#target.emit("usage:detached", { usage: this.#takeUsage() });
+    this.#hadMessage = false;
     this.#close(
       outcome === "aborted"
         ? "aborted"
@@ -328,6 +467,7 @@ export class Translator {
       }
       this.#close("stop");
     }
+    this.#hadMessage = true;
     this.#target.noteTurn();
     const turnId = crypto.randomUUID();
     const message: AssistantMessage = {
@@ -429,8 +569,14 @@ export class Translator {
 
   #callStarted(callId: string, tool: string, input: string | undefined): void {
     const open = this.#ensure(undefined);
-    const args = argumentsOf(input);
-    const name = this.#calls.hostTool(callId, tool) ?? tool;
+    const raw = argumentsOf(input);
+    const gateway = this.#calls.gateway(tool, raw);
+    const host =
+      gateway === undefined ? this.#calls.hostTool(callId, tool) : undefined;
+    const name = gateway?.name ?? host ?? tool;
+    const args =
+      gateway?.args ??
+      (host !== undefined ? this.#calls.normalizeArgs(raw) : raw);
     open.message.content.push({
       type: "toolCall",
       id: callId,
@@ -443,6 +589,8 @@ export class Translator {
       turnId: open.turnId,
       startedAt: Date.now(),
       children: [],
+      ...(gateway === undefined ? {} : { via: tool }),
+      ...(host === undefined ? {} : { host: true }),
     });
     this.#update({
       type: "toolcall_start",
@@ -473,9 +621,29 @@ export class Translator {
   }
 
   #callInput(callId: string, input: string): void {
-    const args = argumentsOf(input);
     const pending = this.#pending.get(callId);
-    if (pending !== undefined) pending.args = args;
+    const raw = argumentsOf(input);
+    const via =
+      pending === undefined || pending.host === true
+        ? undefined
+        : (pending.via ?? pending.name);
+    const gateway =
+      via === undefined ? undefined : this.#calls.gateway(via, raw);
+    const args =
+      gateway !== undefined
+        ? gateway.args
+        : pending?.via !== undefined
+          ? pending.args
+          : pending?.host === true
+            ? this.#calls.normalizeArgs(raw)
+            : raw;
+    if (pending !== undefined) {
+      if (gateway !== undefined) {
+        pending.via ??= via;
+        pending.name = gateway.name;
+      }
+      pending.args = args;
+    }
     const open = this.#open;
     const index = this.#callIndex(callId);
     if (open === undefined || index < 0) return;
@@ -483,6 +651,7 @@ export class Translator {
       Block,
       { type: "toolCall" }
     >;
+    if (gateway !== undefined) block.name = gateway.name;
     block.arguments = args;
     this.#update({
       type: "toolcall_end",
@@ -494,7 +663,7 @@ export class Translator {
 
   #callEnded(
     callId: string,
-    content: readonly ToolOutputPart[] | undefined,
+    said: readonly ToolOutputPart[] | undefined,
     failed: boolean,
     exitCode: number | null | undefined,
   ): void {
@@ -502,6 +671,11 @@ export class Translator {
     if (this.#callIndex(callId) >= 0) this.#close("toolUse");
     const call = this.#pending.get(callId);
     if (call === undefined) return;
+    // A host tool called through the runtime's gateway answers as the host tool.
+    const content =
+      call.via === undefined || said === undefined
+        ? said
+        : this.#calls.gatewayResult(said);
     const other = (content ?? []).flatMap((part) =>
       part.type === "other" ? [part.value] : [],
     );
@@ -633,13 +807,22 @@ export class Translator {
     };
     switch (event.kind) {
       case "tool_call_started": {
+        const gateway = this.#calls.gateway(
+          event.tool,
+          argumentsOf(event.input),
+        );
+        if (gateway !== undefined) this.#childVia.set(event.callId, event.tool);
         const name =
-          this.#calls.hostTool(event.callId, event.tool) ?? event.tool;
+          gateway?.name ??
+          this.#calls.hostTool(event.callId, event.tool) ??
+          event.tool;
+        const input =
+          gateway !== undefined ? JSON.stringify(gateway.args) : event.input;
         add({
           kind: "tool",
           id: event.callId,
           name,
-          ...(event.input === undefined ? {} : { input: event.input }),
+          ...(input === undefined ? {} : { input }),
           status: "running",
         });
         this.#target.emit("tool:update", {
@@ -651,7 +834,7 @@ export class Translator {
             content: [
               {
                 type: "text",
-                text: `→ ${name}${event.input === undefined ? "" : ` ${event.input}`}`,
+                text: `→ ${name}${input === undefined ? "" : ` ${input}`}`,
               },
             ],
           },
@@ -660,7 +843,17 @@ export class Translator {
       }
       case "tool_call_input": {
         const step = toolStep(event.callId);
-        if (step !== undefined) step.input = event.input;
+        if (step !== undefined) {
+          const via = this.#childVia.get(event.callId) ?? step.name;
+          const gateway = this.#calls.gateway(via, argumentsOf(event.input));
+          if (gateway !== undefined) {
+            this.#childVia.set(event.callId, via);
+            step.name = gateway.name;
+            step.input = JSON.stringify(gateway.args);
+          } else {
+            step.input = event.input;
+          }
+        }
         break;
       }
       case "tool_call_input_delta": {
@@ -671,6 +864,7 @@ export class Translator {
       }
       case "tool_call_ended": {
         const step = toolStep(event.callId);
+        this.#childVia.delete(event.callId);
         if (step === undefined) break;
         // A subagent's call to a host tool spends its answer; a step has no details to put it on.
         this.#calls.take(
@@ -716,8 +910,7 @@ export class Translator {
         ? "toolUse"
         : stopReason;
     if (errorMessage !== undefined) message.errorMessage = errorMessage;
-    message.usage = usageBetween(this.#charged, this.#reported);
-    this.#charged = this.#reported;
+    message.usage = this.#takeUsage();
     this.#update(
       message.stopReason === "error" || message.stopReason === "aborted"
         ? { type: "error", reason: message.stopReason, error: message }

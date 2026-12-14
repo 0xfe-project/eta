@@ -1,65 +1,125 @@
 /**
- * The `memory` target: what the memory sidecar remembers for each agent.
- *
- * It exists only when the host was given a sidecar to talk to, and has no state of its own: the
- * sidecar is the store, so these are plain calls that pass through. An agent's own sessions reach
- * the same memories through its `remember`, `recall` and `forget` tools; this is the user's view
- * of them.
+ * Shared wire contracts for layered memory governance: settings, inspection
+ * views across hot/topics/journal/archive tiers, and manual consolidation.
  */
-import type { CallFrame } from "@eta/client-wire-proto";
 
-/** How a memory came to be: extracted from a finished turn, or written by the agent or the user. */
-export type MemorySource = "conversation" | "agent" | "user";
+export const MEMORY_TRASH_DAYS = {
+  min: 1,
+  max: 365,
+  default: 30,
+} as const;
 
-export interface MemoryView {
+export interface MemoryGovernanceSettings {
+  /** Automatically consolidate hot MEMORY.md when writes exceed soft cap (default: true). */
+  autoConsolidate: boolean;
+  /** Retention window in days for soft-deleted `memory/_archive/` entries (default: 30). */
+  trashDays: number;
+}
+
+export type MemoryGovernanceScope = "project" | "agent";
+
+export type MemoryGovernanceTier = "core" | "topic" | "journal" | "archive";
+
+export type MemoryGovernanceSection = "decision" | "preference" | "lesson";
+
+export interface MemoryTopicSummaryView {
+  slug: string;
+  title: string;
+  updated: string;
+  triggers: string[];
+  summary: string;
+  count: number;
+}
+
+export interface MemoryEntryView {
   id: string;
+  num: number;
+  tier: MemoryGovernanceTier;
+  topic?: string;
+  month?: string;
+  section: MemoryGovernanceSection;
   text: string;
-  /** Relevance to the query, on search results only. */
-  score: number | null;
-  /** Epoch milliseconds, when the sidecar recorded it. */
-  createdAt: number | null;
-  /** Null on memories from before sources were recorded. */
-  source: MemorySource | null;
-  /** The conversation it was remembered in, when it was. */
-  conversationId: string | null;
-  /** Set when Captain soft-deleted the memory. */
-  deletedAt: number | null;
-  /** Who deleted it, when recorded. */
-  deletedBy: string | null;
+  date?: string;
+  author?: string;
+  archivedAt?: string;
+  archivedBy?: string;
+  archiveReason?: string;
+}
+
+export interface MemoryScopeOverviewView {
+  scope: MemoryGovernanceScope;
+  /** Project id (for `project` scope) or agent id (for `agent` scope). */
+  id: string;
+  name: string;
+  mainPath: string;
+  isV2: boolean;
+  hotChars: number;
+  hotCap: number;
+  softCap: number;
+  needsConsolidation: boolean;
+  pinned: string[];
+  core: MemoryEntryView[];
+  topics: MemoryTopicSummaryView[];
+  journalMonths: string[];
+  archivedCount: number;
+}
+
+export interface MemoryInspectResult {
+  overview: MemoryScopeOverviewView;
+  /** Entries of the requested `topic`, when `topic` was supplied. */
+  topicEntries?: MemoryEntryView[];
+  /** Entries of the requested `month`, when `month` was supplied. */
+  journalEntries?: MemoryEntryView[];
+  /** Search hits when `query` was supplied. */
+  searchHits?: { entry: MemoryEntryView; score: number }[];
+  /** Archived entries when `includeArchived` was true. */
+  archived?: MemoryEntryView[];
+}
+
+export interface MemoryConsolidateResultView {
+  ran: boolean;
+  reason?: string;
+  beforeChars: number;
+  afterChars: number;
+  keptInCore: number;
+  movedToTopics: number;
+  movedToJournal: number;
+  archived: number;
+  prunedArchive: number;
+  indexLines: number;
 }
 
 export const MEMORY_ACTIONS = [
-  "list",
-  "remember",
-  "forget",
+  "setSettings",
+  "inspect",
+  "consolidate",
+  "archive",
   "restore",
 ] as const;
+
 export type MemoryAction = (typeof MEMORY_ACTIONS)[number];
 
+export type MemoryTargetArgs =
+  | { scope: "project"; projectId: string }
+  | { scope: "agent"; agentId: string };
+
 export interface MemoryArgs {
-  /** Newest first; with a `query`, the ones matching it, best first. */
-  list: {
-    agentId: string;
+  setSettings: Partial<MemoryGovernanceSettings>;
+  inspect: MemoryTargetArgs & {
+    topic?: string;
+    month?: string;
     query?: string;
-    source?: MemorySource;
-    conversationId?: string;
-    includeDeleted?: boolean;
+    includeArchived?: boolean;
   };
-  /** The user adds one by hand. */
-  remember: { agentId: string; text: string };
-  forget: { agentId: string; id: string };
-  restore: { agentId: string; id: string };
+  consolidate: MemoryTargetArgs & { force?: boolean };
+  archive: MemoryTargetArgs & { id: string; reason?: string };
+  restore: MemoryTargetArgs & { id: string };
 }
+
 export interface MemoryResults {
-  list: { memories: MemoryView[] };
-  remember: { memory: MemoryView };
-  forget: { id: string };
-  restore: { id: string };
+  setSettings: { settings: MemoryGovernanceSettings };
+  inspect: MemoryInspectResult;
+  consolidate: MemoryConsolidateResultView;
+  archive: { entry: MemoryEntryView };
+  restore: { entry: MemoryEntryView };
 }
-export type MemoryCall = {
-  [A in MemoryAction]: Omit<CallFrame, "target" | "action" | "args"> & {
-    target: "memory";
-    action: A;
-    args: MemoryArgs[A];
-  };
-}[MemoryAction];

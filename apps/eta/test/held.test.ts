@@ -3,13 +3,33 @@
  * conversation yet: it waits, it is shown above the box, and it can be taken back. Until the lane
  * picks it up nothing about it is in the record.
  */
-import type { SteerHeldResult } from "@eta/client-contracts";
+import type { AttachmentView } from "@eta/client-contracts";
 import type { World } from "./support/world";
+import { Buffer } from "node:buffer";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { holdNextDelivery, uploadNote } from "./support/briefing";
 import { until } from "./support/client";
 import { gate, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
+
+async function upload(
+  w: World,
+  conversationId: string,
+  text: string,
+  name = "notes.txt",
+): Promise<AttachmentView> {
+  const result = (await w.client.call("conversations", "attach", {
+    conversationId,
+    uploadId: crypto.randomUUID(),
+    name,
+    contentType: "text/plain",
+    index: 0,
+    last: true,
+    data: Buffer.from(text, "utf8").toString("base64"),
+  })) as { attachment: AttachmentView | null };
+  return result.attachment!;
+}
 
 /** One agent who is the project's steward, and a conversation she is in. */
 async function ada(w: World) {
@@ -53,6 +73,38 @@ describe("一条消息在送达之前", () => {
       true,
     );
     expect(w.held(group.id)).toEqual([]);
+  });
+
+  it("在自己那一轮里 Captain 派给忙碌 agent 的消息，排到之后也进对话、不再 held", async () => {
+    const first = gate();
+    const { models } = scriptedModels(async (request) => {
+      if (request.agent === "Ada" && request.index === 0) {
+        await first.opened;
+        return say("on it");
+      }
+      return say("checked the changelog");
+    });
+    const w = await world({ models, captain: true });
+    const { agent, group } = await ada(w);
+
+    const one = await w.send(group.id, "write the report");
+    await w.settled(group.id, one.replies[0]!.id, ["working"]);
+    // From inside a Captain turn the assignment carries that turn's root, not its own id.
+    const assigned = await w.host.product.captain.assign({
+      conversationId: group.id,
+      text: "Please also check the changelog.",
+      agentIds: [agent.id],
+      rootMessageId: one.message.id,
+    });
+    await until(() => w.held(group.id).length === 1);
+    expect(w.held(group.id)[0]!.author).toBe("captain");
+
+    first.open();
+    await w.settled(group.id, assigned.replyIds[0]!, ["done"]);
+    expect(w.held(group.id)).toEqual([]);
+    expect(
+      w.rows(group.id).find((row) => row.id === assigned.messageId)?.data.held,
+    ).toBeUndefined();
   });
 
   it("拉回：删掉那条等待中的消息和它的回复，对话里从头到尾没有它", async () => {
@@ -119,271 +171,175 @@ describe("一条消息在送达之前", () => {
       true,
     );
   });
-});
 
-const steerHeld = async (w: World, conversationId: string, messageId: string) =>
-  (await w.client.call("conversations", "steerHeld", {
-    conversationId,
-    messageId,
-  })) as SteerHeldResult;
-
-describe("插入当前这一轮（steerHeld）", () => {
-  it("还在排队时：并入正在进行的回复，不再有第二条回复，模型读到了它", async () => {
+  it("拉回带附件的等待消息后，可以用同一个附件重新发送", async () => {
     const first = gate();
     const { models, requests } = scriptedModels(async (request) => {
       if (request.index === 0) {
         await first.opened;
         return say("on it");
       }
-      return say("now with your correction");
-    });
-    const w = await world({ models });
-    const { agent, group } = await ada(w);
-
-    const one = await w.send(group.id, "write the report");
-    const reply = one.replies[0]!;
-    await w.settled(group.id, reply.id, ["working"]);
-    await until(() => requests.length === 1);
-    const two = await w.send(group.id, "make it shorter");
-    await until(() => w.held(group.id).length === 1);
-
-    const steered = await steerHeld(w, group.id, two.message.id);
-    expect(steered).toMatchObject({
-      steered: true,
-      joined: [agent.id],
-      replies: [],
-      dropped: [two.replies[0]!.id],
-    });
-    // A message of the conversation now, marked the way a `/steer` is.
-    expect(steered.message?.data).toMatchObject({
-      joined: [agent.id],
-      woke: [],
-    });
-    expect(steered.message?.data.held).toBeUndefined();
-    await until(() => w.held(group.id).length === 0);
-    expect(w.rows(group.id).some((row) => row.id === two.message.id)).toBe(
-      true,
-    );
-
-    first.open();
-    const done = await w.settled(group.id, reply.id);
-    expect(done.text).toBe("now with your correction");
-    // The queued reply it had went: one answer for the whole exchange.
-    expect(
-      w.rows(group.id).filter((row) => row.author === "agent"),
-    ).toHaveLength(1);
-    expect(requests).toHaveLength(2);
-    expect(requests[1]!.transcript.join("\n")).toContain("make it shorter");
-    // Sent once: the words reached the model in one request and nowhere else.
-    expect(
-      requests.filter((request) =>
-        request.transcript.join("\n").includes("make it shorter"),
-      ),
-    ).toHaveLength(1);
-  });
-
-  it("已经被读走了：不再插入，不重复发送，告诉调用方 taken", async () => {
-    const first = gate();
-    const second = gate();
-    const { models, requests } = scriptedModels(async (request) => {
-      if (request.index === 0) {
-        await first.opened;
-        return say("on it");
-      }
-      await second.opened;
-      return say("the summary");
+      return say("got the file");
     });
     const w = await world({ models });
     const { group } = await ada(w);
 
     const one = await w.send(group.id, "write the report");
     await w.settled(group.id, one.replies[0]!.id, ["working"]);
-    const two = await w.send(group.id, "and the summary");
-    await until(() => w.held(group.id).length === 1);
 
-    // The turn ends and the lane reads the next message before the click lands.
-    first.open();
-    await w.settled(group.id, two.replies[0]!.id, ["working"]);
-    await until(() => requests.length === 2);
-    expect(w.held(group.id)).toEqual([]);
+    try {
+      const file = await upload(w, group.id, "quarterly numbers", "report.txt");
+      const held = await w.send(group.id, "read this", {
+        clientId: crypto.randomUUID(),
+        attachments: [file.id],
+      });
+      await until(() => w.held(group.id).length === 1);
 
-    const steered = await steerHeld(w, group.id, two.message.id);
-    expect(steered).toMatchObject({
-      steered: false,
-      reason: "taken",
-      joined: [],
-      dropped: [],
-    });
-    second.open();
-    await w.settled(group.id, two.replies[0]!.id);
-    // Still one copy of the words, answered once.
-    expect(
-      w.rows(group.id).filter((row) => row.text === "and the summary"),
-    ).toHaveLength(1);
-    expect(requests).toHaveLength(2);
+      const recalled = (await w.client.call("conversations", "recall", {
+        conversationId: group.id,
+        messageId: held.message.id,
+      })) as { recalled: boolean };
+      expect(recalled.recalled).toBe(true);
+
+      // Pulled back into the composer and sent again with a new clientId, naming the same attachment.
+      const resent = await w.send(group.id, "read this carefully", {
+        clientId: crypto.randomUUID(),
+        attachments: [file.id],
+      });
+      await until(() => w.held(group.id).length === 1);
+
+      first.open();
+      await w.settled(group.id, resent.replies[0]!.id, ["done"]);
+      expect(requests).toHaveLength(2);
+      expect(requests[1]!.transcript.join("\n")).toContain("report.txt");
+      expect(w.row(group.id, resent.message.id)?.data.attachments).toEqual([
+        expect.objectContaining({ id: file.id, name: "report.txt" }),
+      ]);
+    } finally {
+      first.open();
+    }
   });
 
-  it("插入时这一轮刚好结束：退回成一条独立的回复，答案写得回来，只发一次", async () => {
-    const first = gate();
-    const { models, requests } = scriptedModels(async (request) => {
-      if (request.index === 0) {
-        await first.opened;
-        return say("on it");
-      }
-      return say("the summary");
-    });
-    const w = await world({ models });
-    const { agent, group } = await ada(w);
-
-    const one = await w.send(group.id, "write the report");
-    await w.settled(group.id, one.replies[0]!.id, ["working"]);
-    await until(() => requests.length === 1);
-    const note = await uploadNote(w.client, group.id);
-    const two = await w.send(group.id, "and the summary", {
-      attachments: [note],
-    });
-    await until(() => w.held(group.id).length === 1);
-
-    // Joinable when the click lands; the turn ends while the briefing puts the file in place.
-    const hold = holdNextDelivery();
-    const steering = steerHeld(w, group.id, two.message.id);
-    await hold.reached;
-    first.open();
-    expect((await w.settled(group.id, one.replies[0]!.id)).text).toBe("on it");
-    hold.release();
-    const steered = await steering;
-
-    expect(steered).toMatchObject({
-      steered: false,
-      reason: "ended",
-      joined: [],
-      dropped: [two.replies[0]!.id],
-    });
-    expect(steered.replies).toHaveLength(1);
-    expect(steered.message?.data).toMatchObject({
-      joined: [],
-      woke: [agent.id],
-    });
-    const own = await w.settled(group.id, steered.replies[0]!.id);
-    expect(own).toMatchObject({ status: "done", text: "the summary" });
-    // One copy of the words, read by the model once.
-    expect(
-      w.rows(group.id).filter((row) => row.text === "and the summary"),
-    ).toHaveLength(1);
-    expect(requests).toHaveLength(2);
-    expect(
-      requests.filter((request) =>
-        request.transcript.join("\n").includes("and the summary"),
-      ),
-    ).toHaveLength(1);
-  });
-
-  it("好几个智能体在回复：和 /steer 一样，并入每一个正在进行的回复", async () => {
-    const gates = { Ada: gate(), Bo: gate() };
-    const { models, requests } = scriptedModels(async (request) => {
-      const name = request.agent as "Ada" | "Bo";
-      if (!request.transcript.join("\n").includes("both of you")) {
-        await gates[name].opened;
-        return say(`${name} on it`);
-      }
-      if (!request.transcript.join("\n").includes("also check Safari"))
-        await gates[name].opened;
-      return say(`${name} with Safari`);
-    });
-    const w = await world({ models });
-    const ada = await w.agent("Ada");
-    const bo = await w.agent("Bo");
-    const project = await w.project();
-    const group = await w.group(project.id, [ada.id, bo.id]);
-    await w.watch(group.id);
-
-    const one = await w.send(group.id, "both of you", {
-      mentions: [ada.id, bo.id],
-    });
-    expect(one.replies).toHaveLength(2);
-    for (const reply of one.replies)
-      await w.settled(group.id, reply.id, ["working"]);
-    await until(() => requests.length === 2);
-    const two = await w.send(group.id, "also check Safari", {
-      mentions: [ada.id, bo.id],
-    });
-    await until(() => w.held(group.id).length === 1);
-
-    const steered = await steerHeld(w, group.id, two.message.id);
-    expect(steered.steered).toBe(true);
-    expect([...steered.joined].sort()).toEqual([ada.id, bo.id].sort());
-    expect(steered.dropped).toHaveLength(2);
-
-    gates.Ada.open();
-    gates.Bo.open();
-    for (const reply of one.replies) await w.settled(group.id, reply.id);
-    expect(
-      w.rows(group.id).filter((row) => row.author === "agent"),
-    ).toHaveLength(2);
-  });
-
-  it("早已送达的消息：不是排队中的，什么都不再发", async () => {
-    const { models } = scriptedModels(async () => say("done"));
-    const w = await world({ models });
-    const { group } = await ada(w);
-    const sent = await w.send(group.id, "write the report");
-    await w.settled(group.id, sent.replies[0]!.id);
-    const steered = await steerHeld(w, group.id, sent.message.id);
-    // Delivered long ago: it is a message, and nothing is said again.
-    expect(steered).toMatchObject({ steered: false, reason: "taken" });
-  });
-
-  it("没有可以插入的回复（那一轮正在停下）：返回 idle，消息原样排着，什么都没发", async () => {
-    const first = gate();
-    const { models, requests } = scriptedModels(async (request) => {
-      // Deaf to the abort: the reply stays `stopping` until the gate opens.
-      if (request.index === 0) await first.opened;
-      return say("done");
-    });
-    const w = await world({ models });
-    const { group } = await ada(w);
-
-    const one = await w.send(group.id, "write the report");
-    await w.settled(group.id, one.replies[0]!.id, ["working"]);
-    await until(() => requests.length === 1);
-    const two = await w.send(group.id, "and the summary");
-    await until(() => w.held(group.id).length === 1);
-    await w.client.call("conversations", "stop", {
-      conversationId: group.id,
-      messageId: one.replies[0]!.id,
-    });
-    await w.settled(group.id, one.replies[0]!.id, ["stopping"]);
-
-    const steered = await steerHeld(w, group.id, two.message.id);
-    expect(steered).toMatchObject({
-      steered: false,
-      reason: "idle",
-      joined: [],
-      dropped: [],
-    });
-    expect(w.held(group.id).map((row) => row.id)).toEqual([two.message.id]);
-    expect(requests).toHaveLength(1);
-    first.open();
-  });
-
-  it("别的会话的消息：是一次错误的调用，不说成被读走了", async () => {
+  it("拉回带附件的等待消息后，可以从未发送列表移除该附件", async () => {
     const first = gate();
     const { models } = scriptedModels(async (request) => {
-      if (request.index === 0) await first.opened;
+      if (request.index === 0) {
+        await first.opened;
+        return say("on it");
+      }
       return say("done");
     });
     const w = await world({ models });
-    const { project, agent, group } = await ada(w);
-    const other = await w.group(project.id, [agent.id]);
+    const { group } = await ada(w);
+
     const one = await w.send(group.id, "write the report");
     await w.settled(group.id, one.replies[0]!.id, ["working"]);
-    const two = await w.send(group.id, "and the summary");
-    await until(() => w.held(group.id).length === 1);
 
-    await expect(steerHeld(w, other.id, two.message.id)).rejects.toThrow(
-      /in this conversation/,
-    );
-    expect(w.held(group.id).map((row) => row.id)).toEqual([two.message.id]);
-    first.open();
+    try {
+      const file = await upload(w, group.id, "temporary note", "draft.txt");
+      const stored = join(
+        w.host.dataDir,
+        "attachments",
+        group.id,
+        `${file.id}-draft.txt`,
+      );
+      expect(existsSync(stored)).toBe(true);
+
+      const held = await w.send(group.id, "ignore later", {
+        attachments: [file.id],
+      });
+      await until(() => w.held(group.id).length === 1);
+
+      const recalled = (await w.client.call("conversations", "recall", {
+        conversationId: group.id,
+        messageId: held.message.id,
+      })) as { recalled: boolean };
+      expect(recalled.recalled).toBe(true);
+
+      const removed = (await w.client.call("conversations", "unattach", {
+        conversationId: group.id,
+        attachmentId: file.id,
+      })) as { removed: boolean };
+      expect(removed.removed).toBe(true);
+      expect(existsSync(stored)).toBe(false);
+
+      first.open();
+      await w.settled(group.id, one.replies[0]!.id, ["done"]);
+    } finally {
+      first.open();
+    }
+  });
+
+  it("已送达消息或跨会话召回失败时，不会释放附件", async () => {
+    const first = gate();
+    const { models } = scriptedModels(async (request) => {
+      if (request.index === 0) {
+        await first.opened;
+        return say("on it");
+      }
+      return say("done");
+    });
+    const w = await world({ models });
+    const { agent, project, group } = await ada(w);
+    const other = await w.group(project.id, [agent.id], "Other");
+    await w.watch(other.id);
+
+    const deliveredFile = await upload(w, group.id, "sent already", "sent.txt");
+    const one = await w.send(group.id, "write the report", {
+      attachments: [deliveredFile.id],
+    });
+    await w.settled(group.id, one.replies[0]!.id, ["working"]);
+
+    try {
+      const heldFile = await upload(w, group.id, "still waiting", "queued.txt");
+      const two = await w.send(group.id, "queued message", {
+        attachments: [heldFile.id],
+      });
+      await until(() => w.held(group.id).length === 1);
+
+      // Recalling a delivered message fails and leaves its attachment claimed.
+      const recalledDelivered = (await w.client.call(
+        "conversations",
+        "recall",
+        {
+          conversationId: group.id,
+          messageId: one.message.id,
+        },
+      )) as { recalled: boolean };
+      expect(recalledDelivered.recalled).toBe(false);
+      expect(
+        (
+          (await w.client.call("conversations", "unattach", {
+            conversationId: group.id,
+            attachmentId: deliveredFile.id,
+          })) as { removed: boolean }
+        ).removed,
+      ).toBe(false);
+
+      // Recalling with the wrong conversationId fails and leaves the held message and attachment intact.
+      const recalledWrongConversation = (await w.client.call(
+        "conversations",
+        "recall",
+        {
+          conversationId: other.id,
+          messageId: two.message.id,
+        },
+      )) as { recalled: boolean };
+      expect(recalledWrongConversation.recalled).toBe(false);
+      expect(w.held(group.id)).toHaveLength(1);
+      expect(
+        (
+          (await w.client.call("conversations", "unattach", {
+            conversationId: group.id,
+            attachmentId: heldFile.id,
+          })) as { removed: boolean }
+        ).removed,
+      ).toBe(false);
+
+      first.open();
+      await w.settled(group.id, two.replies[0]!.id, ["done"]);
+    } finally {
+      first.open();
+    }
   });
 });

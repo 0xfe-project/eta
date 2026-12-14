@@ -10,6 +10,8 @@ import type {
 } from "@eta/client-contracts";
 import type { World } from "./support/world";
 import { describe, expect, it } from "vitest";
+import { SettingStore } from "../src/settings/store";
+import { TaskDraftExpirer } from "../src/tasks/draft-timeout";
 import { until } from "./support/client";
 import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
@@ -162,6 +164,10 @@ describe("a task draft", () => {
     );
     expect(first.task.number).toBe(1);
     const bola = await w.agent("Bola");
+    await w.client.call("conversations", "invite", {
+      conversationId: group.id,
+      agentId: bola.id,
+    });
     // The draft comes through the agent tool, as it would in a real conversation.
     const draft2 = w.host.product.board.draft({
       conversationId: group.id,
@@ -198,6 +204,10 @@ describe("a task draft", () => {
     // #44: a draft named its assignee `林老师`, the row kept the name, and no run could find it.
     const { w, ada, group } = await drafted();
     const lin = await w.agent("林老师");
+    await w.client.call("conversations", "invite", {
+      conversationId: group.id,
+      agentId: lin.id,
+    });
     const draft = w.host.product.board.draft({
       conversationId: group.id,
       agentId: ada.id,
@@ -245,6 +255,82 @@ describe("a task draft", () => {
     ).toHaveLength(1);
   });
 
+  it("refuses assignees outside the group or Captain on draft and re-checks membership at confirmation", async () => {
+    const w = await world({ captain: true, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const bola = await w.agent("Bola");
+    const outsider = await w.agent("Outsider");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id, bola.id], "scoped-draft");
+    const captain = (await w.client.call("captain", "ensure", {})) as {
+      identity: { agentId: string };
+    };
+
+    expect(() =>
+      w.host.product.board.draft({
+        conversationId: group.id,
+        agentId: ada.id,
+        draft: {
+          title: "Outsider work",
+          goal: "Blocked",
+          acceptance: "Never drafted",
+          workspace: "local",
+          assignee: outsider.id,
+        },
+      }),
+    ).toThrow(/not a member of group "scoped-draft"/);
+
+    for (const target of [captain.identity.agentId, "Captain"])
+      expect(() =>
+        w.host.product.board.draft({
+          conversationId: group.id,
+          agentId: ada.id,
+          draft: {
+            title: "Captain work",
+            goal: "Blocked",
+            acceptance: "Never drafted",
+            workspace: "local",
+            assignee: target,
+          },
+        }),
+      ).toThrow(/Captain cannot be assigned/);
+
+    // Valid draft for Bola, then Bola leaves the group before user confirms.
+    const assignedDraft = w.host.product.board.draft({
+      conversationId: group.id,
+      agentId: ada.id,
+      draft: {
+        title: "For Bola",
+        goal: "Needs member",
+        acceptance: "Checks on confirm",
+        workspace: "local",
+        assignee: bola.id,
+      },
+    });
+    // Self-assigned draft by Bola as well, before Bola leaves.
+    const selfDraft = w.host.product.board.draft({
+      conversationId: group.id,
+      agentId: bola.id,
+      draft: {
+        title: "Self draft",
+        goal: "Needs member",
+        acceptance: "Checks on confirm",
+        workspace: "local",
+      },
+    });
+    await w.client.call("conversations", "remove", {
+      conversationId: group.id,
+      agentId: bola.id,
+    });
+
+    await expect(confirm(w, group.id, assignedDraft.id)).rejects.toThrow(
+      /not a member of group "scoped-draft"/,
+    );
+    await expect(confirm(w, group.id, selfDraft.id)).rejects.toThrow(
+      /no longer a member of group "scoped-draft"/,
+    );
+  });
+
   it("confirms once: a second confirm, edited or not, is the same task", async () => {
     const { w, group, draft } = await drafted();
     const first = await confirm(w, group.id, draft.id);
@@ -262,6 +348,111 @@ describe("a task draft", () => {
     expect(
       w.host.db.query("SELECT COUNT(*) AS n FROM task_activity").get(),
     ).toEqual({ n: 1 });
+  });
+
+  it("is discarded once: no task, the row stays marked, and it cannot be confirmed", async () => {
+    const { w, group, draft } = await drafted();
+    const discard = (id: string) =>
+      w.client.call("tasks", "discardDraft", {
+        conversationId: group.id,
+        messageId: id,
+      }) as Promise<{ message: MessageView }>;
+    const { message } = await discard(draft.id);
+    expect(message).toMatchObject({
+      kind: "task_draft",
+      data: { discarded: true, turnMessageId: draft.data.turnMessageId },
+    });
+    expect(
+      w.rows(group.id).find((row) => row.id === draft.id)!.data.discarded,
+    ).toBe(true);
+    expect(w.host.db.query("SELECT COUNT(*) AS n FROM task").get()).toEqual({
+      n: 0,
+    });
+    await expect(discard(draft.id)).rejects.toThrow(/already discarded/);
+    await expect(confirm(w, group.id, draft.id)).rejects.toThrow(
+      /draft was discarded/,
+    );
+    expect(w.host.db.query("SELECT COUNT(*) AS n FROM task").get()).toEqual({
+      n: 0,
+    });
+  });
+
+  it("is not discarded once confirmed", async () => {
+    const { w, group, draft } = await drafted();
+    await confirm(w, group.id, draft.id);
+    await expect(
+      w.client.call("tasks", "discardDraft", {
+        conversationId: group.id,
+        messageId: draft.id,
+      }),
+    ).rejects.toThrow(/already confirmed/);
+  });
+
+  const decisions = (w: World, conversationId: string) =>
+    w
+      .rows(conversationId)
+      .filter(
+        (row) =>
+          row.kind === "system" && row.data.event === "task_draft_decided",
+      );
+
+  it("tells the agent that drafted it the task number once confirmed, and only once", async () => {
+    const { w, ada, group, draft } = await drafted();
+    expect(decisions(w, group.id)).toEqual([]);
+    const { task } = await confirm(w, group.id, draft.id);
+    await confirm(w, group.id, draft.id);
+    const told = decisions(w, group.id);
+    expect(told).toHaveLength(1);
+    expect(told[0]!.text).toContain("Fix login");
+    expect(told[0]!.text).toContain(`created as task #${task.number}`);
+    expect(told[0]!.data).toMatchObject({
+      draftId: draft.id,
+      agentId: ada.id,
+      outcome: "created",
+      taskId: task.id,
+      number: task.number,
+    });
+  });
+
+  it("tells the agent that drafted it the draft was discarded, and only once", async () => {
+    const { w, ada, group, draft } = await drafted();
+    const discard = () =>
+      w.client.call("tasks", "discardDraft", {
+        conversationId: group.id,
+        messageId: draft.id,
+      });
+    await discard();
+    await expect(discard()).rejects.toThrow(/already discarded/);
+    const told = decisions(w, group.id);
+    expect(told).toHaveLength(1);
+    expect(told[0]!.text).toContain("discarded, no task was made");
+    expect(told[0]!.data).toMatchObject({
+      agentId: ada.id,
+      outcome: "discarded",
+    });
+  });
+
+  it("tells nobody when a confirm fails", async () => {
+    const { w, group, draft } = await drafted();
+    await expect(
+      confirm(w, group.id, draft.id, { title: "  " }),
+    ).rejects.toThrow(/needs a title/);
+    await expect(
+      confirm(w, group.id, draft.id, { status: "finished" }),
+    ).rejects.toThrow(/status must be one of/);
+    expect(decisions(w, group.id)).toEqual([]);
+    expect(w.rows(group.id).find((row) => row.id === draft.id)?.kind).toBe(
+      "task_draft",
+    );
+  });
+
+  it("tells nobody when no agent is behind the draft", async () => {
+    const { w, group, draft } = await drafted();
+    w.host.db.run("UPDATE message SET agent_id = NULL WHERE id = ?", [
+      draft.id,
+    ]);
+    await confirm(w, group.id, draft.id);
+    expect(decisions(w, group.id)).toEqual([]);
   });
 
   it("is refused when the row is not a draft of that conversation", async () => {
@@ -376,5 +567,88 @@ describe("a task card", () => {
       "message",
       "task_draft",
     ]);
+  });
+
+  it("publishes pending drafts on the eager tasks target across draft, confirm, discard, and timeout", async () => {
+    let seq = 0;
+    const { models } = scriptedModels((request) => {
+      if (request.lastRole === "toolResult") return say("Drafted.");
+      seq += 1;
+      return call("draft_task", {
+        title: `Draft ${seq}`,
+        goal: "Verify tasks.drafts live section",
+        decided: "Keep test minimal",
+        acceptance: "Draft appears and clears live",
+      });
+    });
+    const w = await world({ models, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id], "drafts-live");
+    await w.watch(group.id);
+    w.client.subscribe("tasks");
+
+    await until(
+      () => w.client.section<MessageView[]>("tasks", "drafts") !== undefined,
+    );
+    expect(w.client.section<MessageView[]>("tasks", "drafts")).toEqual([]);
+
+    // 1. Draft created -> tasks.drafts includes it live
+    const firstSend = await w.send(group.id, "first draft");
+    await w.settled(group.id, firstSend.replies[0]!.id);
+    await until(
+      () =>
+        (w.client.section<MessageView[]>("tasks", "drafts") ?? []).length === 1,
+    );
+    const draft1 = w.client.section<MessageView[]>("tasks", "drafts")![0]!;
+    expect(draft1.conversationId).toBe(group.id);
+    expect((draft1.data as { title: string }).title).toBe("Draft 1");
+
+    // 2. Draft confirmed -> tasks.drafts drops it live
+    await confirm(w, group.id, draft1.id);
+    await until(
+      () =>
+        (w.client.section<MessageView[]>("tasks", "drafts") ?? []).length === 0,
+    );
+
+    // 3. Second draft discarded -> tasks.drafts drops it live
+    const secondSend = await w.send(group.id, "second draft");
+    await w.settled(group.id, secondSend.replies[0]!.id);
+    await until(
+      () =>
+        (w.client.section<MessageView[]>("tasks", "drafts") ?? []).length === 1,
+    );
+    const draft2 = w.client.section<MessageView[]>("tasks", "drafts")![0]!;
+    await w.client.call("tasks", "discardDraft", {
+      conversationId: group.id,
+      messageId: draft2.id,
+    });
+    await until(
+      () =>
+        (w.client.section<MessageView[]>("tasks", "drafts") ?? []).length === 0,
+    );
+
+    // 4. Third draft settled by timeout -> tasks.drafts drops it live
+    const thirdSend = await w.send(group.id, "third draft");
+    await w.settled(group.id, thirdSend.replies[0]!.id);
+    await until(
+      () =>
+        (w.client.section<MessageView[]>("tasks", "drafts") ?? []).length === 1,
+    );
+    const draft3 = w.client.section<MessageView[]>("tasks", "drafts")![0]!;
+    await w.client.call("tasks", "setSettings", {
+      draftTimeout: { enabled: true, minutes: 5, action: "discard" },
+    });
+    const expirer = new TaskDraftExpirer({
+      board: w.host.product.board,
+      settings: new SettingStore(w.host.db),
+      timer: false,
+      now: () => draft3.createdAt + 10 * 60 * 1000,
+    });
+    expect(expirer.sweep()).toEqual([draft3.id]);
+    await until(
+      () =>
+        (w.client.section<MessageView[]>("tasks", "drafts") ?? []).length === 0,
+    );
   });
 });

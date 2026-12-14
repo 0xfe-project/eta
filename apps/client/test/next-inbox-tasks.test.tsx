@@ -1,0 +1,133 @@
+import { expect, open, test } from "nsh/test";
+
+const fixture = "./fixtures/next-inbox-tasks.tsx";
+
+test("NextInboxPage previews all 5 variants, supports full actions, and jumps to Chat with docked task", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "zh-CN",
+  });
+
+  // Navigate to Inbox (待处理)
+  await app.press("id:next-nav-pending");
+  await app.waitFor("id:next-inbox-page");
+
+  // All 5 variants are present in the list with total count badge
+  expect(app.texts()).toContain("Split PR #1329 into a minimal PR?");
+  expect(app.texts()).toContain("Upgrade nsh-file-dialogs to 0.9.0");
+  expect(app.texts()).toContain("Windows signing verification failed");
+  expect(app.texts()).toContain("nsh-file-dialogs");
+  expect(app.texts()).toContain("Nightly Dependency Audit");
+
+  // Variant 1: Question shows SourceContext, Skip button, and submits selection + comment
+  await app.waitFor("id:next-inbox-question-source");
+  expect(app.texts()).toContain("Should we split PR #1329?");
+  await app.waitFor("id:next-inbox-skip-question");
+  await app.press("id:next-inbox-opt-Ask author to split");
+  await app.type("id:next-inbox-reply-input", "Keep PRs small");
+  await app.press("id:next-inbox-submit-answer");
+  await app.waitFor("id:next-inbox-review-controls");
+
+  // Variant 2: In Review task shows executor summary, PR #1398 chip, and clickable artifact
+  await app.waitFor("id:next-inbox-task-summary");
+  await app.waitFor("id:next-inbox-pr-1398");
+  await app.waitFor("id:next-inbox-artifact-art-1");
+
+  // Variant 3: Blocked task opens rerun confirmation modal
+  await app.press("id:next-inbox-row-t:task-814");
+  await app.waitFor("id:next-inbox-blocked-controls");
+  await app.press("id:next-inbox-rerun");
+  await app.waitFor("id:next-inbox-rerun-confirm-modal");
+  await app.press("id:next-inbox-rerun-confirm-submit");
+
+  // Variant 4: Captain proposal renders structured fields with resolved agent names
+  await app.press("id:next-inbox-row-p:op-1");
+  await app.waitFor("id:next-inbox-proposal-controls");
+  expect(app.texts()).toContain("Neon, Hydrogen");
+  expect(app.texts()).toContain("~/Developer/nsh-file-dialogs");
+
+  // Variant 5: Routine alert renders full Markdown report from routines.<id>
+  await app.press("id:next-inbox-row-r:r-1");
+  await app.waitFor("id:next-inbox-routine-controls");
+  await app.waitFor("id:next-inbox-routine-report");
+  expect(app.texts()).toContain("2 outdated lockfile entries");
+
+  // Select the In Review task item and click 打开 -> jumps to Chat with docked task
+  await app.press("id:next-inbox-row-t:task-810");
+  await app.waitFor("id:next-inbox-review-controls");
+  await app.press("id:next-inbox-open-btn");
+  await app.waitFor("id:next-chat-page");
+  await app.waitFor("id:next-docked-task-detail");
+  expect(app.texts()).toContain("Upgrade nsh-file-dialogs to 0.9.0");
+});
+
+test("NextTasksPage supports List/Board switching, Display Options, Detail pane, and 560px Modal", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "zh-CN",
+  });
+
+  // Navigate to Tasks (任务)
+  await app.press("id:next-nav-tasks");
+  await app.waitFor("id:next-tasks-page");
+  await app.waitFor("id:next-tasks-list");
+  await app.waitFor("id:next-tasks-status-tabs");
+  await app.waitFor("id:next-task-detail-pane");
+
+  // Shows active tasks and real token usage (18.4k), hides done by default
+  expect(app.texts()).toContain("Rebase and merge #1322");
+  expect(app.texts()).toContain("18.4k");
+  expect(app.texts()).not.toContain("Fix Windows setup-nsh unzip");
+
+  // Open Display Options popover, toggle Show completed, and switch to Kanban Board
+  await app.press("id:next-tasks-display-btn");
+  await app.waitFor("id:next-tasks-display-popover");
+  await app.press("id:next-display-show-done");
+  await app.waitFor("text:Fix Windows setup-nsh unzip");
+
+  // Switch to Board view -> status tabs hidden, board lanes shown
+  await app.press("id:next-display-view-board");
+  await app.waitFor("id:next-tasks-board");
+  await app.waitFor("id:next-board-col-in_progress");
+  await app.waitFor("id:next-board-col-done");
+
+  // Open 560px Task Detail modal
+  await app.press("id:next-task-detail-modal-btn");
+  await app.waitFor("id:next-task-detail-modal");
+  expect(app.texts()).toContain(
+    "Rebase claude/logs-debugging-polish onto origin/main.",
+  );
+  // Shows external wait & subtasks & delete/archive buttons
+  await app.waitFor("id:next-modal-archive");
+  await app.waitFor("id:next-modal-delete");
+  await app.waitFor("id:next-modal-add-subtask-btn");
+  await app.waitFor("id:next-modal-add-dep-btn");
+
+  // Delete confirmation banner
+  await app.press("id:next-modal-delete");
+  await app.waitFor("id:next-modal-delete-confirm");
+  await app.press("id:next-modal-close");
+
+  // Detail pane: external wait, artifact preview, and wake: false comment toggle
+  await app.waitFor("id:next-task-pane-external-wait");
+  await app.waitFor("id:next-task-artifact-art-1");
+  await app.press("id:next-task-detail-note-only-btn");
+  expect(app.texts()).toContain("不唤醒任何人");
+  await app.type("id:next-task-detail-comment-input", "Quiet note");
+  await app.press("id:next-task-detail-send-btn");
+  await app.waitFor("text:Quiet note");
+  expect(app.texts()).toContain("仅留言");
+
+  // Create Task modal: full fields present
+  await app.press("id:next-tasks-create-btn");
+  await app.waitFor("id:next-tasks-new-modal");
+  await app.waitFor("id:next-create-assignee-btn");
+  await app.waitFor("id:next-create-conv-btn");
+  await app.waitFor("id:next-create-status-seg");
+  await app.waitFor("id:next-create-workspace-seg");
+  await app.waitFor("id:next-create-parent-btn");
+  await app.waitFor("id:next-create-deps-btn");
+  await app.press("id:next-create-cancel");
+});

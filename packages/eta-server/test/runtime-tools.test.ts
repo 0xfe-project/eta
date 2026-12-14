@@ -9,8 +9,11 @@
  */
 import type { KernelTool, RunDelegate, ToolCallInfo } from "@eta/core";
 import type { SessionRuntimes } from "../src/runtimes";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { fakeModels } from "@eta/core/testing";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { SessionManager } from "../src/manager";
 import { MemorySessionStore } from "../src/memory-store";
 
@@ -18,6 +21,12 @@ const userMsg = (text: string) => ({
   role: "user" as const,
   content: [{ type: "text" as const, text }],
   timestamp: 0,
+});
+
+const roots: string[] = [];
+afterEach(async () => {
+  for (const root of roots.splice(0))
+    await rm(root, { recursive: true, force: true });
 });
 
 async function until(
@@ -69,6 +78,79 @@ function runtimes(): { runtimes: SessionRuntimes; results: unknown[] } {
 }
 
 describe("a session on an external runtime", () => {
+  it.each(["claude", "codex"] as const)(
+    "does not inject AGENTS.md or project conventions into %s runtime prompts",
+    async (runtime) => {
+      const root = resolve(
+        await mkdtemp(join(tmpdir(), "eta-runtime-agents-")),
+      );
+      roots.push(root);
+      const project = join(root, "project");
+      const cwd = join(project, "src");
+      const agents = join(project, "AGENTS.md");
+      const configPath = join(root, "config.json");
+      await mkdir(join(project, ".git"), { recursive: true });
+      await mkdir(cwd, { recursive: true });
+      await writeFile(agents, "PROJECT-SECRET\n", "utf8");
+
+      const prompts: (string | undefined)[] = [];
+      const hosted: SessionRuntimes = {
+        open: (input) => {
+          prompts.push(input.agentPrompt());
+          return {
+            models: fakeModels([]) as never,
+            delegate: {
+              run: async () => ({ status: "completed" }),
+            } as RunDelegate,
+            dispose: async () => undefined,
+          };
+        },
+      };
+
+      // With host platform facts: runtime platform block is rendered, without AGENTS.md.
+      const withPlatform = new SessionManager({
+        store: new MemorySessionStore(),
+        modelsFor: () => fakeModels([]) as never,
+        runtimes: hosted,
+        platformFor: (meta) => ({
+          home: root,
+          cwd: meta.cwd,
+          configPath,
+          sessionDir: join(root, "sessions", meta.id),
+          memoryTarget: join(meta.cwd, ".eta", "MEMORY.md"),
+          memoryExists: false,
+        }),
+      });
+      const withFacts = await withPlatform.create({ cwd, runtime });
+      const withFactsPrompt = prompts.at(-1);
+      expect(withFactsPrompt).toContain("<platform>");
+      expect(withFactsPrompt).toContain(configPath);
+      expect(withFactsPrompt).not.toContain("Project conventions");
+      expect(withFactsPrompt).not.toContain("AGENTS.md");
+      expect(withFactsPrompt).not.toContain("PROJECT-SECRET");
+      const withFactsSections = await withFacts.session.promptSections();
+      expect(
+        withFactsSections.sections.map((section) => section.text).join("\n"),
+      ).not.toContain("AGENTS.md");
+      await withPlatform.closeAll();
+
+      // Without platform facts: nothing is injected into agentPrompt() either.
+      const bare = new SessionManager({
+        store: new MemorySessionStore(),
+        modelsFor: () => fakeModels([]) as never,
+        runtimes: hosted,
+      });
+      const withoutFacts = await bare.create({ cwd, runtime });
+      const barePrompt = prompts.at(-1);
+      expect(barePrompt).toBeUndefined();
+      const bareSections = await withoutFacts.session.promptSections();
+      expect(
+        bareSections.sections.map((section) => section.text).join("\n"),
+      ).not.toContain("AGENTS.md");
+      await bare.closeAll();
+    },
+  );
+
   it("runs the host's tools, and installs none of eta's file tools", async () => {
     const seen: unknown[] = [];
     const { runtimes: hosted, results } = runtimes();

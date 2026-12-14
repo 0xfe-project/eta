@@ -97,6 +97,8 @@ async function opened(
   const calls = recordCalls(r.wire);
   await r.runCommand("/plugins");
   await r.waitFor("Plugins");
+  // The observer has its own connection; wait for the TUI's plugin snapshot too.
+  for (const spec of specs) await r.waitFor(`${spec.name}  `);
   const updates = () => calls.filter((call) => call.op === "agents.update");
   return { r, host, dataDir, updates };
 }
@@ -106,6 +108,7 @@ async function openDetail(
   steps: number,
   description: string,
 ) {
+  await r.waitFor("Enter open");
   for (let i = 0; i < steps; i += 1) await r.press(KEYS.down);
   await r.press(KEYS.enter);
   await r.waitFor(description);
@@ -159,6 +162,10 @@ describe("/plugins", () => {
     );
     await openDetail(r, 0, "The alpha-tools plugin.");
     expect(r.screen()).toContain("Skills: 2 · MCP servers: 0");
+    // The agents were created after the interface connected; its live view of
+    // them can still be catching up (this raced on the macOS nightly).
+    await r.waitFor("[x] Ada");
+    await r.waitFor("[ ] Bea");
     expect(r.screen()).toContain("[x] Ada");
     expect(r.screen()).toContain("[ ] Bea");
     expect(r.screen()).toContain("Space tick");
@@ -204,6 +211,7 @@ describe("/plugins", () => {
       { Ada: [] },
     );
     await openDetail(r, 0, "The needy plugin.");
+    await r.waitFor("[ ] Ada");
     expect(r.screen()).toContain("Configure it in the desktop app");
     await r.press(LIST_KEYS.space);
     await r.press(KEYS.enter);
@@ -261,6 +269,7 @@ describe("/plugins", () => {
       Ada: [],
     });
     await openDetail(r, 0, "The alpha-tools plugin.");
+    await r.waitFor("[ ] Ada");
     await r.press(LIST_KEYS.space);
     await r.waitFor("[x] Ada");
     await r.press("\r\r");

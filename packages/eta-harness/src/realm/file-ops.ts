@@ -126,6 +126,8 @@ export async function edit(
   base: string = cwd(),
 ): Promise<void> {
   const resolved = resolve(base, path);
+  // An empty text matches everywhere, and the walk below would never end.
+  if (oldText.length === 0) throw new Error("edit: oldText must not be empty");
   const content = await readFile(resolved, "utf-8");
 
   let count = 0;
@@ -145,7 +147,13 @@ export async function edit(
       `edit: match is not unique, found ${count} occurrences of:\n${preview}`,
     );
 
-  await writeFile(resolved, content.replace(oldText, newText), "utf-8");
+  // The replacement is written as it was given: a `$&` in it is a dollar sign
+  // and an ampersand, not the text that was matched.
+  await writeFile(
+    resolved,
+    content.replace(oldText, () => newText),
+    "utf-8",
+  );
 }
 
 /** Mounts `search` / `view` / `edit` as realm top-level globals. */

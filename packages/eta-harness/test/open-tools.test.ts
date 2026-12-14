@@ -43,23 +43,17 @@ describe("what a session installs", () => {
       models: fakeModels([]) as never,
     });
     expect(registered(session).sort()).toEqual(
-      ["create_step", "get_step", "list_steps", "update_step"].sort(),
+      [
+        "create_step",
+        "delete_step",
+        "get_step",
+        "list_steps",
+        "update_step",
+      ].sort(),
     );
     expect(session.tools).toEqual(registered(session));
     // What the model may call is exactly what was installed.
     expect(session.config.activeToolNames).toEqual(session.tools);
-    await session.kernel.dispose();
-    session.stop();
-  });
-
-  it("installs the ask tool when the session has an ask channel", async () => {
-    const session = await openSession({
-      storage: new MemoryStorage(),
-      models: fakeModels([]) as never,
-      ask: true,
-    });
-    expect(registered(session)).toContain("ask_user");
-    expect(session.ask).toBeDefined();
     await session.kernel.dispose();
     session.stop();
   });
@@ -76,6 +70,8 @@ describe("what a session installs", () => {
       ask: true,
       askTimeoutMs: 5_000,
     });
+    // An ask channel installs ask_user, and the model may call it.
+    expect(session.config.activeToolNames).toContain("ask_user");
     session.kernel.inject(userMsg("go"));
     const run = session.runner.run();
     // The UI answers while the tool waits.
@@ -224,8 +220,8 @@ describe("the journal and the toolset", () => {
       storage,
       models: fakeModels([]) as never,
     });
-    // A journal from before the ESM refactor and the GitHub connection's removal: file, shell,
-    // state, subagent and GitHub tools are gone.
+    // A journal from before the ESM refactor and the GitHub connection's and mailbox's removal:
+    // file, shell, state, subagent, GitHub and email tools are gone.
     first.kernel.config.update({
       activeToolNames: [
         "read",
@@ -234,6 +230,9 @@ describe("the journal and the toolset", () => {
         "Agent",
         "open_pull_request",
         "draft_issue",
+        "list_emails",
+        "send_email",
+        "reply",
         "list_steps",
       ],
     });
@@ -250,6 +249,37 @@ describe("the journal and the toolset", () => {
     expect(again.config.activeToolNames).toEqual(["list_steps"]);
     expect(warnings.join(" ")).toContain("removed tools dropped");
     expect(warnings.join(" ")).not.toContain("not installed");
+    await again.kernel.dispose();
+    again.stop();
+  });
+
+  it("drops a pin to web_fetch so legacy journals survive its removal", async () => {
+    const storage = new MemoryStorage();
+    const first = await openSession({
+      storage,
+      models: fakeModels([]) as never,
+    });
+    first.kernel.config.update({
+      activeToolNames: ["list_steps", "web_fetch"],
+    });
+    await first.journaling.flush();
+    await first.kernel.dispose();
+    first.stop();
+
+    const warnings: string[] = [];
+    const again = await openSession({
+      storage,
+      models: fakeModels([stopTurn("ok")]) as never,
+      kernel: { warn: (message) => warnings.push(message) },
+    });
+    expect(again.config.activeToolNames).toEqual(["list_steps"]);
+    expect(warnings.join(" ")).toContain("removed tools dropped");
+    expect(warnings.join(" ")).toContain("web_fetch");
+    expect(warnings.join(" ")).not.toContain("not installed");
+
+    again.kernel.inject(userMsg("go"));
+    const outcome = await again.runner.run();
+    expect(outcome).toMatchObject({ status: "completed", turns: 1 });
     await again.kernel.dispose();
     again.stop();
   });

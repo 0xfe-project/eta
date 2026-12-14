@@ -9,18 +9,26 @@
  *
  * After that the handle is thin. A run is one long call (`machine.run`) that ends when the
  * session is quiet, a steer and a stop are ordinary `sessions.*` calls on the daemon's pipe, and a
- * link that dies under any of them fails them as an unknown outcome. Nothing is replayed.
+ * link that dies under any of them fails them as an unknown outcome. Nothing is replayed. Work the
+ * session's runtime leaves running in the background is waited on there too (`backgrounded`), and
+ * its pending state reaches the browser on the mirrored session target (`runtime:background`).
  */
 import type {
+  Backgrounded,
+  DaemonBackgroundEvent,
   DaemonRunEvent,
   PromptImage,
   RunOutcome,
+  RuntimeRelease,
   ToolSpec,
 } from "@eta/client-contracts";
-import type { KernelModels, KernelTool } from "@eta/core";
+import type { KernelModels } from "@eta/core";
 import type { Settings } from "@eta/server";
 import type {
+  BackgroundWait,
   EnsureInput,
+  RunOwner,
+  RunUsageSink,
   SessionHandle,
   SessionPlace,
   SessionSettings,
@@ -30,13 +38,23 @@ import type { SessionHooks } from "../session-hooks";
 import type { MachineHub, MachineLink } from "./hub";
 import type { SessionMirrors } from "./mirror";
 import type { MachineRecord } from "./store";
+import type { DirectoryTool } from "./uploads";
 import { LINK_LIMITS } from "@eta/client-contracts";
-import { modelSpecOf } from "@eta/daemon";
+import { LinkError, modelSpecOf } from "@eta/daemon";
 import { builtinPersonas } from "@eta/harness";
 import { discoverPersonas, parseModelId } from "@eta/server";
+import { tellUsage } from "../conversations/places";
+
+/**
+ * How long a stop may take to reach a daemon and be answered. Shorter than the engine's wait for
+ * the run to end, so a link that swallows the stop is told apart from a run that ignores it.
+ */
+const STOP_TIMEOUT_MS = 4_000;
 
 export interface RemotePlaceDeps {
   hub: MachineHub;
+  /** What a run of a daemon's session on an external runtime used (`conversations/places.ts`). */
+  runUsage?: RunUsageSink | undefined;
   mirrors: SessionMirrors;
   /** The model layer and the session defaults; not there until the server is up. */
   models: () => KernelModels | undefined;
@@ -57,17 +75,31 @@ export interface RemotePlaceDeps {
 
 class RemoteHandle implements SessionHandle {
   readonly id: string;
+  readonly #owner: RunOwner;
+  readonly #usage: RunUsageSink | undefined;
   readonly #link: MachineLink;
   readonly #warn: (message: string) => void;
+  /** The link went under the run: the daemon may still be running it. */
+  readonly #cutOff: (session: string) => void;
   readonly #activityListeners = new Set<
     (kind: DaemonRunEvent["kind"]) => void
   >();
   #running = false;
 
-  constructor(id: string, link: MachineLink, warn: (message: string) => void) {
+  constructor(
+    id: string,
+    link: MachineLink,
+    warn: (message: string) => void,
+    cutOff: (session: string) => void,
+    owner: RunOwner,
+    usage: RunUsageSink | undefined,
+  ) {
     this.id = id;
+    this.#owner = owner;
+    this.#usage = usage;
     this.#link = link;
     this.#warn = warn;
+    this.#cutOff = cutOff;
   }
 
   get running(): boolean {
@@ -88,6 +120,15 @@ class RemoteHandle implements SessionHandle {
     return (await this.#link.machine("config", { session: this.id })).model;
   }
 
+  async modelInput() {
+    const config = await this.#link.machine("config", { session: this.id });
+    if (config.model === undefined) return undefined;
+    // What the daemon's session layer declared; a daemon that predates the field says nothing,
+    // and the caller falls back to the primary's own catalogue.
+    const id = parseModelId(config.model);
+    return { id, input: config.input ?? undefined };
+  }
+
   async lastSeq(): Promise<number> {
     return (await this.#link.machine("lastSeq", { session: this.id })).seq;
   }
@@ -101,25 +142,9 @@ class RemoteHandle implements SessionHandle {
     const onEvent =
       this.#activityListeners.size === 0
         ? undefined
-        : (raw: unknown): void => {
-            const kind = (raw as Partial<DaemonRunEvent> | null)?.kind;
-            if (
-              kind !== "tool-start" &&
-              kind !== "tool-update" &&
-              kind !== "tool-end" &&
-              kind !== "message"
-            )
-              return;
-            for (const listener of [...this.#activityListeners]) {
-              try {
-                listener(kind);
-              } catch {
-                // Liveness observation must never fail the run.
-              }
-            }
-          };
+        : (raw: unknown): void => this.#tellActivity(raw);
     try {
-      return await this.#link.daemon(
+      const outcome = await this.#link.daemon(
         "run",
         {
           session: this.id,
@@ -132,17 +157,100 @@ class RemoteHandle implements SessionHandle {
           ...(onEvent === undefined ? {} : { onEvent }),
         },
       );
+      tellUsage(this.#usage, this.#owner, outcome, this.#warn);
+      return outcome;
+    } catch (error) {
+      if (
+        error instanceof LinkError &&
+        (error.kind === "lost" || error.kind === "timeout")
+      )
+        this.#cutOff(this.id);
+      throw error;
     } finally {
       this.#running = false;
     }
   }
 
-  abort(): void {
-    this.#link.pipe
-      .call("sessions", "abort", { session: this.id })
-      .catch((error: unknown) =>
-        this.#warn(`[eta] could not stop ${this.id}: ${String(error)}`),
+  /** A liveness event from the daemon, told to whoever watches the run. */
+  #tellActivity(raw: unknown): void {
+    const kind = (raw as Partial<DaemonRunEvent> | null)?.kind;
+    if (
+      kind !== "tool-start" &&
+      kind !== "tool-update" &&
+      kind !== "tool-end" &&
+      kind !== "message"
+    )
+      return;
+    for (const listener of [...this.#activityListeners]) {
+      try {
+        listener(kind);
+      } catch {
+        // Liveness observation must never fail the run.
+      }
+    }
+  }
+
+  /**
+   * After `run`: the daemon waits on the session's background work as the primary does on its own
+   * (`waitBackground`), and says when the runtime's own turn begins; that turn is then in flight
+   * like a run, steered and stopped the same way. Cancelling the call is how `wait.signal` ends
+   * the wait. A daemon older than the call has no background work to report: `none`, as before.
+   */
+  async backgrounded(wait: BackgroundWait): Promise<Backgrounded> {
+    if (wait.signal.aborted) return { kind: "called" };
+    let following = false;
+    try {
+      const came = await this.#link.daemon(
+        "backgrounded",
+        { session: this.id, limitMs: wait.limitMs, activity: true },
+        {
+          // The wait, then the turn it may follow, which takes as long as a run may.
+          timeoutMs: wait.limitMs + LINK_LIMITS.runTimeoutMs,
+          signal: wait.signal,
+          onEvent: (raw) => {
+            const kind = (raw as Partial<DaemonBackgroundEvent> | null)?.kind;
+            if (kind !== "following") return this.#tellActivity(raw);
+            if (following) return;
+            following = true;
+            this.#running = true;
+            wait.following();
+          },
+        },
       );
+      if (came.kind === "turn")
+        tellUsage(this.#usage, this.#owner, came.outcome, this.#warn);
+      return came;
+    } catch (error) {
+      if (error instanceof LinkError) {
+        if (error.kind === "aborted") return { kind: "called" };
+        if (
+          error.kind === "remote" &&
+          error.message.startsWith("unknown method: backgrounded")
+        )
+          return { kind: "none" };
+        // The runtime's turn may still be running there, with nobody here waiting for it.
+        if (following && (error.kind === "lost" || error.kind === "timeout"))
+          this.#cutOff(this.id);
+      }
+      throw error;
+    } finally {
+      if (following) this.#running = false;
+    }
+  }
+
+  abort(): void {
+    this.stop().catch((error: unknown) =>
+      this.#warn(`[eta] could not stop ${this.id}: ${String(error)}`),
+    );
+  }
+
+  async stop(): Promise<void> {
+    await this.#link.pipe.call(
+      "sessions",
+      "abort",
+      { session: this.id },
+      { timeoutMs: STOP_TIMEOUT_MS },
+    );
   }
 
   onActivity(listener: (kind: DaemonRunEvent["kind"]) => void): () => void {
@@ -153,9 +261,36 @@ class RemoteHandle implements SessionHandle {
 
 export class RemotePlace implements SessionPlace {
   readonly #deps: RemotePlaceDeps;
+  /**
+   * Sessions whose run the link went under, by machine: the daemon may still be running them,
+   * and nobody here waits for what they say. They are told to stop when the machine is back.
+   */
+  readonly #cutOff = new Map<string, Set<string>>();
 
   constructor(deps: RemotePlaceDeps) {
     this.#deps = deps;
+    deps.hub.onReady((link) => this.#tidy(link));
+  }
+
+  /** A machine's link went down, and why. */
+  onLost(listener: (machineId: string, reason: string) => void): () => void {
+    return this.#deps.hub.onLost(listener);
+  }
+
+  /** Stop what a machine that came back may still be running for replies that already ended. */
+  #tidy(link: MachineLink): void {
+    const sessions = this.#cutOff.get(link.machineId);
+    if (sessions === undefined) return;
+    this.#cutOff.delete(link.machineId);
+    for (const session of sessions) {
+      link.pipe
+        .call("sessions", "abort", { session }, { timeoutMs: STOP_TIMEOUT_MS })
+        .catch((error: unknown) =>
+          this.#deps.warn(
+            `[eta] could not stop ${session} on ${link.machineId} after the link came back: ${String(error)}`,
+          ),
+        );
+    }
   }
 
   async ensure(input: EnsureInput): Promise<SessionHandle> {
@@ -182,6 +317,11 @@ export class RemotePlace implements SessionPlace {
     const known = external
       ? undefined
       : this.#deps.models()?.getModel(identity.provider, identity.modelId);
+    // The Composio toolkits are no files, so they are named in the open (an eta agent's are not
+    // sent: its servers come from the plugins' files).
+    const toolkits = external
+      ? this.#deps.plugins.toolkitServersFor(agent.id)
+      : [];
     const { session } = await link.machine("open", {
       ...(input.existing === null ? {} : { session: input.existing }),
       cwd: input.cwd,
@@ -191,10 +331,10 @@ export class RemotePlace implements SessionPlace {
       ...(external ? { runtime: agent.runtime } : {}),
       ...(model === undefined ? {} : { model }),
       ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
-      ...(agent.persona === "" ? {} : { persona: agent.persona }),
+      ...(!external && agent.persona !== "" ? { persona: agent.persona } : {}),
       agentPrompt: input.prompt,
       stamp: input.stamp,
-      personaCards: await this.#cards(),
+      ...(external ? {} : { personaCards: await this.#cards() }),
       ...(known === undefined
         ? {}
         : {
@@ -205,11 +345,28 @@ export class RemotePlace implements SessionPlace {
           }),
       tools: this.#tools(conversation.id, agent.id, input.cwd),
       plugins: await this.#deps.plugins.openOn(link, agent.id),
+      ...(toolkits.length === 0 ? {} : { mcpServers: toolkits }),
       redactions: this.#deps.plugins.redactionsFor(agent.id),
     });
     if (session !== input.existing) input.created(session);
     mirrors.register(session, machine.id);
-    return new RemoteHandle(session, link, this.#deps.warn);
+    return new RemoteHandle(
+      session,
+      link,
+      this.#deps.warn,
+      (cut) => {
+        const sessions = this.#cutOff.get(machine.id) ?? new Set<string>();
+        sessions.add(cut);
+        this.#cutOff.set(machine.id, sessions);
+      },
+      {
+        sessionId: session,
+        agentId: agent.id,
+        conversationId: conversation.id,
+        cwd: input.cwd,
+      },
+      this.#deps.runUsage,
+    );
   }
 
   async configure(
@@ -232,6 +389,21 @@ export class RemotePlace implements SessionPlace {
       });
   }
 
+  /**
+   * Let the session's idle runtime process go on its machine (`machine.release`): the daemon
+   * keeps the session, and the next `ensure` with it resumes the runtime's conversation there. A
+   * machine out of reach, or a daemon that predates the call, rejects.
+   */
+  async release(
+    sessionId: string,
+    machine: MachineRecord,
+  ): Promise<RuntimeRelease> {
+    const link = this.#deps.hub.link(machine.id);
+    if (link === undefined)
+      throw new Error(`${machine.name} is ${machine.status}`);
+    return await link.machine("release", { session: sessionId });
+  }
+
   /** What the product adds to this agent's sessions, as the daemon needs to know it. */
   #tools(conversationId: string, agentId: string, cwd: string): ToolSpec[] {
     const hooks = this.#deps.hooks();
@@ -240,7 +412,7 @@ export class RemotePlace implements SessionPlace {
       meta: { id: "", createdAt: 0, cwd, agentId, conversationId },
       session: undefined as never,
     });
-    return made.map((tool: KernelTool) => ({
+    return made.map((tool: DirectoryTool) => ({
       name: tool.name,
       ...(tool.description === undefined
         ? {}
@@ -249,6 +421,10 @@ export class RemotePlace implements SessionPlace {
         type: "object",
         properties: {},
       },
+      // A directory it takes is read on the daemon's machine and sent (`uploads.ts`).
+      ...(tool.directories === undefined
+        ? {}
+        : { directories: [...tool.directories] }),
     }));
   }
 

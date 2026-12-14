@@ -13,14 +13,17 @@ export const RUN_OPTIONS = {
   "web-dir": { type: "string" },
   "token-file": { type: "string" },
   "allow-origin": { type: "string", multiple: true },
-  "memory-url": { type: "string" },
   "public-url": { type: "string" },
+  "tailscale-serve": { type: "boolean", default: false },
+  "tailscale-serve-port": { type: "string" },
+  tunnel: { type: "boolean", default: false },
+  "tunnel-token": { type: "string" },
   "no-llm": { type: "boolean", default: false },
   // Gone with the GitHub connection, still accepted: an older desktop app or an installed service
   // may pass them, and the parser would refuse to start. Not in the usage.
   github: { type: "boolean", default: false },
   "no-github": { type: "boolean", default: false },
-  // web_fetch and web_search are on; the search runs on the host's own SearXNG unless given one.
+  // web_search is configured in Settings -> Network (off by default unless --searxng-url is given).
   "no-web": { type: "boolean", default: false },
   "searxng-url": { type: "string" },
   version: { type: "boolean", default: false },
@@ -36,6 +39,9 @@ export const USAGE = `Usage:
   eta-host install-service [flags]    run it with these flags at login, and now
   eta-host uninstall-service          remove that service; the data stays
   eta-host upgrade [version]          replace this file with a release (eta-host upgrade --help)
+  eta-host restore [backup --yes]     list the database backups, or put one back (eta-host restore --help)
+  eta-host reset [--factory] --yes    start over, with what was there moved aside (eta-host reset --help)
+  eta-host diagnose --bundle [file]   write a diagnostics bundle to send (eta-host diagnose --help)
   eta-host --version [--json]         print the build
   eta-host --help                     print this
 
@@ -47,9 +53,15 @@ Flags:
   --token-file <path>     turn the token gate on with this file (created if missing)
   --allow-origin <o>      another page origin that may open the socket, repeatable
   --public-url <url>      the address the browser reaches this host at
-  --memory-url <url>      the memory sidecar
+  --tailscale-serve       publish this host over Tailscale HTTPS (persists in settings, turns
+                          the token gate on; disable from Settings -> Machines)
+  --tailscale-serve-port <n>
+                          HTTPS port for Tailscale Serve, default 443
+  --tunnel                expose this host via a managed cloudflared Quick Tunnel (forces token auth)
+  --tunnel-token <tok>    run a managed cloudflared Named Tunnel (or ETA_TUNNEL_TOKEN; implies
+                          --tunnel, forces token auth; pair with --public-url)
   --no-llm                do not load the LLM gateway
-  --no-web                do not give agents web_fetch and web_search
+  --no-web                do not give agents web_search
   --searxng-url <url>     the SearXNG web_search asks
 
 The data directory is $HOME/.eta.

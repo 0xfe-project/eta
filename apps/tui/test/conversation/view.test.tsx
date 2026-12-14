@@ -71,8 +71,6 @@ function info(patch: Partial<ConversationInfo> = {}): ConversationInfo {
     projectId: "p1",
     kind: "group",
     name: "Release notes",
-    goal: "",
-    decided: "",
     archived: false,
     stewardId: "a1",
     readSeq: 0,
@@ -372,8 +370,13 @@ describe("tab label", () => {
     expect(frameLines(r).at(-1)).toContain("1:Release notes");
   });
 
-  it("is the start of the id while the list does not have it", async () => {
+  it("is the conversation's own name while the list does not have it (Captain's is never listed)", async () => {
     const { r } = await show({ list: [] });
+    expect(frameLines(r).at(-1)).toContain("1:Release notes");
+  });
+
+  it("is the start of the id while neither the list nor the conversation's target has it", async () => {
+    const { r } = await show({ list: [], undelivered: true });
     expect(frameLines(r).at(-1)).toContain(`1:${ID.slice(0, 8)}`);
     expect(frameLines(r).at(-1)).not.toContain(`1:${ID.slice(0, 9)}`);
   });
@@ -450,32 +453,5 @@ describe("the read mark", () => {
   it("is not asked of a host without conversations.read", async () => {
     const { wire } = await show({ rows: many });
     expect(reads(wire)).toEqual([]);
-  });
-});
-
-describe("leaving the tab", () => {
-  it("lets go of the view's share of the conversation's subscription while another tab is in front, and takes it again on return", async () => {
-    const wire = worldWire({});
-    const r = await renderApp({
-      patch: { wire },
-      state: {
-        tabs: [
-          { kind: CONVERSATION_VIEW, id: ID },
-          { kind: "elsewhere", id: "x" },
-        ],
-        activeTab: 0,
-      },
-      columns: 60,
-      rows: 16,
-    });
-    open.push(r);
-    await flush();
-    // The view holds one share while in front; the tab's label holds the other while it is open.
-    const subscribed = () => wire.held.get(`conversations.${ID}`) ?? 0;
-    expect(subscribed()).toBe(2);
-    await r.press(KEYS.altRight);
-    expect(subscribed()).toBe(1);
-    await r.press(KEYS.altLeft);
-    expect(subscribed()).toBe(2);
   });
 });

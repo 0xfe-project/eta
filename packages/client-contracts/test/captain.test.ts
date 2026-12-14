@@ -1,6 +1,13 @@
 import type { MessageView } from "../src/index";
 import { describe, expect, it } from "vitest";
-import { captainProposalOf, isCaptainOutcome } from "../src/index";
+import {
+  captainOutcomeOperationId,
+  captainProposalOf,
+  isAgentNotice,
+  isCaptainOutcome,
+  isCaptainReview,
+  isHiddenFromQueue,
+} from "../src/index";
 
 const OPERATION = "6f1c2a3b-0d4e-4f5a-8b6c-7d8e9f0a1b2c";
 
@@ -62,6 +69,144 @@ describe("the message that tells Captain how a proposal ended", () => {
       ),
     ).toBe(false);
     expect(isCaptainOutcome(message({ text: "hi" }))).toBe(false);
+  });
+
+  it.each(["captainOutcome", "captainGroupOutcome", "captainAgentOutcome"])(
+    "reads operationId from %s",
+    (key) => {
+      expect(
+        captainOutcomeOperationId(
+          message({
+            data: { [key]: { operationId: OPERATION, status: "applied" } },
+          }),
+        ),
+      ).toBe(OPERATION);
+      expect(
+        captainOutcomeOperationId(
+          message({ data: { [key]: { status: "applied" } } }),
+        ),
+      ).toBeUndefined();
+    },
+  );
+
+  it("reads operationId from legacy opening text and ignores non-system or non-message rows", () => {
+    const text = `Your proposed group "Launch" (operation ${OPERATION}) was confirmed by the user and created.`;
+    expect(captainOutcomeOperationId(message({ text }))).toBe(OPERATION);
+    expect(
+      captainOutcomeOperationId(message({ author: "user", text })),
+    ).toBeUndefined();
+    expect(
+      captainOutcomeOperationId(message({ kind: "system", text })),
+    ).toBeUndefined();
+    expect(
+      captainOutcomeOperationId(message({ text: "hello" })),
+    ).toBeUndefined();
+  });
+});
+
+describe("a Captain review prompt row", () => {
+  it("matches structured data.captainReview or <captain-review> tags on system messages only", () => {
+    expect(
+      isCaptainReview(
+        message({ data: { captainReview: { reviewIds: ["r1"] } } }),
+      ),
+    ).toBe(true);
+    expect(
+      isCaptainReview(
+        message({
+          text: "<captain-review>\n1. [task_stalled] stalled\n</captain-review>",
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isCaptainReview(
+        message({
+          author: "user",
+          data: { captainReview: { reviewIds: ["r1"] } },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isCaptainReview(
+        message({
+          kind: "system",
+          text: "<captain-review>\n1. [task_stalled] stalled\n</captain-review>",
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isCaptainReview(message({ text: "unclosed <captain-review>" })),
+    ).toBe(false);
+    expect(isCaptainReview(message({ text: "plain system message" }))).toBe(
+      false,
+    );
+  });
+});
+
+describe("a held message that is a notice for an agent", () => {
+  it("is a proposal outcome or a review prompt, never a channel's message or a person's", () => {
+    expect(
+      isAgentNotice(
+        message({
+          data: {
+            captainOutcome: {
+              operationId: OPERATION,
+              kind: "create_group",
+              status: "rejected",
+            },
+          },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isAgentNotice(
+        message({ data: { captainReview: { reviewIds: ["r1"] } } }),
+      ),
+    ).toBe(true);
+    expect(
+      isAgentNotice(
+        message({
+          text: "[Telegram] Lin: hi",
+          data: { channel: { channelId: "c1", platform: "telegram" } },
+        }),
+      ),
+    ).toBe(false);
+    expect(isAgentNotice(message({ author: "user", text: "hi" }))).toBe(false);
+  });
+});
+
+describe("a held message the queue above the composer leaves out", () => {
+  it("is one Captain wrote or a notice for an agent, never a person's, a channel's or another agent's", () => {
+    expect(
+      isHiddenFromQueue(
+        message({
+          author: "captain",
+          agentId: "captain",
+          text: "@Ada please review the docs",
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isHiddenFromQueue(
+        message({ data: { captainReview: { reviewIds: ["r1"] } } }),
+      ),
+    ).toBe(true);
+    expect(isHiddenFromQueue(message({ author: "user", text: "hi" }))).toBe(
+      false,
+    );
+    expect(
+      isHiddenFromQueue(
+        message({
+          text: "[Telegram] Lin: hi",
+          data: { channel: { channelId: "c1", platform: "telegram" } },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isHiddenFromQueue(
+        message({ author: "agent", agentId: "bo", text: "@Ada over to you" }),
+      ),
+    ).toBe(false);
   });
 });
 

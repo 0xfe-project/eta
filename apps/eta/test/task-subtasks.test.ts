@@ -303,6 +303,7 @@ describe("a parent on the board", () => {
     await r.w.client.call("tasks", "update", {
       taskId: late.id,
       status: "todo",
+      start: true,
     });
     await until(
       () => statusOf(r.w, b.id) === "in_review" && settled(r.w, b.id),

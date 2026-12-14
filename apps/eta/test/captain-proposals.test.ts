@@ -54,7 +54,7 @@ function harness(options: { reachable?: boolean } = {}) {
   const deps = {
     conversations: {
       get: (id: string) =>
-        id === "origin" || id === "direct"
+        id === "origin" || id === "captain"
           ? { id, archived: false }
           : undefined,
       participants: () =>
@@ -74,7 +74,7 @@ function harness(options: { reachable?: boolean } = {}) {
       throw new Error(message);
     },
     identity: () => ({ agentId: "captain" }),
-    direct: async () => ({ conversationId: "direct" }),
+    conversation: async () => ({ conversationId: "captain" }),
     createOperation: (input: {
       kind: string;
       payload?: Record<string, unknown>;
@@ -143,16 +143,41 @@ describe("a proposal", () => {
     });
   });
 
-  it("is not recorded at all when its check refuses it", async () => {
-    const { kind, state } = thingKind();
-    state.refuse = "no room for it";
+  it("tells a listener where it was made, and one that throws does not undo it", async () => {
+    const { kind } = thingKind();
     const h = harness();
-    const proposals = new CaptainProposals(h.deps, [kind]);
-    await expect(
-      proposals.propose(kind, { name: "Widget" }, "origin"),
-    ).rejects.toThrow(/no room for it/);
-    expect(h.operations.size).toBe(0);
-    expect(h.rows).toEqual([]);
+    const warned: string[] = [];
+    const proposals = new CaptainProposals(
+      { ...h.deps, warn: (message: string) => warned.push(message) },
+      [kind],
+    );
+    const heard: { kind: string; origin: string; name: unknown }[] = [];
+    proposals.onProposed(() => {
+      throw new Error("the listener broke");
+    });
+    const stop = proposals.onProposed((proposed) =>
+      heard.push({
+        kind: proposed.kind,
+        origin: proposed.originConversationId,
+        name: proposed.operation.payload.name,
+      }),
+    );
+    const { operation } = await proposals.propose(
+      kind,
+      { name: "Widget" },
+      "origin",
+    );
+    expect(heard).toEqual([
+      { kind: "create_thing", origin: "origin", name: "Widget" },
+    ]);
+    expect(operation.status).toBe("pending");
+    expect(h.rows).toHaveLength(1);
+    expect(warned).toEqual([
+      "[eta] a listener of the thing proposal failed: the listener broke",
+    ]);
+    stop();
+    await proposals.propose(kind, { name: "Gadget" }, "origin");
+    expect(heard).toHaveLength(1);
   });
 
   it("is checked again when it is confirmed, and made from what that check says", async () => {
@@ -221,7 +246,7 @@ describe("a proposal", () => {
     }
   });
 
-  it("tells Captain in its direct chat when it can no longer speak where it proposed", async () => {
+  it("tells Captain in its own conversation when it can no longer speak where it proposed", async () => {
     const { kind } = thingKind();
     const h = harness({ reachable: false });
     const proposals = new CaptainProposals(h.deps, [kind]);
@@ -231,6 +256,6 @@ describe("a proposal", () => {
       "origin",
     );
     await proposals.settled({ ...operation, status: "rejected" });
-    expect(h.sent[0]?.conversationId).toBe("direct");
+    expect(h.sent[0]?.conversationId).toBe("captain");
   });
 });

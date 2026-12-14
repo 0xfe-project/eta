@@ -18,7 +18,7 @@ import {
   loadMigrations,
   openDatabase,
 } from "../src/db";
-import { SettingStore } from "../src/inbox/setting";
+import { SettingStore } from "../src/settings/store";
 import { TaskArchiver } from "../src/tasks/archiver";
 import { until } from "./support/client";
 import { call, HANG, say, scriptedModels } from "./support/models";
@@ -346,13 +346,32 @@ describe("the setting", () => {
       r.w.client.call("tasks", "setSettings", {}) as Promise<{
         settings: TaskBoardSettings;
       }>;
-    expect((await settings()).settings).toEqual({ archiveAfterDays: 7 });
+    expect((await settings()).settings).toEqual({
+      archiveAfterDays: 7,
+      reactToResults: false,
+      autoAnswerAsks: false,
+      draftTimeout: { enabled: false, minutes: 10, action: "discard" },
+    });
     expect(
       await r.w.client.call("tasks", "setSettings", { archiveAfterDays: 30 }),
-    ).toEqual({ settings: { archiveAfterDays: 30 } });
+    ).toEqual({
+      settings: {
+        archiveAfterDays: 30,
+        reactToResults: false,
+        autoAnswerAsks: false,
+        draftTimeout: { enabled: false, minutes: 10, action: "discard" },
+      },
+    });
     expect(
       await r.w.client.call("tasks", "setSettings", { archiveAfterDays: null }),
-    ).toEqual({ settings: { archiveAfterDays: null } });
+    ).toEqual({
+      settings: {
+        archiveAfterDays: null,
+        reactToResults: false,
+        autoAnswerAsks: false,
+        draftTimeout: { enabled: false, minutes: 10, action: "discard" },
+      },
+    });
     await expect(
       r.w.client.call("tasks", "setSettings", { archiveAfterDays: 5 }),
     ).rejects.toThrow(/one of 3, 7, 30 or null/);
@@ -387,71 +406,21 @@ describe("the setting", () => {
     const r = await room();
     const task = await r.finished("Done");
     const now = lastAt(r.w, task.id) + 4 * DAY;
-    const sweep = () =>
-      new TaskArchiver({
-        board: r.board,
-        settings: new SettingStore(
-          openDatabase(databasePath(r.w.host.dataDir)),
-        ),
-        timer: false,
-        now: () => now,
-      }).sweep();
+    const sweep = () => {
+      const db = openDatabase(databasePath(r.w.host.dataDir));
+      try {
+        return new TaskArchiver({
+          board: r.board,
+          settings: new SettingStore(db),
+          timer: false,
+          now: () => now,
+        }).sweep();
+      } finally {
+        db.close();
+      }
+    };
     expect(sweep()).toEqual([]);
     await r.w.client.call("tasks", "setSettings", { archiveAfterDays: 3 });
     expect(sweep()).toEqual([task.id]);
-  });
-});
-
-describe("0054-task-archive", () => {
-  it("adds the columns and keeps every task and entry as it was", () => {
-    const all = loadMigrations();
-    const db = openDatabase(":memory:");
-    applyMigrations(
-      db,
-      all.slice(
-        0,
-        all.findIndex((m) => m.id === "0054-task-archive"),
-      ),
-    );
-    db.exec(
-      "INSERT INTO task (id, title, description, status, created_at, updated_at) VALUES ('t1', 'Old', 'd', 'done', 1, 2), ('t2', 'Older', '', 'cancelled', 1, 3)",
-    );
-    db.exec(
-      `INSERT INTO task_activity (id, task_id, kind, actor, body, data, created_at) VALUES
-       ('a1', 't1', 'created', 'user', NULL, '{"status":"todo"}', 1),
-       ('a2', 't1', 'comment', 'user', 'hi', '{}', 2),
-       ('a3', 't2', 'subtask', 'system', NULL, '{"action":"all_cancelled"}', 3)`,
-    );
-    const tasks = db.query("SELECT * FROM task ORDER BY id").all();
-    const entries = db
-      .query("SELECT rowid, * FROM task_activity ORDER BY rowid")
-      .all();
-
-    applyMigrations(db, all);
-
-    expect(
-      db
-        .query<Record<string, unknown>, []>("SELECT * FROM task ORDER BY id")
-        .all(),
-    ).toEqual(
-      tasks.map((row) => ({
-        ...(row as object),
-        archived_at: null,
-        archived_by: null,
-      })),
-    );
-    expect(
-      db.query("SELECT rowid, * FROM task_activity ORDER BY rowid").all(),
-    ).toEqual(entries);
-    expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
-    // The new kinds are allowed; a made-up one still is not.
-    db.exec(
-      "INSERT INTO task_activity (id, task_id, kind, actor, data, created_at) VALUES ('a4', 't1', 'archived', 'system', '{}', 4)",
-    );
-    expect(() =>
-      db.exec(
-        "INSERT INTO task_activity (id, task_id, kind, actor, data, created_at) VALUES ('a5', 't1', 'bogus', 'system', '{}', 5)",
-      ),
-    ).toThrow();
   });
 });

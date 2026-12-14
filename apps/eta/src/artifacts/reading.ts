@@ -6,7 +6,7 @@
  * asks for (`scopeOf`):
  *
  * - Captain, in any session including the routines it runs: every artifact.
- * - An agent in a conversation (a group or a direct chat): that conversation's artifacts, which
+ * - An agent in a conversation (a group, or Captain's own): that conversation's artifacts, which
  *   are the ones published there and the ones of the tasks that are in it now.
  * - A task's session: the conversation the task is in, the same as an agent there. A task in no
  *   conversation: its own artifacts only.
@@ -141,7 +141,7 @@ const ENTITIES: Record<string, string> = {
 };
 
 /** The words of an HTML page: no tags, no comments, no style or script, entities decoded. */
-export function htmlText(html: string): string {
+function htmlText(html: string): string {
   return html
     .replaceAll(/<!--[\s\S]*?-->/g, " ")
     .replaceAll(/<(style|script)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
@@ -355,7 +355,7 @@ function asText(bytes: Uint8Array): string | undefined {
 }
 
 /** Lines `offset`..`offset + limit - 1` with their numbers, and what is left after them. */
-export function page(
+function page(
   text: string,
   offset: number,
   limit: number,

@@ -17,7 +17,7 @@ import { dirname, join } from "node:path";
  * forge it, so a handshake from a page that is not ours is a random website trying to drive the
  * host through the user's browser. A handshake with no `Origin` is not a browser (a script, a
  * daemon) and passes this check. A page is ours when its origin is the origin it asked, or one
- * the host was told about (`--allow-origin`: in development the page is served by vite on
+ * the host was told about (`--allow-origin`: in development the page is served by the client's dev server on
  * another port). "The origin it asked" is only trusted when the host is not guessable by a
  * rebound DNS name: an attacker's domain pointed at 127.0.0.1 would otherwise be "its own
  * origin", so on a loopback host without the token gate the name asked for has to be loopback too.
@@ -27,15 +27,17 @@ import { dirname, join } from "node:path";
  * as `Authorization: Bearer …` (a script), as `X-Eta-Token` (the phone app, whose runtime refuses
  * credential headers on a WebSocket handshake), or as a cookie (a browser), which `/?token=…`
  * trades the token for once. The cookie holds a hash of the token, never the token, and is
- * `SameSite=Strict` so another site's request does not carry it. This is the dev gateway of the
- * upstream repository (scripts/dev/gateway.ts) moved into the host.
+ * `SameSite=Lax` so a cross-site POST or subresource does not carry it. This is the dev gateway of
+ * the upstream repository (scripts/dev/gateway.ts) moved into the host.
  */
 import {
+  AUTH_SESSION_PATH,
   DAEMON_DOWNLOAD_PATH,
   ENROLL_PATH,
   INSTALL_DOWNLOAD_PATH,
   INSTALL_SCRIPT_PATH,
   LINK_PATH,
+  WELL_KNOWN_HOST_PATH,
 } from "@eta/client-contracts";
 
 import { MCP_CALLBACK_PATH } from "./mcp/path";
@@ -58,17 +60,43 @@ export interface AccessOptions {
   dataDir: string;
   /** The token file. Giving one turns the gate on; it is created (0600) when missing. */
   tokenFile?: string | undefined;
-  /** Other origins that may open the socket (the dev page's). */
+  /** Force the token gate on even on loopback (e.g. when exposed through a managed tunnel). */
+  requireToken?: boolean | undefined;
+  /** Other origins that may open the socket (the dev page's, `--public-url`, or active tunnel). */
   allowOrigins?: readonly string[] | undefined;
+  /** Force the token gate on even on loopback (e.g. when Tailscale Serve proxies to this host). */
+  forceGate?: boolean | undefined;
+  /** Called whenever the dynamic gate turns on or off at runtime. */
+  onGateChange?:
+    | ((state: {
+        tokenFile: string | undefined;
+        token: string | undefined;
+      }) => void)
+    | undefined;
 }
 
 export interface Access {
   /** The transport's `authorize`: a `Response` refuses, `undefined` lets the request in. */
   authorize: (request: Request) => Response | undefined;
+  /**
+   * Allow an additional origin dynamically (e.g. a Quick Tunnel origin discovered after bind).
+   * Returns a callback that revokes only this grant.
+   */
+  allowOrigin: (origin: string) => () => void;
   /** The token file in use, or `undefined` when the gate is off. */
   readonly tokenFile: string | undefined;
   /** The token itself, or `undefined` when the gate is off: for the phone's connect link. */
   readonly token: string | undefined;
+  /** Whether the token gate is currently active. */
+  readonly gated: boolean;
+  /**
+   * Turn the dynamic token gate on or off (for runtime remote exposure such as Tailscale Serve).
+   * Turning it off only clears the dynamic gate; a host gated by `requireToken`, `--token-file`,
+   * or a non-loopback listen address stays gated. Returns the active token when gated.
+   */
+  setDynamicGate: (enabled: boolean) => string | undefined;
+  /** Replace dynamic extra allowed WebSocket origins (such as the active Tailscale HTTPS origin). */
+  setExtraAllowedOrigins: (origins: readonly string[]) => void;
 }
 
 /** Whether an interface or `Host` name can only be reached from this machine. */
@@ -133,13 +161,15 @@ function askedFor(request: Request): { host: string; origin: string } {
 /**
  * The pages that carry their own capability: an artifact's preview (a signed address, because a
  * sandboxed iframe sends no cookie) and its public share (a secret token, for people who are not
- * the user), and the return of an MCP server's OAuth sign-in (the browser comes back from the
+ * the user), the return of an MCP server's OAuth sign-in (the browser comes back from the
  * provider, a site that holds no cookie of ours; the route completes only a sign-in this host is
- * waiting for, found by its unguessable `state`). They are exempt from the token gate for that reason
- * and no other, and only to read: everything else, the app's own `/artifacts/` downloads included,
- * stays behind it.
+ * waiting for, found by its unguessable `state`), and inbound webhook deliveries (`POST /hooks/<token>`,
+ * authenticated by their own secret URL token and optional header/HMAC signature).
+ * They are exempt from the token gate for that reason and no other: everything else, the app's
+ * own `/artifacts/` downloads included, stays behind it.
  */
 function carriesOwnCapability(request: Request, pathname: string): boolean {
+  if (pathname.startsWith("/hooks/")) return true;
   return (
     (request.method === "GET" || request.method === "HEAD") &&
     (pathname.startsWith("/preview/") ||
@@ -165,40 +195,112 @@ function isMachineRoute(pathname: string): boolean {
   );
 }
 
+function isWellKnownHost(request: Request, pathname: string): boolean {
+  return (
+    pathname === WELL_KNOWN_HOST_PATH &&
+    (request.method === "GET" || request.method === "HEAD")
+  );
+}
+
+function sessionCookieHeader(request: Request, cookieValue: string): string {
+  const secure = askedFor(request).origin.startsWith("https:");
+  return `${secure ? SECURE_COOKIE : COOKIE}=${cookieValue}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${COOKIE_MAX_AGE}${secure ? "; Secure" : ""}`;
+}
+
+function bearerToken(request: Request): string | undefined {
+  const auth = request.headers.get("authorization");
+  if (auth === null) return undefined;
+  const match = /^Bearer[ \t]+(\S.*)$/i.exec(auth);
+  return match?.[1];
+}
+
 const refuse = (status: number, message: string): Response =>
   new Response(message, {
     status,
-    headers: { "content-type": "text/plain; charset=utf-8" },
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      "cache-control": "no-store",
+    },
   });
 
+function normalizeOrigin(raw: string): string | undefined {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? parsed.origin
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createAccess(options: AccessOptions): Access {
-  const allowed = new Set(options.allowOrigins ?? []);
-  const gated =
-    options.tokenFile !== undefined || !isLoopback(options.hostname);
-  const tokenFile = gated
-    ? (options.tokenFile ?? join(options.dataDir, "access-token"))
-    : undefined;
-  const token = tokenFile === undefined ? undefined : loadToken(tokenFile);
-  const gate =
-    token === undefined
-      ? undefined
-      : (() => {
-          // What the cookie holds: derived from the token, so a leaked cookie is not the token.
-          const cookie = createHash("sha256")
-            .update(`eta-cookie:${token}`)
-            .digest("base64url");
-          return { token: digest(token), cookie, cookieDigest: digest(cookie) };
-        })();
+  const allowed = new Map<string, number>();
+  const grantOrigin = (origin: string): (() => void) => {
+    allowed.set(origin, (allowed.get(origin) ?? 0) + 1);
+    let revoked = false;
+    return () => {
+      if (revoked) return;
+      revoked = true;
+      const remaining = (allowed.get(origin) ?? 0) - 1;
+      if (remaining <= 0) allowed.delete(origin);
+      else allowed.set(origin, remaining);
+    };
+  };
+  for (const origin of options.allowOrigins ?? []) {
+    grantOrigin(normalizeOrigin(origin) ?? origin);
+  }
+  const extraAllowed = new Set<string>();
+  const baseGated =
+    options.requireToken === true ||
+    options.tokenFile !== undefined ||
+    !isLoopback(options.hostname);
+  let dynamicGate = options.forceGate === true;
+  let currentTokenFile: string | undefined;
+  let currentToken: string | undefined;
+  let gate: { token: Buffer; cookie: string; cookieDigest: Buffer } | undefined;
+
+  function syncGate(notify: boolean): void {
+    const shouldGate = baseGated || dynamicGate;
+    if (shouldGate) {
+      if (gate === undefined) {
+        const file = options.tokenFile ?? join(options.dataDir, "access-token");
+        const token = loadToken(file);
+        // What the cookie holds: derived from the token, so a leaked cookie is not the token.
+        const cookie = createHash("sha256")
+          .update(`eta-cookie:${token}`)
+          .digest("base64url");
+        currentTokenFile = file;
+        currentToken = token;
+        gate = { token: digest(token), cookie, cookieDigest: digest(cookie) };
+        if (notify)
+          options.onGateChange?.({
+            tokenFile: currentTokenFile,
+            token: currentToken,
+          });
+      }
+      return;
+    }
+    if (gate !== undefined) {
+      currentTokenFile = undefined;
+      currentToken = undefined;
+      gate = undefined;
+      if (notify)
+        options.onGateChange?.({ tokenFile: undefined, token: undefined });
+    }
+  }
+
+  syncGate(false);
 
   function originAllowed(request: Request): boolean {
     const origin = request.headers.get("origin");
     if (origin === null) return true;
-    if (allowed.has(origin)) return true;
+    if (allowed.has(origin) || extraAllowed.has(origin)) return true;
     const asked = askedFor(request);
     if (origin !== asked.origin) return false;
     // The origin it asked for. Behind the token gate that is enough (a rebound name has no
     // cookie); without it the name has to be one only this machine can resolve.
-    if (gated) return true;
+    if (gate !== undefined) return true;
     try {
       return isLoopback(new URL(`http://${asked.host}`).hostname);
     } catch {
@@ -208,12 +310,65 @@ export function createAccess(options: AccessOptions): Access {
   }
 
   return {
-    tokenFile,
-    token,
+    get tokenFile() {
+      return currentTokenFile;
+    },
+    get token() {
+      return currentToken;
+    },
+    get gated() {
+      return gate !== undefined;
+    },
+    allowOrigin(origin) {
+      const normalized = normalizeOrigin(origin);
+      if (normalized === undefined) return () => undefined;
+      return grantOrigin(normalized);
+    },
+    setDynamicGate(enabled: boolean) {
+      dynamicGate = enabled;
+      syncGate(true);
+      return currentToken;
+    },
+    setExtraAllowedOrigins(origins: readonly string[]) {
+      extraAllowed.clear();
+      for (const raw of origins) {
+        const origin = normalizeOrigin(raw);
+        if (origin !== undefined) extraAllowed.add(origin);
+      }
+    },
     authorize(request) {
       const url = new URL(request.url);
-      if (url.pathname === "/up" || isMachineRoute(url.pathname))
+      if (
+        url.pathname === "/up" ||
+        isWellKnownHost(request, url.pathname) ||
+        isMachineRoute(url.pathname)
+      )
         return undefined;
+
+      if (request.method === "POST" && url.pathname === AUTH_SESSION_PATH) {
+        if (request.headers.get("origin") !== null && !originAllowed(request)) {
+          return refuse(403, "origin not allowed");
+        }
+        if (gate === undefined) {
+          return new Response(null, {
+            status: 204,
+            headers: { "cache-control": "no-store" },
+          });
+        }
+        if (
+          !matches(bearerToken(request), gate.token) &&
+          !matches(request.headers.get("x-eta-token"), gate.token)
+        ) {
+          return refuse(401, "unauthorized");
+        }
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "set-cookie": sessionCookieHeader(request, gate.cookie),
+            "cache-control": "no-store",
+          },
+        });
+      }
 
       if (url.pathname === "/ws" && !originAllowed(request)) {
         return refuse(403, "origin not allowed");
@@ -228,13 +383,12 @@ export function createAccess(options: AccessOptions): Access {
       if (offered !== null && url.pathname !== "/ws") {
         if (!matches(offered, gate.token)) return refuse(401, "unauthorized");
         url.searchParams.delete("token");
-        const secure = askedFor(request).origin.startsWith("https:");
         return new Response(null, {
           status: 303,
           headers: {
             // One leading slash: `//host` would be a redirect to another site.
             location: `/${url.pathname.replace(/^\/+/, "")}${url.search}`,
-            "set-cookie": `${secure ? SECURE_COOKIE : COOKIE}=${gate.cookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${COOKIE_MAX_AGE}${secure ? "; Secure" : ""}`,
+            "set-cookie": sessionCookieHeader(request, gate.cookie),
             "cache-control": "no-store",
           },
         });

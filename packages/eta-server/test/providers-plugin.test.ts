@@ -10,15 +10,25 @@ import type {
   ProviderCheckResult,
   ProviderRefreshResult,
   ProvidersView,
+  SourceSummaries,
+  SourceSummaryEvent,
 } from "@eta/client-contracts";
-import type { ServerFrame, StateSnapshot } from "@eta/client-wire-proto";
+import type {
+  EventFrame,
+  ServerFrame,
+  StateSnapshot,
+} from "@eta/client-wire-proto";
+import type { ProvidersPluginOptions } from "../src/bundled/providers";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PROVIDER_ACTIONS } from "@eta/client-contracts";
 import { Context } from "cordis";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PROVIDER_ACTIONS, providersPlugin } from "../src/bundled/providers";
-import { ProviderConfigStore, revisionOf } from "../src/providers/store";
+import { providersPlugin } from "../src/bundled/providers";
+import { MODELS_DEV_URL } from "../src/providers/metadata";
+import { ProviderConfigStore } from "../src/providers/store";
+import { createConnection } from "../src/transport";
 import { WireService } from "../src/wire-service";
 
 const roots: string[] = [];
@@ -41,7 +51,9 @@ interface Harness {
 }
 
 async function harness(
-  options: { watchIntervalMs?: number; fetch?: typeof fetch } = {},
+  options: Pick<ProvidersPluginOptions, "fetch" | "streamQuotaSummaries"> & {
+    watchIntervalMs?: number;
+  } = {},
 ): Promise<Harness> {
   const root = await mkdtemp(join(tmpdir(), "eta-providers-plugin-"));
   roots.push(root);
@@ -63,6 +75,7 @@ async function harness(
       const fiber = ctx.plugin(
         providersPlugin({
           store,
+          streamQuotaSummaries: options.streamQuotaSummaries,
           ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
         }) as never,
         undefined as never,
@@ -138,7 +151,11 @@ describe("what the plugin puts on the pipe", () => {
         .map((descriptor) => descriptor.name)
         .sort(),
     ).toEqual(
-      [...PROVIDER_ACTIONS].map((action) => `providers.${action}`).sort(),
+      [
+        "billing.readSourceSummaries",
+        "billing.startSourceSummaries",
+        ...PROVIDER_ACTIONS.map((action) => `providers.${action}`),
+      ].sort(),
     );
     // Eager: a client that just connected draws the settings page from `hello`.
     expect(h.wire.registry.eagerTargets()).toContain("providers");
@@ -155,80 +172,6 @@ describe("what the plugin puts on the pipe", () => {
 });
 
 describe("the config over the wire", () => {
-  it("saves a provider, and the state says what the file now holds", async () => {
-    const h = await harness();
-    await h.load();
-    h.wire.subscribe(1, "providers");
-    // The plugin reads the config when it loads; give that read its turn before asking for the
-    // revision, or the test races the load it is asserting about. Until then the state is
-    // deliberately empty rather than a fabricated "no providers, revision ''".
-    await until(() => h.config() !== undefined);
-    h.frames.length = 0;
-    const before = h.config();
-    expect(before?.providers).toEqual([]);
-    // And the revision it hands out is the file's own (no file: the hash of nothing), not a
-    // placeholder that a write would be refused for.
-    expect(before?.revision).toBe(revisionOf(""));
-
-    const saved = await callResult(h, "save", {
-      revision: before?.revision,
-      provider: provider("local"),
-    });
-    expect(saved.ok).toBe(true);
-    expect(h.config()?.providers.map((entry) => entry.id)).toEqual(["local"]);
-    // The write pushed: a client that is watching sees the new config without asking.
-    expect(
-      h.frames.some(
-        (entry) => entry.target === "providers" && entry.frame.type === "state",
-      ),
-    ).toBe(true);
-    await h.unload();
-  });
-
-  it("refuses a stale revision with a name the client can act on", async () => {
-    const h = await harness();
-    await h.load();
-    await until(() => h.config() !== undefined);
-    const first = await callResult(h, "save", {
-      revision: revisionOf(""),
-      provider: provider("a"),
-    });
-    expect(first.ok).toBe(true);
-    // A second write prepared against the revision that is now old.
-    const stale = await callResult(h, "save", {
-      revision: revisionOf(""),
-      provider: provider("b"),
-    });
-    expect(stale.ok).toBe(false);
-    expect(stale.error).toContain("config_changed");
-    expect(h.config()?.providers.map((entry) => entry.id)).toEqual(["a"]);
-    await h.unload();
-  });
-
-  it("deletes a provider, and has no default model to set", async () => {
-    const h = await harness();
-    await h.load();
-    await until(() => h.config() !== undefined);
-    await callResult(h, "save", {
-      revision: revisionOf(""),
-      provider: provider("a"),
-    });
-    const revision = h.config()?.revision;
-
-    // There is no default model: the action is gone, not refused.
-    const gone = await callResult(h, "setDefault", {
-      revision,
-      defaultModel: "a:m1",
-    });
-    expect(gone.ok).toBe(false);
-    expect(h.config()).not.toHaveProperty("defaultModel");
-
-    const removed = await callResult(h, "delete", { revision, id: "a" });
-    expect(removed.ok).toBe(true);
-    expect(h.config()?.providers).toEqual([]);
-    await h.unload();
-  });
-
   it("sets the network mode, and answers a reload with the revision", async () => {
     const h = await harness();
     await h.load();
@@ -338,6 +281,9 @@ describe("refreshing a provider's model list", () => {
     const calls: string[] = [];
     const auth: (string | null)[] = [];
     const send = (async (url: string, init?: RequestInit) => {
+      // The public catalog is asked for custom endpoints too; these tests are about the endpoint.
+      if (String(url) === MODELS_DEV_URL)
+        return new Response(null, { status: 404 });
       calls.push(String(url));
       auth.push(new Headers(init?.headers).get("authorization"));
       return new Response(
@@ -442,6 +388,9 @@ describe("unsaved model discovery", () => {
       url: Parameters<typeof fetch>[0],
       init?: RequestInit,
     ) => {
+      // The public catalog is asked for custom endpoints too; these tests are about the endpoint.
+      if (String(url) === MODELS_DEV_URL)
+        return new Response(null, { status: 404 });
       requested = { url: String(url), headers: new Headers(init?.headers) };
       return Response.json({
         data: [{ id: "new-model", context_window: 12000 }],
@@ -477,7 +426,10 @@ describe("unsaved model discovery", () => {
   it("editing reuses the saved key only when omitted; replacement and clear are write-free, and stale revisions are refused", async () => {
     const keys: (string | null)[] = [];
     const h = await harness({
-      fetch: (async (_url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      fetch: (async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        // The public catalog is asked for custom endpoints too; these tests are about the endpoint.
+        if (String(url) === MODELS_DEV_URL)
+          return new Response(null, { status: 404 });
         keys.push(new Headers(init?.headers).get("Authorization"));
         return Response.json({ data: [{ id: "new-model" }] });
       }) as unknown as typeof fetch,
@@ -798,5 +750,491 @@ describe("listing models with models.dev's facts in one call", () => {
       /no such provider/,
     );
     await h.unload();
+  });
+});
+
+describe("account balances through the saved source", () => {
+  it("isolates official products, credentials, regions and currencies; requires an explicit paid lookup", async () => {
+    const request = vi.fn(async (url: string, init: RequestInit) => {
+      expect(init.redirect).toBe("error");
+      const token = new Headers(init.headers).get("authorization");
+      if (url === "https://api.deepseek.com/user/balance") {
+        expect(token).toBe("Bearer synthetic-d");
+        return Response.json({
+          balance_infos: [
+            { currency: "USD", total_balance: "0" },
+            { currency: "CNY", total_balance: "12.340000000000001" },
+            { currency: "other", total_balance: "42" },
+          ],
+        });
+      }
+      const china = url === "https://api.moonshot.cn/v1/users/me/balance";
+      if (!china)
+        expect(url).toBe("https://api.moonshot.ai/v1/users/me/balance");
+      expect(token).toBe(
+        china ? "Bearer synthetic-cn" : "Bearer synthetic-global",
+      );
+      return new Response(
+        '{"code":0,"status":true,"data":{"available_balance":0.123456789123456789,"cash_balance":-2}}',
+      );
+    });
+    const h = await harness({ fetch: request as unknown as typeof fetch });
+    const sources = [
+      ["d", "deepseek", "https://api.deepseek.com"],
+      ["cn", "moonshot-cn", "https://api.moonshot.cn/v1"],
+      ["global", "moonshot-global", "https://api.moonshot.ai/v1"],
+      ["missing", "deepseek", "https://api.deepseek.com"],
+      ["spoof", "deepseek", "https://example.test"],
+      ["custom", "openai-compatible", "https://api.deepseek.com"],
+      ["router", "openrouter", "https://openrouter.ai/api/v1"],
+      ["spend", "opencode", "https://opencode.ai/inference/openai/v1"],
+      ["cross", "moonshot-cn", "https://api.moonshot.ai/v1"],
+    ];
+    await writeFile(
+      h.store.path,
+      JSON.stringify({
+        providers: sources.map(([id, kind, baseUrl]) => ({
+          id,
+          kind,
+          baseUrl,
+          models: [],
+          apiKey: id === "missing" ? undefined : `synthetic-${id}`,
+        })),
+      }),
+    );
+    await h.load();
+    try {
+      const read = async (id: string, refresh = true) =>
+        (await callResult(h, "readBalance", { id, refresh })).result;
+      expect(await read("d", false)).toEqual({ state: "query" });
+      for (const [id, state] of [
+        ["missing", "missing_key"],
+        ["spoof", "unsupported"],
+        ["custom", "unsupported"],
+        ["cross", "unsupported"],
+        ["router", "forbidden"],
+        ["spend", "spend_only"],
+      ]) {
+        expect(await read(id!)).toEqual({ state });
+      }
+      expect(request).not.toHaveBeenCalled();
+      const [one, two] = await Promise.all([read("d"), read("d")]);
+      expect(one).toMatchObject({
+        state: "available",
+        partial: true,
+        lines: [
+          { currency: "USD", available: "0" },
+          { currency: "CNY", available: "12.340000000000001" },
+        ],
+      });
+      expect(two).toEqual(one);
+      expect(await read("d")).toEqual(one);
+      expect(request).toHaveBeenCalledTimes(1);
+      for (const [id, currency] of [
+        ["cn", "CNY"],
+        ["global", "USD"],
+      ]) {
+        expect(await read(id!)).toMatchObject({
+          state: "available",
+          lines: [{ currency, available: "0.123456789123456789" }],
+        });
+      }
+    } finally {
+      await h.unload();
+    }
+  });
+
+  it("fences an in-flight balance across credential replacement and expires historical values", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    const request = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return pending.promise;
+      })
+      .mockResolvedValueOnce(
+        Response.json({
+          balance_infos: [
+            { currency: "USD", total_balance: "0.01" },
+            { currency: "CNY", total_balance: null },
+          ],
+        }),
+      )
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }));
+    const h = await harness({ fetch: request as unknown as typeof fetch });
+    const save = (key: string) =>
+      writeFile(
+        h.store.path,
+        JSON.stringify({
+          providers: [
+            {
+              id: "d",
+              kind: "deepseek",
+              baseUrl: "https://api.deepseek.com",
+              apiKey: key,
+              models: [],
+            },
+          ],
+        }),
+      );
+    const read = async (refresh = true) =>
+      (await callResult(h, "readBalance", { id: "d", refresh })).result;
+    await save("first");
+    await h.load();
+    try {
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+      const old = read();
+      await started.promise;
+      await save("second");
+      expect(await read()).toMatchObject({
+        state: "available",
+        failedCurrencies: ["CNY"],
+        lines: [{ currency: "USD", available: "0.01" }],
+      });
+      pending.resolve(
+        Response.json({
+          balance_infos: [{ currency: "CNY", total_balance: "81" }],
+        }),
+      );
+      expect(await old).toEqual({ state: "unavailable" });
+      clock.mockReturnValue(now + 60_000);
+      expect(await read()).toMatchObject({
+        state: "unavailable",
+        lines: [{ currency: "USD", available: "0.01" }],
+      });
+      clock.mockReturnValue(now + 1_810_000);
+      expect(await read(false)).not.toHaveProperty("lines");
+      expect(await read()).toMatchObject({ state: "forbidden" });
+      expect(await read()).not.toHaveProperty("lines");
+      expect(request).toHaveBeenCalledTimes(4);
+    } finally {
+      await h.unload();
+    }
+  });
+
+  it("classifies the Host deadline without reporting zero", async () => {
+    const timeout = AbortSignal.abort(
+      new DOMException("deadline", "TimeoutError"),
+    );
+    const h = await harness({
+      fetch: (async (_url: unknown, options?: RequestInit) => {
+        options?.signal?.throwIfAborted();
+        throw new Error("deadline expected");
+      }) as unknown as typeof fetch,
+    });
+    await writeFile(
+      h.store.path,
+      JSON.stringify({
+        providers: [
+          {
+            id: "d",
+            kind: "deepseek",
+            baseUrl: "https://api.deepseek.com",
+            apiKey: "test",
+            models: [],
+          },
+        ],
+      }),
+    );
+    await h.load();
+    try {
+      vi.spyOn(AbortSignal, "timeout").mockReturnValue(timeout);
+      const reply = await callResult(h, "readBalance", {
+        id: "d",
+        refresh: true,
+      });
+      expect(reply.result).toMatchObject({ state: "timeout" });
+      expect(reply.result).not.toHaveProperty("lines");
+    } finally {
+      await h.unload();
+    }
+  });
+
+  it.each([
+    [401, "invalid_key"],
+    [403, "forbidden"],
+    [429, "rate_limited"],
+    [502, "unavailable"],
+  ] as const)(
+    "reports HTTP %i without changing connection health",
+    async (status, state) => {
+      const request = vi.fn(
+        async () =>
+          new Response(null, { status, headers: { "Retry-After": "72" } }),
+      );
+      const h = await harness({ fetch: request as unknown as typeof fetch });
+      await writeFile(
+        h.store.path,
+        JSON.stringify({
+          providers: [
+            {
+              id: "d",
+              kind: "deepseek",
+              baseUrl: "https://api.deepseek.com",
+              apiKey: "fixture",
+              models: [],
+            },
+          ],
+        }),
+      );
+      await h.load();
+      try {
+        // The first read of the config lands after load(); until it does the
+        // snapshot is empty and has no `checks` section at all.
+        await until(() => h.config() !== undefined);
+        const reply = await callResult(h, "readBalance", {
+          id: "d",
+          refresh: true,
+        });
+        expect(reply.result).toMatchObject({ state });
+        expect(reply.result).not.toHaveProperty("lines");
+        if (status === 429)
+          expect(
+            Date.parse((reply.result as { retryAt: string }).retryAt),
+          ).toBeGreaterThan(Date.now() + 70_000);
+        await callResult(h, "readBalance", { id: "d", refresh: true });
+        expect(request).toHaveBeenCalledTimes(1);
+        expect(h.wire.snapshot("providers")?.sections.checks).toEqual({});
+      } finally {
+        await h.unload();
+      }
+    },
+  );
+});
+
+describe("billing.readSourceSummaries", () => {
+  it("bounds concurrent reads across visits, shares aliases and never returns a previous success on failure", async () => {
+    const release = Promise.withResolvers<void>();
+    let active = 0;
+    let peak = 0;
+    let phase = 0;
+    const request = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const credential = new Headers(init?.headers).get("Authorization");
+      peak = Math.max(peak, ++active);
+      try {
+        await release.promise;
+        if (
+          phase === 2 ||
+          (phase === 1 && credential === "Bearer synthetic-0")
+        ) {
+          return new Response("private upstream body", {
+            status: 429,
+            headers: { "Retry-After": "120" },
+          });
+        }
+        return Response.json({
+          balance_infos: [{ currency: "CNY", total_balance: String(phase) }],
+        });
+      } finally {
+        active--;
+      }
+    });
+    const h = await harness({ fetch: request as unknown as typeof fetch });
+    const providers = Array.from({ length: 7 }, (_, i) => ({
+      id: String(i),
+      kind: "deepseek",
+      baseUrl: "https://api.deepseek.com",
+      apiKey: `synthetic-${i % 6}`,
+      models: [],
+    }));
+    await writeFile(
+      h.store.path,
+      JSON.stringify({ providers: [...providers, provider("custom")] }),
+    );
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await h.load();
+    await until(() => h.config() !== undefined);
+    // A batch joins an in-flight read only if it reads the config before that read ends,
+    // so release the upstream only after both batches have read it.
+    const readConfig = h.store.read.bind(h.store);
+    let configReads = 0;
+    vi.spyOn(h.store, "read").mockImplementation(async () => {
+      const config = await readConfig();
+      configReads++;
+      return config;
+    });
+    const batch = async () =>
+      (
+        (await h.wire.dispatch(
+          {
+            op: "call",
+            target: "billing",
+            action: "readSourceSummaries",
+            args: {},
+          },
+          { reply: () => {} } as never,
+        )) as { result: SourceSummaries }
+      ).result.items;
+    try {
+      const one = batch();
+      const two = batch();
+      await until(() => active === 4 && configReads === 2);
+      release.resolve();
+      expect(await two).toEqual(await one);
+      expect((await one)[0]?.value).toEqual({
+        balance: { lines: [{ currency: "CNY", available: "0" }] },
+      });
+      expect((await one).at(-1)?.value).toBeNull();
+      expect(peak).toBe(4);
+      expect(request).toHaveBeenCalledTimes(6);
+      phase = 1;
+      const partial = await batch();
+      expect(partial.map((i) => !!i.value)).toEqual([
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+      ]);
+      expect(request).toHaveBeenCalledTimes(12);
+      phase = 2;
+      expect((await batch()).every((i) => i.value === null)).toBe(true);
+      expect(request).toHaveBeenCalledTimes(17);
+      expect((await batch()).every((i) => i.value === null)).toBe(true);
+      expect(request).toHaveBeenCalledTimes(17);
+      expect(warnings.mock.calls.flat().join(" ")).toMatch(
+        /failure=rate_limited retry=\d{4}/,
+      );
+      expect(warnings.mock.calls.flat().join(" ")).not.toMatch(
+        /synthetic|private upstream/,
+      );
+    } finally {
+      release.resolve();
+      await h.unload();
+    }
+  });
+});
+
+describe("billing.startSourceSummaries", () => {
+  it("queues balances before quota within four slots and streams only to the caller", async () => {
+    const releases = Array.from({ length: 5 }, () =>
+      Promise.withResolvers<void>(),
+    );
+    const quota = Promise.withResolvers<void>();
+    const started: string[] = [];
+    const billing = (frames: ServerFrame[]) =>
+      frames.filter(
+        (frame): frame is EventFrame =>
+          frame.type === "event" &&
+          frame.target === "billing" &&
+          frame.name.startsWith("source"),
+      );
+    const h = await harness({
+      fetch: (async (_url, init) => {
+        const id = new Headers(init?.headers).get("Authorization")!.slice(-1);
+        started.push(id);
+        await releases[Number(id)]!.promise;
+        return Response.json({
+          balance_infos: [{ currency: "USD", total_balance: id }],
+        });
+      }) as typeof fetch,
+      streamQuotaSummaries: async (schedule, publish) => {
+        await schedule(async () => {
+          started.push("quota");
+          await quota.promise;
+          return { connectionId: "codex", windows: [] };
+        });
+        publish({
+          source: "account",
+          id: "codex",
+          quotaRevision: "rev",
+          value: { quota: { period: "weekly", usedPercent: 17 } },
+        });
+      },
+    });
+    await writeFile(
+      h.store.path,
+      JSON.stringify({
+        providers: releases.map((_, id) => ({
+          id: String(id),
+          kind: "deepseek",
+          baseUrl: "https://api.deepseek.com",
+          apiKey: `fixture-${id}`,
+          models: [],
+        })),
+      }),
+    );
+    await h.load();
+    const callerFrames: ServerFrame[] = [];
+    const otherFrames: ServerFrame[] = [];
+    const deps = { wire: h.wire, mounted: () => [] };
+    const caller = createConnection(
+      { id: 1, send: (frame) => callerFrames.push(frame) },
+      deps,
+    );
+    const other = createConnection(
+      { id: 2, send: (frame) => otherFrames.push(frame) },
+      deps,
+    );
+    const events = () => billing(callerFrames);
+    try {
+      await other.handle(
+        JSON.stringify({ op: "subscribe", target: "billing" }),
+      );
+      await caller.handle(
+        JSON.stringify({
+          op: "call",
+          target: "billing",
+          action: "startSourceSummaries",
+          args: { visitId: "visit" },
+          requestId: "start",
+        }),
+      );
+      expect(callerFrames.at(-1)).toMatchObject({
+        type: "reply",
+        ok: true,
+        requestId: "start",
+      });
+      await until(() => started.length === 4);
+      expect(started).toEqual(["0", "1", "2", "3"]);
+
+      releases[2]!.resolve();
+      await until(() => events().length === 1);
+      expect(events()[0]).toMatchObject({
+        data: { id: "2", visitId: "visit" },
+      });
+      expect(started).toEqual(["0", "1", "2", "3", "4"]);
+
+      releases[0]!.resolve();
+      await until(() => started.includes("quota") && events().length === 2);
+      quota.resolve();
+      await until(() => events().length === 3);
+      expect(events()[2]).toMatchObject({
+        data: {
+          id: "codex",
+          visitId: "visit",
+          value: { quota: { period: "weekly" } },
+        },
+      });
+
+      for (const release of releases) release.resolve();
+      await until(() => events().length === 7);
+      expect(events().at(-1)).toMatchObject({
+        name: "sourceSummariesDone",
+        data: { visitId: "visit" },
+      });
+      expect(
+        events()
+          .slice(0, -1)
+          .map((item) => (item.data as SourceSummaryEvent).id)
+          .sort(),
+      ).toEqual(["0", "1", "2", "3", "4", "codex"]);
+      expect(billing(otherFrames)).toEqual([]);
+      expect(h.frames.filter(({ frame }) => billing([frame]).length)).toEqual(
+        [],
+      );
+    } finally {
+      for (const release of releases) release.resolve();
+      quota.resolve();
+      caller.close();
+      other.close();
+      await h.unload();
+    }
   });
 });

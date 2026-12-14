@@ -129,6 +129,8 @@ export class WireService extends Service implements WireApi {
     call: CallFrame,
     context: OpContext,
   ) => Promise<DispatchOutcome>;
+  /** Whether the op asked not to be kept in line with the other calls of its connection. */
+  readonly isUnordered: (target: string, action: string) => boolean;
   /** Send a frame to every connected client (the shell's native relay, a version notice). */
   readonly broadcast: (frame: ServerFrame) => void;
   readonly attachSink: (sink: FrameSink | undefined) => void;
@@ -139,6 +141,11 @@ export class WireService extends Service implements WireApi {
    * panel can say what happened before it arrived instead of starting blank.
    */
   readonly ringOf: (target: string, filter?: string) => EventFrame[];
+  /**
+   * Let go of what a target that is gone for good sent: its ring of events. A target named once
+   * (a terminal, by its id) would otherwise keep its last events for as long as the process runs.
+   */
+  readonly forget: (target: string) => void;
 
   constructor(ctx: Context, options: WireServiceOptions = {}) {
     super(ctx, "wire");
@@ -266,6 +273,10 @@ export class WireService extends Service implements WireApi {
       }
     };
     this.ringOf = (target, filter) => ringFor(target).tail(filter);
+    this.forget = (target) => {
+      rings.delete(target);
+      lastAt.delete(target);
+    };
     this.descriptors = () => registry.descriptors();
     this.targets = () => registry.targets();
     this.snapshot = (target) => registry.snapshot(target);
@@ -303,6 +314,7 @@ export class WireService extends Service implements WireApi {
       pacers.delete(pacerKey(socketId, target));
     };
     this.dispatch = (call, opContext) => registry.dispatch(call, opContext);
+    this.isUnordered = (target, action) => registry.isUnordered(target, action);
     this.broadcast = (frame) => {
       sink?.({ frame });
     };

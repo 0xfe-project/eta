@@ -70,14 +70,14 @@ export class PathRules {
     }
     const { root } = win32.parse(expanded);
     if (root === "") return refused("not_absolute");
+    // `\x`, `/x` and `\\host` have a 1-char root with no drive or share; refuse before resolving against CWD.
+    if (root.length <= 1) return refused("invalid");
     // A bare drive (`D:`) is that drive's root; anything else relative to a drive is not one place.
     const rooted =
       win32.isAbsolute(expanded) || expanded === root
         ? win32.resolve(win32.isAbsolute(expanded) ? expanded : `${root}\\`)
         : undefined;
     if (rooted === undefined) return refused("invalid");
-    // `\x` and `/x` have a root but no drive or share.
-    if (win32.parse(rooted).root.length <= 1) return refused("invalid");
     const parts = rooted.slice(win32.parse(rooted).root.length).split("\\");
     if (parts.some((part) => part !== "" && !isValidFilename(part)))
       return refused("invalid");
@@ -149,5 +149,20 @@ export class PathRules {
    */
   validName(name: string): boolean {
     return isValidFilename(name);
+  }
+
+  /**
+   * Canonical comparison key for a path on this machine: normalized (with any trailing non-root
+   * separator stripped) and case-folded on Windows. For equality checks, lookup maps, and
+   * deduplication only — not for display or storage.
+   */
+  key(path: string): string {
+    const normalized = this.#p.normalize(path);
+    const { root } = this.#p.parse(normalized);
+    const stripped =
+      normalized.length > root.length && normalized.endsWith(this.#p.sep)
+        ? normalized.slice(0, -1)
+        : normalized;
+    return this.flavor === "win32" ? stripped.toLowerCase() : stripped;
   }
 }

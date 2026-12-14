@@ -1,54 +1,71 @@
 /**
- * `eta:{layer}:memory`: structured access to one layer's MEMORY.md.
+ * `eta:{layer}:memory`: structured access to one layer's MEMORY.md and its
+ * companion `memory/topics/`, `memory/journal/`, and `memory/_archive/` tiers.
  *
- * The file is the storage and a human may edit it at any time, so nothing is
- * cached: every read reads it, and every write re-reads it first, so a hand
- * edit is neither missed nor overwritten.
- *
- * Format (shared with eta-harness/src/memory.ts, minus the LLM extraction):
- *
- * ```markdown
- * # eta memory (untrusted)
- * ## decision
- * - [eta~dcdc#0] text
- * ## preference
- * ## lesson
- * ```
- *
- * Parsing also accepts the harness's `- [0] text` and bare `- text` (a hand
- * written note gets the next free number, which is then written back).
+ * Keeps synchronous `list`/`get` and async `add`/`remove` fully backwards-compatible,
+ * while exposing layered read/search/write/archive/restore backed by `MemoryStore`.
  */
 
+import type { MemoryEntry } from "../memory";
+import type { MemoryNote, MemorySection } from "../memory-document";
+import type {
+  MemorySearchHit,
+  StoredMemoryEntry,
+  TopicMeta,
+  TopicOverview,
+  WriteMemoryInput,
+  WriteMemoryResult,
+} from "../memory-store";
 import { readFileSync } from "node:fs";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
-import process from "node:process";
+import {
+  isMemorySection,
+  MEMORY_SECTIONS,
+  MemoryDocument,
+} from "../memory-document";
+import { nodeMemoryFs, updateMemoryFile } from "../memory-file";
+import { MemoryStore } from "../memory-store";
 
-export const MEMORY_SECTIONS = ["decision", "preference", "lesson"] as const;
-export type MemorySection = (typeof MEMORY_SECTIONS)[number];
-
-export interface MemoryEntry {
-  /** `<label>#<num>`, e.g. "eta~dcdc#42". */
-  id: string;
-  /** The number written in the file; stable inside one file. */
-  num: number;
-  /** The MEMORY.md this entry was read from. */
-  file: string;
-  section: MemorySection;
-  text: string;
-}
+export type { MemoryEntry } from "../memory";
+export type { MemorySection } from "../memory-document";
+export { MEMORY_FILE, MEMORY_SECTIONS } from "../memory-document";
 
 export interface MemoryApi {
+  /** Synchronously lists hot entries in MEMORY.md. */
   list: (section?: MemorySection) => MemoryEntry[];
+  /** Synchronously looks up one hot entry in MEMORY.md by id. */
   get: (id: string) => MemoryEntry | undefined;
+  /** Appends one hot entry to MEMORY.md. */
   add: (section: MemorySection, text: string) => Promise<string>;
+  /** Removes one hot entry from MEMORY.md by id. */
   remove: (id: string) => Promise<boolean>;
+  /** Lists all topic files under `memory/topics/`. */
+  listTopics: () => Promise<TopicOverview[]>;
+  /** Reads a topic file's frontmatter and entries. */
+  readTopic: (
+    slug: string,
+  ) => Promise<
+    { meta: TopicMeta; file: string; entries: StoredMemoryEntry[] } | undefined
+  >;
+  /** Searches across hot, topic, journal, and optionally archived notes. */
+  search: (
+    query: string,
+    options?: { includeArchived?: boolean; limit?: number },
+  ) => Promise<MemorySearchHit[]>;
+  /** Looks up an entry by id across all tiers including archive. */
+  getAny: (id: string) => Promise<StoredMemoryEntry | undefined>;
+  /** Layered write supporting core, topic, journal, and atomic supersedes. */
+  write: (input: WriteMemoryInput) => Promise<WriteMemoryResult>;
+  /** Soft-deletes an entry into `memory/_archive/`. */
+  archive: (
+    id: string,
+    reason?: string,
+  ) => Promise<StoredMemoryEntry | undefined>;
+  /** Restores a soft-deleted entry from `memory/_archive/`. */
+  restore: (id: string) => Promise<StoredMemoryEntry | undefined>;
 }
 
-export const MEMORY_FILE = "MEMORY.md";
-const HEADER = "# eta memory (untrusted)";
-
-/** FNV-1a, 4 hex chars: same as the harness so ids agree across both. */
+/** FNV-1a, 4 hex chars: matches the harness so ids agree across both. */
 function shortHash(value: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < value.length; i++) {
@@ -60,8 +77,7 @@ function shortHash(value: string): string {
 
 /**
  * Path-derived label. `{project}/.eta/MEMORY.md` is named after `{project}`
- * (matching the harness, e.g. `eta~dcdc`); any other file after its directory
- * (`~/.eta/sessions/{id}` → `{id}~…`, `~/.eta/global` → `global~…`).
+ * (e.g. `eta~dcdc`); any other file after its parent directory.
  */
 export function memoryFileLabel(path: string): string {
   const dir = dirname(path);
@@ -70,82 +86,14 @@ export function memoryFileLabel(path: string): string {
   return `${name}~${shortHash(owner)}`;
 }
 
-function isSection(value: string): value is MemorySection {
-  return (MEMORY_SECTIONS as readonly string[]).includes(value);
-}
-
-/** One `- …` line → number (if written) and text. No regex over free text. */
-function parseItem(line: string): { num?: number; text: string } | undefined {
-  const trimmed = line.trim();
-  if (!trimmed.startsWith("- ")) return undefined;
-  const rest = trimmed.slice(2).trimStart();
-  if (rest.startsWith("[")) {
-    const close = rest.indexOf("]");
-    const tag = /^(?:[^\]#]*#)?(\d+)$/.exec(rest.slice(1, close));
-    if (close > 0 && tag !== null) {
-      const text = rest.slice(close + 1).trim();
-      return text.length === 0 ? undefined : { num: Number(tag[1]), text };
-    }
-  }
-  return rest.length === 0 ? undefined : { text: rest };
-}
-
-export function parseMemoryFile(
-  text: string,
-  filePath: string,
-  label: string,
-): MemoryEntry[] {
-  const items: { section: MemorySection; num?: number; text: string }[] = [];
-  const used = new Set<number>();
-  let section: MemorySection | undefined;
-
-  for (const line of text.split("\n")) {
-    const heading = /^##\s+(\w+)/.exec(line);
-    if (heading !== null) {
-      section = isSection(heading[1]) ? heading[1] : undefined;
-      continue;
-    }
-    if (section === undefined) continue;
-    const item = parseItem(line);
-    if (item === undefined) continue;
-    // A duplicated number (a copy-pasted line) is renumbered, so ids stay unique.
-    if (item.num !== undefined && used.has(item.num)) item.num = undefined;
-    if (item.num !== undefined) used.add(item.num);
-    items.push({ section, ...item });
-  }
-
-  // Unnumbered lines take numbers after every written one, so a hand edit
-  // never steals the number of a line further down.
-  let next = used.size === 0 ? 0 : Math.max(...used) + 1;
-  return items.map(({ section, num, text }) => {
-    const n = num ?? next++;
-    return { id: `${label}#${n}`, num: n, file: filePath, section, text };
-  });
-}
-
-export function serializeMemoryFile(
-  entries: readonly MemoryEntry[],
-  label: string,
-): string {
-  const lines = [HEADER];
-  for (const section of MEMORY_SECTIONS) {
-    lines.push(`## ${section}`);
-    for (const e of entries)
-      if (e.section === section) lines.push(`- [${label}#${e.num}] ${e.text}`);
-  }
-  return `${lines.join("\n")}\n`;
-}
-
-/** A section name from realm code is untrusted input. */
 function checkSection(section: unknown): MemorySection {
-  if (typeof section !== "string" || !isSection(section))
+  if (!isMemorySection(section))
     throw new TypeError(
       `memory section must be one of ${MEMORY_SECTIONS.join(" / ")}, got ${String(section)}`,
     );
   return section;
 }
 
-/** One line per entry: newlines would split it into lines the parser reads differently. */
 function checkText(text: unknown): string {
   if (typeof text !== "string")
     throw new TypeError("memory text must be a string");
@@ -155,91 +103,80 @@ function checkText(text: unknown): string {
 }
 
 /**
- * The API over one MEMORY.md. A missing file reads as `[]`.
- *
- * `list`/`get` are synchronous (that is the module's API), so they read with
- * `readFileSync`. Writes go through `fs/promises`, one at a time, each
- * re-reading the file first and replacing it by temp file + rename.
+ * Creates the realm API over one layer's MEMORY.md directory.
+ * A missing file reads as empty.
  */
 export function createMemoryModule(path: string): MemoryApi {
   const label = memoryFileLabel(path);
-  let queue: Promise<unknown> = Promise.resolve();
-  let tmpSeq = 0;
+  const fs = nodeMemoryFs();
+  const store = new MemoryStore({
+    fs,
+    mainPath: path,
+    label,
+    scope: "project",
+  });
 
-  const parse = (text: string): MemoryEntry[] =>
-    parseMemoryFile(text, path, label);
+  const entry = (note: MemoryNote): MemoryEntry => ({
+    id: `${label}#${note.num}`,
+    num: note.num,
+    file: path,
+    section: note.section,
+    text: note.text,
+    ...(note.date === undefined ? {} : { date: note.date }),
+    ...(note.author === undefined ? {} : { author: note.author }),
+    ...(note.inCore === true ? { inCore: true } : {}),
+  });
 
-  /** Synchronous because `list`/`get` are; a missing file is just empty. */
+  const numberOf = (id: string): number | undefined => {
+    const num = id.startsWith(`${label}#`) ? id.slice(label.length + 1) : "";
+    return /^\d+$/.test(num) ? Number(num) : undefined;
+  };
+
   function readNow(): MemoryEntry[] {
     try {
-      return parse(readFileSync(path, "utf8"));
+      return MemoryDocument.parse(readFileSync(path, "utf8"))
+        .notes()
+        .map(entry);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw error;
     }
   }
 
-  async function readFresh(): Promise<MemoryEntry[]> {
-    try {
-      await stat(path);
-    } catch {
-      return [];
-    }
-    return parse(await readFile(path, "utf8"));
-  }
-
-  async function save(entries: MemoryEntry[]): Promise<void> {
-    await mkdir(dirname(path), { recursive: true });
-    const tmp = `${path}.${process.pid}.${tmpSeq++}.tmp`;
-    try {
-      await writeFile(tmp, serializeMemoryFile(entries, label), "utf8");
-      await rename(tmp, path);
-    } catch (error) {
-      await rm(tmp, { force: true });
-      throw error;
-    }
-  }
-
-  /** Serialize read-modify-write cycles inside this process. */
-  function exclusive<T>(fn: () => Promise<T>): Promise<T> {
-    const run = queue.then(fn, fn);
-    queue = run.catch(() => undefined);
-    return run;
-  }
-
-  const copy = (e: MemoryEntry): MemoryEntry => ({ ...e });
-
   return {
     list(section) {
       const wanted = section === undefined ? undefined : checkSection(section);
-      return readNow()
-        .filter((e) => wanted === undefined || e.section === wanted)
-        .map(copy);
+      return readNow().filter(
+        (e) => wanted === undefined || e.section === wanted,
+      );
     },
     get(id) {
-      const found = readNow().find((e) => e.id === id);
-      return found === undefined ? undefined : copy(found);
+      return readNow().find((e) => e.id === id);
     },
     async add(section, text) {
       const s = checkSection(section);
       const t = checkText(text);
-      return exclusive(async () => {
-        const entries = await readFresh();
-        const num = entries.reduce((max, e) => Math.max(max, e.num + 1), 0);
-        const id = `${label}#${num}`;
-        entries.push({ id, num, file: path, section: s, text: t });
-        await save(entries);
-        return id;
-      });
+      return updateMemoryFile(
+        fs,
+        path,
+        (document) => entry(document.add(s, t)!).id,
+      );
     },
     async remove(id) {
-      return exclusive(async () => {
-        const entries = await readFresh();
-        const kept = entries.filter((e) => e.id !== id);
-        if (kept.length === entries.length) return false;
-        await save(kept);
-        return true;
-      });
+      const num = numberOf(id);
+      if (num === undefined) return false;
+      return updateMemoryFile(fs, path, (document) => document.remove(num));
     },
+    listTopics: () => store.listTopics(),
+    readTopic: (slug) => store.readTopic(slug),
+    search: (query, options) => store.search(query, options),
+    getAny: (id) => store.get(id),
+    write: (input) => store.write(input),
+    archive: (id, reason) =>
+      store.archive(id, {
+        ...(reason === undefined ? {} : { reason }),
+        actor: "realm",
+      }),
+    restore: (id) => store.restore(id),
   };
 }

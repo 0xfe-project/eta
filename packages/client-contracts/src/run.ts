@@ -37,7 +37,9 @@ export type RunBlock =
       /** What the tool left for the page beyond its text (`publish_artifact` names its artifact). */
       details?: unknown;
       status: "running" | "completed" | "failed";
-    };
+    }
+  /** Where the run took words the user put into it while it worked (a steer); not what they said. */
+  | { type: "steer"; id: string };
 
 export type ToolBlock = Extract<RunBlock, { type: "tool" }>;
 
@@ -115,6 +117,7 @@ export function savedSteps(message: {
         const tool = byId.get(String(step.id));
         return tool === undefined ? [] : [tool];
       }
+      if (step?.type === "steer") return [{ type: "steer", id: `step${at}` }];
       return (step?.type === "thinking" || step?.type === "text") &&
         typeof step.text === "string"
         ? [{ type: step.type, id: `step${at}`, text: step.text }]
@@ -179,12 +182,13 @@ function stampOf(message: AgentMessage | undefined): number {
 /**
  * The blocks of the run in flight, in the order they happened.
  *
- * The run starts after `runFrom`, the place in the session the reply's row names, and after the
- * last user message in the transcript (a steer or the next briefing is a user message, so after
- * one the blocks start over, which is the same moment the agent turns to it). The first is what
- * keeps the last run out: the reply goes to work before the view has the message that started it,
- * and until then the newest user message is the last run's. A row that names no place (a daemon
- * too old to say) has only the second. A tool call is `running` until its result lands in the transcript. The streamed message is
+ * The run starts after `runFrom`, the place in the session the reply's row names: the reply goes
+ * to work before the view has the message that started it, and until then the newest messages are
+ * the last run's. Its first user message is the briefing it began with and is not drawn; one after
+ * that is words the user put into the run (a steer), drawn as a `steer` block where they arrived,
+ * with the steps before it kept. A row that names no place (a daemon too old to say) starts after
+ * the last user message instead, so there the blocks start over at a steer. A tool call is
+ * `running` until its result lands in the transcript. The streamed message is
  * drawn only while it is newer than the newest assistant message committed, because the commit
  * and the stream's end do not arrive in the same frame and the text must not show twice.
  */
@@ -196,7 +200,26 @@ export function runBlocks(
   return blocksFrom(rows, streaming, runStart(rows, runFrom)) as RunBlock[];
 }
 
-/** Where the run in flight starts among its session's rows: after `runFrom` and the last user message. */
+/**
+ * The blocks a reply that is still going draws from its member's session. A queued reply has no
+ * run yet: the host names where its run starts (`data.runFrom`) only once it goes to work, and
+ * until then the session's newest messages, the last user message among them, are the last run's,
+ * so it draws nothing. Once it works, its blocks are the ones after `runFrom` (`runBlocks`).
+ */
+export function replyRunBlocks(
+  reply: { status: string; data: Record<string, unknown> },
+  rows: readonly ViewMessageRow[],
+  streaming: AgentMessage | undefined,
+): RunBlock[] {
+  const runFrom = runFromOf(reply.data);
+  if (reply.status === "queued" && runFrom === undefined) return [];
+  return runBlocks(rows, streaming, runFrom);
+}
+
+/**
+ * Where the run in flight starts among its session's rows: after `runFrom`, or, when the row names
+ * no place, after the last user message.
+ */
 export function runStart(
   rows: readonly ViewMessageRow[],
   runFrom: number | undefined,
@@ -204,8 +227,7 @@ export function runStart(
   let start = 0;
   rows.forEach((row, index) => {
     if (
-      row.message.role === "user" ||
-      (runFrom !== undefined && row.seq <= runFrom)
+      runFrom === undefined ? row.message.role === "user" : row.seq <= runFrom
     )
       start = index + 1;
   });
@@ -254,7 +276,14 @@ interface SummaryBlock {
   text: string;
 }
 
-export type LogBlock = RunBlock | UserBlock | ErrorBlock | SummaryBlock;
+/** A log draws what the user said itself, so it has no `steer` marks. */
+type SteerBlock = Extract<RunBlock, { type: "steer" }>;
+
+export type LogBlock =
+  | Exclude<RunBlock, SteerBlock>
+  | UserBlock
+  | ErrorBlock
+  | SummaryBlock;
 
 /**
  * A whole session as blocks: every run it has had, with the user messages that steered it (a task
@@ -266,7 +295,7 @@ export function logBlocks(
   rows: readonly ViewMessageRow[],
   streaming: AgentMessage | undefined,
 ): LogBlock[] {
-  return blocksFrom(rows, streaming, 0, true);
+  return blocksFrom(rows, streaming, 0, true) as LogBlock[];
 }
 
 function blocksFrom(
@@ -274,8 +303,8 @@ function blocksFrom(
   streaming: AgentMessage | undefined,
   start: number,
   log = false,
-): LogBlock[] {
-  const blocks: LogBlock[] = [];
+): (LogBlock | SteerBlock)[] {
+  const blocks: (LogBlock | SteerBlock)[] = [];
   const tools = new Map<string, ToolBlock>();
   // A message's blocks are keyed by when it started, which it keeps from its first streamed frame
   // to its row: the page draws them as the same elements throughout, so the words already shown
@@ -316,7 +345,13 @@ function blocksFrom(
   const run = rows.slice(start);
   for (const row of run) {
     const message = row.message;
-    if (message.role === "user") {
+    if (message.role === "user" && !log) {
+      // The briefing is the run's first message; a user message after it, or after anything the
+      // run said (the briefing may be out of the view's window), is a steer.
+      if (briefed || blocks.length > 0)
+        blocks.push({ type: "steer", id: row.entryId });
+      briefed = true;
+    } else if (message.role === "user") {
       const content = (message as { content?: unknown }).content;
       const text = typeof content === "string" ? content : resultText(message);
       const images = imagesOf(row.entryId, message);
@@ -353,55 +388,6 @@ function blocksFrom(
   }
   if (streamDrawn(run, streaming)) add("stream", streaming);
   return blocks;
-}
-
-/** A run of calls to one tool, drawn as one row that opens to them. */
-export interface ToolGroup {
-  type: "group";
-  id: string;
-  name: string;
-  tools: ToolBlock[];
-}
-
-/** How many calls in a row it takes to fold them: two side by side still read as two. */
-const GROUP_FROM = 3;
-
-/**
- * The log's blocks with runs of the same tool folded into groups: twelve `Read`s in a row are one
- * thing the agent did (it looked around), and a line each pushes what it found off the screen.
- * Commands are never folded, because each one is a separate decision worth reading.
- */
-export function groupBlocks(
-  blocks: readonly LogBlock[],
-): (LogBlock | ToolGroup)[] {
-  const out: (LogBlock | ToolGroup)[] = [];
-  let run: ToolBlock[] = [];
-  const flush = () => {
-    if (run.length >= GROUP_FROM)
-      out.push({
-        type: "group",
-        id: `group:${run[0]!.id}`,
-        name: run[0]!.name,
-        tools: run,
-      });
-    else out.push(...run);
-    run = [];
-  };
-  for (const block of blocks) {
-    const foldable =
-      block.type === "tool" &&
-      block.status !== "running" &&
-      commandOf(block.input) === undefined;
-    if (foldable && (run.length === 0 || run[0]!.name === block.name)) {
-      run.push(block);
-      continue;
-    }
-    flush();
-    if (foldable) run.push(block as ToolBlock);
-    else out.push(block);
-  }
-  flush();
-  return out;
 }
 
 /** The shell command a call ran, when its input says it ran one. */
@@ -462,6 +448,38 @@ export interface ArtifactRef {
   version: number;
 }
 
+const HISTORICAL_PUBLISH_OUTPUT =
+  /^Published "([\s\S]*)" as artifact ([^\s,]+), version ([1-9]\d*) \(\d+ files?\)\./u;
+
+/**
+ * Narrow fallback for historical Antigravity rows saved before `call_mcp_tool` was unwrapped,
+ * where `details` was lost on the wire and only the canonical confirmation text survived.
+ */
+function historicalPublishRef(block: ToolBlock): ArtifactRef | undefined {
+  if (
+    block.name !== "call_mcp_tool" ||
+    block.status !== "completed" ||
+    block.details != null ||
+    typeof block.input !== "object" ||
+    block.input === null ||
+    typeof block.output !== "string"
+  )
+    return undefined;
+  const { ServerName, ToolName } = block.input as {
+    ServerName?: unknown;
+    ToolName?: unknown;
+  };
+  if (ServerName !== "eta" || ToolName !== "publish_artifact") return undefined;
+  const match = HISTORICAL_PUBLISH_OUTPUT.exec(block.output.trim());
+  if (match === null) return undefined;
+  const title = match[1]!;
+  const artifactId = match[2]!;
+  const version = Number.parseInt(match[3]!, 10);
+  if (artifactId === "" || !Number.isInteger(version) || version < 1)
+    return undefined;
+  return { id: block.id, artifactId, title, version };
+}
+
 /**
  * What a reply's tool calls published, one per publish, in the order it published them. A call that
  * has not finished publishing (or failed) has no artifact to point at. A script's calls count only
@@ -469,21 +487,65 @@ export interface ArtifactRef {
  */
 export function publishedRefs(blocks: readonly RunBlock[]): ArtifactRef[] {
   return blocks.flatMap((block) => {
-    if (
-      block.type !== "tool" ||
-      block.name !== "publish_artifact" ||
-      block.status !== "completed"
-    )
-      return [];
-    const { artifactId, title, version } = (block.details ?? {}) as {
+    if (block.type !== "tool" || block.status !== "completed") return [];
+    if (block.name === "publish_artifact") {
+      const { artifactId, title, version } = (block.details ?? {}) as {
+        artifactId?: unknown;
+        title?: unknown;
+        version?: unknown;
+      };
+      return typeof artifactId === "string" &&
+        typeof title === "string" &&
+        typeof version === "number"
+        ? [{ id: block.id, artifactId, title, version }]
+        : [];
+    }
+    const historical = historicalPublishRef(block);
+    return historical === undefined ? [] : [historical];
+  });
+}
+
+/**
+ * Validated artifact refs saved directly on a message row (`data.artifacts`), such as a
+ * `task_result` summary posting what a task run published. Malformed entries are ignored.
+ */
+export function savedArtifacts(data: Record<string, unknown>): ArtifactRef[] {
+  const saved = data.artifacts;
+  if (!Array.isArray(saved)) return [];
+  return saved.flatMap((entry): ArtifactRef[] => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const { id, artifactId, title, version } = entry as {
+      id?: unknown;
       artifactId?: unknown;
       title?: unknown;
       version?: unknown;
     };
-    return typeof artifactId === "string" &&
+    return typeof id === "string" &&
+      id !== "" &&
+      typeof artifactId === "string" &&
+      artifactId !== "" &&
       typeof title === "string" &&
-      typeof version === "number"
-      ? [{ id: block.id, artifactId, title, version }]
+      typeof version === "number" &&
+      Number.isInteger(version) &&
+      version >= 1
+      ? [{ id, artifactId, title, version }]
       : [];
   });
+}
+
+/**
+ * Merge artifact refs in order, keeping one entry per distinct `(artifactId, version)` pair.
+ */
+export function uniqueArtifactRefs(
+  refs: readonly ArtifactRef[],
+): ArtifactRef[] {
+  const seen = new Set<string>();
+  const out: ArtifactRef[] = [];
+  for (const ref of refs) {
+    const key = `${ref.artifactId}\0${ref.version}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(ref);
+  }
+  return out;
 }

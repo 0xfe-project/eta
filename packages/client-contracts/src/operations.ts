@@ -1,7 +1,21 @@
 /** Bundled operation vocabulary. The generic wire package accepts arbitrary plugin actions. */
 
-import type { CallFrame } from "@eta/client-wire-proto";
-import type { JsonValue, Task, TaskStatus, ThinkingLevel } from "./data";
+import type { CallFrame, StateSnapshot } from "@eta/client-wire-proto";
+import type {
+  GoalState,
+  JsonValue,
+  StoredTask,
+  Task,
+  TaskStatus,
+  ThinkingLevel,
+} from "./data";
+import type {
+  NetworkConfig,
+  PrivateNetworkConfig,
+  SessionHistoryResult,
+  SessionImage,
+} from "./types";
+import type { WebSearchConfig } from "./web-search";
 
 /** The actions this target has. One list, so the wire and the plugin cannot disagree. */
 export const SESSION_ACTIONS = [
@@ -30,6 +44,7 @@ export const SESSION_ACTIONS = [
   "modelSet",
   "thinkingLevel",
   "queueRemove",
+  "stopTask",
 ] as const;
 export type SessionAction = (typeof SESSION_ACTIONS)[number];
 
@@ -56,11 +71,14 @@ export const PROVIDER_ACTIONS = [
   "save",
   "delete",
   "setNetwork",
+  "setPrivateNetwork",
+  "setWebSearch",
   "reload",
   "refresh",
   "discover",
   "check",
   "logos",
+  "readBalance",
 ] as const;
 
 export interface CreateSessionInput {
@@ -154,6 +172,12 @@ export interface SessionArgs {
    * be told. Removed: false means a run took it first and the message is already on its way.
    */
   queueRemove: Session & { entryId: string };
+  /**
+   * Stop one task the session's runtime runs in the background (its id from `runtime:background`),
+   * leaving the turn and the other tasks alone. Answers `{ stopped: true }` when the runtime took
+   * the stop, else `{ stopped: false, reason }`; the task's end is told as a `runtime:background`.
+   */
+  stopTask: Session & { taskId: string };
 }
 
 /** A discriminated call union, assignable to the vocabulary-free CallFrame. */
@@ -176,10 +200,91 @@ export interface ProviderInput {
   headers?: import("./types").ProviderHeaders | null;
   models: import("./types").EtaModelConfig[];
 }
+export interface BalanceLine {
+  currency: "CNY" | "USD";
+  available: string;
+}
+
+export interface MonthlyUsage {
+  usedPercent: number;
+  resetsAt?: string;
+}
+
+export type SourceSummary =
+  | {
+      source: "provider";
+      id: string;
+      balanceRevision: string;
+      value: { balance: { lines: BalanceLine[] } } | null;
+    }
+  | {
+      source: "account";
+      id: string;
+      quotaRevision: string | null;
+      value: { monthly: MonthlyUsage } | null;
+    };
+
+export interface SourceSummaries {
+  items: SourceSummary[];
+}
+
+export interface SourceQuota extends MonthlyUsage {
+  period: "weekly" | "monthly";
+}
+
+export type SourceSummaryUpdate =
+  | Extract<SourceSummary, { source: "provider" }>
+  | (Omit<Extract<SourceSummary, { source: "account" }>, "value"> & {
+      value: { quota: SourceQuota } | null;
+    });
+
+export interface SourceSummariesVisit {
+  visitId: string;
+}
+
+export type SourceSummaryEvent = SourceSummariesVisit & SourceSummaryUpdate;
+
+export interface ProviderBalance {
+  state:
+    | "available"
+    | "query"
+    | "missing_key"
+    | "invalid_key"
+    | "forbidden"
+    | "timeout"
+    | "rate_limited"
+    | "unavailable"
+    | "unsupported"
+    | "spend_only";
+  lines?: BalanceLine[];
+  observedAt?: string;
+  partial?: boolean;
+  failedCurrencies?: BalanceLine["currency"][];
+  retryAt?: string;
+}
+
 export interface ProviderArgs {
+  readBalance: { id: string; refresh?: boolean };
   save: { revision: string; provider: ProviderInput };
   delete: { revision: string; id: string };
   setNetwork: { revision: string } & import("./types").NetworkConfig;
+  /**
+   * Replace the private-network list and switch. A new entry that is not valid refuses the whole
+   * save (`invalid_private_network: <reason> <entry>`); one already in the file is kept as it is.
+   */
+  setPrivateNetwork: { revision: string; allow: string[]; loopback: boolean };
+  /**
+   * Update Web Search configuration (`web.search` in `config.json`): mode (`off` | `searxng` |
+   * `provider`), third-party provider id, and optional API key (`undefined` keeps the existing
+   * stored key, `null` or `""` clears it, non-empty string replaces it).
+   */
+  setWebSearch: {
+    revision: string;
+    mode: import("./web-search").WebSearchMode;
+    provider?: import("./web-search").WebSearchProviderId;
+    apiKey?: string | null;
+    searxngUrl?: string | null;
+  };
   reload: Record<string, never>;
   /**
    * List the models a saved provider serves now, with models.dev's facts where its endpoint is an
@@ -240,3 +345,86 @@ export type ProviderCall = {
     args: ProviderArgs[A];
   };
 }[ProviderAction];
+
+/** Hit returned by `sessions.search` (distinct from conversation `SearchHit` in `src/search.ts`). */
+export interface SessionSearchHit {
+  session: string;
+  entryId: string;
+  seq: number;
+  snippet: string;
+}
+
+/** Result of `sessions.stopTask`. */
+export type SessionTaskStopResult =
+  | { stopped: true }
+  | { stopped: false; reason: string };
+
+export interface SessionResults {
+  create: { session: string };
+  delete: { removed: boolean };
+  focus: undefined;
+  resync: { session: string; state: StateSnapshot };
+  prompt: { session: string; queued: true };
+  abort: undefined;
+  rename: { session: string; title: string | null };
+  pin: { session: string; pinned: boolean };
+  archive: { session: string; archived: boolean };
+  fork: { session: string };
+  compact: CompactResult;
+  history: SessionHistoryResult;
+  image: SessionImage;
+  search: { query: string; hits: SessionSearchHit[] };
+  goal: {
+    session: string;
+    action: "set" | "pause" | "resume" | "clear";
+    goal: GoalState | null;
+  };
+  taskCreate: { task: StoredTask };
+  taskUpdate: { task: StoredTask };
+  taskSet: { task: StoredTask };
+  taskRemove: { removed: boolean };
+  stateDelete: { session: string; key: string };
+  answer: { answered: boolean };
+  askAbort: { aborted: boolean };
+  modelSet: { model: string; thinkingLevel: ThinkingLevel };
+  thinkingLevel: { session: string; level: ThinkingLevel };
+  queueRemove: {
+    entryId: string;
+    outcome: "cancelled" | "already_consumed" | "not_found";
+  };
+  stopTask: SessionTaskStopResult;
+}
+
+export interface ProviderResults {
+  readBalance: ProviderBalance;
+  save: { revision: string };
+  delete: { revision: string };
+  setNetwork: { revision: string; network: NetworkConfig | null };
+  setPrivateNetwork: {
+    revision: string;
+    privateNetwork: PrivateNetworkConfig | null;
+  };
+  setWebSearch: { revision: string; webSearch: WebSearchConfig | null };
+  reload: { revision: string };
+  refresh: ProviderRefreshResult;
+  check: ProviderCheckResult;
+  logos: ProviderLogosResult;
+  discover: ProviderDiscoverResult;
+}
+
+export const BILLING_ACTIONS = [
+  "readSourceSummaries",
+  "startSourceSummaries",
+] as const;
+
+export type BillingAction = (typeof BILLING_ACTIONS)[number];
+
+export interface BillingArgs {
+  readSourceSummaries: Record<string, never>;
+  startSourceSummaries: SourceSummariesVisit;
+}
+
+export interface BillingResults {
+  readSourceSummaries: SourceSummaries;
+  startSourceSummaries: undefined;
+}

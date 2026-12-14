@@ -4,8 +4,10 @@
  *
  * Adapted from Paseo (`packages/protocol/src/search/text-match.ts`, commit `b24eab7`,
  * Copyright (c) 2025-present Mohamed Boudra, Apache License 2.0; see `./LICENSE`). Kept: the
- * exact tiers and the compact-path fallback of `scorePathMatch`. Left out: the typo tier and the
- * multi-field scoring, which a path picker does not use.
+ * exact tiers. Left out: the typo tier and the multi-field scoring, which a path picker does not
+ * use. Changed for eta: every character typed is matched as it is (no pattern syntax, and a
+ * symbol is never dropped), and characters scattered apart match within a folder's name only,
+ * not across the path it is in.
  *
  * A match is a tier and the offset it was found at; lower is better on both, so a caller sorts
  * ascending and never has to invent a scale.
@@ -94,37 +96,76 @@ export function scoreMatch(query: string, text: string): MatchScore | null {
   return scoreSubstring(q, t) ?? scoreSubsequence(q, t);
 }
 
-interface Compact {
+interface Joined {
   value: string;
   offsets: number[];
 }
 
-/** Letters and digits only, with where each came from. */
-function compact(value: string): Compact {
+/** What sits between the words of a name or a path, and so does not count between them. */
+const JOINER = /[\s/\\\-_.]/u;
+
+/** A text without its joiners, with where each character left came from. */
+function joined(value: string): Joined {
   let text = "";
   const offsets: number[] = [];
   for (let index = 0; index < value.length; index += 1) {
-    if (!/[a-z0-9]/i.test(value[index]!)) continue;
-    text += value[index]!.toLowerCase();
+    if (JOINER.test(value[index]!)) continue;
+    text += value[index]!;
     offsets.push(index);
   }
   return { value: text, offsets };
 }
 
 /**
- * Match a query against a whole displayed path, separators and all. When the text does not
- * match as typed, it is tried again with only letters and digits on both sides, so `eta web`
- * still finds `eta/apps/web`.
+ * The query's words, each found whole and in order, whatever joins them: `eta web` finds
+ * `eta/apps/web`, and `node.js` finds `nodejs`. One word is a substring match; several are a
+ * scattered one, as far apart as their first and last characters.
+ */
+function scoreWords(query: string, path: string): MatchScore | null {
+  const words = query
+    .split(/[\s/\\]+/u)
+    .map((word) => joined(word).value)
+    .filter((word) => word !== "");
+  const text = joined(path);
+  if (words.length === 0 || text.value === "") return null;
+  if (words.length === 1) {
+    const found = scoreSubstring(words[0]!, text.value);
+    return found && { ...found, offset: text.offsets[found.offset]! };
+  }
+  let from = 0;
+  let first = -1;
+  let last = -1;
+  for (const word of words) {
+    const at = text.value.indexOf(word, from);
+    if (at === -1) return null;
+    if (first === -1) first = at;
+    last = at + word.length - 1;
+    from = at + word.length;
+  }
+  return {
+    tier: MATCH_TIER.subsequence,
+    offset: text.offsets[first]!,
+    spread: text.offsets[last]! - text.offsets[first]! + 1,
+  };
+}
+
+/**
+ * Match a query against a whole displayed path. In order: the text as typed, anywhere in the
+ * path; its words in order, whatever joins them; its characters scattered within the last part,
+ * the folder's own name.
  */
 export function scorePathMatch(query: string, path: string): MatchScore | null {
-  const direct = scoreMatch(query, path);
-  if (direct !== null) return direct;
-  const q = compact(query);
-  const p = compact(path);
-  if (q.value === "" || p.value === "") return null;
-  const score = scoreMatch(q.value, p.value);
-  if (score === null) return null;
-  return { ...score, offset: p.offsets[score.offset] ?? score.offset };
+  if (query === "") return { tier: MATCH_TIER.exact, offset: 0 };
+  const q = query.toLowerCase();
+  const p = path.toLowerCase();
+  if (p === q) return { tier: MATCH_TIER.exact, offset: 0 };
+  const typed = scoreSubstring(q, p);
+  if (typed !== null) return typed;
+  const words = scoreWords(q, p);
+  if (words !== null) return words;
+  const start = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")) + 1;
+  const scattered = scoreSubsequence(q, p.slice(start));
+  return scattered && { ...scattered, offset: scattered.offset + start };
 }
 
 /** Better first: the tier, then the offset, then how spread out it is. */

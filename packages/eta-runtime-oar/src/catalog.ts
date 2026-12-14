@@ -1,3 +1,9 @@
+import type {
+  AccountUsageReadOptions,
+  AvailableInstallation,
+  Runtime,
+  RuntimeRegistry,
+} from "@botiverse/oar";
 /**
  * Which runtimes this machine has, and which models each can run.
  *
@@ -5,14 +11,24 @@
  * the answer is kept and asked again only when it is old. `peek` is the synchronous read a model
  * lookup needs; `list` is the fresh-enough read a settings screen needs.
  */
-import type {
-  AvailableInstallation,
-  Runtime,
-  RuntimeRegistry,
-} from "@botiverse/oar";
+import { createHash } from "node:crypto";
 
 /** The runtimes eta offers, in the order a picker shows them. */
-export const RUNTIME_IDS = ["claude", "codex", "opencode", "pi"] as const;
+export const RUNTIME_IDS = [
+  "claude",
+  "codex",
+  "opencode",
+  "pi",
+  "antigravity",
+  "grok",
+  "qwen",
+  "qoder",
+  "codebuddy",
+  "devin",
+  "dsh",
+  "factory",
+  "kimi",
+] as const;
 
 export type RuntimeId = (typeof RUNTIME_IDS)[number];
 
@@ -21,7 +37,23 @@ const LABELS: Record<RuntimeId, string> = {
   codex: "Codex",
   opencode: "OpenCode",
   pi: "Pi",
+  antigravity: "Antigravity",
+  grok: "Grok Build",
+  qwen: "Qwen Code",
+  qoder: "Qoder",
+  codebuddy: "CodeBuddy Code",
+  devin: "Devin",
+  dsh: "DeepSeek Harness",
+  factory: "Factory Droid",
+  kimi: "Kimi Code",
 };
+
+/**
+ * The runtimes whose model listing answers signed out as well (Grok Build 1.0.89 and Factory Droid
+ * `droid.list_models` list models without a login): their own sign-in query says whether one can
+ * run.
+ */
+const LISTS_SIGNED_OUT: ReadonlySet<RuntimeId> = new Set(["grok", "factory"]);
 
 export function isRuntimeId(value: string): value is RuntimeId {
   return (RUNTIME_IDS as readonly string[]).includes(value);
@@ -33,8 +65,13 @@ export interface RuntimeModel {
   name: string;
   /** The model the runtime runs when it is told none. */
   default: boolean;
-  /** The reasoning-effort levels it takes, in the runtime's spelling; empty when it names none. */
+  /**
+   * The reasoning-effort levels it takes, in the runtime's spelling; empty when the runtime has no
+   * effort setting for it (oar leaves `effortLevels` out).
+   */
   efforts: string[];
+  /** The runtime has one but could not say its levels this time (`effortUnavailableReason`). */
+  effortsUnknown?: boolean;
 }
 
 export interface RuntimeInfo {
@@ -48,6 +85,102 @@ export interface RuntimeInfo {
   version?: string;
   detail?: string;
   models: RuntimeModel[];
+}
+
+/** Who a runtime is signed in as and how much of its plan is used; a part it cannot say is absent. */
+export interface RuntimeAccount {
+  auth?:
+    | { kind: "logged_in"; email?: string; plan?: string; method?: string }
+    | { kind: "logged_out"; detail?: string }
+    | { kind: "unknown"; detail?: string };
+  usage?:
+    | {
+        kind: "available";
+        plan?: string;
+        email?: string;
+        /** Which account, as `accountKey` gives it: the plan-usage read says this, not `email`. */
+        account?: string;
+        /** The runtime's name for an account with no email; `usage` turns it into `account`. */
+        displayName?: string;
+        rateLimited: boolean;
+        windows: {
+          label: string;
+          usedRatio: number;
+          resetsAt?: string;
+          id?: string;
+          durationMs?: number;
+          scope?:
+            | { kind: "account" }
+            | { kind: "model" | "models"; name: string };
+        }[];
+      }
+    | { kind: "reauth_required"; reason?: string }
+    | { kind: "unsupported"; reason?: string }
+    | { kind: "error"; detail: string };
+}
+
+const messageOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
+/** An opaque key for a runtime's signed-in account: a hash, so the account itself is not carried. */
+export function accountKey(runtime: string, email: string): string {
+  return createHash("sha256")
+    .update(`eta-usage-account\0${runtime}\0${email.trim().toLowerCase()}`)
+    .digest("hex")
+    .slice(0, 24);
+}
+
+/**
+ * A runtime's own usage read, as eta says it. oar's `unavailable` is an expired access token: a
+ * sign-in the CLI renews the next time it runs, said as `reauth_required` with oar's reason
+ * (`access_token_expired`), which a caller can tell from a sign-in that is missing or rejected.
+ */
+function readUsage(
+  read: NonNullable<Runtime["accountUsage"]>,
+  installation: AvailableInstallation,
+  options: AccountUsageReadOptions,
+): Promise<RuntimeAccount["usage"]> {
+  return read(installation, options).then(
+    (snapshot): RuntimeAccount["usage"] =>
+      snapshot.kind === "available"
+        ? {
+            kind: "available",
+            ...(snapshot.plan === undefined ? {} : { plan: snapshot.plan }),
+            ...(snapshot.email === undefined ? {} : { email: snapshot.email }),
+            // Only to tell accounts apart (see `usage`): never shown or sent.
+            ...(snapshot.displayName === undefined
+              ? {}
+              : { displayName: snapshot.displayName }),
+            rateLimited: snapshot.rateLimited,
+            windows: snapshot.windows.map((window) => ({
+              label: window.label,
+              usedRatio: window.usedRatio,
+              ...(window.resetsAt === undefined
+                ? {}
+                : { resetsAt: window.resetsAt }),
+              ...(window.id === undefined ? {} : { id: window.id }),
+              ...(window.durationMs === undefined
+                ? {}
+                : { durationMs: window.durationMs }),
+              ...(window.scope === undefined
+                ? {}
+                : { scope: { ...window.scope } }),
+            })),
+          }
+        : {
+            kind:
+              snapshot.kind === "unavailable"
+                ? "reauth_required"
+                : snapshot.kind,
+            ...(snapshot.reason === undefined
+              ? {}
+              : { reason: snapshot.reason }),
+          },
+    (error: unknown): RuntimeAccount["usage"] => ({
+      kind: "error",
+      detail: messageOf(error),
+    }),
+  );
 }
 
 interface Entry {
@@ -110,6 +243,85 @@ export class RuntimeCatalog {
     return entry.installation;
   }
 
+  /**
+   * A runtime's sign-in and plan usage, from its own read-only queries (oar's `authStatus` and
+   * `accountUsage`); undefined for a runtime that is not one of these. Each part is asked apart, so
+   * a usage read that fails still leaves the sign-in said. Never cached: a settings page asks.
+   */
+  async account(id: string): Promise<RuntimeAccount | undefined> {
+    if (!isRuntimeId(id)) return undefined;
+    const runtime = this.#registry.require(id);
+    if (runtime.authStatus === undefined && runtime.accountUsage === undefined)
+      return {};
+    const installation = await this.installation(id);
+    const options = { timeoutMs: this.#timeoutMs };
+    const [auth, usage] = await Promise.all([
+      runtime.authStatus === undefined
+        ? undefined
+        : runtime.authStatus(installation, options).then(
+            (status): RuntimeAccount["auth"] =>
+              status.kind === "logged_in"
+                ? {
+                    kind: "logged_in",
+                    ...(status.account?.email === undefined
+                      ? {}
+                      : { email: status.account.email }),
+                    ...(status.account?.plan === undefined
+                      ? {}
+                      : { plan: status.account.plan }),
+                    ...(status.account?.method === undefined
+                      ? {}
+                      : { method: status.account.method }),
+                  }
+                : {
+                    kind: status.kind,
+                    ...(status.detail === undefined
+                      ? {}
+                      : { detail: status.detail }),
+                  },
+            (error: unknown): RuntimeAccount["auth"] => ({
+              kind: "unknown",
+              detail: messageOf(error),
+            }),
+          ),
+      runtime.accountUsage === undefined
+        ? undefined
+        : readUsage(runtime.accountUsage, installation, options),
+    ]);
+    return {
+      ...(auth === undefined ? {} : { auth }),
+      ...(usage === undefined ? {} : { usage }),
+    };
+  }
+
+  /**
+   * Only the plan usage, with the runtime's own read-only usage query and nothing else: no sign-in
+   * status query (`account` asks that too, and some CLIs answer it by renewing their stored
+   * sign-in). Undefined for a runtime that is not one of these; null for one with no usage query.
+   */
+  async usage(id: string): Promise<RuntimeAccount["usage"] | null | undefined> {
+    if (!isRuntimeId(id)) return undefined;
+    const runtime = this.#registry.require(id);
+    if (runtime.accountUsage === undefined) return null;
+    const installation = await this.installation(id);
+    const usage = await readUsage(runtime.accountUsage, installation, {
+      timeoutMs: this.#timeoutMs,
+      // A page that looks often asks only for the count of limit resets.
+      limitResetDetails: false,
+    });
+    if (usage?.kind !== "available") return usage;
+    // Which account it is, without saying it: the same key on every machine signed in to it, so
+    // the page shows one account once. The email stays on this machine.
+    const { email, displayName, ...rest } = usage;
+    const who =
+      email !== undefined
+        ? email
+        : displayName !== undefined
+          ? `name:${displayName}`
+          : undefined;
+    return who === undefined ? rest : { ...rest, account: accountKey(id, who) };
+  }
+
   async #entry(id: RuntimeId, fresh: boolean): Promise<Entry> {
     const known = this.#entries.get(id);
     if (!fresh && known !== undefined && Date.now() - known.at < this.#ttlMs)
@@ -130,27 +342,42 @@ export class RuntimeCatalog {
       const runtime = this.#registry.require(id);
       const snapshot = await runtime.installation?.();
       if (snapshot === undefined || snapshot.kind !== "available") {
+        // Installed but not usable here (a version oar does not run, say): say why, not "missing".
+        const detail =
+          snapshot?.kind === "unsupported"
+            ? `cannot run here: ${snapshot.reason}`
+            : "is not installed";
         return {
-          info: { ...base, status: "missing", detail: "is not installed" },
+          info: { ...base, status: "missing", detail },
           installation: undefined,
           at,
         };
       }
       const version =
         snapshot.via === "executable" ? snapshot.version : undefined;
-      const listed = await runtime.listModels?.(snapshot, {
-        timeoutMs: this.#timeoutMs,
-      });
+      const options = { timeoutMs: this.#timeoutMs };
+      const [listed, signedOut] = await Promise.all([
+        runtime.listModels?.(snapshot, options),
+        // Asked apart only where the listing cannot tell; a sign-in it cannot read is no answer.
+        LISTS_SIGNED_OUT.has(id) && runtime.authStatus !== undefined
+          ? runtime.authStatus(snapshot, options).then(
+              (status) => status.kind === "logged_out",
+              () => false,
+            )
+          : false,
+      ]);
+      const unauthenticated = listed?.kind === "unauthenticated" || signedOut;
       const info: RuntimeInfo = {
         ...base,
-        status:
-          listed?.kind === "unauthenticated" ? "unauthenticated" : "available",
+        status: unauthenticated ? "unauthenticated" : "available",
         ...(version === undefined ? {} : { version }),
         ...(listed?.kind === "unauthenticated"
           ? { detail: listed.detail ?? "is not signed in" }
-          : listed?.kind === "unsupported"
-            ? { detail: listed.reason }
-            : {}),
+          : signedOut
+            ? { detail: "is not signed in" }
+            : listed?.kind === "unsupported"
+              ? { detail: listed.reason }
+              : {}),
         models:
           listed?.kind === "ok"
             ? listed.models
@@ -160,6 +387,10 @@ export class RuntimeCatalog {
                   name: model.displayName ?? model.id,
                   default: model.default === true,
                   efforts: [...(model.effortLevels ?? [])],
+                  ...(model.effortLevels === undefined &&
+                  model.effortUnavailableReason !== undefined
+                    ? { effortsUnknown: true }
+                    : {}),
                 }))
             : [],
       };
@@ -169,7 +400,7 @@ export class RuntimeCatalog {
         info: {
           ...base,
           status: "error",
-          detail: error instanceof Error ? error.message : String(error),
+          detail: messageOf(error),
         },
         installation: undefined,
         at,

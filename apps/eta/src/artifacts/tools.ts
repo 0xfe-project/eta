@@ -1,10 +1,13 @@
 import type { TaskActor } from "@eta/client-contracts";
 import type { KernelTool } from "@eta/core";
+import type { DirectoryTool } from "../machines/uploads";
 /**
  * Artifacts from a session: `publish_artifact`, and the read-only `search_artifacts` and
  * `read_artifact` (`reading.ts` says what each session may see).
  *
- * The directory is read from this machine's disk, relative to the session's working directory. What
+ * The directory is read where the session runs, relative to its working directory: from this
+ * machine's disk for a session here; for a session on another machine the daemon there reads it
+ * and sends the files with the call (`machines/uploads.ts`), and nothing is read here. What
  * is packed is judged by the service (`kinds/site.ts`) and stored as a new version. A version published
  * for a task goes on the task's timeline and into its cards.
  *
@@ -13,12 +16,13 @@ import type { KernelTool } from "@eta/core";
  */
 import type { SessionHooks } from "../session-hooks";
 import type { TaskBoard } from "../tasks/board";
-import type { SiteLimits } from "./files";
+import type { SiteFile, SiteLimits } from "./files";
 import type { ArtifactService } from "./service";
 import { defineTool, text, toKernelTool, toolError } from "@eta/harness";
 import { Type } from "typebox";
+import { ReceivedDirectories } from "../machines/uploads";
 import { heldIn, taskOf } from "../session-owner";
-import { ArtifactError, collectSite } from "./files";
+import { ArtifactError, collectSite, SITE_TREE } from "./files";
 import {
   conversationOfTask,
   readArtifact,
@@ -30,16 +34,25 @@ import {
   taskInScope,
 } from "./reading";
 
-/** The tool needs nothing from the run: where it reads is the session's own directory. */
-type Context = Record<string, never>;
+/**
+ * What a call brings besides its arguments: for a session on another machine, the files of the
+ * directory it names, read there and sent by the daemon (`machines/uploads.ts`). Without them the
+ * directory is read here, from the session's own directory.
+ */
+interface Context {
+  received?: SiteFile[] | undefined;
+}
 
-const contextOf = (): Context => ({});
+const contextOf = (toolContext: unknown): Context =>
+  toolContext instanceof ReceivedDirectories
+    ? { received: toolContext.get("path") }
+    : {};
 
 const parameters = () =>
   Type.Object({
     path: Type.String({
       description:
-        "The directory to publish, relative to the working directory. Its root must have index.html.",
+        "The directory to publish, on the machine you run on, relative to the working directory. Its root must have index.html.",
     }),
     title: Type.String({ description: "What this site is called" }),
     spa: Type.Optional(
@@ -122,10 +135,29 @@ export function artifactSessionTools(deps: {
   limits: SiteLimits;
   /** The task a run is an attempt at, for a session held in a run's key. */
   taskOfRun: (runId: string) => string | undefined;
+  /** The active run of `taskId` that this session (`sessionId`) / agent (`agentId`) is working on. */
+  workingRunOf?: (
+    taskId: string,
+    agentId: string,
+    sessionId: string,
+  ) => string | undefined;
+  /**
+   * Where a session runs, when that is not the machine eta runs on: the session's machine and
+   * eta's, by name. Absent, or `undefined` for a session, is this machine.
+   */
+  placeOf?: (
+    sessionId: string,
+  ) => { machine: string; host: string } | undefined;
   /** Captain sees every artifact. */
   isCaptain: (agentId: string) => boolean;
   /** An agent's name, for who published what. */
   agentName: (agentId: string) => string | undefined;
+  /** A chat session published an artifact: record it directly on the active reply row. */
+  conversationArtifactPublished?: (
+    conversationId: string,
+    agentId: string,
+    artifact: { artifactId: string; title: string; version: number },
+  ) => void;
 }): NonNullable<SessionHooks["sessionTools"]> {
   return ({ meta }) => {
     const { agentId, conversationId } = meta;
@@ -150,12 +182,27 @@ export function artifactSessionTools(deps: {
         "`dist`. Route with the hash, or set `spa: true` for path routes; with `spa` a root path " +
         "such as `/assets/app.js` in index.html is refused, and the router needs " +
         '`basename={new URL(".", document.baseURI).pathname}`.\n\n' +
-        "The user sees the artifact as a card beside your reply, so the reply should not repeat " +
-        "it. Say what it is in a line, then only what it does not carry: what failed, what to " +
-        "watch for, what needs a decision.",
+        "Artifacts are how you report: anything long goes here, not in the chat. The user sees " +
+        "the artifact as a card beside your reply, so the reply does not repeat it: one line on " +
+        "what it is, then every decision or question for the user, each with its options and " +
+        "your recommendation, so they can decide without opening it; then only what the artifact " +
+        "does not carry: what failed, what to watch for.",
       parameters: parameters(),
       async execute(args, run) {
         try {
+          // A session on another machine has its directory sent by the daemon there. One that
+          // was not sent is not read here instead: a path of another machine's names nothing
+          // here, or, worse, a directory of the same name here that is not the session's.
+          const away =
+            run.context.received === undefined
+              ? deps.placeOf?.(meta.id)
+              : undefined;
+          if (away !== undefined)
+            throw new ArtifactError(
+              `You run on ${away.machine}, another machine than the one eta runs on ` +
+                `(${away.host}), and eta there did not send the directory: it is older than ` +
+                `eta on ${away.host}. Upgrade eta on ${away.machine} to publish from there.`,
+            );
           const task =
             args.taskId === undefined
               ? undefined
@@ -183,12 +230,14 @@ export function artifactSessionTools(deps: {
                   conversationId: where,
                   taskId: own?.id,
                 });
-          const files = await collectSite(
-            meta.cwd,
-            args.path,
-            deps.limits,
-            run.call.signal,
-          );
+          const files =
+            run.context.received ??
+            (await collectSite(
+              meta.cwd,
+              args.path,
+              deps.limits,
+              run.call.signal,
+            ));
           const { artifact, version } = await deps.artifacts.publish({
             title: args.title,
             files,
@@ -200,6 +249,10 @@ export function artifactSessionTools(deps: {
             publisherAgentId: agentId,
           });
           if (artifact.taskId !== null) {
+            const publishRunId =
+              own !== undefined && artifact.taskId === own.id
+                ? deps.workingRunOf?.(own.id, agentId, meta.id)
+                : undefined;
             deps.board.artifactPublished(
               artifact.taskId,
               {
@@ -208,7 +261,15 @@ export function artifactSessionTools(deps: {
                 version: version.number,
               },
               actor,
+              publishRunId === undefined ? undefined : { runId: publishRunId },
             );
+          }
+          if (held !== "task" && held !== "routine") {
+            deps.conversationArtifactPublished?.(conversationId, agentId, {
+              artifactId: artifact.id,
+              title: artifact.title,
+              version: version.number,
+            });
           }
           return text(
             `Published "${artifact.title}" as artifact ${artifact.id}, version ${version.number} ` +
@@ -309,7 +370,11 @@ export function artifactSessionTools(deps: {
     });
 
     return [
-      toKernelTool(publish, contextOf),
+      {
+        ...toKernelTool(publish, contextOf),
+        // Read where the session runs: a daemon reads it and sends the files (`uploads.ts`).
+        directories: [{ name: "path", ...deps.limits, ...SITE_TREE }],
+      } satisfies DirectoryTool,
       toKernelTool(search, contextOf),
       toKernelTool(read, contextOf),
     ] as KernelTool[];

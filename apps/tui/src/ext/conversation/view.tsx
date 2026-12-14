@@ -7,6 +7,7 @@ import type { TranscriptItem } from "./contract";
 import type { Feed } from "./feed/store";
 import type { OutgoingMessage } from "./send";
 import type { TranscriptMode } from "./transcript/transcript";
+import { isHiddenFromQueue } from "@eta/client-contracts";
 import { Box, Text, useBoxMetrics } from "ink";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
@@ -25,7 +26,6 @@ import { renderItem } from "./render";
 import { markRead, sendMessage, stopReplies } from "./send";
 import { sentDraft } from "./sent-draft";
 import { createItemKeeper } from "./stable-items";
-import { drawWidths } from "./transcript/frames";
 import { useRenderedItems } from "./transcript/render-cache";
 import { Transcript as TranscriptColumn } from "./transcript/transcript";
 import { isExpanded } from "./transcript/ui";
@@ -124,7 +124,6 @@ function LoadedConversation({ feed, active }: { feed: Feed; active: boolean }) {
   const measured = hasMeasured && width > 0;
   const drawn = useRenderedItems(
     renderItem,
-    drawWidths,
     measured ? items : NO_ITEMS,
     {
       width,
@@ -134,7 +133,14 @@ function LoadedConversation({ feed, active }: { feed: Feed; active: boolean }) {
     },
     unfolded,
   );
-  const below = useBelowTranscript(items, drawn?.items, held, replying);
+  // A notice the host queued for an agent (a proposal's outcome, a review prompt) and a message
+  // Captain sent a busy agent wait unseen: the queue lists what the user, a channel or another
+  // agent is waiting to say. Captain's shows in the transcript once a lane takes it.
+  const queued = useMemo(
+    () => held.filter((message) => !isHiddenFromQueue(message)),
+    [held],
+  );
+  const below = useBelowTranscript(items, drawn?.items, queued, replying);
 
   const { scroll, search } = ui;
   const transcriptUi = useMemo(

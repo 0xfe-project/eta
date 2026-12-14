@@ -2,11 +2,18 @@ import type {
   CaptainPromptKind,
   CaptainSettingsView,
 } from "@eta/client-contracts";
+import type { ConversationPolicies } from "../conversations/policy";
+import type { ConversationStore } from "../conversations/store";
 import type { CaptainService } from "./service";
+import { thinkingLevelField } from "../agents/thinking";
 import { Args, productPlugin, publish } from "../wire";
+import { captainPolicy } from "./policy";
 
 export interface CaptainPluginDeps {
   service: CaptainService;
+  /** Where Captain's kind of conversation is registered while the plugin runs. */
+  policies: ConversationPolicies;
+  conversations: ConversationStore;
   changed: (conversationIds?: readonly string[]) => void;
 }
 
@@ -22,11 +29,14 @@ export function captainPlugin(deps: CaptainPluginDeps, applied: () => void) {
     "captain",
     ({ wire }) => {
       const offs = [
+        deps.policies.register(
+          captainPolicy({ conversations: deps.conversations }),
+        ),
         publish(
           wire,
           "captain",
           {
-            identity: () => service.identity() ?? null,
+            identity: () => service.published() ?? null,
             assignments: () => service.store.assignments(),
             operations: () => service.store.operations(),
             // Captain raises no alerts any more. Clients from before that read this section and
@@ -48,10 +58,17 @@ export function captainPlugin(deps: CaptainPluginDeps, applied: () => void) {
         })),
 
         wire.handle("captain", "setModel", async (call) => {
-          const model = new Args(call).string("model");
+          const args = new Args(call);
+          const saved = await service.setModel(
+            args.string("model"),
+            thinkingLevelField(args.nullableString("thinkingLevel")),
+          );
           return {
             result: {
-              identity: await service.setModel(model),
+              identity: saved.identity,
+              ...(saved.thinkingCleared === undefined
+                ? {}
+                : { thinkingCleared: saved.thinkingCleared }),
             },
           };
         }),

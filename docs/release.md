@@ -2,12 +2,14 @@
 
 The host and the desktop app are released separately, each with its own version number:
 
-| tag          | Workflow                                | What ships                                          |
-| ------------ | --------------------------------------- | --------------------------------------------------- |
-| `v*`         | `.github/workflows/release.yml`         | `eta-host`, one file each for Linux, macOS, Windows |
-| `desktop-v*` | `.github/workflows/release-desktop.yml` | Desktop app installers, see "Desktop app" below     |
+| tag          | Workflow                                | What ships                                                                    |
+| ------------ | --------------------------------------- | ----------------------------------------------------------------------------- |
+| `v*`         | `.github/workflows/release.yml`         | `eta-host`, one file each for Linux, macOS, Windows                           |
+| `desktop-v*` | `.github/workflows/release-desktop.yml` | Client app: desktop installers, Android APK, iOS IPA, see "Desktop app" below |
 
 GitHub's Latest is always the host: desktop releases are published with `--latest=false`. `eta-host upgrade` and the settings page button also don't look at who Latest is, they only take `v*` tags (`packages/releases/src/releases.ts`), so even if a desktop Release is manually marked Latest, the host still picks up the newest host.
+
+Each kind's generated release notes only cover the changes since the previous release of the same kind: the workflow passes `--notes-start-tag` with the newest published `v*` (host) or `desktop-v*` (client) release before it. Drafts don't count, so a tag whose run failed is skipped. Without an earlier release of that kind, GitHub's default comparison is used and the run logs a warning.
 
 ## Tagging
 
@@ -40,9 +42,10 @@ Pipeline order:
 1. `prepare`: read the version from the tag, open a draft Release.
 2. `check`: runs alongside the build, the full `bun run check`, not `--affected`. If it fails nothing is published and the draft stays.
    `migrations` runs alongside it too: every migration in the previous `v*` tag (pre-release tags included) must be unchanged, see "Pre-releases".
-3. `build`: each platform on its own runner, clean checkout, frozen lockfile build. The host is run separately once to check `--version`, `/up` and the page, and only then uploaded to the draft. The Linux one also writes `eta-host.json` (`eta-host --version --json`) and uploads it too.
-4. `cross`: `upgrade-cross.yml` upgrades from the previous stable release to this draft on Linux — and, for a pre-release tag, from the pre-release before it as well — see "Cross-version upgrade test" below. With no previous release, or if the previous one is older than the earliest seed (e.g. v0.1.0, which cannot self-upgrade), it is skipped and noted in the run summary; a skipped `cross` publishes nothing, so an rc with no seed for its predecessor is the one case worth checking by hand.
-5. `publish`: only runs if everything before it succeeded, computes `SHA256SUMS` from the draft, then publishes. If any step fails the Release stays a draft and users cannot see it.
+3. `daemons`: builds `eta-daemon` for every platform once (`bun run --cwd apps/daemon build:release`), uploads each as `eta-daemon-<platform>.gz` to the draft, and hands its `manifest.json` to the builds. Hosts do not carry daemons: a machine downloads its own from the release, with the hash from this manifest.
+4. `build`: each platform on its own runner, clean checkout, frozen lockfile build. The host is run separately once to check `--version`, `/up` and the page, and only then uploaded to the draft. The Linux one also writes `eta-host.json` (`eta-host --version --json`) and uploads it too.
+5. `cross`: `upgrade-cross.yml` upgrades from the previous stable release to this draft on Linux — and, for a pre-release tag, from the pre-release before it as well — see "Cross-version upgrade test" below. With no previous release, or if the previous one is older than the earliest seed (e.g. v0.1.0, which cannot self-upgrade), it is skipped and noted in the run summary; a skipped `cross` publishes nothing, so an rc with no seed for its predecessor is the one case worth checking by hand.
+6. `publish`: only runs if everything before it succeeded, checks the daemons in the draft against the manifest the hosts were built with, computes `SHA256SUMS` from the draft, then publishes. If any step fails the Release stays a draft and users cannot see it.
 
 The desktop app is no longer built and WebKit and Xvfb are no longer installed, so host releases are no longer slowed down by the Ubuntu image.
 
@@ -58,17 +61,20 @@ gh workflow run release.yml --ref v0.2.0
 
 Releases for `v*`:
 
-| File                       | Platform    | What it is                                                                    |
-| -------------------------- | ----------- | ----------------------------------------------------------------------------- |
-| `eta-host-linux-x64`       | Linux x64   | host                                                                          |
-| `eta-host-darwin-arm64`    | macOS arm64 | host                                                                          |
-| `eta-host-windows-x64.exe` | Windows x64 | host                                                                          |
-| `eta-host.json`            |             | `{"version","commit","minDesktop"}`, see "Desktop app and host compatibility" |
-| `SHA256SUMS`               |             | Checksums of everything above                                                 |
+| File                       | Platform                       | What it is                                                                    |
+| -------------------------- | ------------------------------ | ----------------------------------------------------------------------------- |
+| `eta-host-linux-x64`       | Linux x64                      | host                                                                          |
+| `eta-host-darwin-arm64`    | macOS arm64                    | host                                                                          |
+| `eta-host-windows-x64.exe` | Windows x64                    | host                                                                          |
+| `eta-daemon-<platform>.gz` | Linux and macOS, x64 and arm64 | the daemon, gzipped; what a new machine downloads                             |
+| `eta-host.json`            |                                | `{"version","commit","minDesktop"}`, see "Desktop app and host compatibility" |
+| `SHA256SUMS`               |                                | Checksums of everything above                                                 |
 
-The host is a single uncompressed file containing the pages, database migrations, CLIProxyAPI and the daemons for every platform. It is uncompressed because zstd would save only about a third (the daemons inside are already compressed) while requiring the downloading machine to have zstd, and the checksum would no longer cover the file that actually runs.
+The host is a single file containing the page, database migrations and CLIProxyAPI (zstd-compressed inside, unpacked on first start), and the manifest of the daemons released with it. The daemons are separate files: a machine downloads the one for its platform itself. They are gzip rather than zstd or xz because a bare Linux or macOS can open gzip with nothing installed (linux-x64: 111 MB as built, 46 MB gzipped, 41 MB with zstd -9, 36 MB with xz).
 
-Build the same file locally with `bun run --cwd apps/web build && bun apps/eta/scripts/build-host.ts`; the artifact is in `apps/eta/out/host/`.
+`bun apps/eta/scripts/build-host.ts` on its own builds a host no release knows: it builds the daemons too and lays them out in `daemon/` beside the executable, where that host serves them from.
+
+Build the same file locally with `bun run --cwd apps/client package:web && bun apps/eta/scripts/build-host.ts`; the artifact is in `apps/eta/out/host/`. The web build compiles the nshms' wasm glue with the `wasm-bindgen` CLI of the version `nsh package` names (0.2.129 for the pinned v0.8.0): `cargo install wasm-bindgen-cli --version <version> --locked` installs it, and `NSH_WASM_BINDGEN` points at one elsewhere than on `PATH`. CI installs nothing by hand: the release, nightly and host-upgrade-e2e jobs pass that version to `./.github/actions/setup-nsh` as its `wasm-bindgen` input, which downloads the prebuilt archive for the runner's platform, checks its `.sha256sum`, and exports `NSH_WASM_BINDGEN`.
 
 The CLIProxyAPI bundled in the host depends on the machine that builds it, so each platform must be built on its own runner. Adding a platform means adding a row to the `build` matrix; verify that the platform compiles first. There is no `darwin-x64` and no Windows daemon (it is not in the platform table in `apps/daemon/scripts/build.ts`).
 
@@ -79,60 +85,115 @@ git tag desktop-v0.2.0 origin/main
 git push origin desktop-v0.2.0
 ```
 
-- The version is the tag with `desktop-v` stripped, passed via `ETA_DESKTOP_VERSION` to `electrobun.config.ts`, written into `Resources/version.json` in the bundle, and read by the app at runtime (`apps/desktop/src/version.ts`). Local packaging has no such variable, so it takes `version` from `apps/desktop/package.json`. Nowhere else in the source hardcodes the version.
-- A `-` makes it a prerelease. Tags must be `desktop-vX.Y.Z` or `desktop-vX.Y.Z-suffix`.
-- Both drafts and releases pass `--latest=false` and do not take the repository's Latest.
+The `desktop-v*` workflow packages `apps/client` with the Native Shell release pinned in `.github/actions/setup-nsh/action.yml` (`v0.8.0`). It strips `desktop-v` from the tag and passes the result as the app version. A suffix marks a prerelease. The host release keeps GitHub's Latest label.
 
-Pipeline: `prepare` opens the draft; `check` runs the full `bun run check` like the host; `build` packages each platform, installs it and launches it once (`apps/desktop/scripts/try-app.ts`); on Linux, if WebKit is not installed within 8 minutes the launch is skipped and a warning is left; `publish` computes `SHA256SUMS` and publishes. There is no cross-version upgrade test, that belongs to the host.
+The workflow opens a draft, runs CI and builds on each target's own runner. It checks that every desktop package includes the local host launcher, then publishes the draft with `SHA256SUMS`.
 
-The installer does not contain the host. The launch step picks "Run on this computer", and the app downloads the newest host it can run from the same repository (using the workflow token), so **before publishing a desktop release, the repository must already have a host Release with `eta-host.json`**, otherwise this step fails.
+| File                            | Platform                    | Contents                                      |
+| ------------------------------- | --------------------------- | --------------------------------------------- |
+| `eta-desktop-linux-x64.tar.gz`  | Linux x64                   | App directory and desktop entry               |
+| `eta-desktop-linux-x64.flatpak` | Linux x64                   | Flatpak single-file bundle (`dev.eta.client`) |
+| `eta-desktop-darwin-arm64.dmg`  | macOS arm64                 | App bundle                                    |
+| `eta-desktop-windows-x64.zip`   | Windows x64                 | App directory with `Eta.exe`                  |
+| `eta-android.apk`               | Android 8+, arm64 and armv7 | APK for sideloading                           |
+| `eta-ios.ipa`                   | iOS 15+ devices             | IPA, signed or not, see below                 |
+| `SHA256SUMS`                    |                             | Checksums for these files                     |
+
+### Linux Flatpak
+
+Install and launch the single-file bundle for your user:
+
+```sh
+flatpak install --user eta-desktop-linux-x64.flatpak
+flatpak run dev.eta.client
+```
+
+The bundle runs on `org.gnome.Platform//49` (with Flathub runtime-repo metadata embedded), so GTK 4 and WebKitGTK 6.0 come from the Flatpak runtime rather than the host OS. The Linux package is built on Ubuntu 24.04: `nsh-directories` is compiled into the shell, and a newer runner's glibc (2.43 on the current `ubuntu-latest`) is not in that runtime.
+
+- **Sandbox permissions**: uses Native Shell's minimal defaults (`--share=ipc`, `--socket=wayland`, `--socket=fallback-x11`, `--device=dri`, `--share=network`).
+- **Connecting to a host**: works seamlessly with **Connect to an existing host**, including an `eta-host` running on this machine (`http://127.0.0.1:8787`) or a remote/Tailscale host. Inside Flatpak, Eta detects the sandbox (`FLATPAK_ID` / `/app/`), disables **Run on this computer** in the connection screen, and prompts you to install `eta-host` directly on the host OS (see [Self-hosting](self-hosting.md)) so agents can reach your real workspaces, tools, and systemd user services.
+- **Updates**: Flatpak mounts `/app` read-only and single-file `.flatpak` bundles have no remote for `flatpak update`, so the Flatpak build disables in-place replacement; Settings → Update and the update banner link directly to the newer `eta-desktop-linux-x64.flatpak` for `flatpak install --user`. The `.tar.gz` build still updates in place via Settings → Update.
+
+### Phone packages
+
+The phone apps get the same version as the desktop app, except an iOS pre-release: App Store Connect rejects a hyphen in `CFBundleShortVersionString`, so `desktop-v0.1.1-rc.2` packages the IPA as `0.1.1`. Their build number (Android's version code, and the iOS build) is the workflow's run number, which only grows, so a newer APK installs over an older one signed with the same key, and each pre-release is a new TestFlight build of that short version.
+
+The packages are signed with what the repository's Actions secrets provide. Missing secrets don't fail the release; the package is built anyway and a note at the top of the release notes says how it was signed:
+
+| Secret                          | What                                                        | Without it                                                                                                                                                                              |
+| ------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ETA_ANDROID_KEYSTORE`          | Release keystore (`.jks`), base64                           | Signed with a debug key made on the runner for this build. The next release's APK has another key, so Android only installs it after the old app is uninstalled, which deletes its data |
+| `ETA_ANDROID_KEY_ALIAS`         | Key alias in the keystore                                   |                                                                                                                                                                                         |
+| `ETA_ANDROID_KEYSTORE_PASSWORD` | Keystore password                                           |                                                                                                                                                                                         |
+| `ETA_IOS_CERTIFICATE`           | Signing certificate with its private key (`.p12`), base64   | An unsigned IPA (`Payload/Eta.app`). It installs only once re-signed for a device, e.g. with AltStore or Sideloadly                                                                     |
+| `ETA_IOS_CERTIFICATE_PASSWORD`  | The `.p12`'s password                                       |                                                                                                                                                                                         |
+| `ETA_IOS_PROFILE`               | Provisioning profile (`.mobileprovision`), base64           |                                                                                                                                                                                         |
+| `ETA_IOS_SIGN_IDENTITY`         | Its identity, e.g. `Apple Distribution: Your Team (TEAMID)` |                                                                                                                                                                                         |
+| `NSH_APP_STORE_APP_ID`          | The app's numeric Apple ID in App Store Connect             | The signed IPA is attached to the GitHub release and not uploaded                                                                                                                       |
+| `NSH_APP_STORE_ISSUER_ID`       | App Store Connect API issuer ID                             |                                                                                                                                                                                         |
+| `NSH_APP_STORE_KEY_ID`          | App Store Connect API key ID                                |                                                                                                                                                                                         |
+| `NSH_APP_STORE_PRIVATE_KEY`     | The API key (`.p8` text, not a path)                        |                                                                                                                                                                                         |
+
+An App Store profile does not install on a device by itself. When the four `NSH_APP_STORE_*` secrets are set, the iOS job uploads the signed IPA with `nsh publish ios --testflight-only --no-wait` and does not submit it for App Review. Apple processes the build after the job has finished; until that finishes, and until export compliance is accepted, TestFlight will not offer it. `ITSAppUsesNonExemptEncryption` is false in `apps/client/nsh.json` because the app only uses the system HTTPS stack. A development or ad hoc profile still only installs on the devices it lists. Google Play is the same idea, see "Local packages and store uploads" below.
+
+### The client app's own updates
+
+The desktop apps (macOS, Windows, Linux) and the Android app update themselves from Settings → Update, whichever host they are connected to, and check once at start: a newer release shows a strip at the bottom of the window with one button (download, then restart) and a close button that hides it for that version. iOS is left to the store or a manual install: its build has no update source.
+
+- **Desktop**: `nsh/updater` downloads the platform's archive (`Eta-<version>-<os>-<arch>.tar.gz|zip`), checks its size and SHA-256 against the signed manifest, and on restart swaps the app in place and opens it again (on Linux, the `.tar.gz` install updates in place; the Flatpak bundle mounts `/app` read-only and sends you to the download instead). When the app runs this computer's host, the confirmation lists the work the restart would stop, as the host's own update does. The settings choose the channel: Full releases only (`stable`) or Pre-releases too (`rc`); a build starts on its own kind's channel.
+- **Android**: the release's code also ships as a signed OTA package (`dev.eta.client-<build>.nshpkg`, `nsh publish`). The app downloads and verifies it, and runs it from its next start: the button then closes the app, and opening it again runs the new version. When the code needs a newer native shell (a newer nsh runtime than the installed APK's), there is no package for it and the app offers the release's APK instead, which the system installs. That only works over an APK signed with the same key, so the manifest lists the APK only when `ETA_ANDROID_KEYSTORE` is configured; without it, a new shell still means uninstalling and installing by hand. Android follows its build's own channel: nsh's package check takes no channel, and `checkForPackage({ url })` needs `updater.packages.source` in `nsh.json`, which Eta's builds do not set, so the package always comes from the manifest the build names.
+
+Where they look is fixed in each build: two releases that are never Latest and hold nothing but `latest.json` and `latest.json.sig`, `desktop-channel-stable` and `desktop-channel-rc` (`https://github.com/<repo>/releases/download/desktop-channel-<channel>/latest.json`, downloadable without a token as the repository is public). The archives, the package and the APK stay on the versioned `desktop-v*` release, which the manifest points at. The publish job writes the manifest from the published release (notes included) and puts it on `rc`, and for a full release on `stable` too; a channel only moves forward, so rerunning an older tag leaves it alone. Not GitHub Pages: two small files do not need a site and a deploy, and a release asset is replaced at once rather than after a CDN's cache.
+
+| Name                           | Kind               | What                                                                                                                                                        |
+| ------------------------------ | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ETA_CLIENT_UPDATE_PUBLIC_KEY` | variable           | Ed25519 public key the apps check `latest.json.sig` with (`nsh keygen`). Without it a release has no updates at all, as before                              |
+| `ETA_CLIENT_UPDATE_KEY`        | secret             | Its secret key: signs the manifest                                                                                                                          |
+| `ETA_CLIENT_PACKAGE_ROOT`      | variable           | OTA root public key Android builds trust (comma separated to rotate). Its secret key is kept offline, not in GitHub                                         |
+| `ETA_CLIENT_RELEASE_KEY`       | secret             | Release key that signs the OTA package                                                                                                                      |
+| `ETA_CLIENT_RELEASE_CERT`      | secret             | The root's certificate for it (`nsh certify --apps dev.eta.client`), 365 days: certify the key again before it runs out                                     |
+| `ETA_CLIENT_DOWNLOAD_BASE`     | variable, optional | Replaces `https://github.com/<repo>/releases/download` in the URLs, for a test from a private repository, whose downloads need a token the apps do not have |
+
+A build trusts the update key and OTA root it was built with; changing either means users install a new app by hand once. A new release key only needs a new certificate.
+
+macOS checks the new app's code signature before swapping it in (`codesign --verify --deep --strict`), which the ad hoc signature of `nsh package` passes. Gatekeeper is not involved, as the app downloads the archive itself, but a Developer ID signature and notarization are still what lets people open the first download without the quarantine workaround below.
+
+### Local packages and store uploads
+
+Install the Native Shell release that CI pins (`v0.8.0`, or point `ETA_NSH` at that binary — `scripts/nsh-client.ts` runs `ETA_NSH ?? "nsh"`), then package for your desktop from the repository root.
+
+```sh
+bun run client:package --target macos --out dist/macos
+bun run client:package --target linux --format flatpak --out dist/linux
+```
+
+The path passed to `--out` is relative to `apps/client`. On Linux, `--format flatpak` also emits `flatpak/dev.eta.client.yml` and (when `flatpak` and `flatpak-builder` are installed) `Eta.flatpak` alongside `Eta.tar.gz`. The macOS build is ad hoc signed. For public distribution, sign it with a Developer ID and notarize it.
+
+Run the **Package Eta client** workflow to create downloadable CI artifacts for the web, the native desktop platforms (including the Linux Flatpak bundle), the iOS simulator and Android. For store builds, pass signing credentials to Native Shell when packaging, then use the corresponding upload command.
+
+```sh
+bun run client:package --target ios --sign "Apple Distribution: Your Team" --profile /path/to/profile.mobileprovision
+bun run client:publish:ios .nsh/out/Eta.ipa
+
+bun run client:package --target android --format aab --keystore /path/to/release.jks --key-alias eta
+bun run client:publish:android .nsh/out/Eta.aab
+```
+
+The upload commands read App Store Connect and Google Play credentials from the environment. Keep the credentials outside the repository. See the [Native Shell packaging guide](https://nsh.dev/docs/packaging/) for the supported flags and environment variables.
 
 ### The first time "Run on this computer" is picked
 
-The app downloads only when there is no host in `~/.eta/desktop/host/`; picking "Connect to an existing host" downloads nothing at all (`apps/desktop/src/bun/download.ts`):
+The desktop package includes a host launcher. The launcher uses the installed host when available, or checks for an already running host before downloading one. It picks a compatible stable host release, verifies its `SHA256SUMS` entry, runs `--version`, and installs it in `~/.eta/desktop/host/`. Hosts already running as system services keep their own lifecycle.
 
-1. First check `~/.eta/running-host.json`: if a host is already serving `~/.eta`, open it directly with no download. Older versions that do not write this file are not recognized here; after downloading, `eta-host running` will recognize it and still will not start a second one.
-2. Find the newest stable host Release in the repository baked into the app at build time (`ETA_HOST_UPSTREAM`, the same as the host's; `ETA_RELEASES_URL` can override it), read its `eta-host.json`, and if `minDesktop` is newer than the app look at the previous one, up to 10. Older versions without `eta-host.json` are not given to the app.
-3. Download to `~/.eta/desktop/host/eta-host.<pid>.download` (on Windows `eta-host.<pid>.download.exe`: Bun inside the app only runs `.exe` on Windows), and the window shows the shell's own progress page; verify against `SHA256SUMS`, run `--version` once to confirm the version, and only then rename it to `eta-host`. If any step fails the file is deleted and the next attempt downloads from scratch; a partial file is never treated as the host.
-4. From then on it always starts from there, and upgrades with the button on the settings page (see "The host in the desktop app").
+The launcher follows the repository set at build time with `ETA_HOST_UPSTREAM`. Set `ETA_RELEASES_URL` to use a different release server. For private GitHub repositories, authenticate with `gh` on the desktop. Selecting an existing remote host skips the local launcher.
 
-The token order is the same as for host upgrades: `GH_TOKEN`, `GITHUB_TOKEN`, `gh auth token --hostname github.com` (`gh` located using the login shell's `PATH`), and anonymous if none is available; the app has no settings page for saving a token. The failure page distinguishes causes: cannot connect, download interrupted, checksum mismatch, private repository without a token (and what to set), server refused, no usable version, the downloaded file will not run, the disk cannot be written. Each has "Retry" and "Switch connection method" (you can change to connect to a remote host).
-
-The download logic is the same code as host upgrades (`packages/releases`: `hostForDesktop`, `hostFile`, `downloadChecked`), not a copy.
-
-| File                           | Platform    | What it is                                    |
-| ------------------------------ | ----------- | --------------------------------------------- |
-| `eta-desktop-linux-x64.tar.gz` | Linux x64   | Desktop app, contains `installer`             |
-| `eta-desktop-darwin-arm64.dmg` | macOS arm64 | Desktop application                           |
-| `eta-desktop-windows-x64.zip`  | Windows x64 | Desktop application, contains `eta-Setup.exe` |
-| `SHA256SUMS`                   |             | Checksums for all of the above                |
-
-hutch only packages for the host machine it runs on, so each platform is built on its corresponding runner.
-
-### Desktop application's own updates
-
-Uses Electrobun's built-in Updater (`apps/desktop/src/bun/update.ts`), only acts when the user clicks a button: Settings → Update's "Desktop" section shows the app version, click "Check for updates" to check, click "Download" if there's a new version, then click "Restart and update" after download. No scheduled checks, doesn't check on startup, and won't install itself.
-
-- **Update URL** is the build-time `ETA_DESKTOP_UPDATE_URL` (`release-desktop.yml` reads the repository variable `vars.ETA_DESKTOP_UPDATE_URL`), written into the package's `version.json` as `baseUrl`. If not set, this section doesn't exist and no patches are generated. **The official URL hasn't been finalized yet.**
-- This URL must be **anonymously** readable: Updater sends GETs without credentials, so private repository Releases won't work. The files to place are the three from that build's `artifacts/`, names cannot be changed: `stable-<os>-<arch>-update.json`, `stable-<os>-<arch>-eta.tar.zst`, and the patch relative to the previous version `stable-<os>-<arch>-<previous hash>.patch`. When the URL is set, `release-desktop.yml` uploads them all to the Release, just copy them to that URL.
-- Check reads `update.json`, if the hash differs from the local one there's an update; add one more rule here: the version number must be newer than the current one, won't "update" to an older version.
-- Download first follows the patch chain (patches are only generated if the previous version can be fetched from the update URL at build time), if unavailable downloads the full `.tar.zst`. Updater verifies the extracted hash itself.
-- When updating the app, Updater exits the app, a helper program replaces the entire app directory then launches the new version. In local mode, host is a child process of the app, so stop host first, then hand over to Updater; if handover fails (e.g., helper program fails to start), restart host, old version continues to work, settings page explains the reason. Confirmation dialog lists work that will be interrupted by restart (the list from host's `upgrade.check`). When connected to remote host, only says host is not affected.
-- On Linux, helper program first copies to temp directory (`/tmp`) then runs, will fail on machines where `/tmp` is mounted as `noexec` (`EACCES`, tested), old version not affected.
-
-### Desktop application and host compatibility
-
-Both upgrade independently: host uses settings page button or `eta-host upgrade`, desktop app reinstall. App doesn't include host, downloads when first used. Pages in the window are provided by host, so pages may be newer or older than the app; even more so when connected to remote host. Conventions in `packages/client-contracts/src/desktop.ts`:
-
-- **Native bridge only adds, never changes.** App lists what it can do via `window.__ETA_HOST__.capabilities` (`open-external`, `save-file`, `context-menu`, `window-action`, `connection`, will only add more). Once a name is released, meaning and response don't change; to change, use a new name. Apps without this list are 0.1.0, calculated by `BASELINE_CAPABILITIES`.
-- **Pages judge by capability, not by version.** Before calling use `hasCapability(<name>)` (`apps/web/src/lib/native.ts`); if no such capability, don't show corresponding entry, nothing in browser.
-- **When really need to break compatibility, raise `MIN_DESKTOP`.** When page finds app version is lower than it, prompts to update desktop at bottom of window. `dev` builds and apps that can't tell version don't prompt. This is the only place that compares versions, should rarely be used. Each host Release's `eta-host.json` carries `minDesktop`, app can know if it can run it without downloading host.
+Host upgrades are available in Settings → Update when the host is managed by the desktop launcher or a system service. The app updates itself there too, see "The client app's own updates".
 
 ## Upgrade testing
 
 There are two workflows, both reuse `scripts/upgrade-e2e/`, both can only prove what can be tested on runner: auto-start after restart and real logged-in user credentials must be tested on real machine.
 
-- `upgrade-e2e.yml`: on real macOS and Windows runners, using fake Release server (`fake-releases.ts`) upgrade between several variants of this build, covers success, various failure fallbacks and uninstall, about 15 minutes. Only runs on PRs that change service or upgrade-related code, not a release gate.
+- `host-upgrade-e2e.yml` (`Host upgrade E2E`): on real macOS and Windows runners, using fake Release server (`fake-releases.ts`) upgrade between several variants of this build, covers success, various failure fallbacks and uninstall, about 15 minutes. Tightly scoped on PRs and pushes to `main` that touch service, daemon swap, or upgrade/update-UI code, and runs unconditionally on Nightly (`nightly.yml`); not a release gate.
 - `upgrade-cross.yml`: upgrade between two real versions.
 
 ### Cross-version upgrade testing
@@ -167,7 +228,7 @@ bun scripts/upgrade-e2e/seed.ts ./eta-host-linux-x64 0.3.0
 docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks detect --source /repo/test/upgrade-seed --no-git
 ```
 
-The script starts a host with this version's binary, HOME at `/tmp/eta-seed-home`, model `fake-model.ts`, then calls over the wire like the pages do: create agents, projects, conversations, send messages, have the model publish two versions of an artifact, create tasks and run them to completion, store email accounts and plugin config, register host machines, create routine tasks, change settings. After the host exits, copy the data directory over and generate `manifest.json`, then verify once more. Don't hand-write SQL, don't put in real data, and the hostname must be fake (generated in a container with `--hostname eta-seed`). The driver speaks this checkout's wire, so an older binary needs no adapter, only patience: it mounts its plugins after `/up` answers, and a call that arrives first is retried (`unknown op`) instead of failing the seed. A build that makes a Captain for itself is seeded through the same lens the check reads it back with (`leaveOutSystemData`), or the seed's own manifest disagrees with its own check.
+The script starts a host with this version's binary, HOME at `/tmp/eta-seed-home`, model `fake-model.ts`, then calls over the wire like the pages do: create agents, projects, conversations, send messages, have the model publish two versions of an artifact, create tasks and run them to completion, store plugin config, register host machines, create routine tasks, change settings. After the host exits, copy the data directory over and generate `manifest.json`, then verify once more. Don't hand-write SQL, don't put in real data, and the hostname must be fake (generated in a container with `--hostname eta-seed`). The driver speaks this checkout's wire, so an older binary needs no adapter, only patience: it mounts its plugins after `/up` answers, and a call that arrives first is retried (`unknown op`) instead of failing the seed. A build that makes a Captain for itself is seeded through the same lens the check reads it back with (`leaveOutSystemData`), or the seed's own manifest disagrees with its own check.
 
 ### A client from the last release, against this one
 
@@ -186,7 +247,7 @@ Rows written before `data.process` existed (v0.3.0 kept a reply's calls as `data
 
 ## No signatures
 
-None of these files are signed or notarized. Desktop app updates are triggered by the user in settings (see "The desktop app's own updates"), and builds without a configured update URL can only be re-downloaded and reinstalled. macOS and Windows both block them on first open; once allowed, they work normally.
+None of these files are signed or notarized. Desktop app updates are triggered by the user in settings (see "The client app's own updates"), and builds without a configured update URL can only be re-downloaded and reinstalled. macOS and Windows both block them on first open; once allowed, they work normally.
 
 On macOS, drag eta from the DMG into Applications, then remove the quarantine flag from the download, otherwise the system will say the app is damaged:
 
@@ -265,7 +326,7 @@ When something goes wrong, check these:
 | host output    | `~/.eta/service/io.eta.host.log`                                                         |
 | Upgrade output | `~/.eta/service/io.eta.host-upgrade.log`                                                 |
 | Service config | `~/.eta/service/io.eta.host.json`: command to run, environment variables, stop wait time |
-| Run status     | `~/.eta/service/io.eta.host.state.json`, `sc query io.eta.host`                          |
+| Run status     | `~/.eta/service/io.eta.host.state.json`, `sc.exe query io.eta.host`                      |
 | Windows logs   | Event Viewer: Windows Logs → System, Source Service Control Manager                      |
 
 ## Upgrade
@@ -283,7 +344,7 @@ eta-host upgrade --cancel     # cancel the in-progress upgrade; cannot cancel if
 
 The “Updates” section in settings does the same thing, but never to a version you name: it upgrades to the latest stable release, or with "Pre-releases" switched on, to the highest published `v*` including pre-releases (`-alpha`, `-beta`, `-rc`, …). A full release is higher than its own pre-releases, so `0.3.0` replaces `0.3.0-rc.1`. The switch is the host's setting `upgrade.prerelease`, next to `upgrade.upstream` and `upgrade.token`; from a window connected to a remote host it is that host's. `eta-host upgrade` without a version and the worker the button starts read the same setting from `~/.eta` (`savedPrerelease`), so the button upgrades to what the page showed.
 
-Pre-releases are looked for among the newest 100 releases of the repository (one page of the API); a `v*` further back is not seen.
+The release list is read one page of 100 at a time, newest first, following the API's `Link` header, until a page holds a release the channel takes, up to 10 pages (1,000 releases). `desktop-v*` releases share the list with the host's, so many client releases in a row can push every `v*` off the first page; they are paged past rather than hiding the host. The desktop launcher's search for a host it can run (`hosts()`) reads the list the same way. A release server that sends no `Link` header is read once.
 
 Switching pre-releases off never goes back: on a pre-release build with nothing newer among the full releases, the page and `eta-host upgrade` say so and offer nothing until a newer full release is out.
 
@@ -398,31 +459,33 @@ The version must be newer than the running one: releases older than the current 
 
 ### The update button in settings
 
-The `upgrade` wire target provides `check`, `start`, and `cancel`, which the page uses to start the worker. Progress goes over plain HTTP: the page polls `/upgrade/status`, which requires a token just like the page does. The socket drops first and recovers last during a restart, while polling this address only needs an answer or not, so it can tell “the host machine is restarting” apart from “the upgrade is finished”.
-
-The page stays usable while downloading and waiting for the agent, and you may still need to answer the agent meanwhile. Once the service stops, a full-screen waiting page appears; when the host machine comes back it reads the result: on success it reloads the page, on rollback it explains why. Other tabs that did not read progress before the host machine stopped see the usual disconnected notice, and are prompted to refresh once it returns.
+The client uses `upgrade.check`, `upgrade.start` and `upgrade.cancel`. It reads progress from the `upgrade` target and shows a full-screen status while the host restarts. Once the socket reconnects, Settings shows the installed version or the reason the upgrade failed.
 
 The button only appears for a compiled host, and only when `io.eta.host` or the desktop app is running that file, on all three platforms. When running from source, when no service is installed, or when the service runs a different file, only the reason is shown; on Windows without an installed service it also says to run `install-service` in an administrator terminal.
 
 ### The host machine in the desktop app
 
-In local mode the desktop app is itself the host machine's service, alongside systemd, launchd, and the Windows service (`apps/desktop/src/bun/service.ts`; on the host machine side it is `apps/eta/src/upgrade/desktop.ts`). It runs `~/.eta/desktop/host/eta-host`, downloaded the first time it is needed (see “the first time you pick ‘run on this computer’”), and started from there ever after. App upgrades never touch this host machine; the host machine is upgraded only from the button in settings, so files in the installer are never modified and the signature is unaffected.
+The local launcher in `scripts/nsh-host-bootstrap.ts` supervises the host and keeps its original loopback port across upgrades. It uses the service implementation in `scripts/host-launcher/service.ts`.
 
-The shell opens a port on the local loopback whose token only it and the host machine know, and puts the address and token into the host machine's environment variables (the host machine removes them from the environment as soon as it starts, so processes it spawns never see them). After the button is clicked the flow is the same as with the service: the host machine asks the shell to start `eta-host upgrade --worker`; the worker is the shell's child process, not the host machine's, so it survives the host machine stopping. It downloads, verifies, and test-runs, then asks the shell to stop the host machine, backs up the database, swaps the files, asks the shell to start the new version on the original port, and checks `/up` and the migrations; on failure it swaps back to `eta-host.prev`, restores the database, and starts the old version again. The port stays the same, the window does not need to change, and the page's own waiting page refreshes once the host machine returns. The shell only runs `<host file> upgrade …` on behalf of the host machine and rejects every other command.
+The launcher provides the host with a token for a loopback service endpoint. It accepts only the host's own upgrade worker, which runs alongside the host. The worker verifies the new release, stops the host, backs up the database and starts the replacement on the previous port. If verification fails after restart, it restores the old executable and database.
 
-Quitting the app mid-upgrade: an upgrade that hasn't stopped the host yet is canceled; if the host has already been stopped, the app waits for it to finish (success or rollback) before exiting.
-
-If a host on this machine is already using `~/.eta` (the command-line-installed `io.eta.host`, or one running in a terminal), the shell no longer starts a second one; it opens that one directly and leaves its upgrade alone—its settings page reports its own status. The way to determine this is to ask the host binary (`eta-host running`): first check `~/.eta/running-host.json`, written by the running host (it only counts if the pid is alive and `/up` responds), then ask the system service manager, so older services that don't write this file are also recognized. If that host stops, the window shows a failure page after 30 seconds, just like remote mode; on retry it re-evaluates and may switch to the app's own host.
-
-When the shell is force-killed, the host is not left behind: the wrapper script between the shell and the host checks once a second whether the shell is still there, and stops the host if it isn't. On Windows it's more direct: child processes started by Bun share the same job object as the shell; as soon as the shell dies, the wrapper script and host end together on the spot, too quickly for a clean exit, so `running-host.json` is left behind, and on next startup the pid is used to determine that it is no longer alive. On normal app exit, the shell writes a line to the host's `ETA_STOP_PIPE`, and the host exits cleanly as if it had received SIGTERM (all three rounds pass on the Windows runner, `apps/desktop/test/real-host.test.ts`).
+A host already serving `~/.eta` is reused. Its own service manager handles restart and upgrade.
 
 On Windows the buttons are initiated by the service, so the host works without administrator privileges: installation has already granted this account permission to start and stop both services.
 
 ### Backup
 
-Backups are written to `~/.eta/backups/upgrade-<UTC time>-<old version>.sqlite` using `VACUUM INTO`, with permissions 0600, and a `quick_check` is run after writing. After each backup, only the latest 3 are kept; other files in this directory are left untouched. Each backup is the same size as the database.
+Backups are written to `~/.eta/backups/upgrade-<UTC time>-<old version>.sqlite` using `VACUUM INTO`, with permissions 0600, and a `quick_check` is run after writing; one that fails it is removed. Beside each one are its manifest (`.json`: reason, time, version, last migration, size, check, and the fingerprint of `secret.key`) and the `config.json` of that moment (`.config.json`). A host that starts with migrations to run makes one first, `migration-<UTC time>-<its version>.sqlite`. Each reason keeps its latest 3; other files in this directory are left untouched. Each backup is the same size as the database.
 
 The service is stopped before backup, so rollback does not lose data. Only `eta.sqlite` is backed up; session files and configuration in `~/.eta` are left untouched.
+
+### Restoring a backup
+
+`eta-host restore` lists the backups; `eta-host restore <backup> --yes` puts one back while no host runs on `~/.eta`. The database as it is is kept first as a `restore-…` backup, or, when it cannot be read, moved to `~/.eta/backups/broken-<UTC time>.sqlite`. It says when the backup was sealed under another `secret.key` (sign-ins and headers it sealed need to be set again) and when it has migrations this build does not carry.
+
+### Starting over
+
+`eta-host reset --yes` moves the data aside into `~/.eta/backups/reset-<UTC time>/` while no host runs: the database, `config.json`, sessions, agents, attachments, artifacts, plugins, routines, and anything else that is not kept. The backups, the log, the task worktrees, the programs, the access token and `secret.key` stay, so phones and browsers keep connecting with the same token; machines added as daemons are in the database and are added again. `--factory` takes the access token and `secret.key` as well. `eta-host restore reset-<time> --yes` puts an archive back whole, moving what is there aside the same way first.
 
 ### Manual rollback
 
@@ -436,14 +499,14 @@ rm -f ~/.eta/eta.sqlite-wal ~/.eta/eta.sqlite-shm
 systemctl --user start io.eta.host
 ```
 
-On macOS, replace the first and last lines with `launchctl bootout gui/$(id -u)/io.eta.host` and `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.eta.host.plist`. On Windows, use `sc stop io.eta.host` and `sc start io.eta.host`, swapping the files in between:
+On macOS, replace the first and last lines with `launchctl bootout gui/$(id -u)/io.eta.host` and `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.eta.host.plist`. On Windows, use `sc.exe stop io.eta.host` and `sc.exe start io.eta.host`, swapping the files in between:
 
 ```powershell
-sc stop io.eta.host
+sc.exe stop io.eta.host
 Move-Item -Force eta-host.exe.prev eta-host.exe
 Copy-Item -Force "$HOME\.eta\backups\upgrade-<time>-<old version>.sqlite" "$HOME\.eta\eta.sqlite"
 Remove-Item -Force "$HOME\.eta\eta.sqlite-wal", "$HOME\.eta\eta.sqlite-shm" -ErrorAction SilentlyContinue
-sc start io.eta.host
+sc.exe start io.eta.host
 ```
 
 Data written after the upgrade is not in the backup and will be lost on manual rollback.

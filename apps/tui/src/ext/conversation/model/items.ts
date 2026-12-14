@@ -12,11 +12,15 @@ import type { Locale } from "../../../config/types";
 import type { Translate } from "../../../i18n/messages";
 import type { TranscriptItem } from "../contract";
 import {
+  captainProposalOf,
+  isCaptainOutcome,
+  isCaptainReview,
   logBlocks,
   runFromOf,
   runStart,
   savedSteps,
   streamDrawn,
+  systemNoticeOf,
 } from "@eta/client-contracts";
 import { translatorFor } from "../../../i18n/messages";
 import { feedMessages } from "../feed/messages";
@@ -95,7 +99,98 @@ export function transcriptItems(input: ItemsInput): TranscriptItem[] {
     input,
     t: translatorFor(feedMessages, input.locale),
   };
-  return input.rows.flatMap((row) => rowItems(context, row));
+  const { rows, additions } = indexInserts(input.rows);
+  return rows.flatMap((row) => {
+    const own = rowItems(context, row);
+    const added = additions.get(row.id);
+    return added === undefined
+      ? own
+      : [
+          ...own,
+          ...added.flatMap((addition) => insertedItems(context, addition)),
+        ];
+  });
+}
+
+function isAnchorRow(row: MessageView): boolean {
+  if (row.data.event === "task_draft_decided" || isCaptainOutcome(row))
+    return false;
+  return (
+    row.author === "user" ||
+    isCaptainReview(row) ||
+    captainProposalOf(row) !== undefined ||
+    (row.author === "agent" && row.kind === "message")
+  );
+}
+
+/**
+ * A user message put into another row's turns (`data.into`) is drawn in that anchor row, under it,
+ * not where it was written — as the client draws it. One whose anchor is not among the rows is
+ * drawn where it is.
+ */
+function indexInserts(all: readonly MessageView[]): {
+  rows: MessageView[];
+  additions: Map<string, MessageView[]>;
+} {
+  const byId = new Map(all.map((row) => [row.id, row]));
+  const anchors = new Set(all.filter(isAnchorRow).map((row) => row.id));
+  const resolveFoldTarget = (row: MessageView): string | undefined => {
+    if (row.author !== "user" || typeof row.data.into !== "string")
+      return undefined;
+    let curId = row.data.into;
+    if (curId === row.id || !anchors.has(curId)) return undefined;
+    const seen = new Set<string>([row.id]);
+    for (let hops = 0; hops < 4; hops++) {
+      if (seen.has(curId)) break;
+      seen.add(curId);
+      const cur = byId.get(curId);
+      if (
+        cur !== undefined &&
+        cur.author === "user" &&
+        typeof cur.data.into === "string" &&
+        cur.data.into !== cur.id &&
+        anchors.has(cur.data.into)
+      ) {
+        curId = cur.data.into;
+        continue;
+      }
+      break;
+    }
+    return curId !== row.id && anchors.has(curId) ? curId : undefined;
+  };
+  const additions = new Map<string, MessageView[]>();
+  const rows = all.filter((row) => {
+    const target = resolveFoldTarget(row);
+    if (target === undefined) return true;
+    const list = additions.get(target) ?? [];
+    list.push(row);
+    additions.set(target, list);
+    return false;
+  });
+  return { rows, additions };
+}
+
+/** `Inserted · 14:02`, then the words, as the client's insert block. */
+function insertedItems(context: Context, row: MessageView): TranscriptItem[] {
+  const at = new Date(row.createdAt);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return [
+    notice(
+      `${row.id}:inserted`,
+      context.t("inserted", {
+        clock: `${two(at.getHours())}:${two(at.getMinutes())}`,
+      }),
+    ),
+    userItem(row),
+  ];
+}
+
+function isLegacyCaptainDispatch(row: MessageView): boolean {
+  return (
+    row.kind === "message" &&
+    row.author === "captain" &&
+    typeof row.data.taskId === "string"
+  );
 }
 
 function rowItems(context: Context, row: MessageView): TranscriptItem[] {
@@ -110,6 +205,8 @@ function rowItems(context: Context, row: MessageView): TranscriptItem[] {
     case "mention":
       if (row.author === "user") return userItems(context, row);
       if (row.author === "agent") return replyItems(context, row);
+      if (isLegacyCaptainDispatch(row))
+        return [notice(row.id, taskCardText(context, row))];
       // A message the host or Captain wrote into the conversation, among them what Captain is told
       // about its proposals and its review prompt: Captain's context, not drawn here.
       return [];
@@ -124,17 +221,21 @@ function notice(
   return { kind: "notice", key, tone, text };
 }
 
+function userItem(row: MessageView): TranscriptItem {
+  return {
+    kind: "user",
+    key: row.id,
+    text: row.text,
+    pastes: pasteBlocksOf(row.data, row.text) ?? [],
+    attachments: attachmentsOf(row.data),
+    images: [],
+  };
+}
+
 function userItems(context: Context, row: MessageView): TranscriptItem[] {
-  const items: TranscriptItem[] = [
-    {
-      kind: "user",
-      key: row.id,
-      text: row.text,
-      pastes: pasteBlocksOf(row.data, row.text) ?? [],
-      attachments: attachmentsOf(row.data),
-      images: [],
-    },
-  ];
+  // A steer written before steers were drawn in the message they joined: its own row, saying whose
+  // turn it went into.
+  const items: TranscriptItem[] = [userItem(row)];
   const joined = Array.isArray(row.data.joined)
     ? row.data.joined.filter((id): id is string => typeof id === "string")
     : [];
@@ -159,8 +260,10 @@ function attachmentsOf(data: Record<string, unknown>): AttachmentView[] {
 
 function replyItems(context: Context, row: MessageView): TranscriptItem[] {
   const { input } = context;
+  // A row says whose turn it was where there is more than one voice in the room. A group of one is
+  // that agent's own chat, and its name is the title there already.
   const author: TranscriptItem[] =
-    input.kind === "group"
+    input.kind === "group" && input.members.length > 1
       ? [
           {
             kind: "author",
@@ -226,23 +329,26 @@ function sessionOf(
 }
 
 function finishedItems(row: MessageView): TranscriptItem[] {
-  // What it thought, said and did on the way, in the order the run showed it.
-  const items = savedSteps(row).map(
-    (block): TranscriptItem =>
-      block.type === "tool"
-        ? {
-            kind: "tool",
-            key: `${row.id}:${block.id}`,
-            tool: block,
-            progress: undefined,
-          }
-        : {
-            kind: block.type,
-            key: `${row.id}:${block.id}`,
-            text: block.text,
-            streaming: false,
-          },
-  );
+  // What it thought, said and did on the way, in the order the run showed it. Where it took a steer
+  // is not drawn: the words are the user's row, drawn in the message whose turn they joined.
+  const items = savedSteps(row)
+    .filter((block) => block.type !== "steer")
+    .map(
+      (block): TranscriptItem =>
+        block.type === "tool"
+          ? {
+              kind: "tool",
+              key: `${row.id}:${block.id}`,
+              tool: block,
+              progress: undefined,
+            }
+          : {
+              kind: block.type,
+              key: `${row.id}:${block.id}`,
+              text: block.text,
+              streaming: false,
+            },
+    );
   if (row.text !== "" && row.status !== "failed")
     items.push({
       kind: "text",
@@ -255,8 +361,9 @@ function finishedItems(row: MessageView): TranscriptItem[] {
       kind: "outcome",
       key: `${row.id}:outcome`,
       outcome: "stopped",
-      code: undefined,
-      text: "",
+      // Why it was stopped without its run, when it was (`stop_unanswered`, `link_lost`, …).
+      code: typeof row.data.code === "string" ? row.data.code : undefined,
+      text: typeof row.data.stopError === "string" ? row.data.stopError : "",
     });
   else if (row.status === "failed")
     items.push({
@@ -327,46 +434,75 @@ function liveItem(
   }
 }
 
-interface SystemData {
-  event?: unknown;
-  from?: unknown;
-  to?: unknown;
-  budget?: unknown;
-  title?: unknown;
-  reason?: unknown;
-}
-
 function systemText(context: Context, row: MessageView): string {
   const { t, input } = context;
-  const { event, from, to, budget, title, reason } = row.data as SystemData;
   const name = (id: string) => agentName(input.agents, id);
-  if (event === "steward") {
-    if (typeof to === "string" && typeof from === "string")
-      return t("stewardChanged", { to: name(to), from: name(from) });
-    if (typeof to === "string") return t("stewardSet", { to: name(to) });
-    if (typeof from === "string" && reason === "left")
-      return t("stewardLeft", { from: name(from) });
-    if (typeof from === "string")
-      return t("stewardCleared", { from: name(from) });
+  const notice = systemNoticeOf(row);
+  switch (notice.kind) {
+    case "stewardChanged":
+      return t("stewardChanged", {
+        to: name(notice.to),
+        from: name(notice.from),
+      });
+    case "stewardSet":
+      return t("stewardSet", { to: name(notice.to) });
+    case "stewardCleared":
+      return t("stewardCleared", { from: name(notice.from) });
+    case "stewardLeft":
+      return t("stewardLeft", { from: name(notice.from) });
+    case "wakeBudget":
+      return t("wakeBudget", { budget: notice.budget });
+    case "taskWakeBudget":
+      return notice.taskNumber === null
+        ? t("taskWakeBudgetBare", { budget: notice.budget })
+        : t("taskWakeBudget", {
+            number: notice.taskNumber,
+            budget: notice.budget,
+          });
+    case "createdByCaptain":
+      return t("createdByCaptain");
+    case "routineReport":
+      return notice.title === null
+        ? t("routineReportUntitled", { name: notice.name })
+        : t("routineReport", { name: notice.name, title: notice.title });
+    case "text":
+      return notice.text;
   }
-  if (event === "wake_budget" && typeof budget === "number")
-    return t("wakeBudget", { budget });
-  if (event === "routine_report" && typeof title === "string" && title !== "")
-    return title;
-  return row.text;
 }
 
 function taskDraftText(context: Context, row: MessageView): string {
   const title = typeof row.data.title === "string" ? row.data.title : "";
-  // A draft that does not say (an older one) starts when confirmed, as they all did.
+  // Discarded by the user, it waits for nothing. A draft that does not say (an older one) starts
+  // when confirmed, as they all did.
   return context.t(
-    row.data.status === "backlog" ? "taskDraftBacklog" : "taskDraft",
+    row.data.discarded === true
+      ? "taskDraftDiscarded"
+      : row.data.status === "backlog"
+        ? "taskDraftBacklog"
+        : "taskDraft",
     { title },
   );
 }
 
+const LEGACY_DISPATCH_TEXT = /^Dispatched task "(.+)" to .+\.$/;
+
 function taskCardText(context: Context, row: MessageView): string {
-  const title = typeof row.data.title === "string" ? row.data.title : "";
-  const number = typeof row.data.number === "number" ? row.data.number : "";
+  const number =
+    typeof row.data.number === "number"
+      ? row.data.number
+      : typeof row.data.taskNumber === "number"
+        ? row.data.taskNumber
+        : "";
+  let title =
+    typeof row.data.title === "string" && row.data.title !== ""
+      ? row.data.title
+      : "";
+  if (title === "" && isLegacyCaptainDispatch(row)) {
+    const trimmed = row.text.trim();
+    const matched = LEGACY_DISPATCH_TEXT.exec(trimmed);
+    title = matched?.[1] ?? trimmed;
+  }
+  if (title === "" && number !== "")
+    return context.t("taskCardBare", { number });
   return context.t("taskCard", { number, title });
 }

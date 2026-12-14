@@ -49,12 +49,60 @@ export type AcpMachineList =
   | { agents: AcpAgentView[]; error?: undefined }
   | { error: string; agents?: undefined };
 
+export interface AcpDeletePreviewAgent {
+  id: string;
+  name: string;
+  runtime: `acp.${string}`;
+  groupCount: number;
+  busy: boolean;
+}
+
+export interface AcpDeletePreview {
+  id: string;
+  machineId: string;
+  agents: AcpDeletePreviewAgent[];
+}
+
+export interface AcpDeleteResult {
+  deletedAgents?: string[];
+}
+
 /**
  * The `acp` target's calls. Each takes a `machineId` (the primary when absent); a daemon that is
  * not online is an error, never the primary instead.
  */
-export const ACP_ACTIONS = ["refresh", "save", "delete", "test"] as const;
+export const ACP_ACTIONS = [
+  "refresh",
+  "save",
+  "deletePreview",
+  "delete",
+  "test",
+] as const;
 export type AcpAction = (typeof ACP_ACTIONS)[number];
+
+export interface AcpArgs {
+  refresh: { machineId?: string };
+  save: {
+    machineId?: string;
+    agent: AcpAgentConfig;
+    previousId?: string;
+  };
+  deletePreview: { machineId?: string; id: string };
+  delete: {
+    machineId?: string;
+    id: string;
+    deleteAgents?: boolean;
+  };
+  test: { machineId?: string; agent: AcpAgentConfig };
+}
+
+export interface AcpResults {
+  refresh: AcpMachineList;
+  save: AcpAgentView;
+  deletePreview: AcpDeletePreview;
+  delete: AcpDeleteResult;
+  test: AcpTestResult;
+}
 
 /** What an ACP agent's id has to look like. */
 export const ACP_AGENT_ID = /^[a-z0-9][a-z0-9-]*$/;

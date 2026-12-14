@@ -9,6 +9,8 @@
  * subscription windows the providers report: 5 hours, weekly).
  */
 
+import type { ModelCapabilities } from "./types";
+
 /** The provider id the gateway's models go under: `llm:gpt-5`. */
 export const LLM_PROVIDER_ID = "llm";
 
@@ -95,6 +97,8 @@ export interface LlmConnector {
 
 /** One connected account or key. It never carries a token. */
 export interface LlmConnection {
+  /** Binds quota to this generation of a saved login. */
+  quotaRevision?: string | undefined;
   id: string;
   connector: string;
   label: string;
@@ -123,11 +127,40 @@ export interface LlmModel {
   connector: string;
   name: string;
   contextWindow?: number | undefined;
+  /**
+   * How it thinks, in the vocabulary of a configured model (`ModelCapabilities`): absent when the
+   * gateway's catalog names no levels for it.
+   */
+  reasoning?: boolean | undefined;
+  reasoningEfforts?: ModelCapabilities["reasoningEfforts"] | undefined;
+  thinkingMode?: ModelCapabilities["thinkingMode"] | undefined;
   status: LlmModelStatus;
   /** Whether requests are let through: a degraded model is. */
   available: boolean;
   reason?: LlmProblem | undefined;
   retryAt?: string | undefined;
+}
+
+/** A calendar month, including a local daylight-saving transition. */
+export function isMonthDuration(seconds: number): boolean {
+  return seconds >= 28 * 86400 - 3600 && seconds <= 31 * 86400 + 3600;
+}
+
+/** When a rate-limited billing endpoint may be read again. */
+export function billingRetryAt(
+  header: string | undefined,
+  failures: number,
+  now: number,
+): number {
+  const value = header?.trim();
+  const time =
+    value && /^\d+$/.test(value)
+      ? now + Number(value) * 1000
+      : Date.parse(value ?? "");
+  if (Number.isFinite(new Date(time).getTime())) return time;
+  return (
+    now + Math.min(600_000, 30_000 * 2 ** failures * (1 + Math.random() / 10))
+  );
 }
 
 /** One subscription window. `used` is the percent already consumed, 0 to 100. */
@@ -140,9 +173,14 @@ export interface LlmQuotaWindow {
 
 /** What a provider reports about one account's subscription. */
 export interface LlmQuota {
+  quotaRevision?: string | undefined;
   connectionId: string;
   plan?: string | undefined;
   windows: LlmQuotaWindow[];
+  /** Successful Host observation, after validating the upstream percentages. */
+  observedAt?: string | undefined;
+  /** Retry time returned for a rate-limited subscription read. */
+  retryAt?: string | undefined;
   /** Set when the read failed; the windows are then empty. */
   error?: LlmProblem | undefined;
 }
@@ -169,4 +207,14 @@ export interface LlmArgs {
   loginCancel: { id: string };
   setEnabled: { id: string; enabled: boolean };
   remove: { id: string };
+}
+
+export interface LlmResults {
+  refresh: Record<string, never>;
+  loginStart: { login: LlmLogin };
+  loginPoll: { login: LlmLogin };
+  loginSubmit: { login: LlmLogin };
+  loginCancel: Record<string, never>;
+  setEnabled: Record<string, never>;
+  remove: Record<string, never>;
 }

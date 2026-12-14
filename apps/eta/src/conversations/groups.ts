@@ -7,12 +7,15 @@
  * it (the project's name). A project has no steward to fall back on: the group's is its own.
  */
 import type { AgentStore } from "../agents/store";
+import type { MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { ConversationRecord, ConversationStore } from "./store";
+import { checkExternalAgentProject } from "../agents/bounds";
 import { defaultGroupName } from "./views";
 
 export interface GroupDeps {
   agents: AgentStore;
+  machines: MachineStore;
   projects: ProjectStore;
   conversations: ConversationStore;
 }
@@ -23,7 +26,6 @@ export interface NewGroup {
   /** One of `agentIds`, or null for none; left out, the first of them. */
   stewardId?: string | null | undefined;
   name?: string | undefined;
-  goal?: string | undefined;
 }
 
 export function createGroup(
@@ -41,6 +43,8 @@ export function createGroup(
   // A conversation nobody is in would be an empty room.
   if (members.length === 0)
     throw new Error("a group needs at least one member");
+  for (const id of members)
+    checkExternalAgentProject(agents.get(id)!, project, deps.machines);
   const stewardId =
     input.stewardId === undefined ? members[0]! : input.stewardId;
   if (stewardId !== null && !members.includes(agent(stewardId)))
@@ -54,16 +58,13 @@ export function createGroup(
           members.map((id) => agents.get(id)?.name),
         )
       : given;
-  const conversation = conversations.create({
+  return conversations.create({
     projectId: project.id,
     kind: "group",
     name,
     agentIds: members,
     stewardId,
   });
-  const goal = input.goal?.trim();
-  if (goal === undefined || goal === "") return conversation;
-  return conversations.update(conversation.id, { goal })!;
 }
 
 /** A group in the project, not archived, already called `name`: the one a new group would clash with. */

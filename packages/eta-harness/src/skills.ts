@@ -23,8 +23,6 @@ import { basename, join, resolve } from "node:path";
 import ignore from "ignore";
 import { parse } from "yaml";
 
-export { formatSkillInvocation } from "./prompt-blocks";
-
 /** A procedure loaded from a `SKILL.md`, or supplied by an application. */
 export interface Skill {
   /** Stable name used for lookup and model-visible listings. */
@@ -186,35 +184,6 @@ export async function loadSkills(
     );
     skills.push(...result.skills);
     diagnostics.push(...result.diagnostics);
-  }
-  return { skills, diagnostics };
-}
-
-/**
- * Load skills from source-tagged directories.
- *
- * Source values are preserved exactly and attached to every loaded skill and diagnostic. The agent package does not
- * interpret source values; applications define their own provenance shape.
- */
-export async function loadSourcedSkills<TSource, TSkill extends Skill = Skill>(
-  inputs: Array<{ path: string; source: TSource }>,
-  mapSkill: ((skill: Skill, source: TSource) => TSkill) | undefined,
-): Promise<{
-  skills: Array<{ skill: TSkill; source: TSource }>;
-  diagnostics: Array<SkillDiagnostic & { source: TSource }>;
-}> {
-  const skills: Array<{ skill: TSkill; source: TSource }> = [];
-  const diagnostics: Array<SkillDiagnostic & { source: TSource }> = [];
-  for (const input of inputs) {
-    const result = await loadSkills(input.path);
-    for (const skill of result.skills) {
-      skills.push({
-        skill: mapSkill ? mapSkill(skill, input.source) : (skill as TSkill),
-        source: input.source,
-      });
-    }
-    for (const diagnostic of result.diagnostics)
-      diagnostics.push({ ...diagnostic, source: input.source });
   }
   return { skills, diagnostics };
 }
@@ -383,7 +352,32 @@ async function loadSkillFromFile(
     return { skill: null, diagnostics };
   }
 
-  const parsed = parseFrontmatter<SkillFrontmatter>(rawContent.value);
+  return parseSkillText(
+    rawContent.value,
+    filePath,
+    parentDirName,
+    isDeclaredSkill,
+  );
+}
+
+/** Parse the original document without rewriting it; shared by loading and file management. */
+export function parseSkillText(
+  text: string,
+  filePath: string,
+  parentDirName: string,
+  isDeclaredSkill = true,
+  /**
+   * Use this name instead of the one the document gives. The caller has formatted it, so it is not
+   * required to match the directory; the other name rules still apply. Without it nothing changes.
+   */
+  nameOverride?: string,
+): {
+  skill: Skill | null;
+  diagnostics: SkillDiagnostic[];
+  preview?: { body: string; metadata: string };
+} {
+  const diagnostics: SkillDiagnostic[] = [];
+  const parsed = parseFrontmatter<SkillFrontmatter>(text);
   if (!parsed.ok) {
     if (isDeclaredSkill) {
       diagnostics.push({
@@ -397,6 +391,10 @@ async function loadSkillFromFile(
   }
 
   const { frontmatter, body } = parsed.value;
+  const preview =
+    parsed.value.frontmatterText === undefined
+      ? undefined
+      : { body, metadata: parsed.value.frontmatterText };
   const description =
     typeof frontmatter.description === "string"
       ? frontmatter.description
@@ -416,8 +414,11 @@ async function loadSkillFromFile(
 
   const frontmatterName =
     typeof frontmatter.name === "string" ? frontmatter.name : undefined;
-  const name = frontmatterName || parentDirName;
-  for (const error of validateName(name, parentDirName)) {
+  const name = nameOverride ?? (frontmatterName || parentDirName);
+  for (const error of validateName(
+    name,
+    nameOverride === undefined ? parentDirName : name,
+  )) {
     diagnostics.push({
       type: "warning",
       code: "invalid_metadata",
@@ -427,10 +428,11 @@ async function loadSkillFromFile(
   }
 
   if (!description || description.trim() === "") {
-    return { skill: null, diagnostics };
+    return { skill: null, diagnostics, preview };
   }
 
   return {
+    preview,
     skill: {
       name,
       description,
@@ -440,6 +442,18 @@ async function loadSkillFromFile(
     },
     diagnostics,
   };
+}
+
+/**
+ * Make a skill name a legal one: lowercase, every run of other characters one hyphen, no hyphen at
+ * either end, at most 64 characters. Returns "" when nothing usable is left (e.g. all Chinese).
+ */
+export function formatSkillName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, MAX_NAME_LENGTH)
+    .replace(/^-+|-+$/g, "");
 }
 
 function validateName(name: string, parentDirName: string): string[] {
@@ -476,7 +490,7 @@ function validateDescription(description: string | undefined): string[] {
 
 function parseFrontmatter<T extends Record<string, unknown>>(
   content: string,
-): Result<{ frontmatter: T; body: string }, Error> {
+): Result<{ frontmatter: T; body: string; frontmatterText?: string }, Error> {
   try {
     const normalized = content.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
     if (!normalized.startsWith("---"))
@@ -488,7 +502,11 @@ function parseFrontmatter<T extends Record<string, unknown>>(
     const body = normalized.slice(endIndex + 4).trim();
     return {
       ok: true,
-      value: { frontmatter: (parse(yamlString) ?? {}) as T, body },
+      value: {
+        frontmatter: (parse(yamlString) ?? {}) as T,
+        body,
+        frontmatterText: yamlString,
+      },
     };
   } catch (error) {
     return { ok: false, error: toError(error) };

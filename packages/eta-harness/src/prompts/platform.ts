@@ -10,6 +10,8 @@ export interface PlatformPromptInfo {
   configPath?: string | undefined;
   /** The session's own directory, when the session is persisted. */
   sessionDir?: string;
+  /** The project's `AGENTS.md`, when it exists; its contents are never injected. */
+  agentsFile?: string | undefined;
   /** Where a note for this project would be written. */
   memoryTarget: string;
   /** Whether anything has been remembered for this project yet. */
@@ -20,6 +22,15 @@ export interface PlatformPromptInfo {
   realm?: boolean;
   /** Configured MCP server names, for the realm MCP prompt section. When absent or empty, the section is omitted. */
   mcpServers?: readonly string[];
+  /**
+   * The tools the model is given in this session, by name. When provided, board-tool guidance
+   * (`draft_task`, `create_task`, `update_task`, `comment_task`, `finish_task`, and the
+   * `comment_task` `wake: false` note) is gated on the tools present, while omitting `tools`
+   * preserves all board guidance for backward compatibility. The paragraphs on artifacts and
+   * `wait_external` are only written when `publish_artifact` / `wait_external` are among them;
+   * absent means none.
+   */
+  tools?: readonly string[];
 }
 
 /** What a session on an external runtime is told about the app; see `renderRuntimePlatformBlock`. */
@@ -30,6 +41,10 @@ export interface RuntimePlatformPromptInfo {
   sessionDir?: string | undefined;
   /** The tools the host gave this session, by name: what the board's rules are about. */
   tools: readonly string[];
+  /** Project memory file path when memory is wired into this runtime session. */
+  memoryTarget?: string | undefined;
+  /** Captain temporarily disabled memory recall, capture, and tools for this scope. */
+  memoryPaused?: boolean | undefined;
 }
 
 const configLine = (configPath: string): string =>
@@ -38,12 +53,112 @@ const configLine = (configPath: string): string =>
 const sessionLine = (sessionDir: string): string =>
   `This session's history: ${sessionDir} — \`meta.json\` (persona, cwd, title, model), \`journal.jsonl\` (every accepted change, append-only), \`dev.jsonl\` (what the app logged for itself). The journal is an internal format: the app rewrites it from the state it produced once it outgrows that state, so hand-editing it is not a supported operation.`;
 
+/** Path-only pointer to the project's `AGENTS.md`; its contents are never injected. */
+export function renderAgentsReference(agentsFile: string): string {
+  return `Project conventions: read \`${agentsFile}\` before starting work and whenever it is relevant. Its contents are not included here.`;
+}
+
 const BOARD_TASK =
   "A task lives on the board. It outlives the conversation, the user can see it and confirm it, and it runs in a session of its own.";
 
 /** The rule that sends work to the board. `steps` is whether this session has a step list too. */
 const draftRule = (steps: boolean): string =>
   `Work that changes files, runs a build or tests, needs the user to accept a result, or takes more than a couple of tool rounds is not chat work${steps ? ", and it is not a step either" : ""}. Propose it with \`draft_task\` and let the user confirm it. \`create_task\` is not a shortcut around that${steps ? ", and neither is a step list" : ""}: draft first, then create.`;
+
+const STEP_LINE =
+  "A step is one line of the plan this session keeps for itself: what you are doing now and in what order. `create_step`, `list_steps`, `get_step`, `update_step` and `delete_step` work on it. Nobody else sees it, nothing runs it, and it ends with the session.";
+
+function formatToolList(names: readonly string[]): string {
+  const quoted = names.map((name) => `\`${name}\``);
+  if (quoted.length <= 1) return quoted[0] ?? "";
+  return `${quoted.slice(0, -1).join(", ")} and ${quoted.at(-1)}`;
+}
+
+/**
+ * Board-tool guidance for `renderPlatformBlock`. When `tools` is omitted, every board line is
+ * included for backward compatibility; when `tools` is supplied, each line is gated on the board
+ * tools actually present in the session so sessions like Captain are not told to call tools they
+ * do not have.
+ */
+function platformBoardLines(tools?: readonly string[]): string[] {
+  const hasDraft = tools === undefined || tools.includes("draft_task");
+  const hasCreate = tools === undefined || tools.includes("create_task");
+  const hasComment = tools === undefined || tools.includes("comment_task");
+  const actTools = (
+    ["update_task", "comment_task", "finish_task"] as const
+  ).filter((name) => tools === undefined || tools.includes(name));
+  if (!hasDraft && !hasCreate && actTools.length === 0) return [];
+  const lines: string[] = [];
+  if (hasCreate && actTools.length > 0)
+    lines.push(
+      `- ${BOARD_TASK} \`create_task\` puts one there; ${formatToolList(actTools)} ${actTools.length === 1 ? "acts" : "act"} on it.`,
+    );
+  else if (hasCreate)
+    lines.push(`- ${BOARD_TASK} \`create_task\` puts one there.`);
+  else if (actTools.length > 0)
+    lines.push(
+      `- ${BOARD_TASK} ${formatToolList(actTools)} ${actTools.length === 1 ? "acts" : "act"} on it.`,
+    );
+  else lines.push(`- ${BOARD_TASK}`);
+  if (hasDraft)
+    lines.push(
+      hasCreate
+        ? `- ${draftRule(true)}`
+        : "- Work that changes files, runs a build or tests, needs the user to accept a result, or takes more than a couple of tool rounds is not chat work, and it is not a step either. Propose it with `draft_task` and let the user confirm it.",
+    );
+  if (hasDraft || hasCreate) {
+    lines.push(
+      "- A task runs in a fresh session that cannot see this conversation. Write its goal and acceptance for a reader who knows nothing else, put what is already settled in `decided`, and always give `base`: the branch, commit or `#N` its worktree starts from. Give `assignee` when the work is for another member of this group (never Captain); then that agent runs it, not you.",
+    );
+    lines.push(
+      "- In a group, you may draft or create tasks for yourself or assign them to another member of the same group (never Captain). Captain dispatches tracked board tasks through its own tool; when Captain speaks in a group chat, respond or coordinate as asked.",
+    );
+  }
+  if (hasComment)
+    lines.push(
+      "- Group vs. task boundary: discussions, decisions, and acceptance reviews stay in the group; execution logs and work output stay on the task. When commenting on a task from the group, pass `wake: false` (or say it in the group instead) for approvals, acknowledgements, or notes — leave `wake` unset only when you want the executor woken for rework.",
+    );
+  return lines;
+}
+
+/**
+ * How eta expects artifacts to be used: the report goes in the artifact, the decision stays in
+ * the reply. Written only for a session that has `publish_artifact`; the task line only for one
+ * that has `finish_task`. The end of `publish_artifact`'s own description says the same, in short:
+ * a runtime that loads tool descriptions on demand rarely sees that one, so this is the one that
+ * carries the rule.
+ */
+function artifactLines(tools: readonly string[]): string[] {
+  if (!tools.includes("publish_artifact")) return [];
+  return [
+    "Artifacts are how you report:",
+    "- Anything long goes in an artifact with `publish_artifact`, not in the chat: a report, a review, an investigation, a comparison, a table, screenshots, a design. The chat is a narrow column, and a long reply buries what matters.",
+    "- Anything that needs the user's decision or answer is also in the reply itself: each open question, its options and your recommendation. The user must be able to decide without opening the artifact; making them open artifacts to find what is being asked is exactly what to avoid.",
+    "- The reply that goes with an artifact: one line on what the artifact is, then the decisions or questions, then only what the artifact does not carry (what failed, what to watch). Do not repeat the artifact's content.",
+    "- A revision is a new version of the same artifact: publish again with its `artifactId`, never a second artifact.",
+    ...(tools.includes("finish_task")
+      ? [
+          "- On a task the same holds: the report is an artifact on the task, and the `finish_task` summary carries the decisions.",
+        ]
+      : []),
+  ];
+}
+
+/**
+ * How eta expects a task session to wait on external state: release the active slot via
+ * `wait_external` instead of polling in a shell or holding a runtime timer. Written only when
+ * `wait_external` is among the session's tools; external runtimes that lazy-load MCP tool
+ * schemas never see `waitExternalDescription()` unless they open it, so this carries the rule.
+ */
+function waitExternalLines(tools: readonly string[]): string[] {
+  if (!tools.includes("wait_external")) return [];
+  return [
+    "Waiting on external state (`wait_external`):",
+    "- When waiting on anything outside the task — a PR's CI checks, a deploy, an external API/service state, or a board/group `reply`, `task_status`, or `subtasks_done` event — call `wait_external` (possibly prefixed like `mcp__eta__wait_external`; inspect its schema if lazy-loaded) to release your active slot. The host watches/polls for you and wakes this same session and workspace when it settles.",
+    "- Do NOT hold a slot with `gh run watch`, `gh pr checks --watch`, `sleep`, shell polling loops, or runtime-local `schedule`/timer tools for external waits.",
+    "- Pass `summary` (one-line description of what you wait for) and `watch` (`declarative` poll, `esm`, or `event` mode — check the tool schema for exact fields), then end your turn without calling `finish_task`; the task stays `in_progress` and wakes automatically. Background shell work you started yourself (e.g., a build or test run) is not an external wait: end your turn and the runtime wakes you when it finishes.",
+  ];
+}
 
 /**
  * The platform briefing (verbatim port of eta-agent's
@@ -81,39 +196,35 @@ export function renderPlatformBlock(info: PlatformPromptInfo): string {
   lines.push(
     `Personas are markdown cards. Write \`<id>.persona.md\` into ${home}/.eta/persona (every session) or ${cwd}/.eta/persona (this project only): the file name is the persona id and the body is what gets injected as the persona block. Saving the file is enough — persona directories are re-read while the app runs, so a new card is pickable without a restart.`,
   );
+  if (info.agentsFile !== undefined)
+    lines.push("", renderAgentsReference(info.agentsFile));
   lines.push("");
   lines.push(
     info.memoryPaused === true
-      ? `Long-term memory is temporarily paused for this conversation or task. Do not call remember or recall, and do not write ${info.memoryTarget}; the host will not recall or capture memory for this scope until the user resumes it.`
+      ? `Long-term memory is temporarily paused for this conversation or task. Do not call memory tools, and do not write ${info.memoryTarget}; the host will not recall or capture memory for this scope until the user resumes it.`
       : info.memoryExists
-        ? `Memory belongs to the project, not to the session. This project's memory is ${info.memoryTarget}, and it is loaded above as the memory block. Read it before contradicting it; edit it like any file when a note goes stale — it is re-read every turn, and the app appends to it itself when a run ends.`
-        : `Memory belongs to the project, not to the session, and nothing has been remembered here yet. When something is worth keeping, create ${cwd}/.eta/ and write MEMORY.md in it — the write creates the directory. The app treats the nearest .eta/MEMORY.md up the tree from the working directory as that project's memory, so ${info.memoryTarget} is where yours belongs.`,
+        ? `Memory is layered per project (${info.memoryTarget} holds hot pinned rules, core notes, and an index to memory/topics/*.md and memory/journal/*.md), plus an optional agent-private layer. Your session receives a frozen snapshot at start plus end-of-turn [memory update] deltas when teammates write new notes. Use \`memory_read\` / \`memory_search\` to inspect indexed topics, journals, or omitted older notes, \`memory_write\` to save concise notes (<= 400 chars; pass \`supersedes\` to replace outdated ones), and \`memory_archive\` to soft-delete stale entries.`
+        : `Memory is layered per project (${info.memoryTarget} holds hot rules and an index to memory/topics/*.md and memory/journal/*.md), and nothing has been remembered here yet. The app treats the nearest .eta/MEMORY.md up the tree from ${cwd} as that project's memory; use \`memory_write\` to record durable project decisions, subsystem topic notes, or agent-private preferences.`,
   );
   if (info.memoryPaused !== true)
     lines.push(
-      "What belongs in memory: decisions and why, constraints nobody wrote down, facts about this codebase that were expensive to learn. What does not: what you are doing right now, in-flight plans, anything the next session can re-derive in seconds. A note earns its line when reading it later beats working it out again.",
+      "What belongs in memory: durable decisions (core/topics), constraints nobody wrote down, expensive codebase lessons, and short-lived task/PR status in journal. What does not: facts easily re-derived from code or git history. Never modify human-authored `## pinned` lines.",
     );
+  const board = platformBoardLines(info.tools);
   lines.push("");
-  lines.push(
-    "A step and a task are two different things, and they are easy to confuse:",
-  );
-  lines.push(
-    "- A step is one line of the plan this session keeps for itself: what you are doing now and in what order. `create_step`, `list_steps`, `get_step` and `update_step` work on it. Nobody else sees it, nothing runs it, and it ends with the session.",
-  );
-  lines.push(
-    `- ${BOARD_TASK} \`create_task\` puts one there; \`update_task\`, \`comment_task\` and \`finish_task\` act on it.`,
-  );
-  lines.push(`- ${draftRule(true)}`);
-  lines.push(
-    "- A task runs in a fresh session that cannot see this conversation. Write its goal and acceptance for a reader who knows nothing else, put what is already settled in `decided`, and always give `base`: the branch, commit or `#N` its worktree starts from. Give `assignee` when the work is for another agent; then that agent runs it, not you.",
-  );
-  lines.push(
-    "- A visible Captain message in a group is explicit work authorization. When it assigns implementation work to you, create the task yourself with `create_task`; if the instruction is still missing a choice only the user can make, use `draft_task`. Do not pass `assignee` for work Captain assigned to you: you remain its creator and executor.",
-  );
+  if (board.length > 0) {
+    lines.push(
+      "A step and a task are two different things, and they are easy to confuse:",
+    );
+    lines.push(`- ${STEP_LINE}`);
+    lines.push(...board);
+  } else {
+    lines.push(STEP_LINE);
+  }
   lines.push("");
   lines.push("Working with others in a conversation:");
   lines.push(
-    "- `conversation_info` says who is here, the goal and what has been decided. Read it before you take on work or answer for someone.",
+    "- `conversation_info` says who is here and which project directory this conversation works in. Settled project and team decisions live in layered memory (`memory_read`, `memory_search`, `memory_write`).",
   );
   lines.push(
     "- `mention` wakes the members you name and posts your message where they see it. You do not wait for them; they answer in the conversation. Wake-ups are limited: mention someone only when they have to act or know something, and say exactly what (the file, the decision, the question).",
@@ -125,6 +236,10 @@ export function renderPlatformBlock(info: PlatformPromptInfo): string {
   lines.push(
     "Loops and schedules run in the app rather than in a shell you hold open: a loop you created fires on its own clock and returns to this session as an injected message, so a run ending is not the loop ending.",
   );
+  const artifacts = artifactLines(info.tools ?? []);
+  if (artifacts.length > 0) lines.push("", ...artifacts);
+  const waitExternal = waitExternalLines(info.tools ?? []);
+  if (waitExternal.length > 0) lines.push("", ...waitExternal);
   if (info.realm === true) lines.push("", ...realmLines(info.mcpServers ?? []));
   lines.push("</platform>");
   return lines.join("\n");
@@ -154,6 +269,7 @@ export function renderRuntimePlatformBlock(
     ? [
         `- ${BOARD_TASK} \`create_task\` puts one there; \`update_task\` and \`comment_task\` act on it.`,
         `- ${draftRule(false)} The file and shell tools your runtime gives you do not change that: being able to make the edit yourself is no reason to make it in chat. Reading, looking things up, explaining and checking a command or two stay in chat.`,
+        "- Group vs. task boundary: discussions, decisions, and acceptance reviews stay in the group; execution logs and work output stay on the task. When commenting on a task via `comment_task`, pass `wake: false` (or say it in the group) for approvals or acknowledgements — leave `wake` unset only when asking the executor for rework.",
         "- These tools are eta's, served to your runtime over MCP. It may list them under a prefix (`mcp__eta__draft_task`) or load them on demand, so look them up before you decide you do not have them.",
       ]
     : info.tools.includes("comment_task")
@@ -161,7 +277,27 @@ export function renderRuntimePlatformBlock(
           `- ${BOARD_TASK} This session is one of those: do what it was given here, and report on the task. It needs no draft.`,
         ]
       : [];
-  if (paths.length === 0 && board.length === 0) return "";
+  const artifacts = artifactLines(info.tools);
+  const waitExternal = waitExternalLines(info.tools);
+  const memory =
+    info.memoryPaused === true
+      ? [
+          `- Long-term memory is temporarily paused for this conversation or task. Do not call eta memory tools${info.memoryTarget === undefined ? "" : ` or write ${info.memoryTarget}`}; the host will not recall or capture memory for this scope until the user resumes it.`,
+        ]
+      : info.tools.includes("memory_read")
+        ? [
+            `- Shared team and project memory is managed by eta${info.memoryTarget === undefined ? "" : ` (${info.memoryTarget}, with indexed memory/topics/*.md and memory/journal/*.md)`} plus an optional agent-private layer. Your initial frozen snapshot is provided below, and teammate updates arrive as \`[memory update]\` messages.`,
+            "- Use eta's MCP memory tools (`memory_read`, `memory_search`, `memory_write`, `memory_archive`; possibly prefixed like `mcp__eta__memory_read`) to read indexed topics/journals, search older notes, or save concise shared rules (<= 400 chars; pass `supersedes` to replace outdated ones). Store all shared team/project decisions via `memory_write` rather than hiding them only in your runtime's private local memory, and never modify human-authored `## pinned` rules.",
+          ]
+        : [];
+  if (
+    paths.length === 0 &&
+    board.length === 0 &&
+    artifacts.length === 0 &&
+    waitExternal.length === 0 &&
+    memory.length === 0
+  )
+    return "";
   return [
     "<platform>",
     "eta is the app running this session, on top of your runtime.",
@@ -169,6 +305,9 @@ export function renderRuntimePlatformBlock(
       ? []
       : ["", "Its own files are readable:", "", ...paths]),
     ...(board.length === 0 ? [] : ["", ...board]),
+    ...(artifacts.length === 0 ? [] : ["", ...artifacts]),
+    ...(waitExternal.length === 0 ? [] : ["", ...waitExternal]),
+    ...(memory.length === 0 ? [] : ["", ...memory]),
     "</platform>",
   ].join("\n");
 }
@@ -215,7 +354,7 @@ export const REALM_EXAMPLES: RealmExample[] = [
     scripts: [
       [
         'let slow = "finished";',
-        'try { await $`sleep 999`.timeout("1s"); } catch (e) { slow = `killed by ${e.signal}`; }',
+        'try { await $`sleep 999`.timeout("1s"); } catch (e) { slow = `killed: ${e.signal ?? e.exitCode}`; }',
         'const missing = await $`ls /no/such/dir`.timeout("5s").nothrow();',
         'const [one, two] = await Promise.all([$`echo one`.timeout("5s"), $`echo two`.timeout("5s")]);',
         'const sorted = (await $`printf "b\\na\\n"`.timeout("5s").pipe($`sort`.timeout("5s"))).lines();',
@@ -308,7 +447,6 @@ function realmLines(mcpServers: readonly string[]): string[] {
     "How a script behaves:",
     "- The last expression is the result. Do not `export default` it.",
     "- Each call is its own module. Top-level `const`/`let` are gone in the next call; put what the next call needs on `eta.state`, never on `globalThis`.",
-    "- Every script is saved under the session's runs/ directory, so what you did can be read and replayed.",
     '- A bare import (`import x from "some-package"`) installs that package from npm on first use. Before writing a helper, check whether a package already does it: a driver, a parser, a browser, an SDK.',
     "- For files use `search`, `view` and `edit`. Do not reach for `$` with cat/sed/grep to read or change a file.",
     "",
@@ -319,7 +457,7 @@ function realmLines(mcpServers: readonly string[]): string[] {
     "Yourself, from code:",
     "- `eta.ask(prompt)` is a nested turn of this same model instance, you, with your tools and the session history so far. Concurrent calls (`Promise.all`) run in parallel, 5 at a time, and do not see each other; merge their answers in code.",
     "- `eta.platform.llm({ prompt, system? })` is the same model instance called bare: no tools, no history. Use it for a cheap transform (summarize, classify, extract) inside a loop.",
-    "- `eta.platform.<tool>` is every tool you have as a function, so a workflow can call `draft_task`, `mention` or `web_search` from code.",
+    "- `eta.platform.<tool>` is every tool you have as a function, so a workflow can call `draft_task`, `mention` or `publish_artifact` from code.",
     "",
     "Making tools:",
     '- When you write the same code a second time, make it a capability with `esmrunandkeep`: it saves the module, runs it once, and keeps it only if that run succeeds. Afterwards it is `import f from "eta:<name>"`. `list_capabilities` shows what exists in this session, the project and globally; look there before building.',

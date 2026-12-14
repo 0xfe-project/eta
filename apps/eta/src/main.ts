@@ -13,7 +13,7 @@
  *
  *   bun apps/eta/src/main.ts [--port 8787] [--host 127.0.0.1]
  *                            [--web-dir <built web>] [--token-file <path>]
- *                            [--allow-origin <origin>]... [--memory-url <sidecar>] [--no-llm]
+ *                            [--allow-origin <origin>]... [--no-llm]
  *                            [--public-url <the address the browser uses>]
  *                            [--no-web] [--searxng-url <a SearXNG of your own>]
  *
@@ -29,33 +29,94 @@
  * on being read from the real home while the config came from somewhere else, so a process pointed
  * at another directory looked like a config that had gone missing. One root, `$HOME` decides it.
  */
+import type { DataDirLock } from "./data-lock";
+import type { HostTunnelOption } from "./host";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 import { installedEnv } from "@eta/daemon";
+import { runMcpBridge } from "@eta/runtime-oar";
 import { parseFailure, RUN_OPTIONS, USAGE } from "./cli";
+import { acquireDataDirLock, DataDirLockedError } from "./data-lock";
+import {
+  DATABASE_EXIT,
+  databaseFailure,
+  failureHint,
+} from "./database-failure";
+import { RESTART_EXIT, serveDatabaseFailure } from "./database-stopped";
 import { loadMigrations } from "./db";
+import { diagnoseCommand } from "./diagnose-command";
+import { captureConsole } from "./diagnostics/console";
+import { crashReportOf } from "./diagnostics/crash-report";
+import { startPulse } from "./diagnostics/pulse";
+import { openDiagnostics } from "./diagnostics/store";
 import { startHost } from "./host";
 import { Tailscale } from "./machines/tailscale";
+import { keepForRestart, maintainCommand } from "./maintenance";
+import { hostArgv, hostProgram } from "./program";
+import { resetCommand } from "./reset-command";
 import { COMPILED, embeddedFiles } from "./resources";
+import { restoreCommand } from "./restore-command";
 import { findRunningHost, recordRunning } from "./running";
 import { listenForStop } from "./stop";
 import { upgradeCommand } from "./upgrade/command";
 import { takeDesktopShell } from "./upgrade/desktop";
-import { HOST_UNIT, hostManager } from "./upgrade/service";
+import {
+  HOST_UNIT,
+  hostManager,
+  runByInstalledService,
+} from "./upgrade/service";
 import { VERSION, VERSION_JSON, VERSION_LINE } from "./version";
+
+// Capture and scrub before any subcommand or helper can spawn a child process.
+const envTunnelToken = process.env.ETA_TUNNEL_TOKEN;
+delete process.env.ETA_TUNNEL_TOKEN;
+// A start the page asks for (`maintenance.ts`) has it again.
+keepForRestart("ETA_TUNNEL_TOKEN", envTunnelToken);
+
+// A subcommand comes first; every other argument is a flag of the run.
+const [command, ...rest] = process.argv.slice(2);
+if (command === "mcp-bridge") {
+  const controller = new AbortController();
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.on(signal, () => controller.abort(signal));
+  process.exit(await runMcpBridge({ args: rest, signal: controller.signal }));
+}
 
 // Before anything can start a process that would inherit it.
 takeDesktopShell();
 
 const dataDir = join(homedir(), ".eta");
 
-// A subcommand comes first; every other argument is a flag of the run.
-const [command, ...rest] = process.argv.slice(2);
 if (command === "upgrade") process.exit(await upgradeCommand(rest));
+if (command === "restore")
+  process.exit(await restoreCommand(rest, { dataDir }));
+if (command === "reset") process.exit(await resetCommand(rest, { dataDir }));
+if (command === "diagnose")
+  process.exit(await diagnoseCommand(rest, { dataDir }));
+// The page's restore and reset, with the host stopped and started around it. Not in the usage.
+if (command === "maintain")
+  process.exit(await maintainCommand(rest, { dataDir }));
 if (command === "running") {
-  console.log(JSON.stringify((await findRunningHost({ dataDir })) ?? null));
+  const running = await findRunningHost({ dataDir });
+  if (running && rest[0] === "--connection") {
+    const token = running.tokenFile
+      ? readFileSync(running.tokenFile, "utf8").trim()
+      : undefined;
+    console.log(
+      JSON.stringify({
+        address: running.address,
+        token,
+        ...(running.tunnelUrl === undefined
+          ? {}
+          : { tunnelUrl: running.tunnelUrl }),
+      }),
+    );
+  } else {
+    console.log(JSON.stringify(running ?? null));
+  }
   process.exit(0);
 }
 const serviceCommand =
@@ -96,6 +157,27 @@ if (!Number.isInteger(port) || port < 0 || port > 65_535) {
   process.exit(2);
 }
 
+if (
+  values["tunnel-token"] !== undefined &&
+  values["tunnel-token"].trim() === ""
+) {
+  console.error("--tunnel-token: must not be empty");
+  process.exit(2);
+}
+
+const tailscaleServe = values["tailscale-serve"] === true;
+let tailscaleServePort: number | undefined;
+if (values["tailscale-serve-port"] !== undefined) {
+  const parsed = Number(values["tailscale-serve-port"]);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65_535) {
+    console.error(
+      `--tailscale-serve-port: not a port: ${values["tailscale-serve-port"]}`,
+    );
+    process.exit(2);
+  }
+  tailscaleServePort = parsed;
+}
+
 if (serviceCommand !== undefined) {
   // How this process was started, for a service that has to start it again: a compiled host is
   // its own program; from source it is bun and this file. The flags were checked above.
@@ -115,11 +197,22 @@ if (serviceCommand !== undefined) {
     } else {
       const manager = hostManager({ ...HOST_UNIT, env: installedEnv() });
       const definition = await manager.install(self);
+      const serviceHasTunnel =
+        values.tunnel === true ||
+        (values["tunnel-token"] !== undefined &&
+          values["tunnel-token"].trim() !== "");
+      const tokenPath =
+        values["token-file"] !== undefined
+          ? resolve(values["token-file"])
+          : join(homedir(), ".eta", "access-token");
       console.log(`Installed ${definition.name} (${definition.path}).`);
       console.log(
-        values.host === "127.0.0.1" || values.host === "localhost"
+        !tailscaleServe &&
+          !serviceHasTunnel &&
+          values["token-file"] === undefined &&
+          (values.host === "127.0.0.1" || values.host === "localhost")
           ? `It listens on http://127.0.0.1:${port}.`
-          : `It asks for a token beyond loopback: open the page once with ?token=<the token in ${join(homedir(), ".eta", "access-token")}>.`,
+          : `It asks for a token: open the page once with ?token=<the token in ${tokenPath}>.`,
       );
     }
   } catch (error) {
@@ -144,16 +237,83 @@ if (listen === "tailscale") {
   listen = address;
 }
 
-const memoryUrl = values["memory-url"] ?? process.env.ETA_MEMORY_URL;
 const publicUrl = values["public-url"] ?? process.env.ETA_PUBLIC_URL;
 const searxngUrl = values["searxng-url"] ?? process.env.ETA_SEARXNG_URL;
+const rawTunnelToken = values["tunnel-token"] ?? envTunnelToken;
+const tunnelToken =
+  rawTunnelToken === undefined || rawTunnelToken.trim() === ""
+    ? undefined
+    : rawTunnelToken.trim();
+const tunnel: HostTunnelOption | undefined =
+  tunnelToken !== undefined
+    ? {
+        mode: "named",
+        token: tunnelToken,
+        ...(publicUrl === undefined || publicUrl === "" ? {} : { publicUrl }),
+      }
+    : values.tunnel === true
+      ? { mode: "quick" }
+      : undefined;
+
+// Acquire the exclusive dataDir lock before opening logs.sqlite, diagnostics, or eta.sqlite.
+let dataDirLock: DataDirLock;
+try {
+  dataDirLock = acquireDataDirLock(dataDir);
+} catch (error) {
+  if (error instanceof DataDirLockedError) {
+    console.error(`eta-host: ${error.message}`);
+    process.exit(1);
+  }
+  throw error;
+}
+
+// Before anything of the host runs: a start that fails is in the log as well.
+const diagnostics = openDiagnostics(dataDir);
+captureConsole(diagnostics);
+/** The launcher reads `{"phase":"migrating"}` before the ready line: `ETA_HOST_PHASES=1`. */
+const migratingNotice = process.env.ETA_HOST_PHASES === "1";
+delete process.env.ETA_HOST_PHASES;
+/**
+ * A stop asked for while the host starts waits for it to be up, so a migration is never cut short:
+ * the stop handlers below take it then. A second one ends the process at once.
+ */
+let stopAsked: "SIGINT" | "SIGTERM" | undefined;
+const askToStop = (signal: "SIGINT" | "SIGTERM"): void => {
+  if (stopAsked !== undefined) process.exit(signal === "SIGINT" ? 130 : 143);
+  stopAsked = signal;
+};
+process.on("SIGINT", askToStop);
+process.on("SIGTERM", askToStop);
+// On Windows a stop comes over a pipe, as a SIGTERM.
+listenForStop();
+// A host that is running beside this one has not stopped, and its place is not taken.
+const beside = await findRunningHost({
+  dataDir,
+  installed: () => Promise.resolve(undefined),
+});
+// After a host that did not stop normally, the database is checked before it is used.
+const unclean = beside === undefined && diagnostics.begin(crashReportOf);
+if (beside === undefined) startPulse(diagnostics);
+
+let updateRunningToken: ((tokenFile: string | undefined) => void) | undefined;
 
 const host = await startHost({
   dataDir,
+  lock: dataDirLock,
+  diagnostics,
+  checkDatabase: unclean,
+  // The first line on stdout while migrations run, for a launcher that asked for it: an older one
+  // takes the first line for the ready one. Whoever started the host then waits longer.
+  onMigrating: () => {
+    if (migratingNotice) console.log(JSON.stringify({ phase: "migrating" }));
+  },
   port,
   hostname: listen,
   // The tailnet's computers can be found and added as machines, and the user's own let in.
   tailscale: true,
+  ...(tailscaleServe ? { tailscaleServe: true } : {}),
+  ...(tailscaleServePort === undefined ? {} : { tailscaleServePort }),
+  onGateChange: ({ tokenFile }) => updateRunningToken?.(tokenFile),
   // The daemon builds this host carries (or the checkout's): daemons are kept at them.
   daemonBuilds: true,
   ...(values["web-dir"] === undefined
@@ -173,8 +333,108 @@ const host = await startHost({
         ? true
         : { searxngUrl },
   // The flag wins over the environment; an empty value means none.
-  ...(memoryUrl === undefined || memoryUrl === "" ? {} : { memoryUrl }),
   ...(publicUrl === undefined || publicUrl === "" ? {} : { publicUrl }),
+  ...(tunnel === undefined ? {} : { tunnel }),
+}).catch(async (error: unknown) => {
+  const failure = databaseFailure(error);
+  if (failure === undefined) throw error;
+  console.error(`eta-host: ${failureHint(failure)}`);
+  // The last line, for whoever started the host.
+  console.error(failure.statusLine(hostProgram(), hostArgv()));
+  /** It stopped on purpose: the next start does not take it for a crash. */
+  const leave = (code: number): never => {
+    diagnostics.end();
+    diagnostics.close();
+    process.exit(code);
+  };
+  // Nobody reads that line from a host its service runs, and the service would only start it
+  // again: it stays on its port and says why to whoever connects (`database-stopped.ts`).
+  if (port === 0 || stopAsked !== undefined || !(await runByInstalledService()))
+    return leave(DATABASE_EXIT);
+  try {
+    serveDatabaseFailure({
+      dataDir,
+      hostname: listen,
+      port,
+      tokenFile:
+        values["token-file"] === undefined
+          ? undefined
+          : resolve(values["token-file"]),
+      exposed: tailscaleServe || tunnel !== undefined,
+      allowOrigins: values["allow-origin"] ?? [],
+      failure,
+      program: hostProgram(),
+      // Non-zero, so the service starts the host again, on the database as it is now.
+      onChanged: () => leave(RESTART_EXIT),
+    });
+  } catch {
+    // The port is taken: nothing to stay for.
+    return leave(DATABASE_EXIT);
+  }
+  console.error(
+    `eta-host: staying on ${listen}:${port} to say so, until the database file changes`,
+  );
+  const stop = (): never => leave(0);
+  process.off("SIGINT", askToStop).on("SIGINT", stop);
+  process.off("SIGTERM", askToStop).on("SIGTERM", stop);
+  // Never settles: what follows is the host that started.
+  return new Promise<never>(() => {});
+});
+
+// Said where another start looks before it opens the same database (`running.ts`).
+let forget = recordRunning(dataDir, {
+  pid: process.pid,
+  hostname: host.hostname,
+  port: host.port,
+  tokenFile: host.tokenFile ?? null,
+  ...(host.tunnelUrl === undefined ? {} : { tunnelUrl: host.tunnelUrl }),
+  version: VERSION,
+});
+updateRunningToken = (tokenFile) => {
+  forget = recordRunning(dataDir, {
+    pid: process.pid,
+    hostname: host.hostname,
+    port: host.port,
+    tokenFile: tokenFile ?? null,
+    ...(host.tunnelUrl === undefined ? {} : { tunnelUrl: host.tunnelUrl }),
+    version: VERSION,
+  });
+};
+process.on("exit", () => forget());
+
+/**
+ * A signal is a shutdown, not a crash: the sessions flush, the files close. Handled before the
+ * summary says the host is ready: whoever started it may ask it to stop as soon as it reads that
+ * line, and a SIGTERM with no handler yet ends the process on the spot.
+ */
+let closing = false;
+process.off("SIGINT", askToStop);
+process.off("SIGTERM", askToStop);
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => {
+    if (closing) return;
+    closing = true;
+    forget();
+    void host.close().then(() => {
+      diagnostics.log({
+        level: "info",
+        source: "host",
+        message: `stopped (${signal})`,
+      });
+      diagnostics.end();
+      diagnostics.close();
+      process.exit(0);
+    });
+  });
+}
+if (stopAsked !== undefined) process.emit(stopAsked, stopAsked);
+
+// Before the summary: whoever reads that may end the process at once.
+diagnostics.log({
+  level: "info",
+  source: "host",
+  message: `${VERSION_LINE} listening on ${host.hostname}:${String(host.port)}`,
+  attributes: { pid: process.pid },
 });
 
 console.log(
@@ -186,6 +446,7 @@ console.log(
     webDir:
       host.webDir ?? (embeddedFiles("web") === undefined ? null : "(embedded)"),
     tokenFile: host.tokenFile ?? null,
+    ...(host.tunnelUrl === undefined ? {} : { tunnelUrl: host.tunnelUrl }),
     plugins: host.server
       .mounted()
       .map((plugin) =>
@@ -196,24 +457,21 @@ console.log(
   }),
 );
 
-// Said where another start looks before it opens the same database (`running.ts`).
-const forget = recordRunning(dataDir, {
-  pid: process.pid,
-  hostname: host.hostname,
-  port: host.port,
-  tokenFile: host.tokenFile ?? null,
-  version: VERSION,
-});
-process.on("exit", forget);
-
-/** A signal is a shutdown, not a crash: the sessions flush, the files close. */
-let closing = false;
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.on(signal, () => {
-    if (closing) return;
-    closing = true;
-    forget();
-    void host.close().then(() => process.exit(0));
-  });
+if (tunnel !== undefined) {
+  const tokenHint = host.tokenFile ?? join(dataDir, "access-token");
+  if (host.tunnelUrl !== undefined) {
+    const encodedAddress = encodeURIComponent(host.tunnelUrl);
+    console.error(
+      [
+        `Tunnel ready: ${host.tunnelUrl}`,
+        `Access token file: ${tokenHint}`,
+        `Browser: ${host.tunnelUrl}/?token=$(cat '${tokenHint}')`,
+        `Phone link: eta://connect?address=${encodedAddress}&token=$(cat '${tokenHint}')`,
+      ].join("\n"),
+    );
+  } else {
+    console.error(
+      `Tunnel running (named). Access token file: ${tokenHint}\nSet --public-url <https://your-domain> (or ETA_PUBLIC_URL) to include your external URL in pairing links.`,
+    );
+  }
 }
-listenForStop();

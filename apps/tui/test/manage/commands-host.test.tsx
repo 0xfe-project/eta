@@ -234,27 +234,6 @@ describe("/invite with a name", () => {
     await screenShows(r, "No agent called “Ben”");
     expect(askedStarting(w.wire, "conversations.invite")).toEqual([]);
   }, 60_000);
-
-  it("refuses a private chat before asking the host", async () => {
-    const w = await group();
-    const direct = (
-      await w.raw.call<{ conversation: { id: string } }>("agents", "direct", {
-        agentId: w.ada.id,
-      })
-    ).conversation;
-    const r = await w.showFront(direct.id);
-    await w.agentsArrived(3);
-    await until(() => w.listed(direct.id) !== undefined, 10_000, "the chat");
-    await enter(r, "/invite Cleo");
-    await screenShows(
-      r,
-      "A private chat is just the agent and you; members cannot be added or removed",
-    );
-    await enter(r, "/invite");
-    await realDelay(100);
-    expect(askedStarting(w.wire, "conversations.invite")).toEqual([]);
-    expect(r.lastFrame()).not.toContain("Invite to");
-  }, 60_000);
 });
 
 describe("/remove with a name", () => {
@@ -367,6 +346,49 @@ describe("before the conversation's details arrive", () => {
       expect(askedStarting(w.wire, "conversations.")).toEqual([]);
       expect(plain(r)).not.toContain("Invite to");
       expect(plain(r)).not.toContain("Remove from");
+    },
+    60_000,
+  );
+});
+
+describe("in Captain's conversation", () => {
+  // Not a row of the conversation list: the tab reads its name and kind off its own target. A
+  // pending question Captain asked opens it.
+  async function captain() {
+    const w = await group();
+    const { conversationId } = await w.raw.call<{ conversationId: string }>(
+      "captain",
+      "direct",
+      {},
+    );
+    const r = await w.showFront(conversationId);
+    await w.agentsArrived(3);
+    await screenShows(r, "Write a message");
+    return { ...w, r, conversationId };
+  }
+
+  it("is named Captain on its tab", async () => {
+    const { r } = await captain();
+    await until(
+      () => tabBar(r).includes("1:Captain"),
+      10_000,
+      "the tab named Captain",
+    );
+  }, 60_000);
+
+  it.each([["/invite"], ["/invite Cleo"], ["/remove"], ["/steward"]])(
+    "%s says nobody joins or leaves it and asks nothing",
+    async (line) => {
+      const { r, wire } = await captain();
+      await enter(r, line);
+      await screenShows(
+        r,
+        "Captain's conversation is just Captain and you; members cannot be added or removed",
+      );
+      await realDelay(50);
+      expect(askedStarting(wire, "conversations.")).toEqual([]);
+      expect(plain(r)).not.toContain("Invite to");
+      expect(plain(r)).not.toContain("Steward of");
     },
     60_000,
   );

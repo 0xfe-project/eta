@@ -6,7 +6,7 @@
  * target's views. Nothing here is kept but the models seen so far (`models.json`, so a model
  * stays listed after its account goes) and the outcome of the latest check of each account.
  */
-import type { CpaClient, ModelInfo } from "@cpajs/cpa/client";
+import type { CpaClient, ModelInfo } from "@cpajs/cpa-lite/client";
 import type {
   LlmConnection,
   LlmConnector,
@@ -14,13 +14,17 @@ import type {
   LlmModel,
   LlmProblem,
   LlmQuota,
+  SourceSummary,
+  SourceSummaryUpdate,
 } from "@eta/client-contracts";
 import type { Connector, KeyGroups } from "./connectors";
 import type { Connection } from "./state";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
-import { CpaHttpError } from "@cpajs/cpa/client";
+import { CpaHttpError } from "@cpajs/cpa-lite/client";
+import { billingRetryAt, isMonthDuration } from "@eta/client-contracts";
 import { excludesAll, updateKeys } from "./connectors";
 import { codeOf, LlmError, notFound, problem } from "./problems";
+import { selectSourceQuota } from "./source-quota";
 import {
   connectionReason,
   connectionView,
@@ -52,6 +56,15 @@ type ConfiguredModel = NonNullable<KeyGroups[number]["models"]>[number];
 const USAGE_TIMEOUT_MS = 15_000;
 
 /** The outcome of an account's latest check. */
+interface AccountRead {
+  revision?: string | undefined;
+  reading: Promise<LlmQuota>;
+  abort: AbortController;
+  retryAt: number;
+  failures: number;
+  succeeded: boolean;
+}
+
 interface Check {
   started: number;
   done: number;
@@ -59,7 +72,13 @@ interface Check {
 }
 
 export interface GatewayOptions {
-  cpa: () => CpaClient;
+  /** CPA's management API, as of now; none while CPA has not been started. */
+  cpa: () => CpaClient | undefined;
+  /**
+   * Start CPA if it is not running: before a login or a key goes in. Reads never call it, and
+   * read as no accounts while CPA is not running.
+   */
+  start?: (() => Promise<void>) | undefined;
   connectors: readonly Connector[];
   /** Where the models seen so far are kept. */
   catalogPath: string;
@@ -67,7 +86,8 @@ export interface GatewayOptions {
 }
 
 export class Gateway {
-  readonly #cpa: () => CpaClient;
+  readonly #client: () => CpaClient | undefined;
+  readonly #start: () => Promise<void>;
   readonly #connectors: readonly Connector[];
   readonly #byId = new Map<string, Connector>();
   readonly #byProvider = new Map<string, Connector>();
@@ -82,10 +102,12 @@ export class Gateway {
     string,
     { connector: Connector; expires: number }
   >();
+  readonly #usage = new Map<string, AccountRead>();
   #refreshing: Promise<GatewayStatus & { quota: LlmQuota[] }> | undefined;
 
   constructor(options: GatewayOptions) {
-    this.#cpa = options.cpa;
+    this.#client = options.cpa;
+    this.#start = options.start ?? (async () => {});
     this.#connectors = options.connectors;
     this.#catalogPath = options.catalogPath;
     this.#now = options.now ?? Date.now;
@@ -129,7 +151,9 @@ export class Gateway {
 
   /** The accounts: CPA's credential files and the API keys in its config. */
   async #connections(): Promise<Connection[]> {
-    const cpa = this.#cpa();
+    const cpa = this.#client();
+    // Not started: nothing was ever added.
+    if (cpa === undefined) return [];
     const now = this.#now();
     const [{ files }, keys] = await Promise.all([
       cpa.credentials.list(),
@@ -180,6 +204,13 @@ export class Gateway {
         order.indexOf(a.connector) - order.indexOf(b.connector) ||
         a.createdAt.localeCompare(b.createdAt),
     );
+  }
+
+  /** CPA, for what is only asked of an account it lists, so it is running. */
+  #cpa(): CpaClient {
+    const cpa = this.#client();
+    if (cpa === undefined) throw notFound();
+    return cpa;
   }
 
   async #connection(id: string): Promise<Connection> {
@@ -254,6 +285,7 @@ export class Gateway {
         return next.length === 0 ? rest : { ...rest, "excluded-models": next };
       });
     }
+    this.#forgetUsage(id);
     return connectionView(await this.#connection(id));
   }
 
@@ -263,6 +295,7 @@ export class Gateway {
     if (source.kind === "file")
       await this.#cpa().credentials.delete(source.name);
     else await this.#editKey(source.provider, source.key, () => undefined);
+    this.#forgetUsage(id);
     this.#checks.delete(id);
   }
 
@@ -466,65 +499,283 @@ export class Gateway {
    * and record each read as the account's latest check. A login the provider rejects is
    * refreshed once (as CPA does when a request gets a 401) before the check says so.
    */
-  async usage(): Promise<LlmQuota[]> {
+  async usage(options?: { force?: boolean }): Promise<LlmQuota[]> {
     const connections = await this.#connections();
-    const jobs = connections.flatMap((connection) => {
+    const enabled = connections.filter(
+      (connection) => connection.state !== "disabled",
+    );
+    const ids = new Set(enabled.map((connection) => connection.id));
+    for (const id of this.#usage.keys()) {
+      if (!ids.has(id)) this.#forgetUsage(id);
+    }
+    const reads = enabled.flatMap((connection) => {
       const connector = this.#byId.get(connection.connector);
-      return connector?.usage === undefined || connection.state === "disabled"
-        ? []
-        : [{ connection, connector }];
+      if (!connector?.usage) return [];
+      return [
+        this.#readUsage(
+          connection,
+          connector,
+          undefined,
+          undefined,
+          options?.force,
+        ),
+      ];
     });
-    return Promise.all(
-      jobs.map(async ({ connection, connector }): Promise<LlmQuota> => {
-        const signal = AbortSignal.timeout(USAGE_TIMEOUT_MS);
-        const started = this.#now();
-        const apiKey = this.#apiKey(connection.connector);
-        let usage;
-        let failure: unknown;
-        try {
-          usage = await connector.usage!(connection, signal);
-        } catch (error) {
-          failure = error;
-        }
+    const result = await Promise.all(reads.map((entry) => entry.reading));
+    return result.filter(
+      (quota, index) => this.#usage.get(quota.connectionId) === reads[index],
+    );
+  }
+
+  /** Read-only: each result belongs to one credential and one unambiguous monthly window. */
+  async monthlySummaries(
+    schedule: (read: () => Promise<LlmQuota>) => Promise<LlmQuota>,
+    warn: (message: string) => void,
+  ): Promise<SourceSummary[]> {
+    const connections = await this.#connections();
+    const items = await Promise.all(
+      connections.map(async (connection) => {
+        const { id, quotaRevision } = connection;
+        const empty = {
+          source: "account" as const,
+          id,
+          quotaRevision: quotaRevision ?? null,
+          value: null,
+        };
+        const quota = await this.#readSummaryQuota(connection, schedule, warn);
+        if (!quota) return empty;
+        const windows = quota.windows.filter(
+          (w) =>
+            w.kind === "monthly" &&
+            (w.durationSeconds === undefined ||
+              isMonthDuration(w.durationSeconds)),
+        );
+        const window = windows[0];
         if (
-          rejected(codeOf(failure)) &&
-          !apiKey &&
-          connection.source.kind === "file"
-        ) {
-          try {
-            await this.#cpa().credentials.refresh(
-              { name: connection.source.name },
-              { signal },
-            );
-            usage = await connector.usage!(connection, signal);
-            failure = undefined;
-          } catch (error) {
-            // The refresh failing leaves the first answer standing.
-            if (codeOf(error) !== undefined) failure = error;
-          }
-        }
-        this.#record(connection.id, {
-          started,
-          done: this.#now(),
-          error: checkError(failure, apiKey),
-        });
+          windows.length !== 1 ||
+          !window ||
+          !Number.isFinite(window.used) ||
+          window.used < 0 ||
+          window.used > 100 ||
+          (window.resetsAt !== undefined &&
+            !(Date.parse(window.resetsAt) > this.#now()))
+        )
+          return empty;
         return {
-          connectionId: connection.id,
-          ...(usage?.plan === undefined || usage.plan === ""
-            ? {}
-            : { plan: usage.plan }),
-          windows: usage?.windows ?? [],
-          ...(failure === undefined
-            ? {}
-            : {
-                error:
-                  failure instanceof LlmError
-                    ? failure.view
-                    : problem("usage_unavailable", "Could not read the usage."),
-              }),
+          ...empty,
+          value: {
+            monthly: {
+              usedPercent: window.used,
+              ...(window.resetsAt ? { resetsAt: window.resetsAt } : {}),
+            },
+          },
         };
       }),
     );
+    const current = new Map((await this.#connections()).map((c) => [c.id, c]));
+    return items.map((item) =>
+      current.get(item.id)?.quotaRevision === item.quotaRevision &&
+      current.get(item.id)?.state === "active"
+        ? item
+        : { ...item, value: null },
+    );
+  }
+
+  async streamQuotaSummaries(
+    schedule: (read: () => Promise<LlmQuota>) => Promise<LlmQuota>,
+    warn: (message: string) => void,
+    publish: (item: SourceSummaryUpdate) => void,
+  ): Promise<void> {
+    const connections = await this.#connections();
+    await Promise.all(
+      connections.map(async (connection) => {
+        const { id, quotaRevision } = connection;
+        const quota = await this.#readSummaryQuota(connection, schedule, warn);
+        let selected = null;
+        if (quota) {
+          const current = await this.#connection(id).catch(() => undefined);
+          if (
+            current?.state === "active" &&
+            current.quotaRevision === quotaRevision &&
+            this.#usage.get(id)?.revision === quotaRevision
+          )
+            selected = selectSourceQuota(quota.windows, this.#now());
+        }
+        publish({
+          source: "account",
+          id,
+          quotaRevision: quotaRevision ?? null,
+          value: selected === null ? null : { quota: selected },
+        });
+      }),
+    );
+  }
+
+  async #readSummaryQuota(
+    connection: Connection,
+    schedule: (read: () => Promise<LlmQuota>) => Promise<LlmQuota>,
+    warn: (message: string) => void,
+  ): Promise<LlmQuota | undefined> {
+    const { id, quotaRevision } = connection;
+    const connector = this.#byId.get(connection.connector);
+    if (!quotaRevision || !connector?.usage || connection.state !== "active")
+      return undefined;
+    const entry = this.#readUsage(connection, connector, schedule, warn);
+    const quota = await entry.reading.catch(() => {
+      warn(
+        `[eta] billing ${connector.info.id} source=${quotaRevision.slice(0, 12)} failure=unavailable`,
+      );
+      return undefined;
+    });
+    return quota && !quota.error && this.#usage.get(id) === entry
+      ? quota
+      : undefined;
+  }
+
+  #readUsage(
+    connection: Connection,
+    connector: Connector,
+    schedule?: (read: () => Promise<LlmQuota>) => Promise<LlmQuota>,
+    warn?: (message: string) => void,
+    force = false,
+  ): AccountRead {
+    if (
+      force ||
+      this.#usage.get(connection.id)?.revision !== connection.quotaRevision
+    )
+      this.#forgetUsage(connection.id);
+    const current = this.#usage.get(connection.id);
+    if (
+      current &&
+      this.#now() < current.retryAt &&
+      !(schedule && current.succeeded)
+    )
+      return current;
+    const abort = new AbortController();
+    const read = () =>
+      this.#accountUsage(connection, connector, abort.signal, !schedule);
+    const entry: AccountRead = {
+      revision: connection.quotaRevision,
+      abort,
+      retryAt: Infinity,
+      failures: current?.failures ?? 0,
+      succeeded: false,
+      reading: schedule ? schedule(read) : read(),
+    };
+    this.#usage.set(connection.id, entry);
+    entry.reading = entry.reading.then(
+      (quota) => {
+        entry.succeeded = !quota.error;
+        entry.retryAt = quota.retryAt
+          ? Math.max(this.#now() + 15_000, Date.parse(quota.retryAt))
+          : this.#now() + 15_000;
+        if (
+          quota.error?.code === "model_forbidden" ||
+          quota.error?.code === "invalid_api_key" ||
+          quota.error?.code === "login_expired"
+        )
+          entry.retryAt = Infinity;
+        entry.failures =
+          quota.error?.code === "rate_limited" ? entry.failures + 1 : 0;
+        if (quota.error && warn && !abort.signal.aborted) {
+          const retry = Number.isFinite(entry.retryAt)
+            ? new Date(entry.retryAt).toISOString()
+            : "credential_change";
+          warn(
+            `[eta] billing ${connector.info.id} source=${connection.quotaRevision?.slice(0, 12)} failure=${quota.error.code} retry=${retry}`,
+          );
+        }
+        return quota;
+      },
+      (error) => {
+        if (this.#usage.get(connection.id) === entry)
+          this.#usage.delete(connection.id);
+        throw error;
+      },
+    );
+    return entry;
+  }
+
+  #forgetUsage(id: string): void {
+    this.#usage.get(id)?.abort.abort();
+    this.#usage.delete(id);
+  }
+
+  async #accountUsage(
+    connection: Connection,
+    connector: Connector,
+    cancel: AbortSignal,
+    checkHealth: boolean,
+  ): Promise<LlmQuota> {
+    const signal = AbortSignal.any([
+      AbortSignal.timeout(USAGE_TIMEOUT_MS),
+      cancel,
+    ]);
+    const started = this.#now();
+    const apiKey = this.#apiKey(connection.connector);
+    let usage;
+    let failure: unknown;
+    try {
+      usage = await connector.usage!(connection, signal);
+    } catch (error) {
+      failure = error;
+    }
+    if (
+      checkHealth &&
+      rejected(codeOf(failure)) &&
+      !apiKey &&
+      connection.source.kind === "file"
+    ) {
+      try {
+        await this.#cpa().credentials.refresh(
+          { name: connection.source.name },
+          { signal },
+        );
+        usage = await connector.usage!(connection, signal);
+        failure = undefined;
+      } catch (error) {
+        // The refresh failing leaves the first answer standing.
+        if (codeOf(error) !== undefined) failure = error;
+      }
+    }
+    if (checkHealth && !cancel.aborted)
+      this.#record(connection.id, {
+        started,
+        done: this.#now(),
+        error: checkError(failure, apiKey),
+      });
+    const retryAt =
+      failure instanceof LlmError && failure.code === "rate_limited"
+        ? billingRetryAt(
+            failure.retryAfter,
+            this.#usage.get(connection.id)?.failures ?? 0,
+            this.#now(),
+          )
+        : undefined;
+    return {
+      connectionId: connection.id,
+      ...(connection.quotaRevision
+        ? { quotaRevision: connection.quotaRevision }
+        : {}),
+      ...(retryAt === undefined
+        ? {}
+        : { retryAt: new Date(retryAt).toISOString() }),
+      ...(usage?.plan === undefined || usage.plan === ""
+        ? {}
+        : { plan: usage.plan }),
+      windows: usage?.windows ?? [],
+      ...(failure === undefined
+        ? { observedAt: new Date(this.#now()).toISOString() }
+        : {}),
+      ...(failure === undefined
+        ? {}
+        : {
+            error:
+              failure instanceof LlmError
+                ? failure.view
+                : problem("usage_unavailable", "Could not read the usage."),
+          }),
+    };
   }
 
   /** Keep the newest check: one that started earlier and finished later says less. */
@@ -541,7 +792,7 @@ export class Gateway {
   refresh(): Promise<GatewayStatus & { quota: LlmQuota[] }> {
     this.#refreshing ??= (async () => {
       try {
-        const quota = await this.usage();
+        const quota = await this.usage({ force: true });
         return { ...(await this.status()), quota };
       } finally {
         this.#refreshing = undefined;
@@ -555,6 +806,8 @@ export class Gateway {
   async loginStart(connectorId: string): Promise<LlmLogin> {
     const connector = this.#byId.get(connectorId);
     if (connector === undefined) throw notFound();
+    // An API key goes to CPA when it is submitted; a device login talks to it from the start.
+    if (connector.info.flow !== "api_key") await this.#start();
     const login = await connector.start();
     const now = this.#now();
     for (const [id, entry] of this.#logins) {
@@ -579,6 +832,7 @@ export class Gateway {
 
   async loginSubmit(id: string, apiKey: string): Promise<LlmLogin> {
     const connector = this.#login(id);
+    await this.#start();
     await connector.submit(id, apiKey);
     return connector.poll(id);
   }

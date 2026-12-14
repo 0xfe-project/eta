@@ -6,7 +6,8 @@ import type { MemoryApi, MemorySection } from "./memory";
 import type { Linker, Realm } from "./realm";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import * as vm from "node:vm";
 import { authorize } from "./authorize";
@@ -275,7 +276,7 @@ export interface ModuleMountOptions {
   root: string;
   /** The three-layer capability structure (when using Agent) */
   layers?: EnvLayers;
-  /** Hooks needed for eta module exports (memory, spawn) */
+  /** Hooks needed for eta module exports (ask, platform, state, mcp) */
   hooks?: Hooks;
   /** Approval store for shared layer capability authorization */
   approvalStore?: ApprovalStore;
@@ -414,7 +415,7 @@ export function mountModules(
     }
 
     const file = specifier.startsWith("file://")
-      ? specifier.slice("file://".length)
+      ? fileURLToPath(specifier)
       : await resolveSpecifier(
           specifier,
           from,
@@ -434,7 +435,7 @@ export function mountModules(
       const env = layers?.get(layer);
       if (env === undefined) continue;
       const dir = dirname(env.path);
-      if (from === env.path || from.startsWith(`${dir}/`)) return dir;
+      if (from === env.path || from.startsWith(`${dir}${sep}`)) return dir;
     }
     return options.root;
   }
@@ -530,8 +531,6 @@ export function mountModules(
   function createEtaModule(layer: Layer, identifier: string): vm.Module {
     const registry = capabilityRegistries.get(layer)!;
     const exports = ["default", "define", "modules", "mcp"];
-    if (hooks?.memory) exports.push("memory");
-    if (hooks?.spawn) exports.push("spawn");
     if (hooks?.ask) exports.push("ask");
     if (hooks?.platform) exports.push("platform");
     if (hooks?.state) exports.push("state");
@@ -544,6 +543,9 @@ export function mountModules(
         const defineFn = realm.binding(
           "eta.define",
           (name: string, source: unknown, meta?: unknown) => {
+            if (realm.scopeSealed || hooks?.signal?.()?.aborted === true) {
+              throw new Error("eta.define was refused: evaluation was aborted");
+            }
             // source can be a function (passed directly from env.js) or a string (to be compiled)
             let fn: any;
             let sourceCode: string;
@@ -595,48 +597,21 @@ export function mountModules(
           modules: registry,
         };
 
-        if (hooks?.memory) {
-          const memory = hooks.memory;
-          etaObject.memory = {
-            append: realm.binding("eta.memory.append", (text: string) =>
-              memory.append(text),
-            ),
-            read: realm.binding("eta.memory.read", (query: string) =>
-              memory.read(query),
-            ),
-          };
-        }
-
-        if (hooks?.spawn) {
-          const spawn = hooks.spawn;
-          etaObject.spawn = realm.binding(
-            "eta.spawn",
-            (request: { prompt: string; model?: string }) => spawn(request),
-          );
-        }
-
         if (hooks?.ask && askQueue) {
           etaObject.ask = realm.binding(
             "eta.ask",
-            (prompt: string, options?: { model?: string }) => {
+            (prompt: string, _options?: { model?: string }) => {
               // Build the new stack entry: truncate prompt to 30 chars
               const truncated =
                 prompt.length > 30 ? `${prompt.slice(0, 30)}...` : prompt;
               const entry = `eta.ask("${truncated}")`;
 
               // Pass the parent stack in the request. The host merges this
-              // with the session stack, so depth here counts from this call
-              // down; if the host's own stack is deeper, its count wins.
+              // with the session stack and counts the depth from that.
               const parentStack = [entry];
-              const depth = parentStack.length;
 
               // Enqueue the request through the concurrent queue
-              return askQueue.enqueue({
-                prompt,
-                model: options?.model,
-                parentStack,
-                depth,
-              });
+              return askQueue.enqueue({ prompt, parentStack });
             },
             (prompt, options) =>
               `${prompt.slice(0, 80)}${options?.model !== undefined ? ` [model:${options.model}]` : ""}`,
@@ -670,8 +645,6 @@ export function mountModules(
         // Also export named exports for backward compat
         this.setExport("modules", registry);
         this.setExport("define", defineFn);
-        if (hooks?.memory) this.setExport("memory", etaObject.memory);
-        if (hooks?.spawn) this.setExport("spawn", etaObject.spawn);
         if (hooks?.ask) this.setExport("ask", etaObject.ask);
         if (hooks?.platform) this.setExport("platform", etaObject.platform);
         if (hooks?.state) this.setExport("state", etaObject.state);
@@ -704,8 +677,8 @@ export function mountModules(
   }
 
   /**
-   * `eta:{layer}:memory`. Entries are copied into the realm (its own JSON), so
-   * a script never holds a host object whose prototype leads back out.
+   * `eta:{layer}:memory`: exposes layered memory operations into the realm,
+   * deep-copying return values as realm-owned JSON so host prototypes never leak.
    */
   function createMemoryModuleWrapper(
     identifier: string,
@@ -728,15 +701,55 @@ export function mountModules(
       remove: realm.binding("eta.memory.remove", (id: string) =>
         memory.remove(id),
       ),
+      listTopics: realm.wrap(async () => own(await memory.listTopics())),
+      readTopic: realm.wrap(async (slug: string) =>
+        own(await memory.readTopic(slug)),
+      ),
+      search: realm.wrap(
+        async (
+          query: string,
+          options?: { includeArchived?: boolean; limit?: number },
+        ) => own(await memory.search(query, options)),
+      ),
+      getAny: realm.wrap(async (id: string) => own(await memory.getAny(id))),
+      write: realm.binding(
+        "eta.memory.write",
+        async (input: Parameters<MemoryApi["write"]>[0]) =>
+          own(await memory.write(input)),
+        (input) =>
+          `${String(input?.target ?? "core")}/${String(input?.section ?? "")}: ${String(input?.text ?? "").slice(0, 80)}`,
+      ),
+      archive: realm.binding(
+        "eta.memory.archive",
+        async (id: string, reason?: string) =>
+          own(await memory.archive(id, reason)),
+        (id) => String(id),
+      ),
+      restore: realm.binding(
+        "eta.memory.restore",
+        async (id: string) => own(await memory.restore(id)),
+        (id) => String(id),
+      ),
     };
-    // The default export is built inside the realm too, not a host `{}`.
     const bundle = vm.runInContext(
-      "(list, get, add, remove) => ({ list, get, add, remove })",
+      "(list, get, add, remove, listTopics, readTopic, search, getAny, write, archive, restore) => ({ list, get, add, remove, listTopics, readTopic, search, getAny, write, archive, restore })",
       realm.context,
     ) as (...fns: unknown[]) => unknown;
     const exports = {
       ...api,
-      default: bundle(api.list, api.get, api.add, api.remove),
+      default: bundle(
+        api.list,
+        api.get,
+        api.add,
+        api.remove,
+        api.listTopics,
+        api.readTopic,
+        api.search,
+        api.getAny,
+        api.write,
+        api.archive,
+        api.restore,
+      ),
     };
     return new vm.SyntheticModule(
       Object.keys(exports),

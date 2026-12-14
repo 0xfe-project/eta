@@ -20,12 +20,30 @@
  * and the failure is the honest one (`model_unavailable`) when a session asks for a model.
  */
 
-import type { ProvidersView } from "@eta/client-contracts";
+import type {
+  PrivateNetworkConfig,
+  ProvidersView,
+  WebSearchConfig,
+  WebSearchMode,
+  WebSearchProviderId,
+} from "@eta/client-contracts";
 import type { EtaConfig, EtaProviderConfig } from "./config-types";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { WEB_SEARCH_PROVIDERS } from "@eta/client-contracts";
+import { parseAllowEntry } from "@searxng-js/sex-egress";
 import { providerSummary } from "./config-types";
+
+export interface WebSearchSecretConfig {
+  mode: WebSearchMode;
+  provider?: WebSearchProviderId;
+  apiKey?: string;
+  searxngUrl?: string;
+}
+
+const WEB_SEARCH_MODES = new Set<WebSearchMode>(["off", "searxng", "provider"]);
+const WEB_SEARCH_PROVIDER_SET = new Set<string>(WEB_SEARCH_PROVIDERS);
 
 /** A caller's mistake, with the name the client shows. */
 export class ProviderConfigError extends Error {
@@ -64,7 +82,9 @@ export function revisionOf(raw: string): string {
 export class ProviderConfigStore {
   readonly path: string;
   /** Everyone who cares that the config moved (see `watch`). */
-  private readonly listeners = new Set<(view: ProvidersView) => void>();
+  private readonly listeners = new Set<
+    (view: ProvidersView, config?: EtaConfig) => void
+  >();
   private readonly warn: (message: string) => void;
   private readonly watchIntervalMs: number;
   private tail: Promise<unknown> = Promise.resolve();
@@ -89,7 +109,7 @@ export class ProviderConfigStore {
    * until that layer knows about it. `stop` drops every listener, which is what lets the plugin
    * that owns this store decide the lifetime of all of them at once.
    */
-  watch(onChange?: (view: ProvidersView) => void): void {
+  watch(onChange?: (view: ProvidersView, config?: EtaConfig) => void): void {
     if (onChange !== undefined) this.listeners.add(onChange);
     if (this.watchIntervalMs <= 0 || this.watcher !== undefined) return;
     this.watcher = setInterval(() => {
@@ -114,10 +134,10 @@ export class ProviderConfigStore {
    * that throws (or rejects) is reported and does not stop the others, and does not undo the
    * write that caused the notice — the file is still the source of truth.
    */
-  private notify(view: ProvidersView): void {
+  private notify(view: ProvidersView, config?: EtaConfig): void {
     for (const listener of [...this.listeners]) {
       try {
-        void Promise.resolve(listener(view)).catch((error: unknown) =>
+        void Promise.resolve(listener(view, config)).catch((error: unknown) =>
           this.warn(`[eta-server] config listener: ${String(error)}`),
         );
       } catch (error) {
@@ -191,6 +211,169 @@ export class ProviderConfigStore {
         ...(proxyUrl === undefined ? {} : { proxyUrl }),
         ...(input.mode === "manual" && noProxy.length > 0 ? { noProxy } : {}),
       };
+    });
+  }
+
+  /**
+   * Update Web Search configuration (`web.search`):
+   * - `mode`: `"off"` | `"searxng"` | `"provider"`
+   * - `provider`: third-party provider id
+   * - `apiKey`: `undefined` keeps existing key, `null`/`""` clears it, non-empty replaces it
+   * - `searxngUrl`: optional external SearXNG URL (`null`/`""` clears it)
+   */
+  async setWebSearch(
+    input: {
+      mode: unknown;
+      provider?: unknown;
+      apiKey?: unknown;
+      searxngUrl?: unknown;
+    },
+    revision: unknown,
+  ): Promise<ProvidersView> {
+    if (
+      typeof input.mode !== "string" ||
+      !WEB_SEARCH_MODES.has(input.mode as WebSearchMode)
+    )
+      throw new ProviderConfigError("invalid_config");
+    const mode = input.mode as WebSearchMode;
+    let provider: WebSearchProviderId | undefined;
+    if (input.provider !== undefined) {
+      if (
+        typeof input.provider !== "string" ||
+        !WEB_SEARCH_PROVIDER_SET.has(input.provider)
+      )
+        throw new ProviderConfigError("invalid_config");
+      provider = input.provider as WebSearchProviderId;
+    }
+    if (
+      input.apiKey !== undefined &&
+      input.apiKey !== null &&
+      typeof input.apiKey !== "string"
+    )
+      throw new ProviderConfigError("invalid_config");
+    if (
+      input.searxngUrl !== undefined &&
+      input.searxngUrl !== null &&
+      typeof input.searxngUrl !== "string"
+    )
+      throw new ProviderConfigError("invalid_config");
+
+    let nextSearxngUrl: string | null | undefined;
+    if (input.searxngUrl === null) {
+      nextSearxngUrl = null;
+    } else if (typeof input.searxngUrl === "string") {
+      const trimmed = input.searxngUrl.trim();
+      if (trimmed.length === 0) {
+        nextSearxngUrl = null;
+      } else {
+        let parsed: URL;
+        try {
+          parsed = new URL(trimmed);
+        } catch {
+          throw new ProviderConfigError("invalid_searxng_url");
+        }
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
+          throw new ProviderConfigError("invalid_searxng_url");
+        nextSearxngUrl = trimmed.replace(/\/+$/, "");
+      }
+    }
+
+    const apiKeyUpdate =
+      input.apiKey === undefined
+        ? undefined
+        : input.apiKey === null
+          ? null
+          : input.apiKey.trim();
+
+    return await this.mutate(revision, (config) => {
+      const existing = readRawWebSearch(config);
+      const nextProvider = provider ?? existing.provider;
+      const apiKeys = { ...existing.apiKeys };
+
+      if (apiKeyUpdate !== undefined) {
+        const targetProvider = nextProvider;
+        if (targetProvider !== undefined) {
+          if (apiKeyUpdate === null || apiKeyUpdate.length === 0) {
+            delete apiKeys[targetProvider];
+          } else {
+            apiKeys[targetProvider] = apiKeyUpdate;
+          }
+        }
+      }
+
+      const searxngUrl =
+        nextSearxngUrl === undefined
+          ? existing.searxngUrl
+          : nextSearxngUrl === null
+            ? undefined
+            : nextSearxngUrl;
+
+      const { search: _, ...web } = config.web ?? {};
+      const hasKeys = Object.keys(apiKeys).length > 0;
+      if (
+        mode === "off" &&
+        nextProvider === undefined &&
+        !hasKeys &&
+        searxngUrl === undefined
+      ) {
+        if (Object.keys(web).length === 0) delete config.web;
+        else config.web = web;
+      } else {
+        config.web = {
+          ...web,
+          search: {
+            mode,
+            ...(nextProvider === undefined ? {} : { provider: nextProvider }),
+            ...(hasKeys ? { apiKeys } : {}),
+            ...(searxngUrl === undefined ? {} : { searxngUrl }),
+          },
+        };
+      }
+    });
+  }
+
+  /**
+   * Replace what IM channels and routine triggers may reach in private networks (`web.privateNetwork`). Entries are
+   * trimmed and deduplicated; an empty list with loopback off removes the section, which is the
+   * same as never having had one.
+   *
+   * A new entry that `@searxng-js/sex-egress` cannot use refuses the save, naming the entry
+   * (`invalid_private_network: <reason> <entry>`), so the form can say which one. An invalid entry
+   * that is already in the file (typed by hand) is kept: it has no effect, the view lists it as
+   * invalid, and refusing every later save because of it would make the page unusable.
+   */
+  async setPrivateNetwork(
+    input: { allow: unknown; loopback: unknown },
+    revision: unknown,
+  ): Promise<ProvidersView> {
+    if (
+      !Array.isArray(input.allow) ||
+      input.allow.some((entry) => typeof entry !== "string") ||
+      typeof input.loopback !== "boolean"
+    )
+      throw new ProviderConfigError("invalid_config");
+    const loopback = input.loopback;
+    const wanted = input.allow as string[];
+    return await this.mutate(revision, (config) => {
+      const saved = new Set(privateNetworkOf(config)?.allow ?? []);
+      const allow: string[] = [];
+      for (const raw of wanted) {
+        const entry = raw.trim();
+        if (entry.length === 0 || allow.includes(entry)) continue;
+        const parsed = parseAllowEntry(entry);
+        if ("reason" in parsed && !saved.has(entry))
+          throw new ProviderConfigError(
+            `invalid_private_network: ${parsed.reason} ${entry}`,
+          );
+        allow.push(entry);
+      }
+      const { privateNetwork: _, ...web } = config.web ?? {};
+      if (allow.length === 0 && !loopback) {
+        if (Object.keys(web).length === 0) delete config.web;
+        else config.web = web;
+      } else {
+        config.web = { ...web, privateNetwork: { allow, loopback } };
+      }
     });
   }
 
@@ -328,7 +511,7 @@ export class ProviderConfigStore {
       }
       const view = publicView(state.config, revisionOf(raw));
       this.lastRevision = view.revision;
-      this.notify(view);
+      this.notify(view, state.config);
       return view;
     });
     // The chain must survive a failed write, or one refusal would stop every later one.
@@ -389,11 +572,164 @@ function normalizeProxyUrl(value: string | undefined): string | undefined {
   return url.href;
 }
 
+/**
+ * The `web.privateNetwork` section as the host applies it, or undefined without one. The file is
+ * edited by hand, so nothing about its shape is assumed: a list that is not a list is empty, an
+ * entry that is not a string is shown as its JSON and is invalid, and loopback is on only when it
+ * is `true`. Invalid entries stay in `allow` (as written) and are listed in `invalid`.
+ */
+export function privateNetworkOf(
+  config: EtaConfig,
+): PrivateNetworkConfig | undefined {
+  const web: unknown = config.web;
+  if (typeof web !== "object" || web === null) return undefined;
+  const section: unknown = (web as { privateNetwork?: unknown }).privateNetwork;
+  if (typeof section !== "object" || section === null) return undefined;
+  const { allow: list, loopback } = section as {
+    allow?: unknown;
+    loopback?: unknown;
+  };
+  const allow = (Array.isArray(list) ? (list as unknown[]) : []).map((entry) =>
+    typeof entry === "string" ? entry : JSON.stringify(entry),
+  );
+  const invalid = allow.flatMap((entry) => {
+    const parsed = parseAllowEntry(entry);
+    return "reason" in parsed ? [{ entry, reason: parsed.reason }] : [];
+  });
+  return { allow, loopback: loopback === true, invalid };
+}
+
+function readRawWebSearch(config: EtaConfig): {
+  mode: WebSearchMode;
+  provider?: WebSearchProviderId;
+  apiKeys: Partial<Record<WebSearchProviderId, string>>;
+  searxngUrl?: string;
+} {
+  const web: unknown = config.web;
+  if (typeof web !== "object" || web === null) {
+    return { mode: "off", apiKeys: {} };
+  }
+  const section: unknown = (web as { search?: unknown }).search;
+  if (typeof section !== "object" || section === null) {
+    return { mode: "off", apiKeys: {} };
+  }
+  const raw = section as {
+    mode?: unknown;
+    provider?: unknown;
+    apiKey?: unknown;
+    apiKeys?: unknown;
+    searxngUrl?: unknown;
+  };
+  const mode: WebSearchMode =
+    typeof raw.mode === "string" &&
+    WEB_SEARCH_MODES.has(raw.mode as WebSearchMode)
+      ? (raw.mode as WebSearchMode)
+      : "off";
+  const provider: WebSearchProviderId | undefined =
+    typeof raw.provider === "string" &&
+    WEB_SEARCH_PROVIDER_SET.has(raw.provider)
+      ? (raw.provider as WebSearchProviderId)
+      : undefined;
+  const apiKeys: Partial<Record<WebSearchProviderId, string>> = {};
+  if (
+    typeof raw.apiKeys === "object" &&
+    raw.apiKeys !== null &&
+    !Array.isArray(raw.apiKeys)
+  ) {
+    for (const [k, v] of Object.entries(raw.apiKeys)) {
+      if (
+        WEB_SEARCH_PROVIDER_SET.has(k) &&
+        typeof v === "string" &&
+        v.trim().length > 0
+      ) {
+        apiKeys[k as WebSearchProviderId] = v.trim();
+      }
+    }
+  }
+  // Support hand-edited flat `apiKey` for the active provider.
+  if (
+    provider !== undefined &&
+    apiKeys[provider] === undefined &&
+    typeof raw.apiKey === "string" &&
+    raw.apiKey.trim().length > 0
+  ) {
+    apiKeys[provider] = raw.apiKey.trim();
+  }
+  let searxngUrl: string | undefined;
+  if (typeof raw.searxngUrl === "string" && raw.searxngUrl.trim().length > 0) {
+    try {
+      const parsed = new URL(raw.searxngUrl.trim());
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        searxngUrl = raw.searxngUrl.trim().replace(/\/+$/, "");
+      }
+    } catch {
+      // Ignore malformed hand-edited URL on read.
+    }
+  }
+  return {
+    mode,
+    ...(provider === undefined ? {} : { provider }),
+    apiKeys,
+    ...(searxngUrl === undefined ? {} : { searxngUrl }),
+  };
+}
+
+/** Public view of `web.search` (no secrets). */
+export function webSearchOf(config: EtaConfig): WebSearchConfig | undefined {
+  const web: unknown = config.web;
+  if (typeof web !== "object" || web === null) return undefined;
+  if ((web as { search?: unknown }).search === undefined) return undefined;
+  const parsed = readRawWebSearch(config);
+  const configuredProviders = Object.keys(
+    parsed.apiKeys,
+  ) as WebSearchProviderId[];
+  const hasApiKey =
+    parsed.provider !== undefined &&
+    parsed.apiKeys[parsed.provider] !== undefined;
+  return {
+    mode: parsed.mode,
+    ...(parsed.provider === undefined ? {} : { provider: parsed.provider }),
+    hasApiKey,
+    ...(configuredProviders.length > 0 ? { configuredProviders } : {}),
+    ...(parsed.searxngUrl === undefined
+      ? {}
+      : { searxngUrl: parsed.searxngUrl }),
+  };
+}
+
+/** Internal view of `web.search` including the active provider's API key (for host use only). */
+export function webSearchSecretOf(
+  config: EtaConfig,
+): WebSearchSecretConfig | undefined {
+  const parsed = readRawWebSearch(config);
+  if (
+    parsed.mode === "off" &&
+    parsed.provider === undefined &&
+    parsed.searxngUrl === undefined
+  ) {
+    return undefined;
+  }
+  const apiKey =
+    parsed.provider !== undefined ? parsed.apiKeys[parsed.provider] : undefined;
+  return {
+    mode: parsed.mode,
+    ...(parsed.provider === undefined ? {} : { provider: parsed.provider }),
+    ...(apiKey === undefined ? {} : { apiKey }),
+    ...(parsed.searxngUrl === undefined
+      ? {}
+      : { searxngUrl: parsed.searxngUrl }),
+  };
+}
+
 /** The client's view of a config: the key becomes a boolean, everything else stays. */
 export function publicView(config: EtaConfig, revision: string): ProvidersView {
+  const privateNetwork = privateNetworkOf(config);
+  const webSearch = webSearchOf(config);
   return {
     revision,
     network: config.network ?? { mode: "system" },
+    ...(privateNetwork === undefined ? {} : { privateNetwork }),
+    ...(webSearch === undefined ? {} : { webSearch }),
     providers: (config.providers ?? []).map(providerSummary),
   };
 }

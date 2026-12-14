@@ -101,7 +101,7 @@ function items(input: Partial<ItemsInput>): TranscriptItem[] {
     rows: [],
     members: [],
     agents: [ADA, BEN],
-    kind: "direct",
+    kind: "group",
     sessions: new Map(),
     locale: "en",
     ...input,
@@ -193,9 +193,126 @@ describe("a user row", () => {
     });
   });
 
+  it("put into another message's turns is drawn under that message, not where it was written", () => {
+    const asked = row({ text: "write the report" });
+    const answer = reply({ text: "here it is", replyToId: asked.id });
+    const at = new Date(2026, 10, 24, 9, 5).getTime();
+    const steer = row({
+      text: "make it shorter",
+      createdAt: at,
+      data: { into: asked.id, joined: [ADA.id], woke: [] },
+    });
+    const drawn = items({ rows: [asked, answer, steer], locale: "zh" });
+    expect(drawn.map((item) => item.key)).toEqual([
+      asked.id,
+      `${steer.id}:inserted`,
+      steer.id,
+      `${answer.id}:text`,
+    ]);
+    expect(drawn[1]).toEqual({
+      kind: "notice",
+      key: `${steer.id}:inserted`,
+      tone: "muted",
+      text: "插入 · 09:05",
+    });
+    expect(drawn[2]).toMatchObject({ kind: "user", text: "make it shorter" });
+  });
+
+  it("put into a message that is not loaded is drawn where it is", () => {
+    const steer = row({
+      text: "make it shorter",
+      data: { into: "not-loaded", joined: [ADA.id] },
+    });
+    expect(items({ rows: [steer] }).map((item) => item.kind)).toEqual([
+      "user",
+      "notice",
+    ]);
+  });
+
   it("with an empty joined list has no line under it", () => {
     const user = row({ text: "hi", data: { joined: [] } });
     expect(items({ rows: [user] })).toHaveLength(1);
+  });
+
+  it("put into a <captain-review> row renders in that chronological slot before Captain's reply even though the review row is hidden", () => {
+    const review = row({
+      author: "system",
+      text: "<captain-review>\n1. [task_stalled] Task #7 stalled\n</captain-review>",
+      data: { captainReview: { reviewIds: ["r1"] } },
+    });
+    const capReply = reply({
+      text: "Checking #7.",
+      replyToId: review.id,
+      rootMessageId: review.id,
+    });
+    const at = new Date(2026, 10, 24, 9, 12).getTime();
+    const steer = row({
+      text: "prioritize tests",
+      createdAt: at,
+      data: { into: review.id, joined: [ADA.id], woke: [] },
+    });
+
+    const drawn = items({ rows: [review, capReply, steer], locale: "en" });
+    expect(drawn.map((item) => item.key)).toEqual([
+      `${steer.id}:inserted`,
+      steer.id,
+      `${capReply.id}:text`,
+    ]);
+    expect(drawn[0]).toMatchObject({
+      kind: "notice",
+      text: "Inserted · 09:12",
+    });
+    expect(drawn[1]).toMatchObject({ kind: "user", text: "prioritize tests" });
+  });
+
+  it("put into a captain_proposal row renders directly after the proposal notice and before Captain's reply", () => {
+    const proposal = row({
+      kind: "system",
+      author: "system",
+      text: 'Captain proposed the group "Launch".',
+      data: {
+        event: "captain_proposal",
+        kind: "create_group",
+        operationId: "op-1",
+        proposal: { name: "Launch" },
+      },
+    });
+    const capReply = reply({
+      text: "Group created.",
+      replyToId: proposal.id,
+      rootMessageId: proposal.id,
+    });
+    const at = new Date(2026, 10, 24, 9, 15).getTime();
+    const steer = row({
+      text: "add Ada too",
+      createdAt: at,
+      data: { into: proposal.id, joined: [ADA.id], woke: [] },
+    });
+
+    const drawn = items({ rows: [proposal, capReply, steer], locale: "en" });
+    expect(drawn.map((item) => item.key)).toEqual([
+      proposal.id,
+      `${steer.id}:inserted`,
+      steer.id,
+      `${capReply.id}:text`,
+    ]);
+  });
+
+  it("put into an agent reply row renders directly under that reply row", () => {
+    const autonomous = reply({ text: "Background check complete." });
+    const at = new Date(2026, 10, 24, 9, 20).getTime();
+    const steer = row({
+      text: "run it again",
+      createdAt: at,
+      data: { into: autonomous.id, joined: [ADA.id], woke: [] },
+    });
+
+    const drawn = items({ rows: [autonomous, steer], locale: "en" });
+    expect(drawn.map((item) => item.key)).toEqual([
+      `${autonomous.id}:text`,
+      `${steer.id}:inserted`,
+      steer.id,
+    ]);
   });
 });
 
@@ -301,7 +418,11 @@ describe("a finished reply", () => {
   it("in a group starts with its author's name; an unknown agent is its id's first six characters", () => {
     const a = reply({ text: "one" });
     const b = reply({ text: "two", agentId: "zz9876543210" });
-    const out = items({ rows: [a, b], kind: "group" });
+    const out = items({
+      rows: [a, b],
+      kind: "group",
+      members: [member(), member({ agentId: BEN.id })],
+    });
     expect(out.map((item) => item.kind)).toEqual([
       "author",
       "text",
@@ -313,7 +434,7 @@ describe("a finished reply", () => {
       key: `${a.id}:author`,
       name: "Ada",
       agentId: ADA.id,
-      members: [],
+      members: [ADA.id, BEN.id],
     });
     expect(out[2]).toMatchObject({ name: "zz9876", agentId: "zz9876543210" });
   });
@@ -337,7 +458,11 @@ describe("a finished reply", () => {
   it("in a group names the agent its author is, and no agent as an empty id", () => {
     const fromBen = reply({ text: "one", agentId: BEN.id });
     const fromNobody = reply({ text: "two", agentId: null });
-    const out = items({ rows: [fromBen, fromNobody], kind: "group" });
+    const out = items({
+      rows: [fromBen, fromNobody],
+      kind: "group",
+      members: [member(), member({ agentId: BEN.id })],
+    });
     expect(out[0]).toMatchObject({ kind: "author", agentId: BEN.id });
     expect(out[2]).toMatchObject({ kind: "author", agentId: "" });
   });
@@ -674,7 +799,7 @@ describe("a running reply with its session in hand", () => {
     const out = items({
       rows: [working],
       kind: "group",
-      members: [member()],
+      members: [member(), member({ agentId: BEN.id, sessionId: "s-ben" })],
       sessions: new Map([
         [
           "s-ada",
@@ -704,7 +829,10 @@ describe("a running reply with its session in hand", () => {
         ],
       ]),
     });
-    expect(out).toMatchObject([{ kind: "text", text: "ben" }]);
+    expect(out).toMatchObject([
+      { kind: "author", agentId: BEN.id },
+      { kind: "text", text: "ben" },
+    ]);
   });
 });
 
@@ -808,8 +936,16 @@ describe("a system row", () => {
       { event: "wake_budget", budget: 8 },
       "这条消息已经用完 8 次唤醒；之后的 @ 只记入对话，等你再发言才会唤醒。",
     ],
-    [{ event: "routine_report", title: "Daily digest" }, "Daily digest"],
-    [{ event: "routine_report", title: "" }, "host words"],
+    [{ event: "captain_created" }, "由 Captain 创建"],
+    [
+      { event: "routine_report", routineName: "Daily digest", title: "3 PRs" },
+      "定时任务「Daily digest」发来汇报：3 PRs",
+    ],
+    [
+      { event: "routine_report", routineName: "Daily digest", title: "" },
+      "定时任务「Daily digest」发来汇报",
+    ],
+    [{ event: "routine_report", title: "3 PRs" }, "host words"],
     [{ event: "something_new" }, "host words"],
     [{}, "host words"],
   ])("%j reads as a muted line", (data, text) => {
@@ -871,6 +1007,112 @@ describe("a task row", () => {
       text: "Task #12: Ship it",
     });
   });
+
+  it("renders Captain task_card and legacy dispatch rows cleanly and ignores non-dispatch Captain messages", () => {
+    const captainCard = row({
+      kind: "task_card",
+      author: "captain",
+      agentId: "captain-1",
+      text: 'Dispatched task "Ship it" to Ada.',
+      data: {
+        taskId: "t1",
+        number: 12,
+        title: "Ship it",
+        captainAssignmentId: "a1",
+        captainRound: 1,
+        taskNumber: 12,
+      },
+    });
+    const legacyDefault = row({
+      kind: "message",
+      author: "captain",
+      agentId: "captain-1",
+      text: 'Dispatched task "Ship it" to Ada.',
+      data: {
+        taskId: "t2",
+        taskNumber: 12,
+        captainAssignmentId: "a2",
+        captainRound: 1,
+      },
+    });
+    const legacyCustom = row({
+      kind: "message",
+      author: "captain",
+      agentId: "captain-1",
+      text: "Bola takes Step B.",
+      data: {
+        taskId: "t3",
+        taskNumber: 13,
+        captainAssignmentId: "a3",
+      },
+    });
+    const legacyBare = row({
+      kind: "message",
+      author: "captain",
+      agentId: "captain-1",
+      text: "",
+      data: {
+        taskId: "t4",
+        taskNumber: 14,
+        captainAssignmentId: "a4",
+      },
+    });
+    const nonDispatch = row({
+      kind: "message",
+      author: "captain",
+      agentId: "captain-1",
+      text: "Please discuss the release.",
+      data: { captainAssignmentId: "a5" },
+    });
+
+    expect(
+      items({
+        rows: [
+          captainCard,
+          legacyDefault,
+          legacyCustom,
+          legacyBare,
+          nonDispatch,
+        ],
+        locale: "en",
+      }),
+    ).toEqual([
+      {
+        kind: "notice",
+        key: captainCard.id,
+        tone: "muted",
+        text: "Task #12: Ship it",
+      },
+      {
+        kind: "notice",
+        key: legacyDefault.id,
+        tone: "muted",
+        text: "Task #12: Ship it",
+      },
+      {
+        kind: "notice",
+        key: legacyCustom.id,
+        tone: "muted",
+        text: "Task #13: Bola takes Step B.",
+      },
+      {
+        kind: "notice",
+        key: legacyBare.id,
+        tone: "muted",
+        text: "Task #14",
+      },
+    ]);
+    expect(
+      items({
+        rows: [captainCard, legacyDefault, legacyBare],
+        locale: "zh",
+      }),
+    ).toMatchObject([
+      { text: "任务 #12：Ship it" },
+      { text: "任务 #12：Ship it" },
+      { text: "任务 #14" },
+    ]);
+  });
 });
 
 describe("a backlog task draft", () => {
@@ -893,6 +1135,23 @@ describe("a backlog task draft", () => {
     ]);
     expect(items({ rows: [later] })[0]).toMatchObject({
       text: "Task draft: Plan it (goes to the backlog when confirmed; does not run yet)",
+    });
+  });
+});
+
+describe("a discarded task draft", () => {
+  it("says it was discarded, whatever it would have done once confirmed", () => {
+    const gone = row({
+      kind: "task_draft",
+      author: "agent",
+      agentId: ADA.id,
+      data: { title: "Plan it", status: "backlog", discarded: true },
+    });
+    expect(items({ rows: [gone] })[0]).toMatchObject({
+      text: "Task draft: Plan it (discarded)",
+    });
+    expect(items({ rows: [gone], locale: "zh" })[0]).toMatchObject({
+      text: "任务草稿：Plan it（已丢弃）",
     });
   });
 });
@@ -953,7 +1212,8 @@ describe("keys", () => {
         ["s-ben", live({ streamed: same })],
       ]),
     });
-    expect(out).toHaveLength(2);
-    expect(out[0]!.key).not.toBe(out[1]!.key);
+    const blocks = out.filter((item) => item.kind === "text");
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]!.key).not.toBe(blocks[1]!.key);
   });
 });

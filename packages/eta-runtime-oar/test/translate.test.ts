@@ -19,11 +19,13 @@ type ToolResult = Extract<AgentMessage, { role: "toolResult" }>;
 function setup() {
   const pushed: AgentMessage[] = [];
   const ended: { toolCallId: string; result: unknown }[] = [];
+  const compactions: unknown[] = [];
   const target: TranslatorTarget = {
     runId: "run-1",
     emit: ((name: string, payload: { toolCallId: string; result: unknown }) => {
       if (name === "tool:end")
         ended.push({ toolCallId: payload.toolCallId, result: payload.result });
+      if (name === "compaction:runtime") compactions.push(payload);
     }) as TranslatorTarget["emit"],
     push: (message) => pushed.push(message),
     noteTurn: () => true,
@@ -58,8 +60,39 @@ function setup() {
   };
   const detailsOf = (callId: string): OarToolResultDetails =>
     resultOf(callId).details as OarToolResultDetails;
-  return { see, translator, resultOf, detailsOf };
+  return { see, translator, resultOf, detailsOf, compactions };
 }
+
+describe("a runtime's own compaction, in a run", () => {
+  it("is told as it starts and as it ends, with how it ended", () => {
+    const { see, compactions } = setup();
+    see({ kind: "compaction_started" } as EventBody);
+    see({ kind: "compaction_ended", outcome: "completed" } as EventBody);
+    see({ kind: "compaction_started" } as EventBody);
+    see({
+      kind: "compaction_ended",
+      outcome: "failed",
+      reason: "too long",
+    } as EventBody);
+    expect(compactions).toEqual([
+      { phase: "start", reason: "threshold", at: expect.any(Number) },
+      {
+        phase: "end",
+        reason: "threshold",
+        at: expect.any(Number),
+        status: "completed",
+      },
+      { phase: "start", reason: "threshold", at: expect.any(Number) },
+      {
+        phase: "end",
+        reason: "threshold",
+        at: expect.any(Number),
+        status: "failed",
+        error: "too long",
+      },
+    ]);
+  });
+});
 
 describe("a root call's result details", () => {
   it("leaves a plain call without details", () => {

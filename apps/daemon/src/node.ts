@@ -14,14 +14,18 @@
  * call fails and the run says so.
  */
 import type {
+  DaemonBackgroundEvent,
   DaemonInstall,
   DaemonRunEvent,
   DaemonServiceParams,
   DaemonServiceResults,
+  DaemonTerminalNotices,
   MachineActionArgs,
   MachineActionResults,
   OpenSessionArgs,
   Redaction,
+  RunOutcome,
+  SessionMcpServer,
   ToolSpec,
 } from "@eta/client-contracts";
 import type { CallFrame, ServerFrame } from "@eta/client-wire-proto";
@@ -32,6 +36,7 @@ import type { McpManagerOptions } from "@eta/mcp";
 import type { AcpRuntimes } from "@eta/runtime-acp";
 import type {
   ListedRuntimes,
+  ManagedSession,
   SessionMeta,
   SessionsService,
   Socket,
@@ -44,7 +49,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { LINK_PROTOCOL } from "@eta/client-contracts";
+import { LINK_LIMITS, LINK_PROTOCOL } from "@eta/client-contracts";
 import { kernelOn } from "@eta/core";
 import { createRefreshDedupingFetch } from "@eta/mcp";
 import { Places } from "@eta/places";
@@ -60,6 +65,7 @@ import {
   renderSkillsBlock,
   SessionManager,
   sessionsPlugin,
+  SkillFiles,
   WireService,
 } from "@eta/server";
 import { LocalTransport } from "@eta/ssh";
@@ -69,10 +75,15 @@ import { relayAuthProviderFor } from "./mcp-auth";
 import { McpHost } from "./mcp-host";
 import { ModelCatalog, remoteModels } from "./models";
 import { PluginStore } from "./plugin-files";
-import { pluginMcpSources, runtimeExtras } from "./plugin-launch";
+import {
+  pluginMcpSources,
+  runtimeExtras,
+  withSessionServers,
+} from "./plugin-launch";
 import { loadPlugin } from "./plugin-package";
 import { Reports } from "./reports";
-import { lastSeq, runAndWait } from "./run";
+import { lastSeq, runAndWait, waitBackground } from "./run";
+import { TerminalSet } from "./terminal/set";
 import { proxyTools } from "./tools";
 import { daemonPlatform, installKind } from "./upgrade";
 
@@ -126,6 +137,8 @@ interface Opening {
   cards: PersonaCard[];
   /** The agent's plugins, read from this machine's copies. */
   plugins: ActivePlugin[];
+  /** The servers the primary named for an external runtime, beyond the plugins'. */
+  servers: readonly SessionMcpServer[];
   redact: readonly Redaction[];
 }
 
@@ -151,6 +164,7 @@ interface QuestionReport {
 }
 
 export class DaemonNode {
+  readonly #skillFiles: SkillFiles;
   readonly #options: DaemonNodeOptions;
   readonly #warn: (message: string) => void;
   readonly #ctx = new Context();
@@ -176,6 +190,17 @@ export class DaemonNode {
   readonly #fibers: { dispose: () => Promise<void> }[] = [];
   #sessions: SessionsService | undefined;
   #peer: Peer | undefined;
+  /**
+   * The shells a person opened on this machine. They outlive the link: one that drops and comes
+   * back finds them running, and only what they printed while it was down goes untold (the
+   * primary attaches again for that).
+   */
+  readonly #terminals = new TerminalSet({
+    onData: (terminalId, text, end) =>
+      this.#tell("terminal.data", { terminalId, text, end }),
+    onExit: (terminalId, code) =>
+      this.#tell("terminal.exit", { terminalId, code }),
+  });
   #current:
     | { socket: Socket; connection: ReturnType<typeof createConnection> }
     | undefined;
@@ -194,6 +219,8 @@ export class DaemonNode {
     const home = options.home ?? homedir();
     this.#plugins = new PluginStore(join(options.dataDir, "plugins", "store"));
     this.#places = options.places ?? new Places({ home, os: platform() });
+    // Use the same home this node advertises to the primary.
+    this.#skillFiles = new SkillFiles(this.#places.rules.home);
     const acp =
       options.acp ??
       (options.runtimes === undefined
@@ -225,7 +252,9 @@ export class DaemonNode {
     });
     this.#manager = new SessionManager({
       store: this.#store,
-      // Claude Code, Codex, OpenCode, Pi: an agent on one of them runs it on this machine.
+      // Claude Code, Codex, OpenCode, Pi, Antigravity, Grok Build, Qwen Code, Qoder,
+      // CodeBuddy Code, Devin, DeepSeek Harness, Factory Droid, Kimi Code: an agent on one of
+      // them runs it on this machine.
       runtimes: this.#runtimes,
       // Generation is the primary's: this is a model layer that asks it.
       modelsFor: (meta) =>
@@ -268,12 +297,19 @@ export class DaemonNode {
       // `import "mcp:<server>"` in eta's own loop: the agent's plugins, the user's file and the
       // project's, as on the primary. A server starts on this machine, with the session.
       mcpFor: (meta) => this.#mcp.sessionMcp(meta),
-      runtimeExtrasFor: async (meta) =>
-        await runtimeExtras(this.#openingOf(meta)?.plugins ?? [], {
-          dataDir: options.dataDir,
-          runtime: meta.runtime,
+      // The agent's plugins, then what the primary named beyond them (its Composio toolkits).
+      runtimeExtrasFor: async (meta) => {
+        const opening = this.#openingOf(meta);
+        return withSessionServers(
+          await runtimeExtras(opening?.plugins ?? [], {
+            dataDir: options.dataDir,
+            runtime: meta.runtime,
+            warn,
+          }),
+          opening?.servers ?? [],
           warn,
-        }),
+        );
+      },
       toolMiddleware: ({ meta }) => [
         redactionMiddleware(() => this.#openingOf(meta)?.redact ?? []),
       ],
@@ -290,9 +326,28 @@ export class DaemonNode {
         // The product's tools are the primary's; MCP comes in through the realm (`mcpFor`).
         return proxyTools({
           session: meta.id,
+          cwd: meta.cwd,
           specs: opening.tools,
           peer: () => this.#peer,
         });
+      },
+      sessionAttach: ({ meta, session }) => {
+        const opening = this.#openingOf(meta);
+        if (
+          opening !== undefined &&
+          !opening.tools.some((spec) => spec.name === "web_search")
+        ) {
+          const pinned = session.kernel.config.read("activeToolNames");
+          if (pinned.includes("web_search")) {
+            session.kernel.config.update({
+              activeToolNames: pinned.filter((name) => name !== "web_search"),
+            });
+            warn(
+              `[eta-daemon] session ${meta.id}: took disabled web_search off its pin`,
+            );
+          }
+        }
+        return Promise.resolve();
       },
       askObserve: (meta): AskObserver | undefined => {
         if (this.#openingOf(meta) === undefined) return undefined;
@@ -386,7 +441,7 @@ export class DaemonNode {
     this.#current = { socket, connection };
     // The things that can take a while are not pipe calls, which a connection applies one at a
     // time: they are calls of their own, and a stop on the pipe can overtake them.
-    peer.handle("run", async (raw, { emit }) => {
+    peer.handle("run", async (raw, { emit, signal }) => {
       const {
         session,
         text,
@@ -394,25 +449,51 @@ export class DaemonNode {
         activity: wantsActivity,
       } = raw as DaemonServiceParams["run"];
       const { managed } = await this.#service().open(session);
-      if (wantsActivity !== true)
-        return await runAndWait(managed, text, undefined, images);
-      const on = kernelOn(managed.session.kernel.ctx);
-      const activity = (kind: DaemonRunEvent["kind"]): void => {
+      // Nobody waits for the run any more (the primary cancelled the call, or the link is gone and
+      // the primary has ended its reply): it stops, rather than going on for no one.
+      const stop = (): void => managed.session.runner.abort();
+      signal.addEventListener("abort", stop, { once: true });
+      try {
+        return await this.#run(
+          managed,
+          text,
+          images,
+          wantsActivity,
+          emit,
+          signal,
+        );
+      } finally {
+        signal.removeEventListener("abort", stop);
+      }
+    });
+    // After a run, the wait for the runtime's own turn on background work (`waitBackground`). A
+    // cancel from the primary (a comment, a stop) ends the wait, not a turn already going: that is
+    // stopped with `sessions.abort`, like a run's.
+    peer.handle("backgrounded", async (raw, { emit, signal }) => {
+      const {
+        session,
+        limitMs,
+        activity: wantsActivity,
+      } = raw as DaemonServiceParams["backgrounded"];
+      const { managed } = await this.#service().open(session);
+      const tell = (event: DaemonBackgroundEvent): void => {
         try {
-          emit({ kind });
+          emit(event);
         } catch {
-          // The run keeps going if a dying link can no longer carry its liveness signal.
+          // A dying link loses the event; the wait goes on until its call is cancelled.
         }
       };
-      const offs = [
-        on("tool:start", () => activity("tool-start")),
-        on("tool:update", () => activity("tool-update")),
-        on("tool:end", () => activity("tool-end")),
-        on("message:start", () => activity("message")),
-        on("message:end", () => activity("message")),
-      ];
+      let offs: (() => void)[] = [];
       try {
-        return await runAndWait(managed, text, undefined, images);
+        return await waitBackground(managed, {
+          limitMs,
+          signal,
+          following: () => {
+            tell({ kind: "following" });
+            if (wantsActivity === true)
+              offs = this.#activity(managed, (kind) => tell({ kind }));
+          },
+        });
       } finally {
         for (const off of offs) off();
       }
@@ -450,8 +531,25 @@ export class DaemonNode {
       const { fresh } = (raw ?? {}) as DaemonServiceParams["runtimes"];
       return { runtimes: await this.#runtimes.catalog.list(fresh === true) };
     });
+    peer.handle("runtimeAccount", async (raw) => {
+      const { runtime } = raw as DaemonServiceParams["runtimeAccount"];
+      const account = await this.#runtimes.catalog.account?.(runtime);
+      if (account === undefined)
+        throw new Error(`no such runtime here: ${runtime}`);
+      return account;
+    });
+    peer.handle("runtimeUsage", async (raw) => {
+      const { runtime } = raw as DaemonServiceParams["runtimeUsage"];
+      const usage = await this.#runtimes.catalog.usage?.(runtime);
+      if (usage === undefined)
+        throw new Error(`no such runtime here: ${runtime}`);
+      return { usage } satisfies DaemonServiceResults["runtimeUsage"];
+    });
     // The settings page's ACP agents, this machine's own. Agents (and so who still runs on an id)
     // are the primary's: it checks that before it asks for a rename or a delete.
+    peer.handle("skillFiles", (raw) =>
+      this.#skillFiles.execute(raw as DaemonServiceParams["skillFiles"]),
+    );
     peer.handle("acpList", async (raw) => {
       const { settled } = (raw ?? {}) as DaemonServiceParams["acpList"];
       const admin = this.#acpAdmin();
@@ -472,6 +570,7 @@ export class DaemonNode {
       const { agent } = raw as DaemonServiceParams["acpTest"];
       return await this.#acpAdmin().test(agent);
     });
+    this.#serveTerminals(peer);
     // What the questions did while nobody was listening.
     this.#reports.attach(peer);
     return {
@@ -485,12 +584,98 @@ export class DaemonNode {
     };
   }
 
+  /** The primary's calls about this machine's terminals. Each is quick: no handler waits. */
+  #serveTerminals(peer: Peer): void {
+    const terminals = this.#terminals;
+    peer.handle("terminalOpen", async (raw) => {
+      const args = raw as DaemonServiceParams["terminalOpen"];
+      return await terminals.open(args);
+    });
+    peer.handle("terminalList", (raw) => {
+      const { tag } = raw as DaemonServiceParams["terminalList"];
+      return { terminals: terminals.list(tag) };
+    });
+    peer.handle("terminalAttach", (raw) => {
+      const { terminalId } = raw as DaemonServiceParams["terminalAttach"];
+      return terminals.attach(terminalId) ?? null;
+    });
+    peer.handle("terminalInput", (raw) => {
+      const { terminalId, data } = raw as DaemonServiceParams["terminalInput"];
+      return terminals.input(terminalId, data);
+    });
+    peer.handle("terminalResize", (raw) => {
+      const { terminalId, cols, rows } =
+        raw as DaemonServiceParams["terminalResize"];
+      return terminals.resize(terminalId, cols, rows);
+    });
+    peer.handle("terminalClose", (raw) => {
+      const { terminalId } = raw as DaemonServiceParams["terminalClose"];
+      return terminals.close(terminalId);
+    });
+  }
+
+  /** Tell the primary something about a terminal, if there is a link to tell it on. */
+  #tell<M extends keyof DaemonTerminalNotices>(
+    method: M,
+    params: DaemonTerminalNotices[M],
+  ): void {
+    const peer = this.#peer;
+    if (peer === undefined || peer.lost) return;
+    try {
+      peer.notify(method, params);
+    } catch (error) {
+      this.#warn(`[terminal] ${messageOf(error)}`);
+    }
+  }
+
   /** Close the sessions and let go of the files. */
   async close(): Promise<void> {
+    this.#terminals.dispose();
     for (const fiber of this.#fibers.splice(0).reverse()) await fiber.dispose();
     await this.#manager.closeAll();
     await this.#mcp.close();
     await this.#store.close();
+  }
+
+  /** One run the primary asked for, with its liveness told back when it wants that. */
+  async #run(
+    managed: ManagedSession,
+    text: string,
+    images: DaemonServiceParams["run"]["images"],
+    wantsActivity: boolean | undefined,
+    emit: (event: unknown) => void,
+    signal: AbortSignal,
+  ): Promise<RunOutcome> {
+    const keepGoing = (): boolean => !signal.aborted;
+    if (wantsActivity !== true)
+      return await runAndWait(managed, text, keepGoing, images);
+    const offs = this.#activity(managed, (kind) => {
+      try {
+        emit({ kind });
+      } catch {
+        // The run keeps going if a dying link can no longer carry its liveness signal.
+      }
+    });
+    try {
+      return await runAndWait(managed, text, keepGoing, images);
+    } finally {
+      for (const off of offs) off();
+    }
+  }
+
+  /** A run's liveness, as the primary is told it while it waits on the run. */
+  #activity(
+    managed: ManagedSession,
+    tell: (kind: DaemonRunEvent["kind"]) => void,
+  ): (() => void)[] {
+    const on = kernelOn(managed.session.kernel.ctx);
+    return [
+      on("tool:start", () => tell("tool-start")),
+      on("tool:update", () => tell("tool-update")),
+      on("tool:end", () => tell("tool-end")),
+      on("message:start", () => tell("message")),
+      on("message:end", () => tell("message")),
+    ];
   }
 
   #openingOf(meta: SessionMeta): Opening | undefined {
@@ -541,6 +726,8 @@ export class DaemonNode {
         protocol: LINK_PROTOCOL,
         platform: daemonPlatform(),
         install: this.#options.install ?? installKind(),
+        chunked: true,
+        maxMessageBytes: LINK_LIMITS.maxMessageBytes,
       }),
       open: (args) => this.#open(args),
       catalog: ({ models }) => {
@@ -563,15 +750,32 @@ export class DaemonNode {
       config: async ({ session }) => {
         const { managed } = await this.#service().open(session);
         const config = managed.session.kernel.config;
+        // What the session's own layer says its model takes — a runtime session's models are
+        // its runtime's catalogue, not the primary's provider list. When a runtime session runs
+        // on its runtime's default (no explicit model chosen), resolve `<runtime>:default`.
+        const raw = config.read("model");
+        const identity =
+          managed.meta.runtime !== undefined &&
+          raw.provider !== managed.meta.runtime
+            ? { provider: managed.meta.runtime, modelId: "default" }
+            : raw;
+        const model = managed.session.models.getModel(
+          identity.provider,
+          identity.modelId,
+        );
+        const input = model === undefined ? null : (model.input ?? ["text"]);
         return {
-          model: formatModelId(config.read("model")),
+          model: formatModelId(identity),
           thinkingLevel: config.read("thinkingLevel"),
+          input,
         };
       },
       lastSeq: async ({ session }) => {
         const { managed } = await this.#service().open(session);
         return { seq: lastSeq(managed) };
       },
+      // Never opens the session: one that is not open has no process to let go.
+      release: ({ session }) => this.#service().release(session),
     };
     return (Object.keys(handlers) as (keyof MachineActionArgs)[]).map(
       (action) =>
@@ -601,13 +805,15 @@ export class DaemonNode {
    */
   async #open(args: OpenSessionArgs): Promise<{ session: string }> {
     const sessions = this.#service();
+    const external = args.runtime !== undefined && args.runtime !== "eta";
     if (args.modelSpec !== undefined) this.#catalog.add(args.modelSpec);
     this.#openings.set(keyOf(args.conversationId, args.agentId), {
       prompt: args.agentPrompt,
       stamp: args.stamp,
       tools: args.tools,
-      cards: (args.personaCards ?? []) as PersonaCard[],
+      cards: external ? [] : ((args.personaCards ?? []) as PersonaCard[]),
       plugins: await this.#openedPlugins(args),
+      servers: args.mcpServers ?? [],
       redact: args.redactions ?? [],
     });
     const thinking = (id: string): Promise<unknown> =>
@@ -630,7 +836,8 @@ export class DaemonNode {
           throw new Error(`no such session on ${args.runtime ?? "eta"}: ${id}`);
         if (this.#opened.get(id) !== args.stamp) {
           await sessions.setMeta(id, {
-            persona: args.persona === undefined ? undefined : args.persona,
+            persona:
+              external || args.persona === undefined ? undefined : args.persona,
           });
           await sessions.close(id);
           await sessions.open(id);
@@ -651,7 +858,9 @@ export class DaemonNode {
       conversationId: args.conversationId,
       ...(args.runtime === undefined ? {} : { runtime: args.runtime }),
       ...(args.model === undefined ? {} : { model: args.model }),
-      ...(args.persona === undefined ? {} : { persona: args.persona }),
+      ...(external || args.persona === undefined
+        ? {}
+        : { persona: args.persona }),
     });
     await thinking(id);
     return { session: id };

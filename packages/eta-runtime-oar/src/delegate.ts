@@ -23,6 +23,15 @@
  * - **`/compact`** is the runtime's own (`Session.compact`), between turns only. It holds the
  *   runtime's input while it works, so a run that starts meanwhile waits for it. A session not
  *   open yet is opened just for that: its host tools need a run to serve them.
+ * - **Release:** an idle runtime's process can be let go (`release`) and the conversation resumed at
+ *   the next run, as a model change does. Not while anything is under way: a run, a compaction, a
+ *   turn the runtime began itself, or a task it runs in the background, which would die with it.
+ * - **A process that dies** is let go whenever it happens: in a turn the turn fails, between runs
+ *   the next run opens it again, resuming the conversation.
+ * - **Background work** (`backgroundTasks`) keeps the session pending, and is told to the host as
+ *   it changes (`backgroundChanged`). It lives in the runtime's process: when that process goes
+ *   (it exits, or the host restarts: `lost`), the next prompt opens with a note saying the work
+ *   was lost and to run it again if it is still needed.
  * - **A turn the runtime opens itself** (Claude Code answering a background task's
  *   notification, after the run that started the task ended) is a run too: the delegate watches
  *   the runtime between runs, and the first sign of such a turn asks the host for a run
@@ -30,10 +39,12 @@
  *   and the host's tools have a run to serve them, as for a turn eta prompted.
  */
 import type {
+  AvailableInstallation,
   CompactionOutcome,
   Event,
   InputImage,
   McpServer,
+  RefusedSessionOptions,
   Session,
   SessionOptions,
   TokenTotals,
@@ -45,17 +56,35 @@ import type {
   KernelConfig,
   RunDelegate,
   RunDelegateContext,
+  RuntimeBackgroundTask,
+  RuntimeTaskStop,
 } from "@eta/core";
+import type { HostToolServer, McpBridgeLauncher } from "@eta/runtime-kit";
 import type { RuntimeCompaction } from "@eta/server";
 import type { RuntimeCatalog, RuntimeId } from "./catalog";
 import { Buffer } from "node:buffer";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hostResultOf, HostTools, NO_RUN } from "@eta/runtime-kit";
+import {
+  installedSessionCapabilities,
+  ResumeCwdError,
+  UnsupportedOptionError,
+} from "@botiverse/oar";
+import {
+  bridgeHttpMcpServer,
+  bridgeStdioMcpServer,
+  defaultMcpBridge,
+  HOST_MCP_TOKEN_ENV,
+  HOST_MCP_URL_ENV,
+  HOST_SERVER,
+  hostResultOf,
+  HostTools,
+  NO_RUN,
+} from "@eta/runtime-kit";
 import { HostCalls } from "./host-calls";
-import { effortFor } from "./models";
-import { Translator } from "./translate";
+import { effortFor, listedEfforts } from "./models";
+import { runtimeCompaction, Translator } from "./translate";
 
 export interface OarDelegateOptions {
   runtime: RuntimeId;
@@ -71,11 +100,13 @@ export interface OarDelegateOptions {
    */
   agentPrompt: () => string | undefined;
   /** The runtime opened a session of its own: the eta session remembers it. */
-  remember: (nativeSession: string) => void;
+  remember: (nativeSession: string) => void | Promise<void>;
   /** The tools the host gave the session, by name: what is served to the runtime. */
   hostTools: () => readonly string[];
   /** MCP servers the runtime starts itself, beside the one serving the host's tools. */
   mcpServers?: readonly McpServer[] | undefined;
+  /** How a runtime that refuses credentials on `mcpServers` starts the stdio host MCP bridge. */
+  mcpBridge?: McpBridgeLauncher | undefined;
   /** Arguments for the runtime's process, on every open. */
   launchArgs?: readonly string[] | undefined;
   /**
@@ -83,8 +114,53 @@ export interface OarDelegateOptions {
    * be empty), now or once the run in flight ends. Without one, such a turn goes unheard.
    */
   wake?: ((wanted: () => boolean) => void) | undefined;
+  /**
+   * Work an earlier life of this session left running in the background and that died with it (a
+   * host restart): the next prompt says so, so the agent knows to run it again if it still needs it.
+   */
+  lost?: readonly RuntimeBackgroundTask[] | undefined;
+  /** The note about `lost` work went into a prompt the runtime took: it is not said again. */
+  lostTold?: (() => void) | undefined;
+  /** The runtime's background work changed (`background()`): told with all of it as it is now. */
+  backgroundChanged?:
+    | ((tasks: readonly RuntimeBackgroundTask[]) => void)
+    | undefined;
   warn: (message: string) => void;
 }
+
+/** One of the runtime's tasks while it runs, as the delegate keeps it. */
+interface TrackedTask {
+  name: string;
+  startedAt: number;
+  status: RuntimeBackgroundTask["status"];
+  detail: string | undefined;
+  /** It runs without holding the call that started it: work that outlives the turn. */
+  background: boolean;
+  /** The runtime's own housekeeping, not the agent's work. */
+  ambient: boolean;
+}
+
+/**
+ * What the agent is told at its next prompt about background work that died with the runtime's
+ * process: it did not finish, and nothing will say it did.
+ */
+export function lostBackgroundNote(
+  tasks: readonly Pick<RuntimeBackgroundTask, "name">[],
+  cause: LostCause,
+): string {
+  const names = tasks.map((task) => `- ${task.name}`).join("\n");
+  const why =
+    cause === "restart"
+      ? "The host restarted while you had work running in the background, and that work was lost with the restart"
+      : "Your runtime's process ended while you had work running in the background, and that work was lost with it";
+  return (
+    `<system-notice>\n${why}: it did not finish, and no notification about it will come.\n` +
+    `${names}\nIf you still need what it was doing, run it again.\n</system-notice>`
+  );
+}
+
+/** What took background work down: the host's restart, or the runtime's process alone. */
+export type LostCause = "restart" | "exit";
 
 /** What a runtime session is opened on. */
 interface Settings {
@@ -99,10 +175,55 @@ interface Opened extends Settings {
   prompted: boolean;
 }
 
+/** What a task is called: the runtime's description of it, else its kind. */
+function nameOf(event: Extract<Event, { kind: "task_started" }>): string {
+  const description = event.description?.trim();
+  if (description !== undefined && description !== "") return description;
+  return event.nativeType ?? event.taskType;
+}
+
 /** The text and images of the messages that start a prompt. */
 interface Input {
   text: string;
   images: { data: string; mimeType: string }[];
+}
+
+/**
+ * The runtimes that keep a conversation's appended prompt across a resume, through compaction
+ * too, and refuse it given again (Grok Build 1.0.89: "Omit appendSystemPrompt to retain the saved
+ * append"; Factory Droid: `droid.load_session` takes no system prompt). oar says so only when the
+ * session opens, not in `resumedSessionOptions`, so they are named here. A resumed conversation
+ * keeps the words it started with.
+ */
+const KEEPS_APPEND_ON_RESUME: ReadonlySet<RuntimeId> = new Set([
+  "grok",
+  "factory",
+]);
+
+/** Whether an MCP server carries a credential, as oar reads one: a stdio env, http headers. */
+function carriesCredentials(server: McpServer): boolean {
+  const values = "type" in server ? server.headers : server.env;
+  return values !== undefined && Object.keys(values).length > 0;
+}
+
+/** The bearer token from `serveMcpTools`'s Authorization header, if any. */
+function bearerTokenOf(server: HostToolServer): string | undefined {
+  const header = (
+    server.headers?.Authorization ?? server.headers?.authorization
+  )?.trim();
+  if (header === undefined || !/^bearer\s/iu.test(header)) return undefined;
+  const token = header.slice(6).trim();
+  return token === "" ? undefined : token;
+}
+
+/** Whether a resume failure means the runtime does not recognize or list the session id. */
+function isUnlistedResumeError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "SessionNotFoundError") return true;
+  return (
+    (error instanceof ResumeCwdError || error.name === "ResumeCwdError") &&
+    (error as { reason?: unknown }).reason === "not_listed"
+  );
 }
 
 function inputOf(messages: readonly AgentMessage[]): Input {
@@ -228,21 +349,37 @@ export class OarDelegate implements RunDelegate {
   /** Stops waiting for the compaction in flight. */
   #compactWait: AbortController | undefined;
   #disposed = false;
+  /**
+   * The runtime's tasks still running (a background shell, a subagent): they live in its process.
+   * Each says whether it runs in the background, and whether it is the runtime's own housekeeping.
+   */
+  readonly #tasks = new Map<string, TrackedTask>();
+  /** Background work that died before it ended, for the next prompt to tell (`lostBackgroundNote`). */
+  #lostWork: { tasks: RuntimeBackgroundTask[]; cause: LostCause }[];
+  /** The release in flight: an open waits for the old process to be gone. */
+  #releasing: Promise<void> | undefined;
+  /** When this session last did something: a run, a compaction, a runtime event. */
+  #lastActive = Date.now();
 
   constructor(options: OarDelegateOptions) {
     this.#options = options;
     this.#resume = options.resume;
+    this.#lostWork =
+      options.lost === undefined || options.lost.length === 0
+        ? []
+        : [{ tasks: [...options.lost], cause: "restart" }];
     this.#host = new HostTools({
       offered: options.hostTools,
       call: async (name, input) => {
         const run = this.#run;
         const calls = this.#calls;
         if (run === undefined || calls === undefined) return NO_RUN;
-        const raw = await run.executeTool(name, input, {
+        const cleanInput = this.#cleanToolInput(run, name, input);
+        const raw = await run.executeTool(name, cleanInput, {
           toolCallId: `mcp-${crypto.randomUUID()}`,
         });
         const { result, details } = hostResultOf(name, raw);
-        calls.answered(name, input, result.content, details);
+        calls.answered(name, cleanInput, result.content, details);
         return result;
       },
     });
@@ -252,29 +389,33 @@ export class OarDelegate implements RunDelegate {
     if (this.#disposed)
       return { status: "failed", error: "the session is closed" };
     this.#run = context;
+    this.#lastActive = Date.now();
     try {
       // A compaction holds the runtime's input: a prompt now would be refused.
       await until(this.#compacting, context.signal);
       if (context.signal.aborted) return { status: "aborted" };
       const settings = this.#settings(context.config());
-      const opened = await this.#ensure(context, settings);
+      let opened = await this.#ensure(context, settings);
+      /** Whether the runtime's session was reopened for a prompt it no longer had a session for. */
+      let reopened = false;
       // The effort the runtime session was opened with is what this run hands it.
       context.recordThinking(opened.effort);
       // The host's tools as they are now: a set that changed since the last run is served anew.
       await this.#host.refresh(context);
-      this.#calls = new HostCalls(this.#options.runtime, this.#host.names);
-      const translator = new Translator(
-        context,
-        {
-          provider: this.#options.runtime,
-          model:
-            settings.model ??
-            opened.session.model().value ??
-            this.#options.runtime,
-        },
-        this.#charged,
-        this.#calls,
-      );
+      const calls = new HostCalls(this.#options.runtime, this.#host.names);
+      this.#calls = calls;
+      const translatorFor = (session: Session) =>
+        new Translator(
+          context,
+          {
+            provider: this.#options.runtime,
+            model:
+              session.model().value ?? settings.model ?? this.#options.runtime,
+          },
+          this.#charged,
+          calls,
+        );
+      let translator = translatorFor(opened.session);
       let input = joined([
         ...this.#undelivered.splice(0),
         inputOf(context.opening),
@@ -287,16 +428,35 @@ export class OarDelegate implements RunDelegate {
         if (adopted !== undefined) start = { adopt: adopted };
         else if (isEmpty(input)) return { status: "completed" };
         else {
-          start = { prompt: this.#introduced(opened, input) };
+          start = {
+            prompt: this.#introduced(opened, this.#withLostWork(input)),
+          };
           input = { text: "", images: [] };
         }
-        const outcome = await this.#turn(
+        const turn = await this.#turn(
           opened.session,
           translator,
           start,
           context,
         );
         this.#charged = translator.charged;
+        if (turn === "gone" && !reopened && !context.signal.aborted) {
+          // The runtime lost the session under its process (Codex: `thread not found`) and the
+          // prompt came back: resume the conversation in a new process and prompt it again.
+          reopened = true;
+          opened = await this.#ensure(context, settings);
+          translator = translatorFor(opened.session);
+          input = joined([...this.#undelivered.splice(0), input]);
+          continue;
+        }
+        const outcome: TurnOutcome =
+          turn === "gone"
+            ? {
+                kind: "failed",
+                failure: "unknown",
+                reason: `${this.#options.runtime} no longer has this session`,
+              }
+            : turn;
         if (outcome.kind !== "completed") {
           // What was not prompted yet waits for the next run.
           if (!isEmpty(input)) this.#undelivered.unshift(input);
@@ -321,6 +481,7 @@ export class OarDelegate implements RunDelegate {
     } finally {
       this.#run = undefined;
       this.#calls = undefined;
+      this.#lastActive = Date.now();
       // A turn the runtime began as this run was ending gets a run of its own.
       if (this.#adopted !== undefined) this.#wake();
     }
@@ -329,6 +490,19 @@ export class OarDelegate implements RunDelegate {
   /** Ask the host for a run to follow the turn the runtime began, while nothing has taken it. */
   #wake(): void {
     this.#options.wake?.(() => this.#adopted !== undefined && !this.#disposed);
+  }
+
+  /**
+   * Background work that died first: the prompt opens with a note saying so. Once in a prompt the
+   * note is the prompt's, kept with it if the runtime does not take it (`#undelivered`).
+   */
+  #withLostWork(input: Input): Input {
+    if (this.#lostWork.length === 0) return input;
+    const notes = this.#lostWork
+      .splice(0)
+      .map(({ tasks, cause }) => lostBackgroundNote(tasks, cause));
+    this.#options.lostTold?.();
+    return { ...input, text: [...notes, input.text].join("\n\n") };
   }
 
   /** The agent's words go with the first prompt a runtime that took no system prompt hears. */
@@ -347,16 +521,216 @@ export class OarDelegate implements RunDelegate {
    * Between runs, the runtime is watched: the first sign of a root turn nobody prompted marks
    * where it began and asks for a run to follow it. A turn of this delegate's hears its own.
    */
-  #watch(session: Session): void {
+  #watch(session: Session, emit: RunDelegateContext["emit"]): void {
     this.#unwatch?.();
+    // A new process: what ran in the one before it ended with it.
+    this.#dropTasks();
     this.#unwatch = session.events((event: Event) => {
-      if (this.#following || this.#adopted !== undefined) return;
       if (this.#opened?.session !== session) return;
+      this.#lastActive = Date.now();
+      this.#track(event);
+      if (event.kind === "exited") {
+        // Between runs nobody else hears it: without this, every later run would prompt a dead one.
+        if (!this.#following) this.#lost(session);
+        return;
+      }
+      // A compaction is a turn of the runtime's too (`turn_active` for its request): not one to follow.
+      if (
+        this.#following ||
+        this.#adopted !== undefined ||
+        this.#compacting !== undefined
+      )
+        return;
       if (event.sessionId !== session.id || event.agentPath.length > 0) return;
+      if (
+        event.kind === "compaction_started" ||
+        event.kind === "compaction_ended"
+      )
+        emit("compaction:runtime", runtimeCompaction(event));
+      if (
+        event.kind === "compaction_started" ||
+        event.kind === "compaction_ended" ||
+        event.kind === "model"
+      ) {
+        emit("context:invalidated", {
+          reason: event.kind === "model" ? "model" : "compacted",
+          at: event.receivedAt,
+          nativeSessionId: session.id,
+          ...(event.kind === "model" ? { model: event.model } : {}),
+          ...(event.kind === "compaction_ended" && event.outcome === "completed"
+            ? { compactedAt: event.receivedAt }
+            : {}),
+        });
+      }
       if (!TURN_SIGNS.has(event.kind)) return;
       this.#adopted = event.seq;
       this.#wake();
     });
+  }
+
+  /** Which of the runtime's tasks are running: a release would end them. */
+  #track(event: Event): void {
+    const counted = (task: TrackedTask | undefined) =>
+      task !== undefined && task.background && !task.ambient;
+    if (event.kind === "task_started") {
+      const task: TrackedTask = {
+        name: nameOf(event),
+        startedAt: event.receivedAt,
+        status: "running",
+        detail: undefined,
+        background: event.background === true,
+        ambient: event.ambient === true,
+      };
+      this.#tasks.set(event.taskId, task);
+      if (counted(task)) this.#backgroundChanged();
+    } else if (event.kind === "task_ended") {
+      const task = this.#tasks.get(event.taskId);
+      this.#tasks.delete(event.taskId);
+      if (counted(task)) this.#backgroundChanged();
+    } else if (event.kind === "task_updated") {
+      const task = this.#tasks.get(event.taskId);
+      if (
+        event.status !== undefined &&
+        event.status !== "running" &&
+        event.status !== "pending" &&
+        event.status !== "paused"
+      ) {
+        this.#tasks.delete(event.taskId);
+        if (counted(task)) this.#backgroundChanged();
+        return;
+      }
+      if (task === undefined) return;
+      const before = counted(task);
+      if (event.status !== undefined) task.status = event.status;
+      if (event.description !== undefined) task.detail = event.description;
+      // A command moved to the background while it ran (Claude Code's ctrl+b).
+      if (event.background !== undefined) task.background = event.background;
+      if (before || counted(task)) this.#backgroundChanged();
+    }
+  }
+
+  /** The process the tasks ran in is gone, and they with it: kept to tell the next prompt. */
+  #dropTasks(): void {
+    // A session let go for good says nothing more: what its row says is what a reopen finds lost.
+    if (this.#disposed) return;
+    const tasks = this.backgroundTasks();
+    this.#tasks.clear();
+    if (tasks.length === 0) return;
+    this.#lostWork.push({ tasks, cause: "exit" });
+    this.#backgroundChanged();
+  }
+
+  #backgroundChanged(): void {
+    if (this.#disposed) return;
+    this.#options.backgroundChanged?.(this.backgroundTasks());
+  }
+
+  /**
+   * How many tasks the runtime runs in the background for the agent, not for itself: work that
+   * outlives the turn that started it, and whose end the runtime answers with a turn of its own.
+   */
+  background(): number {
+    let count = 0;
+    for (const task of this.#tasks.values())
+      if (task.background && !task.ambient) count += 1;
+    return count;
+  }
+
+  /** Those tasks (`background`), each as it is now, oldest first. */
+  backgroundTasks(): RuntimeBackgroundTask[] {
+    const tasks: RuntimeBackgroundTask[] = [];
+    for (const [id, task] of this.#tasks)
+      if (task.background && !task.ambient)
+        tasks.push({
+          id,
+          name: task.name,
+          startedAt: task.startedAt,
+          status: task.status,
+          ...(task.detail === undefined ? {} : { detail: task.detail }),
+        });
+    return tasks;
+  }
+
+  /**
+   * Ask the runtime to stop one of its background tasks (`backgroundTasks`), leaving its turn and
+   * its other tasks alone. The answer is the runtime's acknowledgement; the task's end comes as
+   * its own event, and with it the change in what the session is pending on.
+   */
+  async stopTask(taskId: string): Promise<RuntimeTaskStop> {
+    const task = this.#tasks.get(taskId);
+    if (task === undefined || !task.background || task.ambient)
+      return { stopped: false, reason: `no such background task: ${taskId}` };
+    const session = this.#opened?.session;
+    if (session === undefined)
+      return { stopped: false, reason: "the runtime is not running" };
+    if (session.stopTask === undefined)
+      return {
+        stopped: false,
+        reason: `${this.#options.runtime} cannot stop one task on its own`,
+      };
+    const outcome = await session.stopTask(taskId);
+    return outcome.kind === "accepted"
+      ? { stopped: true }
+      : { stopped: false, reason: outcome.reason };
+  }
+
+  /** Whether a runtime process is up for this session, and when the session last did anything. */
+  residency(): { resident: boolean; lastActive: number } {
+    return {
+      resident: this.#opened !== undefined || this.#opening !== undefined,
+      lastActive: this.#lastActive,
+    };
+  }
+
+  /**
+   * Let the runtime's process go while nothing is under way, keeping the conversation: the next
+   * run resumes it, as after a restart. Answers whether it was let go.
+   */
+  async release(): Promise<boolean> {
+    const opened = this.#opened;
+    // Background work keeps the session pending: it lives in this process, and its end is a turn
+    // the runtime opens here. Never let that process go under it.
+    if (this.background() > 0) return false;
+    if (
+      opened === undefined ||
+      this.#disposed ||
+      this.#opening !== undefined ||
+      this.#releasing !== undefined ||
+      this.#run !== undefined ||
+      this.#compacting !== undefined ||
+      this.#following ||
+      this.#adopted !== undefined ||
+      // A foreground task or the runtime's own housekeeping would die with the process too.
+      this.#tasks.size > 0 ||
+      opened.session.status().value.kind !== "idle"
+    )
+      return false;
+    this.#opened = undefined;
+    this.#unwatch?.();
+    this.#unwatch = undefined;
+    this.#resume = opened.session.id;
+    this.#releasing = opened.session
+      .dispose()
+      .catch(() => undefined)
+      .finally(() => {
+        this.#releasing = undefined;
+      });
+    await this.#releasing;
+    return true;
+  }
+
+  /** Whether this runtime declares a way to compact on demand; `reason` is its own word when not. */
+  manualCompaction(): { supported: boolean; reason?: string } {
+    const { runtime: id, catalog } = this.#options;
+    let declared: ReturnType<RuntimeCatalog["runtime"]>["manualCompaction"];
+    try {
+      declared = catalog.runtime(id).manualCompaction;
+    } catch {
+      return { supported: false };
+    }
+    return declared?.kind === "unsupported"
+      ? { supported: false, reason: declared.reason }
+      : { supported: true };
   }
 
   /**
@@ -389,6 +763,7 @@ export class OarDelegate implements RunDelegate {
     this.#compacting = this.#compact(config, opened, wait.signal)
       .then(report)
       .finally(() => {
+        this.#lastActive = Date.now();
         this.#compacting = undefined;
         this.#compactWait = undefined;
       });
@@ -402,6 +777,7 @@ export class OarDelegate implements RunDelegate {
   ): Promise<Pick<RuntimeCompaction, "outcome" | "reason">> {
     let session = opened?.session;
     try {
+      await this.#releasing;
       session ??= await this.#openForCompaction(config);
       if (session.compact === undefined) return { outcome: "unsupported" };
       return compactionOf(
@@ -409,8 +785,7 @@ export class OarDelegate implements RunDelegate {
       );
     } catch (error) {
       // The conversation is gone: the next run starts a new one, and there is nothing to compact.
-      if ((error as Error).name === "SessionNotFoundError")
-        return { outcome: "empty" };
+      if (isUnlistedResumeError(error)) return { outcome: "empty" };
       return {
         outcome: "failed",
         reason: error instanceof Error ? error.message : String(error),
@@ -423,11 +798,17 @@ export class OarDelegate implements RunDelegate {
   /** The conversation on this delegate's runtime, for a compaction and nothing after it. */
   async #openForCompaction(config: KernelConfig): Promise<Session> {
     const { runtime: id, catalog } = this.#options;
+    const installation = await catalog.installation(id);
     return await catalog
       .runtime(id)
       .session(
-        await catalog.installation(id),
-        this.#sessionOptions(this.#settings(config), this.#resume, []),
+        installation,
+        this.#sessionOptions(
+          this.#settings(config),
+          this.#resume,
+          [],
+          this.#refused(installation),
+        ),
       );
   }
 
@@ -435,6 +816,7 @@ export class OarDelegate implements RunDelegate {
     this.#disposed = true;
     this.#compactWait?.abort();
     await this.#compacting;
+    await this.#releasing;
     const opened =
       this.#opened ?? (await this.#opening?.catch(() => undefined));
     this.#opened = undefined;
@@ -455,7 +837,10 @@ export class OarDelegate implements RunDelegate {
     const listed = catalog
       .peek(runtime)
       ?.models.find((entry) => entry.id === model);
-    return { model, effort: effortFor(config.thinkingLevel, listed?.efforts) };
+    return {
+      model,
+      effort: effortFor(config.thinkingLevel, listedEfforts(listed)),
+    };
   }
 
   /** The runtime session for these settings: the open one, or one (re)opened for them. */
@@ -479,23 +864,61 @@ export class OarDelegate implements RunDelegate {
       this.#resume = current.session.id;
       await current.session.dispose().catch(() => undefined);
     }
+    // A process being let go still holds the conversation: the next one waits for it to be gone.
+    await this.#releasing;
+    if (this.#opened !== undefined)
+      return await this.#ensure(context, settings);
     this.#opening = this.#open(context, settings);
     try {
       this.#opened = await this.#opening;
-      this.#watch(this.#opened.session);
+      this.#watch(this.#opened.session, context.emit);
       return this.#opened;
     } finally {
       this.#opening = undefined;
     }
   }
 
+  /**
+   * The options this installation of the runtime refuses: what every version refuses, and what
+   * this version does (OpenCode v2 takes an appended prompt only from a given release on).
+   */
+  #refused(installation: AvailableInstallation): RefusedSessionOptions {
+    const { runtime, catalog } = this.#options;
+    return (
+      installedSessionCapabilities(catalog.runtime(runtime), installation)
+        .refusedSessionOptions ?? {}
+    );
+  }
+
   /** The agent's words as a system prompt, on a runtime that takes one. */
-  #systemPrompt(): string | undefined {
-    const { runtime, catalog, agentPrompt } = this.#options;
-    return catalog.runtime(runtime).refusedSessionOptions
-      ?.appendSystemPrompt === undefined
-      ? agentPrompt()
+  #systemPrompt(refused: RefusedSessionOptions): string | undefined {
+    return refused.appendSystemPrompt === undefined
+      ? this.#options.agentPrompt()
       : undefined;
+  }
+
+  /**
+   * Antigravity adds `toolSummary` to every session MCP call; strip it when the host tool's
+   * parameter schema does not declare it so strict (`additionalProperties: false`) validators
+   * accept the call.
+   */
+  #cleanToolInput(
+    run: RunDelegateContext,
+    name: string,
+    input: Readonly<Record<string, unknown>>,
+  ): Readonly<Record<string, unknown>> {
+    if (this.#options.runtime !== "antigravity" || !("toolSummary" in input))
+      return input;
+    const tool = run.tools().find((entry) => entry.name === name);
+    const properties = (
+      tool as
+        | { parameters?: { properties?: Record<string, unknown> } }
+        | undefined
+    )?.parameters?.properties;
+    if (properties !== undefined && "toolSummary" in properties) return input;
+    const copy: Record<string, unknown> = { ...input };
+    delete copy.toolSummary;
+    return copy;
   }
 
   /** What a runtime session opens with. */
@@ -503,9 +926,14 @@ export class OarDelegate implements RunDelegate {
     { model, effort }: Settings,
     resume: string | undefined,
     mcpServers: readonly McpServer[],
+    refused: RefusedSessionOptions,
+    env?: Readonly<Record<string, string>>,
   ): SessionOptions {
     const { launchArgs } = this.#options;
-    const systemPrompt = this.#systemPrompt();
+    const systemPrompt =
+      resume !== undefined && KEEPS_APPEND_ON_RESUME.has(this.#options.runtime)
+        ? undefined
+        : this.#systemPrompt(refused);
     return {
       cwd: this.#options.cwd,
       ...(model === undefined ? {} : { model }),
@@ -513,11 +941,15 @@ export class OarDelegate implements RunDelegate {
       ...(resume === undefined ? {} : { resume }),
       // Told on every open, resumed or not: a resumed conversation that was not told keeps the
       // prompt only until its next compaction (`resumedSessionOptions`), and then forgets it.
+      // Not on a runtime that keeps it itself and refuses it again (`KEEPS_APPEND_ON_RESUME`).
       ...(systemPrompt === undefined
         ? {}
         : { appendSystemPrompt: systemPrompt }),
       ...(mcpServers.length === 0 ? {} : { mcpServers }),
-      ...(launchArgs === undefined || launchArgs.length === 0
+      ...(env === undefined || Object.keys(env).length === 0 ? {} : { env }),
+      ...(launchArgs === undefined ||
+      launchArgs.length === 0 ||
+      refused.launchArgs !== undefined
         ? {}
         : { launchArgs }),
     };
@@ -530,43 +962,161 @@ export class OarDelegate implements RunDelegate {
     const { runtime: id, catalog } = this.#options;
     const runtime = catalog.runtime(id);
     const installation = await catalog.installation(id);
-    const refused = runtime.refusedSessionOptions?.mcpServers !== undefined;
-    const served = refused ? undefined : await this.#host.serve(context);
+    const refusals = this.#refused(installation);
+    // A runtime that refuses credentials on `mcpServers` (Antigravity keeps an entry's env and
+    // headers in plain text in its conversation database) gets credential-free stdio MCP bridge
+    // entries for host tools and credentialed plugins, passing URLs/headers/env via
+    // `SessionOptions.env`.
+    const noServers = refusals.mcpServers !== undefined;
+    const noCredentials = refusals.mcpServerCredentials !== undefined;
+    const canBridge = noCredentials && refusals.env === undefined;
+    const bridgeLauncher = canBridge
+      ? (this.#options.mcpBridge ?? defaultMcpBridge())
+      : undefined;
+    const bridgeEnv: Record<string, string> = {};
+    let hostServer: McpServer | undefined;
+    if (!noServers) {
+      if (!noCredentials) {
+        hostServer = await this.#host.serve(context);
+      } else if (bridgeLauncher !== undefined) {
+        const served = await this.#host.serve(context);
+        if (served !== undefined) {
+          const token = bearerTokenOf(served);
+          if (token !== undefined) {
+            hostServer = {
+              name: HOST_SERVER,
+              command: bridgeLauncher.command,
+              ...(bridgeLauncher.args === undefined ||
+              bridgeLauncher.args.length === 0
+                ? {}
+                : { args: [...bridgeLauncher.args] }),
+            };
+            bridgeEnv[HOST_MCP_URL_ENV] = served.url;
+            bridgeEnv[HOST_MCP_TOKEN_ENV] = token;
+          } else {
+            hostServer = served;
+          }
+        }
+      } else {
+        this.#options.warn(
+          `[eta-runtime-oar] ${id} refuses MCP credentials and SessionOptions.env; host tools left out`,
+        );
+      }
+    }
     const plugins = this.#options.mcpServers ?? [];
-    if (refused && plugins.length > 0)
+    const taken: McpServer[] = [];
+    const left: McpServer[] = [];
+    if (noServers) {
+      left.push(...plugins);
+    } else if (!noCredentials) {
+      taken.push(...plugins);
+    } else if (bridgeLauncher !== undefined) {
+      let httpIndex = 0;
+      let stdioIndex = 0;
+      for (const server of plugins) {
+        if (!carriesCredentials(server)) {
+          taken.push(server);
+          continue;
+        }
+        const bridged =
+          "type" in server
+            ? bridgeHttpMcpServer(bridgeLauncher, server, httpIndex++)
+            : bridgeStdioMcpServer(bridgeLauncher, server, stdioIndex++);
+        taken.push(bridged.server);
+        Object.assign(bridgeEnv, bridged.env);
+      }
+    } else {
+      for (const server of plugins) {
+        if (carriesCredentials(server)) left.push(server);
+        else taken.push(server);
+      }
+    }
+    if (left.length > 0)
       this.#options.warn(
-        `[eta-runtime-oar] ${id} takes no MCP servers; ${plugins.map((server) => server.name).join(", ")} left out`,
+        `[eta-runtime-oar] ${id} takes no MCP servers${noServers ? "" : " that carry credentials"}; ${left.map((server) => server.name).join(", ")} left out`,
       );
-    const mcpServers = refused
-      ? []
-      : [...(served === undefined ? [] : [served]), ...plugins];
-    const options = (resume: string | undefined): SessionOptions =>
-      this.#sessionOptions(settings, resume, mcpServers);
+    const mcpServers = [
+      ...(hostServer === undefined ? [] : [hostServer]),
+      ...taken,
+    ];
+    if (
+      refusals.launchArgs !== undefined &&
+      this.#options.launchArgs !== undefined &&
+      this.#options.launchArgs.length > 0
+    ) {
+      this.#options.warn(
+        `[eta-runtime-oar] ${id} refuses launchArgs; launch arguments left out`,
+      );
+    }
+    const env = Object.keys(bridgeEnv).length === 0 ? undefined : bridgeEnv;
+    let effectiveRefusals = refusals;
+    const openSession = async (
+      resume: string | undefined,
+    ): Promise<Session> => {
+      try {
+        return await runtime.session(
+          installation,
+          this.#sessionOptions(
+            settings,
+            resume,
+            mcpServers,
+            effectiveRefusals,
+            env,
+          ),
+        );
+      } catch (error) {
+        const isAppendRefusal =
+          error instanceof Error &&
+          (error instanceof UnsupportedOptionError ||
+            error.name === "UnsupportedOptionError") &&
+          (error as { option?: unknown }).option === "appendSystemPrompt";
+        if (
+          isAppendRefusal &&
+          effectiveRefusals.appendSystemPrompt === undefined &&
+          this.#systemPrompt(effectiveRefusals) !== undefined &&
+          !(resume !== undefined && KEEPS_APPEND_ON_RESUME.has(id))
+        ) {
+          effectiveRefusals = {
+            ...effectiveRefusals,
+            appendSystemPrompt: error.message,
+          };
+          return await runtime.session(
+            installation,
+            this.#sessionOptions(
+              settings,
+              resume,
+              mcpServers,
+              effectiveRefusals,
+              env,
+            ),
+          );
+        }
+        throw error;
+      }
+    };
     let session: Session;
     try {
-      session = await runtime.session(installation, options(this.#resume));
+      session = await openSession(this.#resume);
     } catch (error) {
-      if (
-        this.#resume === undefined ||
-        (error as Error).name !== "SessionNotFoundError"
-      )
+      if (this.#resume === undefined || !isUnlistedResumeError(error))
         throw error;
       this.#options.warn(
         `[eta-runtime-oar] ${id} session ${this.#resume} is gone; starting a new one`,
       );
       this.#resume = undefined;
-      session = await runtime.session(installation, options(undefined));
+      effectiveRefusals = refusals;
+      session = await openSession(undefined);
     }
     const resumed = this.#resume !== undefined;
     this.#resume = session.id;
     // A new runtime session counts its usage from zero.
     this.#charged = undefined;
-    this.#options.remember(session.id);
+    await this.#options.remember(session.id);
     return {
       session,
       ...settings,
       // A resumed conversation already heard who it is.
-      prompted: this.#systemPrompt() !== undefined || resumed,
+      prompted: this.#systemPrompt(effectiveRefusals) !== undefined || resumed,
     };
   }
 
@@ -617,13 +1167,24 @@ export class OarDelegate implements RunDelegate {
     translator: Translator,
     start: TurnStart,
     context: RunDelegateContext,
-  ): Promise<TurnOutcome> {
+  ): Promise<TurnOutcome | "gone"> {
+    const model = session.model().value;
+    if (model !== null)
+      context.emit("context:invalidated", {
+        reason: "model",
+        model,
+        nativeSessionId: session.id,
+        runId: context.runId,
+        at: Date.now(),
+      });
     const prompt =
       "prompt" in start
         ? await this.#deliverable(session, start.prompt)
         : undefined;
     // The steers in flight, one after another; each ends when its fate is known.
     let steering: Promise<void> = Promise.resolve();
+    /** The runtime no longer has the session: the prompt was handed back. */
+    let gone = false;
     this.#following = true;
     const outcome = await new Promise<TurnOutcome>((resolve) => {
       let settled = false;
@@ -633,6 +1194,8 @@ export class OarDelegate implements RunDelegate {
       let ended: TurnOutcome | undefined;
       /** The seq of the turn's end: only what rides with it (its usage) is still this turn's. */
       let endedAt: number | undefined;
+      let span: string | undefined;
+      let sequence = -1;
       const settle = (outcome: TurnOutcome): void => {
         if (settled) return;
         settled = true;
@@ -649,12 +1212,37 @@ export class OarDelegate implements RunDelegate {
       const inputId = crypto.randomUUID();
       offs.push(
         // Observers hear a record in the order they came, and a call's name can be in its frame.
-        session.rawEvents((record) => this.#calls?.see(record)),
+        session.rawEvents((record) => {
+          this.#calls?.see(record);
+          if (
+            !settled &&
+            endedAt === undefined &&
+            record.sessionId === session.id
+          )
+            translator.seeRaw(record);
+        }),
         session.events(
           (event: Event) => {
             if (settled) return;
             // Once the turn has ended, what follows is the runtime's next turn, the watcher's to hear.
             if (endedAt !== undefined && event.seq !== endedAt) return;
+            if (event.agentPath.length === 0) {
+              if (event.sessionId !== session.id || event.seq < sequence)
+                return;
+              sequence = event.seq;
+              if (event.kind === "turn_active") span = event.spanId;
+              // Codex names the native turn. Context cannot be attributed to an earlier span.
+              if (
+                (event.kind === "usage" ||
+                  event.kind === "model" ||
+                  event.kind === "compaction_started" ||
+                  event.kind === "compaction_ended") &&
+                event.spanId !== undefined &&
+                event.spanId !== span &&
+                (span !== undefined || this.#options.runtime === "codex")
+              )
+                return;
+            }
             translator.see(event);
             if (event.agentPath.length > 0) return;
             if (event.kind === "turn_ended") {
@@ -676,7 +1264,14 @@ export class OarDelegate implements RunDelegate {
                 failure: "runtime_exited",
                 reason: `${this.#options.runtime} exited${event.code === null ? "" : ` with code ${event.code}`}${event.reason === undefined ? "" : `: ${event.reason}`}`,
               });
+            } else if (event.kind === "input_handled") {
+              // The runtime handled the prompt itself (a Pi extension's input handler) and began
+              // no turn for it: there is no end to wait for. A run it started is a turn of its own.
+              if (event.inputId === inputId)
+                setTimeout(settle, 0, { kind: "completed" });
             } else if (event.kind === "input_dropped") {
+              // Every input here is given an id; one named only by its request is someone else's.
+              if (event.inputId === undefined) return;
               const dropped = accepted.get(event.inputId);
               if (dropped !== undefined) {
                 // It comes back to us, and may have been all a finished turn was waiting for.
@@ -772,9 +1367,20 @@ export class OarDelegate implements RunDelegate {
               this.#undelivered.unshift(input);
               return;
             }
+            if (result.code === "session_not_found") {
+              gone = true;
+              this.#undelivered.unshift(input);
+              this.#lost(session);
+              settle({
+                kind: "failed",
+                failure: "unknown",
+                reason: result.reason,
+              });
+              return;
+            }
             settle({
               kind: "failed",
-              failure: "invalid_request",
+              failure: result.failure ?? "invalid_request",
               reason: `${result.code}: ${result.reason}`,
             });
           },
@@ -788,7 +1394,7 @@ export class OarDelegate implements RunDelegate {
     });
     // A steer still on its way may yet come back: the caller reads what did.
     await steering;
-    return outcome;
+    return gone ? "gone" : outcome;
   }
 
   /** The runtime process is gone: the next run opens it again, resuming the conversation. */
@@ -796,6 +1402,9 @@ export class OarDelegate implements RunDelegate {
     if (this.#opened?.session !== session) return;
     this.#opened = undefined;
     this.#resume = session.id;
+    this.#dropTasks();
+    this.#unwatch?.();
+    this.#unwatch = undefined;
     void session.dispose().catch(() => undefined);
   }
 }

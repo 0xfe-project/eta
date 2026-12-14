@@ -20,3 +20,11 @@ export {
   type RunOptions,
   type RunResult,
 } from "./system";
+export {
+  listTree,
+  mib,
+  readTreeFile,
+  type TreeEntry,
+  TreeError,
+  type TreeLimits,
+} from "./tree";

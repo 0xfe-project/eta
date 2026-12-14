@@ -1,5 +1,6 @@
 import type {
   MemberStatus,
+  MemberView,
   MessageKind,
   MessageStatus,
   MessageView,
@@ -16,7 +17,7 @@ import type {
 import type { Database } from "bun:sqlite";
 
 /** Statuses of a reply that has not ended. */
-const IN_FLIGHT: readonly MessageStatus[] = [
+export const IN_FLIGHT: readonly MessageStatus[] = [
   "queued",
   "working",
   "waiting_for_input",
@@ -100,6 +101,17 @@ export interface NewRow {
   rootMessageId?: string | null | undefined;
   replyToId?: string | null | undefined;
   data?: Record<string, unknown> | undefined;
+}
+
+export type HistoryAnchor =
+  | { kind: "newest" }
+  | { kind: "before" | "around" | "after"; seq: number };
+
+export interface HistoryPage {
+  messages: MessageView[];
+  hasMore: boolean;
+  hasNewer: boolean;
+  held: MessageView[];
 }
 
 export class Timeline {
@@ -271,6 +283,32 @@ export class Timeline {
     return changed === 0 ? undefined : this.get(id);
   }
 
+  /** All drafts still waiting for a decision, oldest first. */
+  pendingDrafts(): MessageView[] {
+    return this.#db
+      .query<Row, []>(
+        `SELECT * FROM message
+          WHERE kind = 'task_draft'
+            AND COALESCE(json_extract(data, '$.discarded'), 0) = 0
+          ORDER BY created_at, seq`,
+      )
+      .all()
+      .map(viewOf);
+  }
+
+  /** Drafts still waiting for a decision that were written at or before `cutoff`, oldest first. */
+  pendingDraftsBefore(cutoff: number): MessageView[] {
+    return this.#db
+      .query<Row, [number]>(
+        `SELECT * FROM message
+          WHERE kind = 'task_draft' AND created_at <= ?
+            AND COALESCE(json_extract(data, '$.discarded'), 0) = 0
+          ORDER BY created_at, seq`,
+      )
+      .all(cutoff)
+      .map(viewOf);
+  }
+
   /** The cards that show a task, one per conversation it was confirmed in. */
   cardsOf(taskId: string): MessageView[] {
     return this.#db
@@ -290,6 +328,25 @@ export class Timeline {
       )
       .all(messageId)
       .map(viewOf);
+  }
+
+  /** The proposal card row for a Captain operation in a conversation, if present. */
+  proposalRowOf(
+    conversationId: string,
+    operationId: string,
+  ): MessageView | undefined {
+    const row = this.#db
+      .query<Row, [string, string]>(
+        `SELECT * FROM message
+          WHERE conversation_id = ?
+            AND kind = 'system'
+            AND json_extract(data, '$.operationId') = ?
+            AND json_extract(data, '$.event') IN ('captain_proposal', 'captain_group_proposal', 'captain_agent_proposal')
+            AND json_extract(data, '$.held') IS NULL
+          ORDER BY seq DESC LIMIT 1`,
+      )
+      .get(conversationId, operationId);
+    return row === null ? undefined : viewOf(row);
   }
 
   /** The replies that have not ended: in one conversation, or everywhere. */
@@ -323,19 +380,144 @@ export class Timeline {
     beforeSeq: number | undefined,
     limit: number,
   ): { messages: MessageView[]; hasMore: boolean; held: MessageView[] } {
-    const rows = this.#db
+    const { messages, hasMore, held } = this.history(
+      conversationId,
+      beforeSeq === undefined
+        ? { kind: "newest" }
+        : { kind: "before", seq: beforeSeq },
+      limit,
+    );
+    return { messages, hasMore, held };
+  }
+
+  history(
+    conversationId: string,
+    anchor: HistoryAnchor,
+    limit: number,
+  ): HistoryPage {
+    const messages = this.#pageRows(conversationId, anchor, limit);
+    const { hasMore, hasNewer } = this.#flags(conversationId, anchor, messages);
+    return { messages, hasMore, hasNewer, held: this.held(conversationId) };
+  }
+
+  #flags(
+    conversationId: string,
+    anchor: HistoryAnchor,
+    messages: MessageView[],
+  ): { hasMore: boolean; hasNewer: boolean } {
+    const first = messages[0];
+    const last = messages.at(-1);
+    if (first === undefined || last === undefined)
+      return this.#emptyFlags(conversationId, anchor);
+    return {
+      hasMore: this.#hasVisible(conversationId, "<", first.seq),
+      hasNewer: this.#hasVisible(conversationId, ">", last.seq),
+    };
+  }
+
+  #emptyFlags(
+    conversationId: string,
+    anchor: HistoryAnchor,
+  ): { hasMore: boolean; hasNewer: boolean } {
+    switch (anchor.kind) {
+      case "newest":
+        return { hasMore: false, hasNewer: false };
+      case "before":
+        return {
+          hasMore: false,
+          hasNewer: this.#hasVisible(conversationId, ">=", anchor.seq),
+        };
+      case "after":
+        return {
+          hasMore: this.#hasVisible(conversationId, "<=", anchor.seq),
+          hasNewer: false,
+        };
+      case "around":
+        return {
+          hasMore: this.#hasVisible(conversationId, "<", anchor.seq),
+          hasNewer: this.#hasVisible(conversationId, ">", anchor.seq),
+        };
+    }
+  }
+
+  #pageRows(
+    conversationId: string,
+    anchor: HistoryAnchor,
+    limit: number,
+  ): MessageView[] {
+    switch (anchor.kind) {
+      case "newest":
+        return this.#rowsBefore(conversationId, Number.MAX_SAFE_INTEGER, limit);
+      case "before":
+        return this.#rowsBefore(conversationId, anchor.seq, limit);
+      case "after":
+        return this.#rowsAfter(conversationId, anchor.seq, limit);
+      case "around": {
+        const before = Math.floor((limit - 1) / 2);
+        const center = this.#visibleRow(conversationId, anchor.seq);
+        return [
+          ...this.#rowsBefore(conversationId, anchor.seq, before),
+          ...(center === undefined ? [] : [center]),
+          ...this.#rowsAfter(conversationId, anchor.seq, limit - 1 - before),
+        ];
+      }
+    }
+  }
+
+  #rowsBefore(
+    conversationId: string,
+    seq: number,
+    limit: number,
+  ): MessageView[] {
+    return this.#db
       .query<Row, [string, number, number]>(
         `SELECT * FROM message WHERE conversation_id = ? AND seq < ?
           AND json_extract(data, '$.held') IS NULL
           ORDER BY seq DESC LIMIT ?`,
       )
-      .all(conversationId, beforeSeq ?? Number.MAX_SAFE_INTEGER, limit + 1);
-    return {
-      messages: rows.slice(0, limit).reverse().map(viewOf),
-      hasMore: rows.length > limit,
-      // Written, but not in the conversation yet: the composer draws these above its box.
-      held: this.held(conversationId),
-    };
+      .all(conversationId, seq, limit)
+      .map(viewOf)
+      .reverse();
+  }
+
+  #rowsAfter(
+    conversationId: string,
+    seq: number,
+    limit: number,
+  ): MessageView[] {
+    return this.#db
+      .query<Row, [string, number, number]>(
+        `SELECT * FROM message WHERE conversation_id = ? AND seq > ?
+          AND json_extract(data, '$.held') IS NULL
+          ORDER BY seq ASC LIMIT ?`,
+      )
+      .all(conversationId, seq, limit)
+      .map(viewOf);
+  }
+
+  #visibleRow(conversationId: string, seq: number): MessageView | undefined {
+    const row = this.#db
+      .query<Row, [string, number]>(
+        `SELECT * FROM message WHERE conversation_id = ? AND seq = ?
+          AND json_extract(data, '$.held') IS NULL`,
+      )
+      .get(conversationId, seq);
+    return row === null ? undefined : viewOf(row);
+  }
+
+  #hasVisible(
+    conversationId: string,
+    comparison: "<" | "<=" | ">" | ">=",
+    seq: number,
+  ): boolean {
+    return (
+      this.#db
+        .query<{ seq: number }, [string, number]>(
+          `SELECT seq FROM message WHERE conversation_id = ? AND seq ${comparison} ?
+            AND json_extract(data, '$.held') IS NULL LIMIT 1`,
+        )
+        .get(conversationId, seq) !== null
+    );
   }
 
   /**
@@ -355,13 +537,13 @@ export class Timeline {
    * deletion from the record: the reply that was waiting on it goes too, or it would answer words
    * nobody says any more.
    */
-  recall(id: string): boolean {
+  recall(conversationId: string, id: string): boolean {
     return this.#db.transaction(() => {
       const held = this.#db
-        .query<Row, [string]>(
-          "SELECT * FROM message WHERE id = ? AND json_extract(data, '$.held') IS NOT NULL",
+        .query<Row, [string, string]>(
+          "SELECT * FROM message WHERE id = ? AND conversation_id = ? AND json_extract(data, '$.held') IS NOT NULL",
         )
-        .get(id);
+        .get(id, conversationId);
       if (held === null) return false;
       this.#db
         .query(
@@ -370,44 +552,6 @@ export class Timeline {
         .run(id);
       this.#db.query("DELETE FROM message WHERE id = ?").run(id);
       return true;
-    })();
-  }
-
-  /**
-   * A held message joins the turns in flight of `joining` instead of waiting for them to end: it
-   * stops being held, becomes a message of the conversation where it was written, and the replies
-   * those agents had queued for it go (the turn it joins is its answer). One transaction, and only
-   * while it is still held: undefined when a lane already took it, so it can never be said twice.
-   * `dropped` is the ids of the replies that went.
-   */
-  steerOut(
-    id: string,
-    joining: readonly string[],
-  ): { message: MessageView; dropped: string[] } | undefined {
-    return this.#db.transaction(() => {
-      const held = this.#db
-        .query<Row, [string]>(
-          "SELECT * FROM message WHERE id = ? AND json_extract(data, '$.held') IS NOT NULL",
-        )
-        .get(id);
-      if (held === null) return undefined;
-      const view = viewOf(held);
-      const dropped = this.repliesTo(id)
-        .filter(
-          (reply) =>
-            reply.status === "queued" && joining.includes(reply.agentId ?? ""),
-        )
-        .map((reply) => reply.id);
-      for (const reply of dropped)
-        this.#db.query("DELETE FROM message WHERE id = ?").run(reply);
-      const { held: _held, ...data } = view.data;
-      const woke = Array.isArray(data.woke) ? (data.woke as string[]) : [];
-      const message = this.setData(id, {
-        ...data,
-        woke: woke.filter((agentId) => !joining.includes(agentId)),
-        joined: [...joining],
-      })!;
-      return { message, dropped };
     })();
   }
 
@@ -456,6 +600,26 @@ export class Timeline {
       .get(conversationId, rootMessageId)!.n;
   }
 
+  /**
+   * How many rows a task posted in a conversation woke someone (`data.taskWake` is the task's id),
+   * since the user last wrote there and after `since` (ms; the user's last word on the task).
+   */
+  countTaskWakes(
+    conversationId: string,
+    taskId: string,
+    since: number,
+  ): number {
+    return this.#db
+      .query<{ n: number }, [string, string, string, number]>(
+        `SELECT COUNT(*) AS n FROM message
+          WHERE conversation_id = ? AND json_extract(data, '$.taskWake') = ?
+            AND seq > COALESCE(
+              (SELECT MAX(seq) FROM message WHERE conversation_id = ? AND author = 'user'), 0)
+            AND created_at > ?`,
+      )
+      .get(conversationId, taskId, conversationId, since)!.n;
+  }
+
   /** What a conversation list shows about a timeline. */
   digest(
     conversationId: string,
@@ -491,15 +655,29 @@ export class Timeline {
   }
 
   /** Where each agent stands in a conversation, by what it has in flight there. */
-  memberStatuses(conversationId: string): Map<string, MemberStatus> {
-    const statuses = new Map<string, MemberStatus>();
+  memberActivity(conversationId: string) {
+    const activity = new Map<
+      string,
+      Pick<MemberView, "status" | "activeReplyId">
+    >();
     for (const row of this.active(conversationId)) {
       if (row.agentId === null) continue;
-      const known = statuses.get(row.agentId);
-      if (known === undefined || rank(row.status) > rank(known))
-        statuses.set(row.agentId, row.status as MemberStatus);
+      const known = activity.get(row.agentId);
+      if (known && row.status === "queued") continue;
+      const status =
+        known && rank(known.status) > rank(row.status)
+          ? known.status
+          : (row.status as MemberStatus);
+      // Queued turns may follow the running one. Never choose between two live replies.
+      const target =
+        (!known || known.status === "queued") &&
+        (row.status === "working" || row.status === "waiting_for_input");
+      activity.set(
+        row.agentId,
+        target ? { status, activeReplyId: row.id } : { status },
+      );
     }
-    return statuses;
+    return activity;
   }
 
   /** What each agent is doing anywhere: waiting on the user outranks working. */
@@ -518,22 +696,29 @@ export class Timeline {
 
   /**
    * Replies a dead process left in flight end here: nothing is running them, so they can only be
-   * failures, and saying so is better than a row that says `working` forever. Returns the
-   * conversations that had one.
+   * failures, and saying so is better than a row that says `working` forever. One the user was
+   * stopping is what they asked for: it ends as stopped, with `stopNote` saying why it ended here.
+   * Returns the conversations that had one.
    */
-  failInterrupted(text: string): string[] {
+  failInterrupted(text: string, stopNote: string): string[] {
     const now = Date.now();
     const ids = new Set<string>();
     this.#db.transaction(() => {
       for (const row of this.active()) {
+        const stopped = row.status === "stopping";
         this.#db
           .query(
-            `UPDATE message SET status = 'failed', text = ?, data = ?, revision = revision + 1, updated_at = ?
+            `UPDATE message SET status = ?, text = ?, data = ?, revision = revision + 1, updated_at = ?
               WHERE id = ?`,
           )
           .run(
-            text,
-            JSON.stringify({ ...row.data, code: "restart" }),
+            stopped ? "stopped" : "failed",
+            stopped ? row.text : text,
+            JSON.stringify({
+              ...row.data,
+              code: "restart",
+              ...(stopped ? { stopNote } : {}),
+            }),
             now,
             row.id,
           );

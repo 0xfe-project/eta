@@ -3,6 +3,7 @@
  * publisher rule, the wire actions, and the pages served over HTTP with their capabilities.
  */
 import type {
+  ArtifactRef,
   ArtifactView,
   BoardTaskDetail,
   TaskCardData,
@@ -12,11 +13,21 @@ import { Buffer } from "node:buffer";
 import { createHmac } from "node:crypto";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { createRuntimeRegistry } from "@botiverse/oar";
+import { scriptedRuntime } from "@botiverse/oar/testing";
+import {
+  publishedRefs,
+  savedArtifacts,
+  savedSteps,
+  uniqueArtifactRefs,
+  withRealmCalls,
+} from "@eta/client-contracts";
+import { createOarRuntimes } from "@eta/runtime-oar";
 import { unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { PRINT_LISTENER } from "../src/artifacts/print";
 import { until } from "./support/client";
-import { call, say, scriptedModels } from "./support/models";
+import { call, gate, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
 type Call = ReturnType<typeof call>;
@@ -287,6 +298,149 @@ describe("publish_artifact", () => {
     );
     void made;
   });
+
+  it("records data.artifacts on finished chat reply rows and deduplicates with activity details", async () => {
+    const r = await room();
+    await r.write({ "site/index.html": "<h1>v1</h1>" });
+    await r.play("Ada", [
+      publish({ path: "site", title: "Deck" }),
+      publish({ path: "site", title: "Deck", artifactId: "Deck" }),
+    ]);
+    await until(() => list(r.w).length === 1);
+    const deck = list(r.w)[0]!;
+    const reply1 = r.w
+      .rows(r.group.id)
+      .filter((m) => m.author === "agent" && m.agentId === r.ada.id)
+      .at(-1)!;
+    expect(reply1.data.artifacts).toEqual([
+      {
+        id: `${reply1.id}:artifact:${deck.id}:1`,
+        artifactId: deck.id,
+        title: "Deck",
+        version: 1,
+      },
+      {
+        id: `${reply1.id}:artifact:${deck.id}:2`,
+        artifactId: deck.id,
+        title: "Deck",
+        version: 2,
+      },
+    ] satisfies ArtifactRef[]);
+
+    // Both savedArtifacts and publishedRefs agree, and uniqueArtifactRefs keeps one per (artifactId, version).
+    const fromDetails = publishedRefs(
+      withRealmCalls(
+        savedSteps({ thinking: reply1.thinking, data: reply1.data }),
+      ),
+    );
+    expect(fromDetails).toHaveLength(2);
+    const merged = uniqueArtifactRefs([
+      ...fromDetails,
+      ...savedArtifacts(reply1.data),
+    ]);
+    expect(merged).toHaveLength(2);
+    expect(merged.map((entry) => [entry.artifactId, entry.version])).toEqual([
+      [deck.id, 1],
+      [deck.id, 2],
+    ]);
+
+    // A follow-up turn that does not publish omits data.artifacts.
+    await r.play("Ada", []);
+    const reply2 = r.w
+      .rows(r.group.id)
+      .filter((m) => m.author === "agent" && m.agentId === r.ada.id)
+      .at(-1)!;
+    expect(reply2.id).not.toBe(reply1.id);
+    expect(reply2.data.artifacts).toBeUndefined();
+  });
+
+  it("records data.artifacts on chat reply rows even when an external runtime omits publish_artifact details from activity", async () => {
+    const { models } = scriptedModels(() => {
+      throw new Error("an eta model was asked");
+    });
+    const w = await world({
+      models,
+      tasks: { runs: false },
+      runtimes: createOarRuntimes({
+        registry: createRuntimeRegistry([
+          scriptedRuntime({
+            id: "claude",
+            turn: async (turn) => {
+              const server = turn.options.mcpServers?.find(
+                (entry) => entry.name === "eta",
+              );
+              if (server === undefined || !("url" in server))
+                throw new Error("expected eta MCP server");
+              await turn.tool("opaque_mcp_tool", "{}", async () => {
+                const response = await fetch(server.url, {
+                  method: "POST",
+                  headers: {
+                    ...server.headers,
+                    "content-type": "application/json",
+                    accept: "application/json, text/event-stream",
+                  },
+                  body: JSON.stringify({
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "tools/call",
+                    params: {
+                      name: "publish_artifact",
+                      arguments: { path: "dist", title: "Opaque Publish" },
+                    },
+                  }),
+                });
+                const payload = (await response.json()) as {
+                  result?: { content: { text?: string }[] };
+                };
+                return (
+                  payload.result?.content.map((p) => p.text ?? "").join("") ??
+                  ""
+                );
+              });
+              turn.say("Published via opaque runtime.");
+            },
+          }),
+        ]),
+      }),
+    });
+    const claude = await w.agent("Claude", {
+      runtime: "claude",
+      model: "claude:opus",
+    });
+    const project = await w.project();
+    await mkdir(join(project.path, "dist"), { recursive: true });
+    await writeFile(join(project.path, "dist", "index.html"), "<h1>ok</h1>");
+    const group = await w.group(project.id, [claude.id]);
+    await w.watch(group.id);
+    w.client.subscribe("artifacts");
+
+    const sent = await w.send(group.id, "publish now", {
+      mentions: [claude.id],
+    });
+    const reply = await w.settled(group.id, sent.replies[0]!.id);
+    expect(reply.status).toBe("done");
+    await until(() => list(w).length === 1);
+    const created = list(w)[0]!;
+
+    // Activity contains only the opaque tool call (no publish_artifact details),
+    // yet host-side data.artifacts still carries the ArtifactRef.
+    expect(
+      publishedRefs(
+        withRealmCalls(
+          savedSteps({ thinking: reply.thinking, data: reply.data }),
+        ),
+      ),
+    ).toEqual([]);
+    expect(reply.data.artifacts).toEqual([
+      {
+        id: `${reply.id}:artifact:${created.id}:1`,
+        artifactId: created.id,
+        title: "Opaque Publish",
+        version: 1,
+      },
+    ] satisfies ArtifactRef[]);
+    expect(savedArtifacts(reply.data)).toHaveLength(1);
+  });
 });
 
 describe("publish_artifact from a task's session", () => {
@@ -347,11 +501,44 @@ describe("publish_artifact from a task's session", () => {
       prepare?.(task);
       plans.Ada = typeof plan === "function" ? plan(task) : plan;
       seen.Ada = [];
-      board.update(task.id, { status: "todo" }, by);
+      board.update(task.id, { status: "todo" }, by, { start: true });
       await until(
         () => idle(task.id) && board.detail(task.id)!.status === "in_review",
       );
       return { task, results: seen.Ada };
+    };
+    const rerun = async (
+      task: BoardTaskDetail,
+      plan: Call[] | ((task: BoardTaskDetail) => Call[]),
+    ) => {
+      const before = board.detail(task.id)!.runs.length;
+      plans.Ada = typeof plan === "function" ? plan(task) : plan;
+      seen.Ada = [];
+      await w.client.call("tasks", "rerun", { taskId: task.id });
+      await until(
+        () =>
+          board.detail(task.id)!.runs.length > before &&
+          idle(task.id) &&
+          board.detail(task.id)!.status === "in_review",
+      );
+      return { results: seen.Ada };
+    };
+    const wake = async (
+      task: BoardTaskDetail,
+      body: string,
+      plan: Call[] | ((task: BoardTaskDetail) => Call[]),
+    ) => {
+      const before = board.detail(task.id)!.runs.length;
+      plans.Ada = typeof plan === "function" ? plan(task) : plan;
+      seen.Ada = [];
+      await w.client.call("tasks", "comment", { taskId: task.id, body });
+      await until(
+        () =>
+          board.detail(task.id)!.runs.length > before &&
+          idle(task.id) &&
+          board.detail(task.id)!.status === "in_review",
+      );
+      return { results: seen.Ada };
     };
     /** Bea called into a task: a session held in `task:<id>:<agent>`. */
     const mention = async (taskId: string, plan: Call[]) => {
@@ -382,6 +569,8 @@ describe("publish_artifact from a task's session", () => {
       by,
       backlog,
       run,
+      rerun,
+      wake,
       mention,
       timeline,
     };
@@ -403,7 +592,12 @@ describe("publish_artifact from a task's session", () => {
     expect(r.timeline(task.id)).toEqual([
       {
         agent: r.ada.id,
-        data: { artifactId: artifact.id, title: "Report", version: 1 },
+        data: {
+          artifactId: artifact.id,
+          title: "Report",
+          version: 1,
+          runId: r.board.detail(task.id)!.runs[0]!.id,
+        },
       },
     ]);
     expect(r.board.detail(task.id)!.artifacts).toMatchObject([
@@ -547,6 +741,167 @@ describe("publish_artifact from a task's session", () => {
     expect(list(r.w)[0]).toMatchObject({ taskId: first.task.id });
     expect(r.timeline(first.task.id)).toHaveLength(2);
     expect(r.timeline(second.task.id)).toEqual([]);
+  });
+
+  it("attaches per-run published artifacts (latest version per artifact) onto task_result and omits them on runs with no publish", async () => {
+    const r = await tasks();
+    const { task } = await r.run([
+      publish({ path: "site", title: "Alpha" }),
+      publish({ path: "site", title: "Beta" }),
+      publish({ path: "site", title: "Alpha", artifactId: "Alpha" }),
+    ]);
+    await until(() => list(r.w).length === 2);
+    const alpha = list(r.w).find((item) => item.title === "Alpha")!;
+    const beta = list(r.w).find((item) => item.title === "Beta")!;
+    const taskResults = () =>
+      r.w
+        .rows(r.group.id)
+        .filter(
+          (row) =>
+            row.data.event === "task_result" && row.data.taskId === task.id,
+        );
+    await until(() => taskResults().length === 1);
+    const entries = r.board
+      .activity(task.id)
+      .filter((entry) => entry.kind === "artifact");
+    expect(entries).toHaveLength(3);
+    expect(taskResults()[0]!.data.artifacts).toEqual([
+      {
+        id: entries[2]!.id,
+        artifactId: alpha.id,
+        title: "Alpha",
+        version: 2,
+      },
+      {
+        id: entries[1]!.id,
+        artifactId: beta.id,
+        title: "Beta",
+        version: 1,
+      },
+    ] satisfies ArtifactRef[]);
+
+    // A later continuation run that publishes nothing must not re-attach the earlier run's artifacts.
+    await r.wake(task, "re-verify without publishing", []);
+    await until(() => taskResults().length === 2);
+    expect(taskResults()[1]!.data.artifacts).toBeUndefined();
+
+    // A rerun that revises Alpha to v3 attaches only [Alpha v3].
+    await r.rerun(task, [
+      publish({ path: "site", title: "Alpha", artifactId: alpha.id }),
+    ]);
+    await until(() => taskResults().length === 3);
+    const allEntries = r.board
+      .activity(task.id)
+      .filter((entry) => entry.kind === "artifact");
+    expect(allEntries).toHaveLength(4);
+    expect(taskResults()[2]!.data.artifacts).toEqual([
+      {
+        id: allEntries[3]!.id,
+        artifactId: alpha.id,
+        title: "Alpha",
+        version: 3,
+      },
+    ] satisfies ArtifactRef[]);
+  });
+
+  it("does not attach artifacts published for another task or by a mentioned agent onto the executor's task_result", async () => {
+    const r = await tasks();
+    const other = r.backlog("Other");
+    const { task } = await r.run([
+      publish({ path: "site", title: "Theirs", taskId: other.id }),
+    ]);
+    const taskResults = () =>
+      r.w
+        .rows(r.group.id)
+        .filter(
+          (row) =>
+            row.data.event === "task_result" && row.data.taskId === task.id,
+        );
+    await until(() => taskResults().length === 1);
+    expect(taskResults()[0]!.data.artifacts).toBeUndefined();
+
+    await r.mention(task.id, [publish({ path: "site", title: "From Bea" })]);
+    await r.wake(task, "finish up", []);
+    await until(() => taskResults().length === 2);
+    expect(taskResults()[1]!.data.artifacts).toBeUndefined();
+  });
+
+  it("falls back to timestamp and executor matching when an artifact entry has no runId", async () => {
+    const paused = gate();
+    let step = 0;
+    const { models } = scriptedModels(async (request) => {
+      if (!request.system.includes("In this task you are")) return say("ok");
+      if (request.lastRole === "toolResult") return say("finished");
+      if (step === 0) {
+        step += 1;
+        await paused.opened;
+      }
+      return call("finish_task", { summary: "Legacy tracked." });
+    });
+    const w = await world({ models });
+    const ada = await w.agent("Ada");
+    const bea = await w.agent("Bea");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id, bea.id], "legacy");
+    await w.watch(group.id);
+
+    const { board } = w.host.product;
+    const adaActor = { kind: "agent", agentId: ada.id } as const;
+    const beaActor = { kind: "agent", agentId: bea.id } as const;
+    const task = board.create(
+      {
+        title: "Fallback",
+        description: "Test fallback without runId",
+        status: "backlog",
+        conversationId: group.id,
+        workspace: "local",
+      },
+      adaActor,
+    );
+    // Recorded before the run starts (strictly earlier than startedAt): must be ignored.
+    board.artifactPublished(
+      task.id,
+      { artifactId: "pre-run", title: "Before", version: 1 },
+      adaActor,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 15));
+
+    board.update(task.id, { status: "todo" }, adaActor, { start: true });
+    await until(() => board.detail(task.id)?.runs[0]?.status === "running");
+    // Recorded during the run without runId: Ada's attaches, Bea's does not.
+    board.artifactPublished(
+      task.id,
+      { artifactId: "in-run-bea", title: "Bea's", version: 1 },
+      beaActor,
+    );
+    board.artifactPublished(
+      task.id,
+      { artifactId: "in-run-ada", title: "Ada's", version: 1 },
+      adaActor,
+    );
+    paused.open();
+
+    await until(() => board.detail(task.id)?.status === "in_review");
+    const result = w
+      .rows(group.id)
+      .find(
+        (row) =>
+          row.data.event === "task_result" && row.data.taskId === task.id,
+      )!;
+    const adaEntry = board
+      .activity(task.id)
+      .find(
+        (entry) =>
+          entry.kind === "artifact" && entry.data.artifactId === "in-run-ada",
+      )!;
+    expect(result.data.artifacts).toEqual([
+      {
+        id: adaEntry.id,
+        artifactId: "in-run-ada",
+        title: "Ada's",
+        version: 1,
+      },
+    ] satisfies ArtifactRef[]);
   });
 });
 

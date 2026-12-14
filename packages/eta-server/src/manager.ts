@@ -1,9 +1,12 @@
-import type { RuntimeCompaction } from "@eta/client-contracts";
+import type { RuntimeCompaction, RuntimeRelease } from "@eta/client-contracts";
 import type {
   CompactionSummarizer,
   KernelModels,
   KernelTool,
   PersonaCard,
+  RunDelegate,
+  RuntimeBackgroundTask,
+  RuntimeTaskStop,
   ToolMiddleware,
 } from "@eta/core";
 import type { AnswerPayload } from "@eta/core/session";
@@ -11,10 +14,12 @@ import type {
   AskObserver,
   McpSink,
   MemoryExtractionOutcome,
+  MemorySessionKind,
   OpenSession,
   PlatformPromptInfo,
   SessionMemoryOptions,
 } from "@eta/harness";
+import type { RuntimeIdlePolicy } from "./runtime-idle";
 import type {
   RuntimeExtras,
   SessionRuntime,
@@ -46,17 +51,24 @@ import { join } from "node:path";
  * hand `openSession` something that can generate.
  */
 import process from "node:process";
-import { DEFAULT_COMPACTION_SETTINGS, kernelOn } from "@eta/core";
+import { DEFAULT_COMPACTION_SETTINGS, kernelEmit, kernelOn } from "@eta/core";
 import { forkChain } from "@eta/core/session";
+import { setValue } from "@eta/core/storage";
 import {
   AskRegistry,
+  MEMORY_SNAPSHOT_STATE,
   nodeMemoryFs,
   openSession,
   renderRuntimePlatformBlock,
+  SessionMemoryController,
+  toKernelTool,
 } from "@eta/harness";
 import { forkWrites } from "./fork";
 import { parseModelId } from "./model-id";
 import { resolvePersona } from "./personas";
+import { runtimeIdlePolicyFromEnv } from "./runtime-idle";
+import { attachSessionCompaction } from "./session-compaction";
+import { attachSessionContext } from "./session-context";
 
 /**
  * Put tools on an open session, and make sure the model is offered them.
@@ -84,6 +96,57 @@ export function registerSessionTools(
 export interface ManagedSession {
   meta: SessionMeta;
   session: OpenSession;
+  /**
+   * How many tasks the session's runtime still runs in the background for the agent; absent on a
+   * session whose runtime cannot say (eta's own loop among them). `SessionRuntime.background`.
+   */
+  background?: () => number;
+  /**
+   * What the session is pending on: the background work its runtime runs for the agent, each task
+   * with its id, name, start and latest state. Absent where `background` is. Every change is told
+   * on the session's bus as `runtime:background`, for a host to push to its clients.
+   */
+  pending?: () => SessionPending;
+  /** Stop one of those tasks (`RuntimeTaskStop`). Absent where `pending` is. */
+  stopTask?: (taskId: string) => Promise<RuntimeTaskStop>;
+}
+
+/** A session that has no turn running but is not done: what it waits on. */
+export interface SessionPending {
+  /** How many of the runtime's tasks run in the background for the agent, unfinished. */
+  background: number;
+  tasks: RuntimeBackgroundTask[];
+}
+
+/** What a session's row keeps of a background task, to tell it was lost if the host goes. */
+function keptTask(task: RuntimeBackgroundTask): RuntimeBackgroundTask {
+  return {
+    id: task.id,
+    name: task.name,
+    startedAt: task.startedAt,
+    status: task.status,
+  };
+}
+
+/** The tasks a row says, read defensively: a hand-edited or older row says nothing usable. */
+function tasksOf(value: unknown): RuntimeBackgroundTask[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item: unknown) => {
+    if (typeof item !== "object" || item === null) return [];
+    const task = item as Partial<RuntimeBackgroundTask>;
+    if (typeof task.id !== "string" || typeof task.name !== "string") return [];
+    return [
+      {
+        id: task.id,
+        name: task.name,
+        startedAt: typeof task.startedAt === "number" ? task.startedAt : 0,
+        status:
+          task.status === "pending" || task.status === "paused"
+            ? task.status
+            : "running",
+      },
+    ];
+  });
 }
 
 export interface SessionManagerOptions {
@@ -197,6 +260,11 @@ export interface SessionManagerOptions {
   runtimes?: SessionRuntimes | undefined;
   /** Called when a session cannot be opened; the list keeps its row either way. */
   warn?: ((message: string) => void) | undefined;
+  /**
+   * When an idle runtime's process is let go (`runtime-idle.ts`). Absent reads the environment;
+   * `null` never lets one go.
+   */
+  runtimeIdle?: RuntimeIdlePolicy | null | undefined;
 }
 
 /** A session's MCP: the realm's sink, and what to release when the session closes. */
@@ -208,6 +276,16 @@ export interface SessionMcpWiring {
 /** Where a session's memory is, and how an extraction reaches a model. */
 export interface SessionMemoryWiring {
   home?: string | undefined;
+  /** Optional path to the agent-private `MEMORY.md` file. */
+  agentMemoryPath?: string | undefined;
+  /** Author label attached to notes written by this session. */
+  author?: string | undefined;
+  /** Session kind used to enforce write-time provenance gates. */
+  sessionKind?: MemorySessionKind | undefined;
+  /** Auto-consolidate hot memory when over soft cap (default true). */
+  autoConsolidate?: boolean | (() => boolean) | undefined;
+  /** Retention window for pruning `memory/_archive/` (days, default 30). */
+  trashDays?: number | (() => number) | undefined;
   call?:
     | ((systemPrompt: string, prompt: string) => Promise<string>)
     | undefined;
@@ -267,6 +345,12 @@ export class SessionManager {
   private readonly open = new Map<string, ManagedSession>();
   /** The external runtime behind each open session that has one, let go when it closes. */
   private readonly runtimeOf = new Map<string, SessionRuntime>();
+  /** The row writes a session's runtime asked for, in flight (`keepMeta`). */
+  private readonly metaWrites = new Map<string, Promise<void>>();
+  private readonly runtimeIdle: RuntimeIdlePolicy | null;
+  /** The idle sweep, running while a runtime session is open. */
+  private sweepTimer: ReturnType<typeof setInterval> | undefined;
+  private sweeping: Promise<void> | undefined;
 
   constructor(options: SessionManagerOptions) {
     this.store = options.store;
@@ -289,6 +373,10 @@ export class SessionManager {
     this.askObserve = options.askObserve;
     this.runtimes = options.runtimes;
     this.warn = options.warn ?? (() => undefined);
+    this.runtimeIdle =
+      options.runtimeIdle === undefined
+        ? runtimeIdlePolicyFromEnv()
+        : options.runtimeIdle;
   }
 
   /** Start a session and open it, on whatever the settings say today. */
@@ -297,12 +385,21 @@ export class SessionManager {
       options.runtime === undefined || options.runtime === "eta"
         ? undefined
         : options.runtime;
+    if (
+      runtime !== undefined &&
+      options.persona !== undefined &&
+      options.persona.trim() !== ""
+    ) {
+      throw new Error(`sessions on ${runtime} cannot take a persona card`);
+    }
     // The settings name eta's own levels; a runtime session has its own. No model comes from them:
     // a session without one is told so when it first runs.
     const settings =
       runtime === undefined ? ((await this.settings?.()) ?? {}) : {};
     const persona =
-      options.persona ?? this.defaults?.persona ?? settings.persona;
+      runtime === undefined
+        ? (options.persona ?? this.defaults?.persona ?? settings.persona)
+        : undefined;
     const model =
       options.model ??
       (runtime === undefined ? this.defaults?.model : undefined);
@@ -338,13 +435,29 @@ export class SessionManager {
     return await this.openSession(stored.meta);
   }
 
-  /** Close a session: its journal is flushed, its services stopped, its slot freed. */
+  /**
+   * Close a session: its journal is flushed, its services stopped, its slot freed. Not a session
+   * that is pending on background work (`pending`): that work lives in the runtime's process,
+   * which a close would end, so the session stays open and this answers `false`. Only the host
+   * going down (`closeAll`) or the session being deleted (`remove`) ends such work.
+   */
   async close(id: string): Promise<boolean> {
     const managed = this.open.get(id);
     if (managed === undefined) return false;
+    if (this.isPending(id)) {
+      this.warn(
+        `[eta-server] session ${id} keeps running: its runtime still has work in the background`,
+      );
+      return false;
+    }
     this.open.delete(id);
     await this.disposeSession(managed);
     return true;
+  }
+
+  /** Whether an open session's runtime runs work in the background for the agent. */
+  isPending(id: string): boolean {
+    return (this.open.get(id)?.background?.() ?? 0) > 0;
   }
 
   /** Every session the store knows about, newest first — including unreadable ones. */
@@ -363,14 +476,41 @@ export class SessionManager {
     id: string,
     patch: Partial<Omit<SessionMeta, "id" | "createdAt" | "cwd">>,
   ): Promise<SessionMeta | undefined> {
-    const live = this.open.get(id);
-    const current = live?.meta ?? (await this.store.open(id))?.meta;
-    if (current === undefined) return undefined;
-    const next: SessionMeta = { ...current, ...patch };
-    if (!(await this.store.save(next))) return undefined;
-    // Keep the open handle's copy honest: `list()` and every state projection read it.
-    if (live !== undefined) live.meta = next;
-    return next;
+    // One after another per session: two writes at once (e.g. `remember` and `lostTold`) would
+    // each start from the same row, and the later would put back what the earlier took out.
+    const previous = this.metaWrites.get(id) ?? Promise.resolve();
+    const write = previous
+      .catch(() => undefined)
+      .then(async (): Promise<SessionMeta | undefined> => {
+        const live = this.open.get(id);
+        const current = live?.meta ?? (await this.store.open(id))?.meta;
+        if (current === undefined) return undefined;
+        if (
+          current.runtime !== undefined &&
+          current.runtime !== "eta" &&
+          patch.persona !== undefined &&
+          patch.persona.trim() !== ""
+        ) {
+          throw new Error(
+            `sessions on ${current.runtime} cannot take a persona card`,
+          );
+        }
+        const next: SessionMeta = { ...current, ...patch };
+        if (!(await this.store.save(next))) return undefined;
+        // Keep the open handle's copy honest: `list()` and every state projection read it.
+        if (live !== undefined) live.meta = next;
+        return next;
+      });
+    const settled = write.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.metaWrites.set(id, settled);
+    try {
+      return await write;
+    } finally {
+      if (this.metaWrites.get(id) === settled) this.metaWrites.delete(id);
+    }
   }
 
   /**
@@ -414,7 +554,12 @@ export class SessionManager {
    * runtime reports much later, far from here.
    */
   async remove(id: string): Promise<boolean> {
-    await this.close(id);
+    // Deleting the session is the user's word: its background work goes with it.
+    const managed = this.open.get(id);
+    if (managed !== undefined) {
+      this.open.delete(id);
+      await this.disposeSession(managed);
+    }
     return await this.store.remove(id);
   }
 
@@ -425,12 +570,48 @@ export class SessionManager {
   async compactRuntime(managed: ManagedSession): Promise<RuntimeCompaction> {
     const { id, runtime: runtimeId = "" } = managed.meta;
     const runtime = this.runtimeOf.get(id);
-    return (
-      (await runtime?.compact?.(managed.session.kernel.config.get())) ?? {
+    const emit = kernelEmit(managed.session.kernel.ctx);
+    const compact = runtime?.compact;
+    if (compact === undefined)
+      return { runtime: runtimeId, outcome: "unsupported" };
+    // Said before it is asked, so the session reads as compacting for as long as the runtime is.
+    emit("compaction:runtime", {
+      phase: "start",
+      reason: "manual",
+      at: Date.now(),
+    });
+    let result: RuntimeCompaction;
+    try {
+      result = await compact(managed.session.kernel.config.get());
+    } catch (error) {
+      result = {
         runtime: runtimeId,
-        outcome: "unsupported",
-      }
-    );
+        outcome: "failed",
+        reason: error instanceof Error ? error.message : String(error),
+      };
+    }
+    emit("compaction:runtime", {
+      phase: "end",
+      reason: "manual",
+      at: Date.now(),
+      status:
+        result.outcome === "completed"
+          ? "completed"
+          : result.outcome === "failed"
+            ? "failed"
+            : "declined",
+      ...(result.reason === undefined ? {} : { error: result.reason }),
+    });
+    if (result.outcome === "completed" || result.outcome === "unconfirmed") {
+      const at = Date.now();
+      emit("context:invalidated", {
+        reason: "compacted",
+        at,
+        ...(result.outcome === "completed" ? { compactedAt: at } : {}),
+      });
+      await managed.session.journaling.flush();
+    }
+    return result;
   }
 
   /** The sessions that are open right now. */
@@ -440,6 +621,9 @@ export class SessionManager {
 
   /** Close everything this manager opened. */
   async closeAll(): Promise<void> {
+    if (this.sweepTimer !== undefined) clearInterval(this.sweepTimer);
+    this.sweepTimer = undefined;
+    await this.sweeping;
     const managed = [...this.open.values()];
     this.open.clear();
     for (const session of managed) await this.disposeSession(session);
@@ -464,6 +648,19 @@ export class SessionManager {
             fs: nodeMemoryFs(),
             cwd: meta.cwd,
             ...(wiring.home === undefined ? {} : { home: wiring.home }),
+            ...(wiring.agentMemoryPath === undefined
+              ? {}
+              : { agentMemoryPath: wiring.agentMemoryPath }),
+            ...(wiring.author === undefined ? {} : { author: wiring.author }),
+            ...(wiring.sessionKind === undefined
+              ? {}
+              : { sessionKind: wiring.sessionKind }),
+            ...(wiring.autoConsolidate === undefined
+              ? {}
+              : { autoConsolidate: wiring.autoConsolidate }),
+            ...(wiring.trashDays === undefined
+              ? {}
+              : { trashDays: wiring.trashDays }),
             ...(wiring.call === undefined ? {} : { call: wiring.call }),
             ...(wiring.onExtraction === undefined
               ? {}
@@ -575,6 +772,12 @@ export class SessionManager {
     }
     const tools = this.sessionTools?.({ meta, session }) ?? [];
     registerSessionTools(session, tools);
+    await attachSessionContext(session, meta, this.warn);
+    attachSessionCompaction(session, () =>
+      session.compaction === undefined
+        ? { supported: false, reason: "no summarizer is configured" }
+        : { supported: true },
+    );
     await this.sessionAttach?.({ meta, session });
     // A session the host opened is a session whose inbox becomes runs: the pump is what
     // decides that, and leaving it off would make "prompt a session nobody attached yet"
@@ -604,6 +807,59 @@ export class SessionManager {
     const agentPrompt = this.agentPromptFor?.(meta);
     const platform = this.platformFor?.(meta);
     const extras = await this.runtimeExtrasFor?.(meta);
+    const stored = (await this.store.open(meta.id))!;
+    const memoryEnabled = this.memoryEnabledFor?.(meta) ?? true;
+    const wiring = memoryEnabled ? this.memoryFor?.(meta) : undefined;
+    const resumedBaseline =
+      meta.runtimeSession !== undefined && wiring !== undefined
+        ? (await stored.storage.getValue(MEMORY_SNAPSHOT_STATE))?.value
+        : undefined;
+    const memoryController =
+      wiring === undefined
+        ? undefined
+        : await SessionMemoryController.open({
+            fs: nodeMemoryFs(),
+            cwd: meta.cwd,
+            ...(wiring.home === undefined ? {} : { home: wiring.home }),
+            ...(wiring.agentMemoryPath === undefined
+              ? {}
+              : { agentMemoryPath: wiring.agentMemoryPath }),
+            ...(wiring.author === undefined ? {} : { author: wiring.author }),
+            ...(wiring.sessionKind === undefined
+              ? {}
+              : { sessionKind: wiring.sessionKind }),
+            ...(wiring.autoConsolidate === undefined
+              ? {}
+              : { autoConsolidate: wiring.autoConsolidate }),
+            ...(wiring.trashDays === undefined
+              ? {}
+              : { trashDays: wiring.trashDays }),
+            ...(wiring.call === undefined ? {} : { call: wiring.call }),
+            ...(wiring.onExtraction === undefined
+              ? {}
+              : { onExtraction: wiring.onExtraction }),
+            ...(resumedBaseline === undefined ? {} : { resumedBaseline }),
+          });
+    let persistBaseline: (() => Promise<void>) | undefined;
+    let pendingMemoryRefresh: Promise<unknown> | undefined;
+    let runtimeSession = meta.runtimeSession;
+    let setContextSession: ((nativeSessionId: string) => void) | undefined;
+    // What the row says ran in the background is from a process before this one: it is lost.
+    // Kept apart (`backgroundLost`) until a prompt has told the agent, should the host go again first.
+    const lost = [...tasksOf(meta.backgroundLost), ...tasksOf(meta.background)];
+    if (meta.background !== undefined || meta.backgroundLost !== undefined) {
+      const patch = {
+        background: undefined,
+        backgroundLost: lost.length === 0 ? undefined : lost,
+      };
+      await this.keepMeta(meta.id, patch);
+      // The open session's copy is what later writes start from.
+      meta = { ...meta, ...patch };
+    }
+    /** The ids of the background tasks the row says, to write it only when they change. */
+    let keptIds = "";
+    /** Tells the session's bus, once the session exists. */
+    let told: ((tasks: readonly RuntimeBackgroundTask[]) => void) | undefined;
     const runtime = this.runtimes?.open({
       sessionId: meta.id,
       runtime: runtimeId,
@@ -611,7 +867,8 @@ export class SessionManager {
       resume: meta.runtimeSession,
       mcpServers: extras?.mcpServers,
       launchArgs: extras?.launchArgs,
-      // Same channel, same order as an eta session's platform section: who it is, then the app.
+      // Same channel, same order as an eta session's stable prefix: who it is, the app, skills,
+      // and the frozen memory snapshot.
       agentPrompt: () => {
         const parts = [
           ...(agentPrompt === undefined ? [] : [agentPrompt]),
@@ -619,22 +876,53 @@ export class SessionManager {
             configPath: platform?.configPath,
             sessionDir: platform?.sessionDir,
             tools: tools.names,
+            memoryTarget: platform?.memoryTarget,
+            ...(!memoryEnabled ? { memoryPaused: true } : {}),
           }),
           ...(extras?.skills === undefined ? [] : [extras.skills]),
+          ...(memoryController === undefined ||
+          memoryController.frozenText.length === 0
+            ? []
+            : [memoryController.frozenText]),
         ].filter((part) => part.length > 0);
         return parts.length === 0 ? undefined : parts.join("\n\n");
       },
-      remember: (nativeSession) => {
-        if (nativeSession === meta.runtimeSession) return;
-        void this.setMeta(meta.id, { runtimeSession: nativeSession }).catch(
-          (error: unknown) =>
-            this.warn(
-              `[eta-server] session ${meta.id}: could not remember ${runtimeId} session: ${String(error)}`,
-            ),
+      remember: async (nativeSession) => {
+        if (nativeSession === runtimeSession) return;
+        const previous = runtimeSession;
+        runtimeSession = nativeSession;
+        setContextSession?.(nativeSession);
+        if (memoryController !== undefined) {
+          if (previous !== undefined) {
+            await memoryController.refreshSnapshot();
+          }
+          void persistBaseline?.();
+        }
+        try {
+          if (await this.setMeta(meta.id, { runtimeSession: nativeSession }))
+            return;
+        } catch {
+          // A metadata failure must not fail the runtime's turn.
+        }
+        this.warn(
+          `[eta-server] could not remember the native session for ${runtimeId}`,
         );
       },
       hostTools: () => tools.names,
       wake: (wanted) => wake?.(wanted),
+      lost,
+      lostTold: () => {
+        void this.keepMeta(meta.id, { backgroundLost: undefined });
+      },
+      backgroundChanged: (tasks) => {
+        told?.(tasks);
+        const ids = tasks.map((task) => task.id).join("\n");
+        if (ids === keptIds) return;
+        keptIds = ids;
+        void this.keepMeta(meta.id, {
+          background: tasks.length === 0 ? undefined : tasks.map(keptTask),
+        });
+      },
     });
     if (runtime === undefined)
       throw new Error(`runtime_unavailable: ${runtimeId} does not run here`);
@@ -648,14 +936,64 @@ export class SessionManager {
               observe,
               onAnswer: (payload) => recordAnswer?.(payload),
             });
+      // Wrap the runtime delegate so mid-session memory edits reach the runtime
+      // as append-only `[memory update]` messages in `opening` without mutating
+      // the runtime's frozen system prompt.
+      const delegate: RunDelegate =
+        memoryController === undefined
+          ? runtime.delegate
+          : {
+              run: (context) => {
+                memoryController.markRunStart();
+                const executeTool: typeof context.executeTool = async (
+                  name,
+                  input,
+                  call,
+                ) => {
+                  const result = await context.executeTool(name, input, call);
+                  memoryController.observeToolCall(name, result);
+                  return result;
+                };
+                // Unprompted runtime turns (empty opening, e.g. background task
+                // notification waking the runtime itself) must enter
+                // `runtime.delegate.run` synchronously so HostTools binds the
+                // active run before the runtime's first MCP tool call lands.
+                if (context.opening.length === 0) {
+                  return runtime.delegate.run({ ...context, executeTool });
+                }
+                return (async () => {
+                  if (pendingMemoryRefresh !== undefined) {
+                    await pendingMemoryRefresh;
+                  }
+                  const delta = await memoryController.syncDelta();
+                  const opening =
+                    delta === undefined
+                      ? context.opening
+                      : [
+                          ...context.opening,
+                          {
+                            role: "user" as const,
+                            content: [{ type: "text" as const, text: delta }],
+                            timestamp: Date.now(),
+                          },
+                        ];
+                  if (delta !== undefined) void persistBaseline?.();
+                  return await runtime.delegate.run({
+                    ...context,
+                    opening,
+                    executeTool,
+                  });
+                })();
+              },
+            };
       // The host's own tools run here too. They reach the session's directory through the
       // tools' own cwd, not through an environment: eta's file and shell tools belong to the
       // runtime in such a session, not to the host.
       const session = await openSession({
-        storage: (await this.store.open(meta.id))!.storage,
+        storage: stored.storage,
         models: runtime.models,
         ...(agentPrompt === undefined ? {} : { agentPrompt }),
-        runner: { delegate: runtime.delegate },
+        runner: { delegate },
         config:
           meta.model === undefined ? {} : { model: parseModelId(meta.model) },
         ask,
@@ -666,26 +1004,215 @@ export class SessionManager {
           void session.journaling.recordAnswer(payload);
         };
       }
+      if (memoryController !== undefined) {
+        persistBaseline = async () => {
+          try {
+            await session.journaling.writeValues([
+              setValue(
+                MEMORY_SNAPSHOT_STATE,
+                memoryController.observedBaseline(),
+              ),
+            ]);
+          } catch {
+            // Persisting the baseline is best-effort; never fail a turn over it.
+          }
+        };
+        // Persist initial baseline on brand-new runtime sessions so a later restart
+        // + resume can diff against what the runtime actually received at open.
+        if (resumedBaseline === undefined) {
+          await persistBaseline();
+        }
+        const on = kernelOn(session.kernel.ctx);
+        on("tool:end", (event) => {
+          memoryController.observeToolCall(event.toolName, event.result);
+        });
+        on("turn:run-end", () => {
+          void memoryController.extractAtRunEnd(
+            session.journaling.transcript(),
+          );
+        });
+        on("compaction:runtime", (event) => {
+          if (event.phase === "end" && event.status === "completed") {
+            const refresh = memoryController
+              .refreshSnapshot()
+              .then(() => persistBaseline?.())
+              .finally(() => {
+                if (pendingMemoryRefresh === refresh) {
+                  pendingMemoryRefresh = undefined;
+                }
+              });
+            pendingMemoryRefresh = refresh;
+          }
+        });
+      }
       // What the host adds to the toolset (an approval list, redaction) holds here as well: the
       // runtime reaches the host's tools through the same chain an eta session's model does.
       for (const middleware of this.toolMiddleware?.({ meta, session }) ?? []) {
         session.kernel.tools.use(middleware);
       }
-      // The host attaches its tools and starts the pump, here as in an eta session.
-      const hostTools = this.sessionTools?.({ meta, session }) ?? [];
+      // The host attaches its tools (including eta's layered memory tools when enabled) and starts the pump.
+      const memoryKernelTools: KernelTool[] =
+        memoryController === undefined
+          ? []
+          : memoryController.tools.map(
+              (tool) => toKernelTool(tool, (ctx) => ctx) as KernelTool,
+            );
+      const hostTools = [
+        ...memoryKernelTools,
+        ...(this.sessionTools?.({ meta, session }) ?? []),
+      ];
       registerSessionTools(session, hostTools);
+      setContextSession = await attachSessionContext(session, meta, this.warn);
+      attachSessionCompaction(
+        session,
+        () =>
+          runtime.manualCompaction?.() ??
+          (runtime.compact === undefined
+            ? { supported: false }
+            : { supported: true }),
+      );
       await this.sessionAttach?.({ meta, session });
       session.pump.start();
       tools.names = hostTools.map((tool) => tool.name);
       wake = (wanted) => wakeRun(session, wanted);
-      const managed: ManagedSession = { meta, session };
+      const background = runtime.background;
+      const backgroundTasks = runtime.backgroundTasks;
+      const pending =
+        backgroundTasks === undefined
+          ? undefined
+          : (): SessionPending => {
+              const tasks = backgroundTasks();
+              return { background: tasks.length, tasks };
+            };
+      const emit = kernelEmit(session.kernel.ctx);
+      told = (tasks) =>
+        emit("runtime:background", { tasks: [...tasks], at: Date.now() });
+      if (pending !== undefined)
+        // What the session is pending on is part of its state, so a run panel following the
+        // session lists it live; `runtime:background` is what pushes it.
+        session.view.contribute({
+          name: "background",
+          project: () => pending().tasks,
+          revision: () => JSON.stringify(pending().tasks),
+        });
+      const stopTask = runtime.stopTask;
+      const managed: ManagedSession = {
+        meta,
+        session,
+        ...(background === undefined ? {} : { background }),
+        ...(pending === undefined ? {} : { pending }),
+        ...(stopTask === undefined ? {} : { stopTask }),
+      };
       this.open.set(meta.id, managed);
       this.runtimeOf.set(meta.id, runtime);
+      this.startSweep();
       return managed;
     } catch (error) {
       await runtime.dispose().catch(() => undefined);
       throw error;
     }
+  }
+
+  /**
+   * Write part of a session's row where a failure must not fail what asked (a runtime's turn, its
+   * task reports): it is warned about instead.
+   */
+  private async keepMeta(
+    id: string,
+    patch: Partial<Omit<SessionMeta, "id" | "createdAt" | "cwd">>,
+  ): Promise<void> {
+    try {
+      if (await this.setMeta(id, patch)) return;
+    } catch {
+      // Said below.
+    }
+    this.warn(`[eta-server] could not write the row of session ${id}`);
+  }
+
+  /** Look at the runtime sessions from time to time, while there are any. */
+  private startSweep(): void {
+    const policy = this.runtimeIdle;
+    if (policy === null || this.sweepTimer !== undefined) return;
+    if (policy.idleMs <= 0 && policy.maxResident <= 0) return;
+    this.sweepTimer = setInterval(() => {
+      if (this.runtimeOf.size === 0) {
+        clearInterval(this.sweepTimer);
+        this.sweepTimer = undefined;
+        return;
+      }
+      void this.sweepRuntimes();
+    }, policy.everyMs);
+    // The sweep alone keeps nothing alive.
+    this.sweepTimer.unref?.();
+  }
+
+  /**
+   * Let idle runtime processes go: each idle past the policy's time, then, over the cap, the least
+   * recently active. A runtime that is busy, or could not resume, keeps its process and says so by
+   * answering `false`. Answers the sessions whose process was let go.
+   */
+  async sweepRuntimes(now = Date.now()): Promise<string[]> {
+    const policy = this.runtimeIdle;
+    if (policy === null) return [];
+    while (this.sweeping !== undefined) await this.sweeping;
+    const released: string[] = [];
+    const work = (async () => {
+      const resident = [...this.runtimeOf]
+        .flatMap(([id, runtime]) => {
+          const residency = runtime.residency?.();
+          return residency?.resident === true && runtime.release !== undefined
+            ? [{ id, runtime, lastActive: residency.lastActive }]
+            : [];
+        })
+        // Least recently active first.
+        .sort((a, b) => a.lastActive - b.lastActive);
+      let left = resident.length;
+      for (const entry of resident) {
+        const idle = now - entry.lastActive;
+        const stale = policy.idleMs > 0 && idle >= policy.idleMs;
+        const over = policy.maxResident > 0 && left > policy.maxResident;
+        if (!stale && !over) continue;
+        const letGo = await entry.runtime.release!().catch((error: unknown) => {
+          this.warn(
+            `[eta-server] could not release the runtime of ${entry.id}: ${String(error)}`,
+          );
+          return false;
+        });
+        if (!letGo) continue;
+        left -= 1;
+        released.push(entry.id);
+        this.warn(
+          `[eta-server] session ${entry.id}: let its runtime process go after ${Math.round(idle / 60_000)} min idle${stale ? "" : " (over the resident cap)"}; the next run resumes it`,
+        );
+      }
+    })();
+    this.sweeping = work.finally(() => {
+      this.sweeping = undefined;
+    });
+    await this.sweeping;
+    return released;
+  }
+
+  /**
+   * Let one session's runtime process go now, whatever the idle policy says (a task's run parked
+   * on an external wait, #1285): the session stays open, its journal and its id stay, and its next
+   * run resumes the runtime's conversation. Never while the runtime still runs tasks in the
+   * background for the agent: they live in its process and would die with it. The runtime itself
+   * keeps the process while anything else is under way (`SessionRuntime.release`).
+   */
+  async releaseRuntime(id: string): Promise<RuntimeRelease> {
+    const runtime = this.runtimeOf.get(id);
+    if (runtime?.release === undefined) return { kind: "none" };
+    if (runtime.residency?.().resident === false) return { kind: "none" };
+    const pending = runtime.background?.() ?? 0;
+    if (pending > 0) return { kind: "background", pending };
+    const letGo = await runtime.release().catch((error: unknown) => {
+      this.warn(
+        `[eta-server] could not release the runtime of ${id}: ${String(error)}`,
+      );
+      return false;
+    });
+    return letGo ? { kind: "released" } : { kind: "kept" };
   }
 
   private async disposeSession(managed: ManagedSession): Promise<void> {

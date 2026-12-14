@@ -9,7 +9,7 @@
 import type { SessionManagerOptions } from "../src/manager";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { SessionManager } from "../src/manager";
@@ -20,8 +20,9 @@ const roots: string[] = [];
 
 async function scratch(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "eta-platform-"));
-  roots.push(root);
-  return root;
+  const resolved = resolve(root);
+  roots.push(resolved);
+  return resolved;
 }
 
 afterEach(async () => {
@@ -60,6 +61,35 @@ describe("the platform briefing", () => {
     expect(platform?.text).toContain(`${root}/.eta/persona`);
     // The words are the harness's: this is a briefing about eta, rendered from this app's paths.
     expect(platform?.text).toContain("<platform>");
+  });
+
+  it("points a local session at the project's AGENTS.md without injecting it", async () => {
+    const root = await scratch();
+    const project = join(root, "project");
+    const cwd = join(project, "src");
+    const agents = join(project, "AGENTS.md");
+    await mkdir(join(project, ".git"), { recursive: true });
+    await mkdir(cwd, { recursive: true });
+    await writeFile(agents, "PROJECT-SECRET\n", "utf8");
+
+    const sessions = manager({
+      platformFor: (meta) => ({
+        home: root,
+        cwd: meta.cwd,
+        sessionDir: join(root, "sessions", meta.id),
+        memoryTarget: join(meta.cwd, ".eta", "MEMORY.md"),
+        memoryExists: false,
+      }),
+    });
+    const created = await sessions.create({ cwd });
+    const prompt = await created.session.promptSections();
+    const platform = prompt.sections.find(
+      (section) => section.name === "platform",
+    );
+    expect(platform?.text).toContain(`Project conventions: read \`${agents}\``);
+    expect(platform?.text).toContain("Its contents are not included here.");
+    expect(platform?.text).not.toContain("PROJECT-SECRET");
+    await sessions.closeAll();
   });
 
   it("says nothing about the app when the host supplies no facts", async () => {

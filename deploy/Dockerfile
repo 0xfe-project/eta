@@ -5,14 +5,37 @@
 #
 # Build context: the repository root. The host runs from source (nothing in apps/eta is
 # compiled) and the web is built. The LLM gateway's CLIProxyAPI binary comes with
-# `bun install`, as the platform package of `@cpajs/cpa`.
+# `bun install`, as the platform package of `@cpajs/cpa-lite`.
 ARG BUN_VERSION=1.4.3
 
 FROM oven/bun:${BUN_VERSION} AS web
 WORKDIR /repo
+ARG TARGETARCH
+# git fetches the nshm; gcc builds what Cargo runs here, clang and llvm-ar the C it compiles to wasm.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git gcc libc6-dev clang llvm \
+  && rm -rf /var/lib/apt/lists/*
+# nsh-directories and nsh-extra are Rust nshms: the page links their wasm builds.
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN curl -fsSL --retry 3 https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path \
+    --target wasm32-unknown-unknown
+# nsh 0.8 names the wasm-bindgen CLI its web runtime links (0.2.129): the nshms' glue is built with it.
+# That must be the wasm-bindgen crate the pinned nsh-extra resolves, or nsh refuses the build. The CI
+# jobs take the same version from the prebuilt archive in .github/actions/setup-nsh: move both together.
+RUN cargo install wasm-bindgen-cli --version 0.2.129 --locked
+# The nsh .github/actions/setup-nsh pins.
+RUN case "${TARGETARCH:-amd64}" in amd64) arch=x86_64 ;; arm64) arch=arm64 ;; *) exit 1 ;; esac \
+  && archive="nsh-linux-$arch.tar.gz" \
+  && url="https://github.com/longbridge/nsh/releases/download/v0.8.0/$archive" \
+  && curl -fsSL --retry 3 "$url" -o "/tmp/$archive" \
+  && curl -fsSL --retry 3 "$url.sha256" -o /tmp/nsh-checksum \
+  && cd /tmp \
+  && printf '%s  %s\n' "$(awk 'NR == 1 { print $1 }' nsh-checksum)" "$archive" | sha256sum -c - \
+  && tar -xzf "$archive" \
+  && test -x /tmp/nsh/bin/nsh
+ENV PATH=/tmp/nsh/bin:$PATH
 COPY . .
 RUN bun install --frozen-lockfile --ignore-scripts
-RUN bun run --cwd apps/web build
+RUN bun run --cwd apps/client package:web
 
 FROM oven/bun:${BUN_VERSION}
 # The sessions' tools run bash and git; curl is for the healthcheck.
@@ -22,7 +45,7 @@ RUN apt-get update \
 WORKDIR /repo
 COPY . .
 RUN bun install --frozen-lockfile --production --ignore-scripts
-COPY --from=web /repo/apps/web/dist /srv/web
+COPY --from=web /repo/apps/client/dist/Eta /srv/web
 
 # The host and the sessions' bash run as the image's unprivileged `bun` user (uid 1000). /data is
 # created and owned by it *before* the VOLUME line, so a fresh named volume inherits that
@@ -44,5 +67,5 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \
 
 # Listening beyond loopback turns the token gate on; the token is created in the data directory
 # on first start (`docker exec eta cat /data/access-token`). Flags after the image name are
-# appended: `docker run eta --allow-origin https://eta.example.com --memory-url http://memory:8320`.
+# appended: `docker run eta --allow-origin https://eta.example.com`.
 ENTRYPOINT ["bun", "apps/eta/src/main.ts", "--web-dir", "/srv/web", "--host", "0.0.0.0", "--port", "8787"]

@@ -13,29 +13,96 @@
 
 import type { SshResult, SshRunOptions, SshTransport } from "./transport";
 import { Buffer } from "node:buffer";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { win32 } from "node:path";
 import process from "node:process";
 
-const WINDOWS_SHELL = "C:\\Program Files\\Git\\usr\\bin\\sh.exe";
+const PROGRAM_FILES_SHELL = "C:\\Program Files\\Git\\usr\\bin\\sh.exe";
+
+export interface WindowsShellProbe {
+  env: Record<string, string | undefined>;
+  exists: (path: string) => boolean;
+  /** Output of `git --exec-path`, when git runs; scoop shims report the real install here. */
+  gitExecPath: () => string | undefined;
+}
+
+/**
+ * The directory `levels` up from a Windows path. Only the Windows branch below
+ * (`process.platform === "win32"`) calls this, so on Linux and macOS it never runs; the
+ * tests feed it Windows paths on every OS, which is why it uses node:path's `win32`
+ * functions rather than the host's `path`. `win32.dirname` stops at a UNC root
+ * (`\\server\share`) or a drive root (`C:\`) instead of breaking it; splitting on
+ * separators turned `\\server\share` into `\server\share`. `normalize` makes every
+ * separator a backslash before more is joined on.
+ */
+const winParentDir = (path: string, levels = 1): string => {
+  let dir = path;
+  for (let level = 0; level < levels; level++) dir = win32.dirname(dir);
+  return win32.normalize(dir);
+};
 
 /**
  * Bun on Windows cannot execute the POSIX literal `/bin/sh`. Git for Windows ships the same
- * shell the scripts are written for; use it when present, while retaining an explicit override
- * for a machine whose installation lives elsewhere.
+ * shell the scripts are written for. Order: `ETA_LOCAL_SHELL`, the Git that `git.exe` on PATH
+ * belongs to (scoop shims included), then the default Program Files install.
  */
-const shellCommand =
-  process.platform === "win32"
-    ? (process.env.ETA_LOCAL_SHELL ??
-      (existsSync(WINDOWS_SHELL) ? WINDOWS_SHELL : "/bin/sh"))
-    : "/bin/sh";
+export function windowsShell(probe: WindowsShellProbe): string {
+  const override = probe.env.ETA_LOCAL_SHELL;
+  if (override) return override;
+  const roots: string[] = [];
+  const execPath = probe.gitExecPath();
+  // <root>\mingw64\libexec\git-core
+  if (execPath) roots.push(winParentDir(execPath.trim(), 3));
+  for (const dir of (probe.env.PATH ?? "").split(";")) {
+    if (dir && probe.exists(`${dir}\\git.exe`)) roots.push(winParentDir(dir));
+  }
+  const candidates = [
+    ...roots.map((root) => `${root}\\usr\\bin\\sh.exe`),
+    PROGRAM_FILES_SHELL,
+  ];
+  const found = candidates.find((path) => probe.exists(path));
+  if (found) return found;
+  throw new Error(
+    "Cannot find Git's sh.exe. Install Git for Windows, or set ETA_LOCAL_SHELL to the full path of its usr\\bin\\sh.exe.",
+  );
+}
 
-const childEnv =
-  process.platform === "win32" && existsSync("C:\\Program Files\\Git\\usr\\bin")
-    ? {
-        PATH: `C:\\Program Files\\Git\\usr\\bin;C:\\Program Files\\Git\\bin;${process.env.PATH ?? ""}`,
-      }
+/** PATH for the child: the chosen shell's Unix tools first, so the scripts find `mktemp`, `git`, ... */
+export function windowsChildEnv(
+  shell: string,
+  path: string | undefined,
+): { PATH: string } {
+  const usrBin = winParentDir(shell);
+  const bin = `${winParentDir(usrBin, 2)}\\bin`;
+  return { PATH: `${usrBin};${bin};${path ?? ""}` };
+}
+
+function gitExecPath(): string | undefined {
+  try {
+    return execFileSync("git", ["--exec-path"], {
+      encoding: "utf8",
+      timeout: 5000,
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+/** This machine's probe for `windowsShell`. Nothing is probed until the shell is asked for, so importing never throws. */
+export const localWindowsProbe: WindowsShellProbe = {
+  env: process.env,
+  exists: existsSync,
+  gitExecPath,
+};
+
+const shellCommand = (): string =>
+  process.platform === "win32" ? windowsShell(localWindowsProbe) : "/bin/sh";
+
+const childEnv = (): { PATH?: string } =>
+  process.platform === "win32"
+    ? windowsChildEnv(shellCommand(), process.env.PATH)
     : {};
 
 /** Git Bash accepts drive paths with forward slashes; scripts receive shell-quoted paths. */
@@ -74,8 +141,8 @@ export class LocalTransport implements SshTransport {
 
   async run(script: string, options: SshRunOptions = {}): Promise<SshResult> {
     return await new Promise<SshResult>((resolve) => {
-      const child = spawn(shellCommand, ["-c", windowsScript(script)], {
-        env: { ...process.env, ...childEnv, TMPDIR: this.tempDir },
+      const child = spawn(shellCommand(), ["-c", windowsScript(script)], {
+        env: { ...process.env, ...childEnv(), TMPDIR: this.tempDir },
         stdio: ["pipe", "pipe", "pipe"],
       });
       let settled = false;

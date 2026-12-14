@@ -16,7 +16,6 @@ export {
 } from "./computer";
 export { enroll } from "./enroll";
 export {
-  fingerprintOf,
   groupFingerprint,
   type Identity,
   loadIdentity,
@@ -47,6 +46,7 @@ export {
 export {
   type ActivePlugin,
   claimServerNames,
+  plainRemote,
   pluginDataDir,
   pluginMcpSources,
   type PluginServersInput,
@@ -60,6 +60,9 @@ export {
   sessionServerName,
   toMcpEntries,
   toSessionServers,
+  type UserEnvInput,
+  type UserHeaderInput,
+  withSessionServers,
 } from "./plugin-launch";
 export {
   loadPlugin,
@@ -67,7 +70,14 @@ export {
   type PluginPackage,
   type PluginServer,
 } from "./plugin-package";
-export { lastSeq, listen, runAndWait } from "./run";
+export {
+  type BackgroundWait,
+  lastSeq,
+  listen,
+  outcomeOf,
+  runAndWait,
+  waitBackground,
+} from "./run";
 export {
   type DetachedRunner,
   installedEnv,
@@ -79,6 +89,7 @@ export {
 export { detachedRunner, serviceManager } from "./service-manager";
 export type { WindowsOptions } from "./service-windows";
 export {
+  dropStaged,
   previousPath,
   stagedPath,
   swapBack,
@@ -86,4 +97,25 @@ export {
   sweepPrevious,
   tryBuild,
 } from "./swap";
+export {
+  type LivePty,
+  nodeModulesPty,
+  type NodePtySpawn,
+  openPty,
+  type WindowsPtyLoader,
+} from "./terminal/pty";
+export {
+  TERMINAL_LIMITS,
+  type TerminalInfo,
+  type TerminalReplay,
+  TerminalSet,
+  type TerminalSetOptions,
+  terminalSize,
+} from "./terminal/set";
+export {
+  findShell,
+  localShellProbe,
+  type ShellProbe,
+  type TerminalShell,
+} from "./terminal/shell";
 export { daemonPlatform } from "./upgrade";

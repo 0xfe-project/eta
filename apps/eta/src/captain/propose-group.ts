@@ -1,7 +1,7 @@
 /**
  * Captain proposes a group (`propose_group`); confirming it adds the directory as a project when it
- * is not one, then makes the group with the steward Captain chose among its members (or none), its
- * goal and the line that says who made it (`createGroup`, the dialog's own rules).
+ * is not one, then makes the group with the steward Captain chose among its members (or none) and
+ * the line that says who made it (`createGroup`, the dialog's own rules).
  */
 import type {
   CaptainGroupProposal,
@@ -13,6 +13,7 @@ import type { Timeline } from "../conversations/timeline";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectRecord, ProjectStore } from "../projects/store";
 import type { ProposalKind, ProposalOrigin } from "./proposals";
+import { checkExternalAgentProject } from "../agents/bounds";
 import { isAgentHome } from "../agents/home";
 import { createGroup, groupNamed } from "../conversations/groups";
 
@@ -25,7 +26,6 @@ export interface GroupProposalInput {
   memberIds: readonly string[];
   /** One of `memberIds`, or null for none; left out, the first of them. */
   stewardId?: string | null | undefined;
-  goal?: string | undefined;
 }
 
 /** A group proposal as it is stored, without where it was proposed. */
@@ -137,9 +137,19 @@ export function groupProposals(
         const clash = groupNamed(deps.conversations, project.id, name);
         if (clash !== undefined) throw new GroupConflictError(name, clash.id);
       }
+      const targetProject = project ?? {
+        kind: "project" as const,
+        ownerAgentId: null,
+        machineId: machine.id,
+      };
+      for (const agentId of memberIds)
+        checkExternalAgentProject(
+          deps.agents.get(agentId)!,
+          targetProject,
+          deps.machines,
+        );
       return {
         name,
-        goal: input.goal?.trim() || null,
         memberIds,
         stewardId,
         projectId: project?.id ?? null,
@@ -158,7 +168,6 @@ export function groupProposals(
         : { projectId: proposal.projectId }),
       memberIds: proposal.memberIds,
       stewardId: proposal.stewardId,
-      goal: proposal.goal ?? undefined,
     }),
 
     async apply(proposal, operation) {
@@ -176,7 +185,6 @@ export function groupProposals(
         agentIds: proposal.memberIds,
         stewardId: proposal.stewardId,
         name: proposal.name,
-        goal: proposal.goal ?? undefined,
       });
       deps.timeline.system(group.id, "Created by Captain.", {
         event: "captain_created",
@@ -195,7 +203,7 @@ export function groupProposals(
     created: (proposal, result) => [
       `conversationId: ${result.conversationId}`,
       `projectId: ${result.projectId}${result.projectCreated ? ` (${proposal.path} was added as a new project)` : ""}`,
-      "Assign work there with assign_in_group.",
+      "Dispatch tasks there with dispatch_task or coordinate in chat with assign_in_group.",
     ],
   };
 }

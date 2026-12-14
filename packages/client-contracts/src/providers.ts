@@ -144,6 +144,24 @@ export const MODEL_SOURCES = {
       },
     ],
   },
+  "moonshot-cn": {
+    name: "Moonshot (China)",
+    baseUrl: "https://api.moonshot.cn/v1",
+    auth: "key",
+    models: "endpoint",
+  },
+  "moonshot-global": {
+    name: "Moonshot (International)",
+    baseUrl: "https://api.moonshot.ai/v1",
+    auth: "key",
+    models: "endpoint",
+  },
+  openrouter: {
+    name: "OpenRouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    auth: "key",
+    models: "endpoint",
+  },
   "kimi-coding": {
     name: "Kimi for Coding",
     baseUrl: "https://api.kimi.com/coding/v1",
@@ -264,11 +282,6 @@ export function modelSource(kind: string | undefined): ModelSource | undefined {
 export function isCustomKind(kind: ProviderKind | undefined): boolean {
   const source = modelSource(kind);
   return source !== undefined && source.baseUrl === undefined;
-}
-
-/** A source signed into with an account (Codex) rather than a key. */
-export function signsIn(provider: Pick<ProviderSummary, "kind">): boolean {
-  return modelSource(provider.kind)?.auth === "sign-in";
 }
 
 /** Whether the provider cannot be used until a key is set. */

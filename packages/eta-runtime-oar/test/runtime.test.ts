@@ -22,11 +22,12 @@ import type { ScriptedTurn } from "@botiverse/oar/testing";
 import type { AgentMessage, KernelTool } from "@eta/core";
 import type { Served } from "@eta/runtime-kit/testing";
 import type { ManagedSession, SessionManagerOptions } from "@eta/server";
+import type { RuntimeId } from "../src/index";
 import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
 import { createRuntimeRegistry } from "@botiverse/oar";
 import { scriptedRuntime } from "@botiverse/oar/testing";
-import { kernelOn } from "@eta/core";
+import { kernelEmit, kernelOn } from "@eta/core";
 import { listenServed, listServed } from "@eta/runtime-kit/testing";
 import { MemorySessionStore, SessionManager } from "@eta/server";
 import { describe, expect, it } from "vitest";
@@ -66,6 +67,7 @@ const tick = async (ms = 20) =>
 function setup(
   turn: (turn: ScriptedTurn) => void | Promise<void>,
   options: Partial<SessionManagerOptions> & {
+    runtimeId?: RuntimeId;
     refuses?: boolean;
     /** Replaces members of every session the runtime opens. */
     patch?: (session: Session) => Partial<Session>;
@@ -74,6 +76,7 @@ function setup(
   } = {},
 ) {
   const {
+    runtimeId = "claude",
     refuses = false,
     patch,
     manualCompaction,
@@ -86,7 +89,7 @@ function setup(
     session: Session;
   }[] = [];
   const scripted = scriptedRuntime({
-    id: "claude",
+    id: runtimeId,
     turn: async (scriptedTurn) => {
       turns.push(scriptedTurn);
       await turn(scriptedTurn);
@@ -170,6 +173,7 @@ const NOT_ON_A_RUNTIME = [
   "list_steps",
   "get_step",
   "update_step",
+  "delete_step",
   "memory block",
   "MEMORY.md",
   "persona",
@@ -768,20 +772,44 @@ describe("a session on an external runtime", () => {
   });
 
   it("keeps steers in the order they came, once one has come back", async () => {
-    const { manager, turns } = setup(
+    // Held by events, not by a 60 ms turn: Windows timers are coarse (~15.6 ms), and under load
+    // the second steer used to land after the first turn had already ended.
+    const started = Promise.withResolvers<void>();
+    const end = Promise.withResolvers<void>();
+    const steers: string[] = [];
+    const { manager, turns, warnings } = setup(
       async (turn) => {
-        if (turns.length === 1) await tick(60);
+        if (turns.length === 1) {
+          started.resolve();
+          await end.promise;
+        }
         turn.say("heard");
       },
-      { patch: () => ({ steer: async () => rejection("no") }) },
+      {
+        patch: () => ({
+          steer: async (input) => {
+            steers.push(input);
+            return rejection("no");
+          },
+        }),
+      },
     );
+    const kept = async (count: number) => {
+      const landed = () =>
+        warnings.filter((warning) => warning.includes("did not land")).length;
+      while (landed() < count) await tick(1);
+    };
     const managed = await manager.create({ cwd: "/work", runtime: "claude" });
     const running = run(managed, "start");
-    await tick(20);
+    await started.promise;
     managed.session.kernel.steer("first");
-    await tick(5);
+    await kept(1);
     managed.session.kernel.steer("second");
+    await kept(2);
+    end.resolve();
     expect((await running).status).toBe("completed");
+    // The second stays behind the first without being offered to the runtime.
+    expect(steers).toEqual(["first"]);
     expect(turns[1]!.input).toBe("first\n\nsecond");
     await manager.closeAll();
   });
@@ -926,26 +954,245 @@ describe("a session on an external runtime", () => {
     const observers = new Set<EventObserver>();
     const prompts: { input: string; id: string }[] = [];
     const steers: { input: string; id: string }[] = [];
+    let native = "";
+    let sequence = 0;
     const say = (event: Record<string, unknown>) => {
+      const envelope = {
+        sessionId: native,
+        seq: ++sequence,
+        receivedAt: Date.now(),
+        agentPath: [],
+      };
       for (const observer of observers)
-        observer({ agentPath: [], ...event } as unknown as Event);
+        observer({ ...envelope, ...event } as unknown as Event);
     };
-    const patch = (): Partial<Session> => ({
-      events: (observer) => {
-        observers.add(observer);
-        return () => observers.delete(observer);
-      },
-      prompt: async (input, options) => {
-        prompts.push({ input, id: options?.inputId ?? "" });
-        return acceptance;
-      },
-      steer: async (input, options) => {
-        steers.push({ input, id: options?.inputId ?? "" });
-        return acceptance;
-      },
-    });
+    const patch = (session: Session): Partial<Session> => {
+      native = session.id;
+      return {
+        events: (observer) => {
+          observers.add(observer);
+          return () => observers.delete(observer);
+        },
+        prompt: async (input, options) => {
+          prompts.push({ input, id: options?.inputId ?? "" });
+          return acceptance;
+        },
+        steer: async (input, options) => {
+          steers.push({ input, id: options?.inputId ?? "" });
+          return acceptance;
+        },
+      };
+    };
     return { prompts, steers, say, patch };
   };
+
+  it("publishes an OAR root context without a billing report and invalidates it on a native model change", async () => {
+    const { prompts, say, patch } = handDriven();
+    const { manager } = setup(() => undefined, { patch });
+    const member = await manager.create({ cwd: "/work", runtime: "claude" });
+    try {
+      const running = run(member, "context");
+      await expect.poll(() => prompts.length).toBe(1);
+      say({
+        kind: "usage",
+        usage: {
+          context: { tokens: 64000, contextWindow: 128000, percent: 50 },
+        },
+      });
+      const view = () => member.session.view.snapshot().sections;
+      expect(view().context).toMatchObject({
+        source: "oar",
+        used: 64000,
+        window: 128000,
+        reason: null,
+      });
+      say({
+        kind: "usage",
+        usage: {
+          context: { tokens: 64000, contextWindow: 128000, percent: 99 },
+        },
+      });
+      expect(view().context).toMatchObject({ reason: "inconsistent" });
+      say({ kind: "turn_ended", outcome: { kind: "completed" } });
+      await running;
+      say({ kind: "model", model: "new-model" });
+      expect(view().context).toMatchObject({
+        model: "claude:new-model",
+        reason: "model",
+        used: null,
+      });
+      expect(view().spend).toEqual({ input: null, output: null, cache: null });
+    } finally {
+      await manager.closeAll();
+    }
+  });
+
+  it.each([
+    "opencode",
+    "antigravity",
+    "grok",
+    "qwen",
+    "qoder",
+    "codebuddy",
+    "devin",
+    "dsh",
+    "factory",
+    "kimi",
+  ] as const)(
+    "publishes a root context pair from %s through the shared OAR channel",
+    async (runtimeId) => {
+      const { prompts, say, patch } = handDriven();
+      const { manager } = setup(() => undefined, { patch, runtimeId });
+      const member = await manager.create({ cwd: "/work", runtime: runtimeId });
+      try {
+        const running = run(member, "context");
+        await expect.poll(() => prompts.length).toBe(1);
+        say({ kind: "turn_active" });
+        say({
+          kind: "usage",
+          usage: {
+            context: {
+              tokens: 19_010,
+              contextWindow: 128_000,
+              percent: null,
+            },
+          },
+        });
+        say({ kind: "turn_ended", outcome: { kind: "completed" } });
+        await running;
+        expect(member.session.view.snapshot().sections.context).toMatchObject({
+          source: "oar",
+          used: 19_010,
+          window: 128_000,
+          observation: "last-observed",
+        });
+      } finally {
+        await manager.closeAll();
+      }
+    },
+  );
+
+  it("keeps Codex last-call occupancy apart from cumulative input and rejects stale or child samples", async () => {
+    const { prompts, say, patch } = handDriven();
+    const { manager } = setup(() => undefined, { patch, runtimeId: "codex" });
+    const member = await manager.create({
+      cwd: "/work",
+      runtime: "codex",
+      model: "codex:first",
+    });
+    const other = await manager.create({ cwd: "/work", runtime: "codex" });
+    const view = () => member.session.view.snapshot().sections;
+    try {
+      const running = run(member, "context");
+      await expect.poll(() => prompts.length).toBe(1);
+      say({ kind: "turn_active", spanId: "native-turn" });
+      say({ kind: "text_delta", text: "ok" });
+      const sample = (
+        used: number | null,
+        window: number | null,
+        envelope: Record<string, unknown> = {},
+      ) =>
+        say({
+          kind: "usage",
+          spanId: "native-turn",
+          usage: {
+            context: { tokens: used, contextWindow: window, percent: null },
+            tokens: { input: 240000, output: 0 },
+          },
+          ...envelope,
+        });
+      // Feed a synthetic thread/tokenUsage/updated through the installed Codex adapter.
+      // This also pins the sentinel OAR emits for older Codex builds without last.
+      const decoder = new URL(
+        "./token-usage.js",
+        import.meta.resolve("@botiverse/oar/runtimes/codex"),
+      );
+      const { codexUsageViews } = await import(decoder.href);
+      const report = (last?: number) => {
+        const tokenUsage = {
+          total: { inputTokens: 240000, outputTokens: 0 },
+          ...(last === undefined ? {} : { last: { totalTokens: last } }),
+          modelContextWindow: 128000,
+        };
+        for (const event of codexUsageViews(
+          { tokenUsage },
+          { input: 0, output: 0 },
+        ))
+          say({ ...event, spanId: "native-turn" });
+      };
+      report();
+      expect(view().context).toMatchObject({ reason: "codexLast" });
+      sample(0, 128000);
+      expect(view().context).toMatchObject({ used: 0, reason: null });
+      sample(128000, 128000);
+      expect(view().context).toMatchObject({ used: 128000, reason: null });
+      sample(152081, 128000);
+      expect(view().context).toMatchObject({ reason: "inconsistent" });
+      sample(42, 0);
+      expect(view().context).toMatchObject({ reason: "window" });
+      report(32000);
+      sample(123, 128000, { agentPath: ["child"] });
+      sample(124, 128000, { sessionId: "another-thread" });
+      sample(125, 128000, { spanId: "an-old-turn" });
+      expect(view().context).toMatchObject({
+        source: "codex-last",
+        used: 32000,
+        window: 128000,
+        reason: null,
+      });
+      const { runId, observedAt } = view().context as {
+        runId: string;
+        observedAt: number;
+      };
+      say({ kind: "compaction_started" });
+      expect(view().context).toMatchObject({
+        reason: "compacted",
+        compactedAt: null,
+      });
+      say({ kind: "compaction_ended", outcome: "completed" });
+      expect(view().context).toMatchObject({ compactedAt: expect.any(Number) });
+      kernelEmit(member.session.kernel.ctx)("context:observed", {
+        runId,
+        nativeSessionId: "late-thread",
+        model: "first",
+        observedAt: observedAt - 1,
+        used: 128000,
+        window: 128000,
+      });
+      expect(view().context).toMatchObject({ reason: "compacted", used: null });
+      sample(null, 128000);
+      expect(view().context).toMatchObject({ reason: "compacted" });
+      say({ kind: "turn_ended", outcome: { kind: "completed" } });
+      await running;
+      expect(view().spend).toMatchObject({
+        input: { value: 240000, coverage: "complete" },
+        output: { value: 0, coverage: "complete" },
+        cache: null,
+      });
+      member.session.kernel.config.update({
+        model: { provider: "codex", modelId: "second" },
+      });
+      kernelEmit(member.session.kernel.ctx)("context:observed", {
+        runId,
+        nativeSessionId: "late-thread",
+        model: "first",
+        observedAt: Date.now(),
+        used: 128000,
+        window: 128000,
+      });
+      expect(view().context).toMatchObject({
+        model: "codex:second",
+        used: null,
+        reason: "model",
+      });
+      expect(other.session.view.snapshot().sections.context).toMatchObject({
+        session: other.meta.id,
+        reason: "missing",
+      });
+    } finally {
+      await manager.closeAll();
+    }
+  });
 
   it("lasts through the turn a steer taken too late opens of its own", async () => {
     const { prompts, steers, say, patch } = handDriven();
@@ -1065,37 +1312,139 @@ describe("a session on an external runtime", () => {
     await manager.closeAll();
   });
 
-  it("aborts the runtime's turn", async () => {
-    const { manager } = setup(
-      async (turn) =>
-        await new Promise<void>((resolve) =>
-          turn.signal.addEventListener("abort", () => resolve()),
-        ),
-    );
+  it("opens the runtime again when its process died between runs", async () => {
+    const { prompts, say, patch } = handDriven();
+    const { manager, opened } = setup(() => undefined, { patch });
     const managed = await manager.create({ cwd: "/work", runtime: "claude" });
-    const running = run(managed, "wait");
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    managed.session.runner.abort();
-    expect((await running).status).toBe("aborted");
+    const first = run(managed, "before");
+    await tick();
+    say({ kind: "turn_ended", outcome: { kind: "completed" } });
+    expect((await first).status).toBe("completed");
+    const native = opened[0]!.session.id;
+    // Killed while nobody was listening for a turn: an OOM killer, a user's `kill`.
+    say({ kind: "exited", code: null });
+    await tick();
+    const second = run(managed, "after");
+    await tick();
+    expect(opened).toHaveLength(2);
+    expect(opened[1]!.options.resume).toBe(native);
+    expect(prompts.at(-1)!.input).toBe("after");
+    say({ kind: "turn_ended", outcome: { kind: "completed" } });
+    expect((await second).status).toBe("completed");
     await manager.closeAll();
   });
 
-  it("picks the runtime conversation back up after a close", async () => {
-    const { manager, turns } = setup((turn) => turn.say("ok"));
-    const created = await manager.create({ cwd: "/work", runtime: "claude" });
-    await run(created, "before");
-    const native = created.meta.runtimeSession;
-    await manager.close(created.meta.id);
-    const reopened = (await manager.session(created.meta.id))!;
-    await run(reopened, "after");
-    expect(turns[1]!.options.resume).toBe(native);
-    // A resumed conversation already heard who the agent is.
-    expect(transcript(reopened)).toEqual([
-      "user:before",
-      "assistant:ok",
-      "user:after",
-      "assistant:ok",
-    ]);
+  it("ends a run whose prompt the runtime handled without a turn", async () => {
+    const { prompts, say, patch } = handDriven();
+    const { manager } = setup(() => undefined, { patch });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    const running = run(managed, "/handled");
+    await tick();
+    // A Pi extension's input handler took it: no turn starts, and none ends.
+    say({
+      kind: "input_handled",
+      requestId: "request-1",
+      inputId: prompts[0]!.id,
+    });
+    expect((await running).status).toBe("completed");
+    await manager.closeAll();
+  });
+
+  it("leaves a drop named only by its request alone", async () => {
+    const { prompts, steers, say, patch } = handDriven();
+    const { manager } = setup(() => undefined, { patch });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    const running = run(managed, "start");
+    await tick();
+    managed.session.kernel.steer("and this");
+    await tick();
+    expect(steers).toHaveLength(1);
+    say({
+      kind: "input_dropped",
+      requestId: "someone-else",
+      reason: "turn_interrupted",
+    });
+    say({
+      kind: "turn_ended",
+      outcome: { kind: "completed" },
+      inputIds: [prompts[0]!.id, steers[0]!.id],
+    });
+    expect((await running).status).toBe("completed");
+    expect(prompts).toHaveLength(1);
+    await manager.closeAll();
+  });
+
+  it("resumes a conversation the runtime lost under its process, and prompts it again", async () => {
+    const { prompts, say, patch } = handDriven();
+    let lost = true;
+    const { manager, opened } = setup(() => undefined, {
+      patch: (session) => {
+        const base = patch(session);
+        return {
+          ...base,
+          prompt: async (input, options) => {
+            if (!lost) return await base.prompt!(input, options);
+            lost = false;
+            return {
+              kind: "rejected",
+              code: "session_not_found",
+              reason: "thread not found",
+            } as never;
+          },
+          id: session.id,
+        };
+      },
+    });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    const running = run(managed, "start");
+    await tick(60);
+    expect(opened).toHaveLength(2);
+    expect(opened[1]!.options.resume).toBe(opened[0]!.session.id);
+    expect(prompts.map((prompt) => prompt.input)).toEqual(["start"]);
+    say({ kind: "turn_ended", outcome: { kind: "completed" } });
+    expect((await running).status).toBe("completed");
+    await manager.closeAll();
+  });
+
+  it("does not take a compaction's own turn for one the runtime began", async () => {
+    const { prompts, say, patch } = handDriven();
+    const { manager } = setup(() => undefined, {
+      manualCompaction: SUPPORTED,
+      patch: (session) => ({
+        ...patch(session),
+        // Claude Code's /compact, as oar 0.128 reports it: a turn of its own, active, then ended.
+        compact: async () => {
+          say({ kind: "turn_active", sessionId: session.id, seq: 50 });
+          await tick();
+          say({
+            kind: "compaction_ended",
+            sessionId: session.id,
+            seq: 51,
+            outcome: "completed",
+          });
+          say({
+            kind: "turn_ended",
+            sessionId: session.id,
+            seq: 52,
+            outcome: { kind: "completed" },
+          });
+          return outcome({ kind: "completed" });
+        },
+      }),
+    });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    const first = run(managed, "before");
+    await tick();
+    say({ kind: "turn_ended", outcome: { kind: "completed" } });
+    expect((await first).status).toBe("completed");
+    expect((await manager.compactRuntime(managed)).outcome).toBe("completed");
+    await tick();
+    expect(managed.session.runner.running).toBe(false);
+    const after = run(managed, "after");
+    await tick();
+    expect(prompts.map((prompt) => prompt.input)).toEqual(["before", "after"]);
+    say({ kind: "turn_ended", outcome: { kind: "completed" } });
+    expect((await after).status).toBe("completed");
     await manager.closeAll();
   });
 
@@ -1360,6 +1709,336 @@ describe("a turn the runtime opens itself", () => {
       "user:any report yet?",
       "assistant:The audit is running.",
     ]);
+    await manager.closeAll();
+  });
+});
+
+describe("letting an idle runtime's process go", () => {
+  const idle = { idleMs: 60_000, maxResident: 0, everyMs: 3_600_000 };
+  const later = () => Date.now() + 120_000;
+
+  it("lets an idle one go and resumes its conversation at the next run", async () => {
+    const { manager, turns, opened } = setup((turn) => turn.say("ok"), {
+      runtimeIdle: idle,
+    });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(managed, "before");
+    const native = managed.meta.runtimeSession;
+    expect(await manager.sweepRuntimes()).toEqual([]);
+    expect(await manager.sweepRuntimes(later())).toEqual([managed.meta.id]);
+    // The process is gone: the runtime answered the dispose with its exit.
+    expect(
+      opened[0]!.session
+        .records()
+        .some(
+          (record) =>
+            record.kind === "response" && record.body.kind === "exited",
+        ),
+    ).toBe(true);
+    // Nothing left to let go.
+    expect(await manager.sweepRuntimes(later())).toEqual([]);
+    await run(managed, "after");
+    expect(opened).toHaveLength(2);
+    expect(turns[1]!.options.resume).toBe(native);
+    expect(transcript(managed)).toEqual([
+      "user:before",
+      "assistant:ok",
+      "user:after",
+      "assistant:ok",
+    ]);
+    await manager.closeAll();
+  });
+
+  it("keeps it while a run is under way", async () => {
+    let finish: (() => void) | undefined;
+    const { manager } = setup(
+      async (turn) => {
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        turn.say("done");
+      },
+      { runtimeIdle: idle },
+    );
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    const running = run(managed, "work");
+    await tick();
+    expect(await manager.sweepRuntimes(later())).toEqual([]);
+    finish!();
+    await running;
+    expect(await manager.sweepRuntimes(later())).toEqual([managed.meta.id]);
+    await manager.closeAll();
+  });
+
+  it("keeps it while a task runs in the background, and lets it go once that ends", async () => {
+    let task: { end: () => void } | undefined;
+    const { manager } = setup(
+      (turn) => {
+        task = turn.task({ taskType: "shell", background: true });
+        turn.say("started");
+      },
+      { runtimeIdle: idle },
+    );
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(managed, "start it");
+    expect(await manager.sweepRuntimes(later())).toEqual([]);
+    task!.end();
+    await tick();
+    expect(await manager.sweepRuntimes(later())).toEqual([managed.meta.id]);
+    await manager.closeAll();
+  });
+
+  it("never closes a session pending on background work; deleting it is the one way", async () => {
+    let task: { end: () => void } | undefined;
+    const { manager } = setup((turn) => {
+      task = turn.task({ taskType: "shell", background: true });
+      turn.say("started");
+    });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(managed, "start it");
+    expect(manager.isPending(managed.meta.id)).toBe(true);
+    expect(await manager.close(managed.meta.id)).toBe(false);
+    expect(manager.openSessions()).toContain(managed);
+    task!.end();
+    await tick();
+    expect(manager.isPending(managed.meta.id)).toBe(false);
+    expect(await manager.close(managed.meta.id)).toBe(true);
+
+    const other = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(other, "start another");
+    expect(await manager.remove(other.meta.id)).toBe(true);
+    expect(manager.openSessions()).toEqual([]);
+  });
+
+  it("says what it is pending on, as it changes, on the session's bus", async () => {
+    let task:
+      | {
+          update: (patch: { status?: "paused"; description?: string }) => void;
+          end: () => void;
+        }
+      | undefined;
+    const { manager } = setup((turn) => {
+      task = turn.task({
+        taskType: "agent",
+        description: "review the diff",
+        background: true,
+      });
+      // A task that holds the turn's call is not pending work.
+      turn.task({ taskType: "shell", description: "ls" });
+      turn.say("started");
+    });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    const told: number[] = [];
+    kernelOn(managed.session.kernel.ctx)("runtime:background", ({ tasks }) =>
+      told.push(tasks.length),
+    );
+    await run(managed, "start it");
+    expect(managed.pending!()).toEqual({
+      background: 1,
+      tasks: [
+        {
+          id: expect.any(String),
+          name: "review the diff",
+          startedAt: expect.any(Number),
+          status: "running",
+        },
+      ],
+    });
+    task!.update({ status: "paused", description: "waiting for CI" });
+    await tick();
+    expect(managed.pending!().tasks[0]).toMatchObject({
+      status: "paused",
+      detail: "waiting for CI",
+    });
+    task!.end();
+    await tick();
+    expect(managed.pending!()).toEqual({ background: 0, tasks: [] });
+    expect(told.at(0)).toBe(1);
+    expect(told.at(-1)).toBe(0);
+    await manager.closeAll();
+  });
+
+  it("tells the next prompt after a restart that the background work was lost, once", async () => {
+    const { manager, store, turns } = setup((turn) => {
+      if (turn.input === "start it")
+        turn.task({
+          taskType: "shell",
+          description: "bun run build",
+          background: true,
+        });
+      turn.say("ok");
+    });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(managed, "start it");
+    await tick();
+    // The host goes down with the build running.
+    await manager.closeAll();
+
+    const again = new SessionManager({
+      store,
+      modelsFor: () => {
+        throw new Error("an eta model was asked for");
+      },
+      runtimes: createOarRuntimes({
+        registry: createRuntimeRegistry([
+          scriptedRuntime({
+            id: "claude",
+            turn: (turn) => {
+              turns.push(turn);
+              turn.say("ok");
+            },
+          }),
+        ]),
+      }),
+      agentPromptFor: () => "In this conversation you are Probe.",
+    });
+    const reopened = (await again.session(managed.meta.id))!;
+    await run(reopened, "where is the build?");
+    const told = turns.at(-1)!.input;
+    expect(told).toContain(
+      "The host restarted while you had work running in the background, and that work was lost with the restart",
+    );
+    expect(told).toContain("- bun run build");
+    expect(told).toContain(
+      "If you still need what it was doing, run it again.",
+    );
+    expect(told.endsWith("where is the build?")).toBe(true);
+    await run(reopened, "and now?");
+    expect(turns.at(-1)!.input).toBe("and now?");
+    await tick();
+    const row = (await store.open(managed.meta.id))!.meta;
+    expect(row.backgroundLost).toBeUndefined();
+    expect(row.background).toBeUndefined();
+    await again.closeAll();
+  });
+
+  it("tells the next prompt when the runtime's process ended under background work", async () => {
+    const { manager, turns, opened } = setup((turn) => {
+      if (turn.input === "start it")
+        turn.task({
+          taskType: "shell",
+          description: "bun run build",
+          background: true,
+        });
+      turn.say("ok");
+    });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(managed, "start it");
+    await opened.at(-1)!.session.dispose();
+    await tick();
+    expect(managed.pending!().background).toBe(0);
+    await run(managed, "go on");
+    expect(turns.at(-1)!.input).toContain(
+      "Your runtime's process ended while you had work running in the background",
+    );
+    await manager.closeAll();
+  });
+
+  it("keeps no more than the cap, letting the least recently active go first", async () => {
+    const { manager } = setup((turn) => turn.say("ok"), {
+      runtimeIdle: { idleMs: 0, maxResident: 1, everyMs: 3_600_000 },
+    });
+    const older = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(older, "one");
+    await tick(5);
+    const newer = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(newer, "two");
+    expect(await manager.sweepRuntimes()).toEqual([older.meta.id]);
+    expect(await manager.sweepRuntimes()).toEqual([]);
+    await manager.closeAll();
+  });
+
+  it("lets one go when asked, whatever the policy, and the next run resumes it", async () => {
+    const { manager, turns, opened } = setup((turn) => turn.say("ok"), {
+      runtimeIdle: null,
+    });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(managed, "before");
+    const native = managed.meta.runtimeSession;
+    expect(await manager.releaseRuntime(managed.meta.id)).toEqual({
+      kind: "released",
+    });
+    expect(
+      opened[0]!.session
+        .records()
+        .some(
+          (record) =>
+            record.kind === "response" && record.body.kind === "exited",
+        ),
+    ).toBe(true);
+    // The session is still open, and there is no process left to let go.
+    expect(manager.openSessions().map((open) => open.meta.id)).toContain(
+      managed.meta.id,
+    );
+    expect(await manager.releaseRuntime(managed.meta.id)).toEqual({
+      kind: "none",
+    });
+    await run(managed, "after");
+    expect(opened).toHaveLength(2);
+    expect(turns[1]!.options.resume).toBe(native);
+    expect(managed.meta.runtimeSession).toBe(native);
+    await manager.closeAll();
+  });
+
+  it("refuses while a task runs in the background, keeping the process, and lets it go once that ends", async () => {
+    let task: { end: () => void } | undefined;
+    const { manager, opened } = setup(
+      (turn) => {
+        task = turn.task({ taskType: "shell", background: true });
+        turn.say("started");
+      },
+      { runtimeIdle: null },
+    );
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(managed, "start it");
+    expect(await manager.releaseRuntime(managed.meta.id)).toEqual({
+      kind: "background",
+      pending: 1,
+    });
+    const exited = () =>
+      opened[0]!.session
+        .records()
+        .some(
+          (record) =>
+            record.kind === "response" && record.body.kind === "exited",
+        );
+    expect(exited()).toBe(false);
+    task!.end();
+    await tick();
+    expect(await manager.releaseRuntime(managed.meta.id)).toEqual({
+      kind: "released",
+    });
+    expect(exited()).toBe(true);
+    await manager.closeAll();
+  });
+
+  it("refuses while a run is under way", async () => {
+    let finish: (() => void) | undefined;
+    const { manager } = setup(
+      async (turn) => {
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        turn.say("done");
+      },
+      { runtimeIdle: null },
+    );
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    const running = run(managed, "work");
+    await tick();
+    expect(await manager.releaseRuntime(managed.meta.id)).toEqual({
+      kind: "kept",
+    });
+    finish!();
+    await running;
+    await manager.closeAll();
+  });
+
+  it("never lets one go when there is no policy", async () => {
+    const { manager } = setup((turn) => turn.say("ok"), { runtimeIdle: null });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(managed, "hello");
+    expect(await manager.sweepRuntimes(later())).toEqual([]);
     await manager.closeAll();
   });
 });

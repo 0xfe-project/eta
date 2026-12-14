@@ -32,6 +32,11 @@ const TRIAL_TIMEOUT_MS = process.platform === "win32" ? 120_000 : 20_000;
 /** An antivirus reading a new file holds it for a moment, and Windows refuses a rename meanwhile. */
 const RENAME_TRIES = process.platform === "win32" ? 25 : 1;
 const RENAME_RETRY_MS = 200;
+/**
+ * What Windows says while something holds a file. Anything else (above all a name that is not
+ * there) is the same on every try, so waiting the 4.8 s out would only delay the error.
+ */
+const HELD = new Set(["EPERM", "EACCES", "EBUSY"]);
 
 async function move(from: string, to: string): Promise<void> {
   for (let tries = 1; ; tries += 1) {
@@ -39,7 +44,8 @@ async function move(from: string, to: string): Promise<void> {
       await rename(from, to);
       return;
     } catch (error) {
-      if (tries === RENAME_TRIES) throw error;
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (tries === RENAME_TRIES || !HELD.has(code)) throw error;
       await sleep(RENAME_RETRY_MS);
     }
   }
@@ -47,6 +53,24 @@ async function move(from: string, to: string): Promise<void> {
 
 export const stagedPath = (execPath: string): string => `${execPath}.next`;
 export const previousPath = (execPath: string): string => `${execPath}.prev`;
+
+/**
+ * Deletes a staged build that is not going in; whether it is gone. Never throws: what failed before
+ * this is what the caller has to say. On Windows a program that has just exited is still held for a
+ * moment (its process object, a console, an antivirus or a crash reporter reading it), and a
+ * delete is refused meanwhile; one still held after that is left for the next download to replace.
+ */
+export async function dropStaged(execPath: string): Promise<boolean> {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      await rm(stagedPath(execPath), { force: true });
+      return true;
+    } catch {
+      if (tries >= RENAME_TRIES) return false;
+      await sleep(RENAME_RETRY_MS);
+    }
+  }
+}
 
 /** Run a staged build once; what it printed. A build that cannot start is an error here. */
 export async function tryBuild(

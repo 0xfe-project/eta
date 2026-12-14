@@ -10,11 +10,18 @@
  * host that supplies none simply cannot open such a session, and says so.
  */
 import type {
+  AgentRuntimeAccount,
   AgentRuntimeInfo,
   RuntimeCompaction,
   SessionMcpServer,
 } from "@eta/client-contracts";
-import type { KernelConfig, KernelModels, RunDelegate } from "@eta/core";
+import type {
+  KernelConfig,
+  KernelModels,
+  RunDelegate,
+  RuntimeBackgroundTask,
+  RuntimeTaskStop,
+} from "@eta/core";
 
 export type { RuntimeCompaction };
 
@@ -34,7 +41,7 @@ export interface SessionRuntimeInput {
    */
   agentPrompt: () => string | undefined;
   /** The runtime opened a session of its own: remember it, so the next open picks it up. */
-  remember: (nativeSession: string) => void;
+  remember: (nativeSession: string) => void | Promise<void>;
   /**
    * The tools the host gave this session, by name: what the runtime is offered beyond its own
    * (a task board, a way to reach other agents). Read when the runtime opens, after they exist.
@@ -52,6 +59,16 @@ export interface SessionRuntimeInput {
    * the turn already.
    */
   wake?: ((wanted: () => boolean) => void) | undefined;
+  /**
+   * Background work the session's runtime was running when its last process went with the host
+   * (a restart): it is lost. The next prompt tells the agent so; `lostTold` says that happened.
+   */
+  lost?: readonly RuntimeBackgroundTask[] | undefined;
+  lostTold?: (() => void) | undefined;
+  /** The runtime's background work changed (`SessionRuntime.backgroundTasks`): all of it now. */
+  backgroundChanged?:
+    | ((tasks: readonly RuntimeBackgroundTask[]) => void)
+    | undefined;
 }
 
 /** What a session on an external runtime gets from the host beyond its tools. */
@@ -75,8 +92,41 @@ export interface SessionRuntime {
    * runtime's, so this is the one way to it: eta's compaction is not installed on such a session.
    */
   compact?: (config: KernelConfig) => Promise<RuntimeCompaction>;
+  /**
+   * Whether `compact` can do anything on this runtime, as the runtime declares it; `reason` says
+   * why not. Absent: `compact` is tried wherever it exists.
+   */
+  manualCompaction?: () => { supported: boolean; reason?: string };
   /** Let the runtime go: its process, and anything it served for the session. */
   dispose: () => Promise<void>;
+  /**
+   * Whether the runtime has a process up for this session, and when the session last did anything
+   * (a run, a compaction, something the runtime said). What an idle sweep reads.
+   */
+  residency?: () => RuntimeResidency;
+  /**
+   * How many tasks the runtime still runs in the background for the agent (a backgrounded build, a
+   * subagent), leaving out its own housekeeping. The runtime opens a turn of its own when one
+   * ends (`wake`), so a session with any is not done yet even though its turn ended.
+   */
+  background?: () => number;
+  /** Those tasks, each with its name, start and latest state: what a pending session waits on. */
+  backgroundTasks?: () => RuntimeBackgroundTask[];
+  /** Ask the runtime to stop one of those tasks; its end is told as it happens. */
+  stopTask?: (taskId: string) => Promise<RuntimeTaskStop>;
+  /**
+   * Let the runtime's process go while the session is idle, keeping the conversation: the next run
+   * resumes it, as after a restart. Answers `false`, and keeps the process, while anything is under
+   * way (a run, a compaction, a background task) or where the runtime could not pick the
+   * conversation up again. Unlike `dispose`, the session stays usable.
+   */
+  release?: () => Promise<boolean>;
+}
+
+export interface RuntimeResidency {
+  resident: boolean;
+  /** Epoch milliseconds. */
+  lastActive: number;
 }
 
 export interface SessionRuntimes {
@@ -87,6 +137,15 @@ export interface SessionRuntimes {
 /** Which runtimes a set has on this machine, and their models: what a settings screen reads. */
 export interface RuntimeListing {
   list: (fresh?: boolean) => Promise<AgentRuntimeInfo[]>;
+  /** A runtime's sign-in and plan usage; undefined when the runtime is not this set's. */
+  account?: (runtime: string) => Promise<AgentRuntimeAccount | undefined>;
+  /**
+   * Only a runtime's plan usage, with its own read-only usage query (no sign-in status query):
+   * undefined when the runtime is not this set's, null when it has no usage query.
+   */
+  usage?: (
+    runtime: string,
+  ) => Promise<AgentRuntimeAccount["usage"] | null | undefined>;
 }
 
 /** Runtimes that can also say what they are: what a host and a daemon are given. */
@@ -121,6 +180,20 @@ export function composeRuntimes(
             ),
           )
         ).flat(),
+      account: async (runtime) => {
+        for (const part of parts) {
+          const account = await part.catalog?.account?.(runtime);
+          if (account !== undefined) return account;
+        }
+        return undefined;
+      },
+      usage: async (runtime) => {
+        for (const part of parts) {
+          const usage = await part.catalog?.usage?.(runtime);
+          if (usage !== undefined) return usage;
+        }
+        return undefined;
+      },
     },
   };
 }

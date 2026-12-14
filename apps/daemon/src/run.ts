@@ -8,15 +8,38 @@
  * had any, with what it thought in the same message (or, failing that, the last thought it had).
  */
 import type {
+  Backgrounded,
   ProcessStep,
   PromptImage,
+  RunMessageUsage,
   RunOutcome,
   ToolActivity,
 } from "@eta/client-contracts";
-import type { AgentMessage } from "@eta/core";
+import type { AgentMessage, AssistantMessage } from "@eta/core";
 import type { ManagedSession } from "@eta/server";
-import { kernelOn } from "@eta/core";
+import { kernelOn, tokensReported } from "@eta/core";
 import { ActivityRecorder } from "./activity";
+
+/** One assistant message's tokens as its runtime reported them; null tokens when it did not. */
+function messageUsageOf(message: AssistantMessage): RunMessageUsage {
+  const { usage } = message;
+  return {
+    at: message.timestamp,
+    provider: message.provider,
+    model: message.model,
+    tokens: tokensReported(usage)
+      ? {
+          input: usage.input,
+          output: usage.output,
+          cacheRead: usage.cacheRead,
+          cacheWrite: usage.cacheWrite,
+          ...(usage.reasoning === undefined
+            ? {}
+            : { reasoning: usage.reasoning }),
+        }
+      : null,
+  };
+}
 
 /** What a session says during a run; `stop` lets go of the listener. */
 export function listen(managed: ManagedSession): {
@@ -26,9 +49,14 @@ export function listen(managed: ManagedSession): {
     activity: ToolActivity[];
     process: ProcessStep[];
     failure: RunOutcome["failure"];
+    usage: RunMessageUsage[] | undefined;
   };
   stop: () => void;
 } {
+  // A session on eta's own loop is counted where its requests go out (the host's model layer); one
+  // on an external runtime only tells its tokens in its transcript, so they are collected here.
+  const usage: RunMessageUsage[] | undefined =
+    managed.meta.runtime === undefined ? undefined : [];
   let text = "";
   let thinking = "";
   let failure: RunOutcome["failure"];
@@ -38,6 +66,7 @@ export function listen(managed: ManagedSession): {
     ({ message }: { message: AgentMessage }) => {
       activity.see(message);
       if (message.role !== "assistant") return;
+      usage?.push(messageUsageOf(message));
       const blocks = Array.isArray(message.content) ? message.content : [];
       const spoken = blocks
         .filter((block) => block.type === "text")
@@ -65,6 +94,7 @@ export function listen(managed: ManagedSession): {
       activity: activity.list(),
       process: activity.steps(),
       failure,
+      usage,
     }),
     stop: () => {
       off();
@@ -93,9 +123,14 @@ export async function runAndWait(
   keepGoing: () => boolean = () => true,
   images: readonly PromptImage[] = [],
 ): Promise<RunOutcome> {
+  const { kernel, runner } = managed.session;
+  // Wait for any prior run still unwinding (such as a freshly aborted daemon RPC) before queuing
+  // ours so `runner.run()` does not return that dying run's outcome for this prompt.
+  while (runner.running && keepGoing())
+    await runner.run().catch(() => undefined);
+  if (!keepGoing()) return { status: "aborted", text: "", thinking: "" };
   const heard = listen(managed);
   try {
-    const { kernel, runner } = managed.session;
     kernel.nextRun({
       role: "user",
       timestamp: Date.now(),
@@ -115,21 +150,118 @@ export async function runAndWait(
       keepGoing()
     )
       result = await runner.run();
-    const said = heard.said();
-    return {
-      status: result.status,
-      ...(result.status === "failed"
-        ? {
-            error: result.error ?? "The run failed.",
-            ...(said.failure === undefined ? {} : { failure: said.failure }),
-          }
-        : {}),
-      text: said.text,
-      thinking: said.thinking,
-      ...(said.activity.length === 0 ? {} : { activity: said.activity }),
-      ...(said.process.length === 0 ? {} : { process: said.process }),
-    };
+    return outcomeOf(result.status, result.error, heard.said());
   } finally {
     heard.stop();
   }
+}
+
+/** A run's outcome: how it ended, and what the session said in it (`listen`). */
+export function outcomeOf(
+  status: RunOutcome["status"],
+  error: string | undefined,
+  said: ReturnType<ReturnType<typeof listen>["said"]>,
+): RunOutcome {
+  return {
+    status,
+    ...(status === "failed"
+      ? {
+          error: error ?? "The run failed.",
+          ...(said.failure === undefined ? {} : { failure: said.failure }),
+        }
+      : {}),
+    text: said.text,
+    thinking: said.thinking,
+    ...(said.activity.length === 0 ? {} : { activity: said.activity }),
+    ...(said.process.length === 0 ? {} : { process: said.process }),
+    ...(said.usage === undefined ? {} : { usage: said.usage }),
+  };
+}
+
+/** How long `waitBackground` waits, and what ends the wait early. */
+export interface BackgroundWait {
+  /** The longest wait for the runtime's own turn, in case its notification is lost. */
+  limitMs: number;
+  /** Somebody else needs the session (a comment, a stop): stop waiting. */
+  signal: AbortSignal;
+  /** The runtime's own turn began: from here on the wait follows a run, as `runAndWait` does. */
+  following: () => void;
+}
+
+/** How long the runtime may take to open its turn after its background work ended. */
+const BACKGROUND_GRACE_MS = 15_000;
+/** How often the runtime's background work is looked at while nothing else would say it ended. */
+const BACKGROUND_POLL_MS = 1_000;
+
+/**
+ * After a run: the runtime's turn ended with work still running in the background (Claude Code
+ * moves a long build there and stops). When that work ends, the runtime opens a turn of its own on
+ * the notification (the session's `wake` starts a run for it): wait for that run, and answer it the
+ * way `runAndWait` answers its own. A run already going when this is asked is that turn. The same
+ * wait serves a session on the primary and one on a daemon (`backgrounded` over the link).
+ */
+export function waitBackground(
+  managed: ManagedSession,
+  wait: BackgroundWait,
+): Promise<Backgrounded> {
+  const pending = managed.background;
+  const { runner, kernel } = managed.session;
+  if (pending === undefined || (!runner.running && pending() === 0))
+    return Promise.resolve({ kind: "none" });
+  return new Promise((resolve) => {
+    const on = kernelOn(kernel.ctx);
+    /** What to let go of when the wait ends. */
+    const cleanups: (() => void)[] = [];
+    let heard: ReturnType<typeof listen> | undefined;
+    let quietSince: number | undefined;
+    let over = false;
+    const end = (result: Backgrounded) => {
+      if (over) return;
+      over = true;
+      for (const cleanup of cleanups) cleanup();
+      heard?.stop();
+      resolve(result);
+    };
+    const follow = () => {
+      if (over || heard !== undefined) return;
+      heard = listen(managed);
+      wait.following();
+    };
+    const called = () => end({ kind: "called" });
+    cleanups.push(
+      on("turn:run-start", follow),
+      on("turn:run-end", ({ status, error }) => {
+        if (heard === undefined) return;
+        end({
+          kind: "turn",
+          outcome: outcomeOf(status, error, heard.said()),
+        });
+      }),
+    );
+    // A run that has begun ends on its own, whatever the limit says.
+    const limit = setTimeout(() => {
+      if (heard === undefined) end({ kind: "quiet" });
+    }, wait.limitMs);
+    const poll = setInterval(() => {
+      if (heard !== undefined) return;
+      if (pending() > 0) {
+        quietSince = undefined;
+        return;
+      }
+      quietSince ??= Date.now();
+      if (Date.now() - quietSince >= BACKGROUND_GRACE_MS)
+        end({ kind: "quiet" });
+    }, BACKGROUND_POLL_MS);
+    cleanups.push(
+      () => clearTimeout(limit),
+      () => clearInterval(poll),
+      () => wait.signal.removeEventListener("abort", called),
+    );
+    if (wait.signal.aborted) {
+      called();
+      return;
+    }
+    wait.signal.addEventListener("abort", called);
+    if (runner.running) follow();
+  });
 }

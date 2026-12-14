@@ -13,6 +13,13 @@
 // pause, and the new socket starts from nothing, so every target that still has users is
 // subscribed again (the host answers with a full snapshot) and every call whose reply can no
 // longer arrive is rejected, never sent again.
+//
+// A connection can also die without closing (the network went away quietly, the computer slept):
+// to a host that says `heartbeat` in its hello the wire sends a `ping` now and then, and one that
+// stays unanswered counts as a drop. An older host is never pinged, so its silence means nothing.
+// An attempt that never gets its hello (the handshake went into a void) is given up on too.
+// `wake` is for the moments a client knows the network may be back (the app returned to the
+// foreground, the system reported it online): retry now, or check the connection that looks open.
 
 import type {
   CallFrame,
@@ -50,6 +57,8 @@ export interface WireState {
   ops: string[];
   /** `hello.mounted`: every plugin the host has, or the error that stopped it. */
   mounted: MountedPlugin[];
+  /** `hello.build`: which build the host is; absent until a host says so (an older one never does). */
+  build?: string | undefined;
   /** Per target: what the client holds. Only targets with users, and the eager ones. */
   targets: Record<string, TargetState>;
   /**
@@ -141,8 +150,19 @@ export interface WireOptions<Store extends WireStore = WireStore> {
   /** The pause before the first retry, doubling up to `maxRetryMs`. */
   initialRetryMs?: number;
   maxRetryMs?: number;
+  /** How often a host that answers pings is pinged. */
+  heartbeatMs?: number;
+  /**
+   * How long a ping may go unanswered (nothing at all arriving) before the connection counts as
+   * dropped; also how long a new socket may take to say hello before the attempt counts as failed.
+   */
+  heartbeatTimeoutMs?: number;
   observer?: WireObserver;
 }
+
+/** How often a connection is checked, and how long an answer may take. */
+export const HEARTBEAT_MS = 15_000;
+export const HEARTBEAT_TIMEOUT_MS = 10_000;
 
 /** The part of a WebSocket (the browser's or Bun's) the wire uses; tests supply their own. */
 export interface WebSocketLike {
@@ -236,6 +256,14 @@ export class Wire<Store extends WireStore = WireStore> {
   private greeted = false;
   private retryMs: number;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly heartbeatMs: number;
+  private readonly heartbeatTimeoutMs: number;
+  /** Whether the current socket's host answers pings (its hello said so). */
+  private heartbeat = false;
+  /** The next ping. */
+  private beatTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Set while a ping waits for something, anything, to arrive. */
+  private deadline: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
   private requests = 0;
   private readonly pending = new Map<string, Pending>();
@@ -254,6 +282,9 @@ export class Wire<Store extends WireStore = WireStore> {
     this.callTimeoutMs = options.callTimeoutMs ?? 30_000;
     this.initialRetryMs = options.initialRetryMs ?? 500;
     this.maxRetryMs = options.maxRetryMs ?? 10_000;
+    this.heartbeatMs = options.heartbeatMs ?? HEARTBEAT_MS;
+    this.heartbeatTimeoutMs =
+      options.heartbeatTimeoutMs ?? HEARTBEAT_TIMEOUT_MS;
     this.observer = options.observer ?? {};
     this.retryMs = this.initialRetryMs;
   }
@@ -274,6 +305,7 @@ export class Wire<Store extends WireStore = WireStore> {
       },
     });
     this.socket = socket;
+    this.expect(socket);
   }
 
   /** Try again now instead of waiting out the pause. */
@@ -285,11 +317,26 @@ export class Wire<Store extends WireStore = WireStore> {
     this.connect();
   }
 
+  /**
+   * The network may be back: the app came to the foreground, or the system said it is online.
+   * Without a connection, retry now instead of waiting out the pause; with one that looks open,
+   * ping it at once, so one that died meanwhile is found out and replaced.
+   */
+  wake(): void {
+    if (this.closed) return;
+    if (this.socket === undefined) {
+      this.retryNow();
+      return;
+    }
+    if (this.greeted) this.beat();
+  }
+
   /** Stop for good: no more retries, and every waiting call is rejected. */
   close(): void {
     this.closed = true;
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
+    this.stopHeartbeat();
     const socket = this.socket;
     this.socket = undefined;
     this.live = false;
@@ -369,6 +416,9 @@ export class Wire<Store extends WireStore = WireStore> {
         return;
       }
       this.users.delete(target);
+      // A closed wire's store may already belong to the wire that replaced it, which holds the
+      // same targets for its own users: leaving here must not take them away.
+      if (this.closed) return;
       this.send({ op: "unsubscribe", target });
       if (this.eager.has(target)) {
         this.store.setState((state) => {
@@ -411,6 +461,9 @@ export class Wire<Store extends WireStore = WireStore> {
   }
 
   private receive(text: string): void {
+    // Anything at all is an answer: the connection is alive.
+    clearTimeout(this.deadline);
+    this.deadline = undefined;
     let frame: unknown;
     try {
       frame = JSON.parse(text);
@@ -440,6 +493,7 @@ export class Wire<Store extends WireStore = WireStore> {
         return;
       case "error":
         this.store.setState({ error: frame.message });
+      // A pong says nothing beyond its arrival, which is all it is for.
     }
   }
 
@@ -465,11 +519,14 @@ export class Wire<Store extends WireStore = WireStore> {
       status: "open",
       ops: frame.ops.map((op) => op.name),
       mounted: frame.mounted,
+      build: frame.build,
       targets,
       missing: {},
       error: undefined,
     });
     if (!this.live) this.opened();
+    this.heartbeat = frame.heartbeat === true;
+    this.scheduleBeat();
     this.observer.hello?.();
   }
 
@@ -504,8 +561,54 @@ export class Wire<Store extends WireStore = WireStore> {
     }
   }
 
+  private scheduleBeat(): void {
+    clearTimeout(this.beatTimer);
+    this.beatTimer = undefined;
+    if (!this.heartbeat) return;
+    this.beatTimer = setTimeout(() => {
+      this.beatTimer = undefined;
+      this.beat();
+    }, this.heartbeatMs);
+  }
+
+  /** Ping, and count the connection as dropped if nothing arrives in time. */
+  private beat(): void {
+    const socket = this.socket;
+    if (socket === undefined || !this.heartbeat) return;
+    this.scheduleBeat();
+    if (this.deadline !== undefined) return;
+    this.expect(socket);
+    try {
+      const frame: ClientFrame = { op: "ping" };
+      socket.send(JSON.stringify(frame));
+    } catch {
+      // A socket that cannot send is no better than one nobody answers: the deadline decides.
+    }
+  }
+
+  /** Unless something arrives on `socket` in time, count it as gone. */
+  private expect(socket: WireSocket): void {
+    clearTimeout(this.deadline);
+    this.deadline = setTimeout(() => {
+      this.deadline = undefined;
+      if (this.socket !== socket) return;
+      // Stop listening to it first: a socket whose peer is gone may take long to report its close.
+      this.lost();
+      socket.close();
+    }, this.heartbeatTimeoutMs);
+  }
+
+  private stopHeartbeat(): void {
+    this.heartbeat = false;
+    clearTimeout(this.beatTimer);
+    this.beatTimer = undefined;
+    clearTimeout(this.deadline);
+    this.deadline = undefined;
+  }
+
   private lost(): void {
     const greeted = this.greeted;
+    this.stopHeartbeat();
     this.socket = undefined;
     this.live = false;
     this.greeted = false;

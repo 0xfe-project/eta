@@ -7,9 +7,19 @@
   "license": "MIT",
   "exports": {
     ".": "./src/index.ts",
+    "./composer-doc": "./src/composer-doc.ts",
+    "./composer-draft": "./src/composer-draft.ts",
+    "./composer-markdown": "./src/composer-markdown.ts",
+    "./composer-menu": "./src/composer-menu.ts",
+    "./composer-paste": "./src/composer-paste.ts",
+    "./composer-target": "./src/composer-target.ts",
     "./connect-link": "./src/connect-link.ts",
     "./desktop": "./src/desktop.ts",
+    "./host-launcher": "./src/host-launcher.ts",
     "./plugin-fields": "./src/plugin-fields.ts",
+    "./routing": "./src/routing.ts",
+    "./rpc": "./src/rpc.ts",
+    "./themes": "./src/themes.ts",
     "./tool-shape": "./src/tool-shape.ts",
     "./wire": "./src/wire.ts"
   },
@@ -17,6 +27,7 @@
   "types": "./src/index.ts",
   "scripts": {
     "test": "vitest --run --passWithNoTests",
+    "test:changed": "vitest --run --passWithNoTests --changed HEAD",
     "typecheck": "bun check",
     "lint": "eslint --cache --cache-location node_modules/.cache/eslint ."
   },

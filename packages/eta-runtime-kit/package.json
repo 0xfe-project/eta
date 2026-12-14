@@ -7,17 +7,19 @@
   "license": "MIT",
   "exports": {
     ".": "./src/index.ts",
+    "./mcp-bridge": "./src/mcp-bridge-cli.ts",
     "./testing": "./test/support.ts"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "scripts": {
     "test": "bun --bun vitest --run --passWithNoTests",
+    "test:changed": "bun --bun vitest --run --passWithNoTests --changed HEAD",
     "typecheck": "bun check",
     "lint": "eslint --cache --cache-location node_modules/.cache/eslint ."
   },
   "dependencies": {
-    "@botiverse/oar": "0.86.0",
+    "@botiverse/oar": "0.136.0",
     "@eta/core": "*"
   },
   "devDependencies": {

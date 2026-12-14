@@ -1,7 +1,7 @@
 /**
  * The host's own files: in the checkout, or inside the executable.
  *
- * Run from source, a file the host reads (the migrations, the mail logo) is where the checkout
+ * Run from source, a file the host reads (the migrations) is where the checkout
  * keeps it. A `bun build --compile` host has no checkout: `apps/eta/scripts/build-host.ts`
  * compiles it from a generated entry (`apps/eta/scripts/embed.ts`) that imports every file with
  * `{ type: "file" }` and hands the table over with `embedResources` before the host starts. A
@@ -38,12 +38,18 @@ export interface Embedded {
   files: Readonly<Record<string, string>>;
   /** For each directory that gets unpacked, a hash of what is in it. */
   digests: Readonly<Record<string, string>>;
+  /**
+   * The worker modules compiled in as entries of their own, by name, as URLs a `Worker` takes
+   * (`embed.ts`'s `WORKERS`). Absent in a table that carries none.
+   */
+  workers?: Readonly<Record<string, string>>;
+  /** For each file embedded compressed (`.zst`), what it unpacks to. */
+  unpacked?: Readonly<Record<string, { size: number; sha256: string }>>;
 }
 
 /** Where a checkout keeps the files every host reads, by the first segment of their names. */
 const CHECKOUT: Readonly<Record<string, URL>> = {
   migrations: new URL("migrations/", import.meta.url),
-  "Eta-Logo.png": new URL("../../web/public/Eta-Logo.png", import.meta.url),
 };
 
 /** Set once, before anything reads a resource; a test puts it back with `undefined`. */
@@ -60,6 +66,13 @@ export function resource(name: string): string {
   if (path === undefined) throw new Error(`no resource named ${name}`);
   return path;
 }
+
+/**
+ * The URL of the worker module `name` inside the executable; undefined when run from source,
+ * where the library finds its own beside it (and with a table that carries no workers).
+ */
+export const workerUrl = (name: string): string | undefined =>
+  embedded?.workers?.[name];
 
 /** The names of the files in `dir`, sorted. */
 export function resourceNames(dir: string): string[] {
@@ -100,12 +113,13 @@ const unpacking = new Map<string, Promise<string>>();
 /**
  * An embedded file as a real one, written the first time it is needed, and the path to it.
  * `<dir>/<file>` lands in `<dataDir>/unpacked/<dir>-<digest>/`, without the `.zst` of a compressed
- * one. The directory is named after the content, so another build of the host has one of its
+ * one, and `<dir>/<sub>/<file>` in `<sub>` under that. The directory is named after the content, so another build of the host has one of its
  * own, and it is the one left: the others under `<dir>-` go. Deleted, it is simply written again.
  *
  * Hosts may start together on one data directory: each writes a file of its own and renames it
  * into place, so the name only ever holds a whole file. `expected` is what a compressed file comes
- * to, and what any file must be for this to go on.
+ * to, and what any file must be for this to go on; the table says it for the files the build
+ * compressed, so one already unpacked is told by its size and left alone.
  */
 export function unpack(
   dataDir: string,
@@ -115,9 +129,11 @@ export function unpack(
   const key = `${dataDir}\0${name}`;
   let running = unpacking.get(key);
   if (running === undefined) {
-    running = write(dataDir, name, expected).finally(() =>
-      unpacking.delete(key),
-    );
+    running = write(
+      dataDir,
+      name,
+      expected ?? embedded?.unpacked?.[name],
+    ).finally(() => unpacking.delete(key));
     unpacking.set(key, running);
   }
   return running;
@@ -128,25 +144,34 @@ async function write(
   name: string,
   expected: { size: number; sha256: string } | undefined,
 ): Promise<string> {
-  const [group, file, ...deeper] = name.split("/");
+  const [group, ...path] = name.split("/");
   const digest = embedded?.digests[group ?? ""];
-  if (group === undefined || file === undefined || deeper.length > 0)
+  const file = path.at(-1);
+  if (
+    group === undefined ||
+    file === undefined ||
+    path.some(
+      (segment) => segment === "" || segment === "." || segment === "..",
+    )
+  )
     throw new Error(`cannot unpack ${name}`);
   if (digest === undefined) throw new Error(`no digest for ${group}`);
   const source = Bun.file(resource(name));
   const compressed = file.endsWith(".zst");
   const root = join(dataDir, "unpacked");
   const dir = join(root, `${group}-${digest}`);
-  const target = join(dir, compressed ? file.slice(0, -4) : file);
+  // A file deeper down keeps its place under the group: a package unpacks as it was laid out.
+  const parent = join(dir, ...path.slice(0, -1));
+  const target = join(parent, compressed ? file.slice(0, -4) : file);
   const size = expected?.size ?? source.size;
 
   if (sizeOf(target) !== size) {
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(parent, { recursive: true });
     // Whatever the umask made of them.
     chmodSync(root, 0o755);
     chmodSync(dir, 0o755);
     const part = join(
-      dir,
+      parent,
       `.${basename(target)}.${process.pid}.${randomBytes(4).toString("hex")}.part`,
     );
     const hash = createHash("sha256");
@@ -168,7 +193,13 @@ async function write(
           `${name} unpacked to ${sha256}, not ${expected.sha256}`,
         );
       chmodSync(part, 0o755);
-      renameSync(part, target);
+      try {
+        renameSync(part, target);
+      } catch (error) {
+        // On Windows a concurrent caller putting `target` in place makes MoveFileEx fail with EPERM.
+        if (sizeOf(target) === size) rmSync(part, { force: true });
+        else throw error;
+      }
     } catch (error) {
       rmSync(part, { force: true });
       throw error;

@@ -78,7 +78,7 @@ export async function hostWorld(
   respond: Respond,
   overrides: Partial<HostOptions> = {},
 ) {
-  const { models, requests } = scriptedModels(respond);
+  const { models } = scriptedModels(respond);
   const host = await testHost({
     overrides: { models: models as never, ...overrides },
   });
@@ -168,7 +168,6 @@ export async function hostWorld(
     host,
     raw,
     wire,
-    requests,
     agent,
     project,
     conversation,
@@ -213,14 +212,14 @@ export async function quietGroup(
   return { ...world, ada, ben, project, group };
 }
 
-export function screenShows(
+export async function screenShows(
   r: RenderedApp,
   text: string | ((screen: string) => boolean),
   timeoutMs = 20_000,
 ): Promise<void> {
   const holds =
     typeof text === "string" ? (s: string) => s.includes(text) : text;
-  return until(
+  await until(
     async () => {
       await flush();
       return holds(plain(r));
@@ -228,6 +227,7 @@ export function screenShows(
     timeoutMs,
     `the screen to show ${String(text)}`,
   );
+  await flush();
 }
 
 /** The calls of one op the interface made, oldest first. */

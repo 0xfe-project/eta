@@ -53,11 +53,6 @@ export interface TaskEvents {
   "task:completed": TaskChange;
   /** Semantic alias, fires alongside `task:updated` on that transition. */
   "task:cancelled": TaskChange;
-  /**
-   * The cadence says a task reminder is due this turn; the prompts plugin
-   * injects the text. Fires once per cycle, transient by design.
-   */
-  "task:reminder-due": { turn: number };
 }
 
 /** Per-part token estimates for the context donut; runner reports, UI computes. */
@@ -210,6 +205,19 @@ export interface CompactionEvents {
     usage?: Usage;
     error?: string;
   };
+  /**
+   * An external runtime compacting its own context (Claude Code's `/compact`, a runtime's
+   * automatic one). eta holds none of that context, so nothing is journaled from it: it is told
+   * so the session can say it is compacting while it does. `end` follows every `start`.
+   */
+  "compaction:runtime": {
+    phase: "start" | "end";
+    reason: "manual" | "threshold";
+    at: number;
+    /** On `end`: what became of it. */
+    status?: "completed" | "declined" | "failed";
+    error?: string;
+  };
 }
 
 export interface RetryEvents {
@@ -266,6 +274,27 @@ export interface EntryEvents {
 }
 
 export interface UsageEvents {
+  "context:invalidated": {
+    reason: "compacted" | "model";
+    at: number;
+    compactedAt?: number;
+    model?: string;
+    nativeSessionId?: string;
+    runId?: string;
+  };
+  /** A root runtime observation, bound to the run that subscribed to the native stream. */
+  "context:observed": {
+    runId: string;
+    nativeSessionId: string;
+    model: string;
+    observedAt: number;
+    compactedAt?: number;
+    used: number | null;
+    window: number | null;
+    reason?: "compacted" | "model" | "inconsistent" | "missing";
+  };
+  /** A runtime reported the prompt's bill after its last assistant message was closed. */
+  "usage:detached": { usage: Usage };
   /** One usage measurement landed; totals are the session aggregate after it. */
   "usage:recorded": { row: UsageRow; totals: Usage };
 }
@@ -304,6 +333,41 @@ export interface SubagentEvents {
   };
 }
 
+/**
+ * One piece of work an external runtime runs in the background for the agent (a backgrounded
+ * build, a subagent): what keeps a session pending after its turn ended. The runtime's own
+ * housekeeping is not one.
+ */
+export interface RuntimeBackgroundTask {
+  /** The runtime's id for the task. */
+  id: string;
+  /** What the runtime called it when it started (its description), else its kind. */
+  name: string;
+  /** Epoch milliseconds. */
+  startedAt: number;
+  /** Its latest state as the runtime reports it. */
+  status: "pending" | "running" | "paused";
+  /** The runtime's latest word on it (a progress description), when it gave one after the start. */
+  detail?: string | undefined;
+}
+
+/**
+ * What came of asking the runtime to stop one of its tasks (`stopTask`). `stopped` is only the
+ * runtime's acknowledgement: the task's end is told by the runtime as it happens
+ * (`runtime:background`), not by this answer.
+ */
+export type RuntimeTaskStop =
+  | { stopped: true }
+  | { stopped: false; reason: string };
+
+export interface BackgroundEvents {
+  /**
+   * The background work of the session's runtime changed: a task started, moved, said something
+   * new or ended. `tasks` is all of it now; empty means the session is not pending on any.
+   */
+  "runtime:background": { tasks: RuntimeBackgroundTask[]; at: number };
+}
+
 export interface InjectEvents {
   /** A message entered the kernel through `inject()`. */
   "inject:received": { message: AgentMessage };
@@ -311,6 +375,7 @@ export interface InjectEvents {
 
 export interface KernelEvents
   extends BtwEvents,
+    BackgroundEvents,
     CompactionEvents,
     EntryEvents,
     GoalEvents,

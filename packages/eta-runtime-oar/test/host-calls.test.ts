@@ -108,7 +108,26 @@ function setup(runtime: RuntimeId) {
           block.type === "toolCall" ? [block.name] : [],
         ),
       );
-  return { see, calls, translator, codexCall, end, resultOf, callNames, ended };
+  /** The arguments a call is written with. */
+  const argsOf = (callId: string): unknown =>
+    pushed
+      .filter((entry): entry is Assistant => entry.role === "assistant")
+      .flatMap((message) => message.content)
+      .find(
+        (block): block is Extract<typeof block, { type: "toolCall" }> =>
+          block.type === "toolCall" && block.id === callId,
+      )?.arguments;
+  return {
+    see,
+    calls,
+    translator,
+    codexCall,
+    end,
+    resultOf,
+    callNames,
+    argsOf,
+    ended,
+  };
 }
 
 const published = (version: number) => ({
@@ -132,6 +151,12 @@ describe("the name of a host tool's call", () => {
     ["claude", "mcp__eta__publish_artifact"],
     ["pi", "mcp__eta__publish_artifact"],
     ["opencode", "eta_publish_artifact"],
+    ["antigravity", "mcp_eta_publish_artifact"],
+    ["qoder", "mcp__eta__publish_artifact"],
+    ["codebuddy", "mcp__eta__publish_artifact"],
+    ["dsh", "mcp__eta__publish_artifact"],
+    ["factory", "eta___publish_artifact"],
+    ["kimi", "mcp__eta__publish_artifact"],
   ])("is the host's on %s, which says %s", (runtime, tool) => {
     const { see, end, resultOf, callNames, ended } = setup(runtime);
     see({ kind: "tool_call_started", callId: "c1", tool, input: "{}" });
@@ -179,6 +204,202 @@ describe("the name of a host tool's call", () => {
     expect(callNames()).toEqual(["eta_tools_reply", "docs_reply", "bash"]);
   });
 
+  it("stays the runtime's for factory tools that do not match eta___<served>", () => {
+    const { see, end, callNames } = setup("factory");
+    for (const tool of [
+      "eta__publish_artifact",
+      "docs___publish_artifact",
+      "eta___not_served",
+      "Execute",
+    ]) {
+      see({ kind: "tool_call_started", callId: tool, tool });
+      end(tool, "ok");
+    }
+    expect(callNames()).toEqual([
+      "eta__publish_artifact",
+      "docs___publish_artifact",
+      "eta___not_served",
+      "Execute",
+    ]);
+  });
+
+  it("strips toolSummary from host calls on antigravity while leaving other tools intact", () => {
+    const { see, calls, end, resultOf, callNames, argsOf } =
+      setup("antigravity");
+    const cleanInput = { title: "Page 1" };
+    answer(calls, "publish_artifact", cleanInput, "published", published(1));
+
+    see({
+      kind: "tool_call_started",
+      callId: "a1",
+      tool: "mcp_eta_publish_artifact",
+      input: JSON.stringify({ ...cleanInput, toolSummary: "Publish page" }),
+    });
+    see({
+      kind: "tool_call_input",
+      callId: "a1",
+      input: JSON.stringify({ ...cleanInput, toolSummary: "Publish page" }),
+    });
+    end("a1", "published");
+
+    for (const [callId, tool, input] of [
+      ["p1", "mcp_docs_publish_artifact", { title: "D", toolSummary: "Doc" }],
+      ["p2", "mcp_eta_tools_reply", { body: "hi", toolSummary: "Other" }],
+      ["p3", "mcp_eta_not_served", { toolSummary: "Unknown" }],
+      ["b1", "run_command", { CommandLine: "ls", toolSummary: "List files" }],
+    ] as const) {
+      see({
+        kind: "tool_call_started",
+        callId,
+        tool,
+        input: JSON.stringify(input),
+      });
+      end(callId, "ok");
+    }
+
+    expect(callNames()).toEqual([
+      "publish_artifact",
+      "mcp_docs_publish_artifact",
+      "mcp_eta_tools_reply",
+      "mcp_eta_not_served",
+      "run_command",
+    ]);
+    expect(argsOf("a1")).toEqual(cleanInput);
+    expect(resultOf("a1")).toMatchObject({
+      toolName: "publish_artifact",
+      details: published(1),
+    });
+    expect(argsOf("b1")).toEqual({
+      CommandLine: "ls",
+      toolSummary: "List files",
+    });
+    expect(argsOf("p1")).toEqual({ title: "D", toolSummary: "Doc" });
+  });
+
+  it("unwraps antigravity call_mcp_tool gateway for host tools (object or JSON-string Arguments, late tool_call_input) and non-host servers", () => {
+    const { see, calls, end, resultOf, callNames, argsOf, ended } =
+      setup("antigravity");
+    const pubInput = { path: "site", title: "Page 1" };
+    const replyInput = { body: "Ready" };
+    answer(calls, "publish_artifact", pubInput, "published", published(1));
+    answer(calls, "reply", replyInput, "replied", { sent: true });
+    answer(calls, "publish_artifact", { title: "Late" }, "late", published(2));
+
+    // 1. Host tool with plain object Arguments and outer + inner toolSummary.
+    see({
+      kind: "tool_call_started",
+      callId: "g1",
+      tool: "call_mcp_tool",
+      input: JSON.stringify({
+        ServerName: "eta",
+        ToolName: "publish_artifact",
+        Arguments: { ...pubInput, toolSummary: "Publish site" },
+        toolSummary: "Call MCP publish_artifact",
+      }),
+    });
+    end("g1", "published");
+
+    // 2. Another host tool with JSON-encoded string Arguments.
+    see({
+      kind: "tool_call_started",
+      callId: "g2",
+      tool: "call_mcp_tool",
+      input: JSON.stringify({
+        ServerName: "eta",
+        ToolName: "reply",
+        Arguments: JSON.stringify({ ...replyInput, toolSummary: "Send reply" }),
+        toolSummary: "Call MCP reply",
+      }),
+    });
+    end("g2", "replied");
+
+    // 3. Non-host server and unserved eta tool keep <server>__<tool>, preserve Arguments, and never take host details.
+    answer(
+      calls,
+      "publish_artifact",
+      { title: "Doc", toolSummary: "Doc" },
+      "same",
+      published(99),
+    );
+    see({
+      kind: "tool_call_started",
+      callId: "p1",
+      tool: "call_mcp_tool",
+      input: JSON.stringify({
+        ServerName: "docs",
+        ToolName: "publish_artifact",
+        Arguments: { title: "Doc", toolSummary: "Doc" },
+        toolSummary: "Doc call",
+      }),
+    });
+    end("p1", "same");
+
+    see({
+      kind: "tool_call_started",
+      callId: "p2",
+      tool: "call_mcp_tool",
+      input: JSON.stringify({
+        ServerName: "eta",
+        ToolName: "not_served",
+        Arguments: JSON.stringify({ q: 1, toolSummary: "Unknown" }),
+      }),
+    });
+    end("p2", "ok");
+
+    // 4. Late tool_call_input arrives after tool_call_started had empty input.
+    see({
+      kind: "tool_call_started",
+      callId: "g3",
+      tool: "call_mcp_tool",
+    });
+    see({
+      kind: "tool_call_input",
+      callId: "g3",
+      input: JSON.stringify({
+        ServerName: "eta",
+        ToolName: "publish_artifact",
+        Arguments: { title: "Late", toolSummary: "Late publish" },
+        toolSummary: "Late gateway call",
+      }),
+    });
+    end("g3", "late");
+
+    expect(callNames()).toEqual([
+      "publish_artifact",
+      "reply",
+      "docs__publish_artifact",
+      "eta__not_served",
+      "publish_artifact",
+    ]);
+    expect(argsOf("g1")).toEqual(pubInput);
+    expect(resultOf("g1")).toMatchObject({
+      toolName: "publish_artifact",
+      details: published(1),
+    });
+    expect(argsOf("g2")).toEqual(replyInput);
+    expect(resultOf("g2")).toMatchObject({
+      toolName: "reply",
+      details: { sent: true },
+    });
+    expect(argsOf("p1")).toEqual({ title: "Doc", toolSummary: "Doc" });
+    expect("details" in resultOf("p1")).toBe(false);
+    expect(argsOf("p2")).toEqual({ q: 1, toolSummary: "Unknown" });
+    expect("details" in resultOf("p2")).toBe(false);
+    expect(argsOf("g3")).toEqual({ title: "Late" });
+    expect(resultOf("g3")).toMatchObject({
+      toolName: "publish_artifact",
+      details: published(2),
+    });
+    expect(ended.map((entry) => entry.toolName)).toEqual([
+      "publish_artifact",
+      "reply",
+      "docs__publish_artifact",
+      "eta__not_served",
+      "publish_artifact",
+    ]);
+    expect(ended[4]!.result.details).toEqual(published(2));
+  });
+
   it("stays the runtime's for a tool of another server on codex", () => {
     const { codexCall, end, callNames } = setup("codex");
     codexCall("exec-1", "docs", "reply", "{}");
@@ -186,6 +407,99 @@ describe("the name of a host tool's call", () => {
     end("exec-1", "ok");
     end("exec-2", "ok");
     expect(callNames()).toEqual(["mcpToolCall", "mcpToolCall"]);
+  });
+
+  it("is the host's on grok, which calls every MCP tool through use_tool", () => {
+    const { see, calls, resultOf, callNames, argsOf, ended } = setup("grok");
+    const input = { title: "Page 1" };
+    answer(calls, "publish_artifact", input, "published", published(1));
+    // As Grok Build 1.0.89 reported it: the tool and its arguments inside use_tool's, the MCP
+    // answer wrapped in an `other` part.
+    see({
+      kind: "tool_call_started",
+      callId: "g1",
+      tool: "use_tool",
+      input: JSON.stringify({
+        tool_name: "eta__publish_artifact",
+        tool_input: input,
+      }),
+    });
+    see({
+      kind: "tool_call_input",
+      callId: "g1",
+      input: JSON.stringify({
+        variant: "UseTool",
+        tool_name: "eta__publish_artifact",
+        tool_input: input,
+      }),
+    });
+    see({
+      kind: "tool_call_ended",
+      callId: "g1",
+      content: [
+        {
+          type: "other",
+          value: {
+            type: "MCP",
+            tool_name: "publish_artifact",
+            server_name: "eta",
+            output: { OkayOutput: "published" },
+          },
+        },
+      ],
+      result: "ok",
+    });
+    expect(callNames()).toEqual(["publish_artifact"]);
+    expect(argsOf("g1")).toEqual(input);
+    const result = resultOf("g1");
+    expect(result.toolName).toBe("publish_artifact");
+    expect(result.content).toEqual([{ type: "text", text: "published" }]);
+    expect(result.details).toMatchObject(published(1));
+    expect(ended[0]!.toolName).toBe("publish_artifact");
+  });
+
+  it("is the name grok gave a plugin's tool through use_tool, its answer unwrapped", () => {
+    const { see, resultOf, callNames } = setup("grok");
+    for (const [callId, named] of [
+      ["p1", "docs__search"],
+      ["p2", "eta__not_served"],
+    ] as const) {
+      see({
+        kind: "tool_call_started",
+        callId,
+        tool: "use_tool",
+        input: JSON.stringify({ tool_name: named, tool_input: { q: 1 } }),
+      });
+      see({
+        kind: "tool_call_ended",
+        callId,
+        content: [
+          {
+            type: "other",
+            value: {
+              type: "MCP",
+              tool_name: named,
+              server_name: "docs",
+              output: { OkayOutput: "found" },
+            },
+          },
+        ],
+        result: "ok",
+      });
+    }
+    see({ kind: "tool_call_started", callId: "s1", tool: "search_tool" });
+    see({
+      kind: "tool_call_ended",
+      callId: "s1",
+      content: [{ type: "text", text: "listed" }],
+      result: "ok",
+    });
+    expect(callNames()).toEqual([
+      "docs__search",
+      "eta__not_served",
+      "search_tool",
+    ]);
+    expect(resultOf("p1").content).toEqual([{ type: "text", text: "found" }]);
   });
 
   it("does not read one runtime's spelling on another", () => {

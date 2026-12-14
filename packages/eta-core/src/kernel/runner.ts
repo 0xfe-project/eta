@@ -20,7 +20,7 @@ import type {
   SimpleStreamOptions,
   ToolCall,
 } from "@earendil-works/pi-ai";
-import type { Entry } from "../types/entries";
+import type { KernelConfig } from "../types/config";
 import type { Emit } from "../types/events";
 import type { AgentMessage, ThinkingLevel } from "../types/messages";
 import type { CompactionDriver } from "./compaction";
@@ -54,7 +54,7 @@ import { isAbortError } from "./tools";
  */
 export interface RunnerJournal {
   /** Resolve once everything written so far is on disk. */
-  flush: () => Promise<void>;
+  flush: (runId?: string) => Promise<void>;
 }
 
 export interface RunnerBoundaryOptions {
@@ -68,6 +68,12 @@ export interface RunnerBoundaryOptions {
   nudgeGoal: () => AgentMessage;
   /** Budget for re-nudging a well-formed-but-empty stop. Default 2. */
   emptyBudget?: number;
+}
+
+export interface ToolBatchOutcome {
+  id: string;
+  name: string;
+  result: unknown;
 }
 
 export interface RunnerOptions {
@@ -84,12 +90,6 @@ export interface RunnerOptions {
    * request time (eta-agent's `Config.toolContext`).
    */
   toolContext?: unknown | (() => unknown | Promise<unknown>);
-  /**
-   * Project plugin-added entry kinds into messages when replaying a journal
-   * (eta-agent's `entryProjectors`). The kernel's own kinds are built in; this
-   * is how an extension teaches the transcript about its own entries.
-   */
-  entryProjectors?: Record<string, (entry: Entry) => AgentMessage | undefined>;
   /**
    * Project the transcript into provider messages. Required once the context
    * holds a message the provider has no vocabulary for — a compaction or branch
@@ -138,6 +138,23 @@ export interface RunnerOptions {
   guardGeneration?: (frame: GenerationFrame) => GenerationVerdict;
   /** Interrupts honoured per turn (default `DEFAULT_MAX_INTERRUPTS`); the guard is not asked past it. */
   maxInterrupts?: number;
+  /**
+   * Stable session identifier forwarded as `streamOptions.sessionId` (used by
+   * providers such as OpenAI Responses as `prompt_cache_key`) unless
+   * `config.streamOptions.sessionId` overrides it.
+   */
+  sessionId?: string | undefined;
+  /**
+   * Post-process a settled tool batch once in call order before its results are
+   * emitted on `tool:end` and recorded into the transcript. Receives every call
+   * in the batch (including blocked, unknown, and throwing calls).
+   */
+  finalizeToolBatch?: (
+    batch: readonly ToolBatchOutcome[],
+  ) =>
+    | readonly ToolBatchOutcome[]
+    | void
+    | Promise<readonly ToolBatchOutcome[] | void>;
   /**
    * Someone else takes this session's runs (an external agent runtime, `delegate.ts`). The
    * runner keeps the run's lifecycle, its inbox, its abort and its durability; the turns are the
@@ -419,10 +436,25 @@ export class Runner {
       })),
       missingToolNames: missing,
       systemPrompt: await this.resolveSystemPrompt(toolContext),
-      streamOptions: config.streamOptions,
+      streamOptions: this.effectiveStreamOptions(config),
       retryPolicy: config.retryPolicy,
       toolContext,
     };
+  }
+
+  /** Stream options for provider requests, attaching the session's cache key when unset. */
+  private effectiveStreamOptions(
+    config: KernelConfig,
+  ): SimpleStreamOptions | undefined {
+    const sessionId = this.options.sessionId;
+    if (
+      sessionId === undefined ||
+      sessionId.length === 0 ||
+      config.streamOptions?.sessionId !== undefined
+    ) {
+      return config.streamOptions;
+    }
+    return { ...config.streamOptions, sessionId };
   }
 
   /** Resolve the tool context: a value, or a resolver read now. */
@@ -722,7 +754,7 @@ export class Runner {
     // run. Commits were started as messages landed and are not awaited — the
     // runner never blocks on storage (§3 ruling 6). This runs even when the
     // run threw, so what was recorded before the fault is still written.
-    await this.journal?.flush().catch(() => undefined);
+    await this.journal?.flush(runId).catch(() => undefined);
     const result: RunResult = {
       turns: this.kernel.turns,
       status,
@@ -839,7 +871,7 @@ export class Runner {
     const assistant = await generateWithRetry({
       models: this.models,
       model,
-      streamOptions: config.streamOptions,
+      streamOptions: this.effectiveStreamOptions(config),
       thinkingLevel: config.thinkingLevel,
       signal: this.runSignal(),
       retryPolicy: config.retryPolicy,
@@ -865,6 +897,9 @@ export class Runner {
             message: structuredClone(message),
             event: structuredClone(event),
           });
+          // Most sessions run without a generation guard: skip cloning the
+          // growing message a second time per token when nobody is listening.
+          if (this.guards.length === 0) return undefined;
           return this.askGuards({
             runId,
             turnId,
@@ -985,8 +1020,30 @@ export class Runner {
         track: <T>(work: Promise<T>) => this.track(work),
       },
     );
-    let allTerminate = outcomes.length > 0;
-    for (const outcome of outcomes) {
+    const batch: ToolBatchOutcome[] = outcomes.map((outcome, index) => {
+      const call =
+        calls[index]?.id === outcome.id
+          ? calls[index]!
+          : calls.find((candidate) => candidate.id === outcome.id)!;
+      return { id: outcome.id, name: call.name, result: outcome.result };
+    });
+    let finalized: readonly ToolBatchOutcome[] = batch;
+    if (this.options.finalizeToolBatch !== undefined) {
+      try {
+        const next = await this.options.finalizeToolBatch(
+          batch.map((item) => ({ ...item })),
+        );
+        if (next !== undefined) {
+          const byId = new Map(next.map((item) => [item.id, item]));
+          finalized = batch.map((item) => byId.get(item.id) ?? item);
+        }
+      } catch {
+        // A failing batch finalizer must never drop settled tool outcomes.
+        finalized = batch;
+      }
+    }
+    let allTerminate = finalized.length > 0;
+    for (const outcome of finalized) {
       const call = calls.find((candidate) => candidate.id === outcome.id)!;
       const terminate = isTerminatingResult(outcome.result);
       if (!terminate) allTerminate = false;

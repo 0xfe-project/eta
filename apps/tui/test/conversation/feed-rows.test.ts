@@ -71,4 +71,26 @@ describe("visibleRows", () => {
     const known = [row(1), waiting, other, userUnder];
     expect(ids(visibleRows(known, [held]))).toEqual(["m1", "m7", "m8"]);
   });
+
+  it("hides the reply queued under a held message Captain sent from inside its own turn", () => {
+    const held = row(5, {
+      id: "assigned",
+      author: "captain",
+      rootMessageId: "m3",
+    });
+    const waiting = row(6, {
+      author: "agent",
+      agentId: "a",
+      rootMessageId: "m3",
+      replyToId: "assigned",
+    });
+    const captainReply = row(4, {
+      author: "agent",
+      agentId: "captain",
+      rootMessageId: "m3",
+      replyToId: "m3",
+    });
+    const known = [row(3), captainReply, waiting];
+    expect(ids(visibleRows(known, [held]))).toEqual(["m3", "m4"]);
+  });
 });

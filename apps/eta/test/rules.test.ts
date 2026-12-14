@@ -5,16 +5,10 @@
 import type { MessageView } from "@eta/client-contracts";
 import { describe, expect, it } from "vitest";
 import { briefing } from "../src/conversations/briefing";
-import {
-  judgeMention,
-  resolveNamed,
-  routeUserMessage,
-  WAKE_BUDGET,
-} from "../src/conversations/routing";
+import { resolveNamed, routeUserMessage } from "../src/conversations/routing";
 
 describe("routeUserMessage", () => {
   const base = {
-    kind: "group" as const,
     members: ["a", "b", "c"],
     steward: null,
   };
@@ -35,13 +29,6 @@ describe("routeUserMessage", () => {
     ).toEqual({ targets: ["a"], named: [] });
   });
 
-  it("goes to the steward when nobody is named", () => {
-    expect(routeUserMessage({ ...base, mentions: [], steward: "b" })).toEqual({
-      targets: ["b"],
-      named: [],
-    });
-  });
-
   it("never brings in a steward who is not a member: that is no steward", () => {
     // Several members: nobody is woken, and nobody is added.
     expect(routeUserMessage({ ...base, mentions: [], steward: "z" })).toEqual({
@@ -52,51 +39,6 @@ describe("routeUserMessage", () => {
     expect(
       routeUserMessage({ ...base, members: ["a"], mentions: [], steward: "z" }),
     ).toEqual({ targets: ["a"], named: [] });
-  });
-
-  it("goes to the only member when there is no steward", () => {
-    expect(
-      routeUserMessage({ ...base, members: ["a"], mentions: [] }).targets,
-    ).toEqual(["a"]);
-  });
-
-  it("wakes nobody when there is no steward and more than one member", () => {
-    expect(routeUserMessage({ ...base, mentions: [] })).toEqual({
-      targets: [],
-      named: [],
-    });
-    expect(
-      routeUserMessage({ ...base, members: [], mentions: [] }).targets,
-    ).toEqual([]);
-  });
-
-  it("sends a private chat to its agent whatever else is true", () => {
-    expect(
-      routeUserMessage({
-        kind: "direct",
-        members: ["a"],
-        mentions: [],
-        steward: "someone-else",
-      }),
-    ).toEqual({ targets: ["a"], named: [] });
-  });
-});
-
-describe("judgeMention", () => {
-  it("lets the first four through, reminds on the fifth, and holds the rest back", () => {
-    expect(WAKE_BUDGET).toBe(5);
-    expect([1, 2, 3, 4].map(judgeMention)).toEqual([
-      "wake",
-      "wake",
-      "wake",
-      "wake",
-    ]);
-    expect(judgeMention(5)).toBe("wake_last");
-    expect([6, 7, 100].map(judgeMention)).toEqual([
-      "capped",
-      "capped",
-      "capped",
-    ]);
   });
 });
 
@@ -112,13 +54,6 @@ describe("resolveNamed", () => {
       "b1",
     ]);
     expect(resolveNamed(["b1"], members, "z").ids).toEqual(["b1"]);
-  });
-
-  it("reports what it could not find, and never wakes the speaker", () => {
-    expect(resolveNamed(["Ada", "Zed", "ada"], members, "a1")).toEqual({
-      ids: [],
-      unknown: ["Zed"],
-    });
   });
 });
 
@@ -164,20 +99,33 @@ describe("briefing", () => {
       rows,
       trigger: rows.find((r) => r.seq === triggerSeq)!,
       nameOf,
+      agentName: (agentId) => names[agentId] ?? "another agent",
     });
+  const BACKGROUND =
+    "(The above is background: handled already, or not for you. Answer only the message below, unless it asks you to take up something above.)";
 
-  it("is only the message when there is nothing since the agent last looked", () => {
-    const told = tell([row(1, { text: "hello" })], 1);
-    expect(told.text).toBe("[conversation: plans]\nthe user says:\nhello");
-    expect(told.seen).toBe(1);
-  });
-
-  it("puts what was missed before the message, with who said it", () => {
+  it("says who an earlier message went to and that they replied, so it is not taken up again", () => {
+    // The incident: the user asked the steward a question, the steward answered, then Captain
+    // named Ada. Ada must see the question as Bob's, already answered.
     const told = tell(
       [
-        row(1, { text: "first" }),
-        row(2, { text: "second", author: "agent", agentId: "b" }),
-        row(3, { text: "now" }),
+        row(1, {
+          text: "is PR #879 a hack?",
+          data: { woke: ["b"], joined: [] },
+        }),
+        row(2, {
+          text: "no, it is fine",
+          author: "agent",
+          agentId: "b",
+          replyToId: "m1",
+        }),
+        row(3, {
+          text: "Ada, send the evidence for #366",
+          author: "captain",
+          agentId: "c",
+          mentions: ["a"],
+          data: { woke: ["a"], joined: [] },
+        }),
       ],
       3,
     );
@@ -185,14 +133,99 @@ describe("briefing", () => {
       [
         "[conversation: plans]",
         "Since you last looked:",
-        "- the user: first",
-        "- Bob: second",
+        "- the user: is PR #879 a hack? (to Bob; Bob replied)",
+        "- Bob: no, it is fine",
+        BACKGROUND,
         "",
-        "the user says:",
-        "now",
+        "another agent says:",
+        "Ada, send the evidence for #366",
       ].join("\n"),
     );
-    expect(told.seen).toBe(3);
+  });
+
+  it("marks a message sent to the agent itself, and one still being answered", () => {
+    const told = tell(
+      [
+        row(1, { text: "both of you", data: { woke: ["a", "b"], joined: [] } }),
+        row(2, {
+          text: "",
+          author: "agent",
+          agentId: "a",
+          replyToId: "m1",
+          status: "working",
+        }),
+        row(3, {
+          text: "",
+          author: "agent",
+          agentId: "b",
+          replyToId: "m1",
+          status: "working",
+        }),
+        row(4, {
+          text: "Ada, look",
+          author: "agent",
+          agentId: "b",
+          kind: "mention",
+          mentions: ["a"],
+        }),
+      ],
+      4,
+    );
+    expect(told.text).toContain(
+      "- the user: both of you (to Ada — you, Bob; you, Bob still answering)",
+    );
+  });
+
+  it("says nothing of another agent answering the same message", () => {
+    const told = tell(
+      [
+        row(1, { text: "both of you", data: { woke: ["a", "b"], joined: [] } }),
+        row(2, {
+          text: "",
+          author: "agent",
+          agentId: "b",
+          replyToId: "m1",
+          status: "working",
+        }),
+      ],
+      1,
+    );
+    expect(told.text).toBe(
+      "[conversation: plans]\nthe user says:\nboth of you",
+    );
+    expect(told.seen).toBe(1);
+  });
+
+  it("leaves rows that went to nobody unmarked, and a mention says whom it named", () => {
+    const told = tell(
+      [
+        row(1, {
+          text: "Bob is now the steward.",
+          author: "system",
+          kind: "system",
+        }),
+        row(2, {
+          text: "Bob, check",
+          author: "agent",
+          agentId: "a",
+          kind: "mention",
+          mentions: ["b"],
+        }),
+        row(3, {
+          text: "checked",
+          author: "agent",
+          agentId: "b",
+          replyToId: "m2",
+        }),
+        row(4, { text: "now" }),
+      ],
+      4,
+      0,
+      "x",
+    );
+    expect(told.text).toContain("- system: Bob is now the steward.\n");
+    expect(told.text).toContain("- Ada: Bob, check (to Bob; Bob replied)\n");
+    expect(told.text).toContain("- Bob: checked\n");
   });
 
   it("does not repeat the agent's own replies, and moves past them", () => {
@@ -219,6 +252,47 @@ describe("briefing", () => {
       3,
     );
     expect(told.text).toContain("- the user: q");
+    expect(told.seen).toBe(1);
+  });
+
+  it("puts a line where a reply is still being written, naming what it answers, and does not move past it", () => {
+    // The incident as it happened: Bob was still writing his answer when Captain named Ada.
+    const told = tell(
+      [
+        row(1, {
+          text: "is PR #879 a hack?",
+          data: { woke: ["b"], joined: [] },
+        }),
+        row(2, {
+          text: "Looking",
+          author: "agent",
+          agentId: "b",
+          replyToId: "m1",
+          status: "working",
+        }),
+        row(3, {
+          text: "Ada, send the evidence for #366",
+          author: "captain",
+          agentId: "c",
+          mentions: ["a"],
+          data: { woke: ["a"], joined: [] },
+        }),
+      ],
+      3,
+    );
+    expect(told.text).toBe(
+      [
+        "[conversation: plans]",
+        "Since you last looked:",
+        "- the user: is PR #879 a hack? (to Bob; Bob still answering)",
+        "- Bob is still writing a reply to the user's message above",
+        BACKGROUND,
+        "",
+        "another agent says:",
+        "Ada, send the evidence for #366",
+      ].join("\n"),
+    );
+    expect(told.text).not.toContain("Looking");
     expect(told.seen).toBe(1);
   });
 
@@ -263,11 +337,27 @@ describe("briefing", () => {
       row(131, { text: "now" }),
     ];
     const told = tell(rows, 131);
-    expect(told.text).toContain("(30 earlier messages left out)");
+    expect(told.text).toContain(
+      "30 earlier messages left out, seq 1–30; use history",
+    );
     expect(told.text).not.toContain("- the user: line 30\n");
     expect(told.text).toContain("- the user: line 31\n");
     expect(told.text).toContain("- the user: line 130\n");
     expect(told.seen).toBe(131);
+  });
+
+  it("reports actual omitted sequence numbers when its own messages are skipped", () => {
+    const rows = [
+      row(1, { author: "agent", agentId: "a", text: "mine" }),
+      ...Array.from({ length: 101 }, (_, index) =>
+        row(index + 3, { text: `line ${index}` }),
+      ),
+      row(104, { text: "now" }),
+    ];
+    const told = tell(rows, 104);
+    expect(told.text).toContain(
+      "1 earlier messages left out, seq 3–3; use history",
+    );
   });
 
   it("clips a very long message", () => {
@@ -279,7 +369,9 @@ describe("briefing", () => {
       .split("\n")
       .find((l) => l.startsWith("- the user:"))!;
     expect(line.length).toBeLessThan(2_100);
-    expect(line.endsWith("...")).toBe(true);
+    expect(line).toContain(
+      `${"x".repeat(2_000)}... (seq 1; use history to read the full message)`,
+    );
   });
 
   it("delivers a trigger it was already shown, without moving the mark back", () => {

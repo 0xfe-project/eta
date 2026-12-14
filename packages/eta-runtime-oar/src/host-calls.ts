@@ -3,11 +3,17 @@
  *
  * A host tool reaches a runtime over MCP (`serveMcpTools`), and two things do not survive the trip:
  *
- * - **The name.** Each runtime reports a call in its own spelling: Claude Code and Pi say
- *   `mcp__eta__x`, OpenCode says `eta_x`, and Codex says `mcpToolCall` for every MCP tool and names
- *   the server and the tool only in its native frame. The transcript holds the name the host gave
- *   the tool, whoever called it, so what reads a tool by name reads it the same on every run. Only
- *   tools this server serves are restored: a user's own MCP tools keep the runtime's name.
+ * - **The name.** Each runtime reports a call in its own spelling: Claude Code, Pi, Qoder,
+ *   CodeBuddy Code, DeepSeek Harness, and Kimi Code say `mcp__eta__x`, OpenCode says `eta_x`,
+ *   Antigravity says `mcp_eta_x` (and adds `toolSummary` to arguments) or invokes lazy MCP tools
+ *   through its `call_mcp_tool` gateway (`{ ServerName, ToolName, Arguments }`), Factory Droid says
+ *   `eta___x`, and Codex says `mcpToolCall` for every MCP tool and names
+ *   the server and the tool only in its native frame. Grok Build calls every MCP tool through its
+ *   own `use_tool`, naming it `eta__x` beside the tool's own arguments (`tool_input`), and wraps
+ *   the answer (`gateway`). The transcript holds the name the host gave the tool, whoever called
+ *   it, so what reads a tool by name reads it the same on every run. Only tools this server serves
+ *   are restored: a user's own MCP tools keep the runtime's name (through Grok's or Antigravity's
+ *   gateway, `<server>__x`, its answer unwrapped).
  * - **The details.** An MCP answer is its content and `isError`, so what a tool left for the page
  *   stays on this side, with the handler. The handler is not told the runtime's call id and the
  *   runtime is not told the handler's, so the end of a call finds its answer by what both sides
@@ -28,7 +34,29 @@ const PREFIXES: Partial<Record<RuntimeId, string>> = {
   claude: `mcp__${HOST_SERVER}__`,
   pi: `mcp__${HOST_SERVER}__`,
   opencode: `${HOST_SERVER}_`,
+  antigravity: `mcp_${HOST_SERVER}_`,
+  qoder: `mcp__${HOST_SERVER}__`,
+  codebuddy: `mcp__${HOST_SERVER}__`,
+  dsh: `mcp__${HOST_SERVER}__`,
+  factory: `${HOST_SERVER}___`,
+  kimi: `mcp__${HOST_SERVER}__`,
 };
+
+/** Runtime-injected extra parameter keys on host tool calls that the host tool did not declare. */
+const EXTRA_ARG_KEYS: Partial<Record<RuntimeId, readonly string[]>> = {
+  antigravity: ["toolSummary"],
+};
+
+/** A runtime's one tool that calls any MCP tool, by the name it is called under. */
+const GATEWAYS: Partial<Record<RuntimeId, string>> = {
+  // Grok Build 1.0.89: `use_tool { tool_name: "eta__x", tool_input }`; `search_tool` lists them.
+  grok: "use_tool",
+  // Antigravity lazy MCP gateway: `call_mcp_tool { ServerName, ToolName, Arguments }`.
+  antigravity: "call_mcp_tool",
+};
+
+/** How a gateway call names an MCP tool: Grok's `search_tool` answers `<server>__x`. */
+const GATEWAY_PREFIX = `${HOST_SERVER}__`;
 
 interface Answer {
   name: string;
@@ -39,6 +67,26 @@ interface Answer {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+function parseGatewayArgs(value: unknown): Record<string, unknown> {
+  if (isRecord(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (isRecord(parsed)) return parsed;
+    } catch {}
+  }
+  return {};
+}
+
+function withoutExtras(runtime: RuntimeId, value: unknown): unknown {
+  const extras = EXTRA_ARG_KEYS[runtime];
+  if (extras === undefined || !isRecord(value)) return value;
+  if (!extras.some((key) => key in value)) return value;
+  const copy = { ...value };
+  for (const key of extras) delete copy[key];
+  return copy;
+}
 
 /** A value as text that does not depend on the order of its keys. */
 const canonical = (value: unknown): string =>
@@ -101,6 +149,67 @@ export class HostCalls {
     return this.#tools.has(name) ? name : undefined;
   }
 
+  /**
+   * A call to the runtime's MCP gateway tool (Grok's `use_tool`, Antigravity's `call_mcp_tool`) as
+   * the MCP tool it calls, with that tool's own arguments: a host tool under the host's name, any
+   * other (a plugin's) under `<server>__<tool>` (or Grok's `probe__echo`). Undefined otherwise.
+   */
+  gateway(
+    tool: string,
+    args: Record<string, unknown>,
+  ): { name: string; args: Record<string, unknown> } | undefined {
+    if (tool !== GATEWAYS[this.#runtime]) return undefined;
+    if (this.#runtime === "antigravity") {
+      const server = args.ServerName;
+      const named = args.ToolName;
+      if (
+        typeof server !== "string" ||
+        server === "" ||
+        typeof named !== "string" ||
+        named === ""
+      )
+        return undefined;
+      const parsed = parseGatewayArgs(args.Arguments);
+      const isHost = server === HOST_SERVER && this.#tools.has(named);
+      return {
+        name: isHost ? named : `${server}__${named}`,
+        args: isHost ? this.normalizeArgs(parsed) : parsed,
+      };
+    }
+    const named = args.tool_name;
+    if (typeof named !== "string" || named === "") return undefined;
+    const bare = named.startsWith(GATEWAY_PREFIX)
+      ? named.slice(GATEWAY_PREFIX.length)
+      : undefined;
+    // Arguments handed over in a file (`tool_input_file`, `file`) are not seen here.
+    return {
+      name: bare !== undefined && this.#tools.has(bare) ? bare : named,
+      args: isRecord(args.tool_input) ? args.tool_input : {},
+    };
+  }
+
+  /**
+   * A gateway call's answer as the MCP tool's: the output the runtime wrapped
+   * (`{ type: "MCP", server_name, output: { OkayOutput } }`) as its text, anything else as it is.
+   */
+  gatewayResult(parts: readonly ToolOutputPart[]): ToolOutputPart[] {
+    return parts.map((part) => {
+      if (part.type !== "other" || !isRecord(part.value)) return part;
+      const { type, output } = part.value;
+      if (type !== "MCP" || !isRecord(output)) return part;
+      const [said] = Object.values(output);
+      return {
+        type: "text",
+        text: typeof said === "string" ? said : JSON.stringify(output),
+      };
+    });
+  }
+
+  /** Strip runtime-injected extra parameters from a host tool call's arguments object. */
+  normalizeArgs(args: Record<string, unknown>): Record<string, unknown> {
+    return withoutExtras(this.#runtime, args) as Record<string, unknown>;
+  }
+
   /** A tool answered: what it said, and what it left beside that. */
   answered(
     name: string,
@@ -110,7 +219,7 @@ export class HostCalls {
   ): void {
     this.#answers.push({
       name,
-      input: canonical(input),
+      input: canonical(withoutExtras(this.#runtime, input)),
       text: wordsOf(content),
       details: isRecord(details) ? details : undefined,
     });
@@ -123,7 +232,7 @@ export class HostCalls {
     parts: readonly ToolOutputPart[],
   ): Record<string, unknown> | undefined {
     const same = this.#answers.filter((answer) => answer.name === name);
-    const input = canonical(args);
+    const input = canonical(withoutExtras(this.#runtime, args));
     const text = wordsOf(parts);
     const found =
       same.find((answer) => answer.text === text && answer.input === input) ??

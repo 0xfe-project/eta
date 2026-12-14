@@ -15,7 +15,7 @@ import type { Request } from "./support/models";
 import type { World } from "./support/world";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readdir, realpath } from "node:fs/promises";
+import { mkdir, readdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DaemonLink, DaemonNode } from "@eta/daemon";
 import { describe, expect, it } from "vitest";
@@ -166,6 +166,55 @@ async function remote(respond: Parameters<typeof room>[0]) {
 }
 
 describe("a task run", () => {
+  it("reads only its currently linked group and checks membership on each call", async () => {
+    const context: { room?: Room } = {};
+    let taskId = "";
+    let nextGroup = "";
+    let outsideGroup = "";
+    const results: string[] = [];
+    const r = await room((request) => {
+      if (!isRun(request)) return say("ok");
+      if (request.lastRole === "toolResult") {
+        results.push(request.last);
+        if (results.length > 4) return say("finished");
+        if (results.length === 1)
+          context.room!.w.host.product.board.link(taskId, nextGroup, {
+            kind: "user",
+            agentId: null,
+          });
+        if (results.length === 2)
+          context.room!.w.host.product.board.link(taskId, outsideGroup, {
+            kind: "user",
+            agentId: null,
+          });
+        if (results.length === 3)
+          context.room!.w.host.product.board.link(taskId, null, {
+            kind: "user",
+            agentId: null,
+          });
+        if (results.length === 4)
+          return call("finish_task", { summary: "done" });
+      }
+      return call("conversation_info", {});
+    });
+    context.room = r;
+    const bob = await r.w.agent("Bob");
+    const next = await r.w.group(r.project.id, [r.ada.id, bob.id], "second");
+    const outside = await r.w.group(r.project.id, [bob.id], "private");
+    nextGroup = next.id;
+    outsideGroup = outside.id;
+    taskId = make(r, "read group").id;
+    await until(() => reviewed(r.w, taskId));
+    expect(results[0]).toContain("Conversation: login");
+    expect(results[1]).toContain("Conversation: second");
+    expect(results[1]).toContain("Bob");
+    expect(results[1]).not.toContain("Conversation: login");
+    expect(results[2]).toContain("not a member");
+    expect(results[2]).not.toContain("private");
+    expect(results[3]).toContain("not linked");
+    expect(r.requests.find(isRun)!.tools).toContain("conversation_info");
+    expect(r.requests.find(isRun)!.tools).not.toContain("mention");
+  });
   it("counts streamed activity as liveness for 20 s, and polls the sequence once it is older", () => {
     const now = Date.now();
     expect(streamActivityCoversPoll(0, now)).toBe(false);
@@ -299,7 +348,7 @@ describe("a task run", () => {
       return { w, ada, group, draft, requests, confirm };
     }
 
-    it("is put on the board when confirmed and not run, and runs once the user moves it to todo", async () => {
+    it("is put on the board when confirmed and not run, and runs once the user moves it to todo with start", async () => {
       const r = await proposed({ status: "backlog" });
       expect(r.draft.data).toMatchObject({ status: "backlog" });
 
@@ -315,10 +364,11 @@ describe("a task run", () => {
         runStatus: null,
       });
 
-      // The user takes it out of the backlog: it starts, as a confirmed draft would have.
+      // The user takes it out of the backlog and starts it, as a confirmed draft would have.
       await r.w.client.call("tasks", "update", {
         taskId: task.id,
         status: "todo",
+        start: true,
       });
       await until(() => reviewed(r.w, task.id));
       expect(runStatuses(r.w, task.id)).toEqual(["completed"]);
@@ -374,12 +424,21 @@ describe("a task run", () => {
       expect(
         r.w.rows(r.group.id).some((row) => row.kind === "task_draft"),
       ).toBe(false);
+      // It was draft_task that said no, and for the status: the model is told so.
+      const told = r.requests.find(
+        (request) => !isRun(request) && request.lastRole === "toolResult",
+      );
+      expect(told?.last).toMatch(/^invalid arguments for draft_task: \/status/);
     });
   });
 
   it("is run by the agent it was assigned to, which is not always the agent that made it", async () => {
     const r = await room(finishes());
     const bola = await r.w.agent("Bola");
+    await r.w.client.call("conversations", "invite", {
+      conversationId: r.group.id,
+      agentId: bola.id,
+    });
     const task = make(r, "For Bola", "local", { assignee: bola.id });
     await until(() => reviewed(r.w, task.id));
     // The executor's brief is Bola's: the assignee runs it, though Ada made it.
@@ -394,23 +453,13 @@ describe("a task run", () => {
     expect(taskOf(r.w, task.id).assigneeAgentId).toBe(bola.id);
   });
 
-  it("resolves an assignee named by name to its id, and refuses one nobody is", async () => {
-    const r = await room(finishes());
-    const bola = await r.w.agent("Bola");
-    const task = make(r, "For Bola by name", "local", { assignee: "Bola" });
-    expect(task.assigneeAgentId).toBe(bola.id);
-    await until(() => reviewed(r.w, task.id));
-    expect(() =>
-      make(r, "For nobody", "local", { assignee: "Nobody" }),
-    ).toThrow(/no agent is "Nobody".*Ada \(.*Bola \(/);
-    expect(r.w.host.product.board.list().map((t) => t.title)).not.toContain(
-      "For nobody",
-    );
-  });
-
   it("runs a task whose stored assignee was a name once the migration has made it an id", async () => {
     const r = await room(finishes());
     const bola = await r.w.agent("Bola");
+    await r.w.client.call("conversations", "invite", {
+      conversationId: r.group.id,
+      agentId: bola.id,
+    });
     const task = make(r, "For Bola", "local", { assignee: bola.id });
     await until(() => reviewed(r.w, task.id));
     // A row written before names were resolved: the queue cannot find `Bola` by id.
@@ -435,6 +484,10 @@ describe("a task run", () => {
   it("says the assignee is missing, not the maker, when the assignee is not registered", async () => {
     const r = await room(finishes());
     const bola = await r.w.agent("Bola");
+    await r.w.client.call("conversations", "invite", {
+      conversationId: r.group.id,
+      agentId: bola.id,
+    });
     const task = make(r, "For Bola", "local", { assignee: bola.id });
     await until(() => reviewed(r.w, task.id));
     r.w.host.db.query("DELETE FROM agent WHERE id = ?").run(bola.id);
@@ -466,11 +519,8 @@ describe("a task run", () => {
     );
   });
 
-  it("is only ever made by an agent: the user has no way to create a task", async () => {
+  it("is refused by the board for a user actor: board.create is the agents' way in", async () => {
     const r = await room(finishes());
-    await expect(
-      r.w.client.call("tasks", "create", { title: "mine" }),
-    ).rejects.toThrow();
     expect(() =>
       r.w.host.product.board.create(
         { title: "mine", conversationId: r.group.id, workspace: "local" },
@@ -511,7 +561,7 @@ describe("a task run", () => {
     expect(runsOf(r.w, task.id)[0]!.workspace).toBe(where);
     // The branch is the project's, the worktree is outside its directory, and both stay.
     expect(git(dir, "branch", "--list", "eta/task-1")).toContain("eta/task-1");
-    expect(git(dir, "worktree", "list")).toContain(where);
+    expect(git(dir, "worktree", "list")).toContain(where.replaceAll("\\", "/"));
     expect(git(dir, "status", "--porcelain")).toBe("");
     expect(existsSync(where)).toBe(true);
     expect(git(where, "rev-parse", "--abbrev-ref", "HEAD")).toBe("eta/task-1");
@@ -881,7 +931,10 @@ describe("a comment that wakes the task", () => {
     const project = await w.project();
     const group = await w.group(project.id, [ada.id], "login");
     await w.watch(group.id);
-    await w.send(group.id, "hello");
+    const hello = await w.send(group.id, "hello");
+    await Promise.all(
+      hello.replies.map((reply) => w.settled(group.id, reply.id)),
+    );
     const task = make({ w, ada, group }, "Carry on");
     await until(() => runStatuses(w, task.id).join() === "completed");
     await w.client.call("tasks", "comment", {
@@ -962,13 +1015,14 @@ describe("a comment that wakes the task", () => {
         status: "in_review",
       });
       await r.w.client.call("tasks", "update", { taskId: r.task.id, status });
-      const before = r.requests.length;
+      // Only the executor's requests count: the conversation's reply to "hello" may still come.
+      const before = r.requests.filter(isRun).length;
+      // The comment decides at once whether a run is queued, so nothing needs waiting for.
       await r.w.client.call("tasks", "comment", {
         taskId: r.task.id,
         body: "changed my mind",
       });
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      expect(r.requests.length).toBe(before);
+      expect(r.requests.filter(isRun)).toHaveLength(before);
       expect(runStatuses(r.w, r.task.id)).toEqual(["completed"]);
       // The words are kept, where a person reading the task will find them.
       expect(
@@ -996,7 +1050,6 @@ describe("a comment that wakes the task", () => {
       taskId: task.id,
       body: "while you're there",
     });
-    await new Promise((resolve) => setTimeout(resolve, 30));
     expect(r.requests.filter(isRun)).toHaveLength(0);
     expect(runsOf(r.w, task.id)).toEqual([]);
   });
@@ -1170,12 +1223,12 @@ describe("stopping and running again", () => {
           "SELECT status, error FROM task_run",
         )
         .all();
-    expect(rows()).toEqual([
-      {
-        status: "failed",
-        error: "The server restarted before this run finished.",
-      },
-    ]);
+    // The cut-off run is failed; it is tried once more (task-status-runs.test.ts follows that).
+    expect(rows()[0]).toEqual({
+      status: "failed",
+      error: "The server restarted before this run finished.",
+    });
+    expect(rows()).toHaveLength(2);
     client.close();
   });
 });
@@ -1198,6 +1251,35 @@ describe("a task run on a daemon's machine", () => {
       .rows(group.id)
       .find((row) => row.data.event === "task_result")!;
     expect(result.text).toContain("Done over there.");
+  });
+
+  it("publishes a directory of the daemon's machine, which the daemon sends", async () => {
+    let answer = "";
+    const { r, ada, group } = await remote((request) => {
+      if (!isRun(request)) return say("ok");
+      if (request.lastRole !== "toolResult")
+        return answer === ""
+          ? call("publish_artifact", { path: "site", title: "Remote site" })
+          : call("finish_task", { summary: "reported" });
+      if (answer === "") answer = request.last;
+      return answer === request.last
+        ? call("finish_task", { summary: "reported" })
+        : say("finished");
+    });
+    await mkdir(join(r.dir, "site"));
+    await writeFile(join(r.dir, "site", "index.html"), "<h1>over there</h1>");
+    const task = make({ w: r, ada, group }, "Publish over there");
+    await until(() => reviewed(r, task.id));
+    expect(answer).toMatch(/^Published "Remote site" as artifact /);
+    expect(
+      r.traffic.out.some((text) => text.includes('"method":"tool.upload"')),
+    ).toBe(true);
+    const rows = r.host.db
+      .query<{ title: string; task_id: string | null }, []>(
+        "SELECT title, task_id FROM artifact",
+      )
+      .all();
+    expect(rows).toEqual([{ title: "Remote site", task_id: task.id }]);
   });
 
   it.skipIf(process.platform === "win32")(

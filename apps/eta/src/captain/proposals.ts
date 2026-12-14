@@ -10,13 +10,14 @@
  * draw (`captainOutcome`).
  *
  * A kind brings only what is its own: the check, the making, and what Captain is told it made. The
- * card a client draws for it is the client's (`apps/web/.../proposal-card.tsx`).
+ * card a client draws for it is the client's.
  */
 import type {
   CaptainIdentityView,
   CaptainOperationView,
   CaptainOutcomeData,
   CaptainProposalRowData,
+  MessageView,
 } from "@eta/client-contracts";
 import type { Engine } from "../conversations/engine";
 import type { ConversationStore } from "../conversations/store";
@@ -30,6 +31,15 @@ export interface ProposalOrigin {
   originConversationId: string;
   /** The card's row in that conversation. */
   messageId: string;
+}
+
+/** A proposal that has just been made: the pending operation, where it came from, and its card. */
+export interface ProposedEvent {
+  operation: CaptainOperationView;
+  /** The operation's kind: `create_group`, `create_agent`, `create_routine`. */
+  kind: string;
+  originConversationId: string;
+  card: MessageView;
 }
 
 export interface ProposalKind<
@@ -70,18 +80,25 @@ export interface ProposalsDeps {
   changed: (conversationIds?: readonly string[]) => void;
   warn: (message: string) => void;
   identity: () => CaptainIdentityView | undefined;
-  /** Captain's direct chat, where it hears an outcome it cannot hear where it proposed. */
-  direct: () => Promise<{ conversationId: string }>;
+  /** Captain's conversation, where it hears an outcome it cannot hear where it proposed. */
+  conversation: () => Promise<{ conversationId: string }>;
   createOperation: (input: CaptainOperationRequest) => CaptainOperationView;
 }
 
 export class CaptainProposals {
   readonly #deps: ProposalsDeps;
   readonly #kinds: Map<string, AnyKind>;
+  readonly #listeners = new Set<(proposed: ProposedEvent) => void>();
 
   constructor(deps: ProposalsDeps, kinds: readonly Pick<AnyKind, "kind">[]) {
     this.#deps = deps;
     this.#kinds = new Map(kinds.map((kind) => [kind.kind, kind as AnyKind]));
+  }
+
+  /** Be told of every proposal as its card is written, until the returned function is called. */
+  onProposed(listener: (proposed: ProposedEvent) => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
   }
 
   /**
@@ -121,7 +138,7 @@ export class CaptainProposals {
       operationId: operation.id,
       proposal,
     };
-    this.#deps.timeline.append({
+    const card = this.#deps.timeline.append({
       id: messageId,
       conversationId: origin.id,
       kind: "system",
@@ -130,6 +147,21 @@ export class CaptainProposals {
       data: { ...data },
     });
     this.#deps.changed([origin.id]);
+    // A listener that fails does not undo the proposal: the card is written and the operation waits.
+    for (const listener of this.#listeners) {
+      try {
+        listener({
+          operation,
+          kind: kind.kind,
+          originConversationId: origin.id,
+          card,
+        });
+      } catch (error) {
+        this.#deps.warn(
+          `[eta] a listener of the ${kind.noun} proposal failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
     return { operation, messageId };
   }
 
@@ -190,7 +222,7 @@ export class CaptainProposals {
   }
 
   /**
-   * Where Captain hears how a proposal ended: the conversation it proposed from, or its direct
+   * Where Captain hears how a proposal ended: the conversation it proposed from, or its own
    * chat when it can no longer speak there (archived, or it is not a member any more).
    */
   async #outcomeConversation(
@@ -204,7 +236,9 @@ export class CaptainProposals {
       this.#deps.conversations
         .participants(origin.id)
         .some((member) => member.agentId === captainAgentId);
-    return reachable ? origin.id : (await this.#deps.direct()).conversationId;
+    return reachable
+      ? origin.id
+      : (await this.#deps.conversation()).conversationId;
   }
 }
 

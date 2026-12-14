@@ -1,0 +1,412 @@
+import type { MemberView, MessageView } from "@eta/client-contracts";
+import type { ChatWidth } from "../../../shared/appearance-types";
+import type { Delivery } from "../../../shared/outbox";
+import { computed, View, windowSize } from "nsh";
+import {
+  ChatInputField,
+  createChatInput,
+  openComposerDraft,
+  retryOutgoing,
+} from "../../../app/chat-input";
+import { uiText, useText } from "../../../i18n";
+import { useHost } from "../../../services/host";
+import { chatMaxWidth } from "../../../shared/appearance-types";
+import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
+import {
+  control,
+  opacity,
+  radius,
+  space,
+  weight,
+} from "../../../shared/tokens";
+import { KubaiIcon, NextText, WinkfoldAvatar } from "../../ui";
+import { NextHeldMessages } from "./held-messages";
+
+// design-value: concept v73 .recip-chip avatar is 16px
+const recipientAvatarSize = 16;
+const editorMinHeight = 24;
+const editorPad = { top: space[4], bottom: space[4], left: 0, right: 0 };
+
+export interface NextComposerProps {
+  conversationId: string;
+  chatWidth?: ChatWidth;
+  name?: string;
+  members: MemberView[];
+  steward?: string | null;
+  group?: boolean;
+  kind?: string;
+  projectId?: string;
+  writing?: boolean;
+  blocked?: "archived" | "empty";
+  onResolveBlock?: () => void;
+  held?: MessageView[];
+  sending?: Delivery[];
+  quote?: { conversationId: string; text: string } | undefined;
+  disabled?: boolean;
+}
+
+function NextComposerSession(props: NextComposerProps) {
+  const host = useHost();
+  const origin = host.address()?.origin ?? "";
+  const store = openComposerDraft(origin, props.conversationId);
+  return (
+    <If when={store.ready()}>
+      {() => <NextComposerBody {...props} store={store} origin={origin} />}
+    </If>
+  );
+}
+
+/**
+ * Floating docked desktop Chat composer matching concept v73:
+ * - Floating NextHeldMessages queue/outbox panel anchored above the column,
+ *   blocked banner (archived / empty), recipient bar
+ * - Elevated tonal composer card backed by shared eta-editor (`ChatInputField`)
+ *   with Markdown list continuation, code blocks, @/# mentions, quotes, drafts, and + attachments.
+ */
+export function NextComposer(props: NextComposerProps) {
+  return (
+    <Each
+      of={props.conversationId ? [props.conversationId] : []}
+      key={(id) => id}
+    >
+      {(id) => <NextComposerSession {...props} conversationId={id()} />}
+    </Each>
+  );
+}
+
+function NextComposerBody(
+  props: NextComposerProps & {
+    store: ReturnType<typeof openComposerDraft>;
+    origin: string;
+  },
+) {
+  const host = useHost();
+  const c = colors();
+  const text = useText();
+  const isGroup = () => props.group ?? true;
+  const isBlocked = () => Boolean(props.disabled || props.blocked);
+
+  const input = createChatInput({
+    conversationId: props.conversationId,
+    origin: props.origin,
+    store: props.store,
+    members: () => props.members,
+    steward: () => props.steward,
+    group: isGroup,
+    kind: () => props.kind ?? "group",
+    projectId: () => props.projectId,
+    wide: () => false,
+    writing: () => Boolean(props.writing),
+    blocked: isBlocked,
+    offline: () => false,
+    held: () => props.held ?? [],
+    quote: () => props.quote,
+  });
+
+  const recipientNames = computed(() =>
+    input
+      .target()
+      .ids.map((id) => host.agent(id)?.name ?? id)
+      .join("、"),
+  );
+
+  const shownSending = () => props.sending ?? input.queuing();
+
+  return (
+    <View
+      testID="next-chat-composer"
+      style={{
+        position: "relative",
+        // design-value: order inside the conversation, so the composer's popovers draw over the transcript
+        zIndex: 2,
+        flexShrink: 0,
+        paddingTop: space[8],
+        paddingHorizontal: space[20],
+        paddingBottom: space[12],
+        alignItems: "center",
+        backgroundColor: c().canvas,
+      }}
+    >
+      <View
+        testID="next-composer-col"
+        style={{
+          position: "relative",
+          width: "100%",
+          maxWidth: chatMaxWidth(props.chatWidth ?? "standard"),
+          gap: space[8],
+        }}
+      >
+        <View
+          testID="next-held-float"
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: "100%",
+            paddingBottom: space[8],
+            zIndex: 1,
+            pointerEvents: "box-none",
+          }}
+        >
+          <NextHeldMessages
+            messages={props.held ?? []}
+            sending={shownSending()}
+            conversationId={props.conversationId}
+            onPullBack={input.pullBack}
+            onRetry={(id) =>
+              retryOutgoing(
+                props.store,
+                host,
+                props.origin,
+                props.conversationId,
+                id,
+              )
+            }
+            onEdit={input.restore}
+            onDiscard={(id) => {
+              void props.store.edit({ outgoing: input.removeOutgoing(id) });
+              input.editor.focus();
+            }}
+            onSettled={() => input.editor.focus()}
+          />
+        </View>
+
+        <If when={props.blocked}>
+          <View
+            testID="next-composer-blocked"
+            style={{
+              ...row,
+              gap: space[8],
+              paddingHorizontal: space[12],
+              paddingVertical: space[8],
+              borderRadius: radius.md,
+              ...nextElevation(c()).cardStyle,
+            }}
+          >
+            <NextText variant="small" tone="mutedInk" style={{ flex: 1 }}>
+              {uiText(
+                props.blocked === "archived"
+                  ? "archivedComposer"
+                  : "emptyComposer",
+              )}
+            </NextText>
+            <If when={props.onResolveBlock}>
+              <View
+                testID="next-composer-blocked-action"
+                role="button"
+                accessibilityLabel={uiText(
+                  props.blocked === "archived" ? "unarchive" : "inviteAgents",
+                )}
+                onPress={() => props.onResolveBlock?.()}
+                hoverStyle={{ opacity: opacity.hover }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  height: control.sm,
+                  paddingHorizontal: space[12],
+                  borderRadius: radius.md,
+                  backgroundColor: c().button,
+                  cursor: "pointer",
+                }}
+              >
+                <NextText
+                  variant="caption"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                >
+                  {uiText(
+                    props.blocked === "archived" ? "unarchive" : "inviteAgents",
+                  )}
+                </NextText>
+              </View>
+            </If>
+          </View>
+        </If>
+
+        <If when={isGroup() && props.members.length > 0}>
+          <View
+            testID="next-recipient-bar"
+            style={{
+              ...row,
+              flexWrap: "wrap",
+              gap: space[4],
+            }}
+          >
+            <NextText
+              variant="caption"
+              tone="faint"
+              style={{ marginRight: space[2] }}
+            >
+              {text("nextSendTo")}
+            </NextText>
+
+            <Each of={props.members} key={(m) => m.agentId}>
+              {(member) => {
+                const active = computed(() =>
+                  input.target().ids.includes(member().agentId),
+                );
+                const isSteward = () => member().agentId === props.steward;
+                const name = () =>
+                  host.agent(member().agentId)?.name ?? member().agentId;
+                return (
+                  <View
+                    testID={`next-recipient-${member().agentId}`}
+                    role="button"
+                    accessibilityLabel={name()}
+                    accessibilityState={{ selected: active() }}
+                    onPress={() => input.toggleRecipient(member().agentId)}
+                    hoverStyle={
+                      active()
+                        ? undefined
+                        : { backgroundColor: nextElevation(c()).cardHover }
+                    }
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      ...row,
+                      gap: space[4],
+                      paddingVertical: space[2],
+                      paddingLeft: space[4],
+                      paddingRight: space[8],
+                      borderRadius: radius.md,
+                      ...(active()
+                        ? nextElevation(c()).cardStyle
+                        : nextElevation(c()).surfaceStyle),
+                      cursor: "pointer",
+                    }}
+                  >
+                    <WinkfoldAvatar
+                      seed={member().agentId}
+                      size={recipientAvatarSize}
+                      shape="circle"
+                    />
+                    <NextText
+                      variant="caption"
+                      tone={active() ? "ink" : "muted"}
+                      weight={weight.medium}
+                    >
+                      {name()}
+                    </NextText>
+                    <If when={isSteward()}>
+                      <NextText variant="caption" tone="faint">
+                        {uiText("steward")}
+                      </NextText>
+                    </If>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
+        </If>
+
+        <If when={input.tooLong()}>
+          <NextText variant="caption" tone="warningInk">
+            {uiText("composerTooLong")}
+          </NextText>
+        </If>
+
+        <View
+          style={{
+            position: "relative",
+            // design-value: stack composer card and its @/# mention popover above the floating queue (zIndex 1)
+            zIndex: 2,
+            ...nextElevation(c()).composerStyle,
+            borderRadius: radius.lg,
+            paddingTop: space[8],
+            paddingHorizontal: space[12],
+            paddingBottom: space[8],
+            gap: space[8],
+            opacity: isBlocked() ? opacity.disabled : 1,
+          }}
+        >
+          <ChatInputField
+            controller={input}
+            surface="next"
+            testID="next-composer-input"
+            label={text("nextMessagePlaceholder")}
+            placeholder={
+              props.members.length > 0 && recipientNames()
+                ? `${text("nextSendTo")} ${recipientNames()}…`
+                : props.name
+                  ? uiText("messageWithCount", { name: props.name })
+                  : text("nextMessagePlaceholder")
+            }
+            editable={!isBlocked()}
+            autoFocus={input.resume}
+            minHeight={editorMinHeight}
+            maxHeight={windowSize().height * 0.35}
+            padding={editorPad}
+          />
+
+          <View
+            style={{
+              ...row,
+              justifyContent: "space-between",
+              gap: space[8],
+            }}
+          >
+            <View style={{ ...row, gap: space[4] }}>
+              <View
+                testID="next-composer-attach-btn"
+                role="button"
+                accessibilityLabel={uiText("attachFiles")}
+                accessibilityState={{ disabled: input.attachDisabled() }}
+                onPress={input.pickFiles}
+                hoverStyle={
+                  input.attachDisabled()
+                    ? undefined
+                    : { backgroundColor: c().selected }
+                }
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  width: control.sm,
+                  height: control.sm,
+                  borderRadius: radius.md,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: input.attachDisabled() ? opacity.disabled : 1,
+                  cursor: input.attachDisabled() ? "default" : "pointer",
+                }}
+              >
+                <KubaiIcon name="plus" sm />
+              </View>
+            </View>
+
+            <View style={{ ...row, gap: space[8] }}>
+              <NextText variant="caption" tone="faint" mono>
+                {`↵ ${text("nextSend")}`}
+              </NextText>
+              <View
+                testID="next-composer-send-btn"
+                role="button"
+                accessibilityLabel={text("nextSend")}
+                accessibilityState={{ disabled: !input.sendable() }}
+                onPress={input.send}
+                hoverStyle={
+                  input.sendable() ? { opacity: opacity.hover } : undefined
+                }
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  height: control.sm,
+                  paddingHorizontal: space[12],
+                  borderRadius: radius.md,
+                  backgroundColor: c().button,
+                  opacity: input.sendable() ? 1 : opacity.disabled,
+                  cursor: input.sendable() ? "pointer" : "default",
+                }}
+              >
+                <NextText
+                  variant="caption"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                >
+                  {text("nextSend")}
+                </NextText>
+              </View>
+            </View>
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+}

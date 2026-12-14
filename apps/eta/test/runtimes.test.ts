@@ -16,11 +16,18 @@ import type {
   ToolActivity,
 } from "@eta/client-contracts";
 import type { World } from "./support/world";
+import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createRuntimeRegistry } from "@botiverse/oar";
+import process from "node:process";
+import {
+  antigravityRuntime,
+  createRuntimeRegistry,
+  qoderRuntime,
+} from "@botiverse/oar";
 import { scriptedRuntime } from "@botiverse/oar/testing";
-import { createOarRuntimes } from "@eta/runtime-oar";
+import { AGENT_RUNTIMES } from "@eta/client-contracts";
+import { createOarRuntimes, RUNTIME_IDS } from "@eta/runtime-oar";
 import { describe, expect, it } from "vitest";
 import { until } from "./support/client";
 import { say, scriptedModels } from "./support/models";
@@ -87,10 +94,13 @@ async function callHostTool(
   };
 }
 
-async function direct(w: World, agent: AgentView) {
-  const { conversation } = (await w.client.call("agents", "direct", {
-    agentId: agent.id,
-  })) as { conversation: { id: string } };
+/** A group of the agent alone, in its own workspace. */
+async function alone(w: World, agent: AgentView) {
+  const conversation = await w.group(
+    agent.homeProjectId,
+    [agent.id],
+    agent.name,
+  );
   await w.watch(conversation.id);
   return conversation.id;
 }
@@ -120,6 +130,11 @@ describe("an agent's runtime", () => {
     const { agent: moved } = (await w.client.call("agents", "update", {
       agentId: agent.id,
       runtime: "claude",
+      machineId: w.host.db
+        .query<{ id: string }, []>(
+          "SELECT id FROM machine WHERE kind = 'primary'",
+        )
+        .get()!.id,
     })) as { agent: AgentView };
     expect(moved).toMatchObject({ runtime: "claude", model: null });
   });
@@ -129,20 +144,195 @@ describe("an agent's runtime", () => {
     const { runtimes } = (await w.client.call("agents", "runtimes", {})) as {
       runtimes: AgentRuntimeInfo[];
     };
-    expect(runtimes.map((runtime) => runtime.id)).toEqual([
-      "claude",
-      "codex",
-      "opencode",
-      "pi",
-    ]);
-    // The scripted one is there; the others are not in this registry at all.
+    // Every runtime eta knows is listed, whatever this machine has: none is hidden.
+    expect([...AGENT_RUNTIMES]).toEqual(["eta", ...RUNTIME_IDS]);
+    expect(RUNTIME_IDS).toHaveLength(13);
+    expect(runtimes.map((runtime) => runtime.id).sort()).toEqual(
+      [...RUNTIME_IDS].sort(),
+    );
+    await expect(
+      w.agent("Cursor", { runtime: "cursor" as never }),
+    ).rejects.toThrow(/unknown runtime/);
+    // Every built-in OAR runtime can create an agent.
+    for (const runtime of RUNTIME_IDS) {
+      expect(await w.agent(`Agent-${runtime}`, { runtime })).toMatchObject({
+        runtime,
+      });
+    }
+    // The scripted one is there and comes first; the others are not in this registry at all,
+    // and say so.
     expect(runtimes[0]).toMatchObject({
+      id: "claude",
       label: "Claude Code",
       status: "available",
     });
     expect(
       runtimes.slice(1).every((runtime) => runtime.status === "error"),
     ).toBe(true);
+  });
+
+  it("runs a qoder agent end-to-end through OAR with host tools and artifacts", async () => {
+    const scripted = scriptedRuntime({
+      id: "qoder",
+      turn: async (turn) => {
+        const result = await callHostTool(turn, "publish_artifact", {
+          path: "site",
+          title: "Qoder Page",
+        });
+        await turn.tool(
+          "mcp__eta__publish_artifact",
+          JSON.stringify({ path: "site", title: "Qoder Page" }),
+          () => result.text,
+        );
+        turn.say("qoder published");
+      },
+    });
+    const w = await world({
+      runtimes: createOarRuntimes({
+        registry: createRuntimeRegistry([
+          {
+            ...scripted,
+            refusedSessionOptions: qoderRuntime.refusedSessionOptions,
+            manualCompaction: qoderRuntime.manualCompaction,
+          },
+        ]),
+      }),
+    });
+    const agent = await w.agent("Qoder", { runtime: "qoder" });
+    const project = await w.project();
+    await mkdir(join(project.path, "site"), { recursive: true });
+    await writeFile(join(project.path, "site", "index.html"), "<h1>qoder</h1>");
+    const group = await w.group(project.id, [agent.id]);
+    await w.watch(group.id);
+    w.client.subscribe("artifacts");
+    const sent = await w.send(group.id, "publish the site", {
+      mentions: [agent.id],
+    });
+    const done = await w.settled(group.id, sent.replies[0]!.id);
+    expect(done.status).toBe("done");
+    expect(done.text).toBe("qoder published");
+
+    const artifacts = () =>
+      w.client.section<ArtifactView[]>("artifacts", "list") ?? [];
+    await until(() => artifacts().length === 1);
+    const activity = (done.data as { activity: ToolActivity[] }).activity;
+    expect(activity).toHaveLength(1);
+    expect(activity[0]).toMatchObject({
+      name: "publish_artifact",
+      input: { path: "site", title: "Qoder Page" },
+      status: "completed",
+      details: {
+        artifactId: artifacts()[0]!.id,
+        title: "Qoder Page",
+        version: 1,
+        files: 1,
+      },
+    });
+  });
+});
+
+describe("a runtime's account, read only", () => {
+  /** A Claude Code that says who it is signed in as and what of its plan is used. */
+  const signedIn = (): Runtime => ({
+    ...scriptedRuntime({ id: "claude", turn: (turn) => turn.say("ok") }),
+    authStatus: async () => ({
+      kind: "logged_in" as const,
+      source: "claude auth status",
+      account: { email: "ada@example.com", plan: "max", method: "claude.ai" },
+    }),
+    accountUsage: async () => ({
+      kind: "available" as const,
+      plan: "max",
+      email: "ada@example.com",
+      rateLimited: false,
+      windows: [
+        {
+          label: "5h",
+          usedRatio: 0.25,
+          resetsAt: "2026-11-18T12:00:00.000Z" as never,
+        },
+      ],
+    }),
+  });
+  const expected = {
+    auth: {
+      kind: "logged_in",
+      email: "ada@example.com",
+      plan: "max",
+      method: "claude.ai",
+    },
+    usage: {
+      kind: "available",
+      plan: "max",
+      email: "ada@example.com",
+      rateLimited: false,
+      windows: [
+        { label: "5h", usedRatio: 0.25, resetsAt: "2026-11-18T12:00:00.000Z" },
+      ],
+    },
+  };
+
+  it("is the runtime's own answer on the primary, and nothing for one that has no way to say", async () => {
+    const w = await world({
+      runtimes: createOarRuntimes({
+        registry: createRuntimeRegistry([
+          signedIn(),
+          scriptedRuntime({ id: "opencode", turn: (turn) => turn.say("ok") }),
+        ]),
+      }),
+    });
+    expect(
+      await w.client.call("agents", "runtimeAccount", { runtime: "claude" }),
+    ).toEqual({ account: expected });
+    // OpenCode has neither query: no part is made up for it.
+    expect(
+      await w.client.call("agents", "runtimeAccount", { runtime: "opencode" }),
+    ).toEqual({ account: {} });
+    await expect(
+      w.client.call("agents", "runtimeAccount", { runtime: "acp.nope" }),
+    ).rejects.toThrow(/no such runtime/);
+  });
+
+  it("keeps the sign-in when the usage read fails", async () => {
+    const w = await world({
+      runtimes: createOarRuntimes({
+        registry: createRuntimeRegistry([
+          {
+            ...signedIn(),
+            accountUsage: async () => {
+              throw new Error("usage endpoint timed out");
+            },
+          },
+        ]),
+      }),
+    });
+    expect(
+      await w.client.call("agents", "runtimeAccount", { runtime: "claude" }),
+    ).toEqual({
+      account: {
+        auth: expected.auth,
+        usage: { kind: "error", detail: "usage endpoint timed out" },
+      },
+    });
+  });
+
+  it("is asked of a daemon over its link", async () => {
+    const r = await remoteWorld(
+      {},
+      {
+        node: {
+          runtimes: createOarRuntimes({
+            registry: createRuntimeRegistry([signedIn()]),
+          }),
+        },
+      },
+    );
+    expect(
+      await r.client.call("agents", "runtimeAccount", {
+        runtime: "claude",
+        machineId: r.daemon.machineId,
+      }),
+    ).toEqual({ account: expected });
   });
 });
 
@@ -158,7 +348,7 @@ describe("a conversation with an agent on Claude Code", () => {
       model: "claude:sonnet",
       instructions: "Be terse.",
     });
-    const chat = await direct(w, agent);
+    const chat = await alone(w, agent);
     const sent = await w.send(chat, "what is here?");
     const done = await w.settled(chat, sent.replies[0]!.id);
     expect(done.status).toBe("done");
@@ -180,7 +370,7 @@ describe("a conversation with an agent on Claude Code", () => {
       runtime: "claude",
       model: "claude:sonnet",
     });
-    const chat = await direct(w, agent);
+    const chat = await alone(w, agent);
     await w.settled(chat, (await w.send(chat, "one")).replies[0]!.id);
     await w.client.call("agents", "update", {
       agentId: agent.id,
@@ -195,13 +385,18 @@ describe("a conversation with an agent on Claude Code", () => {
   it("an agent moved off eta answers on the runtime from the next message", async () => {
     const { w, turns } = await onClaude((turn) => turn.say("from claude"));
     const agent = await w.agent("Ada", { model: "fake:model" });
-    const chat = await direct(w, agent);
+    const chat = await alone(w, agent);
     await w
       .settled(chat, (await w.send(chat, "one")).replies[0]!.id)
       .catch(() => undefined);
     await w.client.call("agents", "update", {
       agentId: agent.id,
       runtime: "claude",
+      machineId: w.host.db
+        .query<{ id: string }, []>(
+          "SELECT id FROM machine WHERE kind = 'primary'",
+        )
+        .get()!.id,
     });
     const done = await w.settled(
       chat,
@@ -379,6 +574,140 @@ describe("eta's tools, called by an agent on Claude Code", () => {
   });
 });
 
+describe("eta's tools, called by an agent on Antigravity through the stdio MCP bridge", () => {
+  it("executes host tools cleanly over stdio + SessionOptions.env and strips toolSummary", async () => {
+    const scripted = scriptedRuntime({
+      id: "antigravity",
+      turn: async (turn) => {
+        const server = turn.options.mcpServers?.find(
+          (entry) => entry.name === "eta",
+        );
+        if (server === undefined || "type" in server)
+          throw new Error("expected stdio MCP bridge for eta");
+        const args = {
+          path: "site",
+          title: "Bridge Page",
+          toolSummary: "Publish Bridge Page",
+        };
+        await turn.tool(
+          "mcp_eta_publish_artifact",
+          JSON.stringify(args),
+          async () => {
+            const childEnv: Record<string, string | undefined> = {
+              ...process.env,
+            };
+            for (const [key, value] of Object.entries(turn.options.env ?? {})) {
+              if (value === null) delete childEnv[key];
+              else if (value !== undefined) childEnv[key] = value;
+            }
+            const child = spawn(server.command, [...(server.args ?? [])], {
+              env: childEnv,
+              stdio: ["pipe", "pipe", "pipe"],
+            });
+            const lines: Record<string, unknown>[] = [];
+            const waiters: ((msg: Record<string, unknown>) => void)[] = [];
+            const decoder = new TextDecoder();
+            let buffer = "";
+            child.stdout.on("data", (chunk: Uint8Array) => {
+              buffer += decoder.decode(chunk, { stream: true });
+              for (
+                let nl = buffer.indexOf("\n");
+                nl >= 0;
+                nl = buffer.indexOf("\n")
+              ) {
+                const line = buffer.slice(0, nl).trim();
+                buffer = buffer.slice(nl + 1);
+                if (line === "") continue;
+                const parsed = JSON.parse(line) as Record<string, unknown>;
+                const waiter = waiters.shift();
+                if (waiter !== undefined) waiter(parsed);
+                else lines.push(parsed);
+              }
+            });
+            const next = async () =>
+              lines.shift() ??
+              (await new Promise<Record<string, unknown>>((resolve) =>
+                waiters.push(resolve),
+              ));
+            child.stdin.write(
+              `${JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "initialize",
+                params: {
+                  protocolVersion: "2025-06-18",
+                  capabilities: {},
+                  clientInfo: { name: "agy", version: "1.5.16" },
+                },
+              })}\n`,
+            );
+            await next();
+            child.stdin.write(
+              `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
+            );
+            child.stdin.write(
+              `${JSON.stringify({
+                jsonrpc: "2.0",
+                id: 2,
+                method: "tools/call",
+                params: { name: "publish_artifact", arguments: args },
+              })}\n`,
+            );
+            const reply = (await next()) as {
+              result: { content: { text: string }[] };
+            };
+            child.stdin.end();
+            await new Promise((resolve) => child.once("exit", resolve));
+            return reply.result.content.map((part) => part.text).join("");
+          },
+        );
+        turn.say("published via bridge");
+      },
+    });
+    const w = await world({
+      runtimes: createOarRuntimes({
+        registry: createRuntimeRegistry([
+          {
+            ...scripted,
+            refusedSessionOptions: antigravityRuntime.refusedSessionOptions,
+            manualCompaction: antigravityRuntime.manualCompaction,
+          },
+        ]),
+      }),
+    });
+    const agent = await w.agent("Agy", { runtime: "antigravity" });
+    const project = await w.project();
+    await mkdir(join(project.path, "site"), { recursive: true });
+    await writeFile(join(project.path, "site", "index.html"), "<h1>agy</h1>");
+    const group = await w.group(project.id, [agent.id]);
+    await w.watch(group.id);
+    w.client.subscribe("artifacts");
+    const sent = await w.send(group.id, "publish the site", {
+      mentions: [agent.id],
+    });
+    const done = await w.settled(group.id, sent.replies[0]!.id);
+    expect(done.status).toBe("done");
+    expect(done.text).toBe("published via bridge");
+
+    const artifacts = () =>
+      w.client.section<ArtifactView[]>("artifacts", "list") ?? [];
+    await until(() => artifacts().length === 1);
+    const activity = (done.data as { activity: ToolActivity[] }).activity;
+    expect(activity).toHaveLength(1);
+    expect(activity[0]).toMatchObject({
+      name: "publish_artifact",
+      input: { path: "site", title: "Bridge Page" },
+      status: "completed",
+      details: {
+        artifactId: artifacts()[0]!.id,
+        title: "Bridge Page",
+        version: 1,
+        files: 1,
+      },
+    });
+  });
+});
+
 describe("eta's tools, on eta and on Claude Code", () => {
   /** What eta's model is given of a tool, as JSON: what reaches a provider. */
   interface Definition {
@@ -455,7 +784,7 @@ describe("eta's tools, on eta and on Claude Code", () => {
       await w.agent("Ada", { model: "fake:model" }),
       await w.agent("Cody", { runtime: "claude", model: "claude:sonnet" }),
     ]) {
-      const chat = await direct(w, agent);
+      const chat = await alone(w, agent);
       await w.settled(chat, (await w.send(chat, "hello")).replies[0]!.id);
     }
 
@@ -527,7 +856,10 @@ describe("/compact on an agent on a runtime", () => {
       return { kind: "completed" } as CompactionOutcome;
     });
     const r = await remoteWorld({}, { node: { runtimes } });
-    const cody = await r.agent("Cody", { runtime: "claude" });
+    const cody = await r.agent("Cody", {
+      runtime: "claude",
+      machineId: r.daemon.machineId,
+    });
     const group = await r.group(r.remoteProject.id, [cody.id]);
     await r.watch(group.id);
     const sent = await r.send(group.id, "hi");
@@ -628,7 +960,17 @@ describe("a turn Claude Code opens itself, on a background task's notification",
     expect(said()).toMatchObject({
       agentId: agent.id,
       text: "The report is published.",
-      data: expect.objectContaining({ unprompted: true }),
+      data: expect.objectContaining({
+        unprompted: true,
+        artifacts: [
+          {
+            id: expect.any(String),
+            artifactId: expect.any(String),
+            title: "Audit",
+            version: 1,
+          },
+        ],
+      }),
     });
     expect(results).toHaveLength(1);
     expect(results[0]).toMatchObject({ isError: false });
@@ -648,7 +990,7 @@ describe("a turn Claude Code opens itself, on a background task's notification",
       turn.say(" and yes: here they are.");
     });
     const agent = await w.agent("Opus", { runtime: "claude" });
-    const chat = await direct(w, agent);
+    const chat = await alone(w, agent);
     await w.settled(chat, (await w.send(chat, "audit")).replies[0]!.id);
     await notify("audit completed");
     const working = () =>
@@ -681,7 +1023,7 @@ describe("a turn Claude Code opens itself, on a background task's notification",
       await held;
     });
     const agent = await w.agent("Opus", { runtime: "claude" });
-    const chat = await direct(w, agent);
+    const chat = await alone(w, agent);
     await w.settled(chat, (await w.send(chat, "audit")).replies[0]!.id);
     await notify("audit completed");
     await until(() => w.rows(chat).some((row) => row.data.unprompted === true));
@@ -704,7 +1046,7 @@ describe("a turn Claude Code opens itself, on a background task's notification",
       if (turn.input.includes("second")) turn.say("Both batches are done.");
     });
     const agent = await w.agent("Opus", { runtime: "claude" });
-    const chat = await direct(w, agent);
+    const chat = await alone(w, agent);
     await w.settled(chat, (await w.send(chat, "audit")).replies[0]!.id);
     await notify("first");
     await notify("second");

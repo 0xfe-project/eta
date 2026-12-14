@@ -80,6 +80,8 @@ export interface TaskChanges {
    * change has to recognize (`dependency_cancelled`).
    */
   statusReason?: string | undefined;
+  /** More about that reason, kept beside it on the entry (a failed run's `runId` and `error`). */
+  statusData?: Record<string, unknown> | undefined;
 }
 
 /** One edge of the graph as stored: `taskId` waits for `dependsOnId`. */
@@ -128,6 +130,7 @@ interface TaskRow {
   archived_by: string | null;
   comments: number;
   run_status: string | null;
+  run_started_at: number | null;
 }
 
 interface ActivityRow {
@@ -159,6 +162,7 @@ const recordOf = (row: TaskRow): TaskRecord => ({
   worktreeBranch: row.worktree_branch,
   originConversationId: row.origin_conversation_id,
   runStatus: row.run_status as TaskRunStatus | null,
+  runStartedAt: row.run_started_at,
   createdBy:
     row.created_by_agent === null
       ? { kind: "user", agentId: null }
@@ -197,13 +201,14 @@ const activityOf = (row: ActivityRow): TaskActivityView => {
 };
 
 /**
- * A task with its comment count and its executor's newest run's status, which the board and every
- * card show: a mentioned agent answering is not the task running.
+ * A task with its comment count and its executor's newest run's status and start, which the board
+ * and every card show: a mentioned agent answering is not the task running.
  */
 const SELECT_TASK = `
   SELECT t.*,
          (SELECT COUNT(*) FROM task_activity a WHERE a.task_id = t.id AND a.kind = 'comment') AS comments,
-         (SELECT r.status FROM task_run r WHERE r.task_id = t.id AND r.agent_id IS NULL ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS run_status
+         (SELECT r.status FROM task_run r WHERE r.task_id = t.id AND r.agent_id IS NULL ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS run_status,
+         (SELECT COALESCE(r.started_at, r.created_at) FROM task_run r WHERE r.task_id = t.id AND r.agent_id IS NULL ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS run_started_at
     FROM task t`;
 
 /** The kinds that put a task away and bring it back: the only entries that do not bring it back. */
@@ -333,6 +338,7 @@ export class TaskStore {
           ...(changes.statusReason === undefined
             ? {}
             : { reason: changes.statusReason }),
+          ...changes.statusData,
         },
       ]);
     if (next.conversationId !== before.conversationId) {
@@ -389,6 +395,13 @@ export class TaskStore {
         .run(Date.now(), taskId);
       return this.#log(taskId, kind, actor, detail);
     })();
+  }
+
+  /** Add to what an entry of the timeline keeps (`data`), as a later fact about it. */
+  annotate(activityId: string, data: Record<string, unknown>): void {
+    this.#db
+      .query("UPDATE task_activity SET data = json_patch(data, ?) WHERE id = ?")
+      .run(JSON.stringify(data), activityId);
   }
 
   /** The comment a client already sent under `clientId` on this task, if any (a retry's twin). */

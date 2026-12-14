@@ -8,9 +8,11 @@
  * (`session-owner.ts`) and works in a directory of the routine's own (`<dataDir>/routines/<id>/`).
  * The rules:
  *
- * - **Captain off, no run.** A time that comes while Captain is off (its supervisor switched off,
- *   or no model) is written as a `skipped` run that says why, and nothing starts. Times missed
- *   that way are not made up when Captain is back.
+ * - **Captain off, no scheduled run.** A scheduled time that comes while Captain is off (its
+ *   supervisor switched off, or no model) is written as a `skipped` run that says why, and nothing
+ *   starts. Times missed that way are not made up when Captain is back. (External trigger events,
+ *   by contrast, stay queued in `routine_trigger_event` up to their TTL and drain when Captain is
+ *   back on.)
  * - **A run tells the user something or fails.** `report` or `no_news` decides. A run that stops
  *   without either is asked once more; if it still says nothing, it has failed. What it said in
  *   passing is never taken for a report: that is how a note to itself would reach the user.
@@ -18,6 +20,11 @@
  *   and nowhere else: the user is told of a report in Captain's chat, by its title and a link.
  * - **A run does not run forever.** Fifteen minutes, then it is a failure that says so; a run that
  *   hangs would hold its routine's one slot for good.
+ * - **Background work is waited for, as a task run's is.** A turn that ends with work left running
+ *   in the background (a long build) and nothing said waits for the turn the runtime opens when
+ *   that work ends, at most an hour, before the nudge. The fifteen minutes count turns, not that
+ *   wait. A restart during the wait ends the run with a note in its handoff, so the next run knows
+ *   the work was lost and runs it again if it still needs it.
  * - **One run at a time per routine**, which the schema enforces (`store.startRun`).
  * - **Feedback revises the brief, in the background**, on Captain's model. One pass at a time per
  *   routine; a revision reads the brief it will replace, and if that moved while the model was
@@ -33,7 +40,8 @@ import type {
 } from "@eta/client-contracts";
 import type { AgentMessage, KernelTool } from "@eta/core";
 import type { ManagedSession, SessionMeta, SessionsService } from "@eta/server";
-import type { SessionHandle } from "../conversations/places";
+import type { Backgrounded, SessionHandle } from "../conversations/places";
+import type { PromptTriggerBatch } from "./prompts";
 import type {
   FeedbackRecord,
   RoutineRecord,
@@ -51,6 +59,18 @@ import { routineTools } from "./tools";
 
 /** What a run says when the process died under it. */
 export const INTERRUPTED = "The server restarted before this run finished.";
+
+/** What a run says when the host stopped while it waited on work in the background. */
+const INTERRUPTED_BACKGROUND =
+  "The server restarted while this run waited on work running in the background; that work was lost.";
+
+/** What the next run is told, in the handoff, of the background work a restart took. */
+const LOST_BACKGROUND_HANDOFF =
+  "The server restarted while the last run waited on work it left running in the background, " +
+  "so that work was lost before it finished. Run it again if it is still needed.";
+
+/** The longest a run waits for the runtime's own turn after its background work. */
+const BACKGROUND_LIMIT_MS = 60 * 60_000;
 
 /** Why a time that came while Captain was off made no run. */
 function skippedBecause(status: RoutinesStatus): string {
@@ -105,8 +125,11 @@ export interface RunnerOptions {
   timeoutMs?: number | undefined;
   /** How long one revision of a brief may take. */
   reviseTimeoutMs?: number | undefined;
+  eventTtlMs?: number | undefined;
   /** Say that a routine's state moved. */
   changed: (routineId: string) => void;
+  /** Called after a run finishes and its slot is free (used by `TriggerHub` to drain queued events). */
+  onRunFinished?: ((routineId: string) => void) | undefined;
   warn: (message: string) => void;
 }
 
@@ -114,6 +137,8 @@ export interface RunnerOptions {
 interface Active {
   said?: Said;
   handoff?: string;
+  /** The host stopped while the run waited on background work. */
+  parkedAtClose?: boolean;
 }
 
 /** Why a session was stopped from outside, if it was. */
@@ -126,7 +151,9 @@ export class RoutineRunner {
   readonly #now: () => number;
   readonly #timeoutMs: number;
   readonly #reviseTimeoutMs: number;
+  readonly #eventTtlMs: number | undefined;
   readonly #changed: RunnerOptions["changed"];
+  #onRunFinished: RunnerOptions["onRunFinished"];
   readonly #warn: (message: string) => void;
 
   #sessions: SessionsService | undefined;
@@ -146,8 +173,17 @@ export class RoutineRunner {
     this.#now = options.now ?? Date.now;
     this.#timeoutMs = options.timeoutMs ?? RUN_TIMEOUT_MS;
     this.#reviseTimeoutMs = options.reviseTimeoutMs ?? REVISE_TIMEOUT_MS;
+    this.#eventTtlMs = options.eventTtlMs;
     this.#changed = options.changed;
+    this.#onRunFinished = options.onRunFinished;
     this.#warn = options.warn;
+  }
+
+  /** Register a listener invoked after any run settles and frees its slot. */
+  setRunFinishedListener(
+    listener: ((routineId: string) => void) | undefined,
+  ): void {
+    this.#onRunFinished = listener;
   }
 
   /** The session host this runner works on; set when the plugin is applied. */
@@ -232,6 +268,15 @@ export class RoutineRunner {
     return this.#captain.status();
   }
 
+  /** Whether the runner is currently attached, open, and Captain is on. */
+  canStart(): boolean {
+    return (
+      this.#sessions !== undefined &&
+      !this.#closing &&
+      this.#captain.status().captainOn
+    );
+  }
+
   /**
    * The clock says a routine is due. With Captain on, a run starts (true); with Captain off, the
    * time is written down as a skipped run and nothing starts (false).
@@ -254,34 +299,59 @@ export class RoutineRunner {
    */
   start(routineId: string, startedBy: RunTrigger): RunRecord | undefined {
     const routine = this.#store.get(routineId);
-    if (
-      this.#sessions === undefined ||
-      this.#closing ||
-      routine === undefined ||
-      !this.#captain.status().captainOn
-    )
-      return undefined;
+    if (!this.canStart() || routine === undefined) return undefined;
     const run = this.#store.startRun(routineId, startedBy);
     if (run === undefined) return undefined;
-    this.#changed(routineId);
-    const task = this.#execute(routine, run).catch((error: unknown) => {
-      this.#warn(
-        `[eta] routine ${routineId}: run ${run.id} could not be settled: ${messageOf(error)}`,
-      );
-    });
-    this.#runs.add(task);
-    void task.finally(() => this.#runs.delete(task));
+    this.#launch(routine, run);
     return run;
   }
 
-  async #execute(routine: RoutineRecord, run: RunRecord): Promise<void> {
+  /**
+   * Execute a trigger run whose `routine_run` row and coalesced event batch were claimed
+   * atomically by `RoutineStore.claimTriggerBatch`.
+   */
+  launchTrigger(
+    routine: RoutineRecord,
+    run: RunRecord,
+    triggerEvents: PromptTriggerBatch,
+  ): void {
+    this.#launch(routine, run, triggerEvents);
+  }
+
+  #launch(
+    routine: RoutineRecord,
+    run: RunRecord,
+    triggerEvents?: PromptTriggerBatch,
+  ): void {
+    this.#changed(routine.id);
+    const task = this.#execute(routine, run, triggerEvents).catch(
+      (error: unknown) => {
+        this.#warn(
+          `[eta] routine ${routine.id}: run ${run.id} could not be settled: ${messageOf(error)}`,
+        );
+      },
+    );
+    this.#runs.add(task);
+    void task.finally(() => this.#runs.delete(task));
+  }
+
+  async #execute(
+    routine: RoutineRecord,
+    run: RunRecord,
+    triggerEvents?: PromptTriggerBatch,
+  ): Promise<void> {
     const active: Active = {};
     this.#active.set(run.id, active);
     let outcome: RunOutcome;
     let sessionId: string | undefined;
     let timedOut = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    /** What is left of the run's time; it does not run while the run waits on background work. */
+    let left = this.#timeoutMs;
+    let armedAt = 0;
     let abort: (() => void) | undefined;
+    /** The wait on background work, while there is one. */
+    let parked: AbortController | undefined;
     const stopped = (): Stopped =>
       this.#closing ? "closing" : timedOut ? "timeout" : undefined;
     try {
@@ -303,17 +373,72 @@ export class RoutineRunner {
       sessionId = handle.id;
       this.#store.setRunSession(run.id, handle.id);
       this.#changed(routine.id);
-      abort = () => handle.abort();
-      this.#aborts.add(abort);
-      timer = setTimeout(() => {
-        timedOut = true;
+      abort = () => {
+        if (parked !== undefined && this.#closing) active.parkedAtClose = true;
         handle.abort();
-      }, this.#timeoutMs);
+        parked?.abort();
+      };
+      this.#aborts.add(abort);
+      const arm = () => {
+        armedAt = Date.now();
+        timer = setTimeout(() => {
+          timedOut = true;
+          handle.abort();
+          parked?.abort();
+        }, left);
+      };
+      const pause = () => {
+        clearTimeout(timer);
+        left = Math.max(0, left - (Date.now() - armedAt));
+      };
+      arm();
       const keepGoing = (): boolean => stopped() === undefined;
+      /**
+       * A turn that ended with nothing said and work in the background: wait for the runtime's
+       * own turn when that work ends, which is the run's next result. The run's clock stops
+       * meanwhile and runs again for that turn.
+       */
+      const afterBackground = async (
+        result: SessionOutcome,
+      ): Promise<{ result: SessionOutcome; waited: Backgrounded["kind"] }> => {
+        let waited: Backgrounded["kind"] = "none";
+        while (
+          active.said === undefined &&
+          stopped() === undefined &&
+          result.status === "completed" &&
+          handle.backgrounded !== undefined
+        ) {
+          const wait = new AbortController();
+          parked = wait;
+          pause();
+          let following = false;
+          let came: Backgrounded;
+          try {
+            came = await handle.backgrounded({
+              limitMs: BACKGROUND_LIMIT_MS,
+              signal: wait.signal,
+              following: () => {
+                following = true;
+                parked = undefined;
+                arm();
+              },
+            });
+          } finally {
+            if (parked === wait) parked = undefined;
+            if (!following) arm();
+          }
+          waited = came.kind;
+          if (came.kind !== "turn") break;
+          result = came.outcome;
+        }
+        return { result, waited };
+      };
       let result = await handle.run(
         runPrompt({
           name: routine.name,
           schedule: routine.schedule,
+          trigger: this.#store.triggerView(routine.id) ?? null,
+          triggerEvents,
           timezone: routine.timezone,
           now: this.#now(),
           previousRunAt: previous?.startedAt,
@@ -322,13 +447,17 @@ export class RoutineRunner {
         }),
         keepGoing,
       );
+      const after = await afterBackground(result);
+      result = after.result;
       // Stopped without telling the user anything: asked once more, then it has failed.
       if (
         active.said === undefined &&
         stopped() === undefined &&
         result.status === "completed"
-      )
-        result = await handle.run(nudgePrompt(), keepGoing);
+      ) {
+        result = await handle.run(nudgePrompt(after.waited), keepGoing);
+        result = (await afterBackground(result)).result;
+      }
       outcome = this.#outcomeOf(active, stopped(), result);
     } catch (error) {
       // The session could not be made or run at all. What was already recorded still says how the
@@ -350,7 +479,15 @@ export class RoutineRunner {
     }
     // Put away before the row says the run is over, so whoever sees it over finds it put away.
     if (sessionId !== undefined) await this.#putAway(sessionId);
-    const ended = this.#store.finishRun(run.id, outcome);
+    const keepTriggerEventsPending =
+      stopped() === "closing" ||
+      (outcome.status === "failed" && outcome.error === INTERRUPTED);
+    const ended = this.#store.finishRun(run.id, outcome, {
+      keepTriggerEventsPending,
+      ...(this.#eventTtlMs === undefined
+        ? {}
+        : { eventTtlMs: this.#eventTtlMs }),
+    });
     this.#changed(routine.id);
     if (ended?.status === "sent")
       await this.#captain.reported(routine, ended).catch((error: unknown) => {
@@ -358,6 +495,7 @@ export class RoutineRunner {
           `[eta] routine ${routine.id}: the report could not be announced: ${messageOf(error)}`,
         );
       });
+    if (!this.#closing) this.#onRunFinished?.(routine.id);
   }
 
   /** How a run ended, from what its session did. */
@@ -370,6 +508,15 @@ export class RoutineRunner {
     if (active.said !== undefined) return saidOutcome(active);
     const handoff =
       active.handoff === undefined ? {} : { handoff: active.handoff };
+    if (stopped === "closing" && active.parkedAtClose === true)
+      return {
+        status: "failed",
+        error: INTERRUPTED_BACKGROUND,
+        handoff:
+          active.handoff === undefined
+            ? LOST_BACKGROUND_HANDOFF
+            : `${active.handoff}\n\n${LOST_BACKGROUND_HANDOFF}`,
+      };
     if (stopped === "closing")
       return { status: "failed", error: INTERRUPTED, ...handoff };
     if (stopped === "timeout")

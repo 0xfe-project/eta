@@ -1,3 +1,10 @@
+import type { BackgroundTaskView } from "./background";
+import type {
+  ContextReading,
+  GenerationRate,
+  MemberSpend,
+  SessionCompaction,
+} from "./context-usage";
 import type {
   AgentMessage,
   AskPayload,
@@ -141,12 +148,28 @@ export interface SessionViewSections {
   thinking: { rows: string[] };
   branch: { tipId: string | null; compactionEpoch: number };
   usage: Usage;
+  context: ContextReading;
+  compaction: SessionCompaction;
+  spend: MemberSpend;
+  rate: GenerationRate | null;
   goal: GoalState | undefined;
   tasks: StoredTask[];
   sideThread: SessionViewBtwThread[];
   subagents: SessionViewSubagent[];
+  /** What the session's runtime runs in the background for the agent; absent off an external runtime. */
+  background: BackgroundTaskView[] | undefined;
   personas: string[];
-  model: { id: string; thinkingLevel: ThinkingLevel };
+  model: {
+    id: string;
+    /** The level the session runs on: what the model takes of the one asked for, else `off`. */
+    thinkingLevel: ThinkingLevel;
+    /**
+     * The level the session was asked for (the agent's), `null` for none. It differs from
+     * `thinkingLevel` when the model does not take it and the session runs on the model's
+     * default. Absent from older hosts.
+     */
+    thinkingAsked?: ThinkingLevel | null | undefined;
+  };
   queue: { items: SessionViewQueuedItem[] };
   tools: { name: string; description: string }[];
   metrics: { tokensPerSec: number };
@@ -259,6 +282,8 @@ export interface ProviderSummary {
   kind: ProviderKind;
   baseUrl: string;
   hasApiKey: boolean;
+  /** Opaque generation of the bound account and its credentials, when balance reads are supported. */
+  balanceRevision?: string;
   headers?: ProviderHeaders;
   models: EtaModelConfig[];
   lastRefreshedAt?: string;
@@ -281,9 +306,36 @@ export interface NetworkConfig {
   noProxy?: string;
 }
 
+/** Why an entry of the private-network list has no effect (`@searxng-js/sex-egress`'s reasons). */
+export type PrivateNetworkEntryReason =
+  | "syntax"
+  | "url"
+  | "port"
+  | "prefix"
+  | "never"
+  | "loopback";
+
+/**
+ * Which private addresses IM channels and routine triggers may reach (`web.privateNetwork` in
+ * `config.json`): networks and host names, each with an optional port, plus loopback behind its
+ * own switch. Link-local and cloud metadata addresses are never reachable, whatever the list says.
+ */
+export interface PrivateNetworkConfig {
+  /** The entries as written, the invalid ones included (they have no effect). */
+  allow: string[];
+  /** Local services on the host (`localhost`, `127.0.0.0/8`, `::1`). */
+  loopback: boolean;
+  /** The entries that have no effect, and why. */
+  invalid: { entry: string; reason: PrivateNetworkEntryReason }[];
+}
+
 /** The providers target's state: what a settings page renders, and the revision it holds. */
 export interface ProvidersView {
   network?: NetworkConfig;
+  /** Absent when the config has no `web.privateNetwork`: no private address is reachable. */
+  privateNetwork?: PrivateNetworkConfig;
+  /** Absent when the config has no `web.search`: defaults to `off`. */
+  webSearch?: import("./web-search").WebSearchConfig;
   providers: ProviderSummary[];
   /** The config file's content hash: a write carries the revision it read. */
   revision: string;

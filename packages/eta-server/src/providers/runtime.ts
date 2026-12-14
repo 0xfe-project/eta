@@ -121,21 +121,31 @@ function apiKeyAuth(provider: EtaProviderConfig): {
  * Every level is stated, because a missing key would leave the provider's default in charge and
  * a `null` is the only way to say "this model does not take this level". `off` becomes the
  * provider's disable token where one exists.
+ *
+ * A model that reasons at levels it does not name has them passed on as asked: what it takes is
+ * not known, so the endpoint decides, which is what the agent pickers say of such a model
+ * (`etaModelThinking` in `@eta/client-contracts`).
  */
 function thinkingLevelMap(
   model: EtaModelConfig,
   source: ModelSource,
 ): ThinkingLevelMap {
   const levels = modelThinkingLevels(model);
+  const facts = effectiveModel(model);
+  const unknown =
+    facts.reasoning === true &&
+    facts.thinkingMode !== "no" &&
+    (facts.reasoningEfforts ?? []).length === 0;
   const mapped: Record<string, string | null | undefined> = {};
   for (const level of MODEL_THINKING_LEVELS) {
     if (level === "off") {
       // "none" is the OpenAI-compatible disable; a provider that has no off switch says null.
-      mapped[level] =
-        source.noThinkingOff !== true && levels.includes("off") ? "none" : null;
+      const off =
+        levels.includes("off") || (unknown && facts.thinkingMode === "both");
+      mapped[level] = source.noThinkingOff !== true && off ? "none" : null;
       continue;
     }
-    mapped[level] = levels.includes(level) ? level : null;
+    mapped[level] = unknown || levels.includes(level) ? level : null;
   }
   return mapped as ThinkingLevelMap;
 }
@@ -154,6 +164,14 @@ function runtimeModel(
     provider.kind === undefined
       ? undefined
       : compatFor(provider.kind, model.id, api);
+  // pi-ai detects OpenRouter's Claude cache markers by provider id, but eta lets
+  // people name providers freely. Limit this override to the official endpoint;
+  // an OpenRouter-kind custom gateway may not understand these markers.
+  const openRouterClaude =
+    provider.kind === "openrouter" &&
+    new URL(provider.baseUrl).origin === "https://openrouter.ai" &&
+    api === "openai-completions" &&
+    model.id.startsWith("anthropic/");
   return {
     id: model.id,
     name: model.name ?? model.id,
@@ -168,6 +186,9 @@ function runtimeModel(
     input: model.input ?? ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow,
+    ...(model.contextWindow === undefined
+      ? { assumedContextWindow: true }
+      : {}),
     maxTokens: model.maxTokens ?? Math.min(8_192, contextWindow),
     // pi-ai opts tool calls into `strict` by default, and a provider either ignores the
     // key or rejects it outright — Gemini's FunctionDeclaration has four fields and
@@ -175,7 +196,11 @@ function runtimeModel(
     // ever asked for it: eta declares no constrained sampling on any tool, so the key has
     // only ever gone out as `strict: false`. Turning it off also keeps the raw JSON
     // Schema, instead of the strict dialect `makeStrictJsonSchema` would rewrite it into.
-    compat: { ...compat, supportsStrictMode: false },
+    compat: {
+      ...compat,
+      ...(openRouterClaude ? { cacheControlFormat: "anthropic" } : {}),
+      supportsStrictMode: false,
+    },
     // Not a pi-ai field: read by `withSessionHeader`, which knows the session.
     ...(source.sessionHeader === undefined
       ? {}

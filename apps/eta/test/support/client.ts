@@ -1,6 +1,7 @@
 /** A wire client for tests: a real WebSocket, and the frames it has received. */
 import type { ServerFrame } from "@eta/client-contracts";
 import type { ClientFrame } from "@eta/client-wire-proto";
+import process from "node:process";
 
 export interface Client {
   frames: ServerFrame[];
@@ -13,16 +14,31 @@ export interface Client {
   close: () => void;
 }
 
+function frameSummary(frames: readonly ServerFrame[]): string {
+  if (frames.length === 0) return "no frames received";
+  const tail = frames.slice(-10).map((frame) => {
+    if (frame.type === "state") return `state(${frame.target})`;
+    if (frame.type === "reply")
+      return `reply(${frame.requestId}:${frame.ok ? "ok" : frame.error})`;
+    return frame.type;
+  });
+  return `${frames.length} frame(s), tail=[${tail.join(", ")}]`;
+}
+
 export async function until(
   predicate: () => boolean | Promise<boolean>,
-  // Long enough for a loaded machine (every package's tests run at once); a wait that is
+  // Long enough for a loaded Windows machine (every package's tests run at once); a wait that is
   // going to succeed does not wait for it.
-  timeoutMs = 15_000,
+  timeoutMs = process.platform === "win32" ? 45_000 : 15_000,
+  describe?: () => string,
 ): Promise<void> {
   const started = Date.now();
   while (!(await predicate())) {
     if (Date.now() - started > timeoutMs) {
-      throw new Error("timed out waiting for the frames");
+      const detail = describe === undefined ? "" : `: ${describe()}`;
+      throw new Error(
+        `timed out waiting for the frames (${timeoutMs}ms)${detail}`,
+      );
     }
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
@@ -77,7 +93,11 @@ export function connect(
       resolve({
         frames,
         async hello() {
-          await until(() => frames.some((frame) => frame.type === "hello"));
+          await until(
+            () => frames.some((frame) => frame.type === "hello"),
+            undefined,
+            () => frameSummary(frames),
+          );
           return frames.find((frame) => frame.type === "hello") as Extract<
             ServerFrame,
             { type: "hello" }

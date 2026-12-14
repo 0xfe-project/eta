@@ -13,8 +13,9 @@
   "types": "./src/index.ts",
   "scripts": {
     "test": "bun --bun vitest --run --passWithNoTests",
+    "test:changed": "bun --bun vitest --run --passWithNoTests --changed HEAD",
     "typecheck": "bun check",
-    "smoke": "ETA_SMOKE_CONFIG=\"${ETA_SMOKE_CONFIG:-$HOME/.eta/config.json}\" bun --bun vitest --run test/session.e2e.test.ts test/server-smoke.test.ts",
+    "smoke": "ETA_SMOKE_CONFIG=\"${ETA_SMOKE_CONFIG:-$HOME/.eta/config.json}\" bun --bun vitest --run test/server-smoke.test.ts",
     "lint": "eslint --cache --cache-location node_modules/.cache/eslint ."
   },
   "dependencies": {
@@ -25,7 +26,9 @@
     "@eta/harness": "*",
     "@eta/plugin-sdk": "*",
     "@eta/storage-jsonl": "*",
-    "cordis": "4.0.0-rc.10"
+    "@searxng-js/sex-egress": "0.2.0",
+    "cordis": "4.0.0-rc.10",
+    "p-limit": "7.3.3"
   },
   "devDependencies": {
     "@types/node": "22.19.19",

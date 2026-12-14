@@ -13,8 +13,10 @@
  * section and not every conversation.
  */
 import type { CallFrame } from "@eta/client-wire-proto";
+import type { PendingView } from "./background";
 import type { ThinkingLevel } from "./data";
 import type { DaemonInstall } from "./link";
+import type { SearchArgs, SearchResult } from "./search";
 
 /* ------------------------------------------------------------------ views */
 
@@ -31,7 +33,7 @@ export interface AgentView {
   name: string;
   /** Standing instructions, added to the base of the system prompt of each of its sessions. */
   instructions: string;
-  /** The persona card it wears, by name. Empty means the project's default card. */
+  /** The persona card it wears, by name. Empty for external runtimes, or the project's default card on `"eta"`. */
   persona: string;
   /** What answers for it: eta's own loop, or an external runtime on the machine. */
   runtime: AgentRuntime;
@@ -43,9 +45,9 @@ export interface AgentView {
   model: string | null;
   thinkingLevel: ThinkingLevel | null;
   /**
-   * The machine it runs on, when it is pinned to one: its sessions are made there whatever
-   * machine the conversation's or task's project is on, and an external runtime is that machine's.
-   * Null follows the project.
+   * The machine it runs on, when it is pinned to one. Built-in `"eta"` agents may use `null` to
+   * follow the project or run across machines when pinned; external runtimes (`runtime !== "eta"`)
+   * are always pinned to one machine and cannot be used across machines.
    */
   machineId: string | null;
   /** The plugins it has enabled, by name. */
@@ -54,6 +56,10 @@ export interface AgentView {
   skippedPlugins: string[];
   /** `captain` for the one El Capitan agent; null for every ordinary agent. */
   systemRole: "captain" | null;
+  /** The seed its avatar is drawn from; null draws it from `id`, the face every agent starts with. */
+  avatarSeed: string | null;
+  /** The last few seeds it wore, newest first: the current one, then the ones it can go back to. */
+  avatarSeeds: string[];
   /** The agent's workspace directory (on the primary machine). */
   home: string;
   homeProjectId: string;
@@ -63,12 +69,12 @@ export interface AgentView {
 }
 
 export type MachineKind = "primary" | "daemon" | "ssh";
-export type MachineStatus = "online" | "offline" | "pending" | "revoked";
+export type MachineStatus = "online" | "offline" | "pending";
 
 /**
  * A computer sessions can run on: the primary, or a machine that runs the daemon. A daemon is
  * `pending` from the moment it exchanges its install code until the user approves its
- * fingerprint, `online` while its link is up, `offline` while it is not, and `revoked` for good.
+ * fingerprint, `online` while its link is up, and `offline` while it is not.
  */
 export interface MachineView {
   id: string;
@@ -125,7 +131,14 @@ export interface ProjectView {
   updatedAt: number;
 }
 
-export type ConversationKind = "group" | "direct";
+/**
+ * `group`, or `captain` for Captain's own conversation, which is not a row of `conversations.list`
+ * and is reached through `captain.direct`.
+ *
+ * A private chat is a group of one, not a kind of its own: the table's CHECK has
+ * allowed only `group` and `captain` since migration 0061 rewrote every `direct` row.
+ */
+export type ConversationKind = "group" | "captain";
 
 /** `idle` unless one of the member's replies in the conversation is in flight. */
 export type MemberStatus =
@@ -145,6 +158,13 @@ export interface MemberView {
   /** The newest timeline `seq` this member has been told about (or written itself). */
   lastSeq: number;
   status: MemberStatus;
+  /** The one reply currently running in this conversation, when it can be stopped individually. */
+  activeReplyId?: string;
+  /**
+   * The work its session's runtime runs in the background, when there is any. It does not make the
+   * member busy: with no reply in flight it is `idle` and takes messages. Absent from older hosts.
+   */
+  pending?: PendingView;
 }
 
 /** One row of the conversation list. */
@@ -178,8 +198,6 @@ export interface ConversationInfo {
   projectId: string;
   kind: ConversationKind;
   name: string;
-  goal: string;
-  decided: string;
   archived: boolean;
   /** A member, or null for none (see `ConversationSummary.stewardId`). */
   stewardId: string | null;
@@ -241,7 +259,9 @@ export interface ToolActivity {
 export type ProcessStep =
   | { type: "thinking"; text: string }
   | { type: "text"; text: string }
-  | { type: "tool"; id: string };
+  | { type: "tool"; id: string }
+  /** The run took words the user put into it (a steer): where in the process they arrived. */
+  | { type: "steer" };
 
 /** One row of a conversation's timeline. */
 export interface MessageView {
@@ -267,7 +287,8 @@ export interface MessageView {
   replyToId: string | null;
   /**
    * What the row carries beyond its text. A user row has `woke` (agents given a reply row) and
-   * `joined` (agents whose turn it steered) and, when files came with it, `attachments`
+   * `joined` (agents whose turn it steered), `into` (the message or card row it was put into, see
+   * `ConversationArgs["send"]["into"]`) and, when files came with it, `attachments`
    * (`AttachmentView[]`) and, when the sender folded pastes in it, `blocks` (the
    * `ConversationArgs["send"]["blocks"]` pairs it sent, verbatim); a system row has the `event`
    * it records (`steward` with `from`/`to`, `wake_budget`); a failed reply has the `code` it
@@ -325,15 +346,16 @@ export const AGENT_ACTIONS = [
   "create",
   "update",
   "delete",
-  "direct",
   "runtimes",
+  "runtimeAccount",
 ] as const;
 export type AgentAction = (typeof AGENT_ACTIONS)[number];
 
 /**
  * What can answer for an agent. `eta` is eta's own loop on eta's models; the others are agent
- * runtimes installed on the machine (Claude Code, Codex, OpenCode, Pi), each with its own tools,
- * context and models, that the agent's sessions hand their runs to.
+ * runtimes installed on the machine (Claude Code, Codex, OpenCode, Pi, Antigravity, Grok Build,
+ * Qwen Code, Qoder, CodeBuddy Code, Devin, DeepSeek Harness, Factory Droid, Kimi Code), each with
+ * its own tools, context and models, that the agent's sessions hand their runs to.
  */
 export const AGENT_RUNTIMES = [
   "eta",
@@ -341,8 +363,17 @@ export const AGENT_RUNTIMES = [
   "codex",
   "opencode",
   "pi",
+  "antigravity",
+  "grok",
+  "qwen",
+  "qoder",
+  "codebuddy",
+  "devin",
+  "dsh",
+  "factory",
+  "kimi",
 ] as const;
-/** The built-in runtimes: eta's own loop and the four reached through oar. */
+/** The built-in runtimes: eta's own loop and the ones reached through oar. */
 export type BuiltinAgentRuntime = (typeof AGENT_RUNTIMES)[number];
 /**
  * A runtime id. Beyond the built-in ones, every ACP agent the host's `acp.json` lists is a
@@ -360,6 +391,14 @@ export function isAgentRuntime(value: string): value is AgentRuntime {
   );
 }
 
+/**
+ * Whether a runtime runs outside eta's own loop (any built-in OAR runtime or custom ACP runtime).
+ * External runtimes never carry a persona card and are strictly bound to one machine.
+ */
+export function isExternalRuntime(runtime: AgentRuntime): boolean {
+  return runtime !== "eta";
+}
+
 /** A model an external runtime can run, in its own names. */
 export interface AgentRuntimeModel {
   /** What its `--model` takes; an agent stores it as `runtime:id`. */
@@ -367,8 +406,16 @@ export interface AgentRuntimeModel {
   name: string;
   /** The one it runs when told none. */
   default: boolean;
-  /** Its reasoning-effort levels, in the runtime's spelling; empty when it names none. */
+  /**
+   * Its reasoning-effort levels, in the runtime's spelling (`none` is its off switch); empty when
+   * it has no effort setting for this model.
+   */
   efforts: string[];
+  /**
+   * The runtime has an effort setting but could not say its levels this time (oar's
+   * `effortUnavailableReason`): `efforts` is empty and means nothing. Older daemons never send it.
+   */
+  effortsUnknown?: boolean | undefined;
 }
 
 /** An external runtime, as a machine has it. */
@@ -383,6 +430,59 @@ export interface AgentRuntimeInfo {
   models: AgentRuntimeModel[];
 }
 
+/**
+ * Who a runtime is signed in as and how much of its plan is used, as the runtime itself reports
+ * it. Read only: asking never signs it in or out. A part is absent when the runtime has no way to
+ * say it (OpenCode and Pi have neither).
+ */
+export interface AgentRuntimeAccount {
+  /** From the runtime's own status query, which may refresh its stored sign-in. */
+  auth?:
+    | {
+        kind: "logged_in";
+        email?: string;
+        /** `max`, `pro`, ... */
+        plan?: string;
+        /** How it is signed in, in the runtime's words (`claude.ai`, `chatgpt`, `apiKey`, ...). */
+        method?: string;
+      }
+    | { kind: "logged_out"; detail?: string }
+    /** The query failed or could not tell. */
+    | { kind: "unknown"; detail?: string };
+  usage?:
+    | {
+        kind: "available";
+        plan?: string;
+        email?: string;
+        /**
+         * Which account, as an opaque key (a hash of the runtime and its sign-in): equal on every
+         * machine signed in to the same account. Given by the plan-usage read instead of `email`.
+         */
+        account?: string;
+        rateLimited: boolean;
+        windows: {
+          label: string;
+          /** From 0 to 1. */
+          usedRatio: number;
+          /** ISO 8601, when the runtime says. */
+          resetsAt?: string;
+          /** The runtime's stable key for the window; absent from older hosts and daemons. */
+          id?: string;
+          /** The window's length; absent when the runtime does not say. */
+          durationMs?: number;
+          /** What the window limits: the account, or a model (group) by the runtime's name. */
+          scope?:
+            | { kind: "account" }
+            | { kind: "model" | "models"; name: string };
+        }[];
+      }
+    /** Signed out, or its sign-in cannot read usage: `reason` is the runtime's code. */
+    | { kind: "reauth_required"; reason?: string }
+    | { kind: "unsupported"; reason?: string }
+    /** Asking failed. */
+    | { kind: "error"; detail: string };
+}
+
 export interface AgentFields {
   name: string;
   instructions?: string;
@@ -392,7 +492,7 @@ export interface AgentFields {
   /** `provider:modelId` (`runtime:modelId` on an external runtime); null clears it. */
   model?: string | null;
   thinkingLevel?: ThinkingLevel | null;
-  /** The machine to run on; null follows the project. */
+  /** The machine to run on; null follows the project (allowed only for `"eta"` agents). */
   machineId?: string | null;
   /** The plugins it has enabled. Adding one that cannot be enabled is refused. */
   plugins?: string[];
@@ -401,24 +501,32 @@ export interface AgentFields {
 /** Valid requests from a client. The server still validates untrusted JSON at runtime. */
 export interface AgentArgs {
   /** Makes the agent, its workspace directory and its home project. */
-  create: AgentFields;
-  update: { agentId: string } & Partial<AgentFields>;
+  create: AgentFields & { avatarSeed?: string };
+  /** `avatarSeed` draws its avatar from that seed and puts it at the front of `avatarSeeds`. */
+  update: { agentId: string; avatarSeed?: string } & Partial<AgentFields>;
   /** Clears it as steward, archives the chats it was alone in, and leaves its directory on disk. */
   delete: { agentId: string };
-  /** The private chat with the agent, made the first time and found every time after. */
-  direct: { agentId: string };
   /**
    * The external runtimes a machine has, with their models: the primary's, or `machineId`'s (which
    * has to be online to be asked). `fresh` asks the runtimes again.
    */
   runtimes: { fresh?: boolean; machineId?: string };
+  /** A built-in runtime's sign-in and plan usage on the primary or `machineId` (online). */
+  runtimeAccount: { runtime: string; machineId?: string };
 }
 export interface AgentResults {
   create: { agent: AgentView };
-  update: { agent: AgentView };
+  update: {
+    agent: AgentView;
+    /**
+     * The level the agent had, cleared to the model's default because the model it moved to does
+     * not take it. Absent when nothing was cleared.
+     */
+    thinkingCleared?: ThinkingLevel | undefined;
+  };
   delete: { agentId: string };
-  direct: { conversation: ConversationSummary };
   runtimes: { runtimes: AgentRuntimeInfo[] };
+  runtimeAccount: { account: AgentRuntimeAccount };
 }
 export type AgentCall = {
   [A in AgentAction]: Omit<CallFrame, "target" | "action" | "args"> & {
@@ -434,15 +542,90 @@ export const MACHINE_ACTIONS = [
   "rename",
   "enroll",
   "approve",
-  "revoke",
+  "removePreview",
+  "remove",
   "setMaxActiveRuns",
   "upgrade",
   "discover",
   "install",
   "addresses",
   "phoneLink",
+  "setTailscaleServe",
 ] as const;
 export type MachineAction = (typeof MACHINE_ACTIONS)[number];
+
+export interface MachineRemovePreview {
+  machine: { id: string; name: string };
+  agents: { id: string; name: string; runtime: AgentRuntime }[];
+  projects: { id: string; name: string; path: string }[];
+  conversations: {
+    id: string;
+    name: string;
+    projectId: string;
+    archived: boolean;
+  }[];
+  activeRuns: number;
+  activeReplies: number;
+}
+
+export interface MachineRemoveResult {
+  machineId: string;
+  removedAgents: string[];
+  removedProjects: string[];
+  removedConversations: string[];
+}
+
+export type MachineRouteKind =
+  | "public"
+  | "tailscale_https"
+  | "tailnet"
+  | "lan"
+  | "loopback";
+
+/** One address that points at this host. */
+export interface MachineRouteView {
+  kind: MachineRouteKind;
+  url: string;
+  label: string;
+  /** Whether another device (such as a phone) can reach this address; false for loopback. */
+  reachable: boolean;
+}
+
+export type TailscaleServeHolderStatus = "none" | "ours" | "dead" | "other";
+
+export type TailscaleServeDiagnostic =
+  | "not-installed"
+  | "not-running"
+  | "not-logged-in"
+  | "magic-dns-missing"
+  | "https-disabled"
+  | "permission-denied"
+  | "port-occupied"
+  | "unsupported-target"
+  | "probe-failed"
+  | "unknown";
+
+/** Tailscale HTTPS (`tailscale serve`) availability and state on this host. */
+export interface TailscaleServeStatusView {
+  installed: boolean;
+  running: boolean;
+  magicDnsName: string | null;
+  httpsCapable: boolean | null;
+  /** Whether Tailscale HTTPS is enabled by eta (persisted or via `--tailscale-serve`). */
+  enabled: boolean;
+  /** Verified active Tailscale HTTPS origin, or null when inactive. */
+  activeUrl: string | null;
+  /** Configured HTTPS serve port (default 443). */
+  port: number;
+  /** Port targeted by a failed attempt when distinct from the configured `port`. */
+  attemptedPort?: number;
+  /** Current owner of the root serve route on `port`, when known. */
+  holderStatus?: TailscaleServeHolderStatus;
+  /** Structured diagnostic code when unavailable or failed. */
+  diagnostic?: TailscaleServeDiagnostic;
+  /** Concise actionable message when unavailable or failed (never raw stderr). */
+  error?: string;
+}
 
 export interface MachineArgs {
   rename: { machineId: string; name: string };
@@ -458,8 +641,10 @@ export interface MachineArgs {
   phoneLink: { url?: string };
   /** Let a pending machine in. `fingerprint` must be the one the machine printed. */
   approve: { machineId: string; fingerprint: string };
-  /** Close the door on a machine. Sessions already running there are not stopped. */
-  revoke: { machineId: string };
+  /** Preview every agent, project, conversation and active run/reply removing this machine affects. */
+  removePreview: { machineId: string };
+  /** Permanently remove a daemon machine and all projects, conversations, places and pinned agents on it. */
+  remove: { machineId: string };
   /** How many task runs the machine works on at once, 1 to 20; runs already going go on. */
   setMaxActiveRuns: { machineId: string; maxActiveRuns: number };
   /**
@@ -476,8 +661,10 @@ export interface MachineArgs {
    * only, never kept or logged. Returns at once; the steps show in the `installs` section.
    */
   install: { host: string; name?: string; url?: string; password?: string };
-  /** The addresses a new machine can dial this host at, besides the one the page is on. */
+  /** The addresses a new machine or phone can dial this host at, plus Tailscale HTTPS status. */
   addresses: Record<string, never>;
+  /** Enable or disable Tailscale HTTPS (`tailscale serve`) for this host. */
+  setTailscaleServe: { enabled: boolean; port?: number };
 }
 
 /** An install over SSH, as it goes (`machines.installs`). */
@@ -514,7 +701,8 @@ export interface MachineResults {
   /** `link` carries the access token, so it is shown, never logged. */
   phoneLink: { link: string; url: string };
   approve: { machine: MachineView };
-  revoke: { machine: MachineView };
+  removePreview: MachineRemovePreview;
+  remove: MachineRemoveResult;
   setMaxActiveRuns: { machine: MachineView };
   upgrade: { machine: MachineView };
   /** `available` is false without Tailscale on this host (`reason` says what is missing). */
@@ -525,8 +713,31 @@ export interface MachineResults {
     peers: TailnetPeerView[];
   };
   install: { installId: string };
-  /** The host's tailnet address (`http://<MagicDNS name>:<port>`), when it listens there. */
-  addresses: { tailnet: string | null };
+  /** Reachable routes, listening interface, and Tailscale HTTPS status for this host. */
+  addresses: {
+    /** Legacy tailnet address (`https://<MagicDNS>` or `http://<MagicDNS>:<port>`), or null. */
+    tailnet: string | null;
+    /** Active managed tunnel HTTPS origin (`https://...`), when running with a known external URL. */
+    tunnel?: string | null;
+    /** All known addresses for this host, ordered by preference (reachable remote routes first). */
+    routes: MachineRouteView[];
+    /** Best remotely reachable URL (`public` > `tailscale_https` > `tailnet` > `lan`), or null if loopback-only. */
+    preferredUrl: string | null;
+    /** The interface this host is listening on (e.g. `127.0.0.1`, `0.0.0.0`). */
+    listeningHost: string;
+    /** The port this host is listening on. */
+    port: number;
+    /** Tailscale HTTPS (`tailscale serve`) status and availability on this host. */
+    tailscaleServe: TailscaleServeStatusView;
+  };
+  setTailscaleServe: {
+    ok: boolean;
+    tailscaleServe: TailscaleServeStatusView;
+    routes: MachineRouteView[];
+    preferredUrl: string | null;
+    /** Active access token when the token gate is on, so an already-authorized local caller can bootstrap its session. */
+    accessToken?: string;
+  };
 }
 export type MachineCall = {
   [A in MachineAction]: Omit<CallFrame, "target" | "action" | "args"> & {
@@ -549,33 +760,40 @@ export const UPGRADE_ACTIONS = [
 export type UpgradeAction = (typeof UPGRADE_ACTIONS)[number];
 
 /** Where a running upgrade is, in order. Until `stopping` the host goes on serving. */
-export type UpgradePhase =
-  | "starting"
-  | "downloading"
-  | "waiting"
-  | "stopping"
-  | "backing-up"
-  | "restarting"
-  | "verifying"
-  | "rolling-back";
+export const UPGRADE_PHASES = [
+  "starting",
+  "downloading",
+  "waiting",
+  "stopping",
+  "backing-up",
+  "restarting",
+  "verifying",
+  "rolling-back",
+] as const;
+export type UpgradePhase = (typeof UPGRADE_PHASES)[number];
 
 /**
  * How it ended: `failed` before the service was touched, `rolled-back` on the old build with its
  * database, `broken` when going back failed too and the service needs a person, `lost` when the
  * process doing it died.
  */
-export type UpgradeState =
-  | "running"
-  | "done"
-  | "failed"
-  | "rolled-back"
-  | "broken"
-  | "cancelled"
-  | "lost";
+export const UPGRADE_STATES = [
+  "running",
+  "done",
+  "failed",
+  "rolled-back",
+  "broken",
+  "cancelled",
+  "lost",
+] as const;
+export type UpgradeState = (typeof UPGRADE_STATES)[number];
+
+export const UPGRADE_BUSY_KINDS = ["task", "routine", "reply"] as const;
+export type UpgradeBusyKind = (typeof UPGRADE_BUSY_KINDS)[number];
 
 /** One thing a restart would stop. A task has its number; `name` is its title, or the routine's or conversation's name. */
 export interface UpgradeBusy {
-  kind: "task" | "routine" | "reply";
+  kind: UpgradeBusyKind;
   name: string;
   number?: number;
 }
@@ -691,7 +909,140 @@ export interface UpgradeResults {
 
 /* ------------------------------------------------------------------ projects */
 
-export const PROJECT_ACTIONS = ["create", "update", "files"] as const;
+/** One entry in a project directory listing (`projects.directory`). */
+export interface ProjectFileEntry {
+  /** Base name of the entry within the listed directory. */
+  name: string;
+  /** POSIX-style path relative to the project root (`src/app.ts`). */
+  path: string;
+  kind: "file" | "directory";
+  /** True for dot-prefixed entries. */
+  hidden?: boolean;
+}
+
+/** One directory's immediate children inside a project (`projects.directory`). */
+export interface ProjectDirectoryListing {
+  /** Relative POSIX path of the listed directory (`""` for the project root). */
+  path: string;
+  entries: ProjectFileEntry[];
+  /** More entries exist than were returned. */
+  truncated: boolean;
+}
+
+/** Read-only preview of one file inside a project (`projects.readFile`). */
+export type ProjectFileContent =
+  | {
+      kind: "text";
+      path: string;
+      text: string;
+      size: number;
+      /** True when only the leading window of a large text file was read. */
+      truncated: boolean;
+    }
+  | {
+      kind: "image";
+      path: string;
+      size: number;
+      /** The image's MIME type (`image/png`), from its extension. */
+      mime: string;
+      /**
+       * The bytes, as standard base64. Absent when the image is over the preview cap (`MAX_PREVIEW_BYTES`):
+       * a half image is never sent, the caller says so instead.
+       */
+      data?: string;
+    }
+  | {
+      kind: "binary";
+      path: string;
+      size: number;
+      reason: "binary";
+    };
+
+/**
+ * The image extensions `projects.readFile` answers with bytes, with their MIME types. Kept with the
+ * contract so the host that reads and the client that renders agree on the set.
+ */
+export const PROJECT_IMAGE_MIME: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  bmp: "image/bmp",
+  avif: "image/avif",
+};
+
+/** The image's MIME type when `path` names a previewable image, else `undefined`. */
+export function projectImageMime(path: string): string | undefined {
+  const name = (path.split("/").pop() ?? path).toLowerCase();
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return undefined;
+  return PROJECT_IMAGE_MIME[name.slice(dot + 1)];
+}
+
+/** `projects.terminals.<id>` section `status`. */
+export interface ProjectTerminalStatus {
+  /** False once the shell has exited. Closing the terminal drops the target. */
+  open: boolean;
+  /** The exit status once it has exited; null while it runs or when there is none. */
+  code: number | null;
+}
+
+/** One terminal of a project, as `terminalList` says it. */
+export interface ProjectTerminalInfo {
+  terminalId: string;
+  open: boolean;
+  code: number | null;
+  startedAt: number;
+}
+
+/**
+ * `projects.terminals.<id>` event `data`: what the shell printed. `end` is where it ends, in
+ * characters since the shell started, so output already drawn from `terminalAttach` (or an event
+ * replayed on subscribe) can be told apart and dropped. Event `exit` is `{ code }`; event
+ * `reattach` says output was lost on the way (a daemon's link was down), and attaching again
+ * draws it.
+ */
+export interface ProjectTerminalData {
+  text: string;
+  end: number;
+}
+
+/**
+ * A path on a project's machine as `projects.readPath` found it, wherever it is on that machine:
+ * inside the project or not (a link in a reply to `~/notes.md` or `/var/log/app.log`). `path` is
+ * the absolute path the machine resolved it to, and the machine is named for a person.
+ */
+export type MachinePathContent = {
+  machine: { id: string; name: string };
+} & (
+  | {
+      kind: "directory";
+      path: string;
+      /** Its immediate children, directories first; each `path` is absolute. */
+      entries: ProjectFileEntry[];
+      truncated: boolean;
+    }
+  | ProjectFileContent
+);
+
+/** The largest image `projects.readPath` sends whole: a larger one comes without `data`. */
+export const MAX_PATH_IMAGE_BYTES = 20 * 1024 * 1024;
+
+export const PROJECT_ACTIONS = [
+  "create",
+  "update",
+  "files",
+  "directory",
+  "readFile",
+  "readPath",
+  "terminalOpen",
+  "terminalList",
+  "terminalAttach",
+  "terminalInput",
+  "terminalResize",
+  "terminalClose",
+] as const;
 export type ProjectAction = (typeof PROJECT_ACTIONS)[number];
 
 export interface ProjectArgs {
@@ -710,6 +1061,43 @@ export interface ProjectArgs {
    * files come first; `limit` (default 2000, at most 5000) caps the list.
    */
   files: { projectId: string; limit?: number };
+  /**
+   * Immediate children of one directory inside the project (`""` or omitted for the project root).
+   * Directories come before files, each sorted by name; `limit` (default 500, at most 2000) caps
+   * the list.
+   */
+  directory: { projectId: string; path?: string; limit?: number };
+  /** Read-only preview of one file inside the project, named by a relative POSIX path. */
+  readFile: { projectId: string; path: string };
+  /**
+   * Read-only look at any path on a project's machine (the primary without a project): absolute,
+   * `~` (that machine's home), or relative to the project's directory (to the home without one);
+   * a Windows machine also takes drives and backslashes. A directory comes back listed, a file as
+   * `readFile` reads it, but an image whole up to `MAX_PATH_IMAGE_BYTES` (20 MiB) rather than the
+   * preview cap; the path in the answer is the absolute one the machine resolved.
+   */
+  readPath: { projectId?: string; path: string };
+  /**
+   * Open an interactive shell in the project directory, on the project's machine (this host's,
+   * or a daemon's; an SSH machine has none). It is the person's login shell, started as one. It
+   * runs until it exits or is closed: a client that goes away leaves it running, and finds it
+   * again with `terminalList`. Output is events on `projects.terminals.<terminalId>`
+   * (`ProjectTerminalData`). `cols` and `rows` default to 80×24.
+   */
+  terminalOpen: { projectId: string; cols?: number; rows?: number };
+  /** The project's terminals on its machine, newest first, ended ones included. */
+  terminalList: { projectId: string };
+  /**
+   * What the terminal kept of its output (the last 64K characters), to draw the screen again,
+   * and where that ends. An error when the terminal is gone (its machine started again).
+   */
+  terminalAttach: { terminalId: string };
+  /** Bytes for the shell, as text (keys, a paste, a reply to a query). */
+  terminalInput: { terminalId: string; data: string };
+  /** The panel changed size. Both are in cells, from 1 to 500. */
+  terminalResize: { terminalId: string; cols: number; rows: number };
+  /** End the shell. `closed` is false when it was not open. */
+  terminalClose: { terminalId: string };
 }
 export interface ProjectResults {
   /** `existed` when the machine already had a project at that path: that one is returned. */
@@ -717,6 +1105,21 @@ export interface ProjectResults {
   update: { project: ProjectView };
   /** `truncated` when more files exist than were returned. */
   files: { files: string[]; truncated: boolean };
+  directory: ProjectDirectoryListing;
+  readFile: ProjectFileContent;
+  readPath: MachinePathContent;
+  terminalOpen: { terminalId: string };
+  terminalList: { terminals: ProjectTerminalInfo[] };
+  terminalAttach: {
+    text: string;
+    end: number;
+    open: boolean;
+    code: number | null;
+  };
+  /** `ok` is false when that shell is not open. */
+  terminalInput: { ok: boolean };
+  terminalResize: { ok: boolean };
+  terminalClose: { closed: boolean };
 }
 export type ProjectCall = {
   [A in ProjectAction]: Omit<CallFrame, "target" | "action" | "args"> & {
@@ -731,7 +1134,6 @@ export type ProjectCall = {
 export const CONVERSATION_ACTIONS = [
   "create",
   "recall",
-  "steerHeld",
   "update",
   "invite",
   "remove",
@@ -742,6 +1144,9 @@ export const CONVERSATION_ACTIONS = [
   "history",
   "attach",
   "unattach",
+  "attachment",
+  "resetContext",
+  "search",
 ] as const;
 export type ConversationAction = (typeof CONVERSATION_ACTIONS)[number];
 
@@ -761,17 +1166,9 @@ export interface ConversationArgs {
    * picked it up, and the words are in the conversation now.
    */
   recall: { conversationId: string; messageId: string };
-  /**
-   * Put a message that is still waiting for a lane into the turns in flight instead, as `send`
-   * with `mode: "steer"` would have. Taking it out of the queue and joining are one step on the
-   * host: a message a lane already took is not sent again (`steered: false`, `reason: "taken"`).
-   */
-  steerHeld: { conversationId: string; messageId: string };
   update: {
     conversationId: string;
     name?: string;
-    goal?: string;
-    decided?: string;
     archived?: boolean;
   };
   /** One agent, or several at once (all join or none do); never both fields. */
@@ -794,6 +1191,15 @@ export interface ConversationArgs {
     text: string;
     mentions?: string[];
     mode?: "queue" | "steer";
+    /**
+     * A non-held message or card of this conversation (user message, Captain review card,
+     * Captain proposal card, or active reply) to put this one into: it joins the turn of every
+     * agent answering that target right now (its replies in flight), whatever `mentions` and
+     * `mode` say, and the row records it as `data.into`, so it can be drawn as part of that
+     * message or card. With nobody answering it any more it is sent as a message of its own, as
+     * `mentions` and `mode: "queue"` would have it, and the row has no `into`.
+     */
+    into?: string;
     clientId?: string;
     /**
      * Where the sender folded a paste inside `text`: pairs of integers `[start, end)`, counted
@@ -825,12 +1231,27 @@ export interface ConversationArgs {
   };
   /** Takes back an attachment that has not been sent. */
   unattach: { conversationId: string; attachmentId: string };
+  /** Reads a sent image attachment of the conversation, to show it in the transcript. */
+  attachment: { conversationId: string; attachmentId: string };
+  /** Drops the conversation's active model context so the next turn starts fresh. */
+  resetContext: { conversationId: string };
   /** One reply (`messageId`), or every reply in flight in the conversation. */
   stop: { conversationId: string; messageId?: string };
   /** Moves the user's read mark forward to `seq` (never back, never past the newest row). */
   read: { conversationId: string; seq: number };
-  /** The page of rows before `beforeSeq` (the newest when omitted), oldest first. */
-  history: { conversationId: string; beforeSeq?: number; limit?: number };
+  /**
+   * A page of rows, oldest first. With no anchor, the newest rows; with `beforeSeq`, the rows before
+   * it; with `aroundSeq`, rows centred on it (`floor((limit - 1) / 2)` before, the rest after, and the
+   * row itself when it is visible); with `afterSeq`, the rows after it. At most one anchor.
+   */
+  history: {
+    conversationId: string;
+    beforeSeq?: number;
+    aroundSeq?: number;
+    afterSeq?: number;
+    limit?: number;
+  };
+  search: SearchArgs;
 }
 
 /** A file attached to a message (`data.attachments` of the user's row lists them). */
@@ -840,6 +1261,26 @@ export interface AttachmentView {
   contentType: string;
   size: number;
 }
+
+/**
+ * The attachments the host gives back as pictures, at `attachmentPicturePath`: the image formats
+ * a browser draws as pictures and nothing that could run as a page (an SVG is a file like any other).
+ */
+const PICTURE_TYPES: ReadonlySet<string> = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+]);
+
+/** Whether the host shows an attachment of this type back as a picture. */
+export const isPictureType = (contentType: string | undefined) =>
+  PICTURE_TYPES.has(contentType ?? "");
+
+/** Where the host serves an attached file's bytes (`GET`, behind the normal access): a picture
+ * as itself, any other file as bytes to save. */
+export const attachmentPicturePath = (id: string) =>
+  `/attachments/${encodeURIComponent(id)}`;
 
 /** A file at most this large, and a message at most this many files. */
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
@@ -859,31 +1300,13 @@ export interface SendResult {
   nobody: boolean;
 }
 
-/** What `steerHeld` did. */
-export interface SteerHeldResult {
-  conversationId: string;
-  /** It joined at least one turn in flight (`joined`). */
-  steered: boolean;
-  /**
-   * Why it did not: `taken`, a lane read it first (or it was recalled) and nothing was sent again;
-   * `idle`, none of the agents it waits for has a turn to join, so it is still waiting; `ended`,
-   * the turns ended as it joined, so it is answered as a message of its own (`replies`).
-   */
-  reason?: "taken" | "idle" | "ended";
-  /** Agents whose turn in flight it joined. */
-  joined: string[];
-  /** The message as it now reads, a message of the conversation; absent when nothing changed. */
-  message?: MessageView;
-  /** Replies it got because a join failed. */
-  replies: MessageView[];
-  /** The replies that were queued for it and went, since the turn it joined answers it. */
-  dropped: string[];
-}
-
 export interface HistoryResult {
   conversationId: string;
   messages: MessageView[];
+  /** A visible row lies before the page: before its first row, or, when the page is empty, at or before `afterSeq` / before `aroundSeq`. */
   hasMore: boolean;
+  /** A visible row lies after the page: after its last row, or, when the page is empty, at or after `beforeSeq` / after `aroundSeq`. */
+  hasNewer: boolean;
 }
 
 export interface ConversationResults {
@@ -894,12 +1317,14 @@ export interface ConversationResults {
   setSteward: { conversation: ConversationSummary };
   send: SendResult;
   recall: { conversationId: string; recalled: boolean };
-  steerHeld: SteerHeldResult;
   stop: { stopped: MessageView[] };
   read: { conversation: ConversationSummary };
   history: HistoryResult;
+  search: SearchResult;
   attach: { attachment: AttachmentView | null };
   unattach: { removed: boolean };
+  attachment: { contentType: string; data: string };
+  resetContext: { cleared: number };
 }
 export type ConversationCall = {
   [A in ConversationAction]: Omit<CallFrame, "target" | "action" | "args"> & {

@@ -64,6 +64,13 @@ export interface DayUsage extends UsageTotals {
   day: string;
 }
 
+/** One provider's rolling windows, all agents and routines together. */
+export interface ProviderUsage {
+  /** A provider's id, or an external runtime's (`claude`, `codex`, ...) for the runs it made. */
+  provider: string;
+  windows: Record<UsageWindow, UsageTotals>;
+}
+
 export interface UsageSections {
   /** Every agent with usage in the retention window, the most tokens in 30 days first. */
   agents: AgentUsage[];
@@ -77,4 +84,137 @@ export interface UsageSections {
   models: ModelUsage[];
   /** All agents together, oldest first; a day without usage has no row. */
   days: DayUsage[];
+  /** Every provider with usage in the retention window, the most tokens in 30 days first. */
+  providers: ProviderUsage[];
+  /**
+   * The last read of the CLIs' subscriptions (what `usage.subscriptions` answers), null before
+   * the first read is in. Following the target never starts a read; a read that ends updates it.
+   */
+  subscriptions?: UsageSubscriptionsResult | null;
+}
+
+/** The RPC actions the `usage` target exposes. */
+export const USAGE_ACTIONS = ["query", "subscriptions"] as const;
+export type UsageAction = (typeof USAGE_ACTIONS)[number];
+
+export interface UsageQueryArgs {
+  window: UsageWindow;
+  provider?: string | null | undefined;
+}
+
+export interface UsageDayBucket extends DayUsage {
+  /** USD cost per provider on that UTC day, rounded to 1e-6. */
+  costByProvider: Record<string, number>;
+}
+
+export interface UsageProviderSummary extends UsageTotals {
+  provider: string;
+}
+
+export interface UsageAgentSummary extends UsageTotals {
+  agentId: string | null;
+}
+
+export interface UsageRoutineSummary extends UsageTotals {
+  routineId: string;
+}
+
+export interface UsageQueryResult {
+  window: UsageWindow;
+  provider: string | null;
+  asOf: number;
+  totals: UsageTotals;
+  priorTotals: UsageTotals | null;
+  days: UsageDayBucket[];
+  models: ModelUsage[];
+  providers: UsageProviderSummary[];
+  agents: UsageAgentSummary[];
+  routines: UsageRoutineSummary[];
+}
+
+/**
+ * One subscription window, as the runtime that holds the sign-in reports it: how much is used,
+ * when it starts over, and how long it is (for the elapsed-time tick).
+ */
+export interface UsageSubscriptionWindow {
+  /** The runtime's own key, stable across reads (`five_hour`, `seven_day_opus`, ...); else the label. */
+  id: string;
+  /** The runtime's name for it (`Current week (Opus)`). */
+  label: string;
+  /** Percent used, 0 to 100. */
+  used: number;
+  /** ISO 8601, when the runtime says. */
+  resetsAt?: string | undefined;
+  durationMs?: number | undefined;
+  /** What it limits: the whole account, or one model or group of models, by the runtime's name. */
+  scope?:
+    | { kind: "account" }
+    | { kind: "model" | "models"; name: string }
+    | undefined;
+}
+
+/**
+ * A subscription an external CLI is signed in to (Claude Code's claude.ai login, Codex's ChatGPT
+ * login, ...), read with the CLI's own read-only usage query on the machine it is signed in on: the
+ * sign-in never leaves it, and nothing is renewed or written. The account's email is not carried.
+ *
+ * One account signed in on several machines is one subscription, with each of those machines in
+ * `machines`. Anything that is not a read (not signed in, offline, ...) is one per machine.
+ */
+export interface UsageSubscription {
+  /** `<runtime>:<account>` for a read account; `<machineId>:<runtime>` otherwise. */
+  id: string;
+  /** Where it was read: every machine signed in to the account, or the one machine a problem is on. */
+  machines: { id: string; name: string }[];
+  /** Opaque: equal for the same account on every machine. Absent when the runtime cannot tell. */
+  account?: string | undefined;
+  /** The runtime id (`claude`, `codex`, `antigravity`, `kimi`, ...): also its usage provider id. */
+  runtime: string;
+  /** The runtime's name (`Claude Code`). */
+  label: string;
+  /**
+   * `available`: windows read. `expired`: the CLI's sign-in has expired; it renews it itself the
+   * next time it runs, or the user signs in again. `signed_out`: not signed in (or the sign-in was
+   * rejected). `unsupported`: this sign-in cannot say its usage (an API key, an old CLI), `reason`
+   * says why. `offline`: the machine is not connected. `error`: the read failed, `detail` says how.
+   */
+  state:
+    | "available"
+    | "expired"
+    | "signed_out"
+    | "unsupported"
+    | "offline"
+    | "error";
+  plan?: string | undefined;
+  rateLimited?: boolean | undefined;
+  windows: UsageSubscriptionWindow[];
+  /** The runtime's reason code (`unsupported_auth_mode`, `not_authenticated`, ...). */
+  reason?: string | undefined;
+  detail?: string | undefined;
+  /** When it was read, ISO 8601. */
+  observedAt: string;
+}
+
+export interface UsageSubscriptionsArgs {
+  /**
+   * Wait for a new read. Without it the last read is answered at once (a new one starts behind
+   * it when it is a few minutes old, and the `subscriptions` section brings it).
+   */
+  fresh?: boolean | undefined;
+}
+
+export interface UsageSubscriptionsResult {
+  subscriptions: UsageSubscription[];
+  /** When the oldest card was read, ISO 8601; null with no cards. */
+  observedAt: string | null;
+}
+
+export interface UsageArgs {
+  query: UsageQueryArgs;
+  subscriptions: UsageSubscriptionsArgs;
+}
+
+export interface UsageResults {
+  query: UsageQueryResult;
+  subscriptions: UsageSubscriptionsResult;
 }

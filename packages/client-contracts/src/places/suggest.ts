@@ -1,6 +1,7 @@
 /**
  * What the search page offers: the path as typed when it can be opened, then the recent places
- * that match, then what the machine found, each place once.
+ * that match by themselves, then what the machine found, then the recent places that match only
+ * by where they are, each place once.
  *
  * Adapted from Paseo (`packages/app/src/utils/working-directory-suggestions.ts` and
  * `buildProjectPickerOptions`, commit `b24eab7`, Apache License 2.0; see `./LICENSE`). The
@@ -8,7 +9,7 @@
  * what it remembers with it, and keeps the remembered order.
  */
 import type { PathFlavor, PlaceRef } from "./types";
-import { scorePathMatch } from "./match";
+import { MATCH_TIER, scoreMatch, scorePathMatch } from "./match";
 import { isOpenablePath } from "./openable";
 
 export type Suggestion<T extends PlaceRef> =
@@ -32,13 +33,18 @@ export function foldsCase(
 }
 
 /**
- * A remembered place matches by what a person sees of it (`~/…`), not by the home's own path,
- * which would match whatever is in the home's name.
+ * How a remembered place matches, by what a person sees of it (`~/…`), not by the home's own
+ * path, which would match whatever is in the home's name: by itself (its own name, or a typed
+ * path that ends at it), by the path it is in, or not at all.
  */
-function recentMatches(place: PlaceRef, query: string): boolean {
+function recentMatch(place: PlaceRef, query: string): "self" | "path" | null {
   const q = normalized(query);
-  if (q === "~" || q === "~/") return true;
-  return scorePathMatch(q, normalized(place.display)) !== null;
+  if (q === "~" || q === "~/") return "self";
+  const display = normalized(place.display);
+  const own = scoreMatch(q, display.slice(display.lastIndexOf("/") + 1));
+  if (own !== null && own.tier <= MATCH_TIER.substring) return "self";
+  if (display.endsWith(q.replace(/\/+$/, "") || q)) return "self";
+  return scorePathMatch(q, display) === null ? null : "path";
 }
 
 export function buildSuggestions<T extends PlaceRef>(input: {
@@ -57,9 +63,16 @@ export function buildSuggestions<T extends PlaceRef>(input: {
     seen.add(place.path);
     out.push({ kind, place } as Suggestion<T>);
   };
-  for (const place of input.recent)
-    if (query === "" || recentMatches(place, query)) add("recent", place);
+  // A remembered place that is itself what was typed leads; one that only sits under a matching
+  // folder follows what the machine found.
+  const under: T[] = [];
+  for (const place of input.recent) {
+    const how = query === "" ? "self" : recentMatch(place, query);
+    if (how === "self") add("recent", place);
+    else if (how === "path") under.push(place);
+  }
   if (query !== "") for (const place of input.found) add("found", place);
+  for (const place of under) add("recent", place);
   if (!isOpenablePath(query, input.flavor)) return out;
   // The same place, by the machine's rules: on Linux `/home` is not `/Home`, and a typed `/home`
   // must stay openable even when only `/Home` was found.

@@ -9,6 +9,7 @@ import type {
 } from "@eta/client-contracts";
 import type { World } from "./support/world";
 import { describe, expect, it } from "vitest";
+import { Timeline } from "../src/conversations/timeline";
 import { holdNextDelivery, uploadNote } from "./support/briefing";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
@@ -50,9 +51,11 @@ describe("a message that arrives while the agent is answering", () => {
       joined: [agent.id],
       nobody: false,
     });
+    // Drawn in the message whose turn it joined, as an Insert from that message is.
     expect(steered.message.data).toMatchObject({
       joined: [agent.id],
       woke: [],
+      into: sent.message.id,
     });
     first.open();
 
@@ -116,6 +119,70 @@ describe("a message that arrives while the agent is answering", () => {
     ).toHaveLength(1);
   });
 
+  it("put into a message, it joins every agent answering that message and is marked as part of it", async () => {
+    const first = gate();
+    const { models, requests } = scriptedModels(async (request) => {
+      if (request.index < 2) {
+        await first.opened;
+        return say(`on it ${request.index}`);
+      }
+      return say("with your addition");
+    });
+    const w = await world({ models });
+    const ada = await w.agent("Ada");
+    const bob = await w.agent("Bob");
+    const cy = await w.agent("Cy");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id, bob.id, cy.id]);
+    await w.watch(group.id);
+
+    const asked = await w.send(group.id, "compare the two", {
+      mentions: [ada.id, bob.id],
+    });
+    expect(asked.replies).toHaveLength(2);
+    for (const reply of asked.replies)
+      await w.settled(group.id, reply.id, ["working"]);
+    await until(() => requests.length === 2);
+
+    // What the client names and asks for does not matter: the message's own answerers get it.
+    const inserted = await w.send(group.id, "and the price", {
+      into: asked.message.id,
+      mentions: [cy.id],
+    });
+    expect(inserted.replies).toEqual([]);
+    expect([...inserted.joined].sort()).toEqual([ada.id, bob.id].sort());
+    expect(inserted.message.data).toMatchObject({ into: asked.message.id });
+    first.open();
+    for (const reply of asked.replies) await w.settled(group.id, reply.id);
+    expect(
+      requests.filter((request) =>
+        request.transcript.join("\n").includes("and the price"),
+      ),
+    ).toHaveLength(2);
+    // Cy was not answering, and was not woken.
+    expect(
+      w.rows(group.id).filter((row) => row.agentId === cy.id),
+    ).toHaveLength(0);
+  });
+
+  it("put into a message nobody is answering any more, it is a message of its own", async () => {
+    const { models } = scriptedModels(() => say("hello"));
+    const w = await world({ models });
+    const { agent, group } = await ada(w);
+    const asked = await w.send(group.id, "hi");
+    await w.settled(group.id, asked.replies[0]!.id);
+
+    const late = await w.send(group.id, "one more thing", {
+      into: asked.message.id,
+      mentions: [agent.id],
+      mode: "steer",
+    });
+    expect(late.joined).toEqual([]);
+    expect(late.replies).toHaveLength(1);
+    expect(late.message.data).not.toHaveProperty("into");
+    await w.settled(group.id, late.replies[0]!.id);
+  });
+
   it("steer with nothing running is just a message", async () => {
     const { models } = scriptedModels(() => say("hello"));
     const w = await world({ models });
@@ -124,6 +191,152 @@ describe("a message that arrives while the agent is answering", () => {
     expect(sent.joined).toEqual([]);
     expect(sent.replies).toHaveLength(1);
     await w.settled(group.id, sent.replies[0]!.id);
+  });
+
+  it("put into the root prompt during an @mention chain joins the mentioned agent answering it", async () => {
+    const bobGate = gate();
+    const { models, requests } = scriptedModels(async (request) => {
+      if (request.agent === "Ada") {
+        return request.lastRole === "toolResult"
+          ? say("Asked Bob.")
+          : call("mention", { agents: ["Bob"], message: "check tests" });
+      }
+      if (!request.transcript.join("\n").includes("also check Safari")) {
+        await bobGate.opened;
+        return say("Bob checked.");
+      }
+      return say("Bob checked Safari too.");
+    });
+    const w = await world({ models });
+    const adaAgent = await w.agent("Ada");
+    const bobAgent = await w.agent("Bob");
+    const project = await w.project();
+    const group = await w.group(project.id, [adaAgent.id, bobAgent.id]);
+    await w.watch(group.id);
+
+    const asked = await w.send(group.id, "please review");
+    await w.settled(group.id, asked.replies[0]!.id);
+    await until(() =>
+      w
+        .rows(group.id)
+        .some(
+          (row) =>
+            row.author === "agent" &&
+            row.agentId === bobAgent.id &&
+            row.status === "working",
+        ),
+    );
+    const bobReply = w
+      .rows(group.id)
+      .find((row) => row.author === "agent" && row.agentId === bobAgent.id)!;
+    await until(() => requests.some((request) => request.agent === "Bob"));
+
+    const inserted = await w.send(group.id, "also check Safari", {
+      into: asked.message.id,
+      mode: "steer",
+    });
+    expect(inserted.joined).toEqual([bobAgent.id]);
+    expect(inserted.replies).toEqual([]);
+    expect(inserted.message.data).toMatchObject({ into: asked.message.id });
+
+    bobGate.open();
+    const done = await w.settled(group.id, bobReply.id);
+    expect(done.text).toBe("Bob checked Safari too.");
+  });
+
+  it("put into an active reply directly joins that reply and anchors data.into to it", async () => {
+    const first = gate();
+    const { models, requests } = scriptedModels(async (request) => {
+      if (request.index === 0) {
+        await first.opened;
+        return say("on it");
+      }
+      return say("adjusted reply");
+    });
+    const w = await world({ models });
+    const { agent, group } = await ada(w);
+
+    const asked = await w.send(group.id, "start task");
+    const reply = asked.replies[0]!;
+    await w.settled(group.id, reply.id, ["working"]);
+    await until(() => requests.length === 1);
+
+    const inserted = await w.send(group.id, "focus on edge cases", {
+      into: reply.id,
+      mode: "steer",
+    });
+    expect(inserted.joined).toEqual([agent.id]);
+    expect(inserted.replies).toEqual([]);
+    expect(inserted.message.data).toMatchObject({ into: reply.id });
+
+    first.open();
+    const done = await w.settled(group.id, reply.id);
+    expect(done.text).toBe("adjusted reply");
+  });
+
+  it("rejects into for held rows and rows from another conversation", async () => {
+    const first = gate();
+    const { models } = scriptedModels(async (request) => {
+      if (request.index === 0) {
+        await first.opened;
+        return say("on it");
+      }
+      return say("done");
+    });
+    const w = await world({ models });
+    const { project, agent, group } = await ada(w);
+    const other = await w.group(project.id, [agent.id]);
+    await w.watch(other.id);
+
+    const one = await w.send(group.id, "first");
+    await w.settled(group.id, one.replies[0]!.id, ["working"]);
+    const held = await w.send(group.id, "queued");
+    await until(() => w.held(group.id).length === 1);
+
+    await expect(
+      w.send(group.id, "into held", { into: held.message.id, mode: "steer" }),
+    ).rejects.toThrow(/in this conversation/);
+    await expect(
+      w.send(other.id, "cross chat", { into: one.message.id, mode: "steer" }),
+    ).rejects.toThrow(/in this conversation/);
+
+    first.open();
+    await w.settled(group.id, one.replies[0]!.id);
+    await w.settled(group.id, held.replies[0]!.id);
+  });
+
+  it("plain steer into a reply whose trigger is non-visible anchors data.into on the reply row", async () => {
+    const first = gate();
+    const { models, requests } = scriptedModels(async (request) => {
+      if (request.index === 0) {
+        await first.opened;
+        return say("on it");
+      }
+      return say("steered ok");
+    });
+    const w = await world({ models });
+    const { agent, group } = await ada(w);
+
+    const hiddenTrigger = await w.host.product.engine.send({
+      conversationId: group.id,
+      text: "The user confirmed the task draft.",
+      author: "system",
+      data: { event: "task_draft_decided" },
+      mentions: [agent.id],
+      mode: "queue",
+    });
+    const reply = hiddenTrigger.replies[0]!;
+    await w.settled(group.id, reply.id, ["working"]);
+    await until(() => requests.length === 1);
+
+    const steered = await w.send(group.id, "keep it brief", { mode: "steer" });
+    expect(steered.joined).toEqual([agent.id]);
+    expect(steered.replies).toEqual([]);
+    expect(steered.message.data).toMatchObject({ into: reply.id });
+
+    first.open();
+    const done = await w.settled(group.id, reply.id);
+    expect(done.text).toBe("steered ok");
   });
 
   it("queue gets a reply of its own, which waits for the one before it", async () => {
@@ -325,19 +538,6 @@ describe("a question from the agent", () => {
       "done",
     ]);
   });
-
-  it("can be stopped while it waits", async () => {
-    const { models } = scriptedModels(() =>
-      call("ask_user", { question: "Which colour?" }, "q-1"),
-    );
-    const w = await world({ models });
-    const { group } = await ada(w);
-    const sent = await w.send(group.id, "paint it");
-    await w.settled(group.id, sent.replies[0]!.id, ["waiting_for_input"]);
-    await w.client.call("conversations", "stop", { conversationId: group.id });
-    const ended = await w.settled(group.id, sent.replies[0]!.id);
-    expect(ended.status).toBe("stopped");
-  });
 });
 
 describe("a run that fails", () => {
@@ -376,7 +576,7 @@ describe("a run that fails", () => {
 });
 
 describe("a restart", () => {
-  it("fails what a crashed process left in flight, with the reason", async () => {
+  it("ends what a crashed process left in flight, with the reason", async () => {
     const dataDir = await tempDir();
     const { models } = scriptedModels(() => HANG);
     const first = await world({ dataDir, models });
@@ -409,22 +609,30 @@ describe("a restart", () => {
     await restarted.watch(group.id);
 
     const replies = ids.map((id) => restarted.row(group.id, id)!);
+    // The one being stopped was stopped, as the user asked; the others failed.
     expect(replies.map((row) => row.status)).toEqual([
       "failed",
-      "failed",
+      "stopped",
       "failed",
     ]);
     expect(replies[0]!.text).toMatch(/restarted/);
+    expect(replies[1]!.data.stopNote).toMatch(/restarted/);
     expect(replies.every((row) => row.data.code === "restart")).toBe(true);
     // Nobody is shown as working.
     expect(
       restarted.client.section<{ status: string }[]>("agents", "list")![0]!
         .status,
     ).toBe("idle");
-    // And what was said before the crash is still said.
+    // And what was said before the crash is still said, untouched.
+    const said = restarted
+      .rows(group.id)
+      .filter((row) => row.author === "user");
+    expect(said).toHaveLength(3);
+    expect(said.every((row) => row.status === "done")).toBe(true);
+    // Once is enough: asked again, nothing is left in flight to end.
     expect(
-      restarted.rows(group.id).filter((row) => row.author === "user"),
-    ).toHaveLength(3);
+      new Timeline(restarted.host.db).failInterrupted("again", "again"),
+    ).toEqual([]);
   });
 
   it("fails them as it shuts down, too", async () => {

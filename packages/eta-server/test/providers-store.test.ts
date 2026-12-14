@@ -10,7 +10,11 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ProviderConfigStore, revisionOf } from "../src/providers/store";
+import {
+  ProviderConfigStore,
+  revisionOf,
+  webSearchSecretOf,
+} from "../src/providers/store";
 
 const roots: string[] = [];
 
@@ -46,58 +50,50 @@ describe("a config that is not there", () => {
 });
 
 describe("writes", () => {
-  it.each([
-    "deepseek",
-    "kimi-coding",
-    "zai",
-    "zai-coding-cn",
-    "openai-compatible",
-    "openai-responses",
-  ] as const)(
-    "%s saves unknown IDs, reopens them and preserves custom settings on refresh",
-    async (kind) => {
-      const root = await scratch();
-      const path = join(root, "config.json");
-      const store = new ProviderConfigStore({ path });
-      const models = [
-        {
-          id: "manual-unknown",
-          overrides: { name: "Mine", contextWindow: 64000 },
-          defaultThinking: "high" as const,
-        },
-        {
-          id: "existing",
-          name: "My existing model",
-          overrides: { maxTokens: 777 },
-        },
-      ];
-      await store.save({
-        revision: revisionOf(""),
-        provider: { ...provider("named"), kind, models },
-      });
-      expect(
-        (await new ProviderConfigStore({ path }).read()).config.providers?.[0]
-          ?.models,
-      ).toEqual(models);
-      await store.updateModels(
-        "named",
-        [
-          { id: "existing", name: "Remote", contextWindow: 9000 },
-          { id: "discovered" },
-        ],
-        "now",
-        { delist: false },
-      );
-      await store.updateModels("named", [], "later", { delist: false });
-      const reopened = await new ProviderConfigStore({ path }).read();
-      // A provider's own list fills gaps and adds nothing: turning a model on is the person's.
-      expect(reopened.config.providers?.[0]?.models).toEqual([
-        models[0],
-        { ...models[1], contextWindow: 9000 },
-      ]);
-      expect(reopened.config.providers?.[0]?.lastRefreshedAt).toBe("later");
-    },
-  );
+  // The store reads `kind` only to default it, so one kind stands for all of them; what a kind's
+  // catalog does with an unknown ID is resolveConfiguredModels' (providers-runtime.test.ts).
+  it("saves unknown IDs, reopens them and preserves custom settings on refresh", async () => {
+    const root = await scratch();
+    const path = join(root, "config.json");
+    const store = new ProviderConfigStore({ path });
+    const models = [
+      {
+        id: "manual-unknown",
+        overrides: { name: "Mine", contextWindow: 64000 },
+        defaultThinking: "high" as const,
+      },
+      {
+        id: "existing",
+        name: "My existing model",
+        overrides: { maxTokens: 777 },
+      },
+    ];
+    await store.save({
+      revision: revisionOf(""),
+      provider: { ...provider("named"), kind: "deepseek", models },
+    });
+    expect(
+      (await new ProviderConfigStore({ path }).read()).config.providers?.[0]
+        ?.models,
+    ).toEqual(models);
+    await store.updateModels(
+      "named",
+      [
+        { id: "existing", name: "Remote", contextWindow: 9000 },
+        { id: "discovered" },
+      ],
+      "now",
+      { delist: false },
+    );
+    await store.updateModels("named", [], "later", { delist: false });
+    const reopened = await new ProviderConfigStore({ path }).read();
+    // A provider's own list fills gaps and adds nothing: turning a model on is the person's.
+    expect(reopened.config.providers?.[0]?.models).toEqual([
+      models[0],
+      { ...models[1], contextWindow: 9000 },
+    ]);
+    expect(reopened.config.providers?.[0]?.lastRefreshedAt).toBe("later");
+  });
   it("adds a provider, and the file it leaves behind is the config", async () => {
     const root = await scratch();
     const path = join(root, "config.json");
@@ -353,5 +349,148 @@ describe("the proxy a settings page writes", () => {
     expect((await store.view()).network?.proxyUrl).toBe(
       "http://localhost:1082/",
     );
+  });
+});
+
+describe("the private-network list (web.privateNetwork)", () => {
+  it("is absent without the section, and reports a hand-typed bad entry while keeping the rest", async () => {
+    const root = await scratch();
+    const path = join(root, "config.json");
+    const store = new ProviderConfigStore({ path });
+    await writeFile(path, JSON.stringify({ providers: [] }));
+    expect((await store.view()).privateNetwork).toBeUndefined();
+
+    await writeFile(
+      path,
+      JSON.stringify({
+        providers: [],
+        web: {
+          privateNetwork: {
+            allow: ["192.168.1.0/24", "10.0.0.0/33", 7, "docs.corp.internal"],
+            loopback: "yes",
+          },
+        },
+      }),
+    );
+    expect((await store.view()).privateNetwork).toEqual({
+      allow: ["192.168.1.0/24", "10.0.0.0/33", "7", "docs.corp.internal"],
+      // Only `true` turns local services on.
+      loopback: false,
+      invalid: [
+        { entry: "10.0.0.0/33", reason: "prefix" },
+        { entry: "7", reason: "syntax" },
+      ],
+    });
+  });
+
+  it("is saved by the settings page: trimmed, deduplicated, a new bad entry refused by name, an old one kept", async () => {
+    const root = await scratch();
+    const path = join(root, "config.json");
+    const store = new ProviderConfigStore({ path });
+    await writeFile(
+      path,
+      JSON.stringify({
+        network: { mode: "direct" },
+        web: { privateNetwork: { allow: ["10.0.0.0/33"] } },
+      }),
+    );
+    let view = await store.view();
+
+    await expect(
+      store.setPrivateNetwork(
+        { allow: ["10.0.0.0/33", "http://nas.lan/"], loopback: false },
+        view.revision,
+      ),
+    ).rejects.toThrow("invalid_private_network: url http://nas.lan/");
+    await expect(
+      store.setPrivateNetwork(
+        { allow: ["169.254.169.254"], loopback: false },
+        view.revision,
+      ),
+    ).rejects.toThrow("invalid_private_network: never 169.254.169.254");
+
+    view = await store.setPrivateNetwork(
+      {
+        allow: [" 192.168.1.0/24 ", "10.0.0.0/33", "192.168.1.0/24", ""],
+        loopback: true,
+      },
+      view.revision,
+    );
+    expect(view.privateNetwork).toEqual({
+      allow: ["192.168.1.0/24", "10.0.0.0/33"],
+      loopback: true,
+      invalid: [{ entry: "10.0.0.0/33", reason: "prefix" }],
+    });
+    // The rest of the file is untouched.
+    expect(view.network).toEqual({ mode: "direct" });
+
+    // Nothing open is the same as no section.
+    view = await store.setPrivateNetwork(
+      { allow: [], loopback: false },
+      view.revision,
+    );
+    expect(view.privateNetwork).toBeUndefined();
+    expect(JSON.parse(await readFile(path, "utf8")).web).toBeUndefined();
+
+    await expect(
+      store.setPrivateNetwork(
+        { allow: "10.0.0.0/8", loopback: false },
+        view.revision,
+      ),
+    ).rejects.toThrow("invalid_config");
+  });
+
+  it("manages web.search modes and masks API keys in public views", async () => {
+    const dir = await scratch();
+    const path = join(dir, "config.json");
+    const store = new ProviderConfigStore({ path });
+
+    let view = await store.view();
+    expect(view.webSearch).toBeUndefined();
+
+    // Enable built-in SearXNG
+    view = await store.setWebSearch({ mode: "searxng" }, view.revision);
+    expect(view.webSearch).toEqual({ mode: "searxng", hasApiKey: false });
+
+    // Switch to third-party provider and save an API key
+    view = await store.setWebSearch(
+      { mode: "provider", provider: "brave", apiKey: "  BSA-secret-123  " },
+      view.revision,
+    );
+    expect(view.webSearch).toEqual({
+      mode: "provider",
+      provider: "brave",
+      hasApiKey: true,
+      configuredProviders: ["brave"],
+    });
+    expect(JSON.stringify(view)).not.toContain("BSA-secret-123");
+
+    // Host secret reader sees the trimmed API key
+    const { config } = await store.read();
+    expect(webSearchSecretOf(config)).toEqual({
+      mode: "provider",
+      provider: "brave",
+      apiKey: "BSA-secret-123",
+    });
+
+    // Updating mode without apiKey keeps the stored key
+    view = await store.setWebSearch({ mode: "off" }, view.revision);
+    expect(view.webSearch).toEqual({
+      mode: "off",
+      provider: "brave",
+      hasApiKey: true,
+      configuredProviders: ["brave"],
+    });
+
+    // Clearing the API key removes it
+    view = await store.setWebSearch(
+      { mode: "provider", provider: "brave", apiKey: null },
+      view.revision,
+    );
+    expect(view.webSearch).toEqual({
+      mode: "provider",
+      provider: "brave",
+      hasApiKey: false,
+    });
   });
 });

@@ -7,16 +7,18 @@
  * that, or one whose record a crash left behind, is not believed on its word: the pid has to be
  * alive and `/up` has to answer. Then the service the computer's own manager runs (systemd,
  * launchd, a Windows service), which an older build did not record, asked where its flags say it
- * listens.
+ * listens. That service keeps its data in the account's own home, so it is only looked for there:
+ * a host started with another home has a data directory of its own.
  */
 import type { ServiceStatus } from "@eta/daemon";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 import { isLoopback } from "./access";
 import { RUN_OPTIONS } from "./cli";
-import { askUp, hostManager, upUrl } from "./upgrade/service";
+import { accountHome } from "./program";
+import { askUp, hostManager, sameFile, upUrl } from "./upgrade/service";
 
 /** What a running host writes about itself. */
 export interface RunningRecord {
@@ -26,6 +28,8 @@ export interface RunningRecord {
   port: number;
   /** Where its token is, when it asks for one. */
   tokenFile: string | null;
+  /** The active managed tunnel's external HTTPS URL, when present. */
+  tunnelUrl?: string | null;
   version: string;
 }
 
@@ -35,6 +39,8 @@ export interface RunningHost {
   address: string;
   /** The file its token is in, when it asks for one. */
   tokenFile: string | null;
+  /** The active managed tunnel's external HTTPS URL, when present. */
+  tunnelUrl?: string;
   /** How it was found. */
   from: "record" | "service";
 }
@@ -98,6 +104,13 @@ export interface FindOptions {
   isAlive?: (pid: number) => boolean;
   up?: (url: string) => Promise<boolean>;
   installed?: () => Promise<InstalledHost | undefined>;
+  /** The data directory in the account's own home; undefined when nothing says where that is. */
+  accountDataDir?: () => string | undefined;
+}
+
+function accountDataDir(): string | undefined {
+  const home = accountHome(process.platform);
+  return home === undefined ? undefined : join(home, ".eta");
 }
 
 async function computerService(): Promise<InstalledHost | undefined> {
@@ -119,8 +132,24 @@ export async function findRunningHost(
   if (record !== undefined && record.pid !== self && isAlive(record.pid)) {
     const address = localOrigin(record.hostname, record.port);
     if (await up(`${address}/up`))
-      return { address, tokenFile: record.tokenFile, from: "record" };
+      return {
+        address,
+        tokenFile: record.tokenFile,
+        ...(typeof record.tunnelUrl === "string" && record.tunnelUrl !== ""
+          ? { tunnelUrl: record.tunnelUrl }
+          : {}),
+        from: "record",
+      };
   }
+
+  // Only where the account's home is known to be another is the service not looked for.
+  const own = (options.accountDataDir ?? accountDataDir)();
+  if (
+    own !== undefined &&
+    resolve(own) !== resolve(dataDir) &&
+    !sameFile(own, dataDir)
+  )
+    return undefined;
 
   // No service manager here, or none that answers: that is no service.
   const service = await (options.installed ?? computerService)().catch(
@@ -143,12 +172,23 @@ export async function findRunningHost(
     strict: false,
     allowPositionals: true,
   });
+  // A loopback host gates itself too while Tailscale HTTPS is on (`--tailscale-serve`, or the
+  // setting the app saved) or when a managed tunnel is configured, and its argv does not say so:
+  // the token file it would use is there.
+  const tunnelOn =
+    values.tunnel === true ||
+    (typeof values["tunnel-token"] === "string" &&
+      values["tunnel-token"].trim() !== "");
+  const defaultTokenFile = join(dataDir, "access-token");
   const tokenFile =
     typeof values["token-file"] === "string"
       ? values["token-file"]
-      : isLoopback(String(values.host))
+      : !tunnelOn &&
+          isLoopback(String(values.host)) &&
+          values["tailscale-serve"] !== true &&
+          !existsSync(defaultTokenFile)
         ? null
-        : join(dataDir, "access-token");
+        : defaultTokenFile;
   return {
     address: url.slice(0, -"/up".length),
     tokenFile,

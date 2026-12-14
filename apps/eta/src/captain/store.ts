@@ -274,12 +274,14 @@ export class CaptainStore {
           thinking_level: string | null;
           machine_id: string | null;
           system_role: string | null;
+          avatar_seed: string | null;
+          avatar_seeds: string;
           created_at: number;
           updated_at: number;
         },
         []
       >(
-        "SELECT id, name, instructions, persona, runtime, model, thinking_level, machine_id, system_role, created_at, updated_at FROM agent WHERE system_role = 'captain'",
+        "SELECT id, name, instructions, persona, runtime, model, thinking_level, machine_id, system_role, avatar_seed, avatar_seeds, created_at, updated_at FROM agent WHERE system_role = 'captain'",
       )
       .get();
     if (row === null) return undefined;
@@ -293,6 +295,8 @@ export class CaptainStore {
       thinkingLevel: row.thinking_level as AgentRecord["thinkingLevel"],
       machineId: row.machine_id,
       systemRole: "captain",
+      avatarSeed: row.avatar_seed,
+      avatarSeeds: JSON.parse(row.avatar_seeds) as string[],
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -328,7 +332,13 @@ export class CaptainStore {
     rootMessageId: string | null;
     captainAgentId: string;
     round: number;
-    targets: readonly { agentId: string; replyId: string | null }[];
+    status?: CaptainAssignmentStatus | undefined;
+    targets: readonly {
+      agentId: string;
+      replyId: string | null;
+      status?: CaptainAssignmentStatus | undefined;
+      taskCount?: number | undefined;
+    }[];
   }): CaptainAssignmentView {
     const id = crypto.randomUUID();
     const now = Date.now();
@@ -337,7 +347,7 @@ export class CaptainStore {
         .query(
           `INSERT INTO captain_assignment
              (id, conversation_id, message_id, root_message_id, captain_agent_id, round, status, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'dispatched', ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -346,6 +356,7 @@ export class CaptainStore {
           input.rootMessageId,
           input.captainAgentId,
           input.round,
+          input.status ?? "dispatched",
           now,
           now,
         );
@@ -354,13 +365,15 @@ export class CaptainStore {
           .query(
             `INSERT INTO captain_assignment_target
                (id, assignment_id, agent_id, reply_id, status, task_count, created_at, updated_at)
-             VALUES (?, ?, ?, ?, 'dispatched', 0, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             crypto.randomUUID(),
             id,
             target.agentId,
             target.replyId,
+            target.status ?? "dispatched",
+            target.taskCount ?? 0,
             now,
             now,
           );
@@ -379,9 +392,15 @@ export class CaptainStore {
     return (row?.n ?? 0) + 1;
   }
 
+  /**
+   * The newest assignment target of this agent in this conversation that is still open. With a
+   * `replyId`, only a target dispatched with that very reply: the one turn the assignment started,
+   * not every turn the agent takes in the group while it stays open.
+   */
   openAssignmentFor(
     conversationId: string,
     agentId: string,
+    replyId?: string,
   ):
     | {
         assignmentId: string;
@@ -392,16 +411,17 @@ export class CaptainStore {
     const row = this.#db
       .query<
         { assignment_id: string; message_id: string; target_id: string },
-        [string, string]
+        [string, string, string | null, string | null]
       >(
         `SELECT a.id AS assignment_id, a.message_id, t.id AS target_id
            FROM captain_assignment_target t
            JOIN captain_assignment a ON a.id = t.assignment_id
           WHERE a.conversation_id = ? AND t.agent_id = ?
             AND t.status IN ('dispatched', 'working')
+            AND (? IS NULL OR t.reply_id = ?)
           ORDER BY a.created_at DESC, a.rowid DESC LIMIT 1`,
       )
-      .get(conversationId, agentId);
+      .get(conversationId, agentId, replyId ?? null, replyId ?? null);
     return row === null
       ? undefined
       : {
@@ -411,43 +431,30 @@ export class CaptainStore {
         };
   }
 
-  linkTask(input: {
-    taskId: string;
-    assignmentId: string;
-    messageId: string;
-    agentId: string;
-  }): void {
+  /**
+   * The reply a target was dispatched with has ended. A target still `dispatched` then made no task
+   * in it, so nothing more is coming from it: it is `completed`, and `openAssignmentFor` stops
+   * returning it. A target with a task is left to `refreshAssignments`. True when a target was
+   * closed.
+   */
+  closeAnswered(replyId: string): boolean {
     const now = Date.now();
-    this.#db.transaction(() => {
-      this.#db
-        .query(
-          `UPDATE task SET captain_assignment_id = ?, captain_message_id = ?, updated_at = ?
-            WHERE id = ?`,
-        )
-        .run(input.assignmentId, input.messageId, now, input.taskId);
-      this.#db
-        .query(
-          `UPDATE captain_assignment_target
-              SET task_count = (
-                    SELECT COUNT(*) FROM task
-                     WHERE captain_assignment_id = ? AND created_by_agent = ?
-                  ),
-                  status = 'working', updated_at = ?
-            WHERE assignment_id = ? AND agent_id = ?`,
-        )
-        .run(
-          input.assignmentId,
-          input.agentId,
-          now,
-          input.assignmentId,
-          input.agentId,
-        );
-      this.#db
-        .query(
-          "UPDATE captain_assignment SET status = 'working', updated_at = ? WHERE id = ?",
-        )
-        .run(now, input.assignmentId);
-    })();
+    const closed = this.#db
+      .query<{ assignment_id: string }, [number, string]>(
+        `UPDATE captain_assignment_target
+            SET status = 'completed', updated_at = ?
+          WHERE reply_id = ? AND status = 'dispatched'
+            AND NOT EXISTS (
+              SELECT 1 FROM task
+               WHERE captain_assignment_id = captain_assignment_target.assignment_id
+                 AND COALESCE(assignee_agent, created_by_agent) = captain_assignment_target.agent_id
+            )
+          RETURNING assignment_id`,
+      )
+      .all(now, replyId);
+    for (const { assignment_id } of closed)
+      this.refreshAssignment(assignment_id, now);
+    return closed.length > 0;
   }
 
   setAssignmentTargetStatus(
@@ -472,13 +479,13 @@ export class CaptainStore {
             SET task_count = (
               SELECT COUNT(*) FROM task
                WHERE captain_assignment_id = t.assignment_id
-                 AND created_by_agent = t.agent_id
+                 AND COALESCE(assignee_agent, created_by_agent) = t.agent_id
             ),
             status = CASE
               WHEN NOT EXISTS (
                 SELECT 1 FROM task
                  WHERE captain_assignment_id = t.assignment_id
-                   AND created_by_agent = t.agent_id
+                   AND COALESCE(assignee_agent, created_by_agent) = t.agent_id
               ) THEN CASE
                 WHEN t.status = 'working' THEN 'cancelled'
                 ELSE t.status
@@ -486,19 +493,19 @@ export class CaptainStore {
               WHEN EXISTS (
                 SELECT 1 FROM task
                  WHERE captain_assignment_id = t.assignment_id
-                   AND created_by_agent = t.agent_id
+                   AND COALESCE(assignee_agent, created_by_agent) = t.agent_id
                    AND status = 'blocked'
               ) THEN 'blocked'
               WHEN NOT EXISTS (
                 SELECT 1 FROM task
                  WHERE captain_assignment_id = t.assignment_id
-                   AND created_by_agent = t.agent_id
+                   AND COALESCE(assignee_agent, created_by_agent) = t.agent_id
                    AND status NOT IN ('done', 'in_review', 'cancelled')
               ) THEN CASE
                 WHEN EXISTS (
                   SELECT 1 FROM task
                    WHERE captain_assignment_id = t.assignment_id
-                     AND created_by_agent = t.agent_id
+                     AND COALESCE(assignee_agent, created_by_agent) = t.agent_id
                      AND status = 'cancelled'
                 ) THEN 'cancelled'
                 ELSE 'completed'
@@ -506,7 +513,7 @@ export class CaptainStore {
               WHEN EXISTS (
                 SELECT 1 FROM task
                  WHERE captain_assignment_id = t.assignment_id
-                   AND created_by_agent = t.agent_id
+                   AND COALESCE(assignee_agent, created_by_agent) = t.agent_id
               ) THEN 'working'
               ELSE t.status
             END`,
@@ -514,7 +521,22 @@ export class CaptainStore {
       .run();
     for (const { id } of this.#db
       .query<{ id: string }, []>(
-        "SELECT id FROM captain_assignment WHERE status IN ('dispatched', 'working')",
+        `SELECT id FROM captain_assignment a
+          WHERE a.status IN ('dispatched', 'working', 'blocked')
+             OR EXISTS (
+               SELECT 1 FROM captain_assignment_target t
+                WHERE t.assignment_id = a.id
+                  AND (
+                    t.status IN ('dispatched', 'working', 'blocked')
+                    OR (
+                      a.status = 'completed'
+                      AND NOT EXISTS (
+                        SELECT 1 FROM captain_assignment_target t2
+                         WHERE t2.assignment_id = a.id AND t2.status != 'cancelled'
+                      )
+                    )
+                  )
+             )`,
       )
       .all())
       this.refreshAssignment(id);
@@ -588,6 +610,16 @@ export class CaptainStore {
       )
       .get(id);
     return row === null ? undefined : operationOf(row);
+  }
+
+  /** The operations nobody has decided yet, oldest first. */
+  pendingOperations(): CaptainOperationView[] {
+    return this.#db
+      .query<OperationRow, []>(
+        "SELECT * FROM captain_operation WHERE status = 'pending' ORDER BY created_at, rowid",
+      )
+      .all()
+      .map(operationOf);
   }
 
   operations(limit = 100): CaptainOperationView[] {
@@ -1060,47 +1092,5 @@ export class CaptainStore {
         );
     })();
     return this.setting(key);
-  }
-
-  retryState(taskId: string): {
-    attempts: number;
-    lastRunId: string | null;
-    stoppedAt: number | null;
-  } {
-    const row = this.#db
-      .query<
-        {
-          attempts: number;
-          last_run_id: string | null;
-          stopped_at: number | null;
-        },
-        [string]
-      >("SELECT * FROM captain_retry WHERE task_id = ?")
-      .get(taskId);
-    return {
-      attempts: row?.attempts ?? 0,
-      lastRunId: row?.last_run_id ?? null,
-      stoppedAt: row?.stopped_at ?? null,
-    };
-  }
-
-  recordRetry(
-    taskId: string,
-    runId: string,
-    attempts: number,
-    stopped: boolean,
-  ): void {
-    this.#db
-      .query(
-        `INSERT INTO captain_retry
-           (task_id, attempts, last_run_id, stopped_at, updated_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(task_id) DO UPDATE SET
-           attempts = excluded.attempts,
-           last_run_id = excluded.last_run_id,
-           stopped_at = excluded.stopped_at,
-           updated_at = excluded.updated_at`,
-      )
-      .run(taskId, attempts, runId, stopped ? Date.now() : null, Date.now());
   }
 }

@@ -14,13 +14,18 @@
  *
  * - **Frames from one connection apply strictly in arrival order.** A client sends `prompt`
  *   then `abort`; if those race, the abort lands before the run starts and the user watches
- *   their cancellation be ignored. So each socket has a tail promise.
+ *   their cancellation be ignored. So each socket has a tail promise. The one exception is an
+ *   op that registered itself `unordered` (a read-only lookup that may wait on the network): it
+ *   neither waits for the tail nor becomes it, so a slow one does not hold up what comes after.
+ *   It still replies under its own requestId.
  * - **A call with a requestId gets a reply, whichever way it settled.** Fire-and-forget
  *   calls (no requestId) get none, which is what makes them cheap.
  * - **A bad frame is an error frame, not a disconnect** — a client that sends garbage is
  *   told so and keeps its session.
  * - **hello is the first frame**: the ops, the mounted plugins, and the state of every eager
  *   target, so a client that just connected can draw before it asks for anything.
+ * - **A ping is answered at once**, not after the calls before it: it asks whether the connection
+ *   is alive, and a slow call ahead of it says nothing about that.
  */
 
 import type {
@@ -28,6 +33,7 @@ import type {
   ClientFrame,
   ErrorProblem,
   OpDescriptor,
+  PingFrame,
   ServerFrame,
 } from "@eta/client-wire-proto";
 import type { DispatchOutcome, OpContext } from "./registry";
@@ -45,11 +51,38 @@ export interface Socket {
  * What the pipe needs: the wire service (registry + state + routing decisions) and the two
  * things only the pipe can answer — who is connected, and what plugins exist.
  */
+/** What happens on the pipe that nobody is told of otherwise. */
+export type TransportEvent =
+  | { kind: "opened"; socket: number; clients: number }
+  | {
+      kind: "closed";
+      socket: number;
+      /** The WebSocket close code: 1006 is a connection that ended without saying so. */
+      code: number;
+      reason: string;
+      durationMs: number;
+      clients: number;
+    }
+  | {
+      kind: "failed";
+      socket: number;
+      target: string;
+      action: string;
+      error: string;
+      /** What the handler threw, as it threw it. */
+      thrown: unknown;
+      durationMs: number;
+    };
+
 export interface TransportDeps {
   wire: WireService;
   mounted: () => import("@eta/client-contracts").MountedPlugin[];
+  /** Which build the host is, said in `hello`. */
+  build?: string | undefined;
   /** Diagnostics. */
   warn?: (message: string) => void;
+  /** Told of connections that come and go, and of calls that fail. */
+  observe?: ((event: TransportEvent) => void) | undefined;
 }
 
 export interface Connection {
@@ -115,6 +148,8 @@ export function createConnection(
           ] => entry[1] !== undefined,
         ),
     ),
+    heartbeat: true,
+    ...(deps.build === undefined ? {} : { build: deps.build }),
   };
   send(hello);
 
@@ -126,7 +161,9 @@ export function createConnection(
     },
   });
 
-  const applyOne = async (frame: ClientFrame): Promise<void> => {
+  const applyOne = async (
+    frame: Exclude<ClientFrame, PingFrame>,
+  ): Promise<void> => {
     if (frame.op === "subscribe") {
       // The service decides what this socket is owed; the sink (installed by the pipe)
       // puts it on this socket.
@@ -153,6 +190,7 @@ export function createConnection(
       return;
     }
     const requestId = frame.requestId;
+    const started = performance.now();
     try {
       const outcome: DispatchOutcome = await deps.wire.dispatch(
         frame,
@@ -172,6 +210,15 @@ export function createConnection(
         error instanceof UnknownOpError || error instanceof Error
           ? error.message
           : String(error);
+      deps.observe?.({
+        kind: "failed",
+        socket: socket.id,
+        target: frame.target,
+        action: frame.action,
+        error: message,
+        thrown: error,
+        durationMs: performance.now() - started,
+      });
       if (requestId === undefined) {
         // Fire-and-forget cannot be answered in place, so the failure is an error frame:
         // silence would make a typo look like a slow server.
@@ -198,7 +245,19 @@ export function createConnection(
         send({ type: "error", message: "bad frame" });
         return;
       }
-      const run = (): Promise<void> => applyOne(frame);
+      if (frame.op === "ping") {
+        send({ type: "pong" });
+        return;
+      }
+      const queued = frame;
+      if (
+        queued.op === "call" &&
+        deps.wire.isUnordered(queued.target, queued.action)
+      ) {
+        await applyOne(queued);
+        return;
+      }
+      const run = (): Promise<void> => applyOne(queued);
       const chained = tail.then(run, run);
       tail = chained;
       await chained;
@@ -260,7 +319,8 @@ export interface EndpointSocket {
 /** One peer on an endpoint: text in, and told when it is gone. */
 export interface EndpointConnection {
   message: (text: string) => void | Promise<void>;
-  close: () => void;
+  /** The WebSocket close code, when the other side ended it. */
+  close: (code?: number) => void;
 }
 
 export interface WebSocketEndpoint {
@@ -325,6 +385,7 @@ export function serveWire(
 
   const server = Bun.serve<{
     socketId: number;
+    openedAt?: number;
     endpoint?: { path: string; context: unknown };
   }>({
     port: options.port,
@@ -383,6 +444,12 @@ export function serveWire(
           send: (frame) => raw.send(encodeFrame(frame)),
         };
         connections.set(id, createConnection(socket, deps));
+        raw.data.openedAt = performance.now();
+        deps.observe?.({
+          kind: "opened",
+          socket: id,
+          clients: connections.size,
+        });
       },
       async message(raw, body) {
         const text =
@@ -396,17 +463,27 @@ export function serveWire(
         if (connection === undefined) return;
         await connection.handle(text);
       },
-      close(raw) {
+      close(raw, code, reason) {
         const id = raw.data.socketId;
         const peer = peers.get(id);
         if (peer !== undefined) {
           peers.delete(id);
-          peer.close();
+          peer.close(code);
           return;
         }
         const connection = connections.get(id);
         connections.delete(id);
         connection?.close();
+        // A connection the server itself let go of when it stopped is gone from here already.
+        if (connection !== undefined)
+          deps.observe?.({
+            kind: "closed",
+            socket: id,
+            code,
+            reason,
+            durationMs: performance.now() - (raw.data.openedAt ?? 0),
+            clients: connections.size,
+          });
       },
     },
   });

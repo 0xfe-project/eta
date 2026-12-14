@@ -365,43 +365,34 @@ describe("the timeline", () => {
     const b1 = timeline.queueReply(conv.id, bob.id, user);
     const b2 = timeline.queueReply(conv.id, bob.id, user);
     timeline.transition(b1.id, ["queued"], "working");
+    expect(timeline.memberActivity(conv.id).get(bob.id)).toEqual({
+      status: "working",
+      activeReplyId: b1.id,
+    });
     timeline.transition(b2.id, ["queued"], "working");
     timeline.transition(b2.id, ["working"], "waiting_for_input");
-    expect(timeline.memberStatuses(conv.id).get("ada")).toBe("queued");
-    expect(timeline.memberStatuses(conv.id).get(bob.id)).toBe(
-      "waiting_for_input",
-    );
+    expect(timeline.memberActivity(conv.id).get("ada")).toEqual({
+      status: "queued",
+    });
+    expect(timeline.memberActivity(conv.id).get(bob.id)).toEqual({
+      status: "waiting_for_input",
+    });
     expect(timeline.agentStatuses().get(bob.id)).toBe("waiting_for_input");
     // Waiting its turn is not working.
     expect(timeline.agentStatuses().has("ada")).toBe(false);
     timeline.transition(a.id, ["queued"], "working");
     timeline.transition(a.id, ["working"], "stopping");
     expect(timeline.agentStatuses().get("ada")).toBe("working");
-  });
-
-  it("fails what was in flight, and only that", () => {
-    const { timeline, conv, ada } = conversation();
-    const user = timeline.append({
-      conversationId: conv.id,
-      kind: "message",
-      author: "user",
-      text: "hi",
+    expect(timeline.memberActivity(conv.id).get("ada")).toEqual({
+      status: "stopping",
     });
-    const queued = timeline.queueReply(conv.id, ada.id, user);
-    const done = timeline.queueReply(conv.id, ada.id, user);
-    timeline.finish(done.id, { status: "done", text: "fine" });
-    expect(timeline.failInterrupted("restarted")).toEqual([conv.id]);
-    expect(timeline.get(queued.id)).toMatchObject({
-      status: "failed",
-      text: "restarted",
-      data: { code: "restart" },
+    timeline.finish(b1.id, { status: "done", text: "finished" });
+    expect(timeline.memberActivity(conv.id).get(bob.id)).toEqual({
+      status: "waiting_for_input",
+      activeReplyId: b2.id,
     });
-    expect(timeline.get(done.id)).toMatchObject({
-      status: "done",
-      text: "fine",
-    });
-    expect(timeline.get(user.id)?.status).toBe("done");
-    expect(timeline.failInterrupted("again")).toEqual([]);
+    timeline.finish(b2.id, { status: "done", text: "finished" });
+    expect(timeline.memberActivity(conv.id).has(bob.id)).toBe(false);
   });
 
   it("a reply outlives its agent, which leaves the conversation", () => {
@@ -458,33 +449,6 @@ describe("conversations", () => {
       machineId: project.machineId,
       lastSeq: 5,
     });
-  });
-
-  it("find a private chat by agent and project, and put away an agent's chats", () => {
-    const { conversations, agents, project } = stores();
-    const a = agents.create({ name: "A" });
-    const b = agents.create({ name: "B" });
-    const chat = conversations.create({
-      projectId: project.id,
-      kind: "direct",
-      name: "A",
-      agentIds: [a.id],
-    });
-    const group = conversations.create({
-      projectId: project.id,
-      kind: "group",
-      name: "g",
-      agentIds: [a.id, b.id],
-    });
-    expect(conversations.directOf(project.id, a.id)?.id).toBe(chat.id);
-    expect(conversations.directOf(project.id, b.id)).toBeUndefined();
-    expect(conversations.archiveDirectOf(a.id)).toEqual([chat.id]);
-    expect(conversations.get(chat.id)?.archived).toBe(true);
-    expect(conversations.get(group.id)?.archived).toBe(false);
-    expect(conversations.archiveDirectOf(a.id)).toEqual([]);
-    conversations.renameDirect(project.id, "Ada");
-    expect(conversations.get(chat.id)?.name).toBe("Ada");
-    expect(conversations.get(group.id)?.name).toBe("g");
   });
 
   it("clear their own steward when the steward is deleted", () => {

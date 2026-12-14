@@ -1,12 +1,13 @@
 import type {
+  ArtifactRef,
   MessageStatus,
   MessageView,
   PromptImage,
+  RuntimeRelease,
   SendResult,
-  SteerHeldResult,
 } from "@eta/client-contracts";
 import type { KernelModels, KernelTool } from "@eta/core";
-import type { AskObserver } from "@eta/harness";
+import type { AskObserver, ImageLimits } from "@eta/harness";
 import type { ManagedSession, SessionMeta, SessionsService } from "@eta/server";
 import type { SshTransport } from "@eta/ssh";
 /**
@@ -29,32 +30,48 @@ import type { SshTransport } from "@eta/ssh";
  * steer it) and the chains. Everything else is a read of the database.
  */
 import type { Database } from "bun:sqlite";
-import type { AgentRecord, AgentStore } from "../agents/store";
+import type { AgentInput, AgentRecord, AgentStore } from "../agents/store";
+import type { ChannelFile } from "../channels/adapter";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { AttachmentRecord, AttachmentStore } from "./attachments";
-import type { SessionHandle, SessionPlace, SessionSettings } from "./places";
+import type { RunUsageSink, SessionHandle, SessionPlace } from "./places";
+import type { ConversationPolicies } from "./policy";
 import type { ConversationRecord, ConversationStore } from "./store";
 import type { Timeline } from "./timeline";
 import { homedir } from "node:os";
+import {
+  captainOutcomeOperationId,
+  captainProposalOf,
+  isCaptainOutcome,
+  isCaptainReview,
+  isExternalRuntime,
+} from "@eta/client-contracts";
+import { heldFor } from "@eta/client-contracts/routing";
 import { kernelOn } from "@eta/core";
 import { lastSeq, LinkError, listen } from "@eta/daemon";
-import { parseModelId } from "@eta/server";
+import { imageLimitsFor } from "@eta/harness";
+import { externalAgentProjectError } from "../agents/bounds";
 import { explainRunError, missingModel } from "../agents/model";
 import { heldIn } from "../session-owner";
 import { viewOf as attachmentView } from "./attachments";
 import { briefing } from "./briefing";
+import { readOutgoing } from "./outgoing";
 import { LocalPlace, messageOf } from "./places";
-import {
-  judgeMention,
-  resolveNamed,
-  routeUserMessage,
-  WAKE_BUDGET,
-} from "./routing";
+import { judgeMention, resolveNamed, WAKE_BUDGET } from "./routing";
 import { conversationTools } from "./tools";
 
 /** What a reply says when the process died under it. */
 export const RESTART_TEXT = "The server restarted before this reply finished.";
+/** What a reply that was being stopped when the server went says about it. */
+export const RESTART_STOP_NOTE =
+  "The server restarted while this reply was being stopped, so it was stopped here.";
+
+/**
+ * How long a run is given to end once it was told to stop. After that the reply is the user's:
+ * it ends as stopped, and whatever the run says later is not written.
+ */
+const STOP_GRACE_MS = 5_000;
 
 /** One wake, as a feature that wants to act around its run sees it. */
 export interface RunInfo {
@@ -76,6 +93,11 @@ export interface RunInfo {
  * can fail a reply: an error is reported and the run goes on as if the hook had nothing to say.
  */
 export interface RunHooks {
+  /**
+   * The reply's run is starting. Not waited for. Every run that starts ends with `afterRun`
+   * (unlike `beforeRun`, a stop that came while that hook asked ends the wake before this one).
+   */
+  started?: (run: RunInfo) => void;
   /** Words put ahead of the briefing for this run. Waited for, so it must be quick. */
   beforeRun?: (
     run: RunInfo,
@@ -92,6 +114,17 @@ export interface RunHooks {
  */
 export function combineRunHooks(hooks: readonly RunHooks[]): RunHooks {
   return {
+    started: (run) => {
+      const failed: unknown[] = [];
+      for (const hook of hooks) {
+        try {
+          hook.started?.(run);
+        } catch (error) {
+          failed.push(error);
+        }
+      }
+      if (failed.length > 0) throw failed[0];
+    },
     beforeRun: async (run) => {
       const words = (
         await Promise.all(hooks.map((hook) => hook.beforeRun?.(run)))
@@ -112,6 +145,29 @@ export function combineRunHooks(hooks: readonly RunHooks[]): RunHooks {
 
 export interface EngineOptions {
   runHooks?: RunHooks | undefined;
+  /** What a run of this process's sessions on an external runtime used (`places.ts`). */
+  runUsage?: RunUsageSink | undefined;
+  /**
+   * A file an agent sent with `send_file`, to be passed on to the chat the turn came from. Says in
+   * a sentence what became of it (sent, or why not), which is the tool's result for the agent.
+   */
+  channelFile?:
+    | ((input: {
+        replyId: string;
+        conversationId: string;
+        /** The message of the conversation the file is attached to. */
+        messageId: string;
+        file: ChannelFile;
+        caption: string;
+      }) => Promise<string>)
+    | undefined;
+  /**
+   * A message has become a message of the conversation: it was written and no lane was busy, or it
+   * was held and has now reached one. Told for every author (the host decides which it cares
+   * about), once per message, and never for a held one while it waits. Not waited for, and it
+   * cannot fail the send: an error is reported.
+   */
+  messaged?: ((message: MessageView) => void | Promise<void>) | undefined;
   /** What an agent's plugins add to the stamp of its sessions: a change reopens them. */
   pluginStamp?: ((agent: AgentRecord) => string) | undefined;
   /** Look at the plugins on disk again; waited for before a session is brought in line. */
@@ -130,6 +186,8 @@ export interface EngineOptions {
   machines: MachineStore;
   projects: ProjectStore;
   conversations: ConversationStore;
+  /** What each kind of conversation does differently: who a message goes to, what an agent is told. */
+  policies: ConversationPolicies;
   timeline: Timeline;
   /** The files people attach to messages. */
   attachments: AttachmentStore;
@@ -140,12 +198,25 @@ export interface EngineOptions {
   /** Say that product state moved: these conversations, or all of them. */
   changed: (conversations?: readonly string[] | "all") => void;
   warn: (message: string) => void;
+  /** How long a run told to stop has before its reply is stopped without it; 5 seconds. */
+  stopGraceMs?: number | undefined;
 }
 
 /** A reply that is running: which session runs it, to stop it or to join it. */
 interface Running {
   replyId: string;
   handle: SessionHandle;
+  /** Who runs it and where, for the words a reply that is stopped without its run says. */
+  agent: string;
+  machine: { id: string; name: string; remote: boolean };
+  /** Settles when the run itself has ended, however it ended. */
+  ended: Promise<void>;
+  /** Stop waiting for the run: its reply is over, whatever the run does. */
+  release: () => void;
+  /** The end of the wait for a run that was told to stop. */
+  deadline?: ReturnType<typeof setTimeout> | undefined;
+  /** Artifacts published during this reply, persisted onto `data.artifacts` when finishing. */
+  artifacts: ArtifactRef[];
 }
 
 export class Engine {
@@ -154,6 +225,7 @@ export class Engine {
   readonly #machines: MachineStore;
   readonly #projects: ProjectStore;
   readonly #conversations: ConversationStore;
+  readonly #policies: ConversationPolicies;
   readonly #timeline: Timeline;
   readonly #attachments: AttachmentStore;
   readonly #shell: EngineOptions["shell"];
@@ -161,17 +233,27 @@ export class Engine {
   readonly #changed: EngineOptions["changed"];
   readonly #warn: (message: string) => void;
   readonly #hooks: RunHooks;
+  readonly #channelFile: EngineOptions["channelFile"];
+  readonly #messaged: EngineOptions["messaged"];
   readonly #local: LocalPlace;
   readonly #remote: SessionPlace | undefined;
   readonly #pluginStamp: EngineOptions["pluginStamp"];
   readonly #pluginsRead: EngineOptions["pluginsRead"];
   readonly #sessionStamp: EngineOptions["sessionStamp"];
+  readonly #stopGraceMs: number;
 
   #closing = false;
   /** Replies waiting their turn on a participant's session, by `conversation:agent`. */
   readonly #chains = new Map<string, Promise<unknown>>();
+  /** Agent edits and wakes share one settings update at a time on each session. */
+  readonly #configuring = new Map<string, Promise<void>>();
   /** The reply each participant's session is running right now. */
   readonly #running = new Map<string, Running>();
+  /**
+   * Runs whose reply was stopped without them, by `conversation:agent`: they may still be going on
+   * the session, and the next run there waits for them a moment first.
+   */
+  readonly #leftover = new Map<string, Promise<void>>();
   /** What each open session was opened with, to know when it has to be opened again. */
   readonly #opened = new Map<string, string>();
   /** What each session made away from its project's machine is told about that, by `conversation:agent`. */
@@ -183,6 +265,7 @@ export class Engine {
     this.#machines = options.machines;
     this.#projects = options.projects;
     this.#conversations = options.conversations;
+    this.#policies = options.policies;
     this.#timeline = options.timeline;
     this.#attachments = options.attachments;
     this.#shell = options.shell;
@@ -190,13 +273,20 @@ export class Engine {
     this.#changed = options.changed;
     this.#warn = options.warn;
     this.#hooks = options.runHooks ?? {};
+    this.#channelFile = options.channelFile;
+    this.#messaged = options.messaged;
     this.#remote = options.remote;
     this.#pluginStamp = options.pluginStamp;
     this.#pluginsRead = options.pluginsRead;
     this.#sessionStamp = options.sessionStamp;
+    this.#stopGraceMs = options.stopGraceMs ?? STOP_GRACE_MS;
+    options.remote?.onLost?.((machineId, reason) =>
+      this.#machineLost(machineId, reason),
+    );
     this.#local = new LocalPlace({
       opened: this.#opened,
       warn: options.warn,
+      usage: options.runUsage,
     });
   }
 
@@ -212,7 +302,10 @@ export class Engine {
    */
   async detach(): Promise<void> {
     this.#closing = true;
-    for (const running of this.#running.values()) running.handle.abort();
+    for (const running of this.#running.values()) {
+      clearTimeout(running.deadline);
+      running.handle.abort();
+    }
     await Promise.allSettled([...this.#chains.values()]);
     this.#local.detach();
   }
@@ -246,13 +339,19 @@ export class Engine {
   }
 
   /**
-   * The machine an agent's sessions in a project are made on: its own, when it is pinned to one
-   * that is still here, else the project's.
+   * The machine an agent's sessions in a project are made on: external runtimes use only their
+   * pinned machine and never fall back to the project's; built-in `"eta"` agents use their pinned
+   * machine when set, else the project's.
    */
   machineFor(
     agent: AgentRecord,
     projectMachineId: string,
   ): MachineRecord | undefined {
+    if (isExternalRuntime(agent.runtime)) {
+      return agent.machineId === null
+        ? undefined
+        : this.#machines.get(agent.machineId);
+    }
     const pinned =
       agent.machineId === null
         ? undefined
@@ -350,19 +449,36 @@ export class Engine {
         return undefined;
       }
     };
+    let runEnded!: () => void;
+    const over = new Promise<void>((resolve) => (runEnded = resolve));
     const offStart = on("turn:start", () => {
       offStart();
       // A reply of the engine's took the session meanwhile: what the run says is that reply's.
       if (this.#running.has(key)) return;
       row = write("working");
       if (row === undefined) return;
-      this.#running.set(key, { replyId: row.id, handle });
+      const machine = this.#machines.primary();
+      this.#running.set(key, {
+        replyId: row.id,
+        handle,
+        agent: this.#agents.get(agentId)?.name ?? "The agent",
+        machine: {
+          id: machine?.id ?? "",
+          name: machine?.name ?? "",
+          remote: false,
+        },
+        ended: over,
+        // Nothing waits for this run: the end below finds its row already over.
+        release: () => undefined,
+        artifacts: [],
+      });
       this.#changed([conversationId]);
     });
     const offEnd = on("turn:run-end", ({ status, error }) => {
       offStart();
       offEnd();
       heard.stop();
+      runEnded();
       if (row === undefined) {
         if (status === "failed" && !this.#running.has(key)) {
           write("failed", error ?? "The run failed.");
@@ -370,11 +486,17 @@ export class Engine {
         }
         return;
       }
-      if (this.#running.get(key)?.replyId === row.id) this.#running.delete(key);
+      const mine = this.#running.get(key);
+      const published = mine?.replyId === row.id ? mine.artifacts : [];
+      if (mine?.replyId === row.id) {
+        clearTimeout(mine.deadline);
+        this.#running.delete(key);
+      }
       const said = heard.said();
       const ended = {
         ...row.data,
         ...(said.activity.length === 0 ? {} : { activity: said.activity }),
+        ...(published.length === 0 ? {} : { artifacts: published }),
       };
       this.#timeline.finish(
         row.id,
@@ -393,6 +515,30 @@ export class Engine {
             },
       );
       this.#changed([conversationId]);
+    });
+  }
+
+  /** Record an artifact published during the agent's active chat reply in `conversationId`. */
+  artifactPublished(
+    conversationId: string,
+    agentId: string,
+    artifact: { artifactId: string; title: string; version: number },
+  ): void {
+    const running = this.#running.get(keyOf(conversationId, agentId));
+    if (running === undefined) return;
+    if (
+      running.artifacts.some(
+        (entry) =>
+          entry.artifactId === artifact.artifactId &&
+          entry.version === artifact.version,
+      )
+    )
+      return;
+    running.artifacts.push({
+      id: `${running.replyId}:artifact:${artifact.artifactId}:${artifact.version}`,
+      artifactId: artifact.artifactId,
+      title: artifact.title,
+      version: artifact.version,
     });
   }
 
@@ -443,6 +589,14 @@ export class Engine {
     /** The machine the task's project is on, when the session is made on another one. */
     awayFrom?: MachineRecord | undefined;
   }): Promise<SessionHandle> {
+    if (
+      isExternalRuntime(input.agent.runtime) &&
+      (input.agent.machineId === null ||
+        input.machine.id !== input.agent.machineId)
+    )
+      throw new Error(
+        `${input.agent.name} runs on ${input.agent.runtime} and may only run on its pinned machine`,
+      );
     const unset = missingModel(input.agent);
     if (unset !== undefined) throw new Error(unset);
     const place = this.#placeOf(input.machine);
@@ -466,6 +620,21 @@ export class Engine {
     });
   }
 
+  /**
+   * Let a session's idle runtime process go where it lives (`SessionPlace.release`): a task's run
+   * that parked on an external wait does not hold a Claude Code or an ACP agent up while it waits.
+   * The session stays, and `openRunSession` with it as `existing` resumes it.
+   */
+  async releaseSession(
+    sessionId: string,
+    machine: MachineRecord,
+  ): Promise<RuntimeRelease> {
+    const place = this.#placeOf(machine);
+    if (place === undefined)
+      throw new Error(`Sessions cannot run on ${machine.name}.`);
+    return await place.release(sessionId, machine);
+  }
+
   #placeOf(machine: MachineRecord): SessionPlace | undefined {
     return machine.kind === "primary"
       ? this.#local
@@ -487,80 +656,13 @@ export class Engine {
    */
   recall(conversationId: string, messageId: string): boolean {
     this.#requireConversation(conversationId);
-    const recalled = this.#timeline.recall(messageId);
+    const recalled = this.#db.transaction(() => {
+      if (!this.#timeline.recall(conversationId, messageId)) return false;
+      this.#attachments.unclaim({ conversationId }, messageId);
+      return true;
+    })();
     if (recalled) this.#changed([conversationId]);
     return recalled;
-  }
-
-  /**
-   * Put a held message into the turns in flight, as if it had been sent with `steer`. One step on
-   * the host rather than a recall and a send from the client: the check that it is still held and
-   * taking it out of the queue are one transaction (`Timeline.steerOut`), so a lane that read it
-   * first makes this a no-op instead of a second copy of the words.
-   *
-   * The agents it joins are the ones it was waiting for (`data.woke`) that have a turn to join.
-   * None of them (a turn being stopped, a lane between replies) leaves it held. A join that fails
-   * because the turn ended under it gets a reply of its own, as `send` does.
-   */
-  async steerHeld(
-    conversationId: string,
-    messageId: string,
-  ): Promise<SteerHeldResult> {
-    const conversation = this.#requireConversation(conversationId);
-    const row = this.#timeline.get(messageId);
-    const none = { conversationId, joined: [], replies: [], dropped: [] };
-    // Another conversation's message is a wrong call, not one a lane got to first.
-    if (row !== undefined && row.conversationId !== conversationId)
-      throw new Error(`no message ${messageId} in this conversation`);
-    if (row === undefined || row.data.held === undefined)
-      return { ...none, steered: false, reason: "taken" };
-    const waitingFor = Array.isArray(row.data.woke)
-      ? (row.data.woke as string[])
-      : [];
-    const joining = waitingFor.filter((agentId) =>
-      this.#joinable(conversationId, agentId),
-    );
-    if (joining.length === 0)
-      return { ...none, steered: false, reason: "idle" };
-    const out = this.#timeline.steerOut(messageId, joining);
-    if (out === undefined) return { ...none, steered: false, reason: "taken" };
-    this.#changed([conversationId]);
-
-    const joined: string[] = [];
-    const replies: MessageView[] = [];
-    for (const agentId of joining) {
-      try {
-        await this.#join(conversation, agentId, out.message);
-        joined.push(agentId);
-      } catch (error) {
-        this.#warn(`[eta] could not steer ${agentId}: ${String(error)}`);
-        replies.push(
-          this.#timeline.queueReply(conversationId, agentId, out.message),
-        );
-      }
-    }
-    if (joined.length !== joining.length) {
-      this.#timeline.setData(messageId, {
-        ...out.message.data,
-        woke: [
-          ...(out.message.data.woke as string[]),
-          ...replies.map((reply) => reply.agentId!),
-        ],
-        joined,
-      });
-    }
-    for (const reply of replies)
-      this.#schedule(conversationId, reply.agentId!, reply.id);
-    this.#changed([conversationId]);
-    return {
-      conversationId,
-      steered: joined.length > 0,
-      ...(joined.length > 0 ? {} : { reason: "ended" as const }),
-      joined,
-      message: this.#timeline.get(messageId)!,
-      replies: replies.map((reply) => this.#timeline.get(reply.id)!),
-      dropped: out.dropped,
-    };
   }
 
   async send(input: {
@@ -598,11 +700,35 @@ export class Engine {
     data?: Readonly<Record<string, unknown>> | undefined;
     mentions: readonly string[];
     mode: "queue" | "steer";
+    /**
+     * A non-held message or card whose turns this one is put into (`ConversationArgs["send"]["into"]`):
+     * it goes to every agent answering that target right now, whatever `mentions` and `mode` say,
+     * and is recorded as `data.into`. With nobody answering it any more, it is sent as `mentions`
+     * and `mode: "queue"` would have it, without the mark.
+     */
+    into?: string | undefined;
     clientId?: string | undefined;
     /** Ids of files uploaded to this conversation (`AttachmentStore.receive`). */
     attachments?: readonly string[] | undefined;
   }): Promise<SendResult> {
     const conversation = this.#requireConversation(input.conversationId);
+    let into: string | undefined;
+    let { mentions, mode } = input;
+    if (input.into !== undefined) {
+      const target = this.#timeline.get(input.into);
+      if (
+        target === undefined ||
+        target.conversationId !== conversation.id ||
+        target.data.held !== undefined
+      )
+        throw new Error(`no message ${input.into} in this conversation`);
+      const answering = this.answering(conversation.id, target.id);
+      if (answering.length > 0) {
+        into = target.id;
+        mentions = answering;
+        mode = "steer";
+      } else mode = "queue";
+    }
     const text = input.text.trim();
     if (text === "" && (input.attachments?.length ?? 0) === 0)
       throw new Error("conversations.send needs text (or an attachment)");
@@ -622,7 +748,7 @@ export class Engine {
 
     const id = input.clientId ?? crypto.randomUUID();
     const files = this.#attachments.check(
-      conversation.id,
+      { conversationId: conversation.id },
       input.attachments ?? [],
     );
     const planned: { agentId: string; join: boolean }[] = [];
@@ -630,22 +756,27 @@ export class Engine {
     let message!: MessageView;
     let nobody = false;
     this.#db.transaction(() => {
-      const routing = routeUserMessage({
-        kind: conversation.kind,
+      const routing = this.#policies.of(conversation.kind).route({
         members: this.#conversations
           .participants(conversation.id)
           .map((participant) => participant.agentId),
-        mentions: input.mentions,
+        mentions,
         steward: conversation.stewardId,
       });
       nobody = routing.targets.length === 0;
       for (const agentId of routing.targets) {
         planned.push({
           agentId,
-          join:
-            input.mode === "steer" && this.#joinable(conversation.id, agentId),
+          join: mode === "steer" && this.#joinable(conversation.id, agentId),
         });
       }
+      // A plain steer (`/steer`, the TUI's Tab) is drawn where an Insert is: in the message whose
+      // turns it joins.
+      if (into === undefined && (input.author ?? "user") === "user")
+        into = this.#insertTarget(
+          conversation.id,
+          planned.filter((p) => p.join).map((p) => p.agentId),
+        );
       /*
        * A message nobody can take yet is not a message of the conversation yet: every target still
        * has a reply of its own in flight, so nothing would read it until one of them finished. It
@@ -653,13 +784,15 @@ export class Engine {
        * turns it into a message. Sending two in a row while the first is unanswered used to put
        * both in the transcript and leave the second one unrecallable.
        */
+      // The client tells it the same way as it sends (`heldFor`), and shows the message queued.
       const held =
-        planned.length > 0 &&
-        planned.every(
-          (target) =>
-            !target.join &&
-            this.#chains.has(keyOf(conversation.id, target.agentId)),
-        );
+        heldFor(
+          routing.targets,
+          (agentId) =>
+            !planned.some(
+              (target) => target.agentId === agentId && target.join,
+            ) && this.#chains.has(keyOf(conversation.id, agentId)),
+        ).length > 0;
       message = this.#timeline.append({
         id,
         conversationId: conversation.id,
@@ -677,6 +810,7 @@ export class Engine {
           ...(held ? { held: true } : {}),
           woke: planned.filter((p) => !p.join).map((p) => p.agentId),
           joined: planned.filter((p) => p.join).map((p) => p.agentId),
+          ...(into === undefined ? {} : { into }),
           // Where the sender's folded pastes sit in `text`, kept as sent (see `send`'s input).
           ...(input.blocks && input.blocks.length > 0
             ? { blocks: input.blocks }
@@ -714,8 +848,12 @@ export class Engine {
       }
     }
     if (joined.length !== planned.filter((p) => p.join).length) {
+      // Joined by some, it stays in the message it was put into and the replies of the rest come
+      // after it. Joined by none, it is not part of that message any more:
+      // it reads as its own message, with its replies under it.
+      const { into: _into, ...rest } = message.data;
       this.#timeline.setData(message.id, {
-        ...message.data,
+        ...(joined.length > 0 ? message.data : rest),
         woke: replies.map((reply) => reply.agentId),
         joined,
       });
@@ -727,6 +865,9 @@ export class Engine {
     for (const reply of replies)
       this.#schedule(conversation.id, reply.agentId!, reply.id);
 
+    // A held message is told when a lane takes it (`#execute`), not now.
+    const written = this.#timeline.get(message.id)!;
+    if (written.data.held === undefined) this.#tellMessaged(written);
     this.#changed([conversation.id]);
     return {
       message: this.#timeline.get(message.id)!,
@@ -734,6 +875,123 @@ export class Engine {
       joined,
       nobody,
     };
+  }
+
+  /**
+   * The agents answering a message or card right now, with a turn that can be steered: their reply
+   * in flight answers `targetId` directly, through an @mention chain or `data.into` chain, through
+   * a proposal's `captainOutcome` row, or directly as the reply row itself, in wake order.
+   */
+  answering(conversationId: string, targetId: string): string[] {
+    const target = this.#timeline.get(targetId);
+    if (
+      target === undefined ||
+      target.conversationId !== conversationId ||
+      target.data.held !== undefined
+    )
+      return [];
+    const targetProposalOpId = captainProposalOf(target)?.operationId;
+    const seen = new Set<string>();
+    const agents: string[] = [];
+    for (const reply of this.#timeline.active(conversationId)) {
+      if (
+        reply.agentId === null ||
+        seen.has(reply.agentId) ||
+        this.#running.get(keyOf(conversationId, reply.agentId))?.replyId !==
+          reply.id ||
+        !this.#joinable(conversationId, reply.agentId)
+      )
+        continue;
+      const directOrRoot =
+        reply.replyToId === target.id ||
+        reply.rootMessageId === target.id ||
+        this.#followInto(
+          reply.rootMessageId === null
+            ? undefined
+            : this.#timeline.get(reply.rootMessageId),
+        )?.id === target.id;
+      const directReply = reply.id === target.id;
+      let proposalOutcome = false;
+      if (targetProposalOpId !== undefined) {
+        const trigger =
+          reply.replyToId === null
+            ? undefined
+            : this.#timeline.get(reply.replyToId);
+        const root =
+          reply.rootMessageId === null
+            ? undefined
+            : this.#timeline.get(reply.rootMessageId);
+        proposalOutcome =
+          (trigger !== undefined &&
+            captainOutcomeOperationId(trigger) === targetProposalOpId) ||
+          (root !== undefined &&
+            captainOutcomeOperationId(root) === targetProposalOpId);
+      }
+      if (!directOrRoot && !directReply && !proposalOutcome) continue;
+      seen.add(reply.agentId);
+      agents.push(reply.agentId);
+    }
+    return agents;
+  }
+
+  #followInto(row: MessageView | undefined): MessageView | undefined {
+    let cur = row;
+    for (let hops = 0; hops < 4 && typeof cur?.data.into === "string"; hops++) {
+      const next = this.#timeline.get(cur.data.into);
+      if (next === undefined || next.id === cur.id) break;
+      cur = next;
+    }
+    return cur;
+  }
+
+  /**
+   * The visible anchor a steer into `agentIds`' turns is drawn in (`data.into`), as an Insert from
+   * that row's popover is: the visible user message, `<captain-review>` card, or `captain_proposal`
+   * card each turn answers (falling back to the reply row itself when no visible prompt exists).
+   * A root that was itself drawn in another row stands for that one. Turns answering different
+   * anchors put it in the latest of them: the one nearest where it was written, so it does not jump
+   * up the transcript (or out of the loaded part of it).
+   */
+  #insertTarget(
+    conversationId: string,
+    agentIds: readonly string[],
+  ): string | undefined {
+    let target: MessageView | undefined;
+    for (const agentId of agentIds) {
+      const running = this.#running.get(keyOf(conversationId, agentId));
+      const reply =
+        running === undefined ? undefined : this.#timeline.get(running.replyId);
+      if (reply === undefined || reply.conversationId !== conversationId)
+        continue;
+      const root = this.#followInto(
+        reply.rootMessageId == null
+          ? undefined
+          : this.#timeline.get(reply.rootMessageId),
+      );
+      let anchor: MessageView = reply;
+      if (
+        root !== undefined &&
+        root.conversationId === conversationId &&
+        root.data.held === undefined
+      ) {
+        if (
+          root.author === "user" ||
+          isCaptainReview(root) ||
+          captainProposalOf(root) !== undefined
+        )
+          anchor = root;
+        else if (isCaptainOutcome(root)) {
+          const opId = captainOutcomeOperationId(root);
+          const proposal =
+            opId === undefined
+              ? undefined
+              : this.#timeline.proposalRowOf(conversationId, opId);
+          anchor = proposal ?? reply;
+        }
+      }
+      if (target === undefined || anchor.seq > target.seq) target = anchor;
+    }
+    return target?.id;
   }
 
   /** Whether there is a turn to steer: the member's reply is running, and is not being stopped. */
@@ -888,6 +1146,189 @@ export class Engine {
     };
   }
 
+  /**
+   * A message the host writes in an agent's name from outside the conversation (a task's result),
+   * naming `mentions` and waking `wake` of them: each woken member answers it in the conversation,
+   * in its own session there, told everything it has not seen yet. It is its own root, so what the
+   * woken members mention among themselves has a wake budget of its own. Members who left are not
+   * woken. Returns the row and whom it woke.
+   */
+  postFrom(input: {
+    conversationId: string;
+    agentId: string;
+    text: string;
+    mentions: readonly string[];
+    wake: readonly string[];
+    data: Record<string, unknown>;
+    /** Merged into `data` only when the row woke someone (what a wake budget counts). */
+    wokeData?: Record<string, unknown> | undefined;
+  }): { message: MessageView; woke: string[] } {
+    const members = new Set(
+      this.#conversations
+        .participants(input.conversationId)
+        .map((participant) => participant.agentId),
+    );
+    const woke = [...new Set(input.wake)].filter(
+      (id) => id !== input.agentId && members.has(id),
+    );
+    const replies: MessageView[] = [];
+    let message!: MessageView;
+    this.#db.transaction(() => {
+      const id = crypto.randomUUID();
+      message = this.#timeline.append({
+        id,
+        conversationId: input.conversationId,
+        kind: "message",
+        author: "agent",
+        agentId: input.agentId,
+        text: input.text,
+        mentions: input.mentions,
+        rootMessageId: id,
+        data: {
+          ...input.data,
+          ...(woke.length > 0 ? input.wokeData : {}),
+          woke,
+        },
+      });
+      for (const agentId of woke)
+        replies.push(
+          this.#timeline.queueReply(input.conversationId, agentId, message),
+        );
+    })();
+    for (const reply of replies)
+      this.#schedule(input.conversationId, reply.agentId!, reply.id);
+    this.#changed([input.conversationId]);
+    return { message, woke };
+  }
+
+  /**
+   * A file an agent hands to the user (`send_file`): written into the conversation as a message of
+   * the agent's, with the file as its attachment, and passed on to the chat the turn came from when
+   * there is one. Throws a sentence for the agent when the file cannot be sent. Only files on this
+   * machine can; a relative path is read from the project's directory when the agent works in it.
+   */
+  async sendFile(input: {
+    conversationId: string;
+    agentId: string;
+    path: string;
+    caption: string;
+  }): Promise<string> {
+    const running = this.#running.get(
+      keyOf(input.conversationId, input.agentId),
+    );
+    const reply =
+      running === undefined ? undefined : this.#timeline.get(running.replyId);
+    if (running === undefined || reply === undefined)
+      throw new Error(
+        "You can only send a file while you are answering a message.",
+      );
+    if (running.machine.remote)
+      throw new Error(
+        `You run on ${running.machine.name}, not on the machine eta runs on: send_file can only send files from the eta machine.`,
+      );
+    const conversation = this.#requireConversation(input.conversationId);
+    const project = this.#projects.get(conversation.projectId);
+    // The agent works in the project's directory only when its session is on the project's machine.
+    const here =
+      project !== undefined &&
+      project.machineId === running.machine.id &&
+      this.#machines.get(project.machineId)?.kind === "primary";
+    const file = await readOutgoing({
+      path: input.path,
+      base: here ? project.path : undefined,
+    });
+    const caption = input.caption.trim();
+    const saved = await this.#attachments.save(
+      { conversationId: conversation.id },
+      file,
+    );
+    let messageId = "";
+    this.#db.transaction(() => {
+      const message = this.#timeline.append({
+        conversationId: conversation.id,
+        kind: "message",
+        author: "agent",
+        agentId: input.agentId,
+        text: caption,
+        rootMessageId: reply.rootMessageId,
+        data: { attachments: [saved] },
+      });
+      messageId = message.id;
+      this.#attachments.claim([saved.id], message.id);
+    })();
+    this.#changed([conversation.id]);
+    const chat =
+      this.#channelFile === undefined
+        ? "Not sent to a chat app: this turn was not started by a message from one."
+        : await this.#channelFile({
+            replyId: running.replyId,
+            conversationId: conversation.id,
+            messageId,
+            file: { ...file, name: saved.name },
+            caption,
+          });
+    return `${saved.name} is in the conversation. ${chat}`;
+  }
+
+  /**
+   * An image of this conversation for the `read_image` tool. `ref` is an attachment id or the
+   * path the agent was told, which starts with the id; only this conversation's files can be named.
+   */
+  async image(
+    conversationId: string,
+    agentId: string,
+    ref: string,
+  ): Promise<{ mime: string; dataBase64: string }> {
+    const running = this.#running.get(keyOf(conversationId, agentId));
+    const limits =
+      running === undefined
+        ? "unknown"
+        : await this.#imageLimits(running.handle);
+    if (typeof limits === "string")
+      throw new Error(
+        limits === "unknown"
+          ? "Eta cannot tell whether the model you run on supports images."
+          : "The model you run on does not support images.",
+      );
+    const id = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.exec(
+      ref.split(/[\\/]/).pop()!,
+    )?.[0];
+    const record = id === undefined ? undefined : this.#attachments.get(id);
+    if (record === undefined || record.conversationId !== conversationId)
+      throw new Error(`No such attachment in this conversation: ${ref}`);
+    return await this.#attachments.image(record, limits);
+  }
+
+  /** Read the timeline of the room this agent belongs to. */
+  history(
+    conversationId: string,
+    agentId: string,
+    beforeSeq?: number,
+    limit = 50,
+  ): string {
+    this.#requireConversation(conversationId);
+    if (
+      !this.#conversations
+        .participants(conversationId)
+        .some((member) => member.agentId === agentId)
+    )
+      throw new Error("You are no longer a member of this conversation.");
+    const page = this.#timeline.page(conversationId, beforeSeq, limit);
+    return JSON.stringify({
+      messages: page.messages.map((row) => ({
+        seq: row.seq,
+        author:
+          row.author === "agent"
+            ? (this.#agents.get(row.agentId ?? "")?.name ?? "(deleted)")
+            : row.author,
+        text: row.text,
+        status: row.status,
+      })),
+      hasMore: page.hasMore,
+      ...(page.hasMore ? { nextBeforeSeq: page.messages[0]!.seq } : {}),
+    });
+  }
+
   /** The room an agent is in, as the `conversation_info` tool tells it. */
   describe(conversationId: string, me: string): string {
     const conversation = this.#requireConversation(conversationId);
@@ -902,16 +1343,39 @@ export class Engine {
       ].filter((mark) => mark !== undefined);
       return marks.length === 0 ? name : `${name} (${marks.join(", ")})`;
     });
+    const described = this.#policies
+      .of(conversation.kind)
+      .describe(conversation);
     return [
-      `Conversation: ${conversation.name}${conversation.kind === "direct" ? " (a private chat with the user)" : ""}`,
+      `Conversation: ${conversation.name}${described.note === undefined ? "" : ` (${described.note})`}`,
       `Project: ${project === undefined ? "(gone)" : `${project.name}, at ${project.path}`}`,
-      `Goal: ${conversation.goal === "" ? "(not set)" : conversation.goal}`,
-      `Decided so far: ${conversation.decided === "" ? "(nothing yet)" : conversation.decided}`,
       `Members: ${members.join(", ")}`,
-      ...(conversation.kind === "group"
-        ? [stewardLine(steward, participants.length, this.#agents)]
-        : []),
+      ...described.lines,
     ].join("\n");
+  }
+
+  /* ------------------------------------------------------------- context */
+
+  /**
+   * Start every member's context over. After many compactions a session's context decays, and
+   * the way out is a new session. Refused while a reply is in flight: the run holds its session.
+   * What the members are told next is only what is said after this; settled team decisions live
+   * in the project's layered memory (`.eta/MEMORY.md` and `memory/topics/*.md`).
+   */
+  resetContext(conversationId: string): number {
+    this.#requireConversation(conversationId);
+    if (
+      this.#timeline.active(conversationId).length > 0 ||
+      [...this.#running.keys()].some((key) =>
+        key.startsWith(`${conversationId}:`),
+      )
+    )
+      throw new Error(
+        "a reply is still running here; stop it before clearing the context",
+      );
+    const released = this.#conversations.clearSessions(conversationId);
+    this.#changed([conversationId]);
+    return released.length;
   }
 
   /* ---------------------------------------------------------------- stop */
@@ -941,31 +1405,90 @@ export class Engine {
     if (touched.size > 0) this.#changed([...touched]);
   }
 
-  /**
-   * An agent's model or thinking level was edited: its sessions take the new ones, wherever they
-   * run, replacing whatever those sessions had been running on. A session that
-   * cannot be reached (its machine is offline) or is in the middle of a run is a warning: it
-   * keeps what it has.
-   */
-  async applySettings(
-    agentId: string,
-    settings: SessionSettings,
-  ): Promise<void> {
-    if (settings.model === undefined && settings.thinkingLevel === undefined)
-      return;
-    for (const sessionId of this.#conversations.sessionsOfAgent(agentId)) {
+  /** Save an agent edit and its pending session settings in one transaction. */
+  saveAgent(
+    before: AgentRecord,
+    patch: Partial<AgentInput>,
+    options: { reapplyModel?: boolean } = {},
+  ): { agent: AgentRecord; sessions: string[] } {
+    return this.#db.transaction(() => {
+      const agent = this.#agents.update(before.id, patch)!;
+      if (agent.runtime !== before.runtime) {
+        // The next wake opens sessions on the new runtime with its own settings.
+        this.#conversations.queueSessionSettings(agent.id, null);
+        return { agent, sessions: [] };
+      }
+      const modelChanged =
+        agent.model !== before.model || options.reapplyModel === true;
+      const levelChanged = agent.thinkingLevel !== before.thinkingLevel;
+      if (!modelChanged && !levelChanged) return { agent, sessions: [] };
+      this.#conversations.queueSessionSettings(agent.id, {
+        ...(modelChanged ? { model: agent.model } : {}),
+        ...(levelChanged ? { thinkingLevel: agent.thinkingLevel } : {}),
+      });
+      return { agent, sessions: this.#conversations.sessionsOfAgent(agent.id) };
+    })();
+  }
+
+  /** Idle sessions take an agent edit immediately. A wake retries what is still pending. */
+  async applySettings(sessions: readonly string[]): Promise<void> {
+    for (const sessionId of sessions) {
       const held = this.#conversations.ofSession(sessionId);
       const machine =
         held === undefined ? undefined : this.#machines.get(held.machineId);
       const place = machine === undefined ? undefined : this.#placeOf(machine);
-      if (machine === undefined || place === undefined) continue;
+      if (machine !== undefined && place !== undefined)
+        await this.#applyPendingSettings(sessionId, machine, place);
+    }
+  }
+
+  #applyPendingSettings(
+    sessionId: string,
+    machine: MachineRecord,
+    place: SessionPlace,
+  ): Promise<void> {
+    const previous = this.#configuring.get(sessionId) ?? Promise.resolve();
+    const configure = () => this.#configurePending(sessionId, machine, place);
+    const next = previous.then(configure, configure);
+    this.#configuring.set(sessionId, next);
+    return next.finally(() => {
+      if (this.#configuring.get(sessionId) === next)
+        this.#configuring.delete(sessionId);
+    });
+  }
+
+  async #configurePending(
+    sessionId: string,
+    machine: MachineRecord,
+    place: SessionPlace,
+  ): Promise<void> {
+    let pending = this.#conversations.pendingSessionSettings(sessionId);
+    while (pending !== undefined) {
+      const {
+        saved,
+        settings: { model, ...remaining },
+      } = pending;
       try {
-        await place.configure(sessionId, machine, settings);
+        if (model !== undefined) {
+          if (model !== null)
+            await place.configure(sessionId, machine, { model });
+        } else {
+          await place.configure(sessionId, machine, remaining);
+        }
+        // A failed thinking-level change should not replay a model switch that already worked.
+        this.#conversations.finishSessionSettings(
+          sessionId,
+          saved,
+          model === undefined ? {} : remaining,
+        );
       } catch (error) {
         this.#warn(
           `[eta] could not update session ${sessionId} to the edited agent: ${messageOf(error)}`,
         );
       }
+      pending = this.#conversations.pendingSessionSettings(sessionId);
+      // A busy session or an unreachable machine gets another chance on its next wake.
+      if (pending?.saved === saved) return;
     }
   }
 
@@ -978,23 +1501,151 @@ export class Engine {
 
   /**
    * A reply that has not started simply never will; one that is running is told to stop and ends
-   * as `stopped` when the run gives up. Stopping twice is not a second change.
+   * as `stopped` when the run gives up. The stop is the user's, not the run's: a run that has not
+   * ended within the grace, or whose machine could not be told, is let go of and its reply ends
+   * as stopped anyway, saying why. Stopping a reply that is already stopping does that at once.
    */
   #stopRow(row: MessageView): MessageView | undefined {
     if (row.status === "queued") {
       return this.#timeline.finish(row.id, { status: "stopped", text: "" });
     }
+    const running =
+      row.agentId === null
+        ? undefined
+        : this.#running.get(keyOf(row.conversationId, row.agentId));
+    const mine = running?.replyId === row.id ? running : undefined;
+    if (row.status === "stopping") {
+      return this.#letGo(
+        row.id,
+        "stop_unanswered",
+        mine === undefined ? undefined : unanswered(mine),
+      );
+    }
     if (row.status !== "working" && row.status !== "waiting_for_input")
       return undefined;
+    // Nothing runs it (its run is gone): there is nothing to wait for.
+    if (mine === undefined) return this.#letGo(row.id, "stop_unanswered");
     const stopping = this.#timeline.transition(
       row.id,
       ["working", "waiting_for_input"],
       "stopping",
     );
-    if (stopping !== undefined && row.agentId !== null) {
-      this.#running.get(keyOf(row.conversationId, row.agentId))?.handle.abort();
-    }
+    if (stopping === undefined) return undefined;
+    clearTimeout(mine.deadline);
+    mine.deadline = setTimeout(() => {
+      if (
+        this.#letGo(row.id, "stop_unanswered", unanswered(mine)) !== undefined
+      )
+        this.#changed([row.conversationId]);
+    }, this.#stopGraceMs);
+    mine.handle.stop().catch((error: unknown) => {
+      this.#warn(`[eta] could not stop ${mine.handle.id}: ${messageOf(error)}`);
+      const why = messageOf(error);
+      const note = `Could not tell ${mine.machine.name} to stop ${mine.agent} (${why}), so it was stopped here.`;
+      if (
+        this.#letGo(row.id, "stop_unreachable", note, { stopError: why }) !==
+        undefined
+      )
+        this.#changed([row.conversationId]);
+    });
     return stopping;
+  }
+
+  /**
+   * End a reply as stopped without waiting for its run any longer, and say why. The run, if there
+   * is one, is let go of: what it says later is not written, and the session's next run waits for
+   * it a moment before it starts. Undefined when the reply had already ended.
+   */
+  #letGo(
+    replyId: string,
+    code: string,
+    note?: string,
+    extra?: Record<string, unknown>,
+  ): MessageView | undefined {
+    const row = this.#timeline.get(replyId);
+    if (row === undefined) {
+      // Conversation/message may already have been cascade-deleted; still release any live run entry.
+      for (const [key, running] of this.#running) {
+        if (running.replyId !== replyId) continue;
+        clearTimeout(running.deadline);
+        this.#running.delete(key);
+        this.#leftover.set(key, running.ended);
+        void running.ended.then(() => {
+          if (this.#leftover.get(key) === running.ended)
+            this.#leftover.delete(key);
+        });
+        running.release();
+      }
+      return undefined;
+    }
+    const running =
+      row.agentId === null
+        ? undefined
+        : this.#running.get(keyOf(row.conversationId, row.agentId));
+    const published = running?.replyId === row.id ? running.artifacts : [];
+    const ended = this.#timeline.finish(replyId, {
+      status: "stopped",
+      text: row.text,
+      thinking: row.thinking,
+      data: {
+        ...row.data,
+        ...(published.length === 0 ? {} : { artifacts: published }),
+        ...extra,
+        code,
+        ...(note === undefined ? {} : { stopNote: note }),
+      },
+    });
+    if (ended !== undefined) this.#release(row);
+    return ended;
+  }
+
+  /** Stop waiting for the run of a reply that is over: the session's next run waits for it instead. */
+  #release(row: MessageView): void {
+    if (row.agentId === null) return;
+    const key = keyOf(row.conversationId, row.agentId);
+    const running = this.#running.get(key);
+    if (running?.replyId !== row.id) return;
+    clearTimeout(running.deadline);
+    this.#running.delete(key);
+    this.#leftover.set(key, running.ended);
+    void running.ended.then(() => {
+      if (this.#leftover.get(key) === running.ended) this.#leftover.delete(key);
+    });
+    running.release();
+  }
+
+  /**
+   * A machine's link went down: every reply running there ends now, saying so. One being stopped
+   * is stopped; one still working failed, since what it did there is unknown. What the machine may
+   * still be running is stopped when it is back (`RemotePlace`).
+   */
+  #machineLost(machineId: string, reason: string): void {
+    const touched = new Set<string>();
+    for (const running of [...this.#running.values()]) {
+      if (running.machine.id !== machineId) continue;
+      const row = this.#timeline.get(running.replyId);
+      if (row === undefined) continue;
+      const lost = `The link to ${running.machine.name} was lost (${reason})`;
+      if (row.status === "stopping") {
+        this.#letGo(row.id, "link_lost", `${lost}, so it was stopped here.`);
+      } else {
+        const failed = this.#timeline.finish(row.id, {
+          status: "failed",
+          text: `${lost} while this reply was running, so what it did there is unknown. Nothing was run again.`,
+          data: {
+            ...row.data,
+            ...(running.artifacts.length === 0
+              ? {}
+              : { artifacts: running.artifacts }),
+            code: "link_lost",
+          },
+        });
+        if (failed === undefined) continue;
+        this.#release(row);
+      }
+      touched.add(row.conversationId);
+    }
+    if (touched.size > 0) this.#changed([...touched]);
   }
 
   /* ---------------------------------------------------------------- running */
@@ -1019,9 +1670,17 @@ export class Engine {
     // Stopped before its turn, or gone with its conversation: nothing to run.
     if (reply === undefined || reply.status !== "queued") return;
     // The message this reply answers reached its lane, so it is a message now. Idempotent: a
-    // message that was never held is not `queued` and this touches nothing.
-    if (reply.rootMessageId !== null)
-      this.#timeline.deliver(reply.rootMessageId);
+    // message that was never held is not `queued` and this touches nothing. That is the message
+    // the reply was queued for (`replyToId`), not the thread's root: Captain's assignment sent from
+    // inside its own turn carries that turn's root, and delivering the root left it held for good.
+    const answered = reply.replyToId ?? reply.rootMessageId;
+    if (answered !== null) {
+      const held = this.#timeline.get(answered);
+      this.#timeline.deliver(answered);
+      // It became a message of the conversation just now; a replay or a second reply finds it delivered.
+      if (held?.data.held !== undefined)
+        this.#tellMessaged(this.#timeline.get(held.id)!);
+    }
     const { conversationId } = reply;
     const fail = (code: string, text: string): void => {
       this.#timeline.finish(replyId, {
@@ -1050,10 +1709,21 @@ export class Engine {
       project === undefined ? undefined : this.#machines.get(project.machineId);
     if (project === undefined || home === undefined)
       return fail("unavailable", "The conversation's project is gone.");
+    const boundProblem = externalAgentProjectError(
+      agent,
+      project,
+      this.#machines,
+    );
+    if (boundProblem !== undefined) return fail("unavailable", boundProblem);
     // An agent pinned to a machine answers from there, wherever the project is: in its home
     // directory, told (out of the transcript's sight) that the project's paths are another
     // machine's.
-    const machine = this.machineFor(agent, project.machineId) ?? home;
+    const machine = this.machineFor(agent, project.machineId);
+    if (machine === undefined)
+      return fail(
+        "unavailable",
+        `${agent.name}'s machine (${agent.machineId ?? "unassigned"}) is not registered.`,
+      );
     const elsewhere = machine.id !== home.id;
     const cwd = elsewhere ? homeOf(machine) : project.path;
     const away = elsewhere
@@ -1099,7 +1769,23 @@ export class Engine {
     }
     // A stop that arrived while the session was being made.
     if (this.#timeline.get(replyId)?.status !== "queued") return;
+    // A run whose reply was stopped without it may still be going on this session. It was told to
+    // stop; it gets one more telling and a moment. A session still busy with it cannot take the
+    // words: they would wait behind a run nobody waits for.
+    const key = keyOf(conversationId, agent.id);
+    const leftover = this.#leftover.get(key);
+    if (leftover !== undefined) {
+      handle.abort();
+      if (!(await settlesWithin(leftover, this.#stopGraceMs)))
+        return fail(
+          "still_running",
+          `${agent.name} is still busy with the reply you stopped, so this message was not given to it. Send it again in a moment.`,
+        );
+      if (this.#timeline.get(replyId)?.status !== "queued") return;
+    }
 
+    await this.#applyPendingSettings(handle.id, machine, place);
+    if (this.#timeline.get(replyId)?.status !== "queued") return;
     // What it is told is settled before the row says it is working, so one push carries both.
     const told = await this.#briefingFor(
       conversation,
@@ -1123,8 +1809,24 @@ export class Engine {
     if (this.#timeline.get(replyId)?.status !== "queued") return;
     const prompt = extra === undefined ? told.text : `${extra}\n\n${told.text}`;
     this.#conversations.setSeen(conversationId, agent.id, told.seen);
-    const key = keyOf(conversationId, agent.id);
-    this.#running.set(key, { replyId, handle });
+    let release!: () => void;
+    const released = new Promise<undefined>(
+      (resolve) => (release = () => resolve(undefined)),
+    );
+    const running: Running = {
+      replyId,
+      handle,
+      agent: agent.name,
+      machine: {
+        id: machine.id,
+        name: machine.name,
+        remote: machine.kind !== "primary",
+      },
+      ended: Promise.resolve(),
+      release,
+      artifacts: [],
+    };
+    this.#running.set(key, running);
     // The row says where the run starts in the session. The page cannot tell from the session: its
     // view is sent on a pace of its own, so for a moment after this push the newest things the
     // view holds are still the last run's.
@@ -1132,18 +1834,26 @@ export class Engine {
       this.#timeline.setData(replyId, { ...reply.data, runFrom });
     this.#timeline.transition(replyId, ["queued"], "working");
     this.#changed([conversationId]);
+    this.#started(info);
 
     try {
-      const result = await handle.run(
-        prompt,
-        () => !this.#closing,
-        told.images,
+      const run = handle.run(prompt, () => !this.#closing, told.images);
+      running.ended = run.then(
+        () => undefined,
+        () => undefined,
       );
+      // The reply is let go of when the run would not stop (`#letGo`): it is over, and what the run
+      // says when it does end is nobody's.
+      const result = await Promise.race([run, released]);
+      if (result === undefined) return;
       // What the run did with tools, and the order of its steps, stay on the row, so the page draws
       // it after the run as it did during it.
       const activity = {
         ...(result.activity === undefined ? {} : { activity: result.activity }),
         ...(result.process === undefined ? {} : { process: result.process }),
+        ...(running.artifacts.length === 0
+          ? {}
+          : { artifacts: running.artifacts }),
       };
       if (this.#closing && result.status === "aborted") {
         this.#timeline.finish(replyId, {
@@ -1180,13 +1890,20 @@ export class Engine {
         text: lost
           ? `The link to ${machine.name} failed while this reply was running, so what it did there is unknown. Nothing was run again. (${error.message})`
           : explainRunError(messageOf(error)),
-        data: { ...reply.data, code: lost ? "link_lost" : "run_failed" },
+        data: {
+          ...reply.data,
+          ...(running.artifacts.length === 0
+            ? {}
+            : { artifacts: running.artifacts }),
+          code: lost ? "link_lost" : "run_failed",
+        },
       });
     } finally {
-      this.#running.delete(key);
+      clearTimeout(running.deadline);
+      if (this.#running.get(key) === running) this.#running.delete(key);
       this.#changed([conversationId]);
+      this.#afterRun(info);
     }
-    this.#afterRun(info);
   }
 
   /** Where the session stands before a run; a machine that cannot say does not stop the run. */
@@ -1208,6 +1925,26 @@ export class Engine {
       this.#warn(`[eta] beforeRun failed: ${messageOf(error)}`);
       return undefined;
     }
+  }
+
+  /** Tell the hook the run is starting; a hook that fails does not stop the run. */
+  #started(info: RunInfo): void {
+    try {
+      this.#hooks.started?.(info);
+    } catch (error) {
+      this.#warn(`[eta] started hook failed: ${messageOf(error)}`);
+    }
+  }
+
+  /** Tell the host a message is part of the conversation, without waiting or letting it fail the send. */
+  #tellMessaged(message: MessageView): void {
+    const told = this.#messaged;
+    if (told === undefined) return;
+    void Promise.resolve()
+      .then(() => told(message))
+      .catch((error: unknown) =>
+        this.#warn(`[eta] messaged failed: ${messageOf(error)}`),
+      );
   }
 
   /** Tell the hook how the reply ended, without waiting for it or letting it fail the reply. */
@@ -1247,23 +1984,17 @@ export class Engine {
     const lines = new Map<string, string[]>();
     let images: PromptImage[] = [];
     if (files.size > 0) {
-      const all = [...files.values()].flat();
-      const placed = await this.#place(all, conversation, machine);
-      for (const [rowId, carried] of files) {
+      const handed = await this.filesFor(
+        [...files.values()].flat(),
+        handle,
+        machine,
+      );
+      for (const [rowId, carried] of files)
         lines.set(
           rowId,
-          carried.map((file) => {
-            const path = placed.paths.get(file.id);
-            return path === undefined
-              ? `[attachment ${file.name} could not be put where you can read it: ${placed.failed.get(file.id) ?? "unknown error"}]`
-              : `[attachment: ${path} (${file.contentType}, ${file.size} bytes)]`;
-          }),
+          carried.map((file) => handed.lines.get(file.id) ?? ""),
         );
-      }
-      if (await this.#takesImages(handle))
-        images = await this.#attachments.images(
-          all.filter((file) => placed.paths.has(file.id)),
-        );
+      images = handed.images;
     }
     return {
       ...briefing({
@@ -1273,18 +2004,69 @@ export class Engine {
         rows,
         trigger,
         nameOf: (message) => this.#nameOf(message),
+        agentName: (agentId) =>
+          this.#agents.get(agentId)?.name ?? "another agent",
         filesOf: (message) => lines.get(message.id) ?? [],
       }),
       images,
     };
   }
 
-  /** Put the files where the conversation's sessions can open them; a machine out of reach fails them all. */
-  async #place(
+  /**
+   * Files that came with what a session is about to be told, as it can take them: put where it
+   * can open them (on its machine), each named in a line for the text, and the images among them
+   * as image input when its model takes them. `unseen` says there were images its model was not
+   * shown. How a conversation's briefing hands files over (`#briefingFor`), for a task's comment.
+   */
+  async filesFor(
     files: readonly AttachmentRecord[],
-    conversation: ConversationRecord,
+    handle: SessionHandle,
     machine: MachineRecord,
-  ) {
+  ): Promise<{
+    lines: Map<string, string>;
+    images: PromptImage[];
+    unseen: boolean;
+  }> {
+    const lines = new Map<string, string>();
+    if (files.length === 0) return { lines, images: [], unseen: false };
+    const placed = await this.#place(files, machine);
+    const limits = await this.#imageLimits(handle);
+    const prepared =
+      typeof limits === "string"
+        ? { images: [], omitted: new Map<string, string>() }
+        : await this.#attachments.images(
+            files.filter((file) => placed.paths.has(file.id)),
+            limits,
+          );
+    let unseen = false;
+    for (const file of files) {
+      const path = placed.paths.get(file.id);
+      const image = file.contentType.startsWith("image/");
+      const note =
+        path === undefined
+          ? undefined
+          : !image
+            ? undefined
+            : limits === "unseen"
+              ? "the model you run on does not support images"
+              : typeof limits === "string"
+                ? "whether the model you run on supports images is unknown"
+                : prepared.omitted.get(file.id);
+      if (note !== undefined) unseen = true;
+      lines.set(
+        file.id,
+        path === undefined
+          ? `[attachment ${file.name} could not be put where you can read it: ${placed.failed.get(file.id) ?? "unknown error"}]`
+          : `[attachment: ${path} (${file.contentType}, ${file.size} bytes)${
+              note === undefined ? "" : `; not shown: ${note}`
+            }]`,
+      );
+    }
+    return { lines, images: prepared.images, unseen };
+  }
+
+  /** Put the files where the conversation's sessions can open them; a machine out of reach fails them all. */
+  async #place(files: readonly AttachmentRecord[], machine: MachineRecord) {
     try {
       return await this.#attachments.deliver(
         files,
@@ -1304,16 +2086,32 @@ export class Engine {
     return this.#shell(machine);
   }
 
-  /** Whether the session's model accepts images; when that cannot be told, no images are sent. */
-  async #takesImages(handle: SessionHandle): Promise<boolean> {
+  /**
+   * The image limits of the session's model. `"unseen"` when the model is declared not to take
+   * images, `"unknown"` when neither the session's layer nor this one can say — `read_image`
+   * tells the two apart, a briefing just drops the images.
+   */
+  async #imageLimits(
+    handle: SessionHandle,
+  ): Promise<ImageLimits | "unseen" | "unknown"> {
     try {
-      const id = await handle.model();
-      if (id === undefined) return false;
-      const { provider, modelId } = parseModelId(id);
-      const model = this.#models?.()?.getModel(provider, modelId);
-      return model?.input?.includes("image") === true;
+      // The session's own model layer first: a runtime session's models are its runtime's
+      // catalogue, which this process's provider catalogue knows nothing about. Only when that
+      // layer cannot say does the host's catalogue answer.
+      const session = await handle.modelInput();
+      if (session === undefined) return "unknown";
+      const host =
+        session.input === undefined
+          ? this.#models?.()?.getModel(session.id.provider, session.id.modelId)
+          : undefined;
+      const input =
+        session.input ??
+        (host === undefined ? undefined : (host.input ?? ["text"]));
+      if (input === undefined) return "unknown";
+      if (input.includes("image") !== true) return "unseen";
+      return imageLimitsFor(session.id);
     } catch {
-      return false;
+      return "unknown";
     }
   }
 
@@ -1337,18 +2135,6 @@ export class Engine {
  * Who takes a user message that names nobody, as `conversation_info` says it: the steward, the only
  * member of a group without one, or nobody at all. Never somebody from outside the group.
  */
-function stewardLine(
-  steward: string | null,
-  members: number,
-  agents: AgentStore,
-): string {
-  if (steward !== null)
-    return `Steward: ${agents.get(steward)?.name ?? "(deleted)"} (takes the user's messages that @mention nobody)`;
-  return members === 1
-    ? "Steward: none (the user's messages that @mention nobody go to the only member)"
-    : "Steward: none (a user message that @mentions nobody wakes nobody)";
-}
-
 /** One participant, which is one session. */
 function keyOf(conversationId: string, agentId: string): string {
   return `${conversationId}:${agentId}`;
@@ -1357,6 +2143,12 @@ function keyOf(conversationId: string, agentId: string): string {
 /** What a session's prompt and persona were read from; equal means it need not be reopened. */
 function stampOf(agent: AgentRecord): string {
   return JSON.stringify([agent.name, agent.instructions, agent.persona]);
+}
+
+/** What a reply stopped without its run says: the run was told and did not end. */
+function unanswered(running: Running): string {
+  const where = running.machine.remote ? ` on ${running.machine.name}` : "";
+  return `${running.agent}${where} did not stop when asked, so it was stopped here.`;
 }
 
 function nameIn(
@@ -1404,4 +2196,20 @@ function agentPromptOf(
   ];
   if (agent.instructions.trim() !== "") parts.push(agent.instructions);
   return parts.join("\n\n");
+}
+
+/** Whether the promise settles within `ms`. */
+async function settlesWithin(
+  promise: Promise<void>,
+  ms: number,
+): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((resolve) => {
+    timer = setTimeout(resolve, ms, false);
+  });
+  try {
+    return await Promise.race([promise.then(() => true as const), late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

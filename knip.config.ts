@@ -1,12 +1,12 @@
 import type { KnipConfig } from "knip";
 
-// Dead code check for the TypeScript workspaces (`turbo run knip`). The Python
-// sidecar only uses package.json for Turbo scripts.
+// Dead code check for the workspaces (`turbo run knip`).
 export default {
-  // System tools the scripts call (uv for the Python sidecar, reg.exe on Windows, hdiutil and ditto on macOS).
-  ignoreBinaries: ["uv", "hutch", "nsh", "hdiutil", "ditto", "reg.exe"],
+  // System tools the code runs at run time: eta-mcp resolves `uvx` MCP servers through uv,
+  // and eta-computer queries the Windows edition via `reg.exe`.
+  ignoreBinaries: ["uv", "uvx", "reg.exe"],
   // `packages/TOBEREFR` holds plugins parked until the ESM rework is done (TODO.md there).
-  ignore: [".eta/**", "**/test/**/fixtures/**", "packages/TOBEREFR/**"],
+  ignore: ["**/test/**/fixtures/**", "packages/TOBEREFR/**"],
   // CSS files are part of the module graph: their @imports reference
   // packages (fonts, tw-animate-css, shadcn) and other stylesheets.
   compilers: {
@@ -18,6 +18,12 @@ export default {
   // Re-exports and plugin-facing API of the eta packages that nothing in this
   // repository imports yet; the host and the plugins consume them later.
   ignoreIssues: {
+    // The design tokens (#356): the client moves onto them batch by batch, so most are not
+    // imported yet.
+    "apps/client/src/components/tokens.ts": ["exports", "types"],
+    "apps/client/src/shared/tokens.ts": ["exports", "types"],
+    "apps/client/src/shared/theme.ts": ["exports", "types"],
+    "apps/client/src/shared/palettes.ts": ["exports", "types"],
     "packages/eta-core/src/types/events.ts": ["types"],
     "packages/eta-harness/src/skills.ts": ["exports"],
     "packages/eta-harness/src/tools/edit.ts": ["exports"],
@@ -28,7 +34,12 @@ export default {
   workspaces: {
     // Run by the upgrade workflows, and `drive.ts` starts the servers as files.
     ".": {
-      entry: ["scripts/upgrade-e2e/*.ts"],
+      entry: [
+        "scripts/upgrade-e2e/*.ts",
+        "scripts/nsh-host-bootstrap.ts",
+        "scripts/host-launcher/test/*.test.ts",
+        "scripts/test/*.test.ts",
+      ],
       // Installed by that workflow for its run, to press the real button.
       ignoreDependencies: ["playwright-core"],
     },
@@ -49,18 +60,6 @@ export default {
       // contracts need nothing but the wire package; nothing imports it.
       entry: ["test/browser-consumer.ts"],
     },
-    "apps/web": {
-      // routeTree.gen.ts is gitignored, which knip skips, so the file routes
-      // are entries themselves. public/sw.js is registered by URL in
-      // main.tsx.
-      entry: ["src/routes/**/*.{ts,tsx}", "public/sw.js"],
-      // The router plugin writes it during vite build, which turbo may not
-      // have run (or finished) when knip starts.
-      ignoreUnresolved: ["./routeTree.gen"],
-      // Generated from the shadcn registry; unused exports there are
-      // expected.
-      ignore: ["src/components/ui/**"],
-    },
     "apps/tui": {
       // extensions.gen.ts is gitignored, which knip skips, so the feature
       // modules it imports are entries themselves, and so are the scripts
@@ -80,25 +79,28 @@ export default {
       // declarations; no module imports it by its path.
       ignore: ["types/highlight.js.d.ts"],
     },
-    "apps/mobile": {
-      // `nsh` builds it: the entries are named in its commands.
-      entry: ["App.tsx", "DevApp.tsx", "src/**/*.test.tsx"],
-      // The Native Shell runtime provides them; nothing installs them.
-      ignoreDependencies: ["nsh", "websocket"],
-    },
-    "apps/desktop": {
-      // Electrobun reads the configs by path and bundles both processes from
-      // their entrypoints; nothing imports them. release-desktop.yml runs try-app.
+    "apps/client": {
       entry: [
-        "electrobun.config.ts",
-        "hutch.config.ts",
-        "scripts/try-app.ts",
-        "src/bun/index.ts",
-        "src/mainview/index.ts",
+        "App.tsx",
+        "test/**/*.test.{ts,tsx}",
+        "test/composer-fixture.tsx",
+        "test/fixtures/*.tsx",
       ],
-      // Loading vitest.config.mts reads tsconfig.json, which extends what `electrobun prepare`
-      // makes, and a clean checkout has not run that: name the tests instead.
-      vitest: { config: [], entry: ["vitest.config.mts", "test/**/*.test.ts"] },
+      ignoreDependencies: [
+        // The Native Shell runtime provides them; nothing installs them.
+        "nsh",
+        "websocket",
+        // nshm modules: nsh.json "dependencies" installs them, not package.json.
+        "nsh-browsers",
+        "nsh-directories",
+        "nsh-file-dialogs",
+        "nsh-extra",
+        "nsh-fonts",
+        // scripts/nsh-client.ts stages these packages as bundled WebView assets.
+        "es-module-lexer",
+        "html2canvas-pro",
+        "jsqr",
+      ],
     },
   },
 } satisfies KnipConfig;

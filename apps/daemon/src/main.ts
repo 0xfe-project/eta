@@ -1,5 +1,9 @@
 /* eslint-disable antfu/no-top-level-await, no-console -- the entry point of a program, not a module */
 import type { ServiceCommand } from "./service";
+import { existsSync } from "node:fs";
+import { basename, resolve } from "node:path";
+import process from "node:process";
+import { parseArgs } from "node:util";
 /**
  * The daemon's command line.
  *
@@ -20,10 +24,8 @@ import type { ServiceCommand } from "./service";
  * questions. It refuses to start on the old directory rather than treat it as empty: a machine
  * that moved silently would just be a machine with no sessions.
  */
-import { existsSync } from "node:fs";
-import { basename, resolve } from "node:path";
-import process from "node:process";
-import { parseArgs } from "node:util";
+import { runMcpBridge } from "@eta/runtime-oar";
+import { shellQuote } from "@eta/ssh";
 import { DaemonLink } from "./client";
 import { enroll } from "./enroll";
 import {
@@ -37,6 +39,20 @@ import { DAEMON_UNIT, installedEnv } from "./service";
 import { serviceManager } from "./service-manager";
 import { RESTART_EXIT, settleUpgrade, upgrade } from "./upgrade";
 import { VERSION } from "./version";
+
+// Handle `mcp-bridge` before parseArgs and legacyDir checks so a compiled daemon binary always
+// serves stdio ↔ HTTP MCP bridging regardless of dataDir state.
+if (process.argv[2] === "mcp-bridge") {
+  const controller = new AbortController();
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.on(signal, () => controller.abort(signal));
+  process.exit(
+    await runMcpBridge({
+      args: process.argv.slice(3),
+      signal: controller.signal,
+    }),
+  );
+}
 
 const { positionals, values } = parseArgs({
   options: {
@@ -201,11 +217,27 @@ switch (command) {
     await run();
     break;
   case "install-service": {
-    const definition = await serviceManager({
-      ...DAEMON_UNIT,
-      env: installedEnv(),
-    }).install(selfCommand());
-    console.log(`Installed ${definition.name} (${definition.path}).`);
+    const command = selfCommand();
+    try {
+      const definition = await serviceManager({
+        ...DAEMON_UNIT,
+        env: installedEnv(),
+      }).install(command);
+      console.log(`Installed ${definition.name} (${definition.path}).`);
+    } catch (error) {
+      if (process.platform !== "linux") throw error;
+      console.error(error instanceof Error ? error.message : String(error));
+      const executable = [command.program, ...command.args]
+        .map(shellQuote)
+        .join(" ");
+      console.error(
+        `The ${DAEMON_UNIT.name} user unit may be left installed, and starts as soon as the user's service manager works. Run one daemon per machine: stop a manual one before that, or remove the unit with \`${executable} uninstall-service\` to keep running it by hand.`,
+      );
+      console.error(
+        `To start the daemon manually on this machine, run:\n  ${executable} run`,
+      );
+      process.exitCode = 1;
+    }
     break;
   }
   case "uninstall-service": {

@@ -13,7 +13,7 @@
  *
  * Two workflows run it, and they prove different things:
  *
- * - `upgrade-e2e.yml` ("Upgrade end to end"), the `upgrade` jobs on a pull request: SCENARIOS,
+ * - `host-upgrade-e2e.yml` ("Host upgrade E2E"), the `upgrade` jobs on a pull request: SCENARIOS,
  *   between the 0.9.x hosts `build.ts` makes from the pull request's own code. It proves the
  *   machinery (swap, restart, migration, backup, rollback, the button, `--cancel`) on launchd and a
  *   Windows service. It is NOT a test across versions: no published build, no seed, no release
@@ -353,16 +353,102 @@ const write = (query: string): void => {
   sql(query);
 };
 
-/** Nothing installed. An uninstall has to leave these free to delete, so this does not wait. */
+/** What runs from a file under `dir`, by the system's own process list. */
+async function runningFrom(dir: string): Promise<string[]> {
+  if (WINDOWS) {
+    const { out } = await run("powershell.exe", [
+      "-NoProfile",
+      "-Command",
+      'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ExecutablePath)" }',
+    ]);
+    const under = `${dir.toLowerCase()}\\`;
+    return out
+      .split(/\r?\n/)
+      .filter((line) => line.toLowerCase().includes(under));
+  }
+  const { out } = await run("ps", ["-axwwo", "pid=,command="]);
+  return out.split("\n").filter((line) => line.includes(`${dir}/`));
+}
+
+/**
+ * Nothing installed. An uninstall has to stop everything that ran from these: when the folder
+ * cannot be deleted at once, nothing may be running from it. On Windows the file of a program that
+ * has just exited (here the `uninstall-service` that just ran from it, or a service process that
+ * has just ended) can still be held for a moment with nothing running, and a delete in that moment
+ * fails with EBUSY: that is waited out, and said (#257).
+ */
 async function clean(): Promise<void> {
   await uninstall();
-  rmSync(DIR, { recursive: true, force: true });
+  try {
+    rmSync(DIR, { recursive: true, force: true });
+  } catch (error) {
+    const held = Date.now();
+    const running = await runningFrom(DIR);
+    if (running.length > 0) {
+      want("the uninstall left nothing running from its folder", running, []);
+      throw error;
+    }
+    await removeHeld(DIR);
+    console.log(
+      `    | ${DIR} was held with nothing running from it (${String(error)}); let go after ${Date.now() - held} ms`,
+    );
+  }
   rmSync(DATA, { recursive: true, force: true });
 }
 
+/**
+ * A disabled Google AI Studio key in CPA's config: enough for `openLlm()` (#1287) to start
+ * CLIProxyAPI at host boot without triggering any outbound provider check.
+ */
+function seedLlmSource(): void {
+  const dir = join(DATA, "llm");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "config.yaml"),
+    'api-keys:\n  gemini:\n    - keys:\n        - api-key: AIzaE2E0000000000000001\n          excluded-models:\n            - "*"\n',
+  );
+}
+
+/**
+ * Wait until the host has finished `openLlm()` and mounted the `llm` plugin. `/up` answers
+ * before plugins mount, so `llm.refresh` fails with `unknown op: llm.refresh` until `openLlm()`
+ * returns.
+ */
+async function waitForLlm(): Promise<boolean> {
+  const client = await connect(`ws://127.0.0.1:${PORT}/ws`, {
+    origin: `http://127.0.0.1:${PORT}`,
+  });
+  try {
+    await client.hello();
+    return await waitFor(
+      "the llm plugin",
+      async () => {
+        try {
+          await client.call("llm", "refresh");
+          return true;
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            error.message.includes("unknown op: llm.refresh")
+          )
+            return false;
+          throw error;
+        }
+      },
+      60,
+    );
+  } finally {
+    client.close();
+  }
+}
+
 /** A clean service on 0.9.0 with a task on its board. */
-async function reset(flags: string[] = ["--no-llm"]): Promise<void> {
+async function reset(
+  flags: string[] = ["--no-llm"],
+  beforeInstall?: () => void,
+): Promise<void> {
   await clean();
+  beforeInstall?.();
   const installed = await installOver("0.9.0", flags);
   if (installed.code !== 0) throw new Error(`install: ${installed.out}`);
   if (!(await waitFor("0.9.0 to answer", up, 120)))
@@ -850,31 +936,43 @@ const SCENARIOS: Record<string, () => Promise<void>> = {
     const browser = await chromium.launch({ channel: "chrome" });
     const context = await browser.newContext({
       viewport: { width: 1180, height: 760 },
-      locale: "zh-CN",
+      // The labels below are the page's English ones.
+      locale: "en-US",
       colorScheme: "light",
-    });
-    await context.addInitScript(() => {
-      localStorage.setItem("eta.onboarded.v1", "1");
     });
     const page = await context.newPage();
     const shot = (file: string) =>
       page.screenshot({ path: join(SHOTS, `${process.platform}-${file}.png`) });
+    const hostVersion = page.getByTestId("host-version");
+    /**
+     * The row once the Host has answered: since #1037 it is drawn from the first
+     * paint and says "—" until its first check comes back, so the row being on
+     * the page is not the answer, a version in it is.
+     */
+    const answered = hostVersion.filter({ hasText: /\d+\.\d+\.\d+/ });
     const settings = async (): Promise<void> => {
+      // On a desktop-wide window Settings is a page of its own, not a dialog.
       await page.goto(`http://127.0.0.1:${PORT}/?settings=update`);
-      await page.locator("[data-version]").first().waitFor({ timeout: 30_000 });
-      await sleep(800);
+      await answered.waitFor({ timeout: 60_000 });
     };
-    const shown = (): Promise<string | null> =>
-      page.locator("[data-version]").first().textContent();
+    const shown = async (): Promise<string> => {
+      const version = (await answered.textContent({ timeout: 30_000 })) ?? "";
+      return version.replace("Current version", "").trim();
+    };
 
     await settings();
     want("the page says the old build", await shown(), "0.9.0");
     await shot("1-update-available");
-    await page.getByRole("button", { name: /^更新到 / }).click();
-    await page.getByRole("alertdialog").waitFor();
+    await page.getByRole("button", { name: /^Update to / }).click();
+    await page.getByRole("dialog", { name: /^Update the Host to / }).waitFor();
     await shot("2-confirm");
-    await page.getByRole("button", { name: "更新", exact: true }).click();
-    const screen = page.locator(".fixed.inset-0[role=status]");
+    await page
+      .getByRole("dialog", { name: /^Update the Host to / })
+      .getByRole("button", { name: "Update", exact: true })
+      .click();
+    const screen = page.getByRole("alert", {
+      name: "Host update in progress",
+    });
     await screen.waitFor({ timeout: 60_000 });
     await shot("3-restarting");
     await waitFor(
@@ -890,11 +988,17 @@ const SCENARIOS: Record<string, () => Promise<void>> = {
 
     pinLatest("0.9.3");
     await settings();
-    await page.getByRole("button", { name: /^更新到 / }).click();
-    await page.getByRole("alertdialog").waitFor();
-    await page.getByRole("button", { name: "更新", exact: true }).click();
+    await page.getByRole("button", { name: /^Update to / }).click();
+    await page.getByRole("dialog", { name: /^Update the Host to / }).waitFor();
+    await page
+      .getByRole("dialog", { name: /^Update the Host to / })
+      .getByRole("button", { name: "Update", exact: true })
+      .click();
     try {
-      await page.getByText("没有成功").first().waitFor({ timeout: 180_000 });
+      await page
+        // The window says so over everything, then Settings keeps it (#292).
+        .getByText("The update to 0.9.3 didn't hold", { exact: true })
+        .waitFor({ timeout: 180_000 });
       await shot("5-rolled-back");
       want("it went back", await fileVersion(), "0.9.1");
     } catch (error) {
@@ -964,7 +1068,14 @@ const SCENARIOS: Record<string, () => Promise<void>> = {
       const before = await hostPid();
       const refused = await eta(["upgrade", "0.9.1", "--wait", "0"]);
       want("exit", refused.code, 1);
+      // On Windows the staged build's trial run had only just exited when the refusal came, and
+      // deleting the file then failed with EBUSY, which was all the command said (#257).
       has("it names what is working", refused.out, "survives");
+      want(
+        "it took the staged build away",
+        readdirSync(DIR).filter((f) => f.includes(".next")),
+        [],
+      );
       want("the same process", await hostPid(), before);
 
       const waiting = eta(["upgrade", "0.9.1"]);
@@ -1011,8 +1122,14 @@ const SCENARIOS: Record<string, () => Promise<void>> = {
     want("/up", await up(), true);
   },
 
-  "a stop is a clean exit and takes everything with it": async () => {
+  "without an LLM source, CLIProxyAPI does not start": async () => {
     await reset([]);
+    want("the llm plugin is ready", await waitForLlm(), true);
+    want("no CLIProxyAPI without a source", await leftovers(), []);
+  },
+
+  "a stop is a clean exit and takes everything with it": async () => {
+    await reset([], seedLlmSource);
     // It starts after the host answers `/up`.
     await waitFor(
       "CLIProxyAPI",
@@ -1065,12 +1182,18 @@ const SCENARIOS: Record<string, () => Promise<void>> = {
     await stopService();
     want("it was killed after its time", await serviceState(), "stopped");
     writeFileSync(CONFIG, JSON.stringify({ ...config, stopSeconds: 5 }));
+    seedLlmSource();
     await startService();
     await waitFor("/up", up, 120);
     await waitFor(
       "CLIProxyAPI",
       async () => (await leftovers()).length > 0,
       30,
+    );
+    record(
+      "CLIProxyAPI is running under it",
+      (await leftovers()).length > 0,
+      "nothing to look for",
     );
     const started = Date.now();
     await stopService();

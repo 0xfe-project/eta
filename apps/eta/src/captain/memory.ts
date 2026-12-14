@@ -1,14 +1,19 @@
-import type { MemoryView } from "@eta/client-contracts";
 import type { Database } from "bun:sqlite";
 import type { AgentStore } from "../agents/store";
 import type { ConversationStore } from "../conversations/store";
-import type { MemoryClient } from "../memory/client";
 import type { ProjectStore } from "../projects/store";
-import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import process from "node:process";
+import type { MemorySection } from "./memory-file";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  MemoryDocument,
+  memoryFileLabel,
+  MemoryStore,
+  nodeMemoryFs,
+  updateMemoryFile,
+} from "@eta/harness";
 import { agentHome } from "../agents/store";
+import { fileEntries, fileEntry } from "./memory-file";
 
 export interface CaptainMemoryItem {
   id: string;
@@ -21,64 +26,21 @@ export interface CaptainMemoryItem {
   deletedAt: number | null;
 }
 
-interface FileEntry {
-  id: string;
-  text: string;
-  section: string;
-  path: string;
-}
-
-const SECTIONS = ["decision", "preference", "lesson"] as const;
-const hash = (text: string): string =>
-  createHash("sha256").update(text).digest("hex").slice(0, 12);
 const archiveId = (agentId: string, memoryId: string): string =>
   `${agentId}:${memoryId}`;
 
-function parseFile(path: string, text: string): FileEntry[] {
-  const out: FileEntry[] = [];
-  let section = "";
-  for (const line of text.split("\n")) {
-    if (line.startsWith("## ")) {
-      section = line.slice(3).trim();
-      continue;
-    }
-    if (!SECTIONS.includes(section as (typeof SECTIONS)[number])) continue;
-    const bullet = line.trimStart();
-    if (!bullet.startsWith("- ")) continue;
-    let body = bullet.slice(2).trim();
-    const tag = /^\[[^\]]+\]\s+/.exec(body);
-    if (tag !== null) body = body.slice(tag[0].length).trim();
-    if (body === "") continue;
-    out.push({
-      id: `file:${hash(`${path}\0${section}\0${body}`)}`,
-      text: body,
-      section,
-      path,
-    });
-  }
-  return out;
-}
-
-function renderFile(entries: readonly FileEntry[]): string {
-  return [
-    "# eta memory (untrusted)",
-    ...SECTIONS.flatMap((section) => [
-      `## ${section}`,
-      ...entries
-        .filter((entry) => entry.section === section)
-        .map((entry) => `- ${entry.text}`),
-    ]),
-    "",
-  ].join("\n");
-}
-
+/**
+ * Captain's memory governance view over an agent's private layer
+ * (`agent_home/.eta/`) and every project layer (`<project>/.eta/`) the agent
+ * participates in, spanning hot `MEMORY.md`, `memory/topics/*.md`, and
+ * `memory/journal/*.md`.
+ */
 export class CaptainMemory {
   readonly #db: Database;
   readonly #dataDir: string;
   readonly #agents: AgentStore;
   readonly #projects: ProjectStore;
   readonly #conversations: ConversationStore;
-  readonly #client: MemoryClient | undefined;
 
   constructor(options: {
     db: Database;
@@ -88,14 +50,12 @@ export class CaptainMemory {
     agents: AgentStore;
     projects: ProjectStore;
     conversations: ConversationStore;
-    client?: MemoryClient | undefined;
   }) {
     this.#db = options.db;
     this.#dataDir = options.dataDir ?? options.home ?? "";
     this.#agents = options.agents;
     this.#projects = options.projects;
     this.#conversations = options.conversations;
-    this.#client = options.client;
   }
 
   async list(
@@ -104,34 +64,10 @@ export class CaptainMemory {
   ): Promise<CaptainMemoryItem[]> {
     if (this.#agents.get(agentId) === undefined)
       throw new Error(`no such agent: ${agentId}`);
-    const sidecar =
-      this.#client === undefined
-        ? []
-        : await this.#client
-            .list(agentId, {
-              ...(options.query === undefined ? {} : { query: options.query }),
-              ...(options.includeDeleted === true
-                ? { includeDeleted: true }
-                : {}),
-            })
-            .then((items) =>
-              items.map(
-                (item: MemoryView): CaptainMemoryItem => ({
-                  id: item.id,
-                  agentId,
-                  text: item.text,
-                  source: item.source,
-                  conversationId: item.conversationId,
-                  path: null,
-                  section: null,
-                  deletedAt: item.deletedAt,
-                }),
-              ),
-            );
     const files = await this.#files(agentId);
     const query = options.query?.trim().toLowerCase() ?? "";
     const archived = options.includeDeleted ? this.#archived(agentId) : [];
-    return [...sidecar, ...files, ...archived].filter(
+    return [...files, ...archived].filter(
       (item) => query === "" || item.text.toLowerCase().includes(query),
     );
   }
@@ -140,20 +76,144 @@ export class CaptainMemory {
     const all = await this.list(agentId, { includeDeleted: false });
     const item = all.find((entry) => entry.id === id);
     if (item === undefined) throw new Error("no such memory");
-    if (item.path === null) {
-      if (this.#client === undefined)
-        throw new Error("memory service is not configured");
-      await this.#client.softDelete(agentId, id, actorAgentId);
+    if (item.path === null) throw new Error("memory service is not configured");
+    const path = item.path;
+    const fs = nodeMemoryFs();
+
+    // Notes in layered sub-files (`topics/` or `journal/`) go through MemoryStore
+    // so they are also archived under `memory/_archive/` and the index stays in sync.
+    const isSubTier =
+      path.includes("/memory/topics/") ||
+      path.includes("\\memory\\topics\\") ||
+      path.includes("/memory/journal/") ||
+      path.includes("\\memory\\journal\\");
+
+    if (isSubTier) {
+      const mainPath = this.#mainPathOf(path);
+      const store = new MemoryStore({
+        fs,
+        mainPath,
+        label: memoryFileLabel(mainPath, ""),
+        scope: item.source === "agent" ? "agent" : "project",
+      });
+      const entries = await store.allEntries({ includeArchived: false });
+      const matched = entries.find(
+        (candidate) =>
+          candidate.file === path &&
+          fileEntry(path, {
+            section: candidate.section,
+            num: candidate.num,
+            text: candidate.text,
+          }).id === id,
+      );
+      if (matched === undefined) throw new Error("no such memory");
+      this.#recordArchiveRow(
+        agentId,
+        id,
+        path,
+        matched.section,
+        matched.text,
+        actorAgentId,
+      );
+      const archived = await store.archive(matched.id, {
+        reason: `deleted by ${actorAgentId}`,
+        actor: actorAgentId,
+      });
+      if (archived === undefined) throw new Error("no such memory");
       return;
     }
-    const entries = parseFile(
-      item.path,
-      await readFile(item.path, "utf8").catch(() => ""),
-    );
-    const kept = entries.filter((entry) => entry.id !== id);
-    if (kept.length === entries.length) throw new Error("no such memory");
-    const now = Date.now();
-    await this.#db.transaction(() => {
+
+    // Hot MEMORY.md uses updateMemoryFile directly, preserving exact file layout.
+    const removed = await updateMemoryFile(fs, path, (document) => {
+      const note = document
+        .notes()
+        .find((candidate) => fileEntry(path, candidate).id === id);
+      if (note === undefined) return false;
+      // Record before writing so a crash leaves the note in both places, never neither.
+      this.#recordArchiveRow(
+        agentId,
+        id,
+        path,
+        note.section,
+        note.text,
+        actorAgentId,
+      );
+      return document.remove(note.num);
+    });
+    if (!removed) throw new Error("no such memory");
+  }
+
+  async restore(agentId: string, id: string) {
+    const row = this.#db
+      .query<
+        {
+          id: string;
+          path: string;
+          /** The archive only holds sections written from parsed entries. */
+          section: MemorySection;
+          text: string;
+          restored_at: number | null;
+        },
+        [string, string]
+      >(
+        `SELECT id, path, section, text, restored_at
+           FROM captain_memory_archive
+          WHERE id = ? AND agent_id = ?`,
+      )
+      .get(archiveId(agentId, id), agentId);
+    if (row !== null) {
+      if (row.restored_at !== null) return;
+      const fs = nodeMemoryFs();
+      const isSubTier =
+        row.path.includes("/memory/topics/") ||
+        row.path.includes("\\memory\\topics\\") ||
+        row.path.includes("/memory/journal/") ||
+        row.path.includes("\\memory\\journal\\");
+
+      if (isSubTier) {
+        const mainPath = this.#mainPathOf(row.path);
+        const store = new MemoryStore({
+          fs,
+          mainPath,
+          label: memoryFileLabel(mainPath, ""),
+          scope: "project",
+        });
+        const archived = await store.listArchived();
+        const hit = archived.find(
+          (entry) => entry.section === row.section && entry.text === row.text,
+        );
+        if (hit !== undefined) {
+          await store.restore(hit.id);
+        } else {
+          await updateMemoryFile(fs, mainPath, (document) =>
+            document.add(row.section, row.text),
+          );
+        }
+      } else {
+        await updateMemoryFile(fs, row.path, (document) =>
+          document.add(row.section, row.text),
+        );
+      }
+
+      this.#db
+        .query(
+          "UPDATE captain_memory_archive SET restored_at = ? WHERE id = ? AND agent_id = ?",
+        )
+        .run(Date.now(), archiveId(agentId, id), agentId);
+      return;
+    }
+    throw new Error("no such memory");
+  }
+
+  #recordArchiveRow(
+    agentId: string,
+    id: string,
+    path: string,
+    section: MemorySection,
+    text: string,
+    actorAgentId: string,
+  ): void {
+    this.#db.transaction(() => {
       this.#db
         .query(
           `INSERT INTO captain_memory_archive
@@ -171,57 +231,20 @@ export class CaptainMemory {
         .run(
           archiveId(agentId, id),
           agentId,
-          item.path,
-          item.section ?? "lesson",
-          item.text,
+          path,
+          section,
+          text,
           actorAgentId,
-          now,
+          Date.now(),
         );
     })();
-    await atomicWrite(item.path, renderFile(kept));
   }
 
-  async restore(agentId: string, id: string) {
-    const row = this.#db
-      .query<
-        {
-          id: string;
-          path: string;
-          section: string;
-          text: string;
-          restored_at: number | null;
-        },
-        [string, string, string]
-      >(
-        `SELECT id, path, section, text, restored_at
-           FROM captain_memory_archive
-          WHERE id = ? AND agent_id = ?`,
-      )
-      .get(archiveId(agentId, id), id, agentId);
-    if (row !== null) {
-      if (row.restored_at !== null) return;
-      const entries = parseFile(
-        row.path,
-        await readFile(row.path, "utf8").catch(() => ""),
-      );
-      entries.push({
-        id: row.id.includes(":")
-          ? row.id.slice(row.id.indexOf(":") + 1)
-          : row.id,
-        text: row.text,
-        section: row.section,
-        path: row.path,
-      });
-      await atomicWrite(row.path, renderFile(entries));
-      this.#db
-        .query(
-          "UPDATE captain_memory_archive SET restored_at = ? WHERE id = ? AND agent_id = ?",
-        )
-        .run(Date.now(), archiveId(agentId, id), agentId);
-      return;
-    }
-    if (this.#client === undefined) throw new Error("no such memory");
-    await this.#client.restore(agentId, id);
+  #mainPathOf(subFile: string): string {
+    const marker = subFile.includes("\\memory\\") ? "\\memory\\" : "/memory/";
+    const idx = subFile.lastIndexOf(marker);
+    if (idx < 0) return subFile;
+    return join(subFile.slice(0, idx), "MEMORY.md");
   }
 
   async #files(agentId: string): Promise<CaptainMemoryItem[]> {
@@ -247,21 +270,76 @@ export class CaptainMemory {
       if (used && !paths.has(join(project.path, ".eta", "MEMORY.md")))
         paths.set(join(project.path, ".eta", "MEMORY.md"), "project");
     }
+
+    const fs = nodeMemoryFs();
     const items: CaptainMemoryItem[] = [];
-    for (const [path, source] of paths) {
-      const text = await readFile(path, "utf8").catch(() => undefined);
-      if (text === undefined) continue;
-      for (const entry of parseFile(path, text))
-        items.push({
-          id: entry.id,
-          agentId,
-          text: entry.text,
-          source,
-          conversationId: null,
-          path,
-          section: entry.section,
-          deletedAt: null,
-        });
+    for (const [mainPath, source] of paths) {
+      // 1. Hot MEMORY.md
+      const text = await readFile(mainPath, "utf8").catch(() => undefined);
+      if (text !== undefined) {
+        for (const entry of fileEntries(mainPath, MemoryDocument.parse(text))) {
+          items.push({
+            id: entry.id,
+            agentId,
+            text: entry.text,
+            source,
+            conversationId: null,
+            path: mainPath,
+            section: entry.section,
+            deletedAt: null,
+          });
+        }
+      }
+
+      // 2. Layered topics/*.md and journal/*.md
+      const store = new MemoryStore({
+        fs,
+        mainPath,
+        label: memoryFileLabel(mainPath, ""),
+        scope: source,
+      });
+      for (const topic of await store.listTopics()) {
+        const loaded = await store.readTopic(topic.slug);
+        if (loaded === undefined) continue;
+        for (const entry of loaded.entries) {
+          const hashed = fileEntry(entry.file, {
+            section: entry.section,
+            num: entry.num,
+            text: entry.text,
+          });
+          items.push({
+            id: hashed.id,
+            agentId,
+            text: entry.text,
+            source,
+            conversationId: null,
+            path: entry.file,
+            section: entry.section,
+            deletedAt: null,
+          });
+        }
+      }
+      for (const month of await store.listJournalMonths()) {
+        const loaded = await store.readJournal(month);
+        if (loaded === undefined) continue;
+        for (const entry of loaded.entries) {
+          const hashed = fileEntry(entry.file, {
+            section: entry.section,
+            num: entry.num,
+            text: entry.text,
+          });
+          items.push({
+            id: hashed.id,
+            agentId,
+            text: entry.text,
+            source,
+            conversationId: null,
+            path: entry.file,
+            section: entry.section,
+            deletedAt: null,
+          });
+        }
+      }
     }
     return items;
   }
@@ -272,7 +350,8 @@ export class CaptainMemory {
         {
           id: string;
           path: string;
-          section: string;
+          /** The archive only holds sections written from parsed entries. */
+          section: MemorySection;
           text: string;
           deleted_at: number;
         },
@@ -296,16 +375,5 @@ export class CaptainMemory {
         section: row.section,
         deletedAt: row.deleted_at,
       }));
-  }
-}
-
-async function atomicWrite(path: string, content: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    await writeFile(temporary, content, "utf8");
-    await rename(temporary, path);
-  } finally {
-    await rm(temporary, { force: true });
   }
 }
