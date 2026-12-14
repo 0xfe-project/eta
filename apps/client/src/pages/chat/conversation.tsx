@@ -224,7 +224,7 @@ export function Conversation(props: {
   );
   const onTheWay = computed(() =>
     deliveries({
-      outgoing: outbox.value().outgoing,
+      outgoing: outbox.outgoing(),
       landed: outbox.landed(),
       shown: shownIds(),
     }),
@@ -236,11 +236,11 @@ export function Conversation(props: {
     const kind = info()?.kind ?? summary()?.kind;
     const memberViews = members();
     if (!kind || !memberViews.length || !outbox.ready()) return;
-    const unplaced = outbox.value().outgoing.filter((item) => !item.waitsFor);
+    const unplaced = outbox.outgoing().filter((item) => !item.waitsFor);
     if (!unplaced.length) return;
     untracked(() =>
       outbox.edit({
-        outgoing: outbox.value().outgoing.map((item) =>
+        outgoing: outbox.outgoing().map((item) =>
           item.waitsFor
             ? item
             : placedNow({
@@ -261,12 +261,12 @@ export function Conversation(props: {
     onRetry: () =>
       retryOutgoing(outbox, host, host.address()!.origin, props.id, id),
     onEdit: () => {
-      const message = outbox.value().outgoing.find((item) => item.id === id);
+      const message = outbox.outgoing().find((item) => item.id === id);
       if (message) outbox.editing.set(message);
     },
     onDiscard: () =>
       outbox.edit({
-        outgoing: outbox.value().outgoing.filter((item) => item.id !== id),
+        outgoing: outbox.outgoing().filter((item) => item.id !== id),
       }),
   });
   const sending = computed(() =>

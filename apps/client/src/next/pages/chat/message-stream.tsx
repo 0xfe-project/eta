@@ -118,6 +118,8 @@ const messageAvatarSize = 20;
 // design-value: concept v73 user bubble max-width is 80%
 const userBubbleMaxWidth = "80%";
 // Height (px) of the live process scroll window, matching legacy ProcessWindow.
+const EMPTY_RECIPIENTS: string[] = [];
+const EMPTY_ADDITIONS: MessageView[] = [];
 const processWindowHeight = 176;
 // design-value: centered system notice max width matching legacy noticeWidth (560px)
 const noticeMaxWidth = 560;
@@ -1232,7 +1234,7 @@ export function NextMessageStream(props: {
     listRef?.scrollToOffset({ offset, animated }),
   );
 
-  const mentionRefs = (): MentionRef[] => {
+  const mentionRefs = computed<MentionRef[]>(() => {
     const members = props.members ?? [];
     if (members.length === 0) return [];
     const named = members.map((m) => ({
@@ -1243,16 +1245,44 @@ export function NextMessageStream(props: {
       id: m.id,
       label: mentionLabel(m, named),
     }));
-  };
+  });
 
-  const visibleMessages = () => filterTimelineMessages(props.messages);
-  const indexed = () => indexInserts(visibleMessages());
-  const foldedMessages = () => foldConsecutiveAgentCards(indexed().rows);
+  const visibleMessages = computed(() =>
+    filterTimelineMessages(props.messages),
+  );
+  const indexed = computed(() => indexInserts(visibleMessages()));
+  let prevFoldedById = new Map<string, FoldedTimelineMessage>();
+  let prevFoldedList: FoldedTimelineMessage[] = [];
+  const foldedMessages = computed<FoldedTimelineMessage[]>(() => {
+    const raw = foldConsecutiveAgentCards(indexed().rows);
+    const nextById = new Map<string, FoldedTimelineMessage>();
+    const kept = raw.map((entry) => {
+      const prev = prevFoldedById.get(entry.primary.id);
+      const same =
+        prev !== undefined &&
+        prev.primary === entry.primary &&
+        prev.cardOnly === entry.cardOnly &&
+        prev.cardMessages.length === entry.cardMessages.length &&
+        prev.cardMessages.every((msg, i) => msg === entry.cardMessages[i]);
+      const chosen = same ? prev : entry;
+      nextById.set(chosen.primary.id, chosen);
+      return chosen;
+    });
+    prevFoldedById = nextById;
+    if (
+      kept.length === prevFoldedList.length &&
+      kept.every((item, i) => item === prevFoldedList[i])
+    ) {
+      return prevFoldedList;
+    }
+    prevFoldedList = kept;
+    return kept;
+  });
   const insertingId = signal<string | undefined>(undefined);
   const recipientsOf = (messageId: string) =>
-    indexed().recipients.get(messageId) ?? [];
+    indexed().recipients.get(messageId) ?? EMPTY_RECIPIENTS;
   const additionsOf = (messageId: string) =>
-    indexed().additions.get(messageId) ?? [];
+    indexed().additions.get(messageId) ?? EMPTY_ADDITIONS;
 
   const questionsByReplyId = computed(() => {
     const byId = new Map<string, InteractionView>();

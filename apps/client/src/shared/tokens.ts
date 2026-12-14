@@ -84,6 +84,7 @@ export const nextShadow = {
       { x: 0, y: 2, blur: 6, spread: -1, color: "rgba(17, 17, 17, 0.06)" },
       { x: 0, y: 0, blur: 0, spread: 1, color: "rgba(17, 17, 17, 0.08)" },
     ],
+    composer: [{ x: 0, y: 2, blur: 8, color: "rgba(17, 17, 17, 0.06)" }],
     boardDetail: [{ x: -6, y: 0, blur: 20, color: "rgba(0, 0, 0, 0.04)" }],
   },
   dark: {
@@ -96,6 +97,7 @@ export const nextShadow = {
       { x: 0, y: 18, blur: 44, spread: -8, color: "rgba(0, 0, 0, 0.76)" },
       { x: 0, y: 6, blur: 16, spread: -4, color: "rgba(0, 0, 0, 0.50)" },
     ],
+    composer: [{ x: 0, y: 2, blur: 8, color: "rgba(0, 0, 0, 0.36)" }],
     boardDetail: [{ x: -8, y: 0, blur: 28, color: "rgba(0, 0, 0, 0.52)" }],
   },
 } as const;

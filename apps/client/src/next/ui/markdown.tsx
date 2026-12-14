@@ -1,3 +1,4 @@
+import type { Stand } from "@eta/client-contracts/composer-markdown";
 import type { ViewStyle } from "nsh";
 import type {
   TextViewDocument,
@@ -55,6 +56,44 @@ import {
   NextPictureLightbox,
 } from "./markdown-pictures";
 import { NextText } from "./text";
+
+function sameStand(a: Stand, b: Stand): boolean {
+  if (a === b) return true;
+  if (a.type !== b.type || a.text !== b.text) return false;
+  const aAttrs = a.attrs;
+  const bAttrs = b.attrs;
+  if (aAttrs !== bAttrs) {
+    if (!aAttrs || !bAttrs) return false;
+    const keys = Object.keys(aAttrs);
+    if (keys.length !== Object.keys(bAttrs).length) return false;
+    for (const k of keys) {
+      if (aAttrs[k] !== bAttrs[k]) return false;
+    }
+  }
+  const aContent = a.content;
+  const bContent = b.content;
+  if (aContent !== bContent) {
+    if (!aContent || !bContent || aContent.length !== bContent.length) {
+      return false;
+    }
+    for (let i = 0; i < aContent.length; i++) {
+      if (!sameStand(aContent[i]!, bContent[i]!)) return false;
+    }
+  }
+  return true;
+}
+
+function sameViewSource(
+  a: ReturnType<typeof viewSource>,
+  b: ReturnType<typeof viewSource>,
+): boolean {
+  if (a.markdown !== b.markdown) return false;
+  if (a.stands.length !== b.stands.length) return false;
+  for (let i = 0; i < a.stands.length; i++) {
+    if (!sameStand(a.stands[i]!, b.stands[i]!)) return false;
+  }
+  return true;
+}
 
 const EMPTY: TextViewDocument = { blocks: [] };
 const pasteChipMaxWidth = 280;
@@ -300,7 +339,9 @@ export function NextMarkdown(props: {
     return picture;
   }
 
-  const source = computed(() => viewSource(props.text));
+  const source = computed(() => viewSource(props.text), {
+    equals: sameViewSource,
+  });
   const hasPictures = computed(() => {
     const current = source();
     return (

@@ -50,6 +50,7 @@ export function createInsertInput(options: InsertInputOptions) {
     if (live.length) targets.set(live);
   });
 
+  const drafts = draft({ save: options.store.save });
   const limits = limit();
   const out = serialize();
   /** One id per wording, so a retry of the same words is the same message. */
@@ -57,12 +58,7 @@ export function createInsertInput(options: InsertInputOptions) {
 
   const editor = chatText.createEditor({
     doc: untracked(() => options.store.doc()),
-    plugins: [
-      submitKeys({ onSubmit: () => void send() }),
-      draft({ save: options.store.save }),
-      limits,
-      out,
-    ],
+    plugins: [submitKeys({ onSubmit: () => void send() }), drafts, limits, out],
   });
   editor.onChange(() => error.set(""));
 
@@ -75,6 +71,7 @@ export function createInsertInput(options: InsertInputOptions) {
     ) {
       return;
     }
+    drafts.flush();
     const sent = out.read();
     if (attempt?.text !== sent.text) {
       attempt = { text: sent.text, id: crypto.randomUUID() };
@@ -96,6 +93,7 @@ export function createInsertInput(options: InsertInputOptions) {
         },
       );
       editor.clear();
+      drafts.flush();
       attempt = undefined;
       if (result.message.data.into !== options.message.id) options.onLate?.();
       options.onClose();

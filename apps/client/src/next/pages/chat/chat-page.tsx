@@ -386,7 +386,7 @@ export function NextChatPage(props: {
     const store = outbox();
     if (!store) return [];
     return deliveries({
-      outgoing: store.value().outgoing,
+      outgoing: store.outgoing(),
       landed: store.landed(),
       shown: shownIds(),
     });
@@ -400,12 +400,12 @@ export function NextChatPage(props: {
     const kind = info()?.kind ?? conversation()?.kind;
     const memberViews = members();
     if (!store || !kind || !memberViews.length || !store.ready()) return;
-    const unplaced = store.value().outgoing.filter((item) => !item.waitsFor);
+    const unplaced = store.outgoing().filter((item) => !item.waitsFor);
     if (!unplaced.length) return;
     const steward = info()?.stewardId ?? conversation()?.stewardId;
     untracked(() =>
       store.edit({
-        outgoing: store.value().outgoing.map((item) =>
+        outgoing: store.outgoing().map((item) =>
           item.waitsFor
             ? item
             : {
@@ -428,7 +428,7 @@ export function NextChatPage(props: {
   );
 
   const keep = keptMessages();
-  const messages = (): MessageView[] => {
+  const messages = computed<MessageView[]>(() => {
     const tl = timeline();
     if (!tl) return [];
     const settled = settledMessages();
@@ -451,7 +451,7 @@ export function NextChatPage(props: {
           .filter((entry) => entry.waitsFor.length === 0 && !entry.failure)
           .map((entry) => outgoingRow(props.conversationId, entry.message));
     return optimistic.length ? [...base, ...optimistic] : base;
-  };
+  });
 
   function patchWindowMessage(updated: MessageView) {
     if (updated.conversationId === props.conversationId) {
