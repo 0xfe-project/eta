@@ -37,7 +37,11 @@ import type {
 } from "@eta/client-wire-proto";
 import type { DispatchOutcome, OpContext } from "./registry";
 import type { WireService } from "./wire-service";
-import { TRPC_PATH } from "@eta/client-contracts";
+import {
+  TRPC_CAPABILITY_HEADER,
+  TRPC_PATH,
+  WELL_KNOWN_HOST_PATH,
+} from "@eta/client-contracts";
 import { decodeClientFrame, encodeFrame } from "@eta/client-wire-proto";
 import { UnknownOpError } from "./registry";
 import { createEtaTrpcHandler, problemOf } from "./trpc";
@@ -413,9 +417,23 @@ export function serveWire(
           return undefined;
         return new Response("websocket upgrade failed", { status: 400 });
       }
-      return Promise.resolve(options.fetch?.(request)).then(
-        (response) => response ?? new Response("not found", { status: 404 }),
-      );
+      return Promise.resolve(options.fetch?.(request)).then((response) => {
+        const resolved = response ?? new Response("not found", { status: 404 });
+        if (
+          trpcEnabled &&
+          pathname === WELL_KNOWN_HOST_PATH &&
+          resolved.status === 200
+        ) {
+          const headers = new Headers(resolved.headers);
+          headers.set(TRPC_CAPABILITY_HEADER, "1");
+          return new Response(resolved.body, {
+            status: resolved.status,
+            statusText: resolved.statusText,
+            headers,
+          });
+        }
+        return resolved;
+      });
     },
     websocket: {
       open(raw) {

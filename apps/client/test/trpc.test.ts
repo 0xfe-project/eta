@@ -1,6 +1,10 @@
 import type { EtaAppRouter } from "@eta/client-contracts/trpc";
 import type { WireSocket, WireSocketEvents } from "@eta/client-contracts/wire";
-import { TRPC_PATH } from "@eta/client-contracts";
+import {
+  TRPC_CAPABILITY_HEADER,
+  TRPC_PATH,
+  WELL_KNOWN_HOST_PATH,
+} from "@eta/client-contracts";
 import { wireErrorOf } from "@eta/client-contracts/wire";
 import { TRPCClientError } from "@trpc/client";
 import { expect, test } from "nsh/test";
@@ -10,6 +14,8 @@ import {
   etaLegacyWsLink,
   isTrpcHttpAvailable,
   isTrpcHttpDisabledForHost,
+  isTrpcHttpProbedForHost,
+  probeTrpcCapabilityForHost,
   useTrpc,
 } from "../src/api/trpc";
 import { createHost, Host } from "../src/services/host";
@@ -106,6 +112,16 @@ function trpcJsonResponse(data: unknown): Response {
     status: 200,
     headers: { "content-type": "application/json" },
   });
+}
+
+function trpcBatchJsonResponse(results: unknown[]): Response {
+  return new Response(
+    JSON.stringify(results.map((data) => ({ result: { data } }))),
+    {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    },
+  );
 }
 
 function trpcErrorResponse(
@@ -207,10 +223,11 @@ test("legacy host (supportsTrpc=false) never sends /trpc HTTP requests even when
   }
 });
 
-test("new host routes WS when healthy, supports preferHttp, falls back to /trpc when WS drops, and never retries mid-flight mutations", async () => {
+test("new host routes HTTP-first (batching concurrent queries), supports preferWs, falls back HTTP->WS when open, and never retries mutations", async () => {
   const ctrl = createSocketHost();
   ctrl.greet({ trpc: true });
 
+  let failNextHttp = false;
   const httpRequests: Array<{
     url: string;
     method: string;
@@ -223,18 +240,29 @@ test("new host routes WS when healthy, supports preferHttp, falls back to /trpc 
   const trpc = createEtaTrpcClient(ctrl.host, {
     fetch: (async (input, init) => {
       const headers = new Headers(init?.headers);
+      const url = String(input);
       httpRequests.push({
-        url: String(input),
+        url,
         method: init?.method ?? "GET",
         auth: headers.get("authorization"),
         credentials: init?.credentials,
         redirect: init?.redirect,
         body: typeof init?.body === "string" ? init.body : undefined,
       });
-      if (String(input).includes("usage.query")) {
-        return trpcJsonResponse({ window: "7d", via: "http" });
+      if (failNextHttp) {
+        failNextHttp = false;
+        throw new Error("simulated HTTP failure");
       }
-      if (String(input).includes("tasks.update")) {
+      if (url.includes("batch=1")) {
+        return trpcBatchJsonResponse([
+          { window: "7d", via: "http-batch" },
+          ["src-1"],
+        ]);
+      }
+      if (url.includes("usage.query")) {
+        return trpcJsonResponse({ window: "7d", via: "http-single" });
+      }
+      if (url.includes("tasks.update")) {
         return trpcJsonResponse({ updated: true });
       }
       return trpcJsonResponse({ ok: true });
@@ -244,18 +272,15 @@ test("new host routes WS when healthy, supports preferHttp, falls back to /trpc 
   try {
     expect(isTrpcHttpAvailable(ctrl.host)).toBe(true);
 
-    // 1. Healthy WS -> uses WS, 0 HTTP requests
-    const wsQuery = trpc.usage.query.query({ window: "7d", provider: null });
-    expect(httpRequests).toHaveLength(0);
-    ctrl.replyOk("c1", { window: "7d", via: "ws" });
-    expect(await wsQuery).toEqual({ window: "7d", via: "ws" });
-
-    // 2. preferHttp -> hits /trpc directly with auth & security init options
-    const preferred = await trpc.usage.query.query(
-      { window: "7d", provider: null },
-      { context: { preferHttp: true } },
-    );
-    expect(preferred).toEqual({ window: "7d", via: "http" });
+    // 1. Healthy WS -> HTTP-first batches concurrent queries into ONE /trpc request, 0 WS calls
+    const sentBeforeBatch = ctrl.sent.length;
+    const [batchUsage, batchSources] = await Promise.all([
+      trpc.usage.query.query({ window: "7d", provider: null }),
+      trpc.diagnostics.sources.query({}),
+    ]);
+    expect(ctrl.sent.length).toBe(sentBeforeBatch);
+    expect(batchUsage).toEqual({ window: "7d", via: "http-batch" });
+    expect(batchSources).toEqual(["src-1"]);
     expect(httpRequests).toHaveLength(1);
     expect(httpRequests[0]).toMatchObject({
       method: "GET",
@@ -264,38 +289,59 @@ test("new host routes WS when healthy, supports preferHttp, falls back to /trpc 
       redirect: "error",
     });
     expect(httpRequests[0]!.url).toContain(
-      `http://example.invalid${TRPC_PATH}/usage.query`,
+      `http://example.invalid${TRPC_PATH}/usage.query,diagnostics.sources`,
     );
+    expect(httpRequests[0]!.url).toContain("batch=1");
 
-    // 3. Mid-flight WS drop on query -> automatically falls back to HTTP and succeeds
-    const midFlightQuery = trpc.usage.query.query({
+    // 2. preferWs -> routes over /ws instead of HTTP
+    const wsQuery = trpc.usage.query.query(
+      { window: "7d", provider: null },
+      { context: { preferWs: true } },
+    );
+    expect(httpRequests).toHaveLength(1);
+    ctrl.replyOk("c1", { window: "7d", via: "ws" });
+    expect(await wsQuery).toEqual({ window: "7d", via: "ws" });
+
+    // 3. HTTP query failure while WS is open -> falls back automatically to /ws and succeeds
+    failNextHttp = true;
+    const fallbackPromise = trpc.usage.query.query({
       window: "7d",
       provider: null,
     });
-    ctrl.drop();
-    expect(await midFlightQuery).toEqual({ window: "7d", via: "http" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
     expect(httpRequests).toHaveLength(2);
-    expect(ctrl.host.disconnected()).toBe(false);
+    ctrl.replyOk("c2", { window: "7d", via: "ws-fallback" });
+    expect(await fallbackPromise).toEqual({ window: "7d", via: "ws-fallback" });
 
-    // 4. Pre-send disconnected WS -> routes query & mutation directly to HTTP
-    const preSendMutation = await trpc.tasks.update.mutate({
+    // 4. Custom timeoutMs uses single httpLink (not batch=1)
+    const timed = await trpc.usage.query.query(
+      { window: "7d", provider: null },
+      { context: { timeoutMs: 2500 } },
+    );
+    expect(timed).toEqual({ window: "7d", via: "http-single" });
+    expect(httpRequests[2]!.url).not.toContain("batch=1");
+
+    // 5. Dropped WS -> queries & mutations continue via HTTP without blocking
+    ctrl.drop();
+    const offlineMutation = await trpc.tasks.update.mutate({
       taskId: "t1",
       status: "done",
     });
-    expect(preSendMutation).toEqual({ updated: true });
-    expect(httpRequests).toHaveLength(3);
-    expect(httpRequests[2]).toMatchObject({
+    expect(offlineMutation).toEqual({ updated: true });
+    expect(httpRequests).toHaveLength(4);
+    expect(httpRequests[3]).toMatchObject({
       method: "POST",
       auth: "Bearer tok-123",
     });
+    expect(ctrl.host.disconnected()).toBe(false);
 
-    // 5. Mid-flight WS drop on mutation -> NEVER retries over HTTP
+    // 6. Mid-flight WS drop on preferWs mutation -> NEVER retries over HTTP
     ctrl.host.reconnect();
     ctrl.greet({ trpc: true });
-    const midFlightMutation = trpc.tasks.update.mutate({
-      taskId: "t1",
-      status: "in_progress",
-    });
+    const midFlightMutation = trpc.tasks.update.mutate(
+      { taskId: "t1", status: "in_progress" },
+      { context: { preferWs: true } },
+    );
     ctrl.drop();
     let mutationErr: unknown;
     try {
@@ -303,11 +349,122 @@ test("new host routes WS when healthy, supports preferHttp, falls back to /trpc 
     } catch (error) {
       mutationErr = error;
     }
-    expect(httpRequests).toHaveLength(3);
+    expect(httpRequests).toHaveLength(4);
     expect(wireErrorOf(mutationErr)?.code).toBe("disconnected");
     expect(ctrl.host.disconnected()).toBe(true);
   } finally {
     ctrl.host.start(null);
+  }
+});
+
+test("cold-start capability probe enables HTTP-first tRPC before WS connects and guards legacy hosts", async () => {
+  // Case A: Capable host advertises x-eta-trpc: 1 on HEAD /.well-known/eta/host while WS is still connecting
+  const ctrlNew = createSocketHost();
+  const requestsNew: Array<{ method: string; url: string }> = [];
+  const trpcNew = createEtaTrpcClient(ctrlNew.host, {
+    fetch: (async (input, init) => {
+      const method = init?.method ?? "GET";
+      const url = String(input);
+      requestsNew.push({ method, url });
+      if (url.endsWith(WELL_KNOWN_HOST_PATH) && method === "HEAD") {
+        return new Response(null, {
+          status: 200,
+          headers: { [TRPC_CAPABILITY_HEADER]: "1" },
+        });
+      }
+      if (url.includes("batch=1")) {
+        return trpcBatchJsonResponse([{ window: "7d", via: "cold-http" }, []]);
+      }
+      if (url.includes("tasks.update")) {
+        return trpcJsonResponse({ updated: true });
+      }
+      return trpcJsonResponse({});
+    }) as typeof fetch,
+  });
+
+  try {
+    expect(ctrlNew.host.state().status).toBe("connecting");
+    expect(ctrlNew.host.hasConnected()).toBe(false);
+    expect(isTrpcHttpAvailable(ctrlNew.host)).toBe(false);
+
+    const [usageRes, sourcesRes] = await Promise.all([
+      trpcNew.usage.query.query({ window: "7d", provider: null }),
+      trpcNew.diagnostics.sources.query({}),
+    ]);
+    expect(usageRes).toEqual({ window: "7d", via: "cold-http" });
+    expect(sourcesRes).toEqual([]);
+    expect(isTrpcHttpProbedForHost(ctrlNew.host)).toBe(true);
+    expect(isTrpcHttpAvailable(ctrlNew.host)).toBe(true);
+
+    expect(
+      await trpcNew.tasks.update.mutate({ taskId: "t1", status: "done" }),
+    ).toEqual({
+      updated: true,
+    });
+    expect(requestsNew.filter((r) => r.method === "HEAD")).toHaveLength(1);
+    expect(ctrlNew.sent).toHaveLength(0);
+  } finally {
+    ctrlNew.host.start(null);
+  }
+
+  // Case B: Legacy host omits x-eta-trpc on /.well-known/eta/host -> 0 /trpc requests
+  const ctrlOld = createSocketHost();
+  const requestsOld: Array<{ method: string; url: string }> = [];
+  const trpcOld = createEtaTrpcClient(ctrlOld.host, {
+    fetch: (async (input, init) => {
+      const method = init?.method ?? "GET";
+      const url = String(input);
+      requestsOld.push({ method, url });
+      if (url.endsWith(WELL_KNOWN_HOST_PATH) && method === "HEAD") {
+        return new Response(null, {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return trpcJsonResponse({});
+    }) as typeof fetch,
+  });
+
+  try {
+    await expect(
+      trpcOld.usage.query.query({ window: "7d", provider: null }),
+    ).rejects.toThrow();
+    expect(isTrpcHttpProbedForHost(ctrlOld.host)).toBe(false);
+    expect(isTrpcHttpAvailable(ctrlOld.host)).toBe(false);
+    // Repeated probe stays cached for this connection without extra HEAD requests.
+    expect(
+      await probeTrpcCapabilityForHost(ctrlOld.host, async () => {
+        requestsOld.push({ method: "HEAD", url: WELL_KNOWN_HOST_PATH });
+        return new Response(null, { status: 200 });
+      }),
+    ).toBe(false);
+    expect(requestsOld.every((r) => r.url.endsWith(WELL_KNOWN_HOST_PATH))).toBe(
+      true,
+    );
+    expect(requestsOld).toHaveLength(1);
+  } finally {
+    ctrlOld.host.start(null);
+  }
+
+  // Case C: If WS hello later arrives WITHOUT trpc: true, hello overrides earlier probe.
+  const ctrlOverride = createSocketHost();
+  try {
+    expect(
+      await probeTrpcCapabilityForHost(
+        ctrlOverride.host,
+        (async () =>
+          new Response(null, {
+            status: 200,
+            headers: { [TRPC_CAPABILITY_HEADER]: "1" },
+          })) as typeof fetch,
+      ),
+    ).toBe(true);
+    expect(isTrpcHttpAvailable(ctrlOverride.host)).toBe(true);
+    ctrlOverride.greet(); // hello without trpc: true
+    expect(isTrpcHttpProbedForHost(ctrlOverride.host)).toBe(false);
+    expect(isTrpcHttpAvailable(ctrlOverride.host)).toBe(false);
+  } finally {
+    ctrlOverride.host.start(null);
   }
 });
 
@@ -411,8 +568,11 @@ test("preserves ErrorProblem, UnknownOpError, timeout, and silent/noteBlocked pa
   });
 
   try {
-    // Compare WS vs HTTP ErrorProblem
-    const wsPromise = trpc.places.list.query({ path: "/x" });
+    // Compare WS (preferWs) vs default HTTP-first ErrorProblem
+    const wsPromise = trpc.places.list.query(
+      { path: "/x" },
+      { context: { preferWs: true } },
+    );
     ctrl.replyError("c1", "the directory is missing", {
       code: "not_found",
       params: { kind: "dir" },
@@ -426,10 +586,7 @@ test("preserves ErrorProblem, UnknownOpError, timeout, and silent/noteBlocked pa
 
     let httpErr: unknown;
     try {
-      await trpc.places.list.query(
-        { path: "/x" },
-        { context: { preferHttp: true } },
-      );
+      await trpc.places.list.query({ path: "/x" });
     } catch (error) {
       httpErr = error;
     }

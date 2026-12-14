@@ -1,8 +1,18 @@
 import type { EtaAppRouter } from "@eta/client-contracts/trpc";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { AUTH_SESSION_PATH, TRPC_PATH } from "@eta/client-contracts";
-import { createTRPCClient, httpLink, TRPCClientError } from "@trpc/client";
+import {
+  AUTH_SESSION_PATH,
+  TRPC_CAPABILITY_HEADER,
+  TRPC_PATH,
+  WELL_KNOWN_HOST_PATH,
+} from "@eta/client-contracts";
+import {
+  createTRPCClient,
+  httpBatchLink,
+  httpLink,
+  TRPCClientError,
+} from "@trpc/client";
 import { describe, expect, it } from "vitest";
 import { connect } from "./support/client";
 import { fakeWeb, tempDir, testHost } from "./support/host";
@@ -97,6 +107,48 @@ describe("host /trpc endpoint, real Cordis plugins, and access control", () => {
       }
       expect(unknownHttpErr?.message).toBe("unknown op: nonexistent.ping");
       expect(unknownHttpErr?.data?.etaUnknownOp).toBe(true);
+
+      // Cold-start capability header on /.well-known/eta/host (JSON body stays strictly { hostId })
+      const wellKnownHead = await fetch(`${origin}${WELL_KNOWN_HOST_PATH}`, {
+        method: "HEAD",
+      });
+      expect(wellKnownHead.status).toBe(200);
+      expect(wellKnownHead.headers.get(TRPC_CAPABILITY_HEADER)).toBe("1");
+
+      const wellKnownGet = await fetch(`${origin}${WELL_KNOWN_HOST_PATH}`);
+      expect(wellKnownGet.status).toBe(200);
+      expect(wellKnownGet.headers.get(TRPC_CAPABILITY_HEADER)).toBe("1");
+      const wellKnownBody = (await wellKnownGet.json()) as Record<
+        string,
+        unknown
+      >;
+      expect(Object.keys(wellKnownBody)).toEqual(["hostId"]);
+
+      // Batched queries via httpBatchLink against real Cordis plugins
+      let batchCalls = 0;
+      const batchClient = createTRPCClient<EtaAppRouter>({
+        links: [
+          httpBatchLink({
+            url: `${origin}${TRPC_PATH}`,
+            fetch: (async (
+              input: string | URL | Request,
+              init?: RequestInit,
+            ) => {
+              batchCalls += 1;
+              return await fetch(input, init);
+            }) as never,
+          }),
+        ],
+      });
+      const [batchSources, batchMcp] = await Promise.all([
+        batchClient.diagnostics.sources.query({}),
+        batchClient.mcp.servers.query({ scope: { kind: "global" } }),
+      ]);
+      expect(batchCalls).toBe(1);
+      expect(batchSources).toEqual(
+        await wsClient.call("diagnostics", "sources", {}),
+      );
+      expect(batchMcp).toEqual(wsMcp);
     } finally {
       wsClient.close();
     }
@@ -150,6 +202,13 @@ describe("host /trpc endpoint, real Cordis plugins, and access control", () => {
     });
     const origin = `http://127.0.0.1:${host.port}`;
     const sourcesUrl = `${origin}${TRPC_PATH}/diagnostics.sources?input=%7B%7D`;
+
+    // Unauthenticated cold-start probe still succeeds on gated host
+    const gatedHead = await fetch(`${origin}${WELL_KNOWN_HOST_PATH}`, {
+      method: "HEAD",
+    });
+    expect(gatedHead.status).toBe(200);
+    expect(gatedHead.headers.get(TRPC_CAPABILITY_HEADER)).toBe("1");
 
     // Unauthenticated -> 401
     expect((await fetch(sourcesUrl)).status).toBe(401);

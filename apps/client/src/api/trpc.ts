@@ -5,9 +5,14 @@ import type {
   EtaTrpcErrorShape,
 } from "@eta/client-contracts/trpc";
 import type { TRPCClient, TRPCLink } from "@trpc/client";
+import {
+  TRPC_CAPABILITY_HEADER,
+  WELL_KNOWN_HOST_PATH,
+} from "@eta/client-contracts";
 import { WireError, wireErrorOf } from "@eta/client-contracts/wire";
 import {
   createTRPCClient,
+  httpBatchLink,
   httpLink,
   routerType,
   TRPCClientError,
@@ -20,6 +25,7 @@ export interface EtaTrpcCallContext extends Record<string, unknown> {
   timeoutMs?: number;
   silent?: boolean;
   preferHttp?: boolean;
+  preferWs?: boolean;
 }
 
 export type EtaTrpcClient = TRPCClient<
@@ -35,9 +41,18 @@ export interface CreateEtaTrpcOptions {
 }
 
 type HostInstance = ReturnType<typeof useHost>;
+type ProbeHost = Partial<
+  Pick<HostInstance, "address" | "subscriptionWire" | "state" | "hasConnected">
+>;
 
 interface HostTrpcState {
   httpDisabledKey: ReturnType<typeof signal<string | undefined>>;
+  probedSupportKey: ReturnType<typeof signal<string | undefined>>;
+  probedUnsupportedKey: string | undefined;
+  inFlightProbes: Map<
+    string,
+    { fetchImpl: typeof fetch; promise: Promise<boolean> }
+  >;
   mutationQueues: Map<string, Promise<unknown>>;
   wireIds: WeakMap<object, number>;
   nextWireId: number;
@@ -46,6 +61,7 @@ interface HostTrpcState {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const PROBE_TIMEOUT_MS = 3_000;
 const INTERNAL_TIMEOUT_HEADER = "x-eta-trpc-timeout-ms";
 const PLACEHOLDER_TRPC_URL = "http://eta-trpc.invalid/trpc";
 
@@ -56,6 +72,9 @@ function stateForHost(host: HostInstance): HostTrpcState {
   if (!state) {
     state = {
       httpDisabledKey: signal<string | undefined>(undefined),
+      probedSupportKey: signal<string | undefined>(undefined),
+      probedUnsupportedKey: undefined,
+      inFlightProbes: new Map(),
       mutationQueues: new Map(),
       wireIds: new WeakMap(),
       nextWireId: 0,
@@ -105,22 +124,110 @@ export function isTrpcHttpDisabledForHost(
   return stateForHost(host as HostInstance).httpDisabledKey() === key;
 }
 
-/** Reactive predicate: whether the current host supports `/trpc` HTTP fallback right now. */
+/** Reactive predicate: whether cold-start HTTP probing confirmed `/trpc` before `/ws` hello. */
+export function isTrpcHttpProbedForHost(host: ProbeHost): boolean {
+  const key = connectionKeyFor(host, true);
+  if (!key) return false;
+  const wireState = host.state?.();
+  const wsSeenHello =
+    wireState?.status === "open" || host.hasConnected?.() === true;
+  if (wsSeenHello) return false;
+  return stateForHost(host as HostInstance).probedSupportKey() === key;
+}
+
+/** Reactive predicate: whether the current host supports `/trpc` HTTP RPC right now. */
 export function isTrpcHttpAvailable(host: HostInstance): boolean {
   const address = host.address();
   const wireState = host.state();
-  return Boolean(
-    address?.origin &&
-      wireState.supportsTrpc === true &&
-      !isTrpcHttpDisabledForHost(host),
-  );
+  if (!address?.origin || isTrpcHttpDisabledForHost(host)) return false;
+  return wireState.supportsTrpc === true || isTrpcHttpProbedForHost(host);
+}
+
+/**
+ * Probes `HEAD /.well-known/eta/host` to discover `x-eta-trpc: 1` during cold start before `/ws`
+ * finishes connecting (or when `/ws` is blocked on weak networks). Concurrent calls for the same
+ * connection are deduplicated; transient fetch errors do not latch legacy mode.
+ */
+export function probeTrpcCapabilityForHost(
+  host: ProbeHost,
+  fetchImpl: typeof fetch = fetch,
+): Promise<boolean> {
+  const address = untracked(() => host.address?.());
+  const key = connectionKeyFor(host, false);
+  if (!address?.origin || !key) return Promise.resolve(false);
+
+  const state = stateForHost(host as HostInstance);
+  if (untracked(state.httpDisabledKey) === key) return Promise.resolve(false);
+
+  const wireState = untracked(() => host.state?.());
+  if (wireState?.supportsTrpc === true) return Promise.resolve(true);
+
+  const wsSeenHello =
+    wireState?.status === "open" ||
+    untracked(() => host.hasConnected?.()) === true;
+  if (wsSeenHello || state.probedUnsupportedKey === key) {
+    return Promise.resolve(false);
+  }
+  if (untracked(state.probedSupportKey) === key) return Promise.resolve(true);
+
+  const existing = state.inFlightProbes.get(key);
+  if (existing && existing.fetchImpl === fetchImpl) return existing.promise;
+
+  const probePromise = (async () => {
+    try {
+      const response = await fetchImpl(
+        new URL(WELL_KNOWN_HOST_PATH, address.origin).toString(),
+        {
+          method: "HEAD",
+          credentials: "same-origin",
+          redirect: "error",
+          signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+        },
+      );
+      const supported =
+        response.ok && response.headers.get(TRPC_CAPABILITY_HEADER) === "1";
+      if (connectionKeyFor(host, false) === key) {
+        if (supported) state.probedSupportKey.set(key);
+        else state.probedUnsupportedKey = key;
+      }
+      return supported;
+    } catch {
+      return false;
+    }
+  })();
+
+  state.inFlightProbes.set(key, { fetchImpl, promise: probePromise });
+  void probePromise.finally(() => {
+    const current = state.inFlightProbes.get(key);
+    if (current?.promise === probePromise) {
+      state.inFlightProbes.delete(key);
+    }
+  });
+  return probePromise;
 }
 
 function canUseHttpUntracked(host: HostInstance): boolean {
   const key = connectionKeyFor(host, false);
   if (!key) return false;
-  if (untracked(host.state).supportsTrpc !== true) return false;
-  return untracked(stateForHost(host).httpDisabledKey) !== key;
+  const state = stateForHost(host);
+  if (untracked(state.httpDisabledKey) === key) return false;
+  const wireState = untracked(host.state);
+  if (wireState.supportsTrpc === true) return true;
+  const wsSeenHello =
+    wireState.status === "open" || untracked(host.hasConnected) === true;
+  if (wsSeenHello) return false;
+  return untracked(state.probedSupportKey) === key;
+}
+
+function hasDefinitiveLegacyAnswerUntracked(host: HostInstance): boolean {
+  const key = connectionKeyFor(host, false);
+  if (!key) return true;
+  const state = stateForHost(host);
+  if (untracked(state.httpDisabledKey) === key) return true;
+  if (state.probedUnsupportedKey === key) return true;
+  const wireState = untracked(host.state);
+  if (wireState.supportsTrpc === true) return false;
+  return wireState.status === "open" || untracked(host.hasConnected) === true;
 }
 
 function isWsReadyUntracked(host: HostInstance): boolean {
@@ -293,10 +400,19 @@ export function etaLegacyWsLink(
       });
 }
 
-function createEtaHttpLink(
+function createEtaHttpLinks(
   host: HostInstance,
   fetchImpl: typeof fetch = fetch,
-): TRPCLink<EtaAppRouter, { context: Pick<EtaTrpcCallContext, "timeoutMs"> }> {
+): {
+  batch: TRPCLink<
+    EtaAppRouter,
+    { context: Pick<EtaTrpcCallContext, "timeoutMs"> }
+  >;
+  single: TRPCLink<
+    EtaAppRouter,
+    { context: Pick<EtaTrpcCallContext, "timeoutMs"> }
+  >;
+} {
   const customFetch: typeof fetch = async (input, init) => {
     const rawUrl =
       typeof input === "string"
@@ -399,7 +515,17 @@ function createEtaHttpLink(
     return response;
   };
 
-  return httpLink({
+  const batch = httpBatchLink({
+    url: PLACEHOLDER_TRPC_URL,
+    fetch: customFetch as never,
+    maxItems: 20,
+    maxURLLength: 8192,
+  }) as unknown as TRPCLink<
+    EtaAppRouter,
+    { context: Pick<EtaTrpcCallContext, "timeoutMs"> }
+  >;
+
+  const single = httpLink({
     url: PLACEHOLDER_TRPC_URL,
     fetch: customFetch as never,
     headers({ op }) {
@@ -412,6 +538,8 @@ function createEtaHttpLink(
     EtaAppRouter,
     { context: Pick<EtaTrpcCallContext, "timeoutMs"> }
   >;
+
+  return { batch, single };
 }
 
 function createRoutingLink(
@@ -419,12 +547,13 @@ function createRoutingLink(
   fetchImpl?: typeof fetch,
 ): TRPCLink<EtaAppRouter, { context: EtaTrpcCallContext }> {
   const wsTerminating = etaLegacyWsLink(host);
-  const httpTerminating = createEtaHttpLink(host, fetchImpl);
+  const httpTerminating = createEtaHttpLinks(host, fetchImpl);
   const hostState = stateForHost(host);
 
   return (runtime) => {
     const wsLink = wsTerminating(runtime);
-    const httpTransportLink = httpTerminating(runtime);
+    const httpBatchTransportLink = httpTerminating.batch(runtime);
+    const httpSingleTransportLink = httpTerminating.single(runtime);
 
     return ({ op }) =>
       observable((observer) => {
@@ -459,9 +588,25 @@ function createRoutingLink(
           });
         };
 
+        const ctx = op.context as EtaTrpcCallContext | undefined;
+
         const runHttpOp = () => {
           if (op.type !== "mutation") {
-            runDirect(httpTransportLink);
+            const queryLink =
+              ctx?.timeoutMs === undefined
+                ? httpBatchTransportLink
+                : httpSingleTransportLink;
+            runDirect(queryLink, (err) => {
+              if (
+                isConnectionWireError(err) &&
+                ctx?.preferHttp !== true &&
+                isWsReadyUntracked(host)
+              ) {
+                runDirect(wsLink);
+                return;
+              }
+              observer.error(err as TRPCClientError<EtaAppRouter>);
+            });
             return;
           }
           const target = targetOfOperation(op.path, op.input);
@@ -483,7 +628,7 @@ function createRoutingLink(
                   finish();
                   return;
                 }
-                innerSub = httpTransportLink({
+                innerSub = httpSingleTransportLink({
                   op,
                   next: () => {
                     throw new Error(
@@ -507,34 +652,21 @@ function createRoutingLink(
           );
         };
 
-        const ctx = op.context as EtaTrpcCallContext | undefined;
-        const canHttp = canUseHttpUntracked(host);
-        if (!canHttp) {
+        if (ctx?.preferWs === true) {
           runDirect(wsLink);
-        } else if (ctx?.preferHttp === true || !isWsReadyUntracked(host)) {
+        } else if (canUseHttpUntracked(host)) {
           runHttpOp();
-        } else {
-          runDirect(wsLink, (err) => {
-            if (
-              op.type === "query" &&
-              isConnectionWireError(err) &&
-              canUseHttpUntracked(host)
-            ) {
+        } else if (!hasDefinitiveLegacyAnswerUntracked(host)) {
+          void probeTrpcCapabilityForHost(host, fetchImpl).then(() => {
+            if (disposed) return;
+            if (canUseHttpUntracked(host)) {
               runHttpOp();
-              return;
+            } else {
+              runDirect(wsLink);
             }
-            const wireError = wireErrorOf(err);
-            if (
-              op.type === "mutation" &&
-              wireError?.code === "disconnected" &&
-              wireError.message === "not connected" &&
-              canUseHttpUntracked(host)
-            ) {
-              runHttpOp();
-              return;
-            }
-            observer.error(err as TRPCClientError<EtaAppRouter>);
           });
+        } else {
+          runDirect(wsLink);
         }
 
         return () => {
@@ -628,7 +760,7 @@ function createErrorNormalizeLink(
       });
 }
 
-/** Creates a typed `@trpc/client` instance bound to `host` with WS-first and HTTP `/trpc` fallback. */
+/** Creates a typed `@trpc/client` instance bound to `host` with HTTP-first `/trpc` (for capable hosts) and legacy `/ws` fallback. */
 export function createEtaTrpcClient(
   host: HostInstance,
   options: CreateEtaTrpcOptions = {},

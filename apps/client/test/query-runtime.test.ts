@@ -1,3 +1,4 @@
+import { TRPC_CAPABILITY_HEADER } from "@eta/client-contracts";
 import { lifecycle } from "nsh";
 import { expect, test } from "nsh/test";
 import {
@@ -14,6 +15,7 @@ import {
   registerOriginClientLifecycle,
 } from "../src/api/eta-query";
 import { createTransport } from "../src/api/transport";
+import { probeTrpcCapabilityForHost } from "../src/api/trpc";
 import { createHost } from "../src/services/host";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -57,13 +59,34 @@ test("installQueryRuntime forces non-server mode even without window and enables
   }
 });
 
-test("bindHostToQueryRuntime bridges WS online status, pause flag, and nsh lifecycle", () => {
+test("bindHostToQueryRuntime bridges WS online status, cold-start HTTP capability, pause flag, and nsh lifecycle", async () => {
   const host = createHost();
+  host.address.set({ origin: "http://cold-start.invalid" });
   const dispose = bindHostToQueryRuntime(host);
   try {
     expect(focusManager.isFocused()).toBe(lifecycle() === "active");
     expect(onlineManager.isOnline()).toBe(false);
 
+    // Cold-start probe enables onlineManager while WS is still connecting!
+    expect(
+      await probeTrpcCapabilityForHost(
+        host,
+        (async () =>
+          new Response(null, {
+            status: 200,
+            headers: { [TRPC_CAPABILITY_HEADER]: "1" },
+          })) as typeof fetch,
+      ),
+    ).toBe(true);
+    expect(onlineManager.isOnline()).toBe(true);
+
+    host.paused.set(true);
+    expect(onlineManager.isOnline()).toBe(false);
+    host.paused.set(false);
+    expect(onlineManager.isOnline()).toBe(true);
+
+    // Simulated WS hello without trpc: true overrides cold-start probe on legacy hosts.
+    host.hasConnected.set(true);
     host.state.update((prev) => ({ ...prev, status: "open" }));
     expect(onlineManager.isOnline()).toBe(true);
 

@@ -1,7 +1,16 @@
 import type { EtaAppRouter } from "@eta/client-contracts/trpc";
 import type { ServerFrame, StateSnapshot } from "@eta/client-wire-proto";
-import { TRPC_PATH } from "@eta/client-contracts";
-import { createTRPCClient, httpLink, TRPCClientError } from "@trpc/client";
+import {
+  TRPC_CAPABILITY_HEADER,
+  TRPC_PATH,
+  WELL_KNOWN_HOST_PATH,
+} from "@eta/client-contracts";
+import {
+  createTRPCClient,
+  httpBatchLink,
+  httpLink,
+  TRPCClientError,
+} from "@trpc/client";
 import { Context } from "cordis";
 import { afterEach, describe, expect, it } from "vitest";
 import { serveWire } from "../src/transport";
@@ -254,6 +263,91 @@ describe("serveWire tRPC transport", () => {
     for (const seen of responseHeaders) {
       expect(seen.cacheControl).toBe("no-store");
     }
+
+    // Real @trpc/client httpBatchLink batches concurrent same-tick queries and isolates per-item ErrorProblem
+    let batchRequestCount = 0;
+    const batchUrls: string[] = [];
+    const batchClient = createTRPCClient<EtaAppRouter>({
+      links: [
+        httpBatchLink({
+          url: `${origin}${TRPC_PATH}`,
+          fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+            batchRequestCount += 1;
+            batchUrls.push(String(input));
+            return await fetch(input, init);
+          }) as never,
+        }),
+      ],
+    });
+    const [okBatchRes, errBatchSettled] = await Promise.allSettled([
+      batchClient.usage.query.query({ window: "7d", provider: null }),
+      batchClient.places.resolve.query({ path: "/missing" }),
+    ]);
+    expect(batchRequestCount).toBe(1);
+    expect(batchUrls[0]).toContain("batch=1");
+    expect(okBatchRes).toEqual({
+      status: "fulfilled",
+      value: { window: "7d", ok: true },
+    });
+    expect(errBatchSettled.status).toBe("rejected");
+    const batchErr = (errBatchSettled as PromiseRejectedResult).reason;
+    expect(batchErr).toBeInstanceOf(TRPCClientError);
+    expect(
+      (batchErr as TRPCClientError<EtaAppRouter>).data?.etaProblem,
+    ).toEqual({
+      code: "not_found",
+      params: { kind: "dir" },
+    });
+  });
+
+  it("sets x-eta-trpc capability header on /.well-known/eta/host when trpc is enabled and omits it when disabled", async () => {
+    const { wire } = createTestWire();
+    const fetchWellKnown = async (request: Request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === WELL_KNOWN_HOST_PATH) {
+        return new Response(
+          request.method === "HEAD" ? null : JSON.stringify({ hostId: "m1" }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json; charset=utf-8" },
+          },
+        );
+      }
+      return undefined;
+    };
+
+    const enabled = serveWire(
+      { wire, mounted: () => [] },
+      { port: 0, fetch: fetchWellKnown },
+    );
+    servers.push(enabled);
+
+    const headEnabled = await fetch(
+      `http://127.0.0.1:${enabled.port}${WELL_KNOWN_HOST_PATH}`,
+      { method: "HEAD" },
+    );
+    expect(headEnabled.status).toBe(200);
+    expect(headEnabled.headers.get(TRPC_CAPABILITY_HEADER)).toBe("1");
+
+    const getEnabled = await fetch(
+      `http://127.0.0.1:${enabled.port}${WELL_KNOWN_HOST_PATH}`,
+    );
+    expect(getEnabled.status).toBe(200);
+    expect(getEnabled.headers.get(TRPC_CAPABILITY_HEADER)).toBe("1");
+    expect(await getEnabled.json()).toEqual({ hostId: "m1" });
+
+    const disabled = serveWire(
+      { wire, mounted: () => [] },
+      { port: 0, trpc: false, fetch: fetchWellKnown },
+    );
+    servers.push(disabled);
+
+    const headDisabled = await fetch(
+      `http://127.0.0.1:${disabled.port}${WELL_KNOWN_HOST_PATH}`,
+      { method: "HEAD" },
+    );
+    expect(headDisabled.status).toBe(200);
+    expect(headDisabled.headers.get(TRPC_CAPABILITY_HEADER)).toBeNull();
   });
 
   it("enforces authorize before /trpc and supports disabling trpc via options.trpc: false", async () => {
