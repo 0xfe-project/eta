@@ -1,8 +1,14 @@
 import type { MarketCatalog, PluginView } from "@eta/client-contracts";
-import { effect, signal, untracked, View } from "nsh";
+import { cleanup, effect, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
+import {
+  clearClientMarketCache,
+  getCachedMarketCatalog,
+  onClientMarketCacheClear,
+  setCachedMarketCatalog,
+} from "../../../shared/market-cache";
 import {
   mergeMarketCatalog,
   replaceMarketCatalogSource,
@@ -36,9 +42,6 @@ const headerHeight = 44;
 const marketSearchWidth = 220;
 const marketSearchHeight = 26; // design-value: concept v73 .ln-search is 26px tall
 
-/** Last market catalog per host so switching away and back renders immediately. */
-const cachedCatalogs = new WeakMap<object, MarketCatalog>();
-
 export function PluginsPage(props: { onSettings: () => void }) {
   const host = useHost();
   const c = colors();
@@ -51,16 +54,24 @@ export function PluginsPage(props: { onSettings: () => void }) {
   const scene = signal<PluginScene>("local");
   const selectedPlugin = signal("");
   const marketQuery = signal("");
-  const catalog = signal<MarketCatalog | undefined>(cachedCatalogs.get(host));
+  const catalog = signal<MarketCatalog | undefined>(
+    getCachedMarketCatalog(host),
+  );
   const marketLoading = signal(false);
   const marketError = signal<unknown>(undefined);
   const installedRefreshing = signal(false);
   const addOpen = signal(false);
 
   const showCatalog = (next: MarketCatalog) => {
-    cachedCatalogs.set(host, next);
+    setCachedMarketCatalog(host, next);
     catalog.set(next);
   };
+
+  cleanup(
+    onClientMarketCacheClear((clearedHost) => {
+      if (clearedHost === host) catalog.set(undefined);
+    }),
+  );
 
   const installedCount = () => host.list<PluginView>("plugins").length;
   const marketCount = () =>
@@ -120,7 +131,7 @@ export function PluginsPage(props: { onSettings: () => void }) {
 
   async function clearMarketCache() {
     await host.action(() => host.call("plugins", "marketClearCache", {}));
-    cachedCatalogs.delete(host);
+    clearClientMarketCache(host);
     catalog.set(undefined);
     await loadCatalog({ preserveBefore: false });
   }

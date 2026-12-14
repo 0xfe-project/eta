@@ -316,6 +316,7 @@ export function SetPill(props: {
  */
 export function SetButton(props: {
   label: string;
+  accessibilityLabel?: string;
   tone?: "primary" | "secondary" | "danger" | "quiet";
   icon?: KubaiIconName;
   disabled?: boolean;
@@ -327,7 +328,7 @@ export function SetButton(props: {
   const c = colors();
   const el = () => nextElevation(c());
   const tone = () => props.tone ?? "secondary";
-  const isDisabled = () => Boolean(props.disabled || props.busy);
+  const inactive = () => Boolean(props.disabled || props.busy);
   const bg = () => {
     switch (tone()) {
       case "primary":
@@ -362,16 +363,16 @@ export function SetButton(props: {
     <View
       testID={props.testID}
       role="button"
-      accessibilityLabel={props.label}
+      accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityState={{
-        disabled: isDisabled(),
+        disabled: inactive(),
         ...(props.busy ? { busy: true } : {}),
       }}
       onPress={() => {
-        if (!isDisabled()) props.onPress();
+        if (!inactive()) props.onPress();
       }}
       hoverStyle={
-        isDisabled()
+        inactive()
           ? undefined
           : {
               backgroundColor:
@@ -395,8 +396,8 @@ export function SetButton(props: {
           ? { borderWidth: border.hair, borderColor: el().cardBorder }
           : {}),
         boxShadow: boxShadow(),
-        opacity: isDisabled() ? opacity.disabled : 1,
-        cursor: isDisabled() ? "default" : "pointer",
+        opacity: props.disabled && !props.busy ? opacity.disabled : 1,
+        cursor: inactive() ? "default" : "pointer",
         flexShrink: 0,
         ...props.style,
       }}
@@ -421,7 +422,11 @@ export function SetButton(props: {
           </If>
         }
       >
-        <NextSpinner size={icon.sm} tone={textTone()} />
+        <NextSpinner
+          size={icon.sm}
+          tone={textTone()}
+          testID={props.testID ? `${props.testID}-spinner` : undefined}
+        />
       </If>
       <NextText
         variant="small"

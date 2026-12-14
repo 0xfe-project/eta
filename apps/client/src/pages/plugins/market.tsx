@@ -36,6 +36,12 @@ import { uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
 import { openExternalLink } from "../../shared/browsers";
+import {
+  clearClientMarketCache,
+  getCachedMarketCatalog,
+  onClientMarketCacheClear,
+  setCachedMarketCatalog,
+} from "../../shared/market-cache";
 import { ComposioDisconnect, linkAndOpen } from "./composio-actions";
 import { sheetEdge } from "./configure";
 import {
@@ -60,13 +66,7 @@ const cardWidth = 264;
 const searchWidth = 480;
 const detailHeight = 440;
 
-/** The last list shown per host, kept for as long as the host lives: the market opened again draws it on its first frame. */
-const lastCatalogs = new WeakMap<object, MarketCatalog>();
-
-/** Clears the kept market catalog for a host (e.g. after changing market sources or Composio key). */
-export function clearMarketCache(host: object): void {
-  lastCatalogs.delete(host);
-}
+onClientMarketCacheClear(clearLogoCache);
 
 /** How often, and how many times, the market asks Composio whether a toolkit got connected (about three minutes). */
 const POLL_MS = 3000;
@@ -107,9 +107,11 @@ export function Market(props: {
   const host = useHost();
   const c = colors();
   const type = textFaces();
-  const catalog = signal<MarketCatalog | undefined>(lastCatalogs.get(host));
+  const catalog = signal<MarketCatalog | undefined>(
+    getCachedMarketCatalog(host),
+  );
   const show = (next: MarketCatalog) => {
-    lastCatalogs.set(host, next);
+    setCachedMarketCatalog(host, next);
     catalog.set(next);
   };
   const loading = signal(false);
@@ -211,6 +213,15 @@ export function Market(props: {
   };
   /** The height of the content when scrolling last drew a batch: another is drawn only once the content has grown. */
   let drawnAt = 0;
+  cleanup(
+    onClientMarketCacheClear((clearedHost) => {
+      if (clearedHost === host) {
+        catalog.set(undefined);
+        rows.set(0);
+        drawnAt = 0;
+      }
+    }),
+  );
   // The first batch, once there is something to draw and the columns are known.
   effect(() => {
     if (known() && total() > 0 && rows() === 0)
@@ -428,8 +439,7 @@ export function Market(props: {
   }
   async function clearCache() {
     await host.action(() => host.call("plugins", "marketClearCache", {}));
-    lastCatalogs.delete(host);
-    clearLogoCache(host);
+    clearClientMarketCache(host);
     catalog.set(undefined);
     rows.set(0);
     drawnAt = 0;
