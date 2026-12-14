@@ -4,11 +4,15 @@ import appWindowIcon from "kubai-icons/duotone/icons/app-window";
 import archiveIcon from "kubai-icons/duotone/icons/archive";
 import bellIcon from "kubai-icons/duotone/icons/bell";
 import chartBarIcon from "kubai-icons/duotone/icons/chart-bar";
+import circleArrowUpIcon from "kubai-icons/duotone/icons/circle-arrow-up";
 import clockIcon from "kubai-icons/duotone/icons/clock";
+import copyIcon from "kubai-icons/duotone/icons/copy";
+import downloadIcon from "kubai-icons/duotone/icons/download";
 import externalLinkIcon from "kubai-icons/duotone/icons/external-link";
 import fileTextIcon from "kubai-icons/duotone/icons/file-text";
 import filterIcon from "kubai-icons/duotone/icons/filter";
 import folderIcon from "kubai-icons/duotone/icons/folder";
+import infoIcon from "kubai-icons/duotone/icons/info";
 import linkIcon from "kubai-icons/duotone/icons/link";
 import listChecksIcon from "kubai-icons/duotone/icons/list-checks";
 import messageCircleIcon from "kubai-icons/duotone/icons/message-circle";
@@ -29,6 +33,8 @@ import terminalIcon from "kubai-icons/duotone/icons/terminal";
 import triangleAlertIcon from "kubai-icons/duotone/icons/triangle-alert";
 import usersIcon from "kubai-icons/duotone/icons/users";
 import zapIcon from "kubai-icons/duotone/icons/zap";
+import zoomInIcon from "kubai-icons/duotone/icons/zoom-in";
+import zoomOutIcon from "kubai-icons/duotone/icons/zoom-out";
 import appWindowLineIcon from "kubai-icons/line/icons/app-window";
 import archiveLineIcon from "kubai-icons/line/icons/archive";
 import bellLineIcon from "kubai-icons/line/icons/bell";
@@ -37,12 +43,16 @@ import checkIcon from "kubai-icons/line/icons/check";
 import chevronDownIcon from "kubai-icons/line/icons/chevron-down";
 import chevronLeftIcon from "kubai-icons/line/icons/chevron-left";
 import chevronRightIcon from "kubai-icons/line/icons/chevron-right";
+import circleArrowUpLineIcon from "kubai-icons/line/icons/circle-arrow-up";
 import clockLineIcon from "kubai-icons/line/icons/clock";
+import copyLineIcon from "kubai-icons/line/icons/copy";
 import cornerDownLeftIcon from "kubai-icons/line/icons/corner-down-left";
+import downloadLineIcon from "kubai-icons/line/icons/download";
 import externalLinkLineIcon from "kubai-icons/line/icons/external-link";
 import fileTextLineIcon from "kubai-icons/line/icons/file-text";
 import filterLineIcon from "kubai-icons/line/icons/filter";
 import folderLineIcon from "kubai-icons/line/icons/folder";
+import infoLineIcon from "kubai-icons/line/icons/info";
 import linkLineIcon from "kubai-icons/line/icons/link";
 import listChecksLineIcon from "kubai-icons/line/icons/list-checks";
 import loaderCircleIcon from "kubai-icons/line/icons/loader-circle";
@@ -67,6 +77,8 @@ import triangleAlertLineIcon from "kubai-icons/line/icons/triangle-alert";
 import usersLineIcon from "kubai-icons/line/icons/users";
 import xIcon from "kubai-icons/line/icons/x";
 import zapLineIcon from "kubai-icons/line/icons/zap";
+import zoomInLineIcon from "kubai-icons/line/icons/zoom-in";
+import zoomOutLineIcon from "kubai-icons/line/icons/zoom-out";
 import { lineIconMarkup } from "kubai-icons/runtime";
 import { Image, reduceMotion, signal, View } from "nsh";
 import { iconVariantPreference } from "../../app/appearance-preferences";
@@ -329,6 +341,42 @@ const KUBAI_SPECS = {
     data: chartBarIcon as KubaiIconData,
     lineData: chartBarLineIcon as KubaiIconData,
     hue: { token: "green" },
+  },
+  download: {
+    kind: "duo",
+    data: downloadIcon as KubaiIconData,
+    lineData: downloadLineIcon as KubaiIconData,
+    hue: { token: "blue" },
+  },
+  copy: {
+    kind: "duo",
+    data: copyIcon as KubaiIconData,
+    lineData: copyLineIcon as KubaiIconData,
+    hue: { token: "mutedInk" },
+  },
+  arrowCircleUp: {
+    kind: "duo",
+    data: circleArrowUpIcon as KubaiIconData,
+    lineData: circleArrowUpLineIcon as KubaiIconData,
+    hue: { token: "blue" },
+  },
+  info: {
+    kind: "duo",
+    data: infoIcon as KubaiIconData,
+    lineData: infoLineIcon as KubaiIconData,
+    hue: { token: "blue" },
+  },
+  zoomIn: {
+    kind: "duo",
+    data: zoomInIcon as KubaiIconData,
+    lineData: zoomInLineIcon as KubaiIconData,
+    hue: { token: "mutedInk" },
+  },
+  zoomOut: {
+    kind: "duo",
+    data: zoomOutIcon as KubaiIconData,
+    lineData: zoomOutLineIcon as KubaiIconData,
+    hue: { token: "mutedInk" },
   },
 } satisfies Record<string, KubaiSpec>;
 

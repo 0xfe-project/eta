@@ -8,7 +8,6 @@ import { space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { stepNames, stepOf } from "../../../shared/update-progress";
 
-export type { UpgradeResult } from "../../../shared/update-progress";
 export {
   downloadPercent,
   megabytes,

@@ -1,16 +1,13 @@
-import {
-  cleanup,
-  context,
-  effect,
-  Overlay,
-  safeArea,
-  signal,
-  untracked,
-  View,
-  windowSize,
-} from "nsh";
+import { effect, Overlay, safeArea, View, windowSize } from "nsh";
 import { uiText } from "../i18n";
 import { Host } from "../services/host";
+import {
+  errorDetailsOpen,
+  NotificationDepth,
+  registerNotificationHost,
+  resetHostErrorDetails,
+  syncHostErrorDetails,
+} from "../shared/notification-depth";
 import { Button } from "../ui/button";
 import { CopyButton } from "../ui/copy-button";
 import { Regular } from "./density";
@@ -21,39 +18,10 @@ import { colors, fill, row, Screen } from "./theme";
 import { hasToasts, ToastStack } from "./toast";
 import { border, control, icon, layer, shadow, space, weight } from "./tokens";
 
+export { NotificationDepth } from "../shared/notification-depth";
+
 const hostErrorMaxWidth = 480;
 const wideNotificationWidth = 1080;
-
-interface ActiveHost {
-  id: number;
-  depth: number;
-  seq: number;
-}
-
-/** Current dialog/modal nesting depth so root hosts never shadow open dialogs regardless of mount order. */
-export const NotificationDepth = context<() => number>(() => 0);
-
-const activeHosts = signal<ActiveHost[]>([]);
-let nextHostId = 0;
-let nextHostSeq = 0;
-
-function topHostId(hosts: readonly ActiveHost[]): number | undefined {
-  let best: ActiveHost | undefined;
-  for (const entry of hosts) {
-    if (
-      !best ||
-      entry.depth > best.depth ||
-      (entry.depth === best.depth && entry.seq > best.seq)
-    ) {
-      best = entry;
-    }
-  }
-  return best?.id;
-}
-
-/** Whether the global host error alert's raw Details section is expanded. */
-const errorDetailsOpen = signal(false);
-let lastErrorKey = "";
 
 function HostErrorAlert(props: {
   host: NonNullable<ReturnType<typeof Host>>;
@@ -61,11 +29,7 @@ function HostErrorAlert(props: {
 }) {
   const c = colors();
   effect(() => {
-    const key = `${props.host.error()}\0${props.host.errorDetail()}`;
-    if (key !== lastErrorKey) {
-      lastErrorKey = key;
-      errorDetailsOpen.set(false);
-    }
+    syncHostErrorDetails(props.host.error(), props.host.errorDetail());
   });
   return (
     <View
@@ -164,8 +128,7 @@ function HostErrorAlert(props: {
             tooltip={uiText("dismissError")}
             onPress={() => {
               props.host.error.set("");
-              errorDetailsOpen.set(false);
-              lastErrorKey = "";
+              resetHostErrorDetails();
             }}
           />
         </View>
@@ -234,33 +197,13 @@ export function NotificationHost(props: {
   const layout = Screen();
   const host = Host();
   const inheritedDepth = NotificationDepth();
-  const id = ++nextHostId;
-
-  effect(() => {
-    const active = props.active !== false;
-    const depth = props.depth ?? inheritedDepth();
-    untracked(() => {
-      if (active) {
-        activeHosts.update((all) => {
-          const existing = all.find((entry) => entry.id === id);
-          if (existing && existing.depth === depth) return all;
-          return [
-            ...all.filter((entry) => entry.id !== id),
-            { id, depth, seq: ++nextHostSeq },
-          ];
-        });
-      } else {
-        activeHosts.update((all) => all.filter((entry) => entry.id !== id));
-      }
-    });
+  const isTop = registerNotificationHost({
+    active: () => props.active !== false,
+    depth: () => props.depth ?? inheritedDepth(),
   });
-  cleanup(() =>
-    activeHosts.update((all) => all.filter((entry) => entry.id !== id)),
-  );
 
   const phone = () =>
     props.phone ?? (layout() === "phone" || windowSize().width < 600);
-  const isTop = () => topHostId(activeHosts()) === id;
   const hasError = () => Boolean(host?.error());
   const hasAny = () => hasToasts() || hasVisibleProgress() || hasError();
   // Top-center Toast (356) + top-right Progress (320) need >= 1080px usable width to clear horizontally.

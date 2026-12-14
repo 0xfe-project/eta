@@ -1,4 +1,4 @@
-import type { ViewedPicture } from "./picture-viewer";
+import type { ShownPicture } from "../shared/picture-viewer-state";
 import { effect, Image, signal, View } from "nsh";
 import { uiText } from "../i18n";
 import { Chip } from "./eta-editor/chip";
@@ -8,18 +8,12 @@ import { Label } from "./text";
 import { colors, focusRing, row } from "./theme";
 import { space } from "./tokens";
 
+export type { ShownPicture } from "../shared/picture-viewer-state";
+
 // Pictures in shown text (a message, a reply, a step's screenshots), as Settings › Appearance ›
 // Images in messages says: compact, a chip with the picture's name where it was put, its thumbnail
 // when the pointer rests on it (desktops) and the picture on a press; expanded, cards under the
 // text (Paper "Eta · Text", Display & flows).
-
-/** A picture of shown text: what the chip and the card say, and how to ask for its bytes. */
-export interface ShownPicture extends ViewedPicture {
-  /** "after.png": what the chip says. */
-  name: string;
-  /** Asks for the bytes (once it is drawn). */
-  load: () => void;
-}
 
 /** How long the pointer rests on a chip before its thumbnail shows. */
 const PREVIEW_DELAY = 300;

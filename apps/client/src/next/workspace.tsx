@@ -71,6 +71,8 @@ export interface NextWorkspaceProps {
   onSwitchHost?: (address: HostAddress) => void;
   phoneSetupDismissedFor?: string;
   onDismissPhoneSetup?: (origin: string) => void;
+  /** When `true`, `App.tsx` owns the global `NextClientUpdateNotice` strip across pre-workspace and workspace states. */
+  updateNoticeManaged?: boolean;
 }
 
 /**
@@ -408,7 +410,9 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           </If>
         </View>
 
-        <NextClientUpdateNotice />
+        <If when={!props.updateNoticeManaged}>
+          <NextClientUpdateNotice />
+        </If>
 
         <If when={searching()}>
           <NextSearchPalette

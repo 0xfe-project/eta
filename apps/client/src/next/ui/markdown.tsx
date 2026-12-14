@@ -120,7 +120,7 @@ const FILE_EXT = standIn(DOC_NODES.file);
 const PASTE_EXT = standIn(DOC_NODES.paste);
 const EXTENSIONS = [lineEnds, MENTION_EXT, FILE_EXT, PASTE_EXT];
 
-function buildStyles(
+export function buildNextMarkdownStyles(
   c: ReturnType<ReturnType<typeof colors>>,
   sans: string,
   mono: string,
@@ -444,7 +444,7 @@ export function NextMarkdown(props: {
   if (selectionHook) selectionHook(handleSelectionChange, props.text.text);
 
   const styles = computed(() =>
-    buildStyles(
+    buildNextMarkdownStyles(
       c(),
       fontFamily(fonts().interface, nextSansFont),
       monoFontFamily(fonts()),

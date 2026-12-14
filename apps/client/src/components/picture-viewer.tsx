@@ -1,6 +1,12 @@
 import type { JSX } from "nsh";
+import type { ViewedPicture } from "../shared/picture-viewer-state";
 import { Image, keymap, Scroll, signal, View, windowSize } from "nsh";
 import { uiText } from "../i18n";
+import {
+  fitPictureBox,
+  getKnownPictureSize,
+  setKnownPictureSize,
+} from "../shared/picture-viewer-state";
 import { NativeDialog, Tooltip } from "../ui";
 import { Button } from "./controls";
 import { CloseButton } from "./navigation-buttons";
@@ -9,40 +15,10 @@ import { Label } from "./text";
 import { colors, fill, Fonts, monoFontFamily, row } from "./theme";
 import { space } from "./tokens";
 
+export type { ViewedPicture } from "../shared/picture-viewer-state";
+
 /** The viewer's bottom bar. */
 const barHeight = 32;
-
-/** One picture as the preview and the lightbox show it: where it is, and its caption. */
-export interface ViewedPicture {
-  key: string;
-  /** "image.png · 24.6 KB", or "PNG · 84 KB" for a picture with no name. */
-  caption: string;
-  /** What `<Image>` shows, once it has it. */
-  src: () => string | undefined;
-  failed: () => boolean;
-}
-
-interface PixelSize {
-  width: number;
-  height: number;
-}
-
-// A picture's own size, learnt from the first `<Image>` that loaded it, so the preview and the
-// lightbox size it at once the next time.
-const sizes = new Map<string, PixelSize>();
-
-/** `size` scaled down, never up, to fit in `width` × `height`. */
-function fit(size: PixelSize, width: number, height: number): PixelSize {
-  const scale = Math.min(
-    1,
-    Math.max(0, width) / size.width,
-    Math.max(0, height) / size.height,
-  );
-  return {
-    width: Math.max(1, Math.round(size.width * scale)),
-    height: Math.max(1, Math.round(size.height * scale)),
-  };
-}
 
 /**
  * The picture, at its own size within `maxWidth` × `maxHeight` (or at its own size, `actual`);
@@ -54,7 +30,7 @@ function PictureImage(props: {
   maxHeight: number;
   actual?: boolean;
 }) {
-  const size = signal(sizes.get(props.picture.key));
+  const size = signal(getKnownPictureSize(props.picture.key));
   const box = () => {
     const known = size();
     if (!known)
@@ -62,7 +38,9 @@ function PictureImage(props: {
         width: Math.min(240, props.maxWidth),
         height: Math.min(160, props.maxHeight),
       };
-    return props.actual ? known : fit(known, props.maxWidth, props.maxHeight);
+    return props.actual
+      ? known
+      : fitPictureBox(known, props.maxWidth, props.maxHeight);
   };
   return (
     <If
@@ -93,7 +71,7 @@ function PictureImage(props: {
           style={{ ...box(), objectFit: "contain" }}
           onLoad={(event) => {
             if (event.size.width <= 0 || event.size.height <= 0) return;
-            sizes.set(props.picture.key, event.size);
+            setKnownPictureSize(props.picture.key, event.size);
             size.set(event.size);
           }}
         />

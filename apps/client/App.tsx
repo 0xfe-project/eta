@@ -58,6 +58,16 @@ import { NotificationHost } from "./src/components/notifications";
 import { settled } from "./src/components/pending";
 import { control, icon, space } from "./src/components/tokens";
 import { createLanguagePreference, LanguageSettings, uiText } from "./src/i18n";
+import {
+  NextClientUpdateNotice,
+  NextDesktopCompatibilityNotice,
+} from "./src/next/navigation/client-update-notice";
+import {
+  NextClientUpdateScreen,
+  NextHostRestartScreen,
+} from "./src/next/navigation/update-screens";
+import { NextWorkspaceSkeleton } from "./src/next/navigation/workspace-skeleton";
+import { NextLocalFileViewer, NextNotificationHost } from "./src/next/ui";
 import { NextWorkspace } from "./src/next/workspace";
 import { resumeComposerOutbox } from "./src/pages/chat/composer-draft";
 import { LocalFileViewer } from "./src/pages/chat/files/local-viewer";
@@ -456,6 +466,12 @@ function App() {
     settled: workspaceSettled(),
   });
   const c = () => palette(colorScheme(), paletteId(), flavor());
+  const nextDesktopUi = () =>
+    isNextUiActive({
+      layout: layout(),
+      os: platform.os,
+      uiVersion: uiVersion(),
+    });
   return (
     <LanguageSettings.Provider value={language}>
       <ElementPicking.Provider value={elementPicker}>
@@ -498,6 +514,11 @@ function App() {
                                           host.hasConnected() &&
                                           host.state().status === "open"
                                         }
+                                        backdrop={
+                                          nextDesktopUi() ? (
+                                            <NextWorkspaceSkeleton backdrop />
+                                          ) : undefined
+                                        }
                                         onCancel={
                                           canReturnToWorkspace(gate())
                                             ? cancelConnection
@@ -508,17 +529,22 @@ function App() {
                                     }
                                   >
                                     <Revealed>
-                                      <WorkspaceSkeleton layout={layout()} />
+                                      <If
+                                        when={nextDesktopUi()}
+                                        else={
+                                          <WorkspaceSkeleton
+                                            layout={layout()}
+                                          />
+                                        }
+                                      >
+                                        <NextWorkspaceSkeleton />
+                                      </If>
                                     </Revealed>
                                   </If>
                                 }
                               >
                                 <If
-                                  when={isNextUiActive({
-                                    layout: layout(),
-                                    os: platform.os,
-                                    uiVersion: uiVersion(),
-                                  })}
+                                  when={nextDesktopUi()}
                                   else={
                                     <Workspace
                                       layout={layout()}
@@ -578,6 +604,7 @@ function App() {
                                     onDismissPhoneSetup={(origin) =>
                                       dismissedPhoneSetup.set(origin)
                                     }
+                                    updateNoticeManaged
                                   />
                                 </If>
                                 <AppOnboarding
@@ -589,9 +616,25 @@ function App() {
                                 />
                               </If>
                               <If when={!forcedConnect()}>
-                                <HostRestartScreen onConnect={openConnection} />
+                                <If
+                                  when={nextDesktopUi()}
+                                  else={
+                                    <HostRestartScreen
+                                      onConnect={openConnection}
+                                    />
+                                  }
+                                >
+                                  <NextHostRestartScreen
+                                    onConnect={openConnection}
+                                  />
+                                </If>
                               </If>
-                              <ClientUpdateScreen />
+                              <If
+                                when={nextDesktopUi()}
+                                else={<ClientUpdateScreen />}
+                              >
+                                <NextClientUpdateScreen />
+                              </If>
                               <If
                                 when={
                                   isDesktopPlatform &&
@@ -600,60 +643,74 @@ function App() {
                                   desktopTooOld(applicationVersion)
                                 }
                               >
-                                <View
-                                  role="alert"
-                                  style={{
-                                    ...row,
-                                    flexShrink: 0,
-                                    minHeight: space[40],
-                                    paddingLeft: space[16],
-                                    paddingRight: space[4],
-                                    borderTopWidth: 1,
-                                    borderColor: c().border,
-                                    backgroundColor: c().canvas,
-                                    gap: space[8],
-                                  }}
+                                <If
+                                  when={nextDesktopUi()}
+                                  else={
+                                    <View
+                                      role="alert"
+                                      style={{
+                                        ...row,
+                                        flexShrink: 0,
+                                        minHeight: space[40],
+                                        paddingLeft: space[16],
+                                        paddingRight: space[4],
+                                        borderTopWidth: 1,
+                                        borderColor: c().border,
+                                        backgroundColor: c().canvas,
+                                        gap: space[8],
+                                      }}
+                                    >
+                                      <Label style={{ flex: 1 }}>
+                                        {uiText("thisHostNeedsTheEtaDesktop", {
+                                          MIN_DESKTOP,
+                                          applicationVersion,
+                                        })}
+                                      </Label>
+                                      <Button
+                                        label={uiText(
+                                          "dismissCompatibilityWarning",
+                                        )}
+                                        icon="close"
+                                        iconOnly
+                                        size={control.lg}
+                                        iconSize={icon.md}
+                                        tone="ghost"
+                                        onPress={() =>
+                                          dismissCompatibility.set(true)
+                                        }
+                                      />
+                                    </View>
+                                  }
                                 >
-                                  <Label style={{ flex: 1 }}>
-                                    {uiText("thisHostNeedsTheEtaDesktop", {
-                                      MIN_DESKTOP,
-                                      applicationVersion,
-                                    })}
-                                  </Label>
-                                  <Button
-                                    label={uiText(
-                                      "dismissCompatibilityWarning",
-                                    )}
-                                    icon="close"
-                                    iconOnly
-                                    size={control.lg}
-                                    iconSize={icon.md}
-                                    tone="ghost"
-                                    onPress={() =>
+                                  <NextDesktopCompatibilityNotice
+                                    applicationVersion={applicationVersion}
+                                    onDismiss={() =>
                                       dismissCompatibility.set(true)
                                     }
                                   />
-                                </View>
+                                </If>
                               </If>
                               <If
-                                when={
-                                  !(
-                                    showsWorkspace(gate()) &&
-                                    isNextUiActive({
-                                      layout: layout(),
-                                      os: platform.os,
-                                      uiVersion: uiVersion(),
-                                    })
-                                  )
-                                }
+                                when={nextDesktopUi()}
+                                else={<ClientUpdateNotice />}
                               >
-                                <ClientUpdateNotice />
+                                <NextClientUpdateNotice />
                               </If>
                             </SafeArea>
-                            <NotificationHost />
+                            <If
+                              when={nextDesktopUi()}
+                              else={<NotificationHost />}
+                            >
+                              <NextNotificationHost />
+                            </If>
                             <ElementPickerOverlay />
                             {attachmentFiles.writer()}
-                            <LocalFileViewer layout={layout()} />
+                            <If
+                              when={nextDesktopUi()}
+                              else={<LocalFileViewer layout={layout()} />}
+                            >
+                              <NextLocalFileViewer />
+                            </If>
                           </Screen.Provider>
                         </Fonts.Provider>
                       </Palette.Provider>

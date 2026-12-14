@@ -2,7 +2,8 @@ import type {
   ClientUpdateNoticeState,
   ClientUpdatePlatform,
 } from "../../shared/client-update-notice";
-import { effect, signal, View } from "nsh";
+import { MIN_DESKTOP } from "@eta/client-contracts/desktop";
+import { cleanup, createMotion, effect, reduceMotion, signal, View } from "nsh";
 import { uiText } from "../../i18n";
 import { clientPlatform, clientUpdate } from "../../services/client-update";
 import { useHost } from "../../services/host";
@@ -11,14 +12,103 @@ import {
   clientUpdateNoticeMessage,
   pressClientUpdateAction,
 } from "../../shared/client-update-notice";
+import { INDETERMINATE_MS } from "../../shared/progress-store";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
-import { control, opacity, radius, space, weight } from "../../shared/tokens";
-import { KubaiIcon, Modal, NextText } from "../ui";
+import {
+  border,
+  control,
+  icon,
+  opacity,
+  radius,
+  space,
+  weight,
+} from "../../shared/tokens";
+import { KubaiIcon, Modal, NextSpinner, NextText } from "../ui";
+
+const inlineProgressWidth = 128;
+const inlineSweepWidth = 40;
+
+function InlineUpdateProgressBar(props: {
+  percentage: number | undefined;
+  label: string;
+}) {
+  const c = colors();
+  const sweep = createMotion();
+  effect(() => {
+    if (props.percentage !== undefined || reduceMotion()) {
+      sweep.stop();
+      sweep.reset();
+      return;
+    }
+    void sweep.play({
+      keyframes: {
+        translateX: [-inlineSweepWidth, inlineProgressWidth],
+      },
+      duration: INDETERMINATE_MS,
+      easing: "easeInOut",
+      iterations: "infinite",
+    });
+  });
+  cleanup(() => sweep.stop());
+
+  return (
+    <View
+      testID="next-client-update-progress"
+      style={{ ...row, gap: space[8], flexShrink: 0 }}
+    >
+      <View
+        role="progressbar"
+        accessibilityLabel={props.label}
+        accessibilityValue={
+          props.percentage === undefined
+            ? undefined
+            : { min: 0, max: 100, now: props.percentage }
+        }
+        style={{
+          width: inlineProgressWidth,
+          height: space[4],
+          borderRadius: radius.pill,
+          backgroundColor: c().selected,
+          overflow: "hidden",
+        }}
+      >
+        <If
+          when={props.percentage !== undefined}
+          else={
+            <View
+              style={{
+                height: space[4],
+                width: inlineSweepWidth,
+                borderRadius: radius.pill,
+                backgroundColor: c().blue,
+                ...(reduceMotion() ? {} : sweep.style),
+              }}
+            />
+          }
+        >
+          <View
+            style={{
+              height: space[4],
+              width: `${props.percentage ?? 0}%`,
+              borderRadius: radius.pill,
+              backgroundColor: c().blue,
+            }}
+          />
+        </If>
+      </View>
+      <If when={props.percentage !== undefined}>
+        <NextText variant="caption" tone="mutedInk" mono tabular>
+          {`${props.percentage ?? 0}%`}
+        </NextText>
+      </If>
+    </View>
+  );
+}
 
 /**
- * Calm Next UI client update strip rendered along the bottom of `NextWorkspace`
- * (never cluttering the sidebar). Reuses shared client-update logic and shows a
- * Next `Modal` confirmation before desktop restart.
+ * Calm Next UI client update strip rendered along the bottom of the app window.
+ * Reuses shared client-update logic, shows live determinate/indeterminate download
+ * progress, and opens a Next `Modal` confirmation before desktop restart.
  */
 export function NextClientUpdateNotice(
   props: {
@@ -29,6 +119,7 @@ export function NextClientUpdateNotice(
   } = {},
 ) {
   const c = colors();
+  const el = () => nextElevation(c());
   const host = useHost();
   const update = props.update ?? clientUpdate;
   const platformKind = props.platformKind ?? clientPlatform;
@@ -49,6 +140,7 @@ export function NextClientUpdateNotice(
   });
 
   const busy = () => update.downloading() || update.restarting();
+  const active = () => busy() || Boolean(update.checking?.());
 
   return (
     <If when={update.notice()}>
@@ -62,20 +154,35 @@ export function NextClientUpdateNotice(
             minHeight: space[40],
             paddingLeft: space[16],
             paddingRight: space[8],
-            borderTopWidth: 1,
-            borderColor: c().border,
-            backgroundColor: nextElevation(c()).recessed,
+            borderTopWidth: border.hair,
+            borderColor: el().railBorder,
+            backgroundColor: el().recessed,
             gap: space[8],
           }}
         >
-          <KubaiIcon name="refresh" sm tone="blue" />
+          <If
+            when={active()}
+            else={<KubaiIcon name="refresh" sm tone="blue" />}
+          >
+            <NextSpinner size={icon.sm} tone="blue" />
+          </If>
           <NextText
             variant="small"
             tone={update.failure() ? "red" : "ink"}
-            style={{ flex: 1, paddingVertical: space[8] }}
+            style={{ flex: 1, minWidth: 0, paddingVertical: space[8] }}
           >
             {clientUpdateNoticeMessage(offer(), platformKind, update)}
           </NextText>
+          <If when={busy()}>
+            <InlineUpdateProgressBar
+              percentage={update.restarting() ? undefined : update.percentage()}
+              label={
+                update.restarting()
+                  ? uiText("restarting")
+                  : uiText("downloading")
+              }
+            />
+          </If>
           <View
             testID="next-client-update-action-btn"
             role="button"
@@ -90,6 +197,7 @@ export function NextClientUpdateNotice(
                 ? undefined
                 : pressClientUpdateAction(() => confirm.set(true), update)
             }
+            hoverStyle={busy() ? undefined : { opacity: opacity.hover }}
             focusVisibleStyle={focusRing(c())}
             style={{
               ...row,
@@ -99,6 +207,7 @@ export function NextClientUpdateNotice(
               backgroundColor: c().button,
               opacity: busy() ? opacity.disabled : 1,
               cursor: busy() ? "default" : "pointer",
+              flexShrink: 0,
             }}
           >
             <NextText variant="caption" tone="buttonInk" weight={weight.strong}>
@@ -111,7 +220,9 @@ export function NextClientUpdateNotice(
             accessibilityLabel={uiText("dismissAppUpdate")}
             accessibilityState={{ disabled: busy() }}
             onPress={() => (busy() ? undefined : update.dismiss())}
-            hoverStyle={busy() ? undefined : { backgroundColor: c().selected }}
+            hoverStyle={
+              busy() ? undefined : { backgroundColor: el().cardHover }
+            }
             focusVisibleStyle={focusRing(c())}
             style={{
               width: control.sm,
@@ -121,6 +232,7 @@ export function NextClientUpdateNotice(
               justifyContent: "center",
               opacity: busy() ? opacity.disabled : 1,
               cursor: busy() ? "default" : "pointer",
+              flexShrink: 0,
             }}
           >
             <KubaiIcon name="close" sm />
@@ -144,7 +256,7 @@ export function NextClientUpdateNotice(
                       onPress={() =>
                         update.restarting() ? undefined : confirm.set(false)
                       }
-                      hoverStyle={{ backgroundColor: c().selected }}
+                      hoverStyle={{ backgroundColor: el().cardHover }}
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
@@ -169,6 +281,11 @@ export function NextClientUpdateNotice(
                         if (update.restarting() || hostUpdating()) return;
                         void update.restart?.();
                       }}
+                      hoverStyle={
+                        update.restarting() || hostUpdating()
+                          ? undefined
+                          : { opacity: opacity.hover }
+                      }
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
@@ -222,5 +339,67 @@ export function NextClientUpdateNotice(
         </View>
       )}
     </If>
+  );
+}
+
+/**
+ * Next UI bottom compatibility warning banner shown when the desktop shell is
+ * older than the connected host requires (`MIN_DESKTOP`).
+ */
+export function NextDesktopCompatibilityNotice(props: {
+  applicationVersion?: string;
+  onDismiss: () => void;
+}) {
+  const c = colors();
+  const el = () => nextElevation(c());
+
+  return (
+    <View
+      role="alert"
+      testID="next-desktop-compatibility-notice"
+      accessibilityLiveRegion="polite"
+      style={{
+        ...row,
+        flexShrink: 0,
+        minHeight: space[40],
+        paddingLeft: space[16],
+        paddingRight: space[8],
+        borderTopWidth: border.hair,
+        borderColor: c().warningLine,
+        backgroundColor: c().warningFill,
+        gap: space[8],
+      }}
+    >
+      <KubaiIcon name="warning" sm tone="warning" />
+      <NextText
+        variant="small"
+        tone="warningInk"
+        style={{ flex: 1, minWidth: 0, paddingVertical: space[8] }}
+      >
+        {uiText("thisHostNeedsTheEtaDesktop", {
+          MIN_DESKTOP,
+          applicationVersion: props.applicationVersion,
+        })}
+      </NextText>
+      <View
+        testID="next-desktop-compatibility-dismiss-btn"
+        role="button"
+        accessibilityLabel={uiText("dismissCompatibilityWarning")}
+        onPress={props.onDismiss}
+        hoverStyle={{ backgroundColor: el().cardHover }}
+        focusVisibleStyle={focusRing(c())}
+        style={{
+          width: control.sm,
+          height: control.sm,
+          borderRadius: radius.md,
+          alignItems: "center",
+          justifyContent: "center",
+          flexShrink: 0,
+          cursor: "pointer",
+        }}
+      >
+        <KubaiIcon name="close" sm />
+      </View>
+    </View>
   );
 }
