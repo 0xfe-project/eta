@@ -11,22 +11,23 @@ interface DismissEntry {
 
 const stack = signal<DismissEntry[]>([]);
 
-function bindEscape() {
+function bindEscape(overFocused?: boolean) {
   keymap.bind(
     "escape",
     () => {
       const top = stack().at(-1);
       if (top && top.enabled()) top.dismiss();
     },
-    { when: "always" },
+    { when: "always", ...(overFocused ? { overFocused: true } : {}) },
   );
 }
 
 export function createDismissable(options: {
   onDismiss: () => void;
   enabled?: () => boolean;
+  overFocused?: boolean;
 }) {
-  bindEscape();
+  bindEscape(options.overFocused);
   const enabled = () => (options.enabled ? options.enabled() : true);
   const entry: DismissEntry = {
     dismiss: () => {

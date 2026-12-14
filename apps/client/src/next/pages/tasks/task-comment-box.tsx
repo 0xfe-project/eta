@@ -142,6 +142,7 @@ function NextTaskCommentBody(
       >
         <TaskCommentInputField
           controller={input}
+          surface="next"
           testID={props.inputTestID ?? "next-task-detail-comment-input"}
           label={text("nextCommentPlaceholder")}
           placeholder={text("nextCommentPlaceholder")}

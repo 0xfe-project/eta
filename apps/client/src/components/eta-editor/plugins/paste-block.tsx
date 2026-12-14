@@ -8,8 +8,8 @@ import {
 import { signal } from "nsh";
 import { defineExtension, insertContent, insertContentAt } from "nsh/base";
 import { uiText } from "../../../i18n";
-import { Chip, PastePreview } from "../chip";
 import { EtaNodeView } from "../node-view";
+import { EtaEditorSkinContext } from "../skin";
 import { oneStep } from "../step";
 import { standIn, swapInline } from "../view-source";
 
@@ -29,17 +29,37 @@ function unfold(props: RichNodeViewProps) {
 }
 
 function PasteView(props: RichNodeViewProps) {
-  const lines = () => lineCount(String(props.node.attrs.text));
+  const skin = EtaEditorSkinContext();
+  const text = () => String(props.node.attrs.text);
+  const lines = () => lineCount(text());
   return (
-    <Chip
+    <skin.Chip
       icon="lines"
       kind={uiText("pastedKind")}
       label={uiText("pastedLines", { count: lines() })}
+      tooltip={
+        skin.style === "next" ? <skin.PastePreview text={text()} /> : undefined
+      }
       selected={props.selected}
       accessibilityLabel={uiText("unfoldPaste", { count: lines() })}
       onPress={() => unfold(props)}
       removeLabel={uiText("removePaste")}
       onRemove={() => props.deleteNode()}
+    />
+  );
+}
+
+function ShownPasteChip(props: { text: string; onOpen: () => void }) {
+  const skin = EtaEditorSkinContext();
+  const lines = () => lineCount(props.text);
+  return (
+    <skin.Chip
+      icon="lines"
+      kind={uiText("pastedKind")}
+      label={uiText("pastedLines", { count: lines() })}
+      tooltip={<skin.PastePreview text={props.text} />}
+      accessibilityLabel={uiText("unfoldPaste", { count: lines() })}
+      onPress={props.onOpen}
     />
   );
 }
@@ -73,16 +93,11 @@ function shownPastes(): ShownPart {
     renderCustom: {
       [DOC_NODES.paste]: (node) => {
         const text = node.text ?? "";
-        const lines = lineCount(text);
         const id = node.attributes?.id ?? "";
         return (
-          <Chip
-            icon="lines"
-            kind={uiText("pastedKind")}
-            label={uiText("pastedLines", { count: lines })}
-            tooltip={<PastePreview text={text} />}
-            accessibilityLabel={uiText("unfoldPaste", { count: lines })}
-            onPress={() => opened.set(new Set([...opened(), id]))}
+          <ShownPasteChip
+            text={text}
+            onOpen={() => opened.set(new Set([...opened(), id]))}
           />
         );
       },
