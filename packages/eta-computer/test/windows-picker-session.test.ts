@@ -669,4 +669,87 @@ describe("childSessionHost & WindowsAppRealmDriver (T7 Tier A Child Session + Ti
 
     await realm.close();
   });
+
+  it("forwards terminateApp and delegates #32770 dialog operations to the hidden-desktop worker session", async () => {
+    const sandbox = createWorkspaceSandbox();
+    const policy = new FileBrokerPolicy({
+      projectDir: sandbox.projectDir,
+      homeDir: sandbox.homeDir,
+      etaHomeDir: sandbox.etaHomeDir,
+    });
+
+    let terminateCalls = 0;
+    let activeDialog: UiaFileDialogInfo | null = null;
+    const completedValues: string[] = [];
+
+    const backend: HiddenDesktopBackend = {
+      launch: async (request) => ({
+        desktopName: request.desktopName,
+        pid: 4321,
+        title: () => request.title ?? request.target,
+        viewport: () => request.viewport,
+        captureFrame: async () => ({
+          buffer: createPaintedPngBuffer(128, 96),
+          mimeType: "image/png",
+          viewport: request.viewport,
+        }),
+        dispatchMessage: async (msg) => {
+          if (msg.type === "key" && msg.key.toLowerCase() === "ctrl+s") {
+            activeDialog = {
+              hwnd: 98765,
+              pid: 4321,
+              title: "Save As",
+              className: "#32770",
+              mode: "save",
+            };
+          }
+        },
+        findModalFileDialog: async () => activeDialog,
+        completeFileDialog: async (req) => {
+          completedValues.push(req.valueText);
+          activeDialog = null;
+          return { completed: true, overwriteConfirmed: false };
+        },
+        terminateApp: async () => {
+          terminateCalls += 1;
+        },
+        close: async () => {},
+      }),
+    };
+
+    // No explicit uiaBackend passed: WindowsAppRealmDriver must use the hidden-desktop session's
+    // in-worker dialog methods rather than spawning external powershell.exe on the Default desktop.
+    const driver = new WindowsAppRealmDriver({
+      id: "win_home_worker_dialog",
+      target: "notepad.exe",
+      title: "Notepad",
+      probeOptions: {
+        machineId: "win11-home",
+        platform: "win32",
+        queryRegistryEdition: () => "Core",
+        queryChildSessionsEnabled: () => false,
+        isServiceSession: () => false,
+      },
+      hiddenDesktopBackend: backend,
+      fileBroker: policy,
+    });
+
+    const realm = new ManagedRealm(driver, { id: "realm_worker_dialog" });
+    const savePath = path.join(sandbox.projectDir, "worker-saved.txt");
+
+    await driver.stageFiles([savePath], "write");
+    await realm.act([{ kind: "key", key: "Ctrl+S" }]);
+
+    expect(driver.dialogWatcher.state.status).toBe("intercepted_silent");
+    expect(completedValues).toEqual([policy.resolvePath(savePath)]);
+    expect(terminateCalls).toBe(0);
+
+    // Explicit terminateApp (user-confirmed endApp) reaches the hidden-desktop session.
+    await driver.terminateApp();
+    expect(terminateCalls).toBe(1);
+
+    await realm.close();
+    // Ordinary close never terminates a second time.
+    expect(terminateCalls).toBe(1);
+  });
 });

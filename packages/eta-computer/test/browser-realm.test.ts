@@ -24,7 +24,7 @@ import {
   REQUIRED_CDP_PIPE_FLAGS,
 } from "../src/browser/cdp-pipe";
 import { FileBrokerError, FileBrokerPolicy } from "../src/file-broker";
-import { ManagedRealm } from "../src/manager";
+import { ManagedRealm, RealmManager } from "../src/manager";
 
 const PACKAGE_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -684,4 +684,54 @@ describe("cdpPipeConnection & BrowserRealmDriver (T4 + T5)", () => {
     },
     25_000,
   );
+
+  it("keeps bindRealm idempotent so repeated bindings never emit duplicate frames or picker events", async () => {
+    const transport = new MockCdpTransport();
+    const driver = new BrowserRealmDriver({
+      transport,
+      sessionId: "sess-idempotent",
+      screencastFps: 2,
+      screencastFormat: "webp",
+    });
+    await driver.attach();
+
+    const manager = new RealmManager();
+    const realm = manager.register(driver, { id: "realm_browser_idempotent" });
+    // Calling bindRealm again after RealmManager.register must be a no-op.
+    driver.bindRealm(realm);
+    driver.bindRealm(realm);
+
+    const frames: Array<{ mimeType: string; data: string }> = [];
+    const pickers: string[] = [];
+    const unwatch = realm.watch((ev) => {
+      if (ev.type === "frame") {
+        frames.push({ mimeType: ev.frame.mimeType, data: ev.frame.data });
+      } else if (ev.type === "picker") {
+        pickers.push(ev.picker.status);
+      }
+    });
+
+    const beforeCount = frames.length;
+    transport.emit("Page.screencastFrame", {
+      data: "SINGLE_FRAME_DATA",
+      sessionId: 7,
+    });
+    const emitted = frames
+      .slice(beforeCount)
+      .filter((f) => f.data === "SINGLE_FRAME_DATA");
+    expect(emitted).toHaveLength(1);
+    // Page.startScreencast delivers JPEG for non-PNG formats, so mimeType matches the actual bytes.
+    expect(emitted[0]?.mimeType).toBe("image/jpeg");
+
+    transport.emit("Page.fileChooserOpened", {
+      frameId: "f1",
+      mode: "selectSingle",
+      backendNodeId: 42,
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(pickers.filter((s) => s === "pending_input")).toHaveLength(1);
+
+    unwatch();
+    await realm.close();
+  });
 });

@@ -39,12 +39,14 @@ function parseActionArgs(call: CallFrame): {
   input?: ComputerUserInput | undefined;
   files?: string[] | undefined;
   realmId?: string | undefined;
+  endApp?: boolean | undefined;
 } {
   const args = new Args(call);
   const raw = (call.args ?? {}) as Record<string, unknown>;
   const reason = args.optionalString("reason");
   const realmId = args.optionalString("realmId");
   const files = args.optionalStrings("files");
+  const endApp = raw.endApp === true ? true : undefined;
   const input =
     raw.input !== undefined &&
     typeof raw.input === "object" &&
@@ -52,7 +54,7 @@ function parseActionArgs(call: CallFrame): {
     !Array.isArray(raw.input)
       ? (raw.input as ComputerUserInput)
       : undefined;
-  return { reason, input, files, realmId };
+  return { reason, input, files, realmId, endApp };
 }
 
 export function computerPlugin(deps: ComputerPluginDeps, applied: () => void) {
@@ -118,9 +120,12 @@ export function computerPlugin(deps: ComputerPluginDeps, applied: () => void) {
           publish(wire, target, {
             info: () => realm.view(),
           }),
-          realm.onState(() => {
+          realm.onState((view) => {
             wire.pushNow(target);
             wire.pushNow("computer");
+            if (view.controller === "closed") {
+              wire.forget?.(target);
+            }
           }),
         );
 
@@ -138,6 +143,7 @@ export function computerPlugin(deps: ComputerPluginDeps, applied: () => void) {
                 reason: parsed.reason,
                 input: parsed.input,
                 files: parsed.files,
+                endApp: parsed.endApp,
               });
               return { result };
             }),
@@ -296,6 +302,7 @@ export function computerPlugin(deps: ComputerPluginDeps, applied: () => void) {
                 reason: parsed.reason,
                 input: parsed.input,
                 files: parsed.files,
+                endApp: parsed.endApp,
               },
             );
             return { result };
@@ -304,11 +311,12 @@ export function computerPlugin(deps: ComputerPluginDeps, applied: () => void) {
       }
 
       return () => {
-        for (const entry of attached.values()) {
+        for (const [realmId, entry] of attached.entries()) {
           const stop = entry.unwatch;
           entry.unwatch = undefined;
           stop?.();
           for (const off of entry.offs.splice(0)) off();
+          wire.forget?.(`computer.${realmId}`);
         }
         attached.clear();
         for (const off of offs.splice(0)) off();

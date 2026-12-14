@@ -35,6 +35,7 @@ import { computerPlugin } from "../src/computer/plugin";
 import {
   checkModelSupportsVision,
   ComputerService,
+  SyntheticRealmDriver,
 } from "../src/computer/service";
 import { computerSessionTools } from "../src/computer/tools";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
@@ -919,6 +920,52 @@ describe("t9: ComputerService, computerSessionTools, and computerPlugin", () => 
         text: expect.stringContaining("file_broker_denied"),
       });
       expect(askedQuestions).toHaveLength(2);
+    });
+
+    it("forwards endApp: true from /ws close action to terminateApp while ordinary close leaves the app running", async () => {
+      let terminateCount = 0;
+      const service = new ComputerService({ machineId: "local_endapp" });
+      const harness = mountComputerPluginWire(service);
+      const makeTerminableDriver = (target: string) => {
+        const base = new SyntheticRealmDriver({
+          kind: "app",
+          target,
+          fileBroker: service.createFileBrokerPolicy({}),
+        });
+        return Object.assign(base, {
+          terminateApp: async () => {
+            terminateCount += 1;
+          },
+        });
+      };
+
+      try {
+        const detachRealm = service.registerDriver(
+          makeTerminableDriver("notepad.exe"),
+          { id: "realm_detach_only", sessionId: "sess_endapp" },
+        );
+        const endRealm = service.registerDriver(
+          makeTerminableDriver("blender.exe"),
+          { id: "realm_end_app", sessionId: "sess_endapp" },
+        );
+
+        // Plain close over /ws must NOT terminate the app.
+        await harness.call(`computer.${detachRealm.id}`, "close", {
+          reason: "Done watching",
+        });
+        expect(detachRealm.controller).toBe("closed");
+        expect(terminateCount).toBe(0);
+
+        // Explicit endApp: true over /ws (user-confirmed Close button) terminates the app.
+        await harness.call("computer", "close", {
+          realmId: endRealm.id,
+          endApp: true,
+        });
+        expect(endRealm.controller).toBe("closed");
+        expect(terminateCount).toBe(1);
+      } finally {
+        await harness.dispose();
+      }
     });
   });
 });

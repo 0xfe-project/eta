@@ -302,4 +302,50 @@ describe("realmManager & ManagedRealm (T2)", () => {
     expect(recorder.list("realm_watch_test").length).toBeGreaterThanOrEqual(1);
     expect(recorder.list("realm_watch_test")[0]?.kind).toBe("open");
   });
+
+  it("maps GroundCascade crop-local coordinates into full-viewport pixels for driver.step (including omitted unit)", async () => {
+    const harness = createMockDriver({ width: 1000, height: 800 });
+    const realm = new ManagedRealm(harness.driver, { id: "realm_crop_test" });
+
+    // Omitting `unit` on CropBox defaults to normalized `0..1000`:
+    // { x: 500, y: 250, width: 500, height: 500 } -> PixelRect { x: 500, y: 200, width: 500, height: 400 }.
+    // Clicking crop-local center (500, 500) must land near full-viewport pixel (750, 400),
+    // NOT raw (500, 500) or un-offset crop coordinates.
+    await realm.act(
+      [
+        { kind: "click", x: 500, y: 500 },
+        { kind: "drag", fromX: 0, fromY: 0, toX: 1000, toY: 1000 },
+        { kind: "scroll", x: 500, y: 500, deltaY: 120 },
+      ],
+      { crop: { x: 500, y: 250, width: 500, height: 500 } },
+    );
+
+    expect(harness.executedActions).toHaveLength(3);
+    expect(harness.executedActions[0]).toEqual({
+      kind: "click",
+      x: 750,
+      y: 400,
+      unit: "pixel",
+    });
+    expect(harness.executedActions[1]).toEqual({
+      kind: "drag",
+      fromX: 500,
+      fromY: 200,
+      toX: 999,
+      toY: 599,
+      unit: "pixel",
+    });
+    expect(harness.executedActions[2]).toEqual({
+      kind: "scroll",
+      x: 750,
+      y: 400,
+      deltaY: 120,
+      unit: "pixel",
+    });
+    // Cursor state reflects the same full-viewport normalized position (750/999*1000 ≈ 751, 400/799*1000 ≈ 501)
+    expect(realm.cursor.x).toBeGreaterThanOrEqual(748);
+    expect(realm.cursor.x).toBeLessThanOrEqual(753);
+    expect(realm.cursor.y).toBeGreaterThanOrEqual(498);
+    expect(realm.cursor.y).toBeLessThanOrEqual(503);
+  });
 });

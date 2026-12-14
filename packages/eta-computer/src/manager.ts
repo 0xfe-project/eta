@@ -117,8 +117,57 @@ export type RealmEvent =
 
 export type RealmWatchListener = (event: RealmEvent) => void;
 
-function isCropBox(crop: CropBox | PixelRect): crop is CropBox {
-  return "unit" in crop && crop.unit !== undefined;
+function resolveMicroActionForCrop(
+  action: ComputerMicroAction,
+  viewport: ViewportSize,
+  cropRect: PixelRect,
+): ComputerMicroAction {
+  switch (action.kind) {
+    case "move":
+    case "click":
+    case "double_click":
+    case "right_click": {
+      const px = toViewportPixels({ x: action.x, y: action.y }, viewport, {
+        unit: action.unit,
+        crop: cropRect,
+      });
+      return { ...action, x: px.x, y: px.y, unit: "pixel" };
+    }
+    case "drag": {
+      const fromPx = toViewportPixels(
+        { x: action.fromX, y: action.fromY },
+        viewport,
+        { unit: action.unit, crop: cropRect },
+      );
+      const toPx = toViewportPixels(
+        { x: action.toX, y: action.toY },
+        viewport,
+        { unit: action.unit, crop: cropRect },
+      );
+      return {
+        ...action,
+        fromX: fromPx.x,
+        fromY: fromPx.y,
+        toX: toPx.x,
+        toY: toPx.y,
+        unit: "pixel",
+      };
+    }
+    case "scroll": {
+      if (action.x === undefined || action.y === undefined) {
+        return action;
+      }
+      const px = toViewportPixels({ x: action.x, y: action.y }, viewport, {
+        unit: action.unit,
+        crop: cropRect,
+      });
+      return { ...action, x: px.x, y: px.y, unit: "pixel" };
+    }
+    case "type":
+    case "key":
+    case "wait":
+      return action;
+  }
 }
 
 function summarizeMicroAction(action: ComputerMicroAction): string {
@@ -414,14 +463,17 @@ export class ManagedRealm {
         const viewport = this.driver.viewport();
         const cropRect =
           options.crop !== undefined
-            ? isCropBox(options.crop)
-              ? resolveCropRect(options.crop, viewport)
-              : options.crop
+            ? resolveCropRect(options.crop, viewport)
             : undefined;
 
         this.updateCursorForMicroAction(action, viewport, cropRect);
 
-        const stepResult = await this.driver.step(action, {
+        const effectiveAction =
+          cropRect !== undefined
+            ? resolveMicroActionForCrop(action, viewport, cropRect)
+            : action;
+
+        const stepResult = await this.driver.step(effectiveAction, {
           signal: abortController.signal,
           clipboard: this.clipboard,
         });

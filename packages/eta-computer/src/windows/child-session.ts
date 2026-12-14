@@ -612,13 +612,6 @@ export class WindowsAppRealmDriver implements RealmDriver {
 
     this.fileBroker =
       options.fileBroker ?? new FileBrokerPolicy(options.fileBrokerOptions);
-    this.dialogWatcher = new UiaDialogWatcher({
-      fileBroker: this.fileBroker,
-      backend: options.uiaBackend,
-    });
-    if (options.onPickerStateChange) {
-      this.dialogWatcher.onStateChange(options.onPickerStateChange);
-    }
 
     if (this.capabilities.windowsChildSession === "ready") {
       this.tier = "child_session";
@@ -645,13 +638,44 @@ export class WindowsAppRealmDriver implements RealmDriver {
         attachTo: options.attachTo,
         getSelectedText: options.getSelectedText,
       });
-      this.dialogWatcher.setProcessContext({
-        desktopName: this.hiddenDesktopDriver.desktopName,
-      });
     } else {
       this.tier = "unavailable";
       this.childSessionHost = null;
       this.hiddenDesktopDriver = null;
+    }
+
+    // When running on a hidden desktop without an explicit test UIA backend, scan and fill
+    // `#32770` dialogs through the hidden-desktop worker itself (which holds the isolated desktop
+    // handle and never spawns a new PowerShell process on the host's Default desktop).
+    const hiddenDriver = this.hiddenDesktopDriver;
+    const uiaBackend: UiaDialogBackend | undefined =
+      options.uiaBackend ??
+      (hiddenDriver !== null
+        ? {
+            findModalFileDialog: async (query) => {
+              const found = await hiddenDriver.findModalFileDialog(
+                query.rootPid,
+              );
+              return found ?? null;
+            },
+            completeFileDialog: async (request) => {
+              const result = await hiddenDriver.completeFileDialog(request);
+              return result ?? { completed: false };
+            },
+          }
+        : undefined);
+
+    this.dialogWatcher = new UiaDialogWatcher({
+      fileBroker: this.fileBroker,
+      backend: uiaBackend,
+    });
+    if (options.onPickerStateChange) {
+      this.dialogWatcher.onStateChange(options.onPickerStateChange);
+    }
+    if (hiddenDriver !== null) {
+      this.dialogWatcher.setProcessContext({
+        desktopName: hiddenDriver.desktopName,
+      });
     }
   }
 
@@ -790,9 +814,20 @@ export class WindowsAppRealmDriver implements RealmDriver {
     }
     await this.ensureStarted();
 
+    const shouldPollDialog =
+      this.dialogWatcher.state.status === "armed" ||
+      this.dialogWatcher.state.status === "pending_input" ||
+      action.kind === "click" ||
+      action.kind === "double_click" ||
+      action.kind === "right_click" ||
+      action.kind === "key" ||
+      (action.kind === "type" && action.submit === true);
+
     if (this.tier === "hidden_desktop" && this.hiddenDesktopDriver) {
       const result = await this.hiddenDesktopDriver.step(action, ctx);
-      await this.dialogWatcher.pollOnce();
+      if (shouldPollDialog) {
+        await this.dialogWatcher.pollOnce();
+      }
       return result;
     }
 
@@ -958,7 +993,9 @@ export class WindowsAppRealmDriver implements RealmDriver {
       }
     }
 
-    await this.dialogWatcher.pollOnce();
+    if (shouldPollDialog) {
+      await this.dialogWatcher.pollOnce();
+    }
     return result;
   }
 
@@ -1084,6 +1121,14 @@ export class WindowsAppRealmDriver implements RealmDriver {
   /** Hand the screen back to where the user was. */
   async demote(): Promise<void> {
     await this.hiddenDesktopDriver?.demote();
+  }
+
+  /**
+   * End the underlying app process. Only ever invoked after explicit user confirmation (`endApp: true`);
+   * ordinary `close()` detaches and leaves the app running so unsaved work is never lost.
+   */
+  async terminateApp(): Promise<void> {
+    await this.hiddenDesktopDriver?.terminateApp();
   }
 
   async close(): Promise<void> {

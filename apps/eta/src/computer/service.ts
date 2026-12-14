@@ -266,15 +266,6 @@ function normalizeReuseTarget(kind: ComputerRealmKind, target: string): string {
   return base.endsWith(".exe") ? base : `${base}.exe`;
 }
 
-/**
- * Hand the realm to a driver that draws into one (the browser's screencast, the hidden desktop's
- * live frames). A driver without that ability never sees it.
- */
-function bindRealmIfAny(driver: RealmDriver, realm: ManagedRealm): void {
-  const bindable = driver as { bindRealm?: (realm: ManagedRealm) => unknown };
-  bindable.bindRealm?.(realm);
-}
-
 function isApprovedAnswer(
   answer: AskResponse | "allow" | "deny" | boolean,
 ): boolean {
@@ -992,7 +983,6 @@ export class ComputerService {
     };
 
     const realm = this.manager.register(driver, metadata);
-    bindRealmIfAny(driver, realm);
     this.#rememberScreen(realm);
 
     this.#bindings.set(realm.id, {
@@ -1027,7 +1017,6 @@ export class ComputerService {
       ...metadata,
       machineId: metadata.machineId ?? this.machineId,
     });
-    bindRealmIfAny(driver, realm);
     this.#bindings.set(realm.id, {
       sessionId: realm.sessionId,
       agentId: realm.agentId,
@@ -1364,7 +1353,6 @@ export class ComputerService {
           agentName: record.agentName,
           taskId: record.taskId,
         });
-        bindRealmIfAny(driver, realm);
         this.#bindings.set(realm.id, {
           sessionId: record.sessionId,
           agentId: record.agentId,
@@ -1372,6 +1360,9 @@ export class ComputerService {
           conversationId: record.conversationId,
           taskId: record.taskId,
           machineId: record.machineId,
+        });
+        realm.onState(() => {
+          this.#notifyChanged();
         });
         for (const listener of this.#realmAddedListeners) listener(realm);
         kept.push(record);

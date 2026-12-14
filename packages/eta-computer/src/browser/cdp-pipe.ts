@@ -859,13 +859,21 @@ export class CdpSocketConnection extends CdpPipeConnection {
     this.socket = options.socket;
     this.endpoint = options.endpoint;
 
-    // Pipe framing is null-delimited; each WebSocket message carries one whole envelope.
+    // Pipe framing is null-delimited; buffer across chunks so a large JSON envelope split across
+    // multiple stream chunks is still delivered as one complete WebSocket text message.
+    const writeDecoder = new StringDecoder("utf8");
+    let outboundBuffer = "";
     toBrowser.on("data", (chunk: Buffer | string) => {
-      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-      for (const frame of text.split("\0")) {
+      outboundBuffer +=
+        typeof chunk === "string" ? chunk : writeDecoder.write(chunk);
+      let nullIndex = outboundBuffer.indexOf("\0");
+      while (nullIndex !== -1) {
+        const frame = outboundBuffer.slice(0, nullIndex);
+        outboundBuffer = outboundBuffer.slice(nullIndex + 1);
         if (frame.trim().length > 0 && this.socket.readyState === 1) {
           this.socket.send(frame);
         }
+        nullIndex = outboundBuffer.indexOf("\0");
       }
     });
 

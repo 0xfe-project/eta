@@ -218,10 +218,17 @@ export class BrowserRealmDriver implements RealmDriver {
   private readonly clickSettleMs: number;
   private readonly fallbackClipboard = new VirtualClipboard();
 
+  private readonly baseOnFrameCallback:
+    | ((frame: ComputerFrameEvent) => void)
+    | undefined;
+  private readonly baseOnPickerChangeCallback:
+    | ((state: ComputerPickerState) => void)
+    | undefined;
   private onFrameCallback: ((frame: ComputerFrameEvent) => void) | undefined;
   private onPickerChangeCallback:
     | ((state: ComputerPickerState) => void)
     | undefined;
+  private boundRealm: ManagedRealm | undefined;
   private readonly unsubscribeEvents: Array<() => void> = [];
 
   private attached = false;
@@ -267,6 +274,8 @@ export class BrowserRealmDriver implements RealmDriver {
     this.screencastFps = clampScreencastFps(options.screencastFps);
     this.screencastFormat = options.screencastFormat ?? "jpeg";
     this.clickSettleMs = options.clickSettleMs ?? 20;
+    this.baseOnFrameCallback = options.onFrame;
+    this.baseOnPickerChangeCallback = options.onPickerChange;
     this.onFrameCallback = options.onFrame;
     this.onPickerChangeCallback = options.onPickerChange;
     this.currentPicker = {
@@ -319,12 +328,16 @@ export class BrowserRealmDriver implements RealmDriver {
    * propagate into the realm's state and watchers.
    */
   bindRealm(realm: ManagedRealm): this {
+    if (this.boundRealm === realm) {
+      return this;
+    }
+    this.boundRealm = realm;
     this.realmId = realm.id;
-    const prevFrame = this.onFrameCallback;
-    const prevPicker = this.onPickerChangeCallback;
+    const baseFrame = this.baseOnFrameCallback;
+    const basePicker = this.baseOnPickerChangeCallback;
 
     this.onFrameCallback = (frame) => {
-      prevFrame?.(frame);
+      baseFrame?.(frame);
       realm.emitFrame({
         mimeType: frame.mimeType,
         data: frame.data,
@@ -334,7 +347,7 @@ export class BrowserRealmDriver implements RealmDriver {
     };
 
     this.onPickerChangeCallback = (state) => {
-      prevPicker?.(state);
+      basePicker?.(state);
       realm.setPickerState(state);
     };
 
@@ -1037,7 +1050,15 @@ export class BrowserRealmDriver implements RealmDriver {
         backendNodeId?: number;
       }>("Page.fileChooserOpened", (params) => {
         this.stepModalOrNavTriggered = true;
-        const task = this.handleFileChooserOpened(params);
+        const task = this.handleFileChooserOpened(params).catch((err) => {
+          this.setPickerStateInternal({
+            status: "denied",
+            mode: this.pendingPickerMode,
+            files: [],
+            reason: err instanceof Error ? err.message : String(err),
+            updatedAt: Date.now(),
+          });
+        });
         this.inFlightFileChooserTask = task.finally(() => {
           if (this.inFlightFileChooserTask === task) {
             this.inFlightFileChooserTask = null;
@@ -1058,7 +1079,9 @@ export class BrowserRealmDriver implements RealmDriver {
         }
         if (!this.watched || this.closed) return;
         if (typeof params.data === "string" && params.data.length > 0) {
-          this.emitCleanFrame(params.data);
+          const screencastMime =
+            this.screencastFormat === "png" ? "image/png" : "image/jpeg";
+          this.emitCleanFrame(params.data, screencastMime);
         }
       }),
     );
@@ -1305,7 +1328,13 @@ export class BrowserRealmDriver implements RealmDriver {
       );
       if (!this.watched || this.closed) return;
       if (typeof response.data === "string" && response.data.length > 0) {
-        this.emitCleanFrame(response.data);
+        const mimeType =
+          format === "png"
+            ? "image/png"
+            : format === "webp"
+              ? "image/webp"
+              : "image/jpeg";
+        this.emitCleanFrame(response.data, mimeType);
       }
     } catch {
       // Ignore transient capture errors while page is closing or navigating
@@ -1314,14 +1343,18 @@ export class BrowserRealmDriver implements RealmDriver {
     }
   }
 
-  private emitCleanFrame(base64Data: string): void {
+  private emitCleanFrame(
+    base64Data: string,
+    mimeTypeOverride?: "image/jpeg" | "image/png" | "image/webp",
+  ): void {
     if (!this.watched || this.closed) return;
     const mimeType =
-      this.screencastFormat === "png"
+      mimeTypeOverride ??
+      (this.screencastFormat === "png"
         ? "image/png"
         : this.screencastFormat === "webp"
           ? "image/webp"
-          : "image/jpeg";
+          : "image/jpeg");
 
     const frameEvent: ComputerFrameEvent = {
       realmId: this.realmId,

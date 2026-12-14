@@ -108,6 +108,18 @@ public static class EtaDesktop {
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wparam, IntPtr lparam);
 
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageW(IntPtr hwnd, uint msg, IntPtr wparam, string lparam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SendMessageW(IntPtr hwnd, uint msg, IntPtr wparam, IntPtr lparam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool EnumChildWindows(IntPtr parent, EnumProc cb, IntPtr lparam);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int GetClassNameW(IntPtr hwnd, StringBuilder name, int max);
 
@@ -137,11 +149,95 @@ public static class EtaDesktop {
         }
     }
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+
     [DllImport("kernel32.dll")]
     public static extern bool TerminateProcess(IntPtr process, uint code);
 
     [DllImport("kernel32.dll")]
     public static extern bool CloseHandle(IntPtr handle);
+
+    public static IntPtr FindFileDialog(IntPtr desktop, int rootPid) {
+        IntPtr found = IntPtr.Zero;
+        EnumDesktopWindows(desktop, delegate(IntPtr hwnd, IntPtr lparam) {
+            if (!IsWindowVisible(hwnd)) return true;
+            var cls = new StringBuilder(64);
+            GetClassNameW(hwnd, cls, cls.Capacity);
+            if (!string.Equals(cls.ToString(), "#32770", StringComparison.Ordinal)) return true;
+            uint pid;
+            GetWindowThreadProcessId(hwnd, out pid);
+            if (rootPid != 0 && (int)pid != rootPid) return true;
+            var title = new StringBuilder(512);
+            GetWindowTextW(hwnd, title, title.Capacity);
+            if (title.Length == 0) return true;
+            found = hwnd;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    public static IntPtr FindDialogEdit(IntPtr dialog, int editControlId) {
+        IntPtr direct = editControlId > 0 ? GetDlgItem(dialog, editControlId) : IntPtr.Zero;
+        if (direct != IntPtr.Zero) {
+            var cls = new StringBuilder(64);
+            GetClassNameW(direct, cls, cls.Capacity);
+            string clsName = cls.ToString();
+            if (string.Equals(clsName, "Edit", StringComparison.OrdinalIgnoreCase)) return direct;
+            // Modern Common Item Dialog nests Edit inside ComboBoxEx32 -> ComboBox -> Edit.
+            IntPtr combo = FindWindowExW(direct, IntPtr.Zero, "ComboBox", null);
+            IntPtr edit = combo != IntPtr.Zero
+                ? FindWindowExW(combo, IntPtr.Zero, "Edit", null)
+                : FindWindowExW(direct, IntPtr.Zero, "Edit", null);
+            if (edit != IntPtr.Zero) return edit;
+        }
+        IntPtr fallback = IntPtr.Zero;
+        EnumChildWindows(dialog, delegate(IntPtr child, IntPtr lparam) {
+            var cls = new StringBuilder(64);
+            GetClassNameW(child, cls, cls.Capacity);
+            if (string.Equals(cls.ToString(), "Edit", StringComparison.OrdinalIgnoreCase)) {
+                fallback = child;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return fallback;
+    }
+
+    public static bool CompleteFileDialog(IntPtr dialog, string valueText, int editControlId, int confirmControlId) {
+        if (dialog == IntPtr.Zero || !IsWindow(dialog)) return false;
+        IntPtr edit = FindDialogEdit(dialog, editControlId);
+        if (edit == IntPtr.Zero) return false;
+        SendMessageW(edit, 0x000C, IntPtr.Zero, valueText);                      // WM_SETTEXT
+        IntPtr btn = GetDlgItem(dialog, confirmControlId > 0 ? confirmControlId : 1);
+        if (btn != IntPtr.Zero) {
+            PostMessageW(btn, 0x00F5, IntPtr.Zero, IntPtr.Zero);                 // BM_CLICK
+            return true;
+        }
+        return PostMessageW(dialog, 0x0111, (IntPtr)(confirmControlId > 0 ? confirmControlId : 1), IntPtr.Zero); // WM_COMMAND
+    }
+
+    public static bool ConfirmOverwriteIfAny(IntPtr desktop, IntPtr parentDialog, int rootPid) {
+        IntPtr prompt = IntPtr.Zero;
+        EnumDesktopWindows(desktop, delegate(IntPtr hwnd, IntPtr lparam) {
+            if (hwnd == parentDialog || !IsWindowVisible(hwnd)) return true;
+            var cls = new StringBuilder(64);
+            GetClassNameW(hwnd, cls, cls.Capacity);
+            if (!string.Equals(cls.ToString(), "#32770", StringComparison.Ordinal)) return true;
+            uint pid;
+            GetWindowThreadProcessId(hwnd, out pid);
+            if (rootPid != 0 && (int)pid != rootPid) return true;
+            prompt = hwnd;
+            return false;
+        }, IntPtr.Zero);
+        if (prompt == IntPtr.Zero) return false;
+        IntPtr yes = GetDlgItem(prompt, 6);                                      // IDYES = 6
+        if (yes != IntPtr.Zero) {
+            PostMessageW(yes, 0x00F5, IntPtr.Zero, IntPtr.Zero);
+            return true;
+        }
+        return PostMessageW(prompt, 0x0111, (IntPtr)6, IntPtr.Zero);
+    }
 
     public static IntPtr LargestWindow(IntPtr desktop, int preferredPid) {
         IntPtr best = IntPtr.Zero;
@@ -253,6 +349,24 @@ public static class EtaDesktop {
     public static bool Wheel(IntPtr hwnd, int delta) {
         IntPtr wp = (IntPtr)((delta & 0xFFFF) << 16);
         return PostMessageW(hwnd, 0x020A, wp, IntPtr.Zero);                      // WM_MOUSEWHEEL
+    }
+
+    public static bool Drag(IntPtr hwnd, int fromX, int fromY, int toX, int toY) {
+        POINT start = WindowToClient(hwnd, fromX, fromY);
+        POINT end = WindowToClient(hwnd, toX, toY);
+        IntPtr startLp = (IntPtr)((start.Y << 16) | (start.X & 0xFFFF));
+        IntPtr endLp = (IntPtr)((end.Y << 16) | (end.X & 0xFFFF));
+        ActivateWindow(hwnd);
+        if (!PostMessageW(hwnd, 0x0200, IntPtr.Zero, startLp)) return false;     // WM_MOUSEMOVE
+        if (!PostMessageW(hwnd, 0x0201, (IntPtr)1, startLp)) return false;       // WM_LBUTTONDOWN (MK_LBUTTON)
+        const int steps = 4;
+        for (int i = 1; i <= steps; i++) {
+            int ix = start.X + ((end.X - start.X) * i) / steps;
+            int iy = start.Y + ((end.Y - start.Y) * i) / steps;
+            IntPtr stepLp = (IntPtr)((iy << 16) | (ix & 0xFFFF));
+            PostMessageW(hwnd, 0x0200, (IntPtr)1, stepLp);                       // WM_MOUSEMOVE + MK_LBUTTON
+        }
+        return PostMessageW(hwnd, 0x0202, IntPtr.Zero, endLp);                   // WM_LBUTTONUP
     }
 }
 "@
@@ -601,6 +715,13 @@ while ($true) {
           try { $editHwnd = [IntPtr]$edit.Current.NativeWindowHandle } catch { $editHwnd = [IntPtr]::Zero }
         }
 
+        # Never forward OS clipboard shortcuts (Ctrl+C / Ctrl+V) to windows on WinSta0:
+        # all realms share WinSta0's clipboard, so copy/paste is isolated in VirtualClipboard.
+        if ($hasCtrl -and -not $hasShift -and -not $hasAlt -and ($shortLower -eq "c" -or $shortLower -eq "v")) {
+          Write-Reply @{ ok = $true; how = "clipboard_isolated"; key = $raw }
+          continue
+        }
+
         if ($hasCtrl -and -not $hasShift -and -not $hasAlt -and $shortLower -eq "a") {
           $state.selectAll = $true
           if ($editHwnd -ne [IntPtr]::Zero) {
@@ -690,6 +811,47 @@ while ($true) {
         $sent = [EtaDesktop]::Wheel($state.hwnd, (-1 * $delta))
         Write-Reply @{ ok = $sent }
       }
+      "drag" {
+        $fx = [int]$request.fromX; $fy = [int]$request.fromY
+        $tx = [int]$request.toX; $ty = [int]$request.toY
+        $sent = [EtaDesktop]::Drag($state.hwnd, $fx, $fy, $tx, $ty)
+        Write-Reply @{ ok = [bool]$sent; how = "drag" }
+      }
+      "find_dialog" {
+        if ($state.desktop -eq [IntPtr]::Zero) {
+          Write-Reply @{ ok = $true; found = $false }
+          continue
+        }
+        $targetPid = if ($request.rootPid) { [int]$request.rootPid } else { [int]$state.pid }
+        $dlg = [EtaDesktop]::FindFileDialog($state.desktop, $targetPid)
+        if ($dlg -eq [IntPtr]::Zero) {
+          Write-Reply @{ ok = $true; found = $false }
+          continue
+        }
+        $dlgPid = 0
+        $null = [EtaDesktop]::GetWindowThreadProcessId($dlg, [ref]$dlgPid)
+        $parts = [EtaDesktop]::Describe($dlg).Split([char]1)
+        Write-Reply @{
+          ok = $true; found = $true; hwnd = [int64]$dlg; pid = [int]$dlgPid
+          className = $parts[0]; title = $parts[1]
+        }
+      }
+      "complete_dialog" {
+        $dlgHwnd = [IntPtr]::new([int64]$request.hwnd)
+        $valText = [string]$request.valueText
+        $editId = 1148
+        if ($request.editAutomationId -and ($request.editAutomationId -match '^\d+$')) { $editId = [int]$request.editAutomationId }
+        $btnId = 1
+        if ($request.confirmButtonAutomationId -and ($request.confirmButtonAutomationId -match '^\d+$')) { $btnId = [int]$request.confirmButtonAutomationId }
+        $done = [EtaDesktop]::CompleteFileDialog($dlgHwnd, $valText, $editId, $btnId)
+        $overwriteConfirmed = $false
+        if ($done -and $request.autoConfirmOverwrite -and $state.desktop -ne [IntPtr]::Zero) {
+          Start-Sleep -Milliseconds 150
+          $targetPid = if ($request.rootPid) { [int]$request.rootPid } else { [int]$state.pid }
+          $overwriteConfirmed = [bool][EtaDesktop]::ConfirmOverwriteIfAny($state.desktop, $dlgHwnd, $targetPid)
+        }
+        Write-Reply @{ ok = [bool]$done; completed = [bool]$done; overwriteConfirmed = [bool]$overwriteConfirmed }
+      }
       "close" {
         # Let go of the desktop and the process handle without ending the app: a Computer Use app may
         # hold work that was never saved, so only the user, through an explicit confirmation, may end
@@ -707,6 +869,13 @@ while ($true) {
         if ($state.process -ne [IntPtr]::Zero) {
           $ended = [bool][EtaDesktop]::TerminateProcess($state.process, 0)
           $null = [EtaDesktop]::CloseHandle($state.process)
+        } elseif ($state.pid -gt 0) {
+          # Restored realms adopted via "attach" only have the owner PID, not the original process handle.
+          $hProc = [EtaDesktop]::OpenProcess(0x0001, $false, [int]$state.pid)
+          if ($hProc -ne [IntPtr]::Zero) {
+            $ended = [bool][EtaDesktop]::TerminateProcess($hProc, 0)
+            $null = [EtaDesktop]::CloseHandle($hProc)
+          }
         }
         if ($state.desktop -ne [IntPtr]::Zero) { $null = [EtaDesktop]::CloseDesktop($state.desktop) }
         $state.desktop = [IntPtr]::Zero

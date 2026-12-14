@@ -128,7 +128,16 @@ export function mountDaemonComputer(
   };
 
   const attached = new Map<string, AttachedRealm>();
+  const promoteTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const rootOffs: (() => void)[] = [];
+
+  const clearPromoteTimer = (realmId: string): void => {
+    const existing = promoteTimers.get(realmId);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+      promoteTimers.delete(realmId);
+    }
+  };
 
   const syncWatchState = (realmId: string): void => {
     const entry = attached.get(realmId);
@@ -211,8 +220,23 @@ export function mountDaemonComputer(
         }
         return await realm.resolvePicker(files);
       }
-      case "close":
+      case "close": {
+        clearPromoteTimer(realm.id);
+        if (realm.isPromoted) {
+          try {
+            await realm.driverForPromote()?.demote();
+          } finally {
+            realm.setPromoted(false);
+          }
+        }
+        if (args.endApp === true) {
+          const driver = realm.driver as {
+            terminateApp?: () => Promise<void> | undefined;
+          };
+          await driver.terminateApp?.();
+        }
         return await realm.close(reason);
+      }
       case "promote": {
         // The daemon owns the screen it would switch, but not the chat bridge or the host's
         // timers: overlays still work, they just cannot forward text without a conversation.
@@ -222,6 +246,9 @@ export function mountDaemonComputer(
             `computer.${realm.id}.promote: this realm cannot take the screen`,
           );
         }
+        if (realm.isPromoted) {
+          return realm.view();
+        }
         realm.takeover("Brought to your screen");
         try {
           await driver.promote();
@@ -230,8 +257,10 @@ export function mountDaemonComputer(
           throw error;
         }
         realm.setPromoted(true);
+        clearPromoteTimer(realm.id);
         const timer = setTimeout(
           () => {
+            promoteTimers.delete(realm.id);
             void driver
               .demote()
               .catch(() => {})
@@ -245,9 +274,11 @@ export function mountDaemonComputer(
           30 * 60 * 1000,
         );
         timer.unref?.();
+        promoteTimers.set(realm.id, timer);
         return realm.view();
       }
       case "demote": {
+        clearPromoteTimer(realm.id);
         try {
           await realm.driverForPromote()?.demote();
         } finally {
@@ -282,9 +313,13 @@ export function mountDaemonComputer(
           };
         },
       }),
-      realm.onState(() => {
+      realm.onState((view) => {
         wire.pushNow(target);
         wire.pushNow("computer");
+        if (view.controller === "closed") {
+          clearPromoteTimer(realm.id);
+          wire.forget?.(target);
+        }
       }),
     );
 
@@ -421,11 +456,16 @@ export function mountDaemonComputer(
   }
 
   return () => {
-    for (const entry of attached.values()) {
+    for (const timer of promoteTimers.values()) {
+      clearTimeout(timer);
+    }
+    promoteTimers.clear();
+    for (const [realmId, entry] of attached.entries()) {
       const stop = entry.unwatch;
       entry.unwatch = undefined;
       stop?.();
       for (const off of entry.offs.splice(0)) off();
+      wire.forget?.(`computer.${realmId}`);
     }
     attached.clear();
     for (const off of rootOffs.splice(0)) off();

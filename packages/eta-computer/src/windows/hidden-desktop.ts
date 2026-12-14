@@ -16,6 +16,11 @@ import type {
   RealmStepResult,
 } from "../manager";
 import type { DesktopOverlayPaths } from "./desktop-overlay";
+import type {
+  UiaDialogCompleteRequest,
+  UiaDialogCompleteResult,
+  UiaFileDialogInfo,
+} from "./uia-dialog-watcher";
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -27,6 +32,7 @@ import { resolveCropRect, toViewportPixels } from "@eta/client-contracts";
 import { prepareDesktopOverlay } from "./desktop-overlay";
 import { HIDDEN_DESKTOP_WORKER_SCRIPT } from "./hidden-desktop-worker";
 import { checkProcessTargetAllowed } from "./probe";
+import { inferUiaDialogPickerMode } from "./uia-dialog-watcher";
 
 export type HiddenDesktopDiagnosticCode =
   | "sensitive_target_blocked"
@@ -112,6 +118,14 @@ export interface HiddenDesktopBackendSession {
   closeOverlay?: () => Promise<void>;
   /** End the launched app. Only for a user-confirmed clear: it may hold unsaved work. */
   terminateApp?: () => Promise<void>;
+  /** Scan this hidden desktop for an open `#32770` modal file dialog owned by the realm's app. */
+  findModalFileDialog?: (
+    rootPid?: number | undefined,
+  ) => Promise<UiaFileDialogInfo | null>;
+  /** Fill and submit a `#32770` file dialog on this hidden desktop inside the worker process. */
+  completeFileDialog?: (
+    request: UiaDialogCompleteRequest,
+  ) => Promise<UiaDialogCompleteResult>;
   close: () => Promise<void>;
 }
 
@@ -537,6 +551,9 @@ interface WorkerReply {
   painted?: boolean | undefined;
   how?: string | undefined;
   vk?: number | undefined;
+  found?: boolean | undefined;
+  completed?: boolean | undefined;
+  overwriteConfirmed?: boolean | undefined;
 }
 
 /**
@@ -705,9 +722,11 @@ export class Win32PowerShellHiddenDesktopBackend
           }
           case "mouse_drag": {
             await worker.call({
-              cmd: "click",
-              x: Math.round(message.toX),
-              y: Math.round(message.toY),
+              cmd: "drag",
+              fromX: Math.round(message.fromX),
+              fromY: Math.round(message.fromY),
+              toX: Math.round(message.toX),
+              toY: Math.round(message.toY),
             });
             break;
           }
@@ -762,6 +781,50 @@ export class Win32PowerShellHiddenDesktopBackend
       },
       terminateApp: async () => {
         await worker.call({ cmd: "terminate" }, 10_000);
+      },
+      findModalFileDialog: async (rootPid) => {
+        if (closed) return null;
+        const reply = await worker.call(
+          {
+            cmd: "find_dialog",
+            ...(rootPid !== undefined ? { rootPid } : {}),
+          },
+          5_000,
+        );
+        if (
+          reply.ok !== true ||
+          reply.found !== true ||
+          reply.hwnd === undefined
+        ) {
+          return null;
+        }
+        const info: UiaFileDialogInfo = {
+          hwnd: reply.hwnd,
+          pid: reply.pid ?? launched.pid ?? 0,
+          title: reply.title ?? "",
+          className: reply.className ?? "#32770",
+        };
+        info.mode = inferUiaDialogPickerMode(info);
+        return info;
+      },
+      completeFileDialog: async (req) => {
+        if (closed) return { completed: false };
+        const reply = await worker.call(
+          {
+            cmd: "complete_dialog",
+            hwnd: Number(req.dialog.hwnd),
+            valueText: req.valueText,
+            editAutomationId: req.editAutomationId,
+            confirmButtonAutomationId: req.confirmButtonAutomationId,
+            autoConfirmOverwrite: req.autoConfirmOverwrite,
+            rootPid: req.dialog.pid,
+          },
+          10_000,
+        );
+        return {
+          completed: reply.ok === true && reply.completed === true,
+          overwriteConfirmed: reply.overwriteConfirmed === true,
+        };
       },
       close: async () => {
         if (closed) return;
@@ -1378,7 +1441,13 @@ export class HiddenDesktopDriver implements RealmDriver {
         this.target(),
       );
     }
-    await session.switchTo();
+    try {
+      await session.switchTo();
+    } catch (error) {
+      await session.closeOverlay?.().catch(() => undefined);
+      rmSync(join(overlay.script, ".."), { recursive: true, force: true });
+      throw error;
+    }
     this.promoted = true;
     this.overlay = overlay;
     this.#startPromotionGuards(overlay);
@@ -1511,6 +1580,11 @@ export class HiddenDesktopDriver implements RealmDriver {
 
   async close(): Promise<void> {
     if (this.closed) return;
+    if (this.promoted) {
+      await this.demote().catch(() => {
+        this.#stopPromotionGuards();
+      });
+    }
     this.closed = true;
     this.watched = false;
     this.stopFrameLoop();
@@ -1519,6 +1593,31 @@ export class HiddenDesktopDriver implements RealmDriver {
       this.session = null;
       await activeSession.close();
     }
+  }
+
+  /**
+   * Scan the active hidden desktop session for a `#32770` modal file dialog without spawning
+   * extra OS processes or inspecting the host's main desktop.
+   */
+  async findModalFileDialog(
+    rootPid?: number | undefined,
+  ): Promise<UiaFileDialogInfo | null | undefined> {
+    if (this.closed || this.session?.findModalFileDialog === undefined) {
+      return undefined;
+    }
+    return await this.session.findModalFileDialog(rootPid);
+  }
+
+  /**
+   * Complete a `#32770` modal file dialog inside the active hidden desktop worker, if supported.
+   */
+  async completeFileDialog(
+    request: UiaDialogCompleteRequest,
+  ): Promise<UiaDialogCompleteResult | undefined> {
+    if (this.closed || this.session?.completeFileDialog === undefined) {
+      return undefined;
+    }
+    return await this.session.completeFileDialog(request);
   }
 
   /**

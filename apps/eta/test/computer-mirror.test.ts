@@ -843,4 +843,40 @@ describe("computerRealmMirrors & mountDaemonComputer (T8)", () => {
 
     h.dispose();
   });
+
+  it("forwards endApp: true across the daemon link and clears mirrored realms on dropMachine", async () => {
+    const h = await createLinkedComputerHarness();
+    let terminated = 0;
+    const driverHarness = createFakeRealmDriver();
+    const terminableDriver = Object.assign(driverHarness.driver, {
+      terminateApp: async () => {
+        terminated += 1;
+      },
+    });
+
+    const realm = h.daemonManager.register(terminableDriver, {
+      id: "realm_remote_endapp",
+      machineId: h.machineId,
+      sessionId: "sess_remote_end",
+    });
+
+    expect(h.mirrors.owns(realm.id)).toBe(true);
+    expect(h.mirrors.realms().some((r) => r.id === realm.id)).toBe(true);
+
+    const closed = await h.callPrimary<ComputerRealmView>(
+      `computer.${realm.id}`,
+      "close",
+      { endApp: true },
+    );
+    expect(closed.controller).toBe("closed");
+    expect(terminated).toBe(1);
+
+    // Removing the machine drops its mirrored realms and capability cache cleanly.
+    h.mirrors.dropMachine(h.machineId);
+    expect(h.mirrors.owns(realm.id)).toBe(false);
+    expect(h.mirrors.realms()).toEqual([]);
+    expect(h.mirrors.capabilities()).toEqual([]);
+
+    h.dispose();
+  });
 });
