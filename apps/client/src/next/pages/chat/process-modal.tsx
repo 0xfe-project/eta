@@ -31,7 +31,7 @@ import {
   transcriptTiming,
 } from "../../../shared/run-timing";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
-import { radius, space, weight } from "../../../shared/tokens";
+import { border, radius, space, weight } from "../../../shared/tokens";
 import {
   KubaiIcon,
   Modal,
@@ -342,11 +342,22 @@ export function NextProcessModal(props: {
         </If>
 
         <If when={blocks().length > 0}>
-          <View style={{ gap: space[8] }}>
+          <View
+            testID="next-process-steps"
+            style={{
+              borderRadius: radius.md,
+              ...nextElevation(c()).surfaceStyle,
+              overflow: "hidden",
+            }}
+          >
             <Each of={blocks()} key={(b) => b.id}>
-              {(block) => {
+              {(block, index) => {
                 const entryType = block().type;
                 const entryId = block().id;
+                const dividerStyle = () => ({
+                  borderTopWidth: index() > 0 ? border.hair : 0,
+                  borderColor: c().border,
+                });
                 if (entryType === "tool") {
                   const item = () =>
                     block() as Extract<LogBlock, { type: "tool" }>;
@@ -357,11 +368,8 @@ export function NextProcessModal(props: {
                   const opened = () => isStepOpen(entryId, false);
                   return (
                     <View
-                      style={{
-                        borderRadius: radius.md,
-                        ...nextElevation(c()).surfaceStyle,
-                        overflow: "hidden",
-                      }}
+                      testID={`next-modal-step-${entryId}`}
+                      style={dividerStyle()}
                     >
                       <View
                         testID={`next-modal-tool-${entryId}`}
@@ -385,7 +393,7 @@ export function NextProcessModal(props: {
                             : undefined
                         }
                         focusVisibleStyle={
-                          expandable() ? focusRing(c()) : undefined
+                          expandable() ? focusRing(c(), "inset") : undefined
                         }
                         style={{
                           ...row,
@@ -480,11 +488,8 @@ export function NextProcessModal(props: {
                   const opened = () => isStepOpen(entryId, defaultOpen);
                   return (
                     <View
-                      style={{
-                        borderRadius: radius.md,
-                        ...nextElevation(c()).surfaceStyle,
-                        overflow: "hidden",
-                      }}
+                      testID={`next-modal-step-${entryId}`}
+                      style={dividerStyle()}
                     >
                       <View
                         testID={`next-modal-thinking-${entryId}`}
@@ -493,7 +498,7 @@ export function NextProcessModal(props: {
                         accessibilityState={{ expanded: opened() }}
                         onPress={() => toggleStep(entryId, defaultOpen)}
                         hoverStyle={{ backgroundColor: c().selected }}
-                        focusVisibleStyle={focusRing(c())}
+                        focusVisibleStyle={focusRing(c(), "inset")}
                         style={{
                           ...row,
                           gap: space[4],
@@ -528,11 +533,12 @@ export function NextProcessModal(props: {
                     block() as Extract<LogBlock, { type: "error" }>;
                   return (
                     <View
+                      testID={`next-modal-step-${entryId}`}
                       style={{
                         paddingVertical: space[8],
                         paddingHorizontal: space[12],
-                        borderRadius: radius.md,
                         backgroundColor: c().redFill,
+                        ...dividerStyle(),
                       }}
                     >
                       <NextText variant="small" tone="red">
@@ -555,7 +561,15 @@ export function NextProcessModal(props: {
                     { type: "text" | "summary" | "user" }
                   >;
                 return (
-                  <View style={{ gap: space[4], paddingVertical: space[4] }}>
+                  <View
+                    testID={`next-modal-step-${entryId}`}
+                    style={{
+                      gap: space[4],
+                      paddingVertical: space[8],
+                      paddingHorizontal: space[12],
+                      ...dividerStyle(),
+                    }}
+                  >
                     <If when={entryType === "summary" || entryType === "user"}>
                       <NextText variant="caption" tone="muted">
                         {uiText(
