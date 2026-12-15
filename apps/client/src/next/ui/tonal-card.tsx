@@ -12,6 +12,11 @@ export function TonalCard(props: {
   variant?: "elevated" | "surface";
   onPress?: () => void;
   accessibilityLabel?: string;
+  accessibilityState?: {
+    selected?: boolean;
+    disabled?: boolean;
+    expanded?: boolean;
+  };
   testID?: string;
   style?: ViewStyle;
   children?: JSX.Element;
@@ -25,6 +30,7 @@ export function TonalCard(props: {
       testID={props.testID}
       role={props.onPress ? "button" : undefined}
       accessibilityLabel={props.accessibilityLabel}
+      accessibilityState={props.accessibilityState}
       onPress={props.onPress}
       hoverStyle={
         props.onPress

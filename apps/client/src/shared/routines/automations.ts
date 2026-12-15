@@ -1,5 +1,6 @@
 import type {
   ConversationSummary,
+  FeedbackView,
   HourlyStep,
   RoutineInfo,
   RoutineSchedule,
@@ -11,6 +12,7 @@ import type {
   RunStatus,
   RunView,
   TriggerCatalogItem,
+  WebhookTriggerInfo,
 } from "@eta/client-contracts";
 import type { TriggerConfigField } from "./trigger-config";
 import { formatLocale, localizedText, uiText } from "../../i18n";
@@ -568,4 +570,58 @@ export function runStatusBadge(run: Pick<RunView, "status">): {
         tone: "muted",
       };
   }
+}
+
+/** Masked placeholder for hidden inbound webhook secrets. */
+export const WEBHOOK_SECRET_MASK = "••••••••••••••••••••••••••••••••";
+
+/** Human-readable authentication mode label for an inbound webhook trigger. */
+export function webhookAuthLabel(
+  info: Pick<WebhookTriggerInfo, "authMode" | "headerName">,
+): string {
+  if (info.authMode === "header") {
+    return uiText("webhookAuthHeader", {
+      header: info.headerName || "Authorization",
+    });
+  }
+  if (info.authMode === "hmac-sha256") {
+    return uiText("webhookAuthHmac", {
+      header: info.headerName || "X-Hub-Signature-256",
+    });
+  }
+  return uiText("webhookAuthNone");
+}
+
+/** Whether feedback can currently be submitted for a finished automation run. */
+export function canSubmitRunFeedback(input: {
+  runStatus?: RunStatus | null;
+  text: string;
+  revising: boolean;
+  sending: boolean;
+  canFeedback: boolean;
+}): boolean {
+  return Boolean(
+    input.canFeedback &&
+      input.runStatus &&
+      input.runStatus !== "running" &&
+      input.text.trim().length > 0 &&
+      !input.revising &&
+      !input.sending,
+  );
+}
+
+/** Localized brief revision status label and semantic tone for a feedback entry. */
+export function feedbackRevisionMeta(
+  entry: Pick<FeedbackView, "briefVersion" | "revisionFailed">,
+): { label: string; tone: "red" | "green" | "muted" } {
+  if (entry.revisionFailed) {
+    return { label: uiText("theBriefCouldntBeUpdated"), tone: "red" };
+  }
+  if (entry.briefVersion) {
+    return {
+      label: uiText("briefUpdatedToV", { briefVersion: entry.briefVersion }),
+      tone: "green",
+    };
+  }
+  return { label: uiText("updatingTheBrief"), tone: "muted" };
 }

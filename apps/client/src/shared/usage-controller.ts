@@ -45,16 +45,11 @@ function useUsageFilters(
   return filters;
 }
 
-export function useUsageController(options?: {
-  defaultWindow?: UsageWindow;
-  /** When true, always queries all providers regardless of any cached provider filter. */
-  ignoreProviderFilter?: boolean;
-}) {
+export function useUsageController(options?: { defaultWindow?: UsageWindow }) {
   const transport = useTransport();
   const { host } = transport;
   const getClient = useEtaQueryClientAccessor();
   const defaultWindow = options?.defaultWindow ?? "30d";
-  const ignoreProviderFilter = options?.ignoreProviderFilter === true;
 
   follow(() => "usage");
   follow(() => "routines");
@@ -62,11 +57,9 @@ export function useUsageController(options?: {
   const filters = useUsageFilters(getClient, defaultWindow);
   const activeWindow = filters.window;
   const providerFilter = filters.provider;
-  const effectiveProvider = () =>
-    ignoreProviderFilter ? "all" : providerFilter();
 
   const reportQuery = useQuery(() =>
-    usageApi.queries.report(transport, activeWindow(), effectiveProvider()),
+    usageApi.queries.report(transport, activeWindow(), providerFilter()),
   );
   const subscriptionsQuery = useQuery(() =>
     usageApi.queries.subscriptions(transport),
@@ -126,7 +119,7 @@ export function useUsageController(options?: {
         | undefined;
       return fallbackReportFromSections(
         activeWindow(),
-        effectiveProvider(),
+        providerFilter(),
         sections,
         Date.now(),
       );
@@ -146,7 +139,7 @@ export function useUsageController(options?: {
   const activeReport = (): UsageQueryResult =>
     report() ?? {
       window: activeWindow(),
-      provider: effectiveProvider() === "all" ? null : effectiveProvider(),
+      provider: providerFilter() === "all" ? null : providerFilter(),
       asOf: Date.now(),
       totals: EMPTY_USAGE_TOTALS,
       priorTotals: null,
@@ -161,12 +154,19 @@ export function useUsageController(options?: {
     resolveProviderLabel(id, configuredProviders(), connectors());
 
   const knownProviders = () => {
-    const fromReport = activeReport().providers.map((item) => item.provider);
-    const filter = effectiveProvider();
-    if (filter !== "all" && !fromReport.includes(filter)) {
-      return [...fromReport, filter];
-    }
-    return fromReport;
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const push = (id: string) => {
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        list.push(id);
+      }
+    };
+    for (const item of activeReport().providers) push(item.provider);
+    for (const item of activeReport().models) push(item.provider);
+    const filter = providerFilter();
+    if (filter !== "all") push(filter);
+    return list;
   };
 
   async function refresh() {

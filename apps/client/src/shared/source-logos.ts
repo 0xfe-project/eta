@@ -16,9 +16,22 @@ const CONNECTOR_LOGOS: Readonly<Record<string, string>> = {
   gemini: "google",
 };
 
+/** The models.dev provider behind each CLI subscription runtime. */
+const RUNTIME_LOGOS: Readonly<Record<string, string>> = {
+  claude: "anthropic",
+  codex: "openai",
+  gemini: "google",
+  antigravity: "google",
+  grok: "xai",
+  dsh: "deepseek",
+  kimi: "moonshotai",
+  opencode: "opencode",
+};
+
 export const logoKey = {
   provider: (id: string) => `provider:${id}`,
   connector: (id: string) => `connector:${id}`,
+  runtime: (id: string) => `runtime:${id}`,
   kind: (kind: ProviderKind) => `kind:${kind}`,
   /** The add-source dialog's "Local models": Ollama's mark (models.dev keeps it under `ollama-cloud`). */
   local: "local",
@@ -64,6 +77,10 @@ export function useSourceLogos(): (key: string) => string | undefined {
               },
             ],
       ),
+      ...Object.entries(RUNTIME_LOGOS).map(([runtime, id]) => ({
+        key: logoKey.runtime(runtime),
+        id,
+      })),
       { key: logoKey.local, id: "ollama-cloud" },
       ...(Object.keys(MODEL_SOURCES) as ProviderKind[])
         .filter((kind) => kind !== "eta" && modelSource(kind)?.baseUrl)
@@ -129,4 +146,27 @@ export function tintedLogo(svg: string, color: string): string {
         : `<svg fill="${color}"${attributes}>`,
     );
   return `data:image/svg+xml,${encodeURIComponent(drawn)}`;
+}
+
+/** Resolve the best cached SVG mark for a runtime, gateway connector, or provider id. */
+export function resolveSourceLogoSvg(
+  logo: (key: string) => string | undefined,
+  id: string,
+): string | undefined {
+  if (!id) return undefined;
+  const direct =
+    logo(logoKey.runtime(id)) ??
+    logo(logoKey.connector(id)) ??
+    logo(logoKey.provider(id)) ??
+    logo(logoKey.kind(id as ProviderKind));
+  if (direct) return direct;
+  if (id === "codex" || id === "openai") {
+    return (
+      logo(logoKey.kind("openai-codex")) ?? logo(logoKey.connector("codex"))
+    );
+  }
+  if (id === "claude" || id === "anthropic") {
+    return logo(logoKey.runtime("claude"));
+  }
+  return undefined;
 }

@@ -35,7 +35,6 @@ import {
   setActiveIconVariant,
 } from "../app/appearance-preferences";
 import { NextEditorSkinScope } from "../app/editor-skin";
-import { useText } from "../i18n";
 import { follow, useHost } from "../services/host";
 import { resolveNextResponsiveLayout } from "../shared/next-responsive";
 import { link, workspaceLocation } from "../shared/routes";
@@ -44,8 +43,7 @@ import { bindSystemNotifications } from "../shared/system-notifications";
 import { openAgentChat } from "../shared/templates/agent-chat";
 import { pluginBundledAgentDraft } from "../shared/templates/gallery-helpers";
 import { requestedTemplate } from "../shared/templates/link";
-import { colors, focusRing, grow, nextElevation, row } from "../shared/theme";
-import { radius, space, weight } from "../shared/tokens";
+import { colors, grow, row } from "../shared/theme";
 import { NextClientUpdateNotice } from "./navigation/client-update-notice";
 import { NextReconnectingBanner } from "./navigation/reconnecting-banner";
 import { NextSearchPalette } from "./navigation/search-palette";
@@ -60,7 +58,7 @@ import { NextTaskRunConfirm } from "./pages/tasks/task-run-confirm";
 import { NextTasksPage } from "./pages/tasks/tasks-page";
 import { NextTemplateGallery } from "./pages/templates/template-gallery";
 import { UsagePage } from "./pages/usage";
-import { ArtifactPreviewModal, KubaiIcon, NextText, SegControl } from "./ui";
+import { ArtifactPreviewModal } from "./ui";
 
 export interface NextWorkspaceProps {
   layout: Layout;
@@ -100,7 +98,6 @@ export interface NextWorkspaceProps {
 export function NextWorkspace(props: NextWorkspaceProps) {
   const host = useHost();
   const c = colors();
-  const text = useText();
   const start = workspaceLocation();
   const page = signal<Page>(start.page === "onboard" ? "chat" : start.page);
   const previousPage = signal<Page>("chat");
@@ -436,43 +433,6 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     }
   }
 
-  const headerControls = () => (
-    <View style={{ ...row, gap: space[8] }}>
-      <SegControl
-        testID="next-theme-seg"
-        value={props.theme}
-        options={[
-          { value: "system", label: text("system") },
-          { value: "light", label: text("light") },
-          { value: "dark", label: text("dark") },
-        ]}
-        onChange={props.onTheme}
-      />
-      <View
-        testID="next-switch-legacy-btn"
-        role="button"
-        accessibilityLabel={text("nextBackToLegacy")}
-        onPress={() => props.onUiVersion("legacy")}
-        hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-        focusVisibleStyle={focusRing(c())}
-        style={{
-          ...row,
-          gap: space[4],
-          paddingVertical: space[4],
-          paddingHorizontal: space[12],
-          borderRadius: radius.md,
-          ...nextElevation(c()).cardStyle,
-          cursor: "pointer",
-        }}
-      >
-        <KubaiIcon name="sliders" sm />
-        <NextText variant="small" weight={weight.medium}>
-          {text("nextBackToLegacy")}
-        </NextText>
-      </View>
-    </View>
-  );
-
   const activeChatConversation = () =>
     page() === "captain"
       ? resolvedCaptainId()
@@ -556,7 +516,6 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           </If>
           <If when={page() === "routines"}>
             <AutomationsPage
-              headerTrailing={headerControls()}
               initialTarget={routineTarget()}
               onConsumeTarget={() => routineTarget.set(undefined)}
             />
