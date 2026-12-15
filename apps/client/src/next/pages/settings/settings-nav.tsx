@@ -1,8 +1,14 @@
-import type { SettingsSectionId } from "../../../shared/settings-sections";
+import type {
+  SettingsSearchMatch,
+  SettingsSectionId,
+} from "../../../shared/settings-sections";
 import { View } from "nsh";
 import { Input } from "nsh/base";
 import { formatLocale, useText } from "../../../i18n";
-import { filterSettingsGroups } from "../../../shared/settings-sections";
+import {
+  filterSettingsGroups,
+  findSettingsSection,
+} from "../../../shared/settings-sections";
 import {
   colors,
   focusRing,
@@ -14,6 +20,7 @@ import {
 } from "../../../shared/theme";
 import { border, radius, space, weight } from "../../../shared/tokens";
 import { KubaiIcon, NextScroll, NextText } from "../../ui";
+import { SetPill } from "./settings-primitives";
 
 // design-value: concept v73 .set-nav width is 236px
 const settingsNavWidth = 236;
@@ -31,6 +38,8 @@ export function SettingsNav(props: {
   onSelect: (section: SettingsSectionId) => void;
   onBack: () => void;
   badgeOf: (section: SettingsSectionId) => SettingsBadge | undefined;
+  matches?: readonly SettingsSearchMatch[];
+  onJumpRow?: (match: SettingsSearchMatch) => void;
 }) {
   const c = colors();
   const text = useText();
@@ -39,6 +48,8 @@ export function SettingsNav(props: {
 
   const groups = () =>
     filterSettingsGroups(props.query, (section) => text(section.message));
+  const rowMatches = () => props.matches ?? [];
+  const searching = () => props.query.trim().length > 0;
 
   return (
     <View
@@ -96,6 +107,10 @@ export function SettingsNav(props: {
           value={props.query}
           placeholder={lang() === "zh" ? "搜索设置…" : "Search settings…"}
           onChange={({ value }) => props.onQuery(value)}
+          onSubmit={() => {
+            const first = rowMatches()[0];
+            if (first && props.onJumpRow) props.onJumpRow(first);
+          }}
           style={{
             ...textStyle(type("small")),
             color: c().ink,
@@ -106,9 +121,25 @@ export function SettingsNav(props: {
             paddingHorizontal: 0,
           }}
         />
+        <If when={searching()}>
+          <View
+            testID="next-settings-search-clear"
+            role="button"
+            accessibilityLabel={text("close")}
+            onPress={() => props.onQuery("")}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              cursor: "pointer",
+              padding: space[2],
+              borderRadius: radius.sm,
+            }}
+          >
+            <KubaiIcon name="close" sm />
+          </View>
+        </If>
       </View>
 
-      {/* 3 groups × 17 real sections */}
+      {/* Row-level matches + section navigation */}
       <NextScroll
         style={{ ...grow, marginHorizontal: -space[8] }}
         scrollbar={false}
@@ -121,6 +152,98 @@ export function SettingsNav(props: {
             paddingBottom: space[16],
           }}
         >
+          <If when={searching() && rowMatches().length > 0}>
+            <View
+              testID="next-settings-search-results"
+              style={{ gap: space[2], paddingBottom: space[8] }}
+            >
+              <View
+                style={{
+                  paddingTop: space[4],
+                  paddingBottom: space[4],
+                  paddingHorizontal: space[8],
+                }}
+              >
+                <NextText variant="caption" tone="faint" weight={weight.strong}>
+                  {lang() === "zh"
+                    ? `匹配设置项 (${rowMatches().length})`
+                    : `Matching Settings (${rowMatches().length})`}
+                </NextText>
+              </View>
+              <Each of={rowMatches()} key={(m) => m.row.id}>
+                {(m) => {
+                  const rowMeta = () => m().row;
+                  const sectionMeta = () =>
+                    findSettingsSection(rowMeta().sectionId);
+                  return (
+                    <View
+                      testID={`next-settings-search-row-${rowMeta().id}`}
+                      role="button"
+                      accessibilityLabel={rowMeta().title[lang()]}
+                      onPress={() => {
+                        if (props.onJumpRow) props.onJumpRow(m());
+                        else props.onSelect(rowMeta().sectionId);
+                      }}
+                      hoverStyle={{
+                        backgroundColor: nextElevation(c()).cardHover,
+                      }}
+                      focusVisibleStyle={focusRing(c(), "inset")}
+                      style={{
+                        gap: space[4],
+                        paddingVertical: space[8],
+                        paddingHorizontal: space[8],
+                        borderRadius: radius.md,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <View
+                        style={{
+                          ...row,
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: space[4],
+                        }}
+                      >
+                        <NextText
+                          variant="small"
+                          tone="ink"
+                          weight={weight.medium}
+                          lines={1}
+                          style={{ flex: 1, minWidth: 0 }}
+                        >
+                          {rowMeta().title[lang()]}
+                        </NextText>
+                        <SetPill label={text(sectionMeta().message)} />
+                      </View>
+                      <NextText variant="caption" tone="muted" lines={2}>
+                        {rowMeta().description[lang()]}
+                      </NextText>
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+          </If>
+
+          <If
+            when={
+              searching() && rowMatches().length === 0 && groups().length === 0
+            }
+          >
+            <View
+              testID="next-settings-search-empty"
+              style={{
+                paddingHorizontal: space[8],
+                paddingVertical: space[12],
+              }}
+            >
+              <NextText variant="small" tone="muted">
+                {lang() === "zh"
+                  ? "未找到匹配的设置项"
+                  : "No matching settings"}
+              </NextText>
+            </View>
+          </If>
           <Each of={groups()} key={(grp) => grp.id}>
             {(grp) => (
               <View style={{ gap: space[2] }}>

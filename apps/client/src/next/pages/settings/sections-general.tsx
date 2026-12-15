@@ -2,9 +2,6 @@ import type {
   AgentRuntimeInfo,
   BoardTaskView,
   ConversationSummary,
-  DiagnosticsSettings,
-  DiagnosticsStatus,
-  ExportTest,
   MachineView,
   PrivateNetworkEntryReason,
   ProvidersView,
@@ -28,15 +25,7 @@ import {
   TASK_DRAFT_TIMEOUT_ACTIONS,
   TASK_DRAFT_TIMEOUT_MINUTES,
 } from "@eta/client-contracts";
-import {
-  cleanup,
-  Clipboard,
-  colorScheme,
-  effect,
-  signal,
-  untracked,
-  View,
-} from "nsh";
+import { cleanup, colorScheme, effect, signal, untracked, View } from "nsh";
 import {
   iconVariantPreference,
   setActiveIconVariant,
@@ -104,7 +93,6 @@ import {
 } from "./settings-primitives";
 
 const minutesInputWidth = 68;
-const proxyFieldWidth = 200;
 const confirmModalWidth = 440;
 const useLang = () => () => (formatLocale().startsWith("zh") ? "zh" : "en");
 
@@ -204,6 +192,7 @@ export function AppearanceSection(props: AppearanceSectionProps) {
       <SetSection title={lang() === "zh" ? "界面主题" : "Interface & Theme"}>
         <View>
           <SetRow
+            searchRowId="appearance-theme"
             title={text("colorMode")}
             description={
               lang() === "zh"
@@ -225,6 +214,7 @@ export function AppearanceSection(props: AppearanceSectionProps) {
           />
           <SetRow
             divider
+            searchRowId="appearance-ui-version"
             title={text("uiVersion")}
             description={text("uiVersionHint")}
             trailing={
@@ -241,6 +231,7 @@ export function AppearanceSection(props: AppearanceSectionProps) {
           />
           <SetRow
             divider
+            searchRowId="appearance-icons"
             title={text("iconVariant")}
             description={text("iconVariantHint")}
             trailing={
@@ -260,6 +251,7 @@ export function AppearanceSection(props: AppearanceSectionProps) {
           />
           <SetRow
             divider
+            searchRowId="appearance-palette"
             title={text("palette")}
             description={
               lang() === "zh"
@@ -339,6 +331,7 @@ export function AppearanceSection(props: AppearanceSectionProps) {
             {(setting) => (
               <SetRow
                 divider
+                searchRowId="appearance-language"
                 title={text("language")}
                 description={
                   lang() === "zh"
@@ -557,7 +550,7 @@ export function TasksSection() {
       <If
         when={host.can("tasks.setSettings")}
         else={
-          <SetSection title={uiText("taskFollowUp")}>
+          <SetSection searchRowId="tasks-board" title={uiText("taskFollowUp")}>
             <SetRow
               title={uiText("taskSettingsUnsupported")}
               description={uiText("loadFailedUnsupported")}
@@ -565,7 +558,7 @@ export function TasksSection() {
           </SetSection>
         }
       >
-        <SetSection title={uiText("taskFollowUp")}>
+        <SetSection searchRowId="tasks-board" title={uiText("taskFollowUp")}>
           <SetRow
             title={uiText("reactToResults")}
             description={uiText("reactToResultsHint")}
@@ -734,6 +727,7 @@ export function NotificationsSection(props: {
   return (
     <View testID="next-settings-notifications" style={{ gap: space[24] }}>
       <SetSection
+        searchRowId="notifications-system"
         title={lang() === "zh" ? "桌面通知" : "Desktop Notifications"}
       >
         <SetRow
@@ -851,346 +845,6 @@ export function NotificationsSection(props: {
   );
 }
 
-export function DiagnosticsSection() {
-  const host = useHost();
-  const lang = useLang();
-  const status = () => host.section<DiagnosticsStatus>("diagnostics", "status");
-  const diagSettings = () =>
-    host.section<DiagnosticsSettings>("diagnostics", "settings");
-  const notice = signal<{ tone: "green" | "red"; text: string } | undefined>(
-    undefined,
-  );
-  const busy = signal(false);
-  const confirmClear = signal(false);
-  const endpointDraft = signal<string | undefined>(undefined);
-  const testingExport = signal(false);
-
-  const exportEndpoint = () =>
-    endpointDraft() ?? diagSettings()?.export.endpoint ?? "";
-
-  async function copyReport() {
-    if (busy()) return;
-    busy.set(true);
-    notice.set(undefined);
-    try {
-      const report = await host.call<{ text: string }>(
-        "diagnostics",
-        "report",
-        {},
-      );
-      await Clipboard.writeText(report.text);
-      notice.set({ tone: "green", text: uiText("diagnosticsReportCopied") });
-    } catch (error) {
-      notice.set({ tone: "red", text: problemText(error) });
-    } finally {
-      busy.set(false);
-    }
-  }
-
-  async function exportBundle() {
-    if (busy()) return;
-    busy.set(true);
-    notice.set(undefined);
-    try {
-      const bundle = await host.call<{ name: string; text: string }>(
-        "diagnostics",
-        "bundle",
-        {},
-      );
-      let downloaded = false;
-      const browser = globalThis as {
-        document?: {
-          createElement: (tag: string) => {
-            href: string;
-            download: string;
-            click: () => void;
-          };
-        };
-      };
-      if (browser.document && typeof URL !== "undefined") {
-        try {
-          const blob = new Blob([bundle.text], { type: "application/json" });
-          const url = URL.createObjectURL(blob);
-          const a = browser.document.createElement("a");
-          a.href = url;
-          a.download = bundle.name;
-          a.click();
-          URL.revokeObjectURL(url);
-          downloaded = true;
-        } catch {
-          downloaded = false;
-        }
-      }
-      if (!downloaded) {
-        await Clipboard.writeText(bundle.text);
-      }
-      notice.set({
-        tone: "green",
-        text: downloaded
-          ? lang() === "zh"
-            ? `已导出诊断包 ${bundle.name}`
-            : `Exported diagnostics bundle ${bundle.name}`
-          : lang() === "zh"
-            ? `已生成诊断包 ${bundle.name} 并复制到剪贴板`
-            : `Generated diagnostics bundle ${bundle.name} and copied to clipboard`,
-      });
-    } catch (error) {
-      notice.set({ tone: "red", text: problemText(error) });
-    } finally {
-      busy.set(false);
-    }
-  }
-
-  async function clearDiagnostics() {
-    if (busy()) return;
-    busy.set(true);
-    notice.set(undefined);
-    try {
-      await host.call("diagnostics", "clear", {});
-      confirmClear.set(false);
-      notice.set({
-        tone: "green",
-        text: lang() === "zh" ? "诊断日志已清空" : "Diagnostics logs cleared",
-      });
-    } catch (error) {
-      notice.set({ tone: "red", text: problemText(error) });
-    } finally {
-      busy.set(false);
-    }
-  }
-
-  async function saveExportEndpoint() {
-    if (busy()) return;
-    const endpoint = exportEndpoint().trim();
-    busy.set(true);
-    notice.set(undefined);
-    try {
-      await host.call(
-        "diagnostics",
-        "setExport",
-        endpoint === "" ? { endpoint, enabled: false } : { endpoint },
-      );
-      endpointDraft.set(undefined);
-      notice.set({
-        tone: "green",
-        text:
-          lang() === "zh" ? "遥测导出端点已保存" : "Telemetry endpoint saved",
-      });
-    } catch (error) {
-      notice.set({ tone: "red", text: problemText(error) });
-    } finally {
-      busy.set(false);
-    }
-  }
-
-  async function toggleExportEnabled(enabled: boolean) {
-    if (busy()) return;
-    busy.set(true);
-    notice.set(undefined);
-    try {
-      await host.call("diagnostics", "setExport", { enabled });
-    } catch (error) {
-      notice.set({ tone: "red", text: problemText(error) });
-    } finally {
-      busy.set(false);
-    }
-  }
-
-  async function testTelemetryExport() {
-    if (testingExport() || busy()) return;
-    testingExport.set(true);
-    notice.set(undefined);
-    try {
-      const res = await host.call<ExportTest>("diagnostics", "testExport", {});
-      notice.set({
-        tone: res.ok ? "green" : "red",
-        text: res.ok ? uiText("diagnosticsTestOk") : res.error,
-      });
-    } catch (error) {
-      notice.set({ tone: "red", text: problemText(error) });
-    } finally {
-      testingExport.set(false);
-    }
-  }
-
-  return (
-    <View testID="next-settings-diagnostics" style={{ gap: space[24] }}>
-      <SetSection title={lang() === "zh" ? "日志与排查" : "Logs & Diagnostics"}>
-        <SetRow
-          title={lang() === "zh" ? "诊断状态" : "Diagnostics Status"}
-          description={
-            host.can("diagnostics.logs")
-              ? lang() === "zh"
-                ? `错误数：${status()?.errors ?? 0} · 最新日志 #${status()?.lastLogId ?? 0}`
-                : `Errors: ${status()?.errors ?? 0} · Latest log #${status()?.lastLogId ?? 0}`
-              : uiText("diagnosticsUnsupported")
-          }
-          descriptionMono
-          trailing={
-            <SetPill
-              label={
-                (status()?.errors ?? 0) > 0
-                  ? `${status()?.errors ?? 0} errors`
-                  : lang() === "zh"
-                    ? "正常"
-                    : "Healthy"
-              }
-              tone={(status()?.errors ?? 0) > 0 ? "warning" : "green"}
-            />
-          }
-        />
-        <SetRow
-          divider
-          title={lang() === "zh" ? "复制诊断报告" : "Copy Diagnostics Report"}
-          description={
-            lang() === "zh"
-              ? "复制脱敏后的运行摘要与环境信息到剪贴板"
-              : "Copy redacted runtime summary and environment info"
-          }
-          trailing={
-            <SetButton
-              label={lang() === "zh" ? "复制报告" : "Copy Report"}
-              disabled={busy() || !host.can("diagnostics.logs")}
-              onPress={() => void copyReport()}
-            />
-          }
-        />
-        <SetRow
-          divider
-          title={lang() === "zh" ? "导出诊断包" : "Export Diagnostics Bundle"}
-          description={
-            lang() === "zh"
-              ? "打包脱敏后的宿主日志、会话状态与环境信息，便于提 Issue"
-              : "Bundle redacted host logs, session state, and environment info"
-          }
-          trailing={
-            <SetButton
-              label={lang() === "zh" ? "导出诊断包" : "Export Bundle"}
-              disabled={busy() || !host.can("diagnostics.bundle")}
-              onPress={() => void exportBundle()}
-            />
-          }
-        />
-        <If when={host.can("diagnostics.clear")}>
-          <SetRow
-            divider
-            title={uiText("diagnosticsClearTitle")}
-            description={uiText("diagnosticsClearBody")}
-            trailing={
-              <SetButton
-                testID="next-diagnostics-clear-btn"
-                label={uiText("diagnosticsClearConfirm")}
-                tone="danger"
-                disabled={busy()}
-                onPress={() => confirmClear.set(true)}
-              />
-            }
-          />
-        </If>
-      </SetSection>
-
-      <If when={diagSettings() && host.can("diagnostics.setExport")}>
-        <SetSection title={uiText("diagnosticsTelemetry")}>
-          <SetRow
-            title={uiText("diagnosticsEndpoint")}
-            description={uiText("diagnosticsEndpointHint")}
-            trailing={
-              <View style={{ ...row, gap: space[8] }}>
-                <SetInput
-                  label={uiText("diagnosticsEndpoint")}
-                  placeholder="http://localhost:4318"
-                  value={exportEndpoint()}
-                  mono
-                  onChange={endpointDraft.set}
-                  onSubmit={() => void saveExportEndpoint()}
-                  style={{ width: proxyFieldWidth }}
-                />
-                <SetButton
-                  label={uiText("save")}
-                  disabled={busy()}
-                  onPress={() => void saveExportEndpoint()}
-                />
-              </View>
-            }
-          />
-          <SetRow
-            divider
-            title={uiText("diagnosticsEnabled")}
-            description={
-              diagSettings()?.export.endpoint
-                ? uiText("diagnosticsTestHint")
-                : uiText("diagnosticsEnabledHint")
-            }
-            trailing={
-              <View style={{ ...row, gap: space[8] }}>
-                <If
-                  when={
-                    diagSettings()?.export.endpoint &&
-                    host.can("diagnostics.testExport")
-                  }
-                >
-                  <SetButton
-                    label={uiText("diagnosticsTest")}
-                    disabled={testingExport() || busy()}
-                    onPress={() => void testTelemetryExport()}
-                  />
-                </If>
-                <SetToggle
-                  label={uiText("diagnosticsEnabled")}
-                  checked={diagSettings()?.export.enabled ?? false}
-                  disabled={busy() || !diagSettings()?.export.endpoint}
-                  onChange={(on) => void toggleExportEnabled(on)}
-                />
-              </View>
-            }
-          />
-        </SetSection>
-      </If>
-
-      <If when={notice()}>
-        {(msg) => <SetStatusBanner tone={msg().tone} text={msg().text} />}
-      </If>
-
-      <If when={confirmClear()}>
-        <Modal
-          testID="next-diagnostics-clear-modal"
-          title={uiText("diagnosticsClearTitle")}
-          width={confirmModalWidth}
-          dismissible={!busy()}
-          onClose={() => confirmClear.set(false)}
-          footer={
-            <View
-              style={{
-                ...row,
-                justifyContent: "flex-end",
-                flex: 1,
-                gap: space[8],
-              }}
-            >
-              <SetButton
-                label={uiText("cancel")}
-                disabled={busy()}
-                onPress={() => confirmClear.set(false)}
-              />
-              <SetButton
-                testID="next-diagnostics-clear-confirm"
-                label={uiText("diagnosticsClearConfirm")}
-                tone="danger"
-                disabled={busy()}
-                onPress={() => void clearDiagnostics()}
-              />
-            </View>
-          }
-        >
-          <NextText variant="small" tone="muted">
-            {uiText("diagnosticsClearBody")}
-          </NextText>
-        </Modal>
-      </If>
-    </View>
-  );
-}
-
 export function RuntimesSection() {
   const host = useHost();
   const text = useText();
@@ -1259,7 +913,7 @@ export function RuntimesSection() {
       <If
         when={machines().length}
         else={
-          <SetSection title={text("runtimes")}>
+          <SetSection searchRowId="runtimes-list" title={text("runtimes")}>
             <SetRow
               title={
                 lang() === "zh" ? "eta 内置运行时" : "eta built-in runtime"
@@ -1276,7 +930,7 @@ export function RuntimesSection() {
         }
       >
         <Each of={machines()} key={(m) => m.id}>
-          {(machine) => {
+          {(machine, idx) => {
             const items = () => lists()[machine().id];
             const emptyTitle = () => {
               if (!acpReachable(machine())) {
@@ -1297,6 +951,7 @@ export function RuntimesSection() {
             };
             return (
               <SetSection
+                searchRowId={idx() === 0 ? "runtimes-list" : undefined}
                 title={`${machine().name}${machine().kind === "primary" ? (lang() === "zh" ? " · 主节点" : " · Primary") : ""}`}
                 trailing={
                   <SetButton
@@ -1473,7 +1128,7 @@ export function NetworkSection() {
 
   return (
     <View testID="next-settings-network" style={{ gap: space[24] }}>
-      <SetSection title={uiText("webSearch")}>
+      <SetSection searchRowId="network-web-search" title={uiText("webSearch")}>
         <SetRow
           title={uiText("webSearchMode")}
           description={
@@ -1596,6 +1251,7 @@ export function NetworkSection() {
       </If>
 
       <SetSection
+        searchRowId="network-private-network"
         title={lang() === "zh" ? "私有网络访问控制" : uiText("privateNetwork")}
       >
         <SetRow
@@ -1833,6 +1489,7 @@ export function ArchivedSection() {
       </If>
 
       <SetSection
+        searchRowId="archived-list"
         title={`${uiText("archivedTasks")} · ${archivedTasks().length}`}
       >
         <If

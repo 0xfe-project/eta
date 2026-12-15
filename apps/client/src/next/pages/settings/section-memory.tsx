@@ -74,7 +74,7 @@ export function MemorySection() {
       <If
         when={host.can("memory.setSettings")}
         else={
-          <SetSection title={text("memory")}>
+          <SetSection searchRowId="memory-governance" title={text("memory")}>
             <SetRow
               title={uiText("memorySettingsUnsupported")}
               description={uiText("loadFailedUnsupported")}
@@ -82,7 +82,10 @@ export function MemorySection() {
           </SetSection>
         }
       >
-        <SetSection title={lang() === "zh" ? "记忆治理" : "Memory Governance"}>
+        <SetSection
+          searchRowId="memory-governance"
+          title={lang() === "zh" ? "记忆治理" : "Memory Governance"}
+        >
           <SetRow
             title={uiText("memoryAutoConsolidate")}
             description={uiText("memoryAutoConsolidateHint")}

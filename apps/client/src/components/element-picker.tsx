@@ -1,4 +1,5 @@
 import type { ViewRef } from "nsh";
+import type { ElementPickerTarget } from "../shared/element-picker-context";
 import {
   appInfo,
   cleanup,
@@ -15,8 +16,11 @@ import {
   windowSize,
 } from "nsh";
 import { useText } from "../i18n";
+import { ElementPicking } from "../shared/element-picker-context";
 import { textFaces } from "./theme";
 import { layer, space } from "./tokens";
+
+export { ElementPicking };
 
 const storageKey = "eta.appearance.element-picker";
 
@@ -24,25 +28,13 @@ const storageKey = "eta.appearance.element-picker";
  * focus, as the message box nearly always does. */
 const copyKeys = "mod+shift+e";
 
-interface Target {
-  component: string;
-  source: string;
-  /** The layer it is drawn in; undefined for the app's own window. */
-  layer: object | undefined;
-  measure: () => ReturnType<ViewRef["measure"]> | undefined;
-}
-
-export const ElementPicking = context<
-  ReturnType<typeof createElementPicker> | undefined
->(undefined);
-
 /** The native dialog what is inside is drawn in: positions are in it, and only it draws over them. */
 export const PickerLayer = context<object | undefined>(undefined);
 
 export function createElementPicker() {
   const enabled = signal(platform.os === "web" && appInfo().development);
   /** What the mouse is over, outermost first. */
-  const under = signal<readonly Target[]>([]);
+  const under = signal<readonly ElementPickerTarget[]>([]);
   const hovered = () => under().at(-1);
   const bounds = signal<Awaited<ReturnType<ViewRef["measure"]>>>(null);
   const notice = signal<
@@ -58,7 +50,7 @@ export function createElementPicker() {
     })
     .catch(() => {});
 
-  async function copy(target: Target) {
+  async function copy(target: ElementPickerTarget) {
     try {
       await Clipboard.writeText(
         `<${target.component}>\n${target.source}#${target.component}`,
@@ -103,11 +95,11 @@ export function createElementPicker() {
     copy,
     /** The shortcut as the platform writes it. */
     keys: keymap.label(copyKeys),
-    enter(target: Target) {
+    enter(target: ElementPickerTarget) {
       if (enabled())
         under.update((all) => [...all.filter((one) => one !== target), target]);
     },
-    leave(target: Target) {
+    leave(target: ElementPickerTarget) {
       if (under().includes(target))
         under.update((all) => all.filter((one) => one !== target));
     },

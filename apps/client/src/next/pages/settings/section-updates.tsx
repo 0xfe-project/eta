@@ -633,6 +633,7 @@ export function UpdatesSection(props: UpdatesSectionProps) {
 
       {/* Card 1: Versions & Updates */}
       <SetSection
+        searchRowId="updates-version"
         testID="next-updates-versions"
         title={uiText("updateVersionsSection")}
       >

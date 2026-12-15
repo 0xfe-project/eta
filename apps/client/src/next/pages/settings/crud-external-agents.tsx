@@ -238,7 +238,10 @@ export function ExternalAgentsSection() {
       <If
         when={groups().length}
         else={
-          <SetSection title={text("externalAgents")}>
+          <SetSection
+            searchRowId="external-agents"
+            title={text("externalAgents")}
+          >
             <NextEmptyState
               testID="next-settings-acp-empty"
               size="card"
@@ -256,8 +259,9 @@ export function ExternalAgentsSection() {
         }
       >
         <Each of={groups()} key={(g) => g.machineId}>
-          {(grp) => (
+          {(grp, idx) => (
             <SetSection
+              searchRowId={idx() === 0 ? "external-agents" : undefined}
               title={grp().machineName}
               trailing={
                 <NextText variant="caption" tone="faint" mono>
