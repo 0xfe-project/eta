@@ -5,7 +5,6 @@ import type {
   HistoryResult,
   MemberView,
   MessageView,
-  TaskResults,
   TimelineSection,
 } from "@eta/client-contracts";
 import type { ChatWidth } from "../../../shared/appearance-types";
@@ -21,7 +20,6 @@ import {
   View,
   windowSize,
 } from "nsh";
-import { Input } from "nsh/base";
 import {
   desktopPanelOpen,
   setDesktopPanelOpen,
@@ -65,19 +63,14 @@ import {
   colors,
   fill,
   focusRing,
-  fontFamily,
-  Fonts,
   grow,
-  isDarkCanvas,
   nextElevation,
-  nextSansFont,
   row,
 } from "../../../shared/theme";
 import {
   control,
   icon,
   layer,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -86,10 +79,10 @@ import {
 import {
   ArtifactPreviewModal,
   KubaiIcon,
-  Modal,
   NextSpinner,
   NextText,
 } from "../../ui";
+import { CreateTaskModal } from "../tasks/create-task-modal";
 import { NextChatHeader } from "./chat-header";
 import { NextComposer } from "./composer";
 import { NextPendingJumpBar, NextTaskDraftModal } from "./decision-cards";
@@ -97,163 +90,13 @@ import { InviteAgentsModal } from "./members-tab";
 import { NextMessageStream } from "./message-stream";
 import { NextRightSidebar } from "./right-sidebar";
 
-const descriptionMinHeight = 88;
 const minRightDrawerWidth = 260;
 // design-value: right drawer target width accommodates Direction A tabs and close button
 const drawerTargetWidth = 320;
-// design-value: concept v73 form input font size 13px
-const inputFontSize = 13;
 
 function DrawerDismiss(props: { onDismiss: () => void }) {
   createDismissable({ onDismiss: props.onDismiss });
   return null;
-}
-
-function QuickNewTaskModal(props: {
-  conversationId: string;
-  projectId?: string;
-  onClose: () => void;
-  onCreated: (taskId: string) => void;
-}) {
-  const host = useHost();
-  const c = colors();
-  const fonts = Fonts();
-  const text = useText();
-  const title = signal("");
-  const description = signal("");
-  const saving = signal(false);
-
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
-
-  async function submit() {
-    const t = title().trim();
-    if (!t || saving()) return;
-    saving.set(true);
-    const created = await host.action(() =>
-      host.call<TaskResults["create"]>("tasks", "create", {
-        tasks: [
-          {
-            title: t,
-            description: description().trim(),
-          },
-        ],
-        conversationId: props.conversationId,
-      }),
-    );
-    saving.set(false);
-    const first = created?.tasks[0];
-    if (first?.id) {
-      props.onCreated(first.id);
-    } else if (created !== undefined) {
-      props.onClose();
-    }
-  }
-
-  return (
-    <Modal
-      testID="next-new-task-modal"
-      title={text("nextNewTask")}
-      onClose={props.onClose}
-      footer={
-        <>
-          <View />
-          <View style={{ ...row, gap: space[8] }}>
-            <View
-              role="button"
-              onPress={props.onClose}
-              hoverStyle={{ backgroundColor: c().selected }}
-              style={{
-                ...row,
-                height: control.md,
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                cursor: "pointer",
-              }}
-            >
-              <NextText variant="small" tone="mutedInk">
-                {text("nextCancel")}
-              </NextText>
-            </View>
-            <View
-              role="button"
-              onPress={() => void submit()}
-              style={{
-                ...row,
-                height: control.md,
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                backgroundColor: c().button,
-                cursor: "pointer",
-              }}
-            >
-              <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-                {text("nextCreate")}
-              </NextText>
-            </View>
-          </View>
-        </>
-      }
-    >
-      <View style={{ gap: space[12] }}>
-        <View style={{ gap: space[4] }}>
-          <NextText variant="caption" tone="muted" weight={weight.medium}>
-            {text("nextTitle")}
-          </NextText>
-          <Input
-            accessibilityLabel={text("nextTitle")}
-            value={title()}
-            onChange={({ value }) => title.set(value)}
-            placeholder={text("nextTaskTitlePlaceholder")}
-            style={{
-              height: control.lg,
-              paddingHorizontal: space[12],
-              borderRadius: radius.md,
-              backgroundColor: nextElevation(c()).input,
-              ...(nextElevation(c()).isDark
-                ? {
-                    borderWidth: 1,
-                    borderColor: nextElevation(c()).cardBorder,
-                  }
-                : { boxShadow: [...shadowSet().btn] }),
-              fontFamily: fontFamily(fonts().interface, nextSansFont),
-              fontSize: inputFontSize,
-              color: c().ink,
-              placeholderColor: c().faint,
-            }}
-          />
-        </View>
-        <View style={{ gap: space[4] }}>
-          <NextText variant="caption" tone="muted" weight={weight.medium}>
-            {text("nextDescription")}
-          </NextText>
-          <Input
-            accessibilityLabel={text("nextDescription")}
-            value={description()}
-            onChange={({ value }) => description.set(value)}
-            multiline
-            placeholder={text("nextTaskDescriptionPlaceholder")}
-            style={{
-              minHeight: descriptionMinHeight,
-              padding: space[12],
-              borderRadius: radius.md,
-              backgroundColor: nextElevation(c()).input,
-              ...(nextElevation(c()).isDark
-                ? {
-                    borderWidth: 1,
-                    borderColor: nextElevation(c()).cardBorder,
-                  }
-                : { boxShadow: [...shadowSet().btn] }),
-              fontFamily: fontFamily(fonts().interface, nextSansFont),
-              fontSize: inputFontSize,
-              color: c().ink,
-              placeholderColor: c().faint,
-            }}
-          />
-        </View>
-      </View>
-    </Modal>
-  );
 }
 
 /**
@@ -1153,9 +996,9 @@ export function NextChatPage(props: {
         </If>
 
         <If when={creatingTask()}>
-          <QuickNewTaskModal
-            conversationId={props.conversationId}
-            projectId={project()?.id}
+          <CreateTaskModal
+            testID="next-new-task-modal"
+            initialConversationId={props.conversationId}
             onClose={() => creatingTask.set(false)}
             onCreated={(taskId) => {
               creatingTask.set(false);

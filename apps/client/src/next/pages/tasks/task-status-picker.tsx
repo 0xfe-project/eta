@@ -1,0 +1,149 @@
+import type { BoardTaskStatus } from "@eta/client-contracts";
+import { signal, View } from "nsh";
+import { taskStatusLabel } from "../../../shared/chat-helpers";
+import { ALL_TASK_STATUSES } from "../../../shared/task-facts";
+import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
+import { control, radius, space, weight } from "../../../shared/tokens";
+import { KubaiIcon, NextPopover, NextText, TaskGlyph } from "../../ui";
+
+const minPopoverWidth = 176;
+
+export interface NextTaskStatusPickerProps {
+  status: BoardTaskStatus;
+  onSelectStatus: (status: BoardTaskStatus) => unknown;
+  buttonTestID: string;
+  popoverTestID?: string;
+  optionTestIdPrefix: string;
+  /** `"inline"` (detail pane compact), `"card"` (chat docked header), or `"pill"` (detail modal). */
+  variant?: "inline" | "card" | "pill";
+  disabled?: boolean;
+}
+
+/**
+ * Shared task status selector popover reused across Detail Pane, Detail Modal, and Chat Docked Detail.
+ */
+export function NextTaskStatusPicker(props: NextTaskStatusPickerProps) {
+  const c = colors();
+  const el = () => nextElevation(c());
+  const open = signal(false);
+
+  const variant = () => props.variant ?? "card";
+
+  const triggerStyle = () => {
+    const v = variant();
+    if (v === "inline") {
+      return {
+        ...row,
+        gap: space[2],
+        paddingVertical: space[2],
+        paddingHorizontal: space[4],
+        borderRadius: radius.md,
+        cursor: props.disabled ? "default" : "pointer",
+      } as const;
+    }
+    if (v === "pill") {
+      return {
+        ...row,
+        gap: space[4],
+        height: control.md,
+        paddingHorizontal: space[8],
+        borderRadius: radius.md,
+        ...el().surfaceStyle,
+        cursor: props.disabled ? "default" : "pointer",
+      } as const;
+    }
+    return {
+      ...row,
+      gap: space[4],
+      height: control.sm,
+      paddingHorizontal: space[8],
+      borderRadius: radius.md,
+      ...el().cardStyle,
+      cursor: props.disabled ? "default" : "pointer",
+    } as const;
+  };
+
+  return (
+    <NextPopover
+      open={open()}
+      onOpenChange={(next) => {
+        if (!props.disabled) open.set(next);
+      }}
+      popupStyle={{ padding: space[4], minWidth: minPopoverWidth }}
+      trigger={
+        <View
+          testID={props.buttonTestID}
+          role="button"
+          accessibilityLabel={taskStatusLabel(props.status)}
+          accessibilityState={{
+            expanded: open(),
+            disabled: Boolean(props.disabled),
+          }}
+          hoverStyle={
+            props.disabled
+              ? undefined
+              : {
+                  backgroundColor:
+                    variant() === "inline" ? c().selectedSoft : el().cardHover,
+                }
+          }
+          focusVisibleStyle={focusRing(c())}
+          style={triggerStyle()}
+        >
+          <If when={variant() !== "inline"}>
+            <TaskGlyph status={props.status} />
+          </If>
+          <NextText variant="caption" weight={weight.medium}>
+            {taskStatusLabel(props.status)}
+          </NextText>
+          <KubaiIcon name="down" sm tone="faint" />
+        </View>
+      }
+    >
+      <View testID={props.popoverTestID} style={{ gap: space[2] }}>
+        <Each of={ALL_TASK_STATUSES}>
+          {(st) => {
+            const active = () => props.status === st();
+            return (
+              <View
+                testID={`${props.optionTestIdPrefix}${st()}`}
+                role="button"
+                accessibilityState={{ selected: active() }}
+                onPress={() => {
+                  open.set(false);
+                  void props.onSelectStatus(st());
+                }}
+                hoverStyle={{ backgroundColor: el().cardHover }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  justifyContent: "space-between",
+                  gap: space[8],
+                  paddingVertical: space[4],
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.sm,
+                  backgroundColor: active() ? el().cardActive : "transparent",
+                  cursor: "pointer",
+                }}
+              >
+                <View style={{ ...row, gap: space[8] }}>
+                  <TaskGlyph status={st()} />
+                  <NextText
+                    variant="small"
+                    tone={active() ? "ink" : "mutedInk"}
+                    weight={active() ? weight.strong : weight.regular}
+                  >
+                    {taskStatusLabel(st())}
+                  </NextText>
+                </View>
+                <If when={active()}>
+                  <KubaiIcon name="check" sm />
+                </If>
+              </View>
+            );
+          }}
+        </Each>
+      </View>
+    </NextPopover>
+  );
+}

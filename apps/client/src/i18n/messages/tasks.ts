@@ -701,4 +701,10 @@ export const tasksMessages = {
   watchStatusTimedOut: ["Timed out", "已超时"],
   watchStatusFailed: ["Failed", "检查失败"],
   watchStatusCancelled: ["Cancelled", "已取消"],
+  dropHere: ["Drop here", "放到此处"],
+  dropToConnect: [
+    "Drop on a task to make it wait",
+    "拖到另一个任务上，让它等待本任务",
+  ],
+  subtaskPlan: ["Subtask plan", "子任务计划"],
 } as const;

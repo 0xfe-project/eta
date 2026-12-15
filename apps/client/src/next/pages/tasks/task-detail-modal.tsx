@@ -5,14 +5,13 @@ import type {
 } from "@eta/client-contracts";
 import { signal, View } from "nsh";
 import { Input } from "nsh/base";
-import { useText } from "../../../i18n";
+import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { isBrowserPickerModifier } from "../../../shared/browsers";
 import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
 import { openArtifactInBrowser } from "../../../shared/preview-url";
 import {
   activeExternalWait,
-  ALL_TASK_STATUSES,
   externalWaitPhase,
   formatTaskUsage,
   isWatchActive,
@@ -21,6 +20,10 @@ import {
   taskRunTag,
   watchFutureTime,
 } from "../../../shared/task-facts";
+import {
+  confirmNextTaskMove,
+  confirmNextTaskRerun,
+} from "../../../shared/task-run-confirm";
 import {
   colors,
   focusRing,
@@ -51,6 +54,11 @@ import {
   TaskGlyph,
   WinkfoldAvatar,
 } from "../../ui";
+import { NextTaskDeleteModal } from "./task-action-modals";
+import { NextTaskReturnModal } from "./task-return-modal";
+import { NextTaskStatusPicker } from "./task-status-picker";
+import { NextTaskUsageSection } from "./task-usage-section";
+import { NextTaskPlanSubgraph } from "./tasks-plan";
 
 const modalWidth = 560;
 const liveDotSize = 6;
@@ -93,13 +101,13 @@ export function NextTaskDetailModal(props: {
   const fonts = Fonts();
   const text = useText();
 
-  const statusOpen = signal(false);
   const editingTitle = signal(false);
   const titleDraft = signal("");
   const editingDesc = signal(false);
   const descDraft = signal("");
   const depPickerOpen = signal(false);
   const confirmDelete = signal(false);
+  const returning = signal(false);
   const previewArtifact = signal<
     { id: string; title: string; version?: number } | undefined
   >(undefined);
@@ -114,16 +122,31 @@ export function NextTaskDetailModal(props: {
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
-  async function updateStatus(nextStatus: BoardTaskStatus) {
-    statusOpen.set(false);
+  async function updateStatus(nextStatus: BoardTaskStatus): Promise<boolean> {
+    const currentTask = detail() ?? summary();
+    if (!currentTask || currentTask.status === nextStatus) return false;
+    const execId = taskExecutorId(currentTask);
+    const executorName = execId
+      ? (host.agent(execId)?.name ?? execId)
+      : uiText("theExecutor");
+    const res = await confirmNextTaskMove({
+      host,
+      task: currentTask,
+      targetStatus: nextStatus,
+      targetStatusLabel: taskStatusLabel(nextStatus),
+      executorName,
+    });
+    if (!res.confirmed) return false;
     await host.action(() =>
       host.optimistic(props.taskId, { status: nextStatus }, () =>
         host.call("tasks", "update", {
           taskId: props.taskId,
           status: nextStatus,
+          ...res.choices,
         }),
       ),
     );
+    return true;
   }
 
   async function saveTitle() {
@@ -178,6 +201,17 @@ export function NextTaskDetailModal(props: {
   }
 
   async function rerunTask() {
+    const currentTask = detail() ?? summary();
+    if (!currentTask) return;
+    const execId = taskExecutorId(currentTask);
+    const executorName = execId
+      ? (host.agent(execId)?.name ?? execId)
+      : uiText("theExecutor");
+    const confirmed = await confirmNextTaskRerun({
+      task: currentTask,
+      executorName,
+    });
+    if (!confirmed) return;
     await host.action(() =>
       host.call("tasks", "rerun", { taskId: props.taskId }),
     );
@@ -208,17 +242,6 @@ export function NextTaskDetailModal(props: {
       ),
     );
     props.onClose();
-  }
-
-  async function deleteTask() {
-    const res = await host.action(() =>
-      host.call("tasks", "delete", { taskId: props.taskId }),
-    );
-    if (res !== undefined) {
-      confirmDelete.set(false);
-      props.onClose();
-      props.onDeleted?.();
-    }
   }
 
   function navigateToTask(id: string) {
@@ -404,11 +427,35 @@ export function NextTaskDetailModal(props: {
                   <View style={{ ...row, gap: space[8] }}>
                     <If when={item().status === "in_review"}>
                       <View
+                        testID="next-modal-return-btn"
+                        role="button"
+                        accessibilityLabel={uiText("sendBack")}
+                        onPress={() => returning.set(true)}
+                        hoverStyle={{
+                          backgroundColor: nextElevation(c()).cardHover,
+                        }}
+                        focusVisibleStyle={focusRing(c())}
+                        style={{
+                          ...row,
+                          height: control.md,
+                          paddingHorizontal: space[12],
+                          borderRadius: radius.md,
+                          ...nextElevation(c()).cardStyle,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <NextText variant="small" weight={weight.medium}>
+                          {uiText("sendBack")}
+                        </NextText>
+                      </View>
+
+                      <View
                         testID="next-modal-mark-done"
                         role="button"
                         onPress={() => {
-                          void updateStatus("done");
-                          props.onClose();
+                          void updateStatus("done").then((moved) => {
+                            if (moved) props.onClose();
+                          });
                         }}
                         hoverStyle={{ opacity: opacity.hover }}
                         focusVisibleStyle={focusRing(c())}
@@ -460,61 +507,6 @@ export function NextTaskDetailModal(props: {
               }
             >
               <View style={{ gap: space[16] }}>
-                {/* Delete Confirmation Banner */}
-                <If when={confirmDelete()}>
-                  <View
-                    testID="next-modal-delete-confirm"
-                    style={{
-                      ...row,
-                      justifyContent: "space-between",
-                      gap: space[12],
-                      paddingVertical: space[8],
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.lg,
-                      backgroundColor: c().redFill,
-                    }}
-                  >
-                    <NextText variant="caption" tone="red" style={{ flex: 1 }}>
-                      {text("nextDeleteConfirm")}
-                    </NextText>
-                    <View style={{ ...row, gap: space[4] }}>
-                      <View
-                        role="button"
-                        onPress={() => confirmDelete.set(false)}
-                        style={{
-                          paddingVertical: space[4],
-                          paddingHorizontal: space[8],
-                          cursor: "pointer",
-                        }}
-                      >
-                        <NextText variant="caption" tone="mutedInk">
-                          {text("nextCancel")}
-                        </NextText>
-                      </View>
-                      <View
-                        testID="next-modal-delete-confirm-btn"
-                        role="button"
-                        onPress={() => void deleteTask()}
-                        style={{
-                          paddingVertical: space[4],
-                          paddingHorizontal: space[8],
-                          borderRadius: radius.md,
-                          backgroundColor: c().red,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <NextText
-                          variant="caption"
-                          tone="buttonInk"
-                          weight={weight.strong}
-                        >
-                          {text("nextConfirmDeleteAction")}
-                        </NextText>
-                      </View>
-                    </View>
-                  </View>
-                </If>
-
                 {/* Inline Title Editor */}
                 <If when={editingTitle()}>
                   <View style={{ ...row, gap: space[8] }}>
@@ -569,85 +561,23 @@ export function NextTaskDetailModal(props: {
                 >
                   {/* Row 1: Status & Executor */}
                   <View style={{ ...row, gap: space[20] }}>
-                    <View style={{ flex: 1, gap: space[4] }}>
+                    <View
+                      style={{
+                        flex: 1,
+                        gap: space[4],
+                        alignItems: "flex-start",
+                      }}
+                    >
                       <NextText variant="caption" tone="muted">
                         {text("nextStatus")}
                       </NextText>
-                      <NextPopover
-                        open={statusOpen()}
-                        onOpenChange={statusOpen.set}
-                        popupStyle={{ padding: space[4] }}
-                        trigger={
-                          <View
-                            testID="next-modal-status-btn"
-                            role="button"
-                            accessibilityLabel={taskStatusLabel(item().status)}
-                            accessibilityState={{ expanded: statusOpen() }}
-                            style={{
-                              ...row,
-                              gap: space[4],
-                              alignSelf: "flex-start",
-                              height: control.sm,
-                              paddingHorizontal: space[8],
-                              borderRadius: radius.md,
-                              backgroundColor: c().canvas,
-                              boxShadow: [...shadowSet().btn],
-                              cursor: "pointer",
-                            }}
-                          >
-                            <TaskGlyph status={item().status} />
-                            <NextText variant="caption" weight={weight.medium}>
-                              {taskStatusLabel(item().status)}
-                            </NextText>
-                            <NextText variant="caption" tone="faint">
-                              ▾
-                            </NextText>
-                          </View>
-                        }
-                      >
-                        <View style={{ gap: space[2] }}>
-                          <Each of={ALL_TASK_STATUSES}>
-                            {(st) => (
-                              <View
-                                testID={`next-modal-status-${st()}`}
-                                role="button"
-                                onPress={() => void updateStatus(st())}
-                                hoverStyle={{
-                                  backgroundColor: c().selectedSoft,
-                                }}
-                                style={{
-                                  ...row,
-                                  justifyContent: "space-between",
-                                  gap: space[8],
-                                  paddingVertical: space[4],
-                                  paddingHorizontal: space[8],
-                                  borderRadius: radius.sm,
-                                  backgroundColor:
-                                    item().status === st()
-                                      ? c().selected
-                                      : "transparent",
-                                  cursor: "pointer",
-                                }}
-                              >
-                                <NextText
-                                  variant="caption"
-                                  weight={weight.medium}
-                                >
-                                  {taskStatusLabel(st())}
-                                </NextText>
-                                <View
-                                  style={{
-                                    opacity: item().status === st() ? 1 : 0,
-                                    flexShrink: 0,
-                                  }}
-                                >
-                                  <KubaiIcon name="check" sm />
-                                </View>
-                              </View>
-                            )}
-                          </Each>
-                        </View>
-                      </NextPopover>
+                      <NextTaskStatusPicker
+                        status={item().status}
+                        onSelectStatus={updateStatus}
+                        buttonTestID="next-modal-status-btn"
+                        optionTestIdPrefix="next-modal-status-"
+                        variant="card"
+                      />
                     </View>
 
                     <View style={{ flex: 1, gap: space[4] }}>
@@ -1484,8 +1414,43 @@ export function NextTaskDetailModal(props: {
                     </View>
                   </View>
                 </If>
+
+                {/* Subtask Plan DAG (when task has subtasks) */}
+                <NextTaskPlanSubgraph
+                  parent={item()}
+                  allTasks={host.tasks()}
+                  selectedTaskId={props.taskId}
+                  onSelectTask={navigateToTask}
+                  onCreateSubtask={props.onCreateSubtask}
+                />
+
+                {/* Token & Run Usage Breakdown */}
+                <NextTaskUsageSection
+                  taskId={props.taskId}
+                  childCount={children().length}
+                  taskRuns={detail()?.runs}
+                  defaultOpen
+                />
               </View>
             </Modal>
+
+            <NextTaskDeleteModal
+              task={item()}
+              open={confirmDelete()}
+              onClose={() => confirmDelete.set(false)}
+              onDeleted={() => {
+                props.onClose();
+                props.onDeleted?.();
+              }}
+              testID="next-modal-delete-confirm"
+              confirmTestID="next-modal-delete-confirm-btn"
+            />
+
+            <NextTaskReturnModal
+              task={item()}
+              open={returning()}
+              onClose={() => returning.set(false)}
+            />
 
             <If when={previewArtifact()}>
               {(art) => (

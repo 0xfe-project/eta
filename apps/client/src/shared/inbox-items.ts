@@ -635,3 +635,36 @@ export function taskMoveOptions(answer: TaskMoveAnswer): TaskMoveOption[] {
   }
   return [];
 }
+
+/** Deep-link target preserving both the Automation routine and failing/selected run ID. */
+export interface RoutineDeepLink {
+  routineId: string;
+  runId?: string;
+}
+
+/** Resolves the routine & run anchor for an Inbox routine-attention item. */
+export function resolveRoutineDeepLink(
+  item: NextInboxItem | undefined,
+): RoutineDeepLink | null {
+  if (!item || item.variant !== "routine") return null;
+  const latest = latestAttentionRun(item.routine);
+  return {
+    routineId: item.routine.id,
+    runId: latest?.id,
+  };
+}
+
+/** Moves the active Inbox selection forward or backward within the visible filtered list. */
+export function stepInboxSelection(
+  items: readonly NextInboxItem[],
+  currentId: string | undefined,
+  delta: -1 | 1,
+): string | undefined {
+  if (items.length === 0) return undefined;
+  const idx = currentId ? items.findIndex((item) => item.id === currentId) : -1;
+  if (idx < 0) {
+    return (delta > 0 ? items[0] : items[items.length - 1])?.id;
+  }
+  const nextIdx = Math.max(0, Math.min(items.length - 1, idx + delta));
+  return items[nextIdx]?.id;
+}

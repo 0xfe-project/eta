@@ -1,12 +1,18 @@
 import type { BoardTaskStatus, BoardTaskView } from "@eta/client-contracts";
+import type { DropZoneTarget } from "../../../shared/task-drag";
 import type {
   TaskBoardColumn,
   TaskDisplayProps,
 } from "../../../shared/task-facts";
-import { Scroll, View } from "nsh";
-import { useText } from "../../../i18n";
+import { Overlay, PanResponder, Scroll, signal, View } from "nsh";
+import { uiText, useText } from "../../../i18n";
 import { taskExecutorId } from "../../../shared/chat-helpers";
 import {
+  createDropZoneRegistry,
+  hitTestDropZone,
+} from "../../../shared/task-drag";
+import {
+  canDragBoardTask,
   formatTaskUsage,
   taskCompactTime,
   taskRunTag,
@@ -19,7 +25,15 @@ import {
   nextElevation,
   row,
 } from "../../../shared/theme";
-import { avatar, border, radius, space, weight } from "../../../shared/tokens";
+import {
+  avatar,
+  border,
+  layer,
+  opacity,
+  radius,
+  space,
+  weight,
+} from "../../../shared/tokens";
 import {
   KubaiIcon,
   NextScroll,
@@ -28,6 +42,8 @@ import {
   WinkfoldAvatar,
 } from "../../ui";
 
+const dragThreshold = 6;
+const ghostWidth = 248;
 const laneWidth = 272;
 // design-value: concept v73 .ln-board-scroll gap is 10px
 const laneGap = 10;
@@ -37,8 +53,17 @@ const smallIconBtnSize = 22;
 function BoardCard(props: {
   task: BoardTaskView;
   active: boolean;
+  draggable: boolean;
+  dragging: boolean;
   showProps: TaskDisplayProps;
   onSelect: () => void;
+  onDragStart: (task: BoardTaskView, point: { x: number; y: number }) => void;
+  onDragMove: (task: BoardTaskView, point: { x: number; y: number }) => void;
+  onDragEnd: (
+    task: BoardTaskView,
+    point: { x: number; y: number },
+    cancelled: boolean,
+  ) => void;
 }) {
   const c = colors();
   const text = useText();
@@ -53,13 +78,42 @@ function BoardCard(props: {
       ? `${text("nextSubtasks")} ${props.task.subtasks.done}/${props.task.subtasks.total}`
       : "";
 
+  let suppressPress = false;
+  const pan = PanResponder.create({
+    onStartShouldSetPanResponder: () => false,
+    onMoveShouldSetPanResponder: (_e, g) =>
+      props.draggable && Math.hypot(g.dx, g.dy) >= dragThreshold,
+    onPanResponderGrant: (_e, g) => {
+      suppressPress = true;
+      props.onDragStart(props.task, { x: g.x0 + g.dx, y: g.y0 + g.dy });
+    },
+    onPanResponderMove: (_e, g) => {
+      props.onDragMove(props.task, { x: g.x0 + g.dx, y: g.y0 + g.dy });
+    },
+    onPanResponderRelease: (_e, g) => {
+      props.onDragEnd(props.task, { x: g.x0 + g.dx, y: g.y0 + g.dy }, false);
+      setTimeout(() => {
+        suppressPress = false;
+      }, 0);
+    },
+    onPanResponderTerminate: (_e, g) => {
+      props.onDragEnd(props.task, { x: g.x0 + g.dx, y: g.y0 + g.dy }, true);
+      setTimeout(() => {
+        suppressPress = false;
+      }, 0);
+    },
+  });
+
   return (
     <View
       testID={`next-board-card-${props.task.id}`}
       role="button"
       accessibilityLabel={`#${props.task.number} ${props.task.title}`}
       accessibilityState={{ selected: props.active }}
-      onPress={props.onSelect}
+      {...(props.draggable ? pan.panHandlers : {})}
+      onPress={() => {
+        if (!suppressPress) props.onSelect();
+      }}
       hoverStyle={{
         backgroundColor: el().isDark ? el().cardHover : c().canvas,
         ...(el().isDark ? { borderColor: el().cardBorderHover } : {}),
@@ -80,7 +134,12 @@ function BoardCard(props: {
             : c().strong
           : el().cardBorder,
         boxShadow: props.active ? [...el().shadow.float] : [...el().shadow.btn],
-        cursor: "pointer",
+        opacity: props.dragging ? opacity.disabled : 1,
+        cursor: props.draggable
+          ? props.dragging
+            ? "grabbing"
+            : "grab"
+          : "pointer",
       }}
     >
       {/* Top row: #number + assignee avatar */}
@@ -194,120 +253,240 @@ function BoardCard(props: {
  */
 export function NextTasksBoard(props: {
   columns: TaskBoardColumn[];
+  allTasks: BoardTaskView[];
   selectedTaskId: string;
   onSelectTask: (id: string) => void;
   showProps: TaskDisplayProps;
   onCreateInLane: (status: BoardTaskStatus) => void;
+  onMoveTask: (
+    task: BoardTaskView,
+    targetStatus: BoardTaskStatus,
+  ) => void | Promise<void>;
 }) {
   const c = colors();
   const text = useText();
+  const el = () => nextElevation(c());
+
+  const draggingTask = signal<BoardTaskView | null>(null);
+  const dragPoint = signal<{ x: number; y: number } | null>(null);
+  const dropLane = signal<BoardTaskStatus | null>(null);
+
+  let zonesPromise: Promise<DropZoneTarget<BoardTaskStatus>[]> | null = null;
+  const registry = createDropZoneRegistry<BoardTaskStatus>(() =>
+    props.columns.map((col) => col.key),
+  );
+
+  function startDrag(task: BoardTaskView, point: { x: number; y: number }) {
+    draggingTask.set(task);
+    dragPoint.set(point);
+    dropLane.set(null);
+    zonesPromise = registry.measure();
+  }
+
+  function moveDrag(task: BoardTaskView, point: { x: number; y: number }) {
+    dragPoint.set(point);
+    const pending = zonesPromise;
+    if (!pending) return;
+    void pending.then((zones) => {
+      if (draggingTask()?.id !== task.id) return;
+      const hit = hitTestDropZone(point, zones);
+      dropLane.set(hit && hit !== task.status ? hit : null);
+    });
+  }
+
+  async function endDrag(
+    task: BoardTaskView,
+    point: { x: number; y: number },
+    cancelled: boolean,
+  ) {
+    const pending = zonesPromise;
+    draggingTask.set(null);
+    dragPoint.set(null);
+    dropLane.set(null);
+    zonesPromise = null;
+    if (cancelled || !pending) return;
+    const zones = await pending;
+    const target = hitTestDropZone(point, zones);
+    if (target && target !== task.status) {
+      await props.onMoveTask(task, target);
+    }
+  }
 
   return (
-    <Scroll
-      testID="next-tasks-board"
-      horizontal
-      scrollbar={false}
-      style={{
-        ...grow,
-        backgroundColor: c().canvas,
-      }}
-      contentStyle={{
-        ...row,
-        alignItems: "flex-start",
-        gap: laneGap,
-        paddingTop: space[8],
-        paddingHorizontal: space[16],
-        paddingBottom: space[16],
-      }}
+    <View
+      style={{ ...grow, position: "relative", backgroundColor: c().canvas }}
     >
-      <Each of={props.columns} key={(col) => col.key}>
-        {(col) => (
-          <View
-            testID={`next-board-col-${col().key}`}
-            style={{
-              width: laneWidth,
-              flexShrink: 0,
-              maxHeight: "100%",
-              ...nextElevation(c()).surfaceStyle,
-              borderRadius: radius.lg,
-              padding: space[8],
-              gap: space[8],
-            }}
-          >
-            {/* Lane Header */}
-            <View
-              style={{
-                ...row,
-                justifyContent: "space-between",
-                paddingHorizontal: space[4],
-                paddingVertical: space[2],
-                flexShrink: 0,
-              }}
-            >
-              <View style={{ ...row, gap: space[8] }}>
-                <TaskGlyph status={col().key} />
-                <NextText
-                  variant="small"
-                  tone="mutedInk"
-                  weight={weight.strong}
-                >
-                  {col().label}
-                </NextText>
-                <NextText variant="caption" tone="faint" mono>
-                  {String(col().items.length)}
-                </NextText>
-              </View>
+      <Scroll
+        testID="next-tasks-board"
+        horizontal
+        scrollbar={false}
+        style={{
+          ...grow,
+          backgroundColor: c().canvas,
+        }}
+        contentStyle={{
+          ...row,
+          alignItems: "flex-start",
+          gap: laneGap,
+          paddingTop: space[8],
+          paddingHorizontal: space[16],
+          paddingBottom: space[16],
+        }}
+      >
+        <Each of={props.columns} key={(col) => col.key}>
+          {(col) => {
+            const isDropOver = () => dropLane() === col().key;
+            return (
               <View
-                role="button"
-                accessibilityLabel={text("nextNewTask")}
-                onPress={() => props.onCreateInLane(col().key)}
-                hoverStyle={{ backgroundColor: c().selected }}
-                focusVisibleStyle={focusRing(c())}
+                ref={registry.bindRef(col().key)}
+                testID={`next-board-col-${col().key}`}
                 style={{
-                  width: smallIconBtnSize,
-                  height: smallIconBtnSize,
-                  borderRadius: radius.md,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  cursor: "pointer",
-                }}
-              >
-                <KubaiIcon name="plus" sm />
-              </View>
-            </View>
-
-            {/* Lane Cards */}
-            <NextScroll
-              style={{
-                flexShrink: 1,
-                minHeight: 0,
-                marginHorizontal: -space[8],
-              }}
-              scrollbar={false}
-            >
-              <View
-                style={{
+                  width: laneWidth,
+                  flexShrink: 0,
+                  maxHeight: "100%",
+                  ...nextElevation(c()).surfaceStyle,
+                  backgroundColor: isDropOver()
+                    ? c().blueFill
+                    : nextElevation(c()).surfaceStyle.backgroundColor,
+                  borderWidth: border.hair,
+                  borderColor: isDropOver() ? c().blue : "transparent",
+                  borderRadius: radius.lg,
+                  padding: space[8],
                   gap: space[8],
-                  paddingHorizontal: space[8],
-                  paddingTop: space[2],
-                  paddingBottom: space[4],
                 }}
               >
-                <Each of={col().items} key={(t) => t.id}>
-                  {(t) => (
-                    <BoardCard
-                      task={t()}
-                      active={props.selectedTaskId === t().id}
-                      showProps={props.showProps}
-                      onSelect={() => props.onSelectTask(t().id)}
-                    />
-                  )}
-                </Each>
+                {/* Lane Header */}
+                <View
+                  style={{
+                    ...row,
+                    justifyContent: "space-between",
+                    paddingHorizontal: space[4],
+                    paddingVertical: space[2],
+                    flexShrink: 0,
+                  }}
+                >
+                  <View style={{ ...row, gap: space[8] }}>
+                    <TaskGlyph status={col().key} />
+                    <NextText
+                      variant="small"
+                      tone="mutedInk"
+                      weight={weight.strong}
+                    >
+                      {col().label}
+                    </NextText>
+                    <NextText variant="caption" tone="faint" mono>
+                      {String(col().items.length)}
+                    </NextText>
+                    <If when={isDropOver()}>
+                      <NextText
+                        variant="caption"
+                        tone="blue"
+                        weight={weight.medium}
+                      >
+                        {uiText("dropHere")}
+                      </NextText>
+                    </If>
+                  </View>
+                  <View
+                    role="button"
+                    accessibilityLabel={text("nextNewTask")}
+                    onPress={() => props.onCreateInLane(col().key)}
+                    hoverStyle={{ backgroundColor: c().selected }}
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      width: smallIconBtnSize,
+                      height: smallIconBtnSize,
+                      borderRadius: radius.md,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <KubaiIcon name="plus" sm />
+                  </View>
+                </View>
+
+                {/* Lane Cards */}
+                <NextScroll
+                  style={{
+                    flexShrink: 1,
+                    minHeight: 0,
+                    marginHorizontal: -space[8],
+                  }}
+                  scrollbar={false}
+                >
+                  <View
+                    style={{
+                      gap: space[8],
+                      paddingHorizontal: space[8],
+                      paddingTop: space[2],
+                      paddingBottom: space[4],
+                    }}
+                  >
+                    <Each of={col().items} key={(t) => t.id}>
+                      {(t) => (
+                        <BoardCard
+                          task={t()}
+                          active={props.selectedTaskId === t().id}
+                          draggable={canDragBoardTask(t(), props.allTasks)}
+                          dragging={draggingTask()?.id === t().id}
+                          showProps={props.showProps}
+                          onSelect={() => props.onSelectTask(t().id)}
+                          onDragStart={startDrag}
+                          onDragMove={moveDrag}
+                          onDragEnd={(task, pt, cancelled) =>
+                            void endDrag(task, pt, cancelled)
+                          }
+                        />
+                      )}
+                    </Each>
+                  </View>
+                </NextScroll>
               </View>
-            </NextScroll>
-          </View>
-        )}
-      </Each>
-    </Scroll>
+            );
+          }}
+        </Each>
+      </Scroll>
+
+      {/* Drag Ghost */}
+      <If when={draggingTask() && dragPoint()}>
+        {() => {
+          const task = () => draggingTask()!;
+          const pt = () => dragPoint()!;
+          return (
+            <Overlay>
+              <View
+                testID="next-board-drag-ghost"
+                style={{
+                  position: "absolute",
+                  left: pt().x + space[8],
+                  top: pt().y + space[8],
+                  width: ghostWidth,
+                  padding: space[8],
+                  borderRadius: radius.lg,
+                  borderWidth: border.hair,
+                  borderColor: c().ink,
+                  ...el().cardStyle,
+                  boxShadow: [...el().shadow.float],
+                  gap: space[4],
+                  zIndex: layer.toast,
+                  pointerEvents: "none",
+                }}
+              >
+                <View style={{ ...row, gap: space[4] }}>
+                  <TaskGlyph status={task().status} />
+                  <NextText variant="caption" tone="muted" mono>
+                    {`#${task().number}`}
+                  </NextText>
+                </View>
+                <NextText variant="small" weight={weight.medium} lines={1}>
+                  {task().title}
+                </NextText>
+              </View>
+            </Overlay>
+          );
+        }}
+      </If>
+    </View>
   );
 }

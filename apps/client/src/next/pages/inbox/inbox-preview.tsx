@@ -3,15 +3,15 @@ import type {
   InboxResponse,
   MessageView,
   RunView,
-  TaskMoveAnswer,
-  TaskMoveCause,
   TaskResults,
-  TaskRunChoices,
   TimelineSection,
 } from "@eta/client-contracts";
-import type { NextInboxItem } from "../../../shared/inbox-items";
+import type {
+  NextInboxItem,
+  RoutineDeepLink,
+} from "../../../shared/inbox-items";
 import { draftStatus } from "@eta/client-contracts";
-import { effect, openUrl, signal, View } from "nsh";
+import { effect, keymap, openUrl, signal, View } from "nsh";
 import { Input } from "nsh/base";
 import { tasksApi } from "../../../api/domains/tasks";
 import { useSubscription } from "../../../api/use-subscription";
@@ -33,14 +33,19 @@ import {
   proposalDisplayTitle,
   proposalKindKey,
   recentAttentionRuns,
-  taskMoveNeedsConfirm,
   toggleQuestionOption,
 } from "../../../shared/inbox-items";
 import { routineTime } from "../../../shared/routines/schedule";
+import { sendShortcut } from "../../../shared/shortcuts";
 import {
   extractActivityArtifactRef,
   taskBlockReason,
 } from "../../../shared/task-facts";
+import {
+  confirmNextTaskMove,
+  confirmNextTaskRerun,
+  pendingTaskRunConfirm,
+} from "../../../shared/task-run-confirm";
 import {
   colors,
   focusRing,
@@ -66,7 +71,6 @@ import {
   ArtifactPreviewModal,
   CaptainBloomAvatar,
   KubaiIcon,
-  Modal,
   NextDetailSkeleton,
   NextEmptyState,
   NextMarkdown,
@@ -81,7 +85,7 @@ import { NextSpinner } from "../chat/process-step";
 const previewBarHeight = 44;
 const detailMaxWidth = 680;
 const proposalKeyWidth = 88;
-const confirmModalWidth = 440;
+const keycapSize = space[20];
 const sourceContextLines = 4;
 // design-value: concept v73 preview heading is 18px / 1.35
 const titleFontSize = 18;
@@ -89,15 +93,6 @@ const titleFontSize = 18;
 const titleLineHeight = 24;
 // design-value: concept v73 .search-input / reply input is 12px
 const replyFontSize = 12;
-
-const moveCauseKeys = {
-  run_going: "moveCauseRunGoing",
-  run_queued: "moveCauseRunQueued",
-  background: "moveCauseBackground",
-  waiting: "moveCauseWaiting",
-  run_would_start: "moveWouldStart",
-  run_would_continue: "moveWouldContinue",
-} as const satisfies Record<TaskMoveCause, Parameters<typeof uiText>[0]>;
 
 export function pillSpec(
   item: NextInboxItem,
@@ -877,7 +872,7 @@ function InboxRoutinePreviewBody(props: {
   busy: boolean;
   busyAction: string;
   onMarkSeen: () => void;
-  onOpenRoutines: () => void;
+  onOpenRoutines: (target?: RoutineDeepLink) => void;
 }) {
   const c = colors();
   const text = useText();
@@ -967,7 +962,12 @@ function InboxRoutinePreviewBody(props: {
               {(runItem) => (
                 <View
                   role="button"
-                  onPress={props.onOpenRoutines}
+                  onPress={() =>
+                    props.onOpenRoutines({
+                      routineId: props.item.routine.id,
+                      runId: runItem().id,
+                    })
+                  }
                   hoverStyle={{
                     backgroundColor: nextElevation(c()).cardHover,
                   }}
@@ -1038,7 +1038,8 @@ export function NextInboxPreview(props: {
   item: NextInboxItem;
   onOpenTarget: (item: NextInboxItem) => void;
   onOpenTaskPage: (taskId: string) => void;
-  onOpenRoutines: () => void;
+  onOpenRoutines: (target?: RoutineDeepLink) => void;
+  onModalOpenChange?: (open: boolean) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -1051,11 +1052,18 @@ export function NextInboxPreview(props: {
   const previewArtifact = signal<
     { id: string; title: string; version?: number } | undefined
   >(undefined);
-  const doneConfirm = signal<TaskMoveAnswer | undefined>(undefined);
-  const rerunConfirm = signal(false);
   const editingDraft = signal(false);
 
   const busy = () => !!busyAction();
+
+  effect(() => {
+    props.onModalOpenChange?.(editingDraft() || Boolean(previewArtifact()));
+  });
+
+  const modalBlocked = () =>
+    Boolean(pendingTaskRunConfirm()) ||
+    editingDraft() ||
+    Boolean(previewArtifact());
 
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
@@ -1093,8 +1101,6 @@ export function NextInboxPreview(props: {
       lastItemId = cur.id;
       replyText.set("");
       selectedOptions.set([]);
-      doneConfirm.set(undefined);
-      rerunConfirm.set(false);
       editingDraft.set(false);
     }
   });
@@ -1174,40 +1180,34 @@ export function NextInboxPreview(props: {
     await answerQuestion(response, "answer");
   }
 
-  async function executeMarkDone(choices: TaskRunChoices = {}) {
-    if (props.item.variant !== "review" || busy()) return;
-    const taskId = props.item.task.id;
-    busyAction.set("done");
-    const res = await host.action(() =>
-      host.optimistic(taskId, { status: "done" }, () =>
-        host.call("tasks", "update", { taskId, status: "done", ...choices }),
-      ),
-    );
-    if (res !== undefined) doneConfirm.set(undefined);
-    busyAction.set("");
-  }
-
   async function requestMarkTaskDone() {
     if (props.item.variant !== "review" || busy()) return;
-    const taskId = props.item.task.id;
-    if (host.can("tasks.moveAnswer")) {
-      busyAction.set("done-check");
-      try {
-        const { answer } = await host.call<{ answer: TaskMoveAnswer }>(
-          "tasks",
-          "moveAnswer",
-          { taskId, status: "done" },
-        );
-        busyAction.set("");
-        if (taskMoveNeedsConfirm(answer)) {
-          doneConfirm.set(answer);
-          return;
-        }
-      } catch {
-        busyAction.set("");
-      }
+    const task = props.item.task;
+    busyAction.set("done-check");
+    try {
+      const res = await confirmNextTaskMove({
+        host,
+        task,
+        targetStatus: "done",
+        targetStatusLabel: taskStatusLabel("done"),
+        executorName: agentName(),
+        testID: "next-inbox-done-confirm-modal",
+        submitTestID: "next-inbox-done-confirm-submit",
+      });
+      if (!res.confirmed) return;
+      busyAction.set("done");
+      await host.action(() =>
+        host.optimistic(task.id, { status: "done" }, () =>
+          host.call("tasks", "update", {
+            taskId: task.id,
+            status: "done",
+            ...res.choices,
+          }),
+        ),
+      );
+    } finally {
+      busyAction.set("");
     }
-    await executeMarkDone();
   }
 
   async function sendTaskComment() {
@@ -1232,14 +1232,18 @@ export function NextInboxPreview(props: {
     busyAction.set("");
   }
 
-  async function executeRerunBlockedTask() {
+  async function requestRerunBlockedTask() {
     if (props.item.variant !== "blocked" || busy()) return;
-    const taskId = props.item.task.id;
+    const task = props.item.task;
+    const ok = await confirmNextTaskRerun({
+      task,
+      executorName: agentName(),
+      testID: "next-inbox-rerun-confirm-modal",
+      submitTestID: "next-inbox-rerun-confirm-submit",
+    });
+    if (!ok) return;
     busyAction.set("rerun");
-    const res = await host.action(() =>
-      host.call("tasks", "rerun", { taskId }),
-    );
-    if (res !== undefined) rerunConfirm.set(false);
+    await host.action(() => host.call("tasks", "rerun", { taskId: task.id }));
     busyAction.set("");
   }
 
@@ -1301,6 +1305,79 @@ export function NextInboxPreview(props: {
 
   const canSubmitQuestion = () =>
     !busy() && (selectedOptions().length > 0 || replyText().trim().length > 0);
+
+  async function handleShortcutSubmit() {
+    if (modalBlocked() || busy()) return;
+    switch (props.item.variant) {
+      case "question":
+        if (canSubmitQuestion()) await submitQuestion();
+        return;
+      case "proposal":
+        await decideProposal("approve");
+        return;
+      case "review":
+        if (replyText().trim()) await sendTaskComment();
+        else await requestMarkTaskDone();
+        return;
+      case "blocked":
+        if (replyText().trim()) await sendTaskComment();
+        return;
+      case "draft":
+        await confirmDraft();
+        return;
+      case "routine":
+        await markRoutineSeen();
+    }
+  }
+
+  keymap.bind(
+    Object.fromEntries(
+      ["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((digit, idx) => [
+        digit,
+        () => {
+          if (modalBlocked() || props.item.variant !== "question") return;
+          const opt = props.item.interaction.options[idx];
+          if (!opt) return;
+          selectedOptions.set(
+            toggleQuestionOption(
+              selectedOptions(),
+              opt,
+              props.item.interaction.multi,
+            ),
+          );
+        },
+      ]),
+    ),
+    { when: "notEditing" },
+  );
+
+  keymap.bind(
+    "mod+enter",
+    () => {
+      if (modalBlocked()) return;
+      void handleShortcutSubmit();
+    },
+    { when: "always" },
+  );
+
+  const shortcutHint = () => {
+    switch (props.item.variant) {
+      case "question":
+        return uiText("pendingKeysQuestion", { send: sendShortcut });
+      case "proposal":
+        return uiText("pendingKeysProposal", { send: sendShortcut });
+      case "review":
+        return uiText("pendingKeysTask", { send: sendShortcut });
+      case "blocked":
+        return isTaskWaitingOnCancelled(props.item.task)
+          ? uiText("pendingKeysBlocked")
+          : uiText("pendingKeysReply", { send: sendShortcut });
+      case "draft":
+        return uiText("pendingKeysProposal", { send: sendShortcut });
+      case "routine":
+        return uiText("pendingKeysRoutine", { send: sendShortcut });
+    }
+  };
 
   return (
     <View
@@ -1505,7 +1582,7 @@ export function NextInboxPreview(props: {
                         : []
                     }
                   >
-                    {(opt) => {
+                    {(opt, idx) => {
                       const active = () => selectedOptions().includes(opt());
                       return (
                         <View
@@ -1545,6 +1622,31 @@ export function NextInboxPreview(props: {
                             cursor: "pointer",
                           }}
                         >
+                          <If when={idx() < 9}>
+                            <View
+                              testID={`next-inbox-opt-key-${idx() + 1}`}
+                              style={{
+                                width: keycapSize,
+                                height: keycapSize,
+                                borderRadius: radius.sm,
+                                borderWidth: border.hair,
+                                borderColor: c().border,
+                                backgroundColor: nextElevation(c()).recessed,
+                                alignItems: "center",
+                                justifyContent: "center",
+                                flexShrink: 0,
+                              }}
+                            >
+                              <NextText
+                                variant="caption"
+                                tone="muted"
+                                weight={weight.medium}
+                                mono
+                              >
+                                {String(idx() + 1)}
+                              </NextText>
+                            </View>
+                          </If>
                           <NextText
                             variant="small"
                             weight={weight.medium}
@@ -1675,9 +1777,7 @@ export function NextInboxPreview(props: {
                 onReplyTextChange={(value) => replyText.set(value)}
                 onRequestMarkDone={() => void requestMarkTaskDone()}
                 onSendComment={() => void sendTaskComment()}
-                onRequestRerun={() => {
-                  if (!busy()) rerunConfirm.set(true);
-                }}
+                onRequestRerun={() => void requestRerunBlockedTask()}
                 onOpenTaskPage={props.onOpenTaskPage}
                 onPreviewArtifact={(art) => previewArtifact.set(art)}
               />
@@ -2039,6 +2139,19 @@ export function NextInboxPreview(props: {
               />
             )}
           </Each>
+          {/* Keyboard triage hint footer */}
+          <View
+            testID="next-inbox-shortcuts"
+            style={{
+              paddingTop: space[8],
+              borderTopWidth: border.hair,
+              borderTopColor: c().border,
+            }}
+          >
+            <NextText variant="caption" tone="faint" mono>
+              {shortcutHint()}
+            </NextText>
+          </View>
         </View>
       </NextScroll>
 
@@ -2068,148 +2181,6 @@ export function NextInboxPreview(props: {
             onClose={() => previewArtifact.set(undefined)}
           />
         )}
-      </If>
-
-      {/* Confirm Mark Done when active runs would be stopped */}
-      <If when={doneConfirm() && props.item.variant === "review"}>
-        <Modal
-          testID="next-inbox-done-confirm-modal"
-          title={uiText("moveTaskTitle", {
-            number:
-              props.item.variant === "review" ? props.item.task.number : 0,
-            status: taskStatusLabel("done"),
-          })}
-          width={confirmModalWidth}
-          onClose={() => doneConfirm.set(undefined)}
-        >
-          <View style={{ gap: space[12] }}>
-            <NextText variant="small" tone="mutedInk">
-              {uiText("moveStops")}
-            </NextText>
-            <View style={{ gap: space[4] }}>
-              <Each of={doneConfirm()?.causes ?? []} key={(cause) => cause}>
-                {(cause) => (
-                  <NextText variant="small">
-                    {`· ${uiText(moveCauseKeys[cause()], { agent: agentName() })}`}
-                  </NextText>
-                )}
-              </Each>
-            </View>
-            <View
-              style={{
-                ...row,
-                justifyContent: "flex-end",
-                gap: space[8],
-                paddingTop: space[8],
-              }}
-            >
-              <View
-                role="button"
-                onPress={() => doneConfirm.set(undefined)}
-                hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-                style={{
-                  ...row,
-                  height: control.md,
-                  paddingHorizontal: space[12],
-                  borderRadius: radius.md,
-                  cursor: "pointer",
-                }}
-              >
-                <NextText variant="small" tone="mutedInk">
-                  {text("nextCancel")}
-                </NextText>
-              </View>
-              <View
-                testID="next-inbox-done-confirm-submit"
-                role="button"
-                onPress={() => void executeMarkDone({})}
-                hoverStyle={{ opacity: opacity.hover }}
-                style={{
-                  ...row,
-                  height: control.md,
-                  paddingHorizontal: space[12],
-                  borderRadius: radius.md,
-                  backgroundColor: c().red,
-                  cursor: "pointer",
-                }}
-              >
-                <NextText
-                  variant="small"
-                  tone="buttonInk"
-                  weight={weight.strong}
-                >
-                  {uiText("moveAndStop")}
-                </NextText>
-              </View>
-            </View>
-          </View>
-        </Modal>
-      </If>
-
-      {/* Confirm Rerun (forgets executor session) */}
-      <If when={rerunConfirm() && props.item.variant === "blocked"}>
-        <Modal
-          testID="next-inbox-rerun-confirm-modal"
-          title={uiText("rerunTitle", {
-            number:
-              props.item.variant === "blocked" ? props.item.task.number : 0,
-          })}
-          width={confirmModalWidth}
-          onClose={() => rerunConfirm.set(false)}
-        >
-          <View style={{ gap: space[12] }}>
-            <NextText variant="small" tone="mutedInk">
-              {uiText("rerunBody", { agent: agentName() })}
-            </NextText>
-            <View
-              style={{
-                ...row,
-                justifyContent: "flex-end",
-                gap: space[8],
-                paddingTop: space[8],
-              }}
-            >
-              <View
-                role="button"
-                onPress={() => rerunConfirm.set(false)}
-                hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-                style={{
-                  ...row,
-                  height: control.md,
-                  paddingHorizontal: space[12],
-                  borderRadius: radius.md,
-                  cursor: "pointer",
-                }}
-              >
-                <NextText variant="small" tone="mutedInk">
-                  {text("nextCancel")}
-                </NextText>
-              </View>
-              <View
-                testID="next-inbox-rerun-confirm-submit"
-                role="button"
-                onPress={() => void executeRerunBlockedTask()}
-                hoverStyle={{ opacity: opacity.hover }}
-                style={{
-                  ...row,
-                  height: control.md,
-                  paddingHorizontal: space[12],
-                  borderRadius: radius.md,
-                  backgroundColor: c().red,
-                  cursor: "pointer",
-                }}
-              >
-                <NextText
-                  variant="small"
-                  tone="buttonInk"
-                  weight={weight.strong}
-                >
-                  {uiText("rerun")}
-                </NextText>
-              </View>
-            </View>
-          </View>
-        </Modal>
       </If>
     </View>
   );

@@ -7,7 +7,7 @@ import type {
 } from "../../../shared/task-facts";
 import { View } from "nsh";
 import { Input } from "nsh/base";
-import { useText } from "../../../i18n";
+import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { boardExecutorIds } from "../../../shared/task-facts";
 import {
@@ -120,7 +120,7 @@ export function NextTasksHeader(props: {
         zIndex: layer.sticky,
       }}
     >
-      {/* Left: Title + Status filter tabs (hidden in Kanban Board view) */}
+      {/* Left: Title + View Switcher + Status filter tabs (in List view) */}
       <View style={{ ...row, gap: space[8], minWidth: 0 }}>
         <NextText
           variant="body"
@@ -129,6 +129,20 @@ export function NextTasksHeader(props: {
         >
           {text("tasks")}
         </NextText>
+
+        <SegControl<TaskViewMode>
+          testID="next-tasks-view-seg"
+          value={props.view}
+          options={[
+            { value: "list", label: text("nextListView") },
+            { value: "board", label: text("nextBoardView") },
+            { value: "plan", label: uiText("plan") },
+          ]}
+          onChange={(next) => {
+            props.onViewChange(next);
+            if (next !== "list") props.onFilterChange("all");
+          }}
+        />
 
         <If when={props.view === "list"}>
           <View
@@ -297,8 +311,8 @@ export function NextTasksHeader(props: {
           }
         >
           <View testID="next-tasks-display-popover" style={{ gap: space[12] }}>
-            {/* Layout switcher: List / Board */}
-            <View style={{ ...row, gap: space[8] }}>
+            {/* Layout switcher: List / Board / Plan */}
+            <View style={{ ...row, gap: space[4] }}>
               <View
                 testID="next-display-view-list"
                 role="button"
@@ -308,7 +322,7 @@ export function NextTasksHeader(props: {
                 style={{
                   flex: 1,
                   paddingVertical: space[8],
-                  paddingHorizontal: space[8],
+                  paddingHorizontal: space[4],
                   borderRadius: radius.lg,
                   alignItems: "center",
                   gap: space[4],
@@ -340,7 +354,7 @@ export function NextTasksHeader(props: {
                 style={{
                   flex: 1,
                   paddingVertical: space[8],
-                  paddingHorizontal: space[8],
+                  paddingHorizontal: space[4],
                   borderRadius: radius.lg,
                   alignItems: "center",
                   gap: space[4],
@@ -357,6 +371,38 @@ export function NextTasksHeader(props: {
                   weight={weight.medium}
                 >
                   {text("nextBoardView")}
+                </NextText>
+              </View>
+
+              <View
+                testID="next-display-view-plan"
+                role="button"
+                accessibilityState={{ selected: props.view === "plan" }}
+                onPress={() => {
+                  props.onViewChange("plan");
+                  props.onFilterChange("all");
+                }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  flex: 1,
+                  paddingVertical: space[8],
+                  paddingHorizontal: space[4],
+                  borderRadius: radius.lg,
+                  alignItems: "center",
+                  gap: space[4],
+                  ...(props.view === "plan"
+                    ? nextElevation(c()).cardStyle
+                    : nextElevation(c()).surfaceStyle),
+                  cursor: "pointer",
+                }}
+              >
+                <KubaiIcon name="workflow" sm />
+                <NextText
+                  variant="caption"
+                  tone={props.view === "plan" ? "ink" : "muted"}
+                  weight={weight.medium}
+                >
+                  {uiText("plan")}
                 </NextText>
               </View>
             </View>

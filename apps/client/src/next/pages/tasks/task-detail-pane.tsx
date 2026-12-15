@@ -11,13 +11,13 @@ import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
 import { resolveAgentAvatarSeed } from "../../../shared/etavatar";
 import {
   activeExternalWait,
-  ALL_TASK_STATUSES,
   externalWaitPhase,
   isWatchActive,
   taskBlockReason,
   taskRunTag,
   watchFutureTime,
 } from "../../../shared/task-facts";
+import { confirmNextTaskMove } from "../../../shared/task-run-confirm";
 import { nextTaskRunAt } from "../../../shared/task-runs";
 import {
   colors,
@@ -47,7 +47,6 @@ import {
   NextDetailSkeleton,
   NextEmptyState,
   NextMarkdown,
-  NextPopover,
   NextScroll,
   NextText,
   TaskGlyph,
@@ -56,11 +55,14 @@ import {
 import { NextProcessModal } from "../chat/process-modal";
 import { NextTaskCommentBox } from "./task-comment-box";
 import { NextTaskQuestions } from "./task-questions";
+import { NextTaskReturnModal } from "./task-return-modal";
 import {
   NextTaskBackgroundList,
   NextTaskLiveRunStrip,
 } from "./task-run-process";
+import { NextTaskStatusPicker } from "./task-status-picker";
 import { NextTaskTimeline } from "./task-thread";
+import { NextTaskUsageSection } from "./task-usage-section";
 
 const detailPaneWidth = 440;
 const detailHeadHeight = 44;
@@ -91,11 +93,11 @@ export function NextTaskDetailPane(props: {
   const fonts = Fonts();
   const text = useText();
 
-  const statusPickerOpen = signal(false);
   const editingTitle = signal(false);
   const titleDraft = signal("");
   const editingDesc = signal(false);
   const descDraft = signal("");
+  const returning = signal(false);
   const previewArtifact = signal<
     { id: string; title: string; version?: number } | undefined
   >(undefined);
@@ -122,9 +124,26 @@ export function NextTaskDetailPane(props: {
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
-  function updateStatus(nextStatus: BoardTaskStatus) {
-    statusPickerOpen.set(false);
-    updateMutation.mutate({ taskId: props.taskId, status: nextStatus });
+  async function updateStatus(nextStatus: BoardTaskStatus) {
+    const currentTask = task();
+    if (!currentTask || currentTask.status === nextStatus) return;
+    const execId = taskExecutorId(currentTask);
+    const executorName = execId
+      ? (host.agent(execId)?.name ?? execId)
+      : uiText("theExecutor");
+    const res = await confirmNextTaskMove({
+      host,
+      task: currentTask,
+      targetStatus: nextStatus,
+      targetStatusLabel: taskStatusLabel(nextStatus),
+      executorName,
+    });
+    if (!res.confirmed) return;
+    updateMutation.mutate({
+      taskId: props.taskId,
+      status: nextStatus,
+      ...res.choices,
+    });
   }
 
   function saveTitle() {
@@ -318,6 +337,27 @@ export function NextTaskDetailPane(props: {
               <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
                 <If when={item().status === "in_review"}>
                   <View
+                    testID="next-task-detail-return-btn"
+                    role="button"
+                    accessibilityLabel={uiText("sendBack")}
+                    onPress={() => returning.set(true)}
+                    hoverStyle={{ backgroundColor: c().selectedSoft }}
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      ...row,
+                      height: control.sm,
+                      paddingHorizontal: space[8],
+                      borderRadius: radius.md,
+                      ...nextElevation(c()).cardStyle,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <NextText variant="caption" weight={weight.medium}>
+                      {uiText("sendBack")}
+                    </NextText>
+                  </View>
+
+                  <View
                     testID="next-task-detail-done-btn"
                     role="button"
                     onPress={() => void updateStatus("done")}
@@ -420,79 +460,14 @@ export function NextTaskDetailPane(props: {
                 flexShrink: 0,
               }}
             >
-              <NextPopover
-                open={statusPickerOpen()}
-                onOpenChange={statusPickerOpen.set}
-                popupStyle={{ padding: space[4] }}
-                trigger={
-                  <View
-                    testID="next-task-detail-status-btn"
-                    role="button"
-                    accessibilityLabel={taskStatusLabel(item().status)}
-                    accessibilityState={{ expanded: statusPickerOpen() }}
-                    hoverStyle={{ backgroundColor: c().selectedSoft }}
-                    focusVisibleStyle={focusRing(c())}
-                    style={{
-                      ...row,
-                      gap: space[2],
-                      paddingVertical: space[2],
-                      paddingHorizontal: space[4],
-                      borderRadius: radius.md,
-                      cursor: "pointer",
-                    }}
-                  >
-                    <NextText variant="caption" weight={weight.medium}>
-                      {taskStatusLabel(item().status)}
-                    </NextText>
-                    <NextText variant="caption" tone="faint">
-                      ▾
-                    </NextText>
-                  </View>
-                }
-              >
-                <View
-                  testID="next-task-pane-status-picker"
-                  style={{ gap: space[2] }}
-                >
-                  <Each of={ALL_TASK_STATUSES}>
-                    {(st) => (
-                      <View
-                        testID={`next-pane-status-${st()}`}
-                        role="button"
-                        onPress={() => void updateStatus(st())}
-                        hoverStyle={{
-                          backgroundColor: nextElevation(c()).cardHover,
-                        }}
-                        style={{
-                          ...row,
-                          justifyContent: "space-between",
-                          gap: space[8],
-                          paddingVertical: space[4],
-                          paddingHorizontal: space[8],
-                          borderRadius: radius.sm,
-                          backgroundColor:
-                            item().status === st()
-                              ? nextElevation(c()).cardActive
-                              : "transparent",
-                          cursor: "pointer",
-                        }}
-                      >
-                        <NextText variant="caption" weight={weight.medium}>
-                          {taskStatusLabel(st())}
-                        </NextText>
-                        <View
-                          style={{
-                            opacity: item().status === st() ? 1 : 0,
-                            flexShrink: 0,
-                          }}
-                        >
-                          <KubaiIcon name="check" sm />
-                        </View>
-                      </View>
-                    )}
-                  </Each>
-                </View>
-              </NextPopover>
+              <NextTaskStatusPicker
+                status={item().status}
+                onSelectStatus={updateStatus}
+                buttonTestID="next-task-detail-status-btn"
+                popoverTestID="next-task-pane-status-picker"
+                optionTestIdPrefix="next-pane-status-"
+                variant="inline"
+              />
 
               <NextText variant="caption" tone="faint">
                 ·
@@ -750,6 +725,14 @@ export function NextTaskDetailPane(props: {
                 {/* Background Processes */}
                 <NextTaskBackgroundList task={item()} />
 
+                {/* Token & Run Usage */}
+                <NextTaskUsageSection
+                  taskId={props.taskId}
+                  childCount={detail()?.children?.length ?? 0}
+                  taskRuns={item().runs}
+                  defaultOpen={false}
+                />
+
                 {/* Inline Task Questions */}
                 <If when={item().runs.length}>
                   <NextTaskQuestions runs={item().runs} />
@@ -822,6 +805,12 @@ export function NextTaskDetailPane(props: {
                 />
               )}
             </If>
+
+            <NextTaskReturnModal
+              task={item()}
+              open={returning()}
+              onClose={() => returning.set(false)}
+            />
           </View>
         );
       }}
