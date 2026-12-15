@@ -214,7 +214,7 @@ test("NextHeldMessages action buttons render visible surfaces, flush left alignm
     const expectedLeftInset = space[12];
     const outerBorder = el.isDark ? border.hair : 0;
 
-    // Single outer floating surface (`el.card`) wrapping flat full-bleed rows (no nested cards).
+    // Single outer in-flow card surface (`el.card`) wrapping flat full-bleed rows (no nested cards).
     expect(app.viewStyle("id:next-held-messages")?.backgroundColor).toBe(
       rgbaHex(el.card),
     );
@@ -379,7 +379,7 @@ test("NextHeldMessages action buttons render visible surfaces, flush left alignm
   }
 });
 
-test("NextHeldMessages floats above composer with 0px layout-height impact and auto-collapses at 2+ items", async () => {
+test("NextHeldMessages sits in-flow inside composer without overlapping chat stream and auto-collapses at 2+ items", async () => {
   const storageKey = 'eta.composer.v2.["http://example.invalid","conv-1"]';
   const app = await open(fixture, {
     platform: "macos",
@@ -416,17 +416,20 @@ test("NextHeldMessages floats above composer with 0px layout-height impact and a
 
   const composer0 = app.layout("id:next-chat-composer")!;
   const stream0 = app.layout("id:next-chat-stream")!;
-  const col0 = app.layout("id:next-composer-col")!;
 
-  const assertZeroHeightImpactAndFloating = () => {
+  const assertInFlowWithoutOverlap = () => {
     const composer = app.layout("id:next-chat-composer")!;
     const stream = app.layout("id:next-chat-stream")!;
     const held = app.layout("id:next-held-messages")!;
     const col = app.layout("id:next-composer-col")!;
-    expect(Math.abs(composer.height - composer0.height)).toBeLessThan(0.5);
-    expect(Math.abs(stream.height - stream0.height)).toBeLessThan(0.5);
-    expect(Math.abs(col.y - col0.y)).toBeLessThan(0.5);
-    expect(held.y + held.height).toBeLessThanOrEqual(col.y - space[8] + 0.5);
+    const recip = app.layout("id:next-recipient-bar")!;
+    expect(app.shows("id:next-held-float")).toBe(false);
+    expect(stream.y + stream.height).toBeLessThanOrEqual(composer.y + 0.5);
+    expect(held.y).toBeGreaterThanOrEqual(col.y - 0.5);
+    expect(held.y).toBeGreaterThanOrEqual(stream.y + stream.height - 0.5);
+    expect(held.y + held.height).toBeLessThanOrEqual(recip.y - space[8] + 0.5);
+    expect(composer.height).toBeGreaterThan(composer0.height + 10);
+    expect(stream.height).toBeLessThan(stream0.height - 10);
   };
 
   const assertSingleLayerFlush = (
@@ -490,11 +493,11 @@ test("NextHeldMessages floats above composer with 0px layout-height impact and a
     assertNoHoverJitter(before, snap());
   };
 
-  // 1 queued item: shown directly with no collapse bar, floating above composer with 0px impact.
+  // 1 queued item: shown directly in flow above recipient bar with no collapse bar and no overlap.
   await app.press("id:set-held-1");
   await app.waitFor("id:next-held-item-held-1");
   expect(app.shows("id:next-held-collapse-toggle")).toBe(false);
-  assertZeroHeightImpactAndFloating();
+  assertInFlowWithoutOverlap();
   assertSingleLayerFlush("single", 0);
 
   // 2 queued items: auto-collapses to first card + "+1 more queued" toggle.
@@ -504,15 +507,15 @@ test("NextHeldMessages floats above composer with 0px layout-height impact and a
   expect(app.shows("id:next-held-item-held-2")).toBe(false);
   expect(app.texts()).toContain("+1 more queued");
   expect(app.texts()).toContain("Expand");
-  assertZeroHeightImpactAndFloating();
+  assertInFlowWithoutOverlap();
 
-  // 3 queued items: auto-collapses to first card + "+2 more queued" toggle.
+  // 3 queued items: auto-collapses to first card + "+2 more queued" full-bleed footer bar.
   await app.press("id:set-held-3");
   await app.waitFor("text:+2 more queued");
   expect(app.shows("id:next-held-item-held-1")).toBe(true);
   expect(app.shows("id:next-held-item-held-2")).toBe(false);
   expect(app.shows("id:next-held-item-held-3")).toBe(false);
-  assertZeroHeightImpactAndFloating();
+  assertInFlowWithoutOverlap();
   assertSingleLayerFlush("collapsed", 0);
 
   // Hovering collapse toggle introduces 0px layout jitter.
@@ -530,7 +533,7 @@ test("NextHeldMessages floats above composer with 0px layout-height impact and a
   expect(app.shows("id:next-held-item-held-3")).toBe(true);
   expect(app.texts()).toContain("3 queued messages");
   expect(app.texts()).toContain("Collapse");
-  assertZeroHeightImpactAndFloating();
+  assertInFlowWithoutOverlap();
   assertSingleLayerFlush("expanded", 0);
 
   // Hovering collapse toggle while expanded introduces 0px layout jitter.
@@ -566,14 +569,14 @@ test("NextHeldMessages floats above composer with 0px layout-height impact and a
   expect(app.shows("id:next-held-item-held-3")).toBe(false);
   expect(app.texts()).toContain("+2 more queued");
 
-  // 5 queued items expanded -> capped at maxHeight 280px and still 0px height impact.
+  // 5 queued items expanded -> scroll container capped at maxHeight 280px and still in flow.
   await app.press("id:set-held-5");
   await app.waitFor("text:+4 more queued");
   await app.press("id:next-held-collapse-toggle");
   await app.waitFor("id:next-held-scroll");
   expect(app.shows("id:next-held-item-held-5")).toBe(true);
   expect(app.layout("id:next-held-scroll")!.height).toBeLessThanOrEqual(280.5);
-  assertZeroHeightImpactAndFloating();
+  assertInFlowWithoutOverlap();
 
   // Draining back to 1 item hides the toggle and resets expanded state so growing to 3 auto-collapses.
   await app.press("id:set-held-1");
@@ -585,6 +588,16 @@ test("NextHeldMessages floats above composer with 0px layout-height impact and a
   expect(app.shows("id:next-held-item-held-2")).toBe(false);
   expect(app.shows("id:next-held-item-held-3")).toBe(false);
   expect(app.texts()).toContain("+2 more queued");
+
+  // Draining back to 0 restores baseline composer and stream heights.
+  await app.press("id:set-held-0");
+  await app.waitUntil(() => !app.shows("id:next-held-messages"));
+  expect(
+    Math.abs(app.layout("id:next-chat-composer")!.height - composer0.height),
+  ).toBeLessThan(0.5);
+  expect(
+    Math.abs(app.layout("id:next-chat-stream")!.height - stream0.height),
+  ).toBeLessThan(0.5);
 });
 
 test("NextHeldMessages keeps failed outbox visible while auto-collapsed and allows @mention popover above queue", async () => {
@@ -619,7 +632,7 @@ test("NextHeldMessages keeps failed outbox visible while auto-collapsed and allo
   expect(app.shows("id:next-held-item-held-1")).toBe(true);
   expect(app.shows("id:next-held-item-held-2")).toBe(false);
 
-  // @mention popover still opens and inserts cleanly while floating queue is present.
+  // @mention popover still opens and inserts cleanly while in-flow queue is present.
   await app.type("id:next-composer-input", "Ping @fa");
   await app.waitFor("label:Mention Fable");
   await app.press("label:Mention Fable");
