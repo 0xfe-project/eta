@@ -13,6 +13,8 @@
       "env": ["ETA_NSH"],
       // Forward sccache and GitHub Actions cache env vars through Turbo Strict Mode
       // to `nsh` -> `cargo` -> `rustc` without splitting Turbo task cache keys.
+      // CI also pre-starts `sccache --start-server` before `turbo run` so Turbo's
+      // Windows Job Objects do not terminate the daemon between tasks.
       "passThroughEnv": [
         "RUSTC_WRAPPER",
         "CARGO_INCREMENTAL",

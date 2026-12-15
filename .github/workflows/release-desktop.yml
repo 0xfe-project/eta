@@ -201,6 +201,10 @@ jobs:
         with:
           version: v0.21.0
 
+      - name: Start sccache server
+        if: steps.sccache.outcome == 'success'
+        run: sccache --start-server
+
       - name: Install Flatpak toolchain
         if: matrix.target == 'linux'
         run: |

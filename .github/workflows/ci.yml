@@ -287,6 +287,12 @@ jobs:
           "TEMP=$tmp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "TMP=$tmp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
+      # Pre-start the daemon outside Turbo's per-task Windows Job Objects so the
+      # server (and its stats) survive across `@eta/client:typecheck` and `test`.
+      - name: Start sccache server
+        if: steps.sccache.outcome == 'success'
+        run: sccache --start-server
+
       - name: Turbo
         id: turbo
         if: needs.plan.outputs.has_tasks == 'true'
