@@ -12,12 +12,26 @@ import type { ChatWidth } from "../../../shared/appearance-types";
 import type { ChatFocusTarget } from "../../../shared/chat-decisions";
 import type { HistoryWindow } from "../../../shared/history-window";
 import type { NextRightTab } from "./right-sidebar";
-import { computed, effect, signal, untracked, View } from "nsh";
+import {
+  computed,
+  effect,
+  Overlay,
+  signal,
+  untracked,
+  View,
+  windowSize,
+} from "nsh";
 import { Input } from "nsh/base";
-import { useText } from "../../../i18n";
+import {
+  desktopPanelOpen,
+  setDesktopPanelOpen,
+} from "../../../app/desktop-panel";
+import { paneWidth } from "../../../app/pane-width";
+import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { FileScope } from "../../../services/local-files";
+import { problemText } from "../../../services/problem-text";
 import {
   collectPendingChatDecisions,
   filterOffScreenDecisions,
@@ -27,12 +41,14 @@ import {
   visibleTimelineRows,
 } from "../../../shared/chat-timeline";
 import { openComposerDraft } from "../../../shared/composer-draft";
+import { createDismissable } from "../../../shared/dismissable";
 import { latestWindow, paged, shownRows } from "../../../shared/history-window";
 import { keptMessages } from "../../../shared/kept-messages";
 import {
   rightTabOrder,
   rightTabsHydrated,
 } from "../../../shared/next-layout-order";
+import { resolveNextResponsiveLayout } from "../../../shared/next-responsive";
 import {
   deliveries,
   outgoingRow,
@@ -41,6 +57,7 @@ import {
 } from "../../../shared/outbox";
 import {
   colors,
+  fill,
   focusRing,
   fontFamily,
   Fonts,
@@ -53,13 +70,20 @@ import {
 import {
   control,
   icon,
+  layer,
   nextShadow,
   opacity,
   radius,
   space,
   weight,
 } from "../../../shared/tokens";
-import { ArtifactPreviewModal, KubaiIcon, Modal, NextText } from "../../ui";
+import {
+  ArtifactPreviewModal,
+  KubaiIcon,
+  Modal,
+  NextSpinner,
+  NextText,
+} from "../../ui";
 import { NextChatHeader } from "./chat-header";
 import { NextComposer } from "./composer";
 import { NextPendingJumpBar, NextTaskDraftModal } from "./decision-cards";
@@ -68,8 +92,16 @@ import { NextMessageStream } from "./message-stream";
 import { NextRightSidebar } from "./right-sidebar";
 
 const descriptionMinHeight = 88;
+const minRightDrawerWidth = 260;
+// design-value: right drawer target width accommodates Direction A tabs and close button
+const drawerTargetWidth = 320;
 // design-value: concept v73 form input font size 13px
 const inputFontSize = 13;
+
+function DrawerDismiss(props: { onDismiss: () => void }) {
+  createDismissable({ onDismiss: props.onDismiss });
+  return null;
+}
 
 function QuickNewTaskModal(props: {
   conversationId: string;
@@ -228,6 +260,9 @@ export function NextChatPage(props: {
   chatWidth?: ChatWidth;
   dockedTaskId?: string;
   focusMessage?: ChatFocusTarget;
+  captainMode?: boolean;
+  captainProblem?: unknown;
+  onRetryCaptain?: () => void;
   onDockedTaskChange?: (taskId: string) => void;
   onNavigateCaptain: () => void;
   onNewConversation?: () => void;
@@ -236,6 +271,33 @@ export function NextChatPage(props: {
   const host = useHost();
   const c = colors();
   const text = useText();
+  const el = () => nextElevation(c());
+  const narrowRightDrawerOpen = signal(false);
+  const responsive = () =>
+    resolveNextResponsiveLayout({
+      width: windowSize().width,
+      desktopSidebarCollapsed: false,
+      desktopRightPanelOpen: desktopPanelOpen(),
+      narrowSidebarExpanded: false,
+      narrowRightDrawerOpen: narrowRightDrawerOpen(),
+    });
+  effect(() => {
+    if (!responsive().narrowRightRail && narrowRightDrawerOpen()) {
+      narrowRightDrawerOpen.set(false);
+    }
+  });
+  function toggleRightSidebar() {
+    if (responsive().narrowRightRail) {
+      narrowRightDrawerOpen.set(!narrowRightDrawerOpen());
+    } else {
+      setDesktopPanelOpen(!desktopPanelOpen());
+    }
+  }
+  const drawerWidth = () =>
+    Math.min(
+      Math.max(paneWidth("nextPanel"), drawerTargetWidth),
+      Math.max(minRightDrawerWidth, windowSize().width - space[48]),
+    );
   const localDockedTaskId = signal(props.dockedTaskId ?? "");
   const dockedTaskId = () =>
     props.onDockedTaskChange ? (props.dockedTaskId ?? "") : localDockedTaskId();
@@ -473,8 +535,10 @@ export function NextChatPage(props: {
   }
 
   const isCaptainConversation = () =>
+    Boolean(props.captainMode) ||
     (info()?.kind ?? conversation()?.kind) === "captain" ||
-    props.conversationId === host.captainConversation()?.id;
+    (Boolean(props.conversationId) &&
+      props.conversationId === host.captainConversation()?.id);
 
   const historyExhausted = () =>
     exhaustedHistory() ||
@@ -654,8 +718,47 @@ export function NextChatPage(props: {
     if (taskId) {
       userPickedRightTab = true;
       rightTab.set("tasks");
+      if (responsive().narrowRightRail) narrowRightDrawerOpen.set(true);
+      else setDesktopPanelOpen(true);
     }
   }
+
+  const renderRightSidebar = (drawer?: boolean) => (
+    <NextRightSidebar
+      tab={rightTab()}
+      onTabChange={(next) => {
+        userPickedRightTab = true;
+        rightTab.set(next);
+      }}
+      captain={isCaptainConversation()}
+      drawer={drawer}
+      onCloseDrawer={
+        drawer ? () => narrowRightDrawerOpen.set(false) : undefined
+      }
+      conversationId={props.conversationId}
+      conversationName={conversation()?.name ?? text("chat")}
+      isGroup={(info()?.kind ?? conversation()?.kind) === "group"}
+      archived={Boolean(info()?.archived ?? conversation()?.archived)}
+      stewardId={info()?.stewardId ?? conversation()?.stewardId}
+      members={members()}
+      tasks={groupTasks()}
+      artifacts={groupArtifacts()}
+      project={project()}
+      dockedTaskId={dockedTaskId()}
+      onSelectTask={openDockedTask}
+      onCreateTask={() => creatingTask.set(true)}
+      onOpenArtifact={(artifact, version) =>
+        previewArtifact.set({ artifact, version })
+      }
+      onOpenCaptain={props.onNavigateCaptain}
+      onMentionFile={(path) =>
+        fileDraft.set({
+          conversationId: props.conversationId,
+          text: `@${path} `,
+        })
+      }
+    />
+  );
 
   return (
     <FileScope.Provider value={() => project()?.id}>
@@ -687,40 +790,111 @@ export function NextChatPage(props: {
                   padding: space[32],
                 }}
               >
-                <KubaiIcon name="chat" size={icon.xl} tone="muted" />
-                <NextText variant="body" weight={weight.strong}>
-                  {text("nextNoConversationSelected")}
-                </NextText>
-                <NextText variant="small" tone="muted">
-                  {text("nextPickOrCreateConversation")}
-                </NextText>
-                <If when={props.onNewConversation}>
-                  <View
-                    testID="next-chat-empty-new-btn"
-                    role="button"
-                    accessibilityLabel={text("newConversation")}
-                    onPress={() => props.onNewConversation?.()}
-                    hoverStyle={{ opacity: opacity.hover }}
-                    focusVisibleStyle={focusRing(c())}
-                    style={{
-                      ...row,
-                      gap: space[4],
-                      height: control.md,
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.md,
-                      backgroundColor: c().button,
-                      cursor: "pointer",
-                    }}
+                <If
+                  when={props.captainMode}
+                  else={
+                    <>
+                      <KubaiIcon name="chat" size={icon.xl} tone="muted" />
+                      <NextText variant="body" weight={weight.strong}>
+                        {text("nextNoConversationSelected")}
+                      </NextText>
+                      <NextText variant="small" tone="muted">
+                        {text("nextPickOrCreateConversation")}
+                      </NextText>
+                      <If when={props.onNewConversation}>
+                        <View
+                          testID="next-chat-empty-new-btn"
+                          role="button"
+                          accessibilityLabel={text("newConversation")}
+                          onPress={() => props.onNewConversation?.()}
+                          hoverStyle={{ opacity: opacity.hover }}
+                          focusVisibleStyle={focusRing(c())}
+                          style={{
+                            ...row,
+                            gap: space[4],
+                            height: control.md,
+                            paddingHorizontal: space[12],
+                            borderRadius: radius.md,
+                            backgroundColor: c().button,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <KubaiIcon name="plus" sm tone="buttonInk" />
+                          <NextText
+                            variant="small"
+                            tone="buttonInk"
+                            weight={weight.strong}
+                          >
+                            {text("newConversation")}
+                          </NextText>
+                        </View>
+                      </If>
+                    </>
+                  }
+                >
+                  <If
+                    when={props.captainProblem !== undefined}
+                    else={
+                      <If
+                        when={
+                          host.state().ops.length > 0 &&
+                          !host.can("captain.direct")
+                        }
+                        else={
+                          <>
+                            <NextSpinner size={icon.md} />
+                            <NextText variant="small" tone="muted">
+                              {uiText("openingCaptain")}
+                            </NextText>
+                          </>
+                        }
+                      >
+                        <KubaiIcon name="captain" size={icon.xl} tone="muted" />
+                        <NextText variant="body" weight={weight.strong}>
+                          {uiText("captainUnavailable")}
+                        </NextText>
+                        <NextText variant="small" tone="muted">
+                          {uiText("loadFailedUnsupported")}
+                        </NextText>
+                      </If>
+                    }
                   >
-                    <KubaiIcon name="plus" sm tone="buttonInk" />
-                    <NextText
-                      variant="small"
-                      tone="buttonInk"
-                      weight={weight.strong}
-                    >
-                      {text("newConversation")}
+                    <KubaiIcon name="warning" size={icon.xl} tone="red" />
+                    <NextText variant="body" weight={weight.strong}>
+                      {uiText("captainDidNotOpen")}
                     </NextText>
-                  </View>
+                    <NextText variant="small" tone="muted">
+                      {problemText(props.captainProblem)}
+                    </NextText>
+                    <If when={props.onRetryCaptain}>
+                      <View
+                        testID="next-captain-retry-btn"
+                        role="button"
+                        accessibilityLabel={uiText("retry")}
+                        onPress={() => props.onRetryCaptain?.()}
+                        hoverStyle={{ opacity: opacity.hover }}
+                        focusVisibleStyle={focusRing(c())}
+                        style={{
+                          ...row,
+                          gap: space[4],
+                          height: control.md,
+                          paddingHorizontal: space[12],
+                          borderRadius: radius.md,
+                          backgroundColor: c().button,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <KubaiIcon name="refresh" sm tone="buttonInk" />
+                        <NextText
+                          variant="small"
+                          tone="buttonInk"
+                          weight={weight.strong}
+                        >
+                          {uiText("retry")}
+                        </NextText>
+                      </View>
+                    </If>
+                  </If>
                 </If>
               </View>
             }
@@ -733,6 +907,8 @@ export function NextChatPage(props: {
                   : project()?.display || project()?.path
               }
               isCaptain={isCaptainConversation()}
+              rightSidebarOpen={responsive().rightSidebarVisible}
+              onToggleRightSidebar={toggleRightSidebar}
             />
 
             <NextPendingJumpBar
@@ -817,36 +993,35 @@ export function NextChatPage(props: {
           </If>
         </View>
 
-        <NextRightSidebar
-          tab={rightTab()}
-          onTabChange={(next) => {
-            userPickedRightTab = true;
-            rightTab.set(next);
-          }}
-          captain={isCaptainConversation()}
-          conversationId={props.conversationId}
-          conversationName={conversation()?.name ?? text("chat")}
-          isGroup={(info()?.kind ?? conversation()?.kind) === "group"}
-          archived={Boolean(info()?.archived ?? conversation()?.archived)}
-          stewardId={info()?.stewardId ?? conversation()?.stewardId}
-          members={members()}
-          tasks={groupTasks()}
-          artifacts={groupArtifacts()}
-          project={project()}
-          dockedTaskId={dockedTaskId()}
-          onSelectTask={openDockedTask}
-          onCreateTask={() => creatingTask.set(true)}
-          onOpenArtifact={(artifact, version) =>
-            previewArtifact.set({ artifact, version })
-          }
-          onOpenCaptain={props.onNavigateCaptain}
-          onMentionFile={(path) =>
-            fileDraft.set({
-              conversationId: props.conversationId,
-              text: `@${path} `,
-            })
-          }
-        />
+        <If when={responsive().rightSidebarInline}>{renderRightSidebar()}</If>
+
+        <If when={responsive().rightSidebarDrawer}>
+          <Overlay style={{ ...fill, zIndex: layer.modal }}>
+            <DrawerDismiss onDismiss={() => narrowRightDrawerOpen.set(false)} />
+            <View style={fill}>
+              <View
+                testID="next-right-sidebar-backdrop"
+                style={{ ...fill, backgroundColor: el().scrim }}
+                onPress={() => narrowRightDrawerOpen.set(false)}
+              />
+              <View
+                testID="next-right-sidebar-drawer"
+                style={{
+                  position: "absolute",
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                  width: drawerWidth(),
+                  ...el().popoverStyle,
+                  borderRadius: 0,
+                  overflow: "hidden",
+                }}
+              >
+                {renderRightSidebar(true)}
+              </View>
+            </View>
+          </Overlay>
+        </If>
 
         <If when={previewArtifact()}>
           {(item) => (

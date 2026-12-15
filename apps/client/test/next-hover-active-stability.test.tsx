@@ -102,7 +102,9 @@ for (const scheme of ["light", "dark"] as const) {
       () => app.press("id:next-conv-row-conv-eta"),
     );
 
-    // 2. NextRightSidebar tabs (no horizontal shift when switching weight/active)
+    // 2. NextRightSidebar Direction A tabs:
+    // Hover never shifts layout; pressing expands only the newly active pill while
+    // keeping tablist height/y and every tab's vertical alignment rock-solid.
     const rtabSelectors = [
       "id:next-rtab-members",
       "id:next-rtab-tasks",
@@ -122,11 +124,26 @@ for (const scheme of ["light", "dark"] as const) {
         rtabSelectors,
         () => app.hover(target),
       );
-      await checkTransition(
-        app,
-        `${scheme}: press ${target}`,
-        rtabSelectors,
-        () => app.press(target),
+      const beforeList = app.layout("role:tablist")!;
+      const beforeTabs = capture(app, rtabSelectors);
+      await app.press(target);
+      const afterList = app.layout("role:tablist")!;
+      const afterTabs = capture(app, rtabSelectors);
+      expect(Math.abs(afterList.y - beforeList.y)).toBeLessThan(TOLERANCE_PX);
+      expect(Math.abs(afterList.height - beforeList.height)).toBeLessThan(
+        TOLERANCE_PX,
+      );
+      for (const sel of rtabSelectors) {
+        expect(Math.abs(afterTabs[sel]!.y - beforeTabs[sel]!.y)).toBeLessThan(
+          TOLERANCE_PX,
+        );
+        expect(
+          Math.abs(afterTabs[sel]!.height - beforeTabs[sel]!.height),
+        ).toBeLessThan(TOLERANCE_PX);
+      }
+      const other = rtabSelectors.find((s) => s !== target)!;
+      expect(afterTabs[target]!.width).toBeGreaterThan(
+        afterTabs[other]!.width + 12,
       );
     }
 

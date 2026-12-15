@@ -1,4 +1,9 @@
-import type { AgentView, ArtifactView } from "@eta/client-contracts";
+import type {
+  AgentView,
+  ArtifactView,
+  CaptainResults,
+  PluginBundledAgentView,
+} from "@eta/client-contracts";
 import type { HostAddress } from "../services/host";
 import type {
   ChatWidth,
@@ -10,6 +15,7 @@ import type { ChatFocusTarget } from "../shared/chat-decisions";
 import type { Flavor, PaletteId } from "../shared/palettes";
 import type { Page } from "../shared/routes";
 import type { SettingsSectionId } from "../shared/settings-sections";
+import type { ImportedBotDraft } from "../shared/templates/local-import";
 import type { Layout } from "../shared/theme";
 import type { NextActionId } from "./navigation/search-palette";
 import {
@@ -18,8 +24,10 @@ import {
   keymap,
   platform,
   signal,
+  untracked,
   UrlScheme,
   View,
+  windowSize,
 } from "nsh";
 import {
   iconVariantPreference,
@@ -28,8 +36,13 @@ import {
 import { NextEditorSkinScope } from "../app/editor-skin";
 import { useText } from "../i18n";
 import { follow, useHost } from "../services/host";
+import { resolveNextResponsiveLayout } from "../shared/next-responsive";
 import { link, workspaceLocation } from "../shared/routes";
 import { rememberPlace } from "../shared/search/recent";
+import { bindSystemNotifications } from "../shared/system-notifications";
+import { openAgentChat } from "../shared/templates/agent-chat";
+import { pluginBundledAgentDraft } from "../shared/templates/gallery-helpers";
+import { requestedTemplate } from "../shared/templates/link";
 import { colors, focusRing, grow, nextElevation, row } from "../shared/theme";
 import { radius, space, weight } from "../shared/tokens";
 import { NextClientUpdateNotice } from "./navigation/client-update-notice";
@@ -43,6 +56,7 @@ import { NextInboxPage } from "./pages/inbox/inbox-page";
 import { PluginsPage } from "./pages/plugins";
 import { NextSettingsPage } from "./pages/settings";
 import { NextTasksPage } from "./pages/tasks/tasks-page";
+import { NextTemplateGallery } from "./pages/templates/template-gallery";
 import { UsagePage } from "./pages/usage";
 import { ArtifactPreviewModal, KubaiIcon, NextText, SegControl } from "./ui";
 
@@ -95,16 +109,50 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   const chatFocus = signal<ChatFocusTarget | undefined>(undefined);
   let chatFocusToken = 0;
   const collapsed = signal(false);
+  const narrowSidebarExpanded = signal(false);
+  const captain = signal("");
+  const captainProblem = signal<unknown>(undefined);
+  let openingCaptain = false;
+  let captainOrigin: string | undefined;
+  const previous: string[] = [];
   const newGroup = signal(false);
+  const templateGallery = signal<string | undefined>(undefined);
+  const templateDraft = signal<ImportedBotDraft | undefined>(undefined);
+  const pluginsIntent = signal<
+    { scene?: "local" | "market"; plugin?: string } | undefined
+  >(undefined);
   const searching = signal(false);
   const previewArtifact = signal<ArtifactView | undefined>(undefined);
 
+  const responsive = () =>
+    resolveNextResponsiveLayout({
+      width: windowSize().width,
+      desktopSidebarCollapsed: collapsed(),
+      desktopRightPanelOpen: true,
+      narrowSidebarExpanded: narrowSidebarExpanded(),
+      narrowRightDrawerOpen: false,
+    });
+
+  effect(() => {
+    if (!responsive().narrowLeftSidebar && narrowSidebarExpanded()) {
+      narrowSidebarExpanded.set(false);
+    }
+  });
+
+  function toggleSidebar() {
+    if (responsive().narrowLeftSidebar) {
+      narrowSidebarExpanded.set(!narrowSidebarExpanded());
+    } else {
+      collapsed.set(!collapsed());
+    }
+  }
+
   // Global keyboard shortcuts: Cmd/Ctrl+K quick switcher, Cmd/Ctrl+B / Cmd/Ctrl+\ sidebar collapse.
   keymap.bind("mod+k", () => searching.set(!searching()), { when: "always" });
-  keymap.bind("mod+b", () => collapsed.set(!collapsed()), {
+  keymap.bind("mod+b", toggleSidebar, {
     when: "notEditing",
   });
-  keymap.bind("mod+\\", () => collapsed.set(!collapsed()), { when: "always" });
+  keymap.bind("mod+\\", toggleSidebar, { when: "always" });
 
   // Keep the same host subscriptions active so switching Legacy <-> Next preserves live state.
   effect(() => {
@@ -133,16 +181,81 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     );
   }
 
+  async function openCaptain() {
+    if (openingCaptain || captain() || !host.can("captain.direct")) return;
+    openingCaptain = true;
+    captainProblem.set(undefined);
+    try {
+      const result = await host.call<CaptainResults["direct"]>(
+        "captain",
+        "direct",
+        {},
+      );
+      if (result?.conversationId) {
+        captain.set(result.conversationId);
+      }
+    } catch (problem) {
+      captainProblem.set(problem ?? new Error("failed"));
+    } finally {
+      openingCaptain = false;
+    }
+  }
+
+  const resolvedCaptainId = () =>
+    captain() || host.captainConversation()?.id || "";
+
+  function openNotification(id: string) {
+    if (id === resolvedCaptainId()) {
+      navigate("captain");
+      return;
+    }
+    selectConversation(id);
+  }
+
+  bindSystemNotifications({
+    captain: resolvedCaptainId,
+    onOpen: openNotification,
+    enabled: () => props.notifications?.enabled() ?? false,
+  });
+
   effect(() => {
-    if (!conversation()) {
-      const first = host
-        .conversations()
-        .find((item) => item.kind === "group" && !item.archived);
+    const id = requestedTemplate();
+    if (!id) return;
+    requestedTemplate.set(undefined);
+    if (page() === "settings") navigate(previousPage());
+    templateDraft.set(undefined);
+    templateGallery.set(id);
+  });
+
+  effect(() => {
+    const origin = host.address()?.origin;
+    if (origin !== captainOrigin) {
+      captainOrigin = origin;
+      openingCaptain = false;
+      captain.set("");
+      captainProblem.set(undefined);
+    }
+    const all = host.conversations();
+    const hasGroups = all.some(
+      (item) => item.kind === "group" && !item.archived,
+    );
+    if (!conversation() && hasGroups) {
+      const first = all.find((item) => item.kind === "group" && !item.archived);
       if (first) conversation.set(first.id);
+    }
+    if (
+      host.state().status === "open" &&
+      (page() === "captain" || !hasGroups) &&
+      !captain()
+    ) {
+      untracked(() => {
+        void openCaptain();
+      });
     }
   });
 
   function navigate(next: Page) {
+    pluginsIntent.set(undefined);
     if (next === "settings" && page() !== "settings") {
       previousPage.set(page());
     }
@@ -151,10 +264,61 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   }
 
   function openSettings(section: SettingsSectionId = "appearance") {
+    pluginsIntent.set(undefined);
     if (page() !== "settings") previousPage.set(page());
     settingsSection.set(section);
     page.set("settings");
     link("settings");
+  }
+
+  function closeTemplateGallery() {
+    templateGallery.set(undefined);
+    templateDraft.set(undefined);
+  }
+
+  async function chatWith(agent: AgentView) {
+    const id = await openAgentChat(host, agent);
+    if (id) selectConversation(id);
+  }
+
+  function openTemplates() {
+    templateDraft.set(undefined);
+    templateGallery.set("");
+  }
+
+  function openPluginAgent(pluginName: string, agent: PluginBundledAgentView) {
+    templateDraft.set(pluginBundledAgentDraft(pluginName, agent));
+    templateGallery.set("");
+  }
+
+  function openPlugins(intent?: {
+    scene?: "local" | "market";
+    plugin?: string;
+  }) {
+    navigate("plugins");
+    pluginsIntent.set(intent);
+  }
+
+  function leaveArchived(id: string) {
+    if (conversation() !== id) return;
+    const live = (other: string) =>
+      host
+        .conversations()
+        .some(
+          (item) =>
+            item.id === other && item.kind === "group" && !item.archived,
+        );
+    let back: string | undefined;
+    while (back === undefined && previous.length) {
+      const other = previous.pop()!;
+      if (other !== id && live(other)) back = other;
+    }
+    if (back) {
+      selectConversation(back);
+      return;
+    }
+    conversation.set("");
+    if (page() === "chat") link("chat");
   }
 
   function selectConversation(
@@ -169,14 +333,16 @@ export function NextWorkspace(props: NextWorkspaceProps) {
       chatFocus.set(undefined);
     }
     const isCaptain =
-      id === host.captainConversation()?.id ||
-      host.conversation(id)?.kind === "captain";
+      id === resolvedCaptainId() || host.conversation(id)?.kind === "captain";
     if (isCaptain) {
       page.set("captain");
       link("captain");
       return;
     }
     rememberPlace("group", id);
+    if (conversation() && conversation() !== id) {
+      previous.push(conversation());
+    }
     conversation.set(id);
     page.set("chat");
     link("chat", id);
@@ -221,7 +387,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           Math.max(a.lastMessageAt ?? 0, a.updatedAt),
       )[0];
     if (group) selectConversation(group.id);
-    else navigate("chat");
+    else void chatWith(agent);
   }
 
   function runAction(id: NextActionId) {
@@ -300,8 +466,8 @@ export function NextWorkspace(props: NextWorkspaceProps) {
 
   const activeChatConversation = () =>
     page() === "captain"
-      ? (host.captainConversation()?.id ?? conversation())
-      : conversation();
+      ? resolvedCaptainId()
+      : conversation() || resolvedCaptainId();
 
   return (
     <NextEditorSkinScope>
@@ -331,10 +497,11 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             <NextSidebar
               page={page()}
               selectedConversation={conversation()}
-              collapsed={collapsed()}
-              onToggleCollapse={() => collapsed.set(!collapsed())}
+              collapsed={responsive().sidebarCollapsed}
+              onToggleCollapse={toggleSidebar}
               onNavigate={navigate}
               onSelectConversation={selectConversation}
+              onArchived={leaveArchived}
               onCreateGroup={() => newGroup.set(true)}
               onSearch={() => searching.set(true)}
               onSwitchHost={props.onSwitchHost}
@@ -349,6 +516,14 @@ export function NextWorkspace(props: NextWorkspaceProps) {
               chatWidth={props.chatWidth}
               dockedTaskId={dockedTask()}
               focusMessage={chatFocus()}
+              captainMode={
+                page() === "captain" ||
+                (!conversation() && Boolean(resolvedCaptainId()))
+              }
+              captainProblem={
+                page() === "captain" ? captainProblem() : undefined
+              }
+              onRetryCaptain={() => void openCaptain()}
               onDockedTaskChange={dockedTask.set}
               onNavigateCaptain={() => navigate("captain")}
               onNewConversation={() => newGroup.set(true)}
@@ -375,7 +550,12 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           </If>
           <If when={page() === "plugins"}>
             <View style={{ ...grow, backgroundColor: c().canvas }}>
-              <PluginsPage onSettings={() => openSettings("plugins")} />
+              <PluginsPage
+                onSettings={() => openSettings("plugins")}
+                initialScene={pluginsIntent()?.scene}
+                initialPlugin={pluginsIntent()?.plugin}
+                onImportAgent={openPluginAgent}
+              />
             </View>
           </If>
           <If when={page() === "usage"}>
@@ -405,6 +585,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
               onConnect={props.onConnect}
               onSwitchHost={props.onSwitchHost}
               onNavigatePlugins={() => navigate("plugins")}
+              onTemplates={openTemplates}
               onBack={() => navigate(previousPage())}
             />
           </If>
@@ -442,6 +623,29 @@ export function NextWorkspace(props: NextWorkspaceProps) {
               selectConversation(id);
             }}
             onClose={() => newGroup.set(false)}
+          />
+        </If>
+        <If when={templateGallery() !== undefined}>
+          <NextTemplateGallery
+            initialId={templateGallery() || undefined}
+            initialDraft={templateDraft()}
+            onClose={closeTemplateGallery}
+            onCreated={(agent) => {
+              closeTemplateGallery();
+              void chatWith(agent);
+            }}
+            onModelServices={() => {
+              closeTemplateGallery();
+              openSettings("models");
+            }}
+            onOpenMarket={() => {
+              closeTemplateGallery();
+              openPlugins({ scene: "market" });
+            }}
+            onOpenPlugins={(plugin) => {
+              closeTemplateGallery();
+              openPlugins({ scene: "local", plugin });
+            }}
           />
         </If>
       </View>

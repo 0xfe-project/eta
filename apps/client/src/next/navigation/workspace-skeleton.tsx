@@ -1,8 +1,20 @@
 import type { ViewStyle } from "nsh";
-import { cleanup, createMotion, effect, reduceMotion, View } from "nsh";
+import {
+  cleanup,
+  createMotion,
+  effect,
+  reduceMotion,
+  View,
+  windowSize,
+} from "nsh";
+import { desktopPanelOpen } from "../../app/desktop-panel";
 import { paneWidth } from "../../app/pane-width";
 import { uiText } from "../../i18n";
 import { chatMaxWidth } from "../../shared/appearance-types";
+import {
+  NEXT_LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH,
+  NEXT_RIGHT_RAIL_AUTO_COLLAPSE_WIDTH,
+} from "../../shared/next-responsive";
 import { colors, fill, grow, nextElevation, row } from "../../shared/theme";
 import {
   avatar,
@@ -15,6 +27,7 @@ import {
 } from "../../shared/tokens";
 
 const headerHeight = 44;
+const collapsedRailWidth = 56;
 const composerHeight = 84;
 const lineHeight = 12;
 const captionLineHeight = 8;
@@ -100,6 +113,11 @@ export function NextWorkspaceSkeleton(props: { backdrop?: boolean }) {
   const c = colors();
   const el = () => nextElevation(c());
   const streamMax = chatMaxWidth("standard");
+  const narrowLeft = () =>
+    windowSize().width < NEXT_LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH;
+  const showRightRail = () =>
+    windowSize().width >= NEXT_RIGHT_RAIL_AUTO_COLLAPSE_WIDTH &&
+    desktopPanelOpen();
 
   return (
     <View
@@ -117,9 +135,10 @@ export function NextWorkspaceSkeleton(props: { backdrop?: boolean }) {
       {/* Left borderless tonal sidebar */}
       <View
         style={{
-          width: paneWidth("sidebar"),
+          width: narrowLeft() ? collapsedRailWidth : paneWidth("sidebar"),
           height: "100%",
           flexShrink: 0,
+          overflow: "hidden",
           backgroundColor: el().recessed,
           borderRightWidth: el().isDark ? border.hair : 0,
           borderColor: el().railBorder,
@@ -298,46 +317,48 @@ export function NextWorkspaceSkeleton(props: { backdrop?: boolean }) {
       </View>
 
       {/* Right tonal context drawer */}
-      <View
-        style={{
-          width: paneWidth("nextPanel"),
-          flexShrink: 0,
-          backgroundColor: el().recessed,
-          borderLeftWidth: el().isDark ? border.hair : 0,
-          borderColor: el().railBorder,
-          paddingHorizontal: space[12],
-          gap: space[12],
-        }}
-      >
-        <View style={{ ...row, height: headerHeight, gap: space[8] }}>
-          <Each of={rightTabs}>
-            {(width) => <SkeletonPill width={width()} height={lineHeight} />}
-          </Each>
-        </View>
+      <If when={showRightRail()}>
         <View
           style={{
-            ...el().surfaceStyle,
-            borderRadius: radius.lg,
-            padding: space[12],
-            gap: space[8],
+            width: paneWidth("nextPanel"),
+            flexShrink: 0,
+            backgroundColor: el().recessed,
+            borderLeftWidth: el().isDark ? border.hair : 0,
+            borderColor: el().railBorder,
+            paddingHorizontal: space[12],
+            gap: space[12],
           }}
         >
-          <SkeletonPill width={chipWidth} height={lineHeight} />
-          <SkeletonPill width="100%" height={lineHeight} />
-          <SkeletonPill width={titleBarWidth} height={lineHeight} />
+          <View style={{ ...row, height: headerHeight, gap: space[8] }}>
+            <Each of={rightTabs}>
+              {(width) => <SkeletonPill width={width()} height={lineHeight} />}
+            </Each>
+          </View>
+          <View
+            style={{
+              ...el().surfaceStyle,
+              borderRadius: radius.lg,
+              padding: space[12],
+              gap: space[8],
+            }}
+          >
+            <SkeletonPill width={chipWidth} height={lineHeight} />
+            <SkeletonPill width="100%" height={lineHeight} />
+            <SkeletonPill width={titleBarWidth} height={lineHeight} />
+          </View>
+          <View
+            style={{
+              ...el().surfaceStyle,
+              borderRadius: radius.lg,
+              padding: space[12],
+              gap: space[8],
+            }}
+          >
+            <SkeletonPill width={chipWidth} height={lineHeight} />
+            <SkeletonPill width="100%" height={lineHeight} />
+          </View>
         </View>
-        <View
-          style={{
-            ...el().surfaceStyle,
-            borderRadius: radius.lg,
-            padding: space[12],
-            gap: space[8],
-          }}
-        >
-          <SkeletonPill width={chipWidth} height={lineHeight} />
-          <SkeletonPill width="100%" height={lineHeight} />
-        </View>
-      </View>
+      </If>
 
       <If when={props.backdrop}>
         <View style={{ ...fill, backgroundColor: el().scrim }} />

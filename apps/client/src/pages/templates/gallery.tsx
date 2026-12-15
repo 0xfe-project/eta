@@ -5,13 +5,13 @@ import type {
   AgentRuntimeInfo,
   AgentView,
   MachineView,
-  PluginBundledAgentView,
   PluginView,
   ThinkingLevel,
 } from "@eta/client-contracts";
 import type { ScrollRef } from "nsh";
-import type { ImportedBotDraft, LocalBotSourceKind } from "./local-import";
-import type { AgentTemplate } from "./template";
+import type { GalleryEntry } from "../../shared/templates/gallery-helpers";
+import type { ImportedBotDraft } from "../../shared/templates/local-import";
+import type { AgentTemplate } from "../../shared/templates/template";
 import { AGENT_RUNTIMES, THINKING_LEVELS } from "@eta/client-contracts";
 import {
   cleanup,
@@ -51,6 +51,29 @@ import {
 import { localizedText, uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
+import { templates, templateSource } from "../../shared/templates/catalog";
+import {
+  avatarSeedFor,
+  categoryName,
+  entryFromDraft,
+  LOCAL_CATEGORY,
+  matchesEntry,
+  PLUGIN_AGENTS_CATEGORY,
+  pluginBundledAgentDraft,
+  sourceKindLabel,
+  usesTemplatePlaceholders,
+} from "../../shared/templates/gallery-helpers";
+import {
+  LOCAL_BOT_MAX_BYTES,
+  parseLocalBot,
+} from "../../shared/templates/local-import";
+import {
+  fillTemplate,
+  inferredIntegrations,
+  placeholdersOf,
+  pluginMatchesIntegration,
+  templateCategories,
+} from "../../shared/templates/template";
 import { CheckControl, ModelSelect, useModels } from "../../ui";
 import { useComposioPlugins } from "../plugins/composio-plugins";
 import { ConfigurePlugin } from "../plugins/configure";
@@ -63,16 +86,6 @@ import {
   runtimeReason,
 } from "../settings/runtimes/status";
 import { StatusLine, WarningLine } from "../settings/section";
-import { templates, templateSource } from "./catalog";
-import { LOCAL_BOT_MAX_BYTES, parseLocalBot } from "./local-import";
-import {
-  fillTemplate,
-  findTemplates,
-  inferredIntegrations,
-  placeholdersOf,
-  pluginMatchesIntegration,
-  templateCategories,
-} from "./template";
 
 /** A row of the template list, fixed so the list can scroll to one by its index. */
 const rowHeight = 52;
@@ -94,52 +107,6 @@ const agentInstructionsLimit = 10_000;
 /** Width of the runtime picker menu, matching AgentGeneral. */
 const runtimeMenuWidth = 260;
 
-const PLUGIN_AGENTS_CATEGORY = "From plugins";
-const LOCAL_CATEGORY = "Local";
-
-interface GalleryEntry {
-  template: AgentTemplate;
-  kind: "catalog" | "plugin" | "local";
-  pluginName?: string;
-  draft?: ImportedBotDraft;
-}
-
-/** A stable avatar seed the host accepts, without changing a template's navigation id. */
-export function avatarSeedFor(templateId: string): string {
-  const normalized = templateId.replace(/[^\w-]/g, "-").slice(0, 64) || "agent";
-  if (normalized === templateId) return templateId;
-  // Keep punctuation and the suffix of a long id from giving unrelated templates the same face.
-  let hash = 2166136261;
-  for (const char of templateId) {
-    hash = Math.imul(hash ^ char.codePointAt(0)!, 16777619);
-  }
-  const suffix = `-${(hash >>> 0).toString(36)}`;
-  return `${normalized.slice(0, 64 - suffix.length).replace(/-+$/, "")}${suffix}`;
-}
-
-/** Convert a plugin-bundled agent definition into an `ImportedBotDraft` for `TemplateGallery`. */
-export function pluginBundledAgentDraft(
-  pluginName: string,
-  agent: PluginBundledAgentView,
-): ImportedBotDraft {
-  return {
-    sourceKind: "markdown-agent",
-    filename: agent.path,
-    template: {
-      id: `plugin:${pluginName}:${agent.id}`,
-      name: agent.name,
-      category: PLUGIN_AGENTS_CATEGORY,
-      summary: agent.description,
-      owns: [],
-      doesNotOwn: [],
-      needsApproval: [],
-      instructions: agent.instructions,
-      recommendedPlugins: [pluginName],
-    },
-    plugins: [pluginName],
-  };
-}
-
 export interface TemplateGalleryProps {
   phone: boolean;
   tablet?: boolean;
@@ -155,63 +122,6 @@ export interface TemplateGalleryProps {
   onOpenMarket?: () => void;
   /** Jump to the Plugins page (optionally on a specific plugin). */
   onOpenPlugins?: (plugin?: string) => void;
-}
-
-const categoryName = (category: string) => {
-  if (category === PLUGIN_AGENTS_CATEGORY)
-    return localizedText("From plugins", "来自插件");
-  if (category === LOCAL_CATEGORY)
-    return localizedText("Local import", "本地导入");
-  return localizedText(category, templateCategories[category] ?? category);
-};
-
-const sourceKindLabel = (kind: LocalBotSourceKind) => {
-  switch (kind) {
-    case "json":
-      return "JSON";
-    case "yaml":
-      return "YAML";
-    case "markdown-agent":
-      return "Markdown";
-    case "role-card":
-      return localizedText("Role card", "角色卡");
-  }
-};
-
-function entryFromDraft(draft: ImportedBotDraft): GalleryEntry {
-  const pluginName =
-    draft.template.category === PLUGIN_AGENTS_CATEGORY
-      ? draft.plugins?.[0]
-      : undefined;
-  return pluginName
-    ? { template: draft.template, kind: "plugin", pluginName, draft }
-    : { template: draft.template, kind: "local", draft };
-}
-
-function usesTemplatePlaceholders(entry: GalleryEntry): boolean {
-  return entry.kind === "catalog" || entry.draft?.sourceKind === "role-card";
-}
-
-function matchesEntry(
-  entry: GalleryEntry,
-  q: string,
-  cat: string | undefined,
-): boolean {
-  if (cat && entry.template.category !== cat) return false;
-  if (!q.trim()) return true;
-  if (findTemplates([entry.template], q, cat).length > 0) return true;
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const haystack = [
-    entry.template.name,
-    entry.template.summary,
-    entry.template.category,
-    categoryName(entry.template.category),
-    entry.pluginName ?? "",
-    entry.draft?.filename ?? "",
-  ]
-    .join(" ")
-    .toLowerCase();
-  return words.every((word) => haystack.includes(word));
 }
 
 /**

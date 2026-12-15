@@ -86,11 +86,6 @@ import {
   saveOnboarded,
 } from "./src/pages/onboarding/record";
 import {
-  requestedTemplate,
-  takeTemplateFromPage,
-  templateLinkId,
-} from "./src/pages/templates/link";
-import {
   AttachmentFiles,
   createAttachmentFiles,
 } from "./src/services/attachment-files";
@@ -111,6 +106,11 @@ import {
 import { createNotificationPreference } from "./src/services/system-notifications";
 import { isNextUiActive } from "./src/shared/appearance-types";
 import { link, workspaceLocation } from "./src/shared/routes";
+import {
+  requestedTemplate,
+  takeTemplateFromPage,
+  templateLinkId,
+} from "./src/shared/templates/link";
 
 function pairingAddress(
   url: string | null | undefined,

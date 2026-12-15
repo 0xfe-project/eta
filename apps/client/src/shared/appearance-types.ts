@@ -29,9 +29,9 @@ export type UiVersion = "next" | "legacy";
 export type IconVariant = "colorful" | "duotone" | "mono";
 
 /**
- * Next UI is desktop-only: active ONLY when the viewport layout is `"desktop"`,
- * the platform OS is neither `"ios"` nor `"android"`, and the user selected `"next"`.
- * Phone and tablet unconditionally render legacy `Workspace`.
+ * Next UI supports non-phone desktop/tablet viewports (`>= 600px`) on non-mobile OS
+ * (`os !== "ios" && os !== "android"`) when the user selected `"next"`.
+ * Phone (`< 600px`) and mobile OS (`ios` / `android`) unconditionally render legacy `Workspace`.
  */
 export function isNextUiActive(params: {
   layout: Layout;
@@ -39,7 +39,7 @@ export function isNextUiActive(params: {
   uiVersion: UiVersion;
 }): boolean {
   return (
-    params.layout === "desktop" &&
+    params.layout !== "phone" &&
     params.os !== "ios" &&
     params.os !== "android" &&
     params.uiVersion === "next"

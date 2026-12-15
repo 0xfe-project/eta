@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
-import { templates, templateSource } from "../src/pages/templates/catalog";
-import { templateLinkId } from "../src/pages/templates/link";
-import { parseRoleCard, unwrap } from "../src/pages/templates/role-card";
+import { templates, templateSource } from "../src/shared/templates/catalog";
+import { templateLinkId } from "../src/shared/templates/link";
+import { parseRoleCard, unwrap } from "../src/shared/templates/role-card";
 import {
   fillTemplate,
   findTemplates,
@@ -9,7 +9,7 @@ import {
   placeholdersOf,
   pluginMatchesIntegration,
   templateCategories,
-} from "../src/pages/templates/template";
+} from "../src/shared/templates/template";
 
 const card = `# Account Specialist (one per account)
 

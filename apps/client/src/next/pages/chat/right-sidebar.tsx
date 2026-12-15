@@ -17,6 +17,7 @@ import type {
   HorizontalTabDropTarget,
   RightTabId,
 } from "../../../shared/next-layout-order";
+import type { KubaiIconName } from "../../ui/kubai-icon";
 import { cleanup, Overlay, PanResponder, signal, View } from "nsh";
 import { isAvailable as desktopAvailable, Menu } from "nsh/desktop";
 import { CaptainModelControls } from "../../../app/captain-model";
@@ -41,13 +42,14 @@ import {
 } from "../../../shared/theme";
 import {
   border,
+  control,
   layer,
   opacity,
   radius,
   space,
   weight,
 } from "../../../shared/tokens";
-import { NextScroll, NextText } from "../../ui";
+import { KubaiIcon, nextHintTooltip, NextScroll, NextText } from "../../ui";
 import { NextArtifactsTab } from "./artifacts-tab";
 import { NextFilesTab } from "./files-tab";
 import { NextMembersTab } from "./members-tab";
@@ -58,15 +60,27 @@ export type NextRightTab = RightTabId;
 
 // design-value: concept v73 .ctx-drawer is 292px wide, .ctx-tabbar-wrap is 44px tall
 const tabbarHeight = 44;
-// design-value: Option A segmented track is 30px tall
-const tabTrackHeight = 30;
-// design-value: Option A segmented pill height is 26px (30px - 2*2px)
-const tabPillHeight = 26;
 // design-value: 5px horizontal drag threshold to distinguish tab drags from clicks
 const tabDragThreshold = 5;
 
+function tabIcon(id: RightTabId): KubaiIconName {
+  switch (id) {
+    case "members":
+      return "context";
+    case "tasks":
+      return "tasks";
+    case "artifacts":
+      return "artifact";
+    case "files":
+      return "folder";
+    case "terminal":
+      return "terminal";
+  }
+}
+
 interface RightTabDragState {
   id: RightTabId;
+  icon: KubaiIconName;
   label: string;
   ghostLeft: number;
   ghostTop: number;
@@ -89,6 +103,7 @@ function currentPagePoint(
 
 function DraggableRightTab(props: {
   id: RightTabId;
+  icon: KubaiIconName;
   label: string;
   active: boolean;
   dragDimmed: boolean;
@@ -113,6 +128,7 @@ function DraggableRightTab(props: {
 }) {
   const c = colors();
   const el = () => nextElevation(c());
+  const hovered = signal(false);
 
   let pressOffset: Point | null = null;
   let originPage: Point | null = null;
@@ -225,8 +241,15 @@ function DraggableRightTab(props: {
       role="tab"
       accessibilityLabel={props.label}
       accessibilityState={{ selected: props.active }}
+      tooltip={
+        props.active
+          ? undefined
+          : nextHintTooltip(props.label, { placement: "bottom" })
+      }
       {...responder.panHandlers}
       onLayout={({ bounds }) => props.onFrameLayout(props.id, bounds)}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
       onPressDown={(e: PressEvent) => {
         suppressNextPress = false;
         pressOffset = e.position;
@@ -247,25 +270,24 @@ function DraggableRightTab(props: {
       style={{
         ...row,
         justifyContent: "center",
-        flexGrow: 1,
-        flexShrink: 1,
-        minWidth: 0,
-        height: tabPillHeight,
-        paddingHorizontal: space[4],
-        borderRadius: radius.md,
+        flexShrink: 0,
+        height: control.md,
+        gap: space[4],
+        paddingHorizontal: props.active ? space[12] : space[8],
+        borderRadius: radius.lg,
         ...(props.active ? el().cardStyle : el().cardGhostStyle),
         opacity: props.dragDimmed ? opacity.disabled : undefined,
         cursor: "pointer",
       }}
     >
-      <NextText
-        variant="small"
-        tone={props.active ? "ink" : "muted"}
-        weight={props.active ? weight.strong : weight.medium}
-        lines={1}
-      >
-        {props.label}
-      </NextText>
+      <View style={{ opacity: props.active || hovered() ? 1 : opacity.muted }}>
+        <KubaiIcon name={props.icon} sm hovered={hovered()} />
+      </View>
+      <If when={props.active}>
+        <NextText variant="small" tone="ink" weight={weight.strong} lines={1}>
+          {props.label}
+        </NextText>
+      </If>
     </View>
   );
 }
@@ -281,6 +303,8 @@ export function NextRightSidebar(props: {
   onTabChange: (tab: NextRightTab) => void;
   /** Captain's own conversation, not a group that merely lists Captain. */
   captain?: boolean;
+  drawer?: boolean;
+  onCloseDrawer?: () => void;
   conversationId: string;
   conversationName: string;
   isGroup: boolean;
@@ -328,6 +352,7 @@ export function NextRightSidebar(props: {
   const tabs = () =>
     rightTabOrder().map((id) => ({
       id,
+      icon: tabIcon(id),
       label: tabLabel(id),
     }));
 
@@ -364,6 +389,7 @@ export function NextRightSidebar(props: {
     });
     dragState.set({
       id,
+      icon: tabIcon(id),
       label,
       ghostLeft,
       ghostTop,
@@ -403,19 +429,21 @@ export function NextRightSidebar(props: {
       testID="next-right-sidebar"
       style={{
         position: "relative",
-        width: paneWidth("nextPanel"),
+        width: props.drawer ? "100%" : paneWidth("nextPanel"),
+        height: props.drawer ? "100%" : undefined,
         flexShrink: 0,
         backgroundColor: el().recessed,
-        borderLeftWidth: el().isDark ? border.hair : 0,
+        borderLeftWidth: !props.drawer && el().isDark ? border.hair : 0,
         borderColor: el().railBorder,
       }}
     >
       <View style={{ ...grow, overflow: "hidden" }}>
         <View
           style={{
+            ...row,
             height: tabbarHeight,
             paddingHorizontal: space[12],
-            justifyContent: "center",
+            gap: space[4],
             flexShrink: 0,
           }}
         >
@@ -424,24 +452,17 @@ export function NextRightSidebar(props: {
             style={{
               position: "relative",
               ...row,
-              width: "100%",
-              height: tabTrackHeight,
-              padding: space[2],
-              gap: space[1],
-              borderRadius: radius.lg,
-              ...(el().isDark
-                ? {
-                    backgroundColor: c().canvas,
-                    borderWidth: border.hair,
-                    borderColor: el().surfaceBorder,
-                  }
-                : { backgroundColor: c().selected }),
+              flex: 1,
+              minWidth: 0,
+              justifyContent: "space-between",
+              gap: space[2],
             }}
           >
             <Each of={tabs()} key={(t) => t.id}>
               {(tab) => (
                 <DraggableRightTab
                   id={tab().id}
+                  icon={tab().icon}
                   label={tab().label}
                   active={props.tab === tab().id}
                   dragDimmed={dragState()?.id === tab().id}
@@ -480,6 +501,31 @@ export function NextRightSidebar(props: {
               />
             </If>
           </View>
+          <If when={props.drawer && props.onCloseDrawer}>
+            <View
+              testID="next-right-sidebar-close"
+              role="button"
+              accessibilityLabel={text("close")}
+              tooltip={nextHintTooltip(text("close"), {
+                placement: "bottom",
+                align: "end",
+              })}
+              onPress={() => props.onCloseDrawer?.()}
+              hoverStyle={{ backgroundColor: el().cardHover }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                width: control.sm,
+                height: control.sm,
+                borderRadius: radius.md,
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon name="close" sm />
+            </View>
+          </If>
         </View>
 
         <NextScroll
@@ -560,7 +606,9 @@ export function NextRightSidebar(props: {
           </View>
         </If>
       </View>
-      <PaneHandle pane="nextPanel" />
+      <If when={!props.drawer}>
+        <PaneHandle pane="nextPanel" />
+      </If>
 
       {/* Floating drag ghost */}
       <If when={dragState()}>
@@ -575,12 +623,15 @@ export function NextRightSidebar(props: {
                 pointerEvents: "none",
                 left: drag().ghostLeft,
                 top: drag().ghostTop,
+                ...row,
+                gap: space[4],
                 paddingVertical: space[4],
                 paddingHorizontal: space[8],
-                borderRadius: radius.md,
+                borderRadius: radius.lg,
                 ...el().popoverStyle,
               }}
             >
+              <KubaiIcon name={drag().icon} sm />
               <NextText variant="small" tone="ink" weight={weight.strong}>
                 {drag().label}
               </NextText>

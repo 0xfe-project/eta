@@ -21,7 +21,7 @@ function assertNoHoverJitter(
   }
 }
 
-test("Top 5-Tab SegControl aligns to 12px rail and fits ZH/EN labels within 268px", async () => {
+test("Top 5-Tab Direction A header aligns to 12px rail, shows pill only for active tab, and fits ZH/EN within 268px", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 800,
@@ -35,7 +35,7 @@ test("Top 5-Tab SegControl aligns to 12px rail and fits ZH/EN labels within 268p
 
   const tablist = app.layout("role:tablist")!;
   expect(tablist).toBeDefined();
-  expect(tablist.height).toBe(30);
+  expect(tablist.height).toBe(28);
   expect(Math.abs(tablist.x - (sidebar.x + 12))).toBeLessThanOrEqual(1);
   expect(Math.abs(tablist.width - 268)).toBeLessThanOrEqual(1);
 
@@ -47,25 +47,37 @@ test("Top 5-Tab SegControl aligns to 12px rail and fits ZH/EN labels within 268p
     "next-rtab-terminal",
   ];
 
-  // ZH labels fit inside the 268px segmented track
-  for (const id of tabIds) {
-    const t = app.layout(`id:${id}`)!;
-    expect(t).toBeDefined();
-    expect(t.width).toBeGreaterThan(20);
-    expect(t.x).toBeGreaterThanOrEqual(tablist.x);
-    expect(t.x + t.width).toBeLessThanOrEqual(tablist.x + tablist.width + 1);
-  }
+  const assertDirectionAFits = () => {
+    const boxes = tabIds.map((id) => app.layout(`id:${id}`)!);
+    for (let i = 0; i < boxes.length; i++) {
+      const t = boxes[i]!;
+      expect(t).toBeDefined();
+      expect(t.height).toBe(28);
+      expect(t.width).toBeGreaterThanOrEqual(24);
+      expect(t.x).toBeGreaterThanOrEqual(tablist.x - 1);
+      expect(t.x + t.width).toBeLessThanOrEqual(tablist.x + tablist.width + 1);
+      if (i > 0) {
+        expect(t.x).toBeGreaterThanOrEqual(
+          boxes[i - 1]!.x + boxes[i - 1]!.width - 1,
+        );
+      }
+    }
+  };
 
-  // Switch to EN and verify all 5 English labels fit inside 268px without clipping
+  // ZH: fixture opens on Artifacts; active tab expands with label while inactive tabs stay icon-only
+  assertDirectionAFits();
+  const zhActive = app.layout("id:next-rtab-artifacts")!;
+  const zhInactive = app.layout("id:next-rtab-tasks")!;
+  expect(zhActive.width).toBeGreaterThan(zhInactive.width + 12);
+
+  // Switch to EN and switch active tab to Tasks; verify Direction A expands newly selected label within 268px
   await app.press("id:fixture-lang-en");
-  await app.waitFor("id:next-rtab-artifacts");
-  for (const id of tabIds) {
-    const t = app.layout(`id:${id}`)!;
-    expect(t).toBeDefined();
-    expect(t.width).toBeGreaterThan(20);
-    expect(t.x).toBeGreaterThanOrEqual(tablist.x);
-    expect(t.x + t.width).toBeLessThanOrEqual(tablist.x + tablist.width + 1);
-  }
+  await app.press("id:next-rtab-tasks");
+  await app.waitFor("id:next-task-row-task-1009");
+  assertDirectionAFits();
+  const enActive = app.layout("id:next-rtab-tasks")!;
+  const enInactive = app.layout("id:next-rtab-artifacts")!;
+  expect(enActive.width).toBeGreaterThan(enInactive.width + 12);
 });
 
 test("Artifacts tab aligns to 12px rail and toggles dismissible active filter summary", async () => {

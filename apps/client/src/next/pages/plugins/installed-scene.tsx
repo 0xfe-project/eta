@@ -2,6 +2,7 @@ import type {
   ComposioPluginView,
   PluginAgentLevel,
   PluginAuditView,
+  PluginBundledAgentView,
   PluginFieldView,
   PluginResults,
   PluginToolkitView,
@@ -11,7 +12,7 @@ import type {
 import type { InstalledComposioItem } from "../../../shared/plugins-logic";
 import { Clipboard, effect, openUrl, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
-import { formatLocale, uiText } from "../../../i18n";
+import { formatLocale, localizedText, uiText } from "../../../i18n";
 import { relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import {
@@ -89,6 +90,7 @@ export function InstalledScene(props: {
   onSelect: (name: string) => void;
   onOpenMarket: () => void;
   onAddGit: () => void;
+  onImportAgent?: (pluginName: string, agent: PluginBundledAgentView) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -1833,18 +1835,69 @@ export function InstalledScene(props: {
                             {(agent) => (
                               <TonalCard
                                 variant="elevated"
-                                style={{ padding: space[8], gap: space[2] }}
+                                style={{
+                                  ...row,
+                                  justifyContent: "space-between",
+                                  gap: space[8],
+                                  padding: space[8],
+                                }}
                               >
-                                <NextText
-                                  variant="small"
-                                  weight={weight.strong}
+                                <View
+                                  style={{
+                                    flex: 1,
+                                    minWidth: 0,
+                                    gap: space[2],
+                                  }}
                                 >
-                                  {agent().name}
-                                </NextText>
-                                <If when={agent().description}>
-                                  <NextText variant="caption" tone="muted">
-                                    {agent().description}
+                                  <NextText
+                                    variant="small"
+                                    weight={weight.strong}
+                                  >
+                                    {agent().name}
                                   </NextText>
+                                  <If when={agent().description}>
+                                    <NextText variant="caption" tone="muted">
+                                      {agent().description}
+                                    </NextText>
+                                  </If>
+                                </View>
+                                <If when={props.onImportAgent}>
+                                  {(onImport) => (
+                                    <View
+                                      testID={`next-plugin-agent-import-${agent().id}`}
+                                      role="button"
+                                      accessibilityLabel={localizedText(
+                                        "Import",
+                                        "导入",
+                                      )}
+                                      onPress={() =>
+                                        onImport()(pl().name, agent())
+                                      }
+                                      hoverStyle={{
+                                        backgroundColor: nextElevation(c())
+                                          .cardHover,
+                                      }}
+                                      focusVisibleStyle={focusRing(c())}
+                                      style={{
+                                        ...row,
+                                        gap: space[4],
+                                        height: control.sm,
+                                        paddingHorizontal: space[8],
+                                        borderRadius: radius.md,
+                                        ...nextElevation(c()).cardStyle,
+                                        flexShrink: 0,
+                                        cursor: "pointer",
+                                      }}
+                                    >
+                                      <KubaiIcon name="plus" sm />
+                                      <NextText
+                                        variant="caption"
+                                        weight={weight.medium}
+                                      >
+                                        {localizedText("Import", "导入")}
+                                      </NextText>
+                                    </View>
+                                  )}
                                 </If>
                               </TonalCard>
                             )}

@@ -2,12 +2,12 @@ import type {
   ImportedBotDraft,
   LocalBotParseResult,
   LocalBotSourceKind,
-} from "../src/pages/templates/local-import";
+} from "../src/shared/templates/local-import";
 import { expect, test } from "nsh/test";
 import {
   LOCAL_BOT_MAX_BYTES,
   parseLocalBot,
-} from "../src/pages/templates/local-import";
+} from "../src/shared/templates/local-import";
 
 const roleCardSample = `# Account Specialist (one per account)
 

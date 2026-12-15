@@ -15,7 +15,7 @@ import {
   keptLevel,
 } from "@eta/client-contracts";
 import { cleanup, effect, signal, View } from "nsh";
-import { formatLocale, uiText } from "../../../i18n";
+import { formatLocale, localizedText, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { problemText } from "../../../services/problem-text";
@@ -74,7 +74,7 @@ const confirmModalWidth = 440;
 
 type AgentTab = "basic" | "prompt" | "plugins";
 
-export function AgentsSection() {
+export function AgentsSection(props: { onTemplates?: () => void }) {
   const host = useHost();
   const c = colors();
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
@@ -360,13 +360,25 @@ export function AgentsSection() {
             : "Configure team agents, models, target machines, instructions, and plugins"
         }
         action={
-          <SetButton
-            testID="next-agents-new-btn"
-            label={uiText("newAgent")}
-            tone="primary"
-            icon="plus"
-            onPress={() => openModal()}
-          />
+          <View style={{ ...row, gap: space[8] }}>
+            <If when={props.onTemplates}>
+              {(onTemplates) => (
+                <SetButton
+                  testID="next-agents-templates-btn"
+                  label={localizedText("From templates", "从模版导入")}
+                  icon="artifact"
+                  onPress={() => onTemplates()()}
+                />
+              )}
+            </If>
+            <SetButton
+              testID="next-agents-new-btn"
+              label={uiText("newAgent")}
+              tone="primary"
+              icon="plus"
+              onPress={() => openModal()}
+            />
+          </View>
         }
       />
 

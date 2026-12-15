@@ -1,7 +1,7 @@
 import type { AgentView, ConversationResults } from "@eta/client-contracts";
 import type { useHost } from "../../services/host";
-import { showToast } from "../../components/toast";
 import { localizedText } from "../../i18n";
+import { showToast } from "../toast-store";
 
 /**
  * The private chat of an agent just made: a group of its own in its home project, with the agent

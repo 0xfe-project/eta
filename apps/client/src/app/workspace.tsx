@@ -19,9 +19,9 @@ import type {
 import type { PluginsTab } from "../pages/plugins/plugins";
 import type { ChatWidth, Theme } from "../pages/settings/appearance";
 import type { SettingsSection } from "../pages/settings/overview";
-import type { ImportedBotDraft } from "../pages/templates/local-import";
 import type { HostAddress } from "../services/host";
 import type { UiVersion } from "../shared/appearance-types";
+import type { ImportedBotDraft } from "../shared/templates/local-import";
 import {
   cleanup,
   effect,
@@ -68,16 +68,14 @@ import { NewTask } from "../pages/tasks/new-task";
 import { TaskRunConfirm } from "../pages/tasks/run-confirm";
 import { TaskDetail } from "../pages/tasks/task-detail";
 import { TaskWorkspace } from "../pages/tasks/task-workspace";
-import { openAgentChat } from "../pages/templates/agent-chat";
-import {
-  pluginBundledAgentDraft,
-  TemplateGallery,
-} from "../pages/templates/gallery";
-import { requestedTemplate } from "../pages/templates/link";
+import { TemplateGallery } from "../pages/templates/gallery";
 import { UsagePage } from "../pages/usage/usage-page";
 import { follow, useHost } from "../services/host";
 import { chatMaxWidth } from "../shared/appearance-types";
 import { hasBackLayer, popBackLayer } from "../shared/back-layer";
+import { openAgentChat } from "../shared/templates/agent-chat";
+import { pluginBundledAgentDraft } from "../shared/templates/gallery-helpers";
+import { requestedTemplate } from "../shared/templates/link";
 import { dismissTop, topDismissable } from "../ui/behaviors";
 import { backAction } from "./back";
 import { showsPhoneHostSetup } from "./workspace-gate";
