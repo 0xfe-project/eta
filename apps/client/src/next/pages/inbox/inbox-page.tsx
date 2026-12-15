@@ -6,8 +6,9 @@ import type {
 import type {
   InboxFilterGroup,
   NextInboxItem,
+  RoutineDeepLink,
 } from "../../../shared/inbox-items";
-import { effect, signal, View } from "nsh";
+import { computed, effect, keymap, signal, View } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -16,7 +17,10 @@ import {
   countInboxGroups,
   filterInboxItems,
   resolveInboxSelection,
+  resolveRoutineDeepLink,
+  stepInboxSelection,
 } from "../../../shared/inbox-items";
+import { pendingTaskRunConfirm } from "../../../shared/task-run-confirm";
 import {
   colors,
   focusRing,
@@ -36,6 +40,7 @@ import {
   SegControl,
   WinkfoldAvatar,
 } from "../../ui";
+import { NextTaskRunConfirm } from "../tasks/task-run-confirm";
 import {
   inboxItemSubtitle,
   inboxItemTitle,
@@ -52,6 +57,7 @@ const itemPadX = 10;
 function InboxListRow(props: {
   item: NextInboxItem;
   active: boolean;
+  keyboardFocused: boolean;
   subtitle: string;
   onSelect: () => void;
   onOpenTarget: () => void;
@@ -84,6 +90,13 @@ function InboxListRow(props: {
                 ? nextElevation(c()).cardHover
                 : "transparent",
             }),
+        ...(props.active && props.keyboardFocused
+          ? {
+              outlineWidth: border.thick,
+              outlineOffset: -border.thick,
+              outlineColor: c().ring,
+            }
+          : {}),
         cursor: "pointer",
       }}
     >
@@ -183,13 +196,15 @@ export function NextInboxPage(props: {
     focus?: { messageId?: string; seq?: number; cardKey?: string },
   ) => void;
   onOpenTaskPage: (taskId: string) => void;
-  onOpenRoutines: () => void;
+  onOpenRoutines: (target?: RoutineDeepLink) => void;
 }) {
   const host = useHost();
   const c = colors();
   const text = useText();
   const filter = signal<InboxFilterGroup>("all");
   const selectedId = signal(props.initialFocus ?? "");
+  const keyboardFocused = signal(false);
+  const previewModalOpen = signal(false);
 
   effect(() => {
     const focus = props.initialFocus;
@@ -230,6 +245,40 @@ export function NextInboxPage(props: {
     const list = filtered();
     return resolveInboxSelection(list, selectedId(), lastIndex).selected;
   };
+
+  const modalBlocked = computed(
+    () => Boolean(pendingTaskRunConfirm()) || previewModalOpen(),
+  );
+
+  function moveSelection(delta: -1 | 1) {
+    if (modalBlocked()) return;
+    const next = stepInboxSelection(
+      filtered(),
+      current()?.id ?? selectedId(),
+      delta,
+    );
+    if (!next) return;
+    keyboardFocused.set(true);
+    selectedId.set(next);
+  }
+
+  keymap.bind(
+    {
+      up: () => moveSelection(-1),
+      down: () => moveSelection(1),
+    },
+    { repeat: true, when: "notEditing" },
+  );
+
+  keymap.bind(
+    "enter",
+    () => {
+      if (modalBlocked()) return;
+      const item = current();
+      if (item) openTarget(item);
+    },
+    { when: "notEditing" },
+  );
 
   function tabLabel(label: string, count: number): string {
     return count > 0 ? `${label} ${count}` : label;
@@ -283,7 +332,9 @@ export function NextInboxPage(props: {
       return;
     }
     if (item.routineId) {
-      props.onOpenRoutines();
+      props.onOpenRoutines(
+        resolveRoutineDeepLink(item) ?? { routineId: item.routineId },
+      );
     }
   }
 
@@ -436,8 +487,12 @@ export function NextInboxPage(props: {
                   <InboxListRow
                     item={it()}
                     active={current()?.id === it().id}
+                    keyboardFocused={keyboardFocused()}
                     subtitle={rowSubtitle(it())}
-                    onSelect={() => selectedId.set(it().id)}
+                    onSelect={() => {
+                      keyboardFocused.set(false);
+                      selectedId.set(it().id);
+                    }}
                     onOpenTarget={() => openTarget(it())}
                   />
                 )}
@@ -491,9 +546,12 @@ export function NextInboxPage(props: {
             onOpenTarget={openTarget}
             onOpenTaskPage={props.onOpenTaskPage}
             onOpenRoutines={props.onOpenRoutines}
+            onModalOpenChange={previewModalOpen.set}
           />
         )}
       </If>
+
+      <NextTaskRunConfirm />
     </View>
   );
 }

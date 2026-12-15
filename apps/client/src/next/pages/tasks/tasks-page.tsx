@@ -9,19 +9,23 @@ import { effect, signal, View } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
+import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
 import {
   buildBoardColumns,
   filterBoardTasks,
   groupBoardTasks,
 } from "../../../shared/task-facts";
+import { confirmNextTaskMove } from "../../../shared/task-run-confirm";
 import { colors, grow, row } from "../../../shared/theme";
 import { NextCardSkeleton, NextEmptyState } from "../../ui";
 import { CreateTaskModal } from "./create-task-modal";
 import { NextTaskDetailModal } from "./task-detail-modal";
 import { NextTaskDetailPane } from "./task-detail-pane";
+import { NextTaskRunConfirm } from "./task-run-confirm";
 import { NextTasksBoard } from "./tasks-board";
 import { NextTasksHeader } from "./tasks-header";
 import { NextTasksList } from "./tasks-list";
+import { NextTasksPlanBoard } from "./tasks-plan";
 
 /**
  * Linear-style Desktop Tasks page matching concept v73:
@@ -57,6 +61,8 @@ export function NextTasksPage(props: {
   const createModalOpts = signal<{
     status: BoardTaskStatus;
     parentId?: string;
+    conversationId?: string;
+    dependsOn?: string[];
   } | null>(null);
 
   let lastInitial = props.initialTaskId ?? "";
@@ -102,7 +108,39 @@ export function NextTasksPage(props: {
       text("nextStandaloneTasks"),
     );
 
+  const planTasks = () =>
+    filterBoardTasks(allTasks(), {
+      filter: "all",
+      showDone: true,
+      showArchived: showArchived(),
+      agentId: agentFilter(),
+      query: query(),
+    });
+
   const columns = () => buildBoardColumns(visible(), showDone());
+
+  async function moveTask(task: BoardTaskView, status: BoardTaskStatus) {
+    if (task.status === status) return;
+    const execId = taskExecutorId(task);
+    const executorName = execId
+      ? (host.agent(execId)?.name ?? execId)
+      : uiText("theExecutor");
+    const res = await confirmNextTaskMove({
+      host,
+      task,
+      targetStatus: status,
+      targetStatusLabel: taskStatusLabel(status),
+      executorName,
+    });
+    if (!res.confirmed) return;
+    await host.action(() =>
+      host.call("tasks", "update", {
+        taskId: task.id,
+        status,
+        ...res.choices,
+      }),
+    );
+  }
 
   function toggleFold(key: string) {
     const cur = foldedGroups();
@@ -160,39 +198,7 @@ export function NextTasksPage(props: {
           overflow: "hidden",
         }}
       >
-        <If
-          when={view() === "list"}
-          else={
-            <If
-              when={allTasks().length > 0 || tasksLoad.shown() === "empty"}
-              else={
-                <NextEmptyState
-                  testID="next-tasks-board-empty"
-                  size="page"
-                  load={tasksLoad}
-                  loading={
-                    <NextCardSkeleton
-                      label={uiText("loadingTasks")}
-                      count={3}
-                    />
-                  }
-                  empty={{ title: text("nextNoTasks") }}
-                />
-              }
-            >
-              <NextTasksBoard
-                columns={columns()}
-                selectedTaskId={selectedTaskId()}
-                onSelectTask={(id) => {
-                  displayOpen.set(false);
-                  selectedTaskId.set(id);
-                }}
-                showProps={showProps()}
-                onCreateInLane={(st) => createModalOpts.set({ status: st })}
-              />
-            </If>
-          }
-        >
+        <If when={view() === "list"}>
           <NextTasksList
             groups={groups()}
             foldedGroups={foldedGroups()}
@@ -207,6 +213,58 @@ export function NextTasksPage(props: {
             hasAnyTasks={allTasks().length > 0}
             onCreateInGroup={(st) =>
               createModalOpts.set({ status: st ?? "todo" })
+            }
+          />
+        </If>
+
+        <If when={view() === "board"}>
+          <If
+            when={allTasks().length > 0 || tasksLoad.shown() === "empty"}
+            else={
+              <NextEmptyState
+                testID="next-tasks-board-empty"
+                size="page"
+                load={tasksLoad}
+                loading={
+                  <NextCardSkeleton label={uiText("loadingTasks")} count={3} />
+                }
+                empty={{ title: text("nextNoTasks") }}
+              />
+            }
+          >
+            <NextTasksBoard
+              columns={columns()}
+              allTasks={allTasks()}
+              selectedTaskId={selectedTaskId()}
+              onSelectTask={(id) => {
+                displayOpen.set(false);
+                selectedTaskId.set(id);
+              }}
+              showProps={showProps()}
+              onCreateInLane={(st) => createModalOpts.set({ status: st })}
+              onMoveTask={(task, st) => void moveTask(task, st)}
+            />
+          </If>
+        </If>
+
+        <If when={view() === "plan"}>
+          <NextTasksPlanBoard
+            tasks={planTasks()}
+            selectedTaskId={selectedTaskId()}
+            onSelectTask={(id) => {
+              displayOpen.set(false);
+              selectedTaskId.set(id);
+            }}
+            onCreateSubtask={(parentId) =>
+              createModalOpts.set({ status: "todo", parentId })
+            }
+            onAddStep={(stepOpts) =>
+              createModalOpts.set({
+                status: "todo",
+                parentId: stepOpts.parentId,
+                conversationId: stepOpts.conversationId,
+                dependsOn: stepOpts.dependsOn,
+              })
             }
           />
         </If>
@@ -245,6 +303,8 @@ export function NextTasksPage(props: {
           <CreateTaskModal
             initialStatus={opts().status}
             initialParentId={opts().parentId}
+            initialConversationId={opts().conversationId}
+            initialDependsOn={opts().dependsOn}
             onClose={() => createModalOpts.set(null)}
             onCreated={(id) => {
               createModalOpts.set(null);
@@ -253,6 +313,8 @@ export function NextTasksPage(props: {
           />
         )}
       </If>
+
+      <NextTaskRunConfirm />
     </View>
   );
 }

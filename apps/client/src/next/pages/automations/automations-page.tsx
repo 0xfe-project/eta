@@ -1,6 +1,7 @@
 import type { RoutinesStatus, RoutineSummary } from "@eta/client-contracts";
 import type { JSX } from "nsh";
-import { signal, View } from "nsh";
+import type { RoutineDeepLink } from "../../../shared/inbox-items";
+import { effect, signal, View } from "nsh";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -288,7 +289,11 @@ function DutyRow(props: {
   );
 }
 
-export function AutomationsPage(props: { headerTrailing?: JSX.Element }) {
+export function AutomationsPage(props: {
+  headerTrailing?: JSX.Element;
+  initialTarget?: RoutineDeepLink;
+  onConsumeTarget?: () => void;
+}) {
   const host = useHost();
   const c = colors();
 
@@ -340,6 +345,15 @@ export function AutomationsPage(props: { headerTrailing?: JSX.Element }) {
       );
     }
   }
+
+  effect(() => {
+    const target = props.initialTarget;
+    if (!target) return;
+    const match = routines().find((item) => item.id === target.routineId);
+    if (!match) return;
+    openReport(match, target.runId);
+    props.onConsumeTarget?.();
+  });
 
   function markRead(routine: RoutineSummary) {
     void host.action(() =>

@@ -12,6 +12,7 @@ import type {
   UiVersion,
 } from "../shared/appearance-types";
 import type { ChatFocusTarget } from "../shared/chat-decisions";
+import type { RoutineDeepLink } from "../shared/inbox-items";
 import type { Flavor, PaletteId } from "../shared/palettes";
 import type { Page } from "../shared/routes";
 import type { SettingsSectionId } from "../shared/settings-sections";
@@ -55,6 +56,7 @@ import { NextNewConversation } from "./pages/chat/new-conversation";
 import { NextInboxPage } from "./pages/inbox/inbox-page";
 import { PluginsPage } from "./pages/plugins";
 import { NextSettingsPage } from "./pages/settings";
+import { NextTaskRunConfirm } from "./pages/tasks/task-run-confirm";
 import { NextTasksPage } from "./pages/tasks/tasks-page";
 import { NextTemplateGallery } from "./pages/templates/template-gallery";
 import { UsagePage } from "./pages/usage";
@@ -118,6 +120,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   const newGroup = signal(false);
   const templateGallery = signal<string | undefined>(undefined);
   const templateDraft = signal<ImportedBotDraft | undefined>(undefined);
+  const routineTarget = signal<RoutineDeepLink | undefined>(undefined);
   const pluginsIntent = signal<
     { scene?: "local" | "market"; plugin?: string } | undefined
   >(undefined);
@@ -256,11 +259,17 @@ export function NextWorkspace(props: NextWorkspaceProps) {
 
   function navigate(next: Page) {
     pluginsIntent.set(undefined);
+    if (next !== "routines") routineTarget.set(undefined);
     if (next === "settings" && page() !== "settings") {
       previousPage.set(page());
     }
     page.set(next);
     link(next, next === "chat" ? conversation() || undefined : undefined);
+  }
+
+  function openRoutines(target?: RoutineDeepLink) {
+    routineTarget.set(target);
+    navigate("routines");
   }
 
   function openSettings(section: SettingsSectionId = "appearance") {
@@ -536,7 +545,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
               onOpenTaskInChat={openTaskInChat}
               onOpenConversation={selectConversation}
               onOpenTaskPage={openTaskPage}
-              onOpenRoutines={() => navigate("routines")}
+              onOpenRoutines={openRoutines}
             />
           </If>
           <If when={page() === "tasks"}>
@@ -546,7 +555,11 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             />
           </If>
           <If when={page() === "routines"}>
-            <AutomationsPage headerTrailing={headerControls()} />
+            <AutomationsPage
+              headerTrailing={headerControls()}
+              initialTarget={routineTarget()}
+              onConsumeTarget={() => routineTarget.set(undefined)}
+            />
           </If>
           <If when={page() === "plugins"}>
             <View style={{ ...grow, backgroundColor: c().canvas }}>
@@ -648,6 +661,8 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             }}
           />
         </If>
+
+        <NextTaskRunConfirm />
       </View>
     </NextEditorSkinScope>
   );

@@ -1,9 +1,7 @@
 import type {
   BoardTaskDetail,
-  TaskModelUsage,
   TaskRunUsage,
   TaskTokenTotals,
-  TaskUsageGroup,
   TaskUsageView,
 } from "@eta/client-contracts";
 import type { TextStyle } from "nsh";
@@ -15,6 +13,18 @@ import { ToggleSwitch } from "../../components/toggle-switch";
 import { control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { clock, useHost } from "../../services/host";
+import {
+  runAverageOutputRate as average,
+  formatRunDuration as duration,
+  foldSubtaskUsageRuns,
+  formatRunModelLabel as modelOf,
+  normalizeUsageView,
+  OPEN_RUN_STATUSES as OPEN,
+  ownOnlyUsageView as ownOnly,
+  sumTokenTotals as plus,
+  reportedUsageModels as reported,
+  runDurationMs as took,
+} from "../../shared/task-usage";
 import { reportedTaskTokens } from "../../shared/usage-format";
 import {
   breakdown,
@@ -45,125 +55,6 @@ const columnWidth = {
   rate: 56,
 } as const;
 const headerHeight = 24;
-
-const OPEN = new Set(["queued", "starting", "running"]);
-
-const plus = (a: TaskTokenTotals | null, b: TaskTokenTotals | null) => {
-  if (!b) return a;
-  if (!a) return { ...b };
-  const reasoning =
-    a.reasoning === null && b.reasoning === null
-      ? null
-      : (a.reasoning ?? 0) + (b.reasoning ?? 0);
-  return {
-    input: a.input + b.input,
-    output: a.output + b.output,
-    cacheRead: a.cacheRead + b.cacheRead,
-    cacheWrite: a.cacheWrite + b.cacheWrite,
-    reasoning,
-    total: a.total + b.total,
-  };
-};
-
-/** Normalize unreported all-zero token counters on runs/models/totals to null. */
-function normalizeUsageView(view: TaskUsageView): TaskUsageView {
-  let runsWithoutData = 0;
-  const runs = view.runs.map((run) => {
-    const runTokens = reportedTaskTokens(run.tokens);
-    if (!runTokens) runsWithoutData += 1;
-    return {
-      ...run,
-      tokens: runTokens,
-      models: run.models.map((entry) => ({
-        ...entry,
-        tokens: reportedTaskTokens(entry.tokens),
-      })),
-    };
-  });
-  return {
-    ...view,
-    totals: {
-      ...view.totals,
-      tokens: reportedTaskTokens(view.totals.tokens, view.totals.runs),
-      runsWithoutData,
-    },
-    models: view.models.map((model) => ({
-      ...model,
-      tokens: reportedTaskTokens(model.tokens, model.runs),
-    })),
-    runs,
-  };
-}
-
-/** The view narrowed to the task's own runs: totals and models summed again from them. */
-function ownOnly(view: TaskUsageView, taskId: string): TaskUsageView {
-  const runs = view.runs.filter((run) => run.taskId === taskId);
-  const totals: TaskUsageGroup = { tokens: null, runs: 0, runsWithoutData: 0 };
-  const models = new Map<string, TaskModelUsage>();
-  for (const run of runs) {
-    totals.runs += 1;
-    const runTokens = reportedTaskTokens(run.tokens);
-    if (!runTokens) totals.runsWithoutData += 1;
-    totals.tokens = plus(totals.tokens, runTokens);
-    for (const entry of run.models) {
-      const key = `${entry.provider}\u0000${entry.model}`;
-      const group = models.get(key) ?? {
-        provider: entry.provider,
-        model: entry.model,
-        tokens: null,
-        runs: 0,
-        runsWithoutData: 0,
-      };
-      group.runs += 1;
-      const entryTokens = reportedTaskTokens(entry.tokens);
-      if (!entryTokens) group.runsWithoutData += 1;
-      group.tokens = plus(group.tokens, entryTokens);
-      models.set(key, group);
-    }
-  }
-  return {
-    ...view,
-    includesSubtasks: false,
-    taskIds: [taskId],
-    totals,
-    models: [...models.values()].sort(
-      (a, b) => (b.tokens?.total ?? -1) - (a.tokens?.total ?? -1),
-    ),
-    runs,
-  };
-}
-
-/** Models that reported something; one that only ever answered with nothing is no model to list. */
-const reported = (view: TaskUsageView) =>
-  view.models.filter((model) => model.tokens);
-
-function took(run: TaskRunUsage): number | undefined {
-  if (run.startedAt === null) return undefined;
-  return Math.max(0, (run.finishedAt ?? Date.now()) - run.startedAt);
-}
-
-function duration(ms: number | undefined): string {
-  if (ms === undefined) return "—";
-  const seconds = Math.floor(ms / 1000);
-  return seconds < 60
-    ? `${seconds}s`
-    : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
-}
-
-/** A finished run's output over how long it took, tool time included: an average, not a speed. */
-function average(run: TaskRunUsage): number | undefined {
-  const ms = took(run);
-  // Under a second says nothing about a speed.
-  if (!run.tokens || !ms || ms < 1000 || OPEN.has(run.status)) return undefined;
-  return Math.round((run.tokens.output / (ms / 1000)) * 10) / 10;
-}
-
-const modelOf = (run: TaskRunUsage) => {
-  const first = run.models.find((model) => model.tokens) ?? run.models[0];
-  if (!first) return "—";
-  const more = run.models.filter((model) => model.tokens).length - 1;
-  return more > 0 ? `${first.model} +${more}` : first.model;
-};
 
 export function TaskUsageSection(props: {
   item: BoardTaskDetail;
@@ -487,21 +378,8 @@ function RunsTable(props: {
   const host = useHost();
   const unfolded = signal<string[]>([]);
   /** A parent's runs: a subtask with more than three folds into one line until opened. */
-  const lines = (): { run: TaskRunUsage; folded?: TaskRunUsage[] }[] => {
-    const runs = props.view.runs;
-    if (!props.parent) return runs.map((run) => ({ run }));
-    const count = new Map<string, number>();
-    for (const run of runs)
-      count.set(run.taskId, (count.get(run.taskId) ?? 0) + 1);
-    const seen = new Set<string>();
-    return runs.flatMap((run) => {
-      if ((count.get(run.taskId) ?? 0) <= 3 || unfolded().includes(run.taskId))
-        return [{ run }];
-      if (seen.has(run.taskId)) return [];
-      seen.add(run.taskId);
-      return [{ run, folded: runs.filter((r) => r.taskId === run.taskId) }];
-    });
-  };
+  const lines = () =>
+    foldSubtaskUsageRuns(props.view.runs, props.parent, unfolded());
   const numberOf = (taskId: string) =>
     host.tasks().find((task) => task.id === taskId)?.number ??
     props.item.children?.find((child) => child.taskId === taskId)?.number;

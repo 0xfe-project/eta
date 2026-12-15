@@ -7,7 +7,6 @@ import type {
 import type { TaskPanelSort } from "../../../shared/panel-sort";
 import type { TreeRow } from "../../../shared/panel-tree";
 import { signal, View } from "nsh";
-import { Input } from "nsh/base";
 import { useMutation } from "tanstack-query-nsh";
 import { tasksApi } from "../../../api/domains/tasks";
 import { useTransport } from "../../../api/transport";
@@ -35,22 +34,22 @@ import {
 } from "../../../shared/panel-tree";
 import {
   activeExternalWait,
-  ALL_TASK_STATUSES,
   externalWaitPhase,
   isWatchActive,
   taskBlockReason,
   watchFutureTime,
 } from "../../../shared/task-facts";
+import {
+  confirmNextTaskMove,
+  confirmNextTaskRerun,
+} from "../../../shared/task-run-confirm";
 import { activeTaskRun, nextTaskRunAt } from "../../../shared/task-runs";
 import {
   colors,
   focusRing,
-  fontFamily,
-  Fonts,
   grow,
   isDarkCanvas,
   nextElevation,
-  nextSansFont,
   row,
 } from "../../../shared/theme";
 import {
@@ -65,7 +64,6 @@ import {
 import {
   ArtifactPreviewModal,
   KubaiIcon,
-  Modal,
   NextDetailSkeleton,
   NextEmptyState,
   NextListSkeleton,
@@ -76,13 +74,20 @@ import {
   TaskGlyph,
   WinkfoldAvatar,
 } from "../../ui";
+import {
+  NextTaskDeleteModal,
+  NextTaskEditModal,
+} from "../tasks/task-action-modals";
 import { NextTaskCommentBox } from "../tasks/task-comment-box";
 import { NextTaskDetailModal } from "../tasks/task-detail-modal";
 import { NextTaskQuestions } from "../tasks/task-questions";
+import { NextTaskReturnModal } from "../tasks/task-return-modal";
+import { NextTaskRunConfirm } from "../tasks/task-run-confirm";
 import {
   NextTaskBackgroundList,
   NextTaskLiveRunStrip,
 } from "../tasks/task-run-process";
+import { NextTaskStatusPicker } from "../tasks/task-status-picker";
 import { NextTaskTimeline } from "../tasks/task-thread";
 import { NextProcessModal } from "./process-modal";
 
@@ -96,8 +101,6 @@ const chevronButtonSize = 18;
 // design-value: Legacy PanelTask TaskTopBar height 40px and 600-char goal preview
 const dockedTopBarHeight = 40;
 const goalPreview = 600;
-const editDescMinHeight = 112;
-const editInputFontSize = 13;
 
 function DockedEdgeSection(props: {
   label: string;
@@ -155,14 +158,11 @@ function DockedTaskDetail(props: {
   const host = useHost();
   const transport = useTransport();
   const c = colors();
-  const fonts = Fonts();
   const text = useText();
   const fullGoal = signal(false);
-  const statusPickerOpen = signal(false);
   const actionsOpen = signal(false);
   const editingOpen = signal(false);
-  const editTitle = signal("");
-  const editDesc = signal("");
+  const returning = signal(false);
   const confirmDelete = signal(false);
   const detailModalOpen = signal(false);
   const previewArtifact = signal<
@@ -190,9 +190,6 @@ function DockedTaskDetail(props: {
   const unarchiveMutation = useMutation(() =>
     tasksApi.mutations.unarchive(transport),
   );
-  const deleteMutation = useMutation(() =>
-    tasksApi.mutations.remove(transport),
-  );
   const cancelWatchMutation = useMutation(() =>
     tasksApi.mutations.cancelWatch(transport),
   );
@@ -200,21 +197,41 @@ function DockedTaskDetail(props: {
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
-  function updateStatus(nextStatus: BoardTaskStatus) {
-    statusPickerOpen.set(false);
-    updateMutation.mutate({ taskId: props.taskId, status: nextStatus });
+  async function updateStatus(nextStatus: BoardTaskStatus) {
+    const currentTask = detail() ?? summary();
+    if (!currentTask || currentTask.status === nextStatus) return;
+    const execId = taskExecutorId(currentTask);
+    const executorName = execId
+      ? (host.agent(execId)?.name ?? execId)
+      : uiText("theExecutor");
+    const res = await confirmNextTaskMove({
+      host,
+      task: currentTask,
+      targetStatus: nextStatus,
+      targetStatusLabel: taskStatusLabel(nextStatus),
+      executorName,
+    });
+    if (!res.confirmed) return;
+    updateMutation.mutate({
+      taskId: props.taskId,
+      status: nextStatus,
+      ...res.choices,
+    });
   }
 
-  function saveEdit() {
-    const title = editTitle().trim();
-    const description = editDesc().trim();
-    if (!title) return;
-    editingOpen.set(false);
-    updateMutation.mutate({ taskId: props.taskId, title, description });
-  }
-
-  function rerunTask() {
+  async function rerunTask() {
     actionsOpen.set(false);
+    const currentTask = detail() ?? summary();
+    if (!currentTask) return;
+    const execId = taskExecutorId(currentTask);
+    const executorName = execId
+      ? (host.agent(execId)?.name ?? execId)
+      : uiText("theExecutor");
+    const ok = await confirmNextTaskRerun({
+      task: currentTask,
+      executorName,
+    });
+    if (!ok) return;
     rerunMutation.mutate({ taskId: props.taskId });
   }
 
@@ -235,16 +252,6 @@ function DockedTaskDetail(props: {
         taskId: props.taskId,
         stopRuns: false,
       });
-      props.onBack();
-    } catch {
-      // Global errorPolicy routes wire/server failures through MutationCache.
-    }
-  }
-
-  async function deleteTask() {
-    try {
-      await deleteMutation.mutateAsync({ taskId: props.taskId });
-      confirmDelete.set(false);
       props.onBack();
     } catch {
       // Global errorPolicy routes wire/server failures through MutationCache.
@@ -393,82 +400,14 @@ function DockedTaskDetail(props: {
               </View>
 
               <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-                <NextPopover
-                  open={statusPickerOpen()}
-                  onOpenChange={statusPickerOpen.set}
-                  popupStyle={{ padding: space[4] }}
-                  trigger={
-                    <View
-                      testID="next-docked-status-btn"
-                      role="button"
-                      accessibilityLabel={taskStatusLabel(item().status)}
-                      accessibilityState={{ expanded: statusPickerOpen() }}
-                      hoverStyle={{ backgroundColor: el().cardHover }}
-                      focusVisibleStyle={focusRing(c())}
-                      style={{
-                        ...row,
-                        gap: space[4],
-                        height: control.sm,
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.md,
-                        ...el().cardStyle,
-                        cursor: "pointer",
-                      }}
-                    >
-                      <TaskGlyph status={item().status} />
-                      <NextText variant="caption" weight={weight.medium}>
-                        {taskStatusLabel(item().status)}
-                      </NextText>
-                      <KubaiIcon name="down" sm tone="faint" />
-                    </View>
-                  }
-                >
-                  <View
-                    testID="next-docked-status-picker"
-                    style={{ gap: space[2] }}
-                  >
-                    <Each of={ALL_TASK_STATUSES}>
-                      {(st) => (
-                        <View
-                          testID={`next-docked-status-${st()}`}
-                          role="button"
-                          onPress={() => void updateStatus(st())}
-                          hoverStyle={{
-                            backgroundColor: nextElevation(c()).cardHover,
-                          }}
-                          style={{
-                            ...row,
-                            justifyContent: "space-between",
-                            gap: space[8],
-                            paddingVertical: space[4],
-                            paddingHorizontal: space[8],
-                            borderRadius: radius.sm,
-                            backgroundColor:
-                              item().status === st()
-                                ? nextElevation(c()).cardActive
-                                : "transparent",
-                            cursor: "pointer",
-                          }}
-                        >
-                          <View style={{ ...row, gap: space[8] }}>
-                            <TaskGlyph status={st()} />
-                            <NextText variant="caption" weight={weight.medium}>
-                              {taskStatusLabel(st())}
-                            </NextText>
-                          </View>
-                          <View
-                            style={{
-                              opacity: item().status === st() ? 1 : 0,
-                              flexShrink: 0,
-                            }}
-                          >
-                            <KubaiIcon name="check" sm />
-                          </View>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
-                </NextPopover>
+                <NextTaskStatusPicker
+                  status={item().status}
+                  onSelectStatus={updateStatus}
+                  buttonTestID="next-docked-status-btn"
+                  popoverTestID="next-docked-status-picker"
+                  optionTestIdPrefix="next-docked-status-"
+                  variant="card"
+                />
 
                 <NextPopover
                   open={actionsOpen()}
@@ -504,8 +443,6 @@ function DockedTaskDetail(props: {
                       role="button"
                       onPress={() => {
                         actionsOpen.set(false);
-                        editTitle.set(item().title);
-                        editDesc.set(item().description ?? "");
                         editingOpen.set(true);
                       }}
                       hoverStyle={{
@@ -520,6 +457,30 @@ function DockedTaskDetail(props: {
                     >
                       <NextText variant="caption">{text("nextEdit")}</NextText>
                     </View>
+
+                    <If when={item().status === "in_review"}>
+                      <View
+                        testID="next-docked-action-return"
+                        role="button"
+                        onPress={() => {
+                          actionsOpen.set(false);
+                          returning.set(true);
+                        }}
+                        hoverStyle={{
+                          backgroundColor: nextElevation(c()).cardHover,
+                        }}
+                        style={{
+                          paddingVertical: space[4],
+                          paddingHorizontal: space[8],
+                          borderRadius: radius.sm,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <NextText variant="caption">
+                          {uiText("sendBack")}
+                        </NextText>
+                      </View>
+                    </If>
 
                     <If
                       when={activeRuns().length > 0}
@@ -1003,143 +964,31 @@ function DockedTaskDetail(props: {
               />
             </View>
 
-            {/* Edit Task Modal */}
-            <If when={editingOpen()}>
-              <Modal
-                title={text("nextEdit")}
-                onClose={() => editingOpen.set(false)}
-                footer={
-                  <View
-                    style={{
-                      ...row,
-                      justifyContent: "flex-end",
-                      gap: space[8],
-                    }}
-                  >
-                    <View
-                      role="button"
-                      onPress={() => editingOpen.set(false)}
-                      style={{
-                        paddingVertical: space[4],
-                        paddingHorizontal: space[12],
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText variant="caption" tone="mutedInk">
-                        {text("nextCancel")}
-                      </NextText>
-                    </View>
-                    <View
-                      testID="next-docked-edit-save"
-                      role="button"
-                      onPress={() => void saveEdit()}
-                      style={{
-                        paddingVertical: space[4],
-                        paddingHorizontal: space[12],
-                        borderRadius: radius.md,
-                        backgroundColor: c().button,
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText
-                        variant="caption"
-                        tone="buttonInk"
-                        weight={weight.strong}
-                      >
-                        {text("nextSave")}
-                      </NextText>
-                    </View>
-                  </View>
-                }
-              >
-                <View style={{ gap: space[12] }}>
-                  <Input
-                    testID="next-docked-edit-title"
-                    value={editTitle()}
-                    onChange={({ value }) => editTitle.set(value)}
-                    style={{
-                      height: control.md,
-                      paddingHorizontal: space[8],
-                      borderRadius: radius.md,
-                      backgroundColor: nextElevation(c()).input,
-                      fontFamily: fontFamily(fonts().interface, nextSansFont),
-                      fontSize: editInputFontSize,
-                      color: c().ink,
-                    }}
-                  />
-                  <Input
-                    testID="next-docked-edit-desc"
-                    value={editDesc()}
-                    onChange={({ value }) => editDesc.set(value)}
-                    multiline
-                    style={{
-                      minHeight: editDescMinHeight,
-                      padding: space[8],
-                      borderRadius: radius.md,
-                      backgroundColor: nextElevation(c()).input,
-                      fontFamily: fontFamily(fonts().interface, nextSansFont),
-                      fontSize: editInputFontSize,
-                      color: c().ink,
-                    }}
-                  />
-                </View>
-              </Modal>
-            </If>
+            {/* Shared Edit Task Modal */}
+            <NextTaskEditModal
+              task={item()}
+              open={editingOpen()}
+              onClose={() => editingOpen.set(false)}
+              titleTestID="next-docked-edit-title"
+              descTestID="next-docked-edit-desc"
+              saveTestID="next-docked-edit-save"
+            />
 
-            {/* Delete Confirmation Modal */}
-            <If when={confirmDelete()}>
-              <Modal
-                title={text("nextDeleteTask")}
-                onClose={() => confirmDelete.set(false)}
-                footer={
-                  <View
-                    style={{
-                      ...row,
-                      justifyContent: "flex-end",
-                      gap: space[8],
-                    }}
-                  >
-                    <View
-                      role="button"
-                      onPress={() => confirmDelete.set(false)}
-                      style={{
-                        paddingVertical: space[4],
-                        paddingHorizontal: space[12],
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText variant="caption" tone="mutedInk">
-                        {text("nextCancel")}
-                      </NextText>
-                    </View>
-                    <View
-                      testID="next-docked-confirm-delete"
-                      role="button"
-                      onPress={() => void deleteTask()}
-                      style={{
-                        paddingVertical: space[4],
-                        paddingHorizontal: space[12],
-                        borderRadius: radius.md,
-                        backgroundColor: c().red,
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText
-                        variant="caption"
-                        tone="buttonInk"
-                        weight={weight.strong}
-                      >
-                        {text("nextConfirmDeleteAction")}
-                      </NextText>
-                    </View>
-                  </View>
-                }
-              >
-                <NextText variant="small" tone="mutedInk">
-                  {text("nextDeleteConfirm")}
-                </NextText>
-              </Modal>
-            </If>
+            {/* Shared Delete Confirmation Modal */}
+            <NextTaskDeleteModal
+              task={item()}
+              open={confirmDelete()}
+              onClose={() => confirmDelete.set(false)}
+              onDeleted={props.onBack}
+              confirmTestID="next-docked-confirm-delete"
+            />
+
+            {/* Shared Return / Rework Modal */}
+            <NextTaskReturnModal
+              task={item()}
+              open={returning()}
+              onClose={() => returning.set(false)}
+            />
 
             {/* Details Modal */}
             <If when={detailModalOpen()}>
@@ -1743,6 +1592,8 @@ export function NextTasksTab(props: {
           />
         )}
       </If>
+
+      <NextTaskRunConfirm />
     </View>
   );
 }

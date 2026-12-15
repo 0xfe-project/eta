@@ -18,6 +18,7 @@ import globeIcon from "kubai-icons/duotone/icons/globe";
 import infoIcon from "kubai-icons/duotone/icons/info";
 import linkIcon from "kubai-icons/duotone/icons/link";
 import listChecksIcon from "kubai-icons/duotone/icons/list-checks";
+import lockIcon from "kubai-icons/duotone/icons/lock";
 import messageCircleIcon from "kubai-icons/duotone/icons/message-circle";
 import monitorIcon from "kubai-icons/duotone/icons/monitor";
 import moreHorizontalIcon from "kubai-icons/duotone/icons/more-horizontal";
@@ -36,6 +37,7 @@ import stopIcon from "kubai-icons/duotone/icons/stop";
 import terminalIcon from "kubai-icons/duotone/icons/terminal";
 import triangleAlertIcon from "kubai-icons/duotone/icons/triangle-alert";
 import usersIcon from "kubai-icons/duotone/icons/users";
+import workflowIcon from "kubai-icons/duotone/icons/workflow";
 import zapIcon from "kubai-icons/duotone/icons/zap";
 import zoomInIcon from "kubai-icons/duotone/icons/zoom-in";
 import zoomOutIcon from "kubai-icons/duotone/icons/zoom-out";
@@ -64,6 +66,7 @@ import infoLineIcon from "kubai-icons/line/icons/info";
 import linkLineIcon from "kubai-icons/line/icons/link";
 import listChecksLineIcon from "kubai-icons/line/icons/list-checks";
 import loaderCircleIcon from "kubai-icons/line/icons/loader-circle";
+import lockLineIcon from "kubai-icons/line/icons/lock";
 import messageCircleLineIcon from "kubai-icons/line/icons/message-circle";
 import monitorLineIcon from "kubai-icons/line/icons/monitor";
 import moreHorizontalLineIcon from "kubai-icons/line/icons/more-horizontal";
@@ -84,6 +87,7 @@ import stopLineIcon from "kubai-icons/line/icons/stop";
 import terminalLineIcon from "kubai-icons/line/icons/terminal";
 import triangleAlertLineIcon from "kubai-icons/line/icons/triangle-alert";
 import usersLineIcon from "kubai-icons/line/icons/users";
+import workflowLineIcon from "kubai-icons/line/icons/workflow";
 import xIcon from "kubai-icons/line/icons/x";
 import zapLineIcon from "kubai-icons/line/icons/zap";
 import zoomInLineIcon from "kubai-icons/line/icons/zoom-in";
@@ -415,6 +419,18 @@ const KUBAI_SPECS = {
     data: gitBranchIcon as KubaiIconData,
     lineData: gitBranchLineIcon as KubaiIconData,
     hue: { token: "green" },
+  },
+  lock: {
+    kind: "duo",
+    data: lockIcon as KubaiIconData,
+    lineData: lockLineIcon as KubaiIconData,
+    hue: { token: "warning" },
+  },
+  workflow: {
+    kind: "duo",
+    data: workflowIcon as KubaiIconData,
+    lineData: workflowLineIcon as KubaiIconData,
+    hue: { token: "blue" },
   },
 } satisfies Record<string, KubaiSpec>;
 

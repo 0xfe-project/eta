@@ -3,7 +3,6 @@ export {
   dependentsOf,
   externalWaitPhase,
   isWaiting,
-  planLevels,
   runningFor,
   standaloneDependencyChains,
   stepOf,

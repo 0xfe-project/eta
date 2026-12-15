@@ -332,7 +332,16 @@ export function taskWhen(at: number) {
 
 export type TaskFilterTab = "all" | "in_progress" | "in_review" | "blocked";
 export type TaskGroupBy = "status" | "parent";
-export type TaskViewMode = "list" | "board";
+export type TaskViewMode = "list" | "board" | "plan";
+
+/** Whether a card in the Board view can be dragged to another status column. */
+export function canDragBoardTask(
+  task: Pick<BoardTaskView, "id" | "archivedAt">,
+  allTasks: readonly Pick<BoardTaskView, "parentId">[],
+): boolean {
+  if (task.archivedAt) return false;
+  return !allTasks.some((candidate) => candidate.parentId === task.id);
+}
 
 export interface TaskDisplayProps {
   run: boolean;

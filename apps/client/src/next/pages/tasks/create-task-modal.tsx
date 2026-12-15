@@ -55,6 +55,8 @@ export function CreateTaskModal(props: {
   initialStatus?: BoardTaskStatus;
   initialParentId?: string;
   initialConversationId?: string;
+  initialDependsOn?: string[];
+  testID?: string;
   onClose: () => void;
   onCreated: (taskId: string) => void;
 }) {
@@ -73,7 +75,7 @@ export function CreateTaskModal(props: {
   );
   const workspaceMode = signal<TaskWorkspaceMode>("worktree");
   const baseBranch = signal("");
-  const dependsOn = signal<string[]>([]);
+  const dependsOn = signal<string[]>(props.initialDependsOn ?? []);
   const saving = signal(false);
 
   const openPicker = signal<"conv" | "agent" | "parent" | "deps" | null>(null);
@@ -190,7 +192,7 @@ export function CreateTaskModal(props: {
 
   return (
     <Modal
-      testID="next-tasks-new-modal"
+      testID={props.testID ?? "next-tasks-new-modal"}
       title={
         props.initialParentId ? text("nextAddSubtask") : text("nextNewTask")
       }

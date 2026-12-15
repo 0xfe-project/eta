@@ -5,6 +5,7 @@ import type {
 } from "@eta/client-contracts";
 import type { Accessor, JSX } from "nsh";
 import type { TextVariant } from "../../components";
+import type { PlanGraph as Plan } from "../../shared/task-plan";
 import type { StandalonePlanChain } from "./facts";
 import { computed, Image, Scroll, signal, View } from "nsh";
 import {
@@ -27,11 +28,15 @@ import { foldNext } from "../../components/motion";
 import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import {
+  lastPlanStepIds as lastStep,
+  buildPlanGraph as planGraph,
+  planStepsRemaining as stepsToGo,
+} from "../../shared/task-plan";
 import { taskDropZones } from "./drag";
 import {
   dependentsOf,
   isWaiting,
-  planLevels,
   runningFor,
   standaloneDependencyChains,
   taskDay,
@@ -108,36 +113,6 @@ function tabletSize(cardWidth: number) {
 const isTablet = (variant: keyof typeof sizes) =>
   variant === "tabletPage" || variant === "tabletDetail";
 
-function planGraph(all: BoardTaskView[]) {
-  const tasks = all
-    .filter((task) => task.status !== "cancelled")
-    .sort((a, b) => a.number - b.number);
-  const { levels, parents } = planLevels(tasks);
-  const columns: BoardTaskView[][] = [];
-  for (const task of tasks)
-    (columns[levels.get(task.id) ?? 0] ??= []).push(task);
-  const critical = new Set<string>();
-  let last = columns.at(-1)?.[0]?.id;
-  while (last && !critical.has(last)) {
-    critical.add(last);
-    last = parents.get(last);
-  }
-  // What the drawing depends on: which task is in which step, how far each is, and what it waits for.
-  const shape = columns
-    .map((column) =>
-      column
-        .map(
-          (task) =>
-            `${task.id}:${task.status}:${(task.dependsOn ?? []).map((edge) => edge.taskId).join(",")}`,
-        )
-        .join(" "),
-    )
-    .join("|");
-  return { columns, critical, parents, shape };
-}
-
-type Plan = ReturnType<typeof planGraph>;
-
 /**
  * A plan's graph, built again when its tasks are, but only passed on when its shape changed: the
  * host sends every task anew whenever any of them moves (a running task's tokens, every few
@@ -148,25 +123,6 @@ function createPlan(tasks: () => BoardTaskView[]): Accessor<Plan> {
   return computed(() => planGraph(tasks()), {
     equals: (previous, next) => previous.shape === next.shape,
   });
-}
-
-/** The tasks of the plan that are not cancelled in its last step, for a step added after it. */
-function lastStep(plan: Plan) {
-  return (
-    plan.columns
-      .at(-1)
-      ?.filter((task) => task.status !== "cancelled")
-      .map((task) => task.id) ?? []
-  );
-}
-
-/** How many of a plan's steps still have something not done. */
-function stepsToGo(plan: Plan) {
-  return plan.columns.filter((column) =>
-    column.some(
-      (task) => task.status !== "done" && task.status !== "cancelled",
-    ),
-  ).length;
 }
 
 /** Tasks laid out by step, one column per step, with the waits between them drawn as curves. */
