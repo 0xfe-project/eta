@@ -122,6 +122,7 @@ export {
   type DiscoveryOptions,
   type DiscoveryResult,
 } from "./providers/discovery";
+export { createModels } from "./providers/models-registry";
 export {
   buildModels,
   type BuildModelsResult,

@@ -7,13 +7,11 @@
  * providers go on answering for everything that is not `llm`. Subscription credentials stay here,
  * in the primary: a daemon asks the primary to generate, and the primary calls the gateway.
  */
-import type { MutableModels } from "@earendil-works/pi-ai";
-import type { KernelModels } from "@eta/core";
+import type { KernelModels, MutableModels } from "@eta/core";
 import type { EtaModelConfig } from "@eta/server";
 import type { CatalogModel } from "./gateway";
-import { createModels } from "@earendil-works/pi-ai";
 import { LLM_PROVIDER_ID } from "@eta/client-contracts";
-import { buildProvider } from "@eta/server";
+import { buildProvider, createModels } from "@eta/server";
 
 /** The effort levels a model config can name; the gateway's own words outside it are dropped. */
 const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;

@@ -19,7 +19,6 @@
     "lint": "eslint --cache --cache-location node_modules/.cache/eslint ."
   },
   "dependencies": {
-    "@earendil-works/pi-ai": "0.85.1",
     "@eta/core": "*",
     "@eta/ssh": "*",
     "cordis": "4.0.0-rc.10",

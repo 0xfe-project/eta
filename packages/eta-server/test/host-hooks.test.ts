@@ -7,8 +7,7 @@
  * tool, the middleware sees the call, the observer sees the question, and the meta file keeps the
  * ids across a reopen.
  */
-import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { KernelTool } from "@eta/core";
+import type { AssistantMessage, KernelTool } from "@eta/core";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

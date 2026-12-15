@@ -1,3 +1,4 @@
+import type { RunMessageUsage, TokenCounts } from "@eta/client-contracts";
 /**
  * Counting every generation.
  *
@@ -12,8 +13,7 @@
  * should answer.) The session's meta says which agent and conversation it was opened for; a
  * routine's run has neither, and the routine is found from the session's directory.
  */
-import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { RunMessageUsage, TokenCounts } from "@eta/client-contracts";
+import type { AssistantMessage } from "@eta/core";
 import type { SessionMeta } from "@eta/server";
 import type { UsageEntry } from "./store";
 import { sessionTokenTotal } from "@eta/core";

@@ -1,4 +1,3 @@
-import type { AssistantMessage } from "@earendil-works/pi-ai";
 /**
  * Chat channels: a Telegram bot's direct messages written into a conversation. Everything runs
  * against a fake Bot API (a `fetch` that answers `getMe` and `getUpdates` like Telegram does),
@@ -44,6 +43,7 @@ import type {
   ChannelView,
   MessageView,
 } from "@eta/client-contracts";
+import type { AssistantMessage } from "@eta/core";
 import type { ChannelFetch } from "../src/channels/service";
 import type { ChannelsTuning } from "../src/product";
 import { Buffer } from "node:buffer";

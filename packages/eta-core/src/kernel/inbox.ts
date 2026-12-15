@@ -1,3 +1,4 @@
+import type { QueueMode } from "../types/config";
 /**
  * The inbox — how the outside world reaches the turn loop (REFACTOR.md §2.5,
  * ported from eta-agent's lane inbox + selectAcceptedInbox + planBoundaryInbox).
@@ -12,8 +13,7 @@
  * Both queue modes (`all` / `one-at-a-time`) apply per kind, so a user can
  * keep several follow-ups in reserve while steering takes effect immediately.
  */
-import type { ImageContent } from "@earendil-works/pi-ai";
-import type { QueueMode } from "../types/config";
+import type { ImageContent } from "../types/llm";
 import type { AgentMessage } from "../types/messages";
 
 export type QueueKind = "steer" | "followUp" | "nextRun";

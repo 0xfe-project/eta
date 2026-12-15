@@ -7,8 +7,7 @@
  * afterwards. Before this, "restart" was four hand-wired steps in a test and
  * nothing in the library.
  */
-import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { KernelConfig } from "@eta/core";
+import type { AssistantMessage, KernelConfig } from "@eta/core";
 import type { MergeEntry, NewEntry } from "@eta/core/session";
 import type { StorageService } from "@eta/core/storage";
 import { SessionLog } from "@eta/core/session";

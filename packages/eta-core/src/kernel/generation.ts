@@ -1,3 +1,4 @@
+import type { Emit } from "../types/events";
 /**
  * One assistant generation, with everything that can go wrong on the way
  * (REFACTOR.md §2.4 step 3).
@@ -19,23 +20,22 @@ import type {
   Api,
   AssistantMessage,
   AssistantMessageEvent,
-  AssistantMessageEventStream,
+  AssistantMessageEventStreamLike as AssistantMessageEventStream,
   Context,
   Model,
   SimpleStreamOptions,
-} from "@earendil-works/pi-ai";
-import type { Emit } from "../types/events";
+} from "../types/llm";
 import type { AgentMessage, ThinkingLevel } from "../types/messages";
 import type { RunFailure } from "./failure";
 import type { KernelModels } from "./providers";
 import type { AgentRetryPolicy } from "./retry";
-import { isContextOverflow, isRecoverableLength } from "@earendil-works/pi-ai";
 import {
   AssistantStreamError,
   consumeInterruptibleStream,
   STOP_STREAM,
 } from "./assistant";
 import { classifyFailure, describeFailure } from "./failure";
+import { isContextOverflow, isRecoverableLength } from "./overflow";
 import { reasoningOption } from "./providers";
 import {
   normalizedRetryPolicy,

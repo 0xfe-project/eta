@@ -12,8 +12,12 @@
  * Nothing here summarizes: the model call belongs to the summarizer plugin.
  */
 
-import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
-import type { AgentMessage, CompactionSettings } from "@eta/core";
+import type {
+  AgentMessage,
+  AssistantMessage,
+  CompactionSettings,
+  Usage,
+} from "@eta/core";
 import type { Entry, MessageEntry } from "@eta/core/session";
 
 /**

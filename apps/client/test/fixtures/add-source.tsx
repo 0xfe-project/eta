@@ -86,7 +86,11 @@ function Fixture() {
     if (target === "providers" && action === "discover") {
       if (input.baseUrl === "http://down/v1")
         throw new WireError("server", "discovery_network");
-      if (!input.kind!.startsWith("openai-") && input.apiKey !== "sk-good")
+      if (
+        !input.kind!.startsWith("openai-") &&
+        input.kind !== "anthropic-messages" &&
+        input.apiKey !== "sk-good"
+      )
         throw new WireError("server", "discovery_http_401");
       return {
         models: [
@@ -103,7 +107,7 @@ function Fixture() {
           {
             id: "beta-msg",
             name: "Beta Messages",
-            protocol: "@ai-sdk/anthropic",
+            protocol: "@ai-sdk/google",
             reason: "protocol",
           },
         ],

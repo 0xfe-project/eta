@@ -166,8 +166,17 @@ describe("discovering OpenCode models from models.dev", () => {
       "@ai-sdk/google": 11,
       "@ai-sdk/mistral": 1,
     });
+    // @ai-sdk/anthropic is now a supported protocol, so Zen's Claude models are only
+    // excluded because OpenCode serves them on /inference/anthropic/v1 (different endpoint).
     expect(
-      found.unsupported!.every((model) => model.reason === "protocol"),
+      found
+        .unsupported!.filter((model) => model.protocol === "@ai-sdk/anthropic")
+        .every((model) => model.reason === "endpoint"),
+    ).toBe(true);
+    expect(
+      found
+        .unsupported!.filter((model) => model.protocol !== "@ai-sdk/anthropic")
+        .every((model) => model.reason === "protocol"),
     ).toBe(true);
     // Nothing goes missing: every listed model is either offered or explained.
     expect(found.models.length + found.unsupported!.length).toBe(
@@ -194,6 +203,11 @@ describe("discovering OpenCode models from models.dev", () => {
       "@ai-sdk/anthropic": 6,
       "@ai-sdk/google": 2,
     });
+    expect(
+      found
+        .unsupported!.filter((model) => model.protocol === "@ai-sdk/anthropic")
+        .every((model) => model.reason === "endpoint"),
+    ).toBe(true);
     expect(found.models.filter((model) => !model.deprecated)).toHaveLength(26);
     expect(
       found.models.find((model) => model.id === "deepseek-v4-pro"),
@@ -304,19 +318,15 @@ describe("running OpenCode models", () => {
         ["kimi-k3.1-pro", "openai-completions", GO.baseUrl],
       ],
     );
-    // DeepSeek behind the gateway still needs its own thinking format, which pi-ai knows.
-    expect(models[0]?.compat).toMatchObject({
-      thinkingFormat: "deepseek",
-      requiresReasoningContentOnAssistantMessages: true,
-      supportsStrictMode: false,
-    });
-    // A model pi-ai does not know yet gets the gateway's common settings.
-    expect(models[2]?.compat).toEqual({
+    // Gateway models get the gateway's common settings without a built-in pi-ai catalog.
+    const gatewayCompat = {
       supportsStore: false,
       supportsDeveloperRole: false,
       maxTokensField: "max_tokens",
       supportsStrictMode: false,
-    });
+    };
+    expect(models[0]?.compat).toEqual(gatewayCompat);
+    expect(models[2]?.compat).toEqual(gatewayCompat);
     expect(models[1]?.thinkingLevelMap).toMatchObject({
       off: "none",
       high: "high",

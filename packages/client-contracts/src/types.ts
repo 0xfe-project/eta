@@ -243,7 +243,10 @@ export interface ModelCapabilities {
  * models over Chat Completions and others over Responses from the same endpoint). Absent means
  * the provider kind's own protocol.
  */
-export type ModelApi = "openai-completions" | "openai-responses";
+export type ModelApi =
+  | "openai-completions"
+  | "openai-responses"
+  | "anthropic-messages";
 
 export interface EtaModelConfig extends ModelCapabilities {
   id: string;

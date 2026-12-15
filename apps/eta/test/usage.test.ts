@@ -1,14 +1,14 @@
-/**
- * Usage: every generation a session makes is counted with the agent and conversation it was made
- * for, the sums are reads of those rows, and nothing older than thirty days is kept.
- */
-import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type {
   AgentUsage,
   UsageQueryResult,
   UsageSections,
   UsageSubscriptionsResult,
 } from "@eta/client-contracts";
+/**
+ * Usage: every generation a session makes is counted with the agent and conversation it was made
+ * for, the sums are reads of those rows, and nothing older than thirty days is kept.
+ */
+import type { AssistantMessage } from "@eta/core";
 import type { UsageEntry } from "../src/usage/store";
 import type { World } from "./support/world";
 import { USAGE_WINDOWS } from "@eta/client-contracts";
