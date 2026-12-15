@@ -24,8 +24,8 @@ export interface PlatformPromptInfo {
   mcpServers?: readonly string[];
   /**
    * The tools the model is given in this session, by name. When provided, board-tool guidance
-   * (`draft_task`, `create_task`, `update_task`, `comment_task`, `finish_task`, and the
-   * `comment_task` `wake: false` note) is gated on the tools present, while omitting `tools`
+   * (`draft_task`, `create_task`, `create_subtask`, `update_task`, `comment_task`, `finish_task`,
+   * and the `comment_task` `wake: false` note) is gated on the tools present, while omitting `tools`
    * preserves all board guidance for backward compatibility. The paragraphs on artifacts and
    * `wait_external` are only written when `publish_artifact` / `wait_external` are among them;
    * absent means none.
@@ -68,6 +68,9 @@ const draftRule = (steps: boolean): string =>
 const STEP_LINE =
   "A step is one line of the plan this session keeps for itself: what you are doing now and in what order. `create_step`, `list_steps`, `get_step`, `update_step` and `delete_step` work on it. Nobody else sees it, nothing runs it, and it ends with the session.";
 
+const TASK_ASSIGNEE_RULE =
+  "Each task runs in its own isolated session and worktree, so a single agent can run multiple tasks concurrently in parallel. Choose `assignee` by capability, specialty, and model fit — not by load-balancing, round-robining, or avoiding an agent that already has a running task. Serial dependency chains and stacked PRs should normally stay with a single best-fit owner.";
+
 function formatToolList(names: readonly string[]): string {
   const quoted = names.map((name) => `\`${name}\``);
   if (quoted.length <= 1) return quoted[0] ?? "";
@@ -83,11 +86,14 @@ function formatToolList(names: readonly string[]): string {
 function platformBoardLines(tools?: readonly string[]): string[] {
   const hasDraft = tools === undefined || tools.includes("draft_task");
   const hasCreate = tools === undefined || tools.includes("create_task");
+  const hasCreateSubtask =
+    tools !== undefined && tools.includes("create_subtask");
   const hasComment = tools === undefined || tools.includes("comment_task");
   const actTools = (
     ["update_task", "comment_task", "finish_task"] as const
   ).filter((name) => tools === undefined || tools.includes(name));
-  if (!hasDraft && !hasCreate && actTools.length === 0) return [];
+  if (!hasDraft && !hasCreate && !hasCreateSubtask && actTools.length === 0)
+    return [];
   const lines: string[] = [];
   if (hasCreate && actTools.length > 0)
     lines.push(
@@ -113,6 +119,9 @@ function platformBoardLines(tools?: readonly string[]): string[] {
     lines.push(
       "- In a group, you may draft or create tasks for yourself or assign them to another member of the same group (never Captain). Captain dispatches tracked board tasks through its own tool; when Captain speaks in a group chat, respond or coordinate as asked.",
     );
+  }
+  if (hasDraft || hasCreate || hasCreateSubtask) {
+    lines.push(`- ${TASK_ASSIGNEE_RULE}`);
   }
   if (hasComment)
     lines.push(
@@ -269,12 +278,16 @@ export function renderRuntimePlatformBlock(
     ? [
         `- ${BOARD_TASK} \`create_task\` puts one there; \`update_task\` and \`comment_task\` act on it.`,
         `- ${draftRule(false)} The file and shell tools your runtime gives you do not change that: being able to make the edit yourself is no reason to make it in chat. Reading, looking things up, explaining and checking a command or two stay in chat.`,
+        `- ${TASK_ASSIGNEE_RULE}`,
         "- Group vs. task boundary: discussions, decisions, and acceptance reviews stay in the group; execution logs and work output stay on the task. When commenting on a task via `comment_task`, pass `wake: false` (or say it in the group) for approvals or acknowledgements — leave `wake` unset only when asking the executor for rework.",
         "- These tools are eta's, served to your runtime over MCP. It may list them under a prefix (`mcp__eta__draft_task`) or load them on demand, so look them up before you decide you do not have them.",
       ]
     : info.tools.includes("comment_task")
       ? [
           `- ${BOARD_TASK} This session is one of those: do what it was given here, and report on the task. It needs no draft.`,
+          ...(info.tools.includes("create_subtask")
+            ? [`- ${TASK_ASSIGNEE_RULE}`]
+            : []),
         ]
       : [];
   const artifacts = artifactLines(info.tools);

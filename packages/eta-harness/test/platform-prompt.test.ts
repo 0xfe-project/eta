@@ -141,6 +141,8 @@ describe("the board rules an eta session reads", () => {
       "comment_task",
       "finish_task",
       "wake: false",
+      "round-robining",
+      "isolated session and worktree",
     ])
       expect(text).not.toContain(token);
   });
@@ -156,6 +158,15 @@ describe("the board rules an eta session reads", () => {
     );
     expect(text).toContain("`draft_task`");
     expect(text).toContain("`wake: false`");
+    expect(text).toContain("isolated session and worktree");
+    expect(text).toContain(
+      "a single agent can run multiple tasks concurrently in parallel",
+    );
+    expect(text).toContain("capability, specialty, and model fit");
+    expect(text).toContain("not by load-balancing, round-robining");
+    expect(text).toContain(
+      "Serial dependency chains and stacked PRs should normally stay with a single best-fit owner",
+    );
     expect(text).not.toContain("finish_task");
   });
 
@@ -171,6 +182,25 @@ describe("the board rules an eta session reads", () => {
     expect(text).toContain("`wake: false`");
     expect(text).not.toContain("draft_task");
     expect(text).not.toContain("create_task");
+    expect(text).not.toContain("round-robining");
+  });
+
+  it("includes parallel per-agent assignee guidance in a task-run toolset with create_subtask", () => {
+    const text = renderPlatformBlock({
+      ...base,
+      memoryExists: true,
+      tools: ["update_task", "comment_task", "finish_task", "create_subtask"],
+    });
+    expect(text).toContain("isolated session and worktree");
+    expect(text).toContain(
+      "a single agent can run multiple tasks concurrently in parallel",
+    );
+    expect(text).toContain("not by load-balancing, round-robining");
+    expect(text).toContain(
+      "Serial dependency chains and stacked PRs should normally stay with a single best-fit owner",
+    );
+    expect(text).not.toContain("draft_task");
+    expect(text).not.toContain("create_task");
   });
 
   it("omits the wake: false commenting note when comment_task is absent", () => {
@@ -181,10 +211,27 @@ describe("the board rules an eta session reads", () => {
     });
     expect(text).toContain("`create_task` puts one there.\n");
     expect(text).toContain("`draft_task`");
+    expect(text).toContain("isolated session and worktree");
+    expect(text).toContain(
+      "a single agent can run multiple tasks concurrently in parallel",
+    );
     expect(text).not.toContain("comment_task");
     expect(text).not.toContain("update_task");
     expect(text).not.toContain("finish_task");
     expect(text).not.toContain("wake: false");
+  });
+
+  it("includes parallel per-agent assignee guidance when tools are omitted", () => {
+    const text = renderPlatformBlock({ ...base, memoryExists: true });
+    expect(text).toContain("isolated session and worktree");
+    expect(text).toContain(
+      "a single agent can run multiple tasks concurrently in parallel",
+    );
+    expect(text).toContain("capability, specialty, and model fit");
+    expect(text).toContain("avoiding an agent that already has a running task");
+    expect(text).toContain(
+      "Serial dependency chains and stacked PRs should normally stay with a single best-fit owner",
+    );
   });
 });
 
@@ -206,6 +253,15 @@ describe("the runtime briefing", () => {
     expect(text).toContain(
       "takes more than a couple of tool rounds is not chat work. Propose it with `draft_task` and let the user confirm it. `create_task` is not a shortcut around that: draft first, then create.",
     );
+    expect(text).toContain("isolated session and worktree");
+    expect(text).toContain(
+      "a single agent can run multiple tasks concurrently in parallel",
+    );
+    expect(text).toContain("capability, specialty, and model fit");
+    expect(text).toContain("not by load-balancing, round-robining");
+    expect(text).toContain(
+      "Serial dependency chains and stacked PRs should normally stay with a single best-fit owner",
+    );
     expect(text).toContain("mcp__eta__draft_task");
   });
 
@@ -226,6 +282,22 @@ describe("the runtime briefing", () => {
     expect(text).toContain("This session is one of those");
     expect(text).not.toContain("draft_task");
     expect(text).not.toContain("create_task");
+    expect(text).not.toContain("round-robining");
+  });
+
+  it("includes parallel per-agent assignee guidance for a task session with create_subtask", () => {
+    const text = renderRuntimePlatformBlock({
+      ...paths,
+      tools: ["comment_task", "finish_task", "create_subtask"],
+    });
+    expect(text).toContain("This session is one of those");
+    expect(text).toContain("isolated session and worktree");
+    expect(text).toContain(
+      "a single agent can run multiple tasks concurrently in parallel",
+    );
+    expect(text).toContain("not by load-balancing, round-robining");
+    expect(text).not.toContain("draft_task");
+    expect(text).not.toContain("create_task");
   });
 
   it("leaves the board out of a session that has no board tools", () => {
@@ -235,6 +307,7 @@ describe("the runtime briefing", () => {
     });
     expect(text).toContain(base.configPath);
     expect(text).not.toContain("board");
+    expect(text).not.toContain("round-robining");
   });
 
   it("does not include AGENTS.md or project conventions", () => {
