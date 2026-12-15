@@ -217,6 +217,12 @@ export function taskSessionTools(
   };
 }
 
+/** Concise concurrency/fit guidance appended to task-creation `assignee` parameter descriptions. */
+const ASSIGNEE_PARALLEL_NOTE =
+  " One agent can run multiple tasks concurrently in parallel (each in its own isolated session " +
+  "and worktree), so choose by capability/role/model fit rather than load-balancing or " +
+  "round-robining across agents.";
+
 const workspaceParameter = Type.Optional(
   Type.Union(
     TASK_WORKSPACE_MODES.map((mode) => Type.Literal(mode)),
@@ -572,9 +578,9 @@ function conversationTools(
       assignee: Type.Optional(
         Type.String({
           description:
-            "The agent this work is for, when it is not you: its name or its id. In a group, it " +
-            "must name a member of that group (never Captain), and is resolved to the agent's " +
-            "registry id when written; absent is you, the proposer, which executes it itself.",
+            `The agent this work is for, when it is not you: its name or its id. In a group, it ` +
+            `must name a member of that group (never Captain), and is resolved to the agent's ` +
+            `registry id when written; absent is you, the proposer, which executes it itself.${ASSIGNEE_PARALLEL_NOTE}`,
         }),
       ),
       dependsOn: dependsOnParameter,
@@ -648,9 +654,9 @@ function conversationTools(
       assignee: Type.Optional(
         Type.String({
           description:
-            "The agent this work is for, when it is not you: its name or its id. In a group, it " +
-            "must name a member of that group (never Captain), and is resolved to the agent's " +
-            "registry id when written; absent is you, the maker, which executes it itself.",
+            `The agent this work is for, when it is not you: its name or its id. In a group, it ` +
+            `must name a member of that group (never Captain), and is resolved to the agent's ` +
+            `registry id when written; absent is you, the maker, which executes it itself.${ASSIGNEE_PARALLEL_NOTE}`,
         }),
       ),
       dependsOn: dependsOnParameter,
@@ -1069,8 +1075,8 @@ function runTools(
       assignee: Type.Optional(
         Type.String({
           description:
-            "The agent that executes it, by name or id (never Captain; when this task belongs to " +
-            "a group, it must be a member of that group). Absent is you, the executor of this task",
+            `The agent that executes it, by name or id (never Captain; when this task belongs to ` +
+            `a group, it must be a member of that group). Absent is you, the executor of this task.${ASSIGNEE_PARALLEL_NOTE}`,
         }),
       ),
       base: Type.Optional(

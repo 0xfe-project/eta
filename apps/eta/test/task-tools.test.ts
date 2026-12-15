@@ -804,4 +804,85 @@ describe("the task tools", () => {
       text: 'Created subtask #2 "For Ada" of #1, executed by Ada; it starts now.',
     });
   });
+
+  it("documents parallel per-agent execution and fit-based assignment on draft_task, create_task, and create_subtask assignee schemas", async () => {
+    const { models } = scriptedModels(() => say("ok"));
+    const w = await world({ models, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id]);
+
+    const convTools = new Map(
+      w.host.product.sessionHooks
+        .sessionTools({
+          meta: {
+            id: "conv-schema-session",
+            createdAt: 0,
+            cwd: project.path,
+            agentId: ada.id,
+            conversationId: group.id,
+          },
+          session: undefined as never,
+        })
+        .map((tool) => [tool.name, tool] as const),
+    );
+
+    const parentTask = w.host.product.board.create(
+      {
+        title: "Schema parent",
+        workspace: "local",
+        conversationId: group.id,
+      },
+      { kind: "agent", agentId: ada.id },
+    );
+    w.host.db
+      .query(
+        `INSERT INTO task_run (id, task_id, status, session_key, created_at)
+         VALUES ('run-schema', ?, 'running', ?, 0)`,
+      )
+      .run(parentTask.id, taskKey(parentTask.id));
+    const runTools = new Map(
+      w.host.product.sessionHooks
+        .sessionTools({
+          meta: {
+            id: "run-schema",
+            createdAt: 0,
+            cwd: project.path,
+            agentId: ada.id,
+            conversationId: taskKey(parentTask.id),
+          },
+          session: undefined as never,
+        })
+        .map((tool) => [tool.name, tool] as const),
+    );
+
+    const assigneeDescription = (
+      map: Map<string, KernelTool>,
+      name: string,
+    ): string => {
+      const tool = map.get(name) as
+        | {
+            parameters?: {
+              properties?: { assignee?: { description?: string } };
+            };
+          }
+        | undefined;
+      return tool?.parameters?.properties?.assignee?.description ?? "";
+    };
+
+    for (const [map, name] of [
+      [convTools, "draft_task"],
+      [convTools, "create_task"],
+      [runTools, "create_subtask"],
+    ] as const) {
+      const description = assigneeDescription(map, name);
+      expect(description).toContain(
+        "run multiple tasks concurrently in parallel",
+      );
+      expect(description).toContain("isolated session and worktree");
+      expect(description).toContain(
+        "capability/role/model fit rather than load-balancing or round-robining",
+      );
+    }
+  });
 });
