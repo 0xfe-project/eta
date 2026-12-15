@@ -225,6 +225,23 @@ jobs:
         if: needs.plan.outputs.has_client == 'true'
         uses: ./.github/actions/setup-nsh
 
+      - name: Set up sccache
+        id: sccache
+        if: needs.plan.outputs.has_client == 'true'
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: v0.21.0
+
+      - name: Configure sccache
+        if: steps.sccache.outcome == 'success'
+        run: |
+          {
+            echo "RUSTC_WRAPPER=sccache"
+            echo "SCCACHE_GHA_ENABLED=true"
+            echo "SCCACHE_IDLE_TIMEOUT=0"
+            echo "CARGO_INCREMENTAL=0"
+          } >> "$GITHUB_ENV"
+
       - name: Read Rust toolchain version
         id: rust-version
         if: needs.plan.outputs.has_client == 'true'
@@ -269,6 +286,12 @@ jobs:
           New-Item -ItemType Directory -Force -Path $tmp | Out-Null
           "TEMP=$tmp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "TMP=$tmp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      # Pre-start the daemon outside Turbo's per-task Windows Job Objects so the
+      # server (and its stats) survive across `@eta/client:typecheck` and `test`.
+      - name: Start sccache server
+        if: steps.sccache.outcome == 'success'
+        run: sccache --start-server
 
       - name: Turbo
         id: turbo
@@ -327,6 +350,10 @@ jobs:
         with:
           path: .turbo/cache
           key: ${{ steps.prepare.outputs.turbo-cache-key }}
+
+      - name: Show sccache stats
+        if: always() && steps.sccache.outcome == 'success'
+        run: sccache --show-stats
 
   ci-meta:
     name: CI meta (actionlint + zizmor)
