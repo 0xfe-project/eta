@@ -1,10 +1,12 @@
 import type {
+  AttachmentView,
   MemberStatus,
   MemberView,
   MessageKind,
   MessageStatus,
   MessageView,
 } from "@eta/client-contracts";
+import type { PasteRange } from "@eta/client-contracts/composer-draft";
 /**
  * The timeline: what was said in a conversation, in the order it is read.
  *
@@ -15,6 +17,7 @@ import type {
  * decides what is allowed.
  */
 import type { Database } from "bun:sqlite";
+import { pasteBlocksOf } from "@eta/client-contracts/composer-draft";
 
 /** Statuses of a reply that has not ended. */
 export const IN_FLIGHT: readonly MessageStatus[] = [
@@ -125,6 +128,29 @@ export class Timeline {
     const row = this.#db
       .query<Row, [string]>("SELECT * FROM message WHERE id = ?")
       .get(id);
+    return row === null ? undefined : viewOf(row);
+  }
+
+  /**
+   * Look up a sent message by its `clientId`, including rows whose own id was absorbed into a
+   * coalesced message (`data.mergedIds`). Checks exact `id` first so cross-conversation `clientId`
+   * collisions are still caught.
+   */
+  findByClientId(
+    conversationId: string,
+    clientId: string,
+  ): MessageView | undefined {
+    const direct = this.get(clientId);
+    if (direct !== undefined) return direct;
+    const row = this.#db
+      .query<Row, [string, string]>(
+        `SELECT * FROM message
+          WHERE conversation_id = ?
+            AND json_type(data, '$.mergedIds') = 'array'
+            AND EXISTS (SELECT 1 FROM json_each(data, '$.mergedIds') WHERE value = ?)
+          LIMIT 1`,
+      )
+      .get(conversationId, clientId);
     return row === null ? undefined : viewOf(row);
   }
 
@@ -527,9 +553,152 @@ export class Timeline {
   deliver(id: string): void {
     this.#db
       .query(
-        "UPDATE message SET data = json_remove(data, '$.held'), updated_at = ? WHERE id = ? AND json_extract(data, '$.held') IS NOT NULL",
+        "UPDATE message SET data = json_remove(data, '$.held'), revision = revision + 1, updated_at = ? WHERE id = ? AND json_extract(data, '$.held') IS NOT NULL",
       )
       .run(Date.now(), id);
+  }
+
+  /**
+   * Atomically deliver the held message a queued reply answers, coalescing any consecutive
+   * compatible held messages behind it into one delivered message and deleting their queued
+   * triggers/replies. Returns `undefined` if `replyId` is missing or no longer `queued`.
+   */
+  deliverAndCoalesce(
+    replyId: string,
+    reassignAttachments?: (
+      owner: { conversationId: string },
+      fromMessageIds: readonly string[],
+      toMessageId: string,
+    ) => void,
+  ):
+    | {
+        reply: MessageView;
+        delivered: MessageView | undefined;
+        absorbedIds: string[];
+        changed: boolean;
+      }
+    | undefined {
+    return this.#db.transaction(() => {
+      const reply = this.get(replyId);
+      if (reply === undefined || reply.status !== "queued") return undefined;
+      const answeredId = reply.replyToId ?? reply.rootMessageId;
+      if (answeredId === null) {
+        return {
+          reply,
+          delivered: undefined,
+          absorbedIds: [],
+          changed: false,
+        };
+      }
+      const first = this.get(answeredId);
+      if (first === undefined || first.data.held === undefined) {
+        return {
+          reply,
+          delivered: undefined,
+          absorbedIds: [],
+          changed: false,
+        };
+      }
+
+      const firstKey = coalesceEligibility(first, reply.agentId);
+      const absorbed: MessageView[] = [];
+      if (firstKey !== undefined && reply.agentId !== null) {
+        const firstReplies = this.repliesTo(first.id);
+        const firstReady =
+          firstReplies.length > 0 &&
+          firstReplies.every((row) => row.status === "queued") &&
+          replyAgentKey(firstReplies) === firstKey.wokeKey;
+        if (firstReady) {
+          const candidates = this.#db
+            .query<Row, [string, string, number]>(
+              `SELECT * FROM message
+                WHERE conversation_id = ? AND agent_id = ? AND status = 'queued' AND seq > ?
+                ORDER BY seq ASC`,
+            )
+            .all(reply.conversationId, reply.agentId, reply.seq)
+            .map(viewOf);
+          const seenIds = new Set<string>([first.id]);
+          let prev = first;
+          for (const candReply of candidates) {
+            if (candReply.replyToId === null) break;
+            const cand = this.get(candReply.replyToId);
+            if (
+              cand === undefined ||
+              cand.data.held === undefined ||
+              seenIds.has(cand.id)
+            )
+              break;
+            const candKey = coalesceEligibility(cand, reply.agentId);
+            if (candKey === undefined || !sameCoalesceKey(firstKey, candKey))
+              break;
+            // Stop if any unrelated row sits between `prev` and `cand`, preserving strict timeline order.
+            const barrier = this.#db
+              .query<{ n: number }, [string, number, number, string]>(
+                `SELECT 1 AS n FROM message
+                  WHERE conversation_id = ? AND seq > ? AND seq < ?
+                    AND COALESCE(reply_to_id, '') <> ?
+                  LIMIT 1`,
+              )
+              .get(reply.conversationId, prev.seq, cand.seq, prev.id);
+            if (barrier !== null) break;
+            const candReplies = this.repliesTo(cand.id);
+            if (
+              candReplies.length === 0 ||
+              !candReplies.every((row) => row.status === "queued") ||
+              replyAgentKey(candReplies) !== firstKey.wokeKey
+            )
+              break;
+            seenIds.add(cand.id);
+            absorbed.push(cand);
+            prev = cand;
+          }
+        }
+      }
+
+      if (absorbed.length === 0) {
+        this.deliver(first.id);
+        return {
+          reply,
+          delivered: this.get(first.id),
+          absorbedIds: [],
+          changed: true,
+        };
+      }
+
+      const merged = coalesceMessageParts([first, ...absorbed]);
+      this.#db
+        .query(
+          `UPDATE message
+            SET text = ?, mentions = ?, data = ?, revision = revision + 1, updated_at = ?
+            WHERE id = ?`,
+        )
+        .run(
+          merged.text,
+          JSON.stringify(merged.mentions),
+          JSON.stringify(merged.data),
+          Date.now(),
+          first.id,
+        );
+      reassignAttachments?.(
+        { conversationId: reply.conversationId },
+        merged.absorbedIds,
+        first.id,
+      );
+      for (const id of merged.absorbedIds) {
+        this.#db
+          .query(
+            "DELETE FROM message WHERE reply_to_id = ? AND status = 'queued'",
+          )
+          .run(id);
+        this.#db.query("DELETE FROM message WHERE id = ?").run(id);
+      }
+      return {
+        reply,
+        delivered: this.get(first.id),
+        absorbedIds: merged.absorbedIds,
+        changed: true,
+      };
+    })();
   }
 
   /**
@@ -743,4 +912,257 @@ function rank(status: string): number {
     default:
       return 0;
   }
+}
+
+interface ChannelIdentity {
+  channelId: string;
+  platform: string;
+  senderId: string;
+  chat: string | undefined;
+  header: string;
+  body: string;
+}
+
+type CoalesceKey =
+  | { author: "user"; wokeKey: string }
+  | {
+      author: "system";
+      wokeKey: string;
+      channel: Omit<ChannelIdentity, "body">;
+    };
+
+function parseChannelText(
+  text: string,
+): { header: string; body: string } | undefined {
+  if (!text.startsWith("> ")) return undefined;
+  const sep = text.indexOf("\n\n");
+  if (sep !== -1) {
+    const header = text.slice(0, sep);
+    if (header.length <= 2 || header.includes("\n")) return undefined;
+    return { header, body: text.slice(sep + 2) };
+  }
+  if (!text.includes("\n") && text.length > 2)
+    return { header: text, body: "" };
+  return undefined;
+}
+
+function parseChannelIdentity(row: MessageView): ChannelIdentity | undefined {
+  if (row.author !== "system") return undefined;
+  const raw = row.data.channel;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    return undefined;
+  const ch = raw as Record<string, unknown>;
+  if (
+    typeof ch.channelId !== "string" ||
+    ch.channelId === "" ||
+    typeof ch.platform !== "string" ||
+    ch.platform === "" ||
+    typeof ch.senderId !== "string" ||
+    ch.senderId === "" ||
+    (ch.chat !== undefined && typeof ch.chat !== "string")
+  )
+    return undefined;
+  const parsed = parseChannelText(row.text);
+  if (parsed === undefined) return undefined;
+  return {
+    channelId: ch.channelId,
+    platform: ch.platform,
+    senderId: ch.senderId,
+    chat: ch.chat,
+    header: parsed.header,
+    body: parsed.body,
+  };
+}
+
+function sameChannelIdentity(
+  a: Omit<ChannelIdentity, "body">,
+  b: Omit<ChannelIdentity, "body">,
+): boolean {
+  return (
+    a.channelId === b.channelId &&
+    a.platform === b.platform &&
+    a.senderId === b.senderId &&
+    a.chat === b.chat &&
+    a.header === b.header
+  );
+}
+
+function wokeKey(row: MessageView): string | undefined {
+  const raw = row.data.woke;
+  if (
+    !Array.isArray(raw) ||
+    raw.length === 0 ||
+    !raw.every((id): id is string => typeof id === "string")
+  )
+    return undefined;
+  return JSON.stringify([...new Set(raw)].sort());
+}
+
+function replyAgentKey(replies: readonly MessageView[]): string | undefined {
+  if (replies.length === 0) return undefined;
+  const seen = new Set<string>();
+  for (const row of replies) {
+    if (row.author !== "agent" || row.agentId === null || seen.has(row.agentId))
+      return undefined;
+    seen.add(row.agentId);
+  }
+  return JSON.stringify([...seen].sort());
+}
+
+function coalesceEligibility(
+  row: MessageView,
+  agentId: string | null,
+): CoalesceKey | undefined {
+  if (agentId === null || row.kind !== "message") return undefined;
+  if (
+    row.data.into !== undefined ||
+    row.data.event !== undefined ||
+    row.data.captainReview !== undefined ||
+    row.data.captainOutcome !== undefined
+  )
+    return undefined;
+  if (Array.isArray(row.data.joined) && row.data.joined.length > 0)
+    return undefined;
+  const key = wokeKey(row);
+  if (key === undefined || !(row.data.woke as string[]).includes(agentId))
+    return undefined;
+  if (row.author === "user" && row.data.channel === undefined) {
+    return { author: "user", wokeKey: key };
+  }
+  if (row.author === "system") {
+    const ch = parseChannelIdentity(row);
+    if (ch === undefined) return undefined;
+    return {
+      author: "system",
+      wokeKey: key,
+      channel: {
+        channelId: ch.channelId,
+        platform: ch.platform,
+        senderId: ch.senderId,
+        chat: ch.chat,
+        header: ch.header,
+      },
+    };
+  }
+  return undefined;
+}
+
+function sameCoalesceKey(a: CoalesceKey, b: CoalesceKey): boolean {
+  if (a.author !== b.author || a.wokeKey !== b.wokeKey) return false;
+  if (a.author === "system" && b.author === "system")
+    return sameChannelIdentity(a.channel, b.channel);
+  return true;
+}
+
+function isAttachmentView(value: unknown): value is AttachmentView {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return false;
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.id === "string" &&
+    typeof v.name === "string" &&
+    typeof v.contentType === "string" &&
+    typeof v.size === "number"
+  );
+}
+
+/**
+ * Merge consecutive compatible held messages into one delivered payload, preserving blank-line
+ * separation, paste-block UTF-16 offsets, mentions, attachments, and `mergedIds`.
+ */
+export function coalesceMessageParts(parts: readonly MessageView[]): {
+  text: string;
+  mentions: string[];
+  data: Record<string, unknown>;
+  absorbedIds: string[];
+} {
+  if (parts.length === 0)
+    throw new Error("coalesceMessageParts requires at least one message");
+  const first = parts[0]!;
+  let text = "";
+  const mergedBlocks: PasteRange[] = [];
+
+  const firstChannel = parseChannelIdentity(first);
+  const channelParts =
+    firstChannel === undefined
+      ? undefined
+      : parts.map((part) => parseChannelIdentity(part));
+  const allMatchingChannel =
+    firstChannel !== undefined &&
+    channelParts !== undefined &&
+    channelParts.every(
+      (ch): ch is ChannelIdentity =>
+        ch !== undefined && sameChannelIdentity(firstChannel, ch),
+    );
+
+  if (allMatchingChannel) {
+    const joinedBody = channelParts
+      .map((ch) => ch.body)
+      .filter((body) => body.length > 0)
+      .join("\n\n");
+    text =
+      joinedBody.length === 0
+        ? firstChannel.header
+        : `${firstChannel.header}\n\n${joinedBody}`;
+  } else {
+    for (const part of parts) {
+      if (part.text.length === 0) continue;
+      if (text.length > 0) text += "\n\n";
+      const offset = text.length;
+      text += part.text;
+      const blocks = pasteBlocksOf(part.data, part.text);
+      if (blocks !== undefined) {
+        for (const [start, end] of blocks) {
+          mergedBlocks.push([start + offset, end + offset]);
+        }
+      }
+    }
+  }
+
+  const mentionSet = new Set<string>();
+  for (const part of parts) {
+    for (const id of part.mentions) mentionSet.add(id);
+  }
+  const mentions = [...mentionSet];
+
+  const attachments: AttachmentView[] = [];
+  const attachmentIds = new Set<string>();
+  for (const part of parts) {
+    const raw = part.data.attachments;
+    if (!Array.isArray(raw)) continue;
+    for (const entry of raw) {
+      if (!isAttachmentView(entry) || attachmentIds.has(entry.id)) continue;
+      attachmentIds.add(entry.id);
+      attachments.push(entry);
+    }
+  }
+
+  const absorbedIds = parts.slice(1).map((part) => part.id);
+  const mergedIdSet = new Set<string>();
+  for (const part of parts) {
+    if (!Array.isArray(part.data.mergedIds)) continue;
+    for (const id of part.data.mergedIds) {
+      if (typeof id === "string" && id !== first.id) mergedIdSet.add(id);
+    }
+  }
+  for (const id of absorbedIds) {
+    if (id !== first.id) mergedIdSet.add(id);
+  }
+  const mergedIds = [...mergedIdSet];
+
+  const {
+    held: _held,
+    blocks: _blocks,
+    attachments: _attachments,
+    mergedIds: _mergedIds,
+    ...rest
+  } = first.data;
+  const data: Record<string, unknown> = {
+    ...rest,
+    ...(mergedBlocks.length > 0 ? { blocks: mergedBlocks } : {}),
+    ...(attachments.length > 0 ? { attachments } : {}),
+    ...(mergedIds.length > 0 ? { mergedIds } : {}),
+  };
+
+  return { text, mentions, data, absorbedIds };
 }

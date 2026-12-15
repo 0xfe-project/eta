@@ -401,6 +401,27 @@ export class AttachmentStore {
       );
   }
 
+  /** Move claimed files from absorbed messages onto the message that replaced them. */
+  reassign(
+    owner: AttachmentOwner,
+    fromMessageIds: readonly string[],
+    toMessageId: string,
+  ): void {
+    if (fromMessageIds.length === 0) return;
+    const placeholders = fromMessageIds.map(() => "?").join(", ");
+    this.#db
+      .query(
+        "conversationId" in owner
+          ? `UPDATE attachment SET message_id = ? WHERE conversation_id = ? AND message_id IN (${placeholders})`
+          : `UPDATE attachment SET message_id = ? WHERE task_id = ? AND message_id IN (${placeholders})`,
+      )
+      .run(
+        toMessageId,
+        "conversationId" in owner ? owner.conversationId : owner.taskId,
+        ...fromMessageIds,
+      );
+  }
+
   /** The files a row carries, as its `data.attachments` lists them. */
   carried(data: Record<string, unknown>): AttachmentRecord[] {
     const listed = data.attachments;

@@ -52,6 +52,36 @@ describe("foldWindow", () => {
     expect(foldWindow([row(1), working], [row(1), done])[1]).toBe(done);
     expect(foldWindow([row(1), done], [row(1), working])[1]).toBe(done);
   });
+
+  it("drops absorbed rows and tail queued replies beyond the window span when mergedIds is present", () => {
+    const m1 = row(1, { id: "m1", text: "one", revision: 1 });
+    const r1 = row(2, {
+      id: "r1",
+      author: "agent",
+      agentId: "a",
+      status: "queued",
+      rootMessageId: "m1",
+      replyToId: "m1",
+    });
+    const m2 = row(3, { id: "m2", text: "two" });
+    const r2Tail = row(9, {
+      id: "r2",
+      author: "agent",
+      agentId: "a",
+      status: "queued",
+      rootMessageId: "m2",
+      replyToId: "m2",
+    });
+    const m1Merged = row(1, {
+      id: "m1",
+      text: "one\n\ntwo",
+      revision: 2,
+      data: { mergedIds: ["m2"] },
+    });
+    const known = [m1, r1, m2, r2Tail];
+    // Window ends at seq 2 (r2Tail has seq > to), yet absorbed m2 and r2Tail are dropped.
+    expect(ids(foldWindow(known, [m1Merged, r1]))).toEqual(["m1", "r1"]);
+  });
 });
 
 describe("visibleRows", () => {
@@ -92,5 +122,31 @@ describe("visibleRows", () => {
     });
     const known = [row(3), captainReply, waiting];
     expect(ids(visibleRows(known, [held]))).toEqual(["m3", "m4"]);
+  });
+
+  it("drops absorbed rows and replies named in data.mergedIds even when held is empty", () => {
+    const merged = row(1, {
+      id: "m1",
+      text: "one\n\ntwo",
+      revision: 2,
+      data: { mergedIds: ["m2"] },
+    });
+    const r1 = row(2, {
+      id: "r1",
+      author: "agent",
+      agentId: "a",
+      rootMessageId: "m1",
+      replyToId: "m1",
+    });
+    const m2 = row(3, { id: "m2", text: "two" });
+    const r2 = row(4, {
+      id: "r2",
+      author: "agent",
+      agentId: "a",
+      status: "queued",
+      rootMessageId: "m2",
+      replyToId: "m2",
+    });
+    expect(ids(visibleRows([merged, r1, m2, r2], []))).toEqual(["m1", "r1"]);
   });
 });

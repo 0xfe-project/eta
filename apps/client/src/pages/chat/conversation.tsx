@@ -72,7 +72,7 @@ import {
 } from "./history-window";
 import { InsertMessage } from "./insert-message";
 import { InviteAgents, StewardMenu } from "./members";
-import { deliveries, outgoingRow, waitsForOf } from "./outbox";
+import { deliveries, outgoingRow, shownMessageIds, waitsForOf } from "./outbox";
 import { QuestionDialog } from "./pending";
 import { questionRowIndex, questionSource } from "./question-row";
 import { RemoveMember } from "./remove-member";
@@ -213,13 +213,8 @@ export function Conversation(props: {
    * the list moving; one that will wait is in the queue above the composer.
    */
   const outbox = openComposerDraft(host.address()!.origin, props.id);
-  const shownIds = computed(
-    () =>
-      new Set(
-        [...(timeline()?.messages ?? []), ...held()].map(
-          (message) => message.id,
-        ),
-      ),
+  const shownIds = computed(() =>
+    shownMessageIds(timeline()?.messages ?? [], held()),
   );
   const onTheWay = computed(() =>
     deliveries({

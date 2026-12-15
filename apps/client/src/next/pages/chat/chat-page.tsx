@@ -34,7 +34,12 @@ import {
   rightTabOrder,
   rightTabsHydrated,
 } from "../../../shared/next-layout-order";
-import { deliveries, outgoingRow, waitsForOf } from "../../../shared/outbox";
+import {
+  deliveries,
+  outgoingRow,
+  shownMessageIds,
+  waitsForOf,
+} from "../../../shared/outbox";
 import {
   colors,
   focusRing,
@@ -378,9 +383,8 @@ export function NextChatPage(props: {
         )
       : undefined,
   );
-  const shownIds = computed(
-    () =>
-      new Set([...(timeline()?.messages ?? []), ...held()].map((m) => m.id)),
+  const shownIds = computed(() =>
+    shownMessageIds(timeline()?.messages ?? [], held()),
   );
   const onTheWay = computed(() => {
     const store = outbox();

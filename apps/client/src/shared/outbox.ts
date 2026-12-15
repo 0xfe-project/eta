@@ -32,6 +32,29 @@ export function waitsForOf(input: {
   );
 }
 
+/**
+ * Collects every row id represented on the timeline or held queue, including absorbed `mergedIds`
+ * from coalesced deliveries so fast merges settle outbox `landed` entries cleanly.
+ */
+export function shownMessageIds(
+  messages: readonly Pick<MessageView, "id" | "data">[],
+  held: readonly Pick<MessageView, "id" | "data">[] = [],
+): Set<string> {
+  const shown = new Set<string>();
+  for (const list of [messages, held]) {
+    for (const message of list) {
+      shown.add(message.id);
+      const merged = message.data?.mergedIds;
+      if (Array.isArray(merged)) {
+        for (const id of merged) {
+          if (typeof id === "string") shown.add(id);
+        }
+      }
+    }
+  }
+  return shown;
+}
+
 /** A message on its way, as the reader sees it: where it is and how it is doing. */
 export interface Delivery {
   message: Outgoing;
