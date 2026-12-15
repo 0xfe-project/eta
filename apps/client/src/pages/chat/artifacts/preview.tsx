@@ -2,7 +2,7 @@ import type { ArtifactResults, ArtifactView } from "@eta/client-contracts";
 import type { PressEvent, WebViewRef } from "nsh";
 import type { Layout } from "../../../components";
 import type { ProgressHandle } from "../../../components/progress-notification";
-import type { CaptureArtifactPdf } from "./pdf-preview";
+import type { CaptureArtifactPdf } from "../../../shared/artifact-preview";
 import {
   cleanup,
   Clipboard,
@@ -14,6 +14,8 @@ import {
   WebView,
   windowSize,
 } from "nsh";
+import { createArtifactFileSaver } from "../../../app/artifact-file-saver";
+import { ArtifactPdfPreview } from "../../../app/artifact-pdf-preview";
 import {
   ActionItem,
   ActionMenu,
@@ -32,36 +34,26 @@ import { startProgress } from "../../../components/progress-notification";
 import { showToast } from "../../../components/toast";
 import { icon, space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
-import { readResponseBytes } from "../../../services/attachment-files";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import {
+  ArtifactPdfResourcesError,
+  artifactPreviewPlatform,
+  previewDocument,
+  readResponseBytes,
+  savedNotice,
+} from "../../../shared/artifact-preview";
 import {
   openExternalLink,
   openLinkOrPickBrowser,
 } from "../../../shared/browsers";
+import {
+  hostArtifactUrl,
+  validateArtifactShareUrl,
+} from "../../../shared/preview-url";
 import { CopyButton } from "../../../ui";
-import { createArtifactFileSaver, savedNotice } from "./file";
-import { ArtifactPdfPreview, ArtifactPdfResourcesError } from "./pdf-preview";
-import { hostArtifactUrl } from "./preview-url";
 
 import { ArtifactToolbar } from "./toolbar";
-
-function previewDocument(url: URL) {
-  const src = url.href
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;");
-  return `<!doctype html><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src ${url.origin}; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<style>html,body,iframe{border:0;margin:0;width:100%;height:100%;display:block;background:#fff}</style>
-<iframe title="Artifact" src="${src}" sandbox="allow-scripts allow-forms allow-modals allow-downloads" referrerpolicy="no-referrer" allow="camera 'none'; microphone 'none'"></iframe>
-<script>addEventListener("message",e=>{
-  if(e.source!==document.querySelector("iframe").contentWindow && e.data==="eta:print"){
-    document.querySelector("iframe").contentWindow.postMessage({type:"eta:print"},"*");
-  }
-})</script>`;
-}
 
 export function ArtifactPreview(props: {
   artifact: ArtifactView;
@@ -85,18 +77,7 @@ export function ArtifactPreview(props: {
    * web views print nothing, so there the app's own renderer (`ArtifactPdfPreview`) rasterizes the
    * page: always mounted in `render`, and in `direct` only while an export runs, under the page.
    */
-  const mode: "frame" | "direct" | "render" =
-    platform.os === "web"
-      ? "frame"
-      : platform.name === "harmonyos"
-        ? "render"
-        : "direct";
-  const printsInPage =
-    mode === "direct" &&
-    (platform.os === "macos" ||
-      platform.os === "windows" ||
-      platform.os === "linux");
-  const rendersOnDemand = mode === "direct" && !printsInPage;
+  const { mode, printsInPage, rendersOnDemand } = artifactPreviewPlatform();
   const version = signal(
     props.initialVersion ?? props.artifact.versions[0]?.number,
   );
@@ -552,13 +533,10 @@ export function ArtifactPreview(props: {
                 void host.action(async () => {
                   const address = host.address();
                   if (!address) return;
-                  const link = new URL(shareUrl(), address.origin);
-                  if (
-                    !["http:", "https:"].includes(link.protocol) ||
-                    link.username ||
-                    link.password
-                  )
-                    throw new Error("The host returned an invalid share link.");
+                  const link = validateArtifactShareUrl(
+                    shareUrl(),
+                    address.origin,
+                  );
                   await Clipboard.writeText(link.href);
                   copied.set(true);
                 })
@@ -594,6 +572,15 @@ export function ArtifactPreview(props: {
               mode === "render" ? (
                 <ArtifactPdfPreview
                   url={link()}
+                  loading={
+                    <EmptyState
+                      size="page"
+                      status="loading"
+                      loading={uiText("openingPreview")}
+                      error={null}
+                      empty={{ title: uiText("openingPreview") }}
+                    />
+                  }
                   onCapture={captureReady}
                   onError={rendererFailed}
                 />
@@ -605,6 +592,15 @@ export function ArtifactPreview(props: {
                     <View style={fill}>
                       <ArtifactPdfPreview
                         url={link()}
+                        loading={
+                          <EmptyState
+                            size="page"
+                            status="loading"
+                            loading={uiText("openingPreview")}
+                            error={null}
+                            empty={{ title: uiText("openingPreview") }}
+                          />
+                        }
                         onCapture={captureReady}
                         onError={rendererFailed}
                       />

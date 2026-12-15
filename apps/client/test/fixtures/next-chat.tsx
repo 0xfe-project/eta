@@ -199,9 +199,15 @@ function Fixture() {
       versions: [
         {
           number: 73,
+          kind: "html",
+          viewer: "iframe",
+          files: 1,
+          bytes: 268_000,
           createdAt: twoMinsAgo,
           size: 268_000,
-          viewer: "html",
+          archiveUrl: "/artifacts/art-1/v73.zip",
+          shareUrl: null,
+          sharedAt: null,
         },
       ],
       createdAt: yesterday,
@@ -372,7 +378,7 @@ function Fixture() {
     }
     if (target === "artifacts" && action === "preview") {
       return {
-        url: "data:text/html,%3Ch1%3EArtifact%20Preview%3C/h1%3E",
+        url: "/preview/art-1/v73",
       } as T;
     }
     return {} as T;

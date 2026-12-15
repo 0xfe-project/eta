@@ -269,6 +269,9 @@ export function NextChatPage(props: {
   const editingDraft = signal<
     { draft: MessageView; mode: "edit" | "preview" } | undefined
   >(undefined);
+  const fileDraft = signal<
+    { conversationId: string; text: string } | undefined
+  >(undefined);
   const quote = signal<{ conversationId: string; text: string } | undefined>(
     undefined,
   );
@@ -299,6 +302,7 @@ export function NextChatPage(props: {
       exhaustedHistory.set(false);
       scrollRequest.set(undefined);
       editingDraft.set(undefined);
+      fileDraft.set(undefined);
       quote.set(undefined);
       settledMessages.set({});
       hadTimeline = false;
@@ -806,6 +810,7 @@ export function NextChatPage(props: {
               }}
               held={queued()}
               sending={queuing()}
+              widgetDraft={fileDraft()}
               quote={quote()}
               disabled={!props.conversationId}
             />
@@ -835,6 +840,12 @@ export function NextChatPage(props: {
             previewArtifact.set({ artifact, version })
           }
           onOpenCaptain={props.onNavigateCaptain}
+          onMentionFile={(path) =>
+            fileDraft.set({
+              conversationId: props.conversationId,
+              text: `@${path} `,
+            })
+          }
         />
 
         <If when={previewArtifact()}>

@@ -1,4 +1,8 @@
 import type { WebViewDownload, WebViewRef } from "nsh";
+import type {
+  ArtifactFileExtension,
+  SavedFile,
+} from "../shared/artifact-preview";
 import {
   exists,
   mkdir,
@@ -11,9 +15,12 @@ import {
 } from "fs/promises";
 import { homedir } from "os";
 import { cleanup, platform, signal, WebView } from "nsh";
-import { uiText } from "../../../i18n";
-import { namedDownloadDir } from "./system-downloads";
-import { shareAvailable, showShare } from "./system-share";
+import { namedDownloadDir } from "../pages/chat/artifacts/system-downloads";
+import {
+  shareAvailable,
+  showShare,
+} from "../pages/chat/artifacts/system-share";
+import { artifactFilename } from "../shared/artifact-preview";
 
 // NSH expands these placeholders when its file and share APIs access app storage and the home directory.
 const exportsDirectory = `\${dataDir}/artifact-exports`;
@@ -39,15 +46,6 @@ addEventListener("message", event => {
   link.click();
 });
 </script><body></body>`;
-
-type Extension = "pdf" | "zip";
-
-function filename(title: string, version: number, extension: Extension) {
-  const cleaned = Array.from(title.replace(/[\\/:*?"<>|\p{Cc}]/gu, "-").trim())
-    .slice(0, 48)
-    .join("");
-  return `${cleaned.replace(/^\.+|[. ]+$/g, "") || "Artifact"}-v${version}.${extension}`;
-}
 
 async function removeExport(directory: string) {
   for (const name of await readdir(directory))
@@ -114,39 +112,6 @@ async function downloadsFolder(): Promise<DownloadsFolder> {
   if (!inside) return { shown, separator };
   const rest = shown.slice(home.length).replace(/\\/g, "/");
   return { write: `${homeFolder}${rest}`, shown, separator };
-}
-
-/**
- * Where a saved file went: its full path (empty when the share sheet took it), its name there,
- * whether that is the Downloads folder, and the Downloads folder it could not be written into.
- */
-export interface SavedFile {
-  path: string;
-  name: string;
-  downloads: boolean;
-  outside?: string;
-}
-
-/** The completed notification for a desktop save, or nothing for the share sheet and app storage elsewhere. */
-export function savedNotice(saved: SavedFile | undefined) {
-  if (saved?.downloads)
-    return {
-      title: uiText("savedToDownloads", { name: saved.name }),
-      detail: undefined,
-      path: saved.path,
-      showWhenQuick: true,
-    };
-  if (saved?.outside)
-    return {
-      title: uiText("savedOutsideDownloads", { name: saved.name }),
-      detail: uiText(
-        saved.path ? "downloadsOutsideHomeStored" : "downloadsOutsideHome",
-        { path: saved.outside },
-      ),
-      path: saved.path || undefined,
-      showWhenQuick: true,
-    };
-  return undefined;
 }
 
 interface Transfer {
@@ -399,12 +364,12 @@ export function createArtifactFileSaver() {
       bytes: Uint8Array,
       title: string,
       version: number,
-      extension: Extension,
+      extension: ArtifactFileExtension,
       request?: AbortSignal,
     ) =>
       saver.save(
         bytes,
-        filename(title, version, extension),
+        artifactFilename(title, version, extension),
         extension === "pdf" ? "application/pdf" : "application/zip",
         request,
       ),

@@ -2,27 +2,9 @@ import type { ArtifactResults, ArtifactView } from "@eta/client-contracts";
 import type { useHost } from "../../../services/host";
 import type { BrowserPickerEvent } from "../../../shared/browsers";
 import { openLinkOrPickBrowser } from "../../../shared/browsers";
+import { hostArtifactUrl } from "../../../shared/preview-url";
 
 type HostClient = ReturnType<typeof useHost>;
-
-/** Validates a host-relative artifact URL against the connected host's origin and expected path prefix. */
-export function hostArtifactUrl(
-  host: HostClient,
-  value: string,
-  prefix: string,
-): URL {
-  const address = host.address();
-  if (!address) throw new Error("Connect to an Eta host first.");
-  const link = new URL(value, address.origin);
-  if (
-    link.origin !== new URL(address.origin).origin ||
-    !link.pathname.startsWith(prefix) ||
-    link.username ||
-    link.password
-  )
-    throw new Error("The host returned an invalid artifact address.");
-  return link;
-}
 
 /** Resolves the sandboxed preview URL for an artifact version, or `undefined` when unavailable. */
 async function resolveArtifactPreviewUrl(

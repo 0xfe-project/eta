@@ -1,26 +1,19 @@
-import type { WebViewRef } from "nsh";
+import type { JSX, WebViewRef } from "nsh";
+import type { CaptureArtifactPdf } from "../shared/artifact-preview";
 import { Buffer } from "buffer";
-import { cleanup, signal, WebView } from "nsh";
-import lexerAsset from "../../../../assets/artifact-pdf-module-lexer.txt?url";
-import renderer from "../../../../assets/artifact-pdf-renderer.txt?url";
-import { grow } from "../../../components";
-import { EmptyState } from "../../../components/empty-state";
-import { uiText } from "../../../i18n";
-import { LOAD_PATIENCE_MS } from "../../../services/load-status";
-import { artifactPdf, decodePdfPage } from "./pdf";
+import { cleanup, signal, View, WebView } from "nsh";
+import lexerAsset from "../../assets/artifact-pdf-module-lexer.txt?url";
+import renderer from "../../assets/artifact-pdf-renderer.txt?url";
+import { uiText } from "../i18n";
+import { LOAD_PATIENCE_MS } from "../services/load-status";
+import { artifactPdf, decodePdfPage } from "../shared/artifact-pdf";
 import {
   artifactDocumentOrigin,
   artifactPdfDocument,
   artifactResourcePrefix,
-} from "./pdf-document";
-
-export type CaptureArtifactPdf = (signal: AbortSignal) => Promise<Uint8Array>;
-
-export class ArtifactPdfResourcesError extends Error {
-  constructor() {
-    super(uiText("artifactPdfResourcesError"));
-  }
-}
+} from "../shared/artifact-pdf-document";
+import { ArtifactPdfResourcesError } from "../shared/artifact-preview";
+import { grow } from "../shared/theme";
 
 const maxDocumentBytes = 2 * 1024 * 1024;
 const maxPdfBytes = 32 * 1024 * 1024;
@@ -33,8 +26,12 @@ function checkCancelled(signal: AbortSignal) {
   if (signal.aborted) throw new Error(uiText("cancel"));
 }
 
+/**
+ * Sandboxed WebView renderer for HarmonyOS previewing and mobile/HarmonyOS PDF capture.
+ */
 export function ArtifactPdfPreview(props: {
   url: URL;
+  loading?: JSX.Element;
   onCapture: (capture?: CaptureArtifactPdf) => void;
   onError: (message: string) => void;
 }) {
@@ -236,18 +233,7 @@ export function ArtifactPdfPreview(props: {
   }
 
   return (
-    <If
-      when={html()}
-      else={
-        <EmptyState
-          size="page"
-          status="loading"
-          loading={uiText("openingPreview")}
-          error={null}
-          empty={{ title: uiText("openingPreview") }}
-        />
-      }
-    >
+    <If when={html()} else={props.loading ?? <View style={grow} />}>
       <WebView
         baseUrl={artifactDocumentOrigin}
         html={html()}

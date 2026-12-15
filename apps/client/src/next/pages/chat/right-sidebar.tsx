@@ -295,6 +295,7 @@ export function NextRightSidebar(props: {
   onCreateTask: () => void;
   onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
   onOpenCaptain: () => void;
+  onMentionFile?: (path: string) => void;
 }) {
   const c = colors();
   const text = useText();
@@ -530,7 +531,10 @@ export function NextRightSidebar(props: {
             />
           </If>
           <If when={props.tab === "files"}>
-            <NextFilesTab project={props.project} />
+            <NextFilesTab
+              project={props.project}
+              onMention={props.onMentionFile}
+            />
           </If>
         </NextScroll>
 

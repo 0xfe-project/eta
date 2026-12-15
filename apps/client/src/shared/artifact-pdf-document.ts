@@ -1,4 +1,4 @@
-import { artifactResourceLoader } from "./pdf-resources";
+import { artifactResourceLoader } from "./artifact-pdf-resources";
 
 const container = String.raw`
 const frame = document.querySelector('iframe');

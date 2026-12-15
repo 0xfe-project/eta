@@ -3,6 +3,7 @@ import type { ViewStyle } from "nsh";
 import type { Layout } from "../../../components";
 import type { Bundle } from "./bundle-dialog";
 import { Clipboard, signal, View } from "nsh";
+import { createFileSaver } from "../../../app/artifact-file-saver";
 import { ActionItem, ActionMenu, grow, Header } from "../../../components";
 import { EmptyState } from "../../../components/empty-state";
 import { showToast } from "../../../components/toast";
@@ -10,8 +11,8 @@ import { control, icon } from "../../../components/tokens";
 import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { logProblem, problemText } from "../../../services/problem-text";
+import { savedNotice } from "../../../shared/artifact-preview";
 import { ConfirmDialog, Tabs } from "../../../ui";
-import { createFileSaver, savedNotice } from "../../chat/artifacts/file";
 import { namedDownloadDir } from "../../chat/artifacts/system-downloads";
 import {
   hasSaveDialog,

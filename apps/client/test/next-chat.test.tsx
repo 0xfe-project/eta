@@ -79,17 +79,23 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   const previewBox = app.layout("id:next-artifact-preview-modal")!;
   expect(previewBox.width).toBe(1216);
   expect(previewBox.height).toBe(736);
+  const toolbarBox = app.layout("id:next-artifact-preview-toolbar")!;
+  expect(toolbarBox.height).toBe(44);
   const frameBox = app.layout("id:next-artifact-preview-frame")!;
-  expect(frameBox.height).toBeGreaterThan(600);
+  expect(frameBox.x).toBe(previewBox.x);
+  expect(frameBox.width).toBe(previewBox.width);
+  expect(frameBox.y + frameBox.height).toBe(previewBox.y + previewBox.height);
+  expect(frameBox.height).toBeGreaterThan(680);
   await app.press("label:Close");
 
-  // 7. Files tab IDE tree + Code Preview Modal
+  // 7. Files tab IDE tree + Unified NextFilePreviewModal
   await app.press("id:next-rtab-files");
   await app.waitFor("id:next-file-node-apps");
   await app.press("id:next-file-node-apps");
   await app.waitFor("id:next-file-node-apps/chat-page.tsx");
   await app.press("id:next-file-node-apps/chat-page.tsx");
-  await app.waitFor("id:next-code-preview-modal");
+  await app.waitFor("id:next-local-file-viewer");
+  await app.waitFor("id:next-file-source-viewer");
   expect(app.texts()).toContain("export function NextChatPage() {");
   await app.press("label:Close");
 
