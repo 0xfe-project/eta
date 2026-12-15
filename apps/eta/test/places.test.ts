@@ -130,6 +130,82 @@ describe("places on the primary", () => {
     ]);
   });
 
+  it("completes relative parent searches from active projects and recent places, excluding archived projects", async () => {
+    const { w } = await primaryWorld();
+    const ext = await realpath(await tempDir("eta-places-ext-"));
+    await mkdir(join(ext, "open-source/eta-sibling"), { recursive: true });
+    await mkdir(join(ext, "open-source/weapp-vite/.git"), { recursive: true });
+    await mkdir(join(ext, "remembered-parent/target-one"), { recursive: true });
+    await mkdir(join(ext, "remembered-parent/target-two"), { recursive: true });
+    await mkdir(join(ext, "archived-parent/hidden-proj"), { recursive: true });
+
+    // Unknown external directories are not returned by relative search.
+    expect(
+      (
+        await call<PlaceSearchResult>(w, "search", {
+          query: "open-source/weapp-v",
+        })
+      ).matches,
+    ).toEqual([]);
+
+    // An active project makes its parent directory discoverable via `known`.
+    const sibling = await w.project({
+      path: join(ext, "open-source/eta-sibling"),
+    });
+    const completed = await call<PlaceSearchResult>(w, "search", {
+      query: "open-source/weapp-v",
+    });
+    expect(completed.matches).toEqual([
+      {
+        path: join(ext, "open-source/weapp-vite"),
+        display: join(ext, "open-source/weapp-vite"),
+        name: "weapp-vite",
+        git: true,
+        projectId: null,
+      },
+    ]);
+
+    // Trailing separator lists direct children and preserves projectId annotations.
+    const listed = await call<PlaceSearchResult>(w, "search", {
+      query: "open-source/",
+    });
+    expect(listed.matches.map((m) => [m.name, m.projectId, m.git])).toEqual([
+      ["eta-sibling", sibling.id, false],
+      ["weapp-vite", null, true],
+    ]);
+
+    // Remembered places also supply their parent for relative completion.
+    await call(w, "remember", {
+      path: join(ext, "remembered-parent/target-one"),
+    });
+    expect(
+      (
+        await call<PlaceSearchResult>(w, "search", {
+          query: "remembered-parent/target",
+        })
+      ).matches.map((m) => m.name),
+    ).toEqual(["target-one", "target-two"]);
+
+    // Archived projects are excluded from `known`.
+    w.host.db
+      .query(
+        "INSERT INTO project (id, machine_id, path, name, kind, archived, created_at, updated_at) VALUES (?, ?, ?, ?, 'project', 1, 1, 1)",
+      )
+      .run(
+        crypto.randomUUID(),
+        primaryId(w),
+        join(ext, "archived-parent/hidden-proj"),
+        "hidden-proj",
+      );
+    expect(
+      (
+        await call<PlaceSearchResult>(w, "search", {
+          query: "archived-parent/hidden",
+        })
+      ).matches,
+    ).toEqual([]);
+  });
+
   it("makes a directory, and says why it cannot", async () => {
     const { w, home } = await primaryWorld();
     expect(await call(w, "mkdir", { parent: "~", name: "fresh" })).toEqual({
@@ -470,6 +546,28 @@ describe("places on a remote machine", () => {
       path: join(daemonHome, "work/copy"),
       display: hostDisplay("work/copy"),
     });
+
+    const daemonExt = await realpath(await tempDir("eta-daemon-ext-"));
+    await mkdir(join(daemonExt, "open-source/weapp-vite/.git"), {
+      recursive: true,
+    });
+    await call(w, "remember", {
+      machineId,
+      path: join(daemonExt, "open-source"),
+    });
+    const remoteKnown = await call<PlaceSearchResult>(w, "search", {
+      machineId,
+      query: "open-source/weapp-v",
+    });
+    expect(remoteKnown.matches).toEqual([
+      {
+        path: join(daemonExt, "open-source/weapp-vite"),
+        display: join(daemonExt, "open-source/weapp-vite"),
+        name: "weapp-vite",
+        git: true,
+        projectId: null,
+      },
+    ]);
 
     await daemon.stop();
     await until(() => w.host.product.hub.link(machineId) === undefined);

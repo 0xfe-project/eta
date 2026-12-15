@@ -349,6 +349,190 @@ describe("search", () => {
       ["~\\code\\eta"],
     );
   });
+
+  it("completes relative parent/child queries and trailing separators from known directories", async () => {
+    const at = await home();
+    const ext = await home();
+    await dirs(ext, [
+      "work/open-source/weapp-vite/.git",
+      "work/open-source/eta-sibling",
+      "work/open-source/.hidden-repo",
+      "other-root/open-source/zeta",
+      "unrelated/weapp-other",
+    ]);
+    await writeFile(join(ext, "work/open-source/weapp-notes.txt"), "x");
+
+    const places = new Places({ home: at, os: hostOs, run: programs().run });
+    // Backwards compatibility when `known` is omitted: nothing outside home is found.
+    expect((await places.search("open-source/weapp-v")).matches).toEqual([]);
+    expect((await places.search("open-source/")).matches).toEqual([]);
+
+    const known = [
+      join(ext, "work/open-source"),
+      join(ext, "unrelated"),
+      join(ext, "missing/open-source"),
+    ];
+    const completed = await places.search(
+      "open-source/weapp-v",
+      undefined,
+      known,
+    );
+    expect(completed.matches).toEqual([
+      {
+        path: join(ext, "work/open-source/weapp-vite"),
+        display: join(ext, "work/open-source/weapp-vite"),
+        name: "weapp-vite",
+        git: true,
+        projectId: null,
+      },
+    ]);
+    expect(completed.truncated).toBe(false);
+
+    // Multi-segment parent query only matches parents whose trailing segments match all parts.
+    const multiKnown = [
+      join(ext, "other-root/open-source"),
+      join(ext, "work/open-source"),
+    ];
+    expect(
+      (
+        await places.search("work/open-source/weapp-v", undefined, multiKnown)
+      ).matches.map((m) => m.path),
+    ).toEqual([join(ext, "work/open-source/weapp-vite")]);
+
+    // Trailing separator lists visible child directories sorted alphabetically, skipping files/hidden.
+    const listed = await places.search("open-source/", undefined, known);
+    expect(listed.matches.map((m) => m.name)).toEqual([
+      "eta-sibling",
+      "weapp-vite",
+    ]);
+
+    // Hidden child completion still works when term explicitly starts with `.`.
+    expect(
+      (await places.search("open-source/.hid", undefined, known)).matches.map(
+        (m) => m.name,
+      ),
+    ).toEqual([".hidden-repo"]);
+
+    // serve() forwards optional `known` field on the search op.
+    const served = await places.serve({
+      op: "search",
+      query: "open-source/weapp-v",
+      known,
+    });
+    expect(served).toMatchObject({
+      ok: true,
+      value: { matches: [{ name: "weapp-vite", git: true }] },
+    });
+  });
+
+  it("merges and dedupes known-parent matches with home search up to limit", async () => {
+    const at = await home();
+    const ext = await home();
+    await dirs(at, ["open-source/home-only", "open-source/weapp-shared"]);
+    await dirs(ext, ["open-source/weapp-ext", "open-source/weapp-ext-two"]);
+    const places = new Places({ home: at, os: hostOs, run: programs().run });
+    const known = [join(at, "open-source"), join(ext, "open-source")];
+
+    const merged = await places.search("open-source/weapp", undefined, known);
+    expect(merged.matches.map((m) => m.path)).toEqual([
+      join(at, "open-source/weapp-shared"),
+      join(ext, "open-source/weapp-ext"),
+      join(ext, "open-source/weapp-ext-two"),
+    ]);
+    expect(merged.truncated).toBe(false);
+
+    const capped = await places.search("open-source/weapp", 2, known);
+    expect(capped.matches).toHaveLength(2);
+    expect(capped.truncated).toBe(true);
+  });
+
+  it("on Windows, matches known parents with either slash, skips Windows hidden dirs, and dedupes case-insensitively", async () => {
+    const fs = fakeFs("win32", [
+      "C:\\Users\\Ada\\open-source\\weapp-home",
+      "D:\\dev\\open-source\\weapp-vite\\.git",
+      "D:\\dev\\open-source\\AppData",
+      "D:\\dev\\open-source\\notes",
+    ]);
+    const places = new Places({
+      home: "C:\\Users\\Ada",
+      os: "win32",
+      fs,
+      run: programs().run,
+    });
+    const known = [
+      "c:\\users\\ada\\open-source",
+      "D:\\dev\\open-source",
+      "\\\\server\\share\\open-source",
+    ];
+
+    expect(
+      (
+        await places.search("open-source\\weapp-v", undefined, known)
+      ).matches.map((m) => [m.path, m.git]),
+    ).toEqual([["D:\\dev\\open-source\\weapp-vite", true]]);
+
+    expect(
+      (await places.search("open-source/weapp", undefined, known)).matches.map(
+        (m) => [m.path, m.display],
+      ),
+    ).toEqual([
+      ["c:\\users\\ada\\open-source\\weapp-home", "~\\open-source\\weapp-home"],
+      ["D:\\dev\\open-source\\weapp-vite", "D:\\dev\\open-source\\weapp-vite"],
+    ]);
+
+    expect(
+      (await places.search("open-source\\", undefined, known)).matches.map(
+        (m) => m.path,
+      ),
+    ).toEqual([
+      "c:\\users\\ada\\open-source\\weapp-home",
+      "D:\\dev\\open-source\\notes",
+      "D:\\dev\\open-source\\weapp-vite",
+      "C:\\Users\\Ada\\open-source",
+    ]);
+
+    expect(
+      (await places.search("open-source/", undefined, known)).matches.map(
+        (m) => m.path,
+      ),
+    ).toEqual([
+      "c:\\users\\ada\\open-source\\weapp-home",
+      "D:\\dev\\open-source\\notes",
+      "D:\\dev\\open-source\\weapp-vite",
+      "C:\\Users\\Ada\\open-source",
+    ]);
+  });
+
+  it("bounds known parent directory reads and marks results truncated when more match", async () => {
+    const parentCount = SEARCH_LIMITS.maxKnownParents + 3;
+    const paths = Array.from(
+      { length: parentCount },
+      (_, i) => `/ext/p${String(i).padStart(2, "0")}/open-source/app-${i}`,
+    );
+    const fs = fakeFs("posix", ["/home/ada", ...paths]);
+    const listCalls: string[] = [];
+    const trackedFs = {
+      ...fs,
+      async list(path: string) {
+        listCalls.push(path);
+        return await fs.list(path);
+      },
+    };
+    const places = new Places({
+      home: "/home/ada",
+      os: "posix",
+      fs: trackedFs,
+      run: programs().run,
+    });
+    const known = Array.from(
+      { length: parentCount },
+      (_, i) => `/ext/p${String(i).padStart(2, "0")}/open-source`,
+    );
+    const result = await places.search("open-source/app", undefined, known);
+    expect(listCalls).toHaveLength(SEARCH_LIMITS.maxKnownParents);
+    expect(result.matches).toHaveLength(SEARCH_LIMITS.maxKnownParents);
+    expect(result.truncated).toBe(true);
+  });
 });
 
 describe("mkdir", () => {

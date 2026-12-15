@@ -15,6 +15,7 @@ import type {
   MachinePlaceOp,
   MachinePlaceReply,
   MachinePlaceResults,
+  MatchScore,
   PathFlavor,
   PlaceEntry,
   PlaceListing,
@@ -60,6 +61,8 @@ export const SEARCH_LIMITS = {
   /** How long a directory's listing is reused. */
   cacheMs: 8_000,
   cacheEntries: 4_000,
+  /** Matching known parent directories read directly during a relative search. */
+  maxKnownParents: 8,
 } as const;
 
 /** Never walked into by a search: build output and package stores that hold no projects. */
@@ -315,7 +318,11 @@ export class Places {
 
   /* ---------------------------------------------------------------- search */
 
-  async search(query: string, limit?: number): Promise<PlaceSearchResult> {
+  async search(
+    query: string,
+    limit?: number,
+    known?: readonly string[],
+  ): Promise<PlaceSearchResult> {
     const max = Math.min(
       Math.max(limit ?? SEARCH_LIMITS.defaultResults, 1),
       SEARCH_LIMITS.maxResults,
@@ -324,7 +331,124 @@ export class Places {
     if (typed === "") return await this.#homeRepos(query, max);
     if (isOpenablePath(typed, this.flavor))
       return await this.#searchTyped(query, typed, max);
-    return await this.#searchHome(query, typed, max);
+    const fromKnown = await this.#searchKnown(typed, max, known);
+    if (fromKnown.matches.length === 0 && !fromKnown.truncated)
+      return await this.#searchHome(query, typed, max);
+    if (fromKnown.matches.length >= max && fromKnown.truncated)
+      return {
+        query,
+        matches: fromKnown.matches.slice(0, max),
+        truncated: true,
+      };
+    const home = await this.#searchHome(query, typed, max);
+    const seen = new Set(fromKnown.matches.map((m) => this.rules.key(m.path)));
+    const matches = [...fromKnown.matches];
+    let extra = false;
+    for (const match of home.matches) {
+      const key = this.rules.key(match.path);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (matches.length < max) matches.push(match);
+      else extra = true;
+    }
+    return {
+      query,
+      matches,
+      truncated: fromKnown.truncated || home.truncated || extra,
+    };
+  }
+
+  /**
+   * Relative queries containing a separator (such as `open-source/weapp-v` or `open-source/`):
+   * match the parent part against trailing segments of known directories and list those directly.
+   */
+  async #searchKnown(
+    typed: string,
+    max: number,
+    known?: readonly string[],
+  ): Promise<{ matches: PlaceMatch[]; truncated: boolean }> {
+    if (known === undefined || known.length === 0)
+      return { matches: [], truncated: false };
+    const sepPattern = this.flavor === "win32" ? /[\\/]+/ : /\/+/;
+    const trailingSep = this.flavor === "win32" ? /[\\/]$/ : /\/$/;
+    const endsWithSep = trailingSep.test(typed);
+    const parts = typed.split(sepPattern).filter(Boolean);
+    const parentParts = endsWithSep ? parts : parts.slice(0, -1);
+    if (parentParts.length === 0) return { matches: [], truncated: false };
+    const term = endsWithSep ? "" : (parts.at(-1) ?? "");
+
+    const p = pathModule(this.flavor);
+    const want = parentParts.map((part) => part.toLowerCase());
+    const seenParents = new Set<string>();
+    const parents: string[] = [];
+    let moreParents = false;
+    for (const raw of known) {
+      const resolved = this.rules.resolve(raw);
+      if (!resolved.ok) continue;
+      const dir = resolved.path;
+      const key = this.rules.key(dir);
+      if (seenParents.has(key)) continue;
+      const { root } = p.parse(dir);
+      const rest = dir.slice(root.length);
+      const segments = rest === "" ? [] : rest.split(p.sep).filter(Boolean);
+      if (segments.length < want.length) continue;
+      const offset = segments.length - want.length;
+      if (
+        !want.every((part, i) => segments[offset + i]!.toLowerCase() === part)
+      )
+        continue;
+      seenParents.add(key);
+      if (parents.length >= SEARCH_LIMITS.maxKnownParents) {
+        moreParents = true;
+        break;
+      }
+      parents.push(dir);
+    }
+    if (parents.length === 0) return { matches: [], truncated: false };
+
+    const listings = await Promise.all(
+      parents.map(
+        async (parent) =>
+          await this.#entries(parent).catch(() => [] as FsEntry[]),
+      ),
+    );
+    const seenPaths = new Set<string>();
+    const candidates: {
+      path: string;
+      name: string;
+      score: MatchScore;
+      parentIndex: number;
+    }[] = [];
+    for (let parentIndex = 0; parentIndex < parents.length; parentIndex += 1) {
+      const parent = parents[parentIndex]!;
+      for (const entry of listings[parentIndex]!) {
+        if (entry.kind !== "directory" && entry.kind !== "link-directory")
+          continue;
+        if (
+          this.#hidden(entry) &&
+          !(term.startsWith(".") && entry.name.startsWith("."))
+        )
+          continue;
+        const score = scoreMatch(term, entry.name);
+        if (score === null) continue;
+        const path = this.rules.join(parent, entry.name);
+        const key = this.rules.key(path);
+        if (seenPaths.has(key)) continue;
+        seenPaths.add(key);
+        candidates.push({ path, name: entry.name, score, parentIndex });
+      }
+    }
+    candidates.sort(
+      (a, b) =>
+        compareMatchScores(a.score, b.score) ||
+        a.parentIndex - b.parentIndex ||
+        byName(a.name, b.name) ||
+        byName(a.path, b.path),
+    );
+    const matches = await Promise.all(
+      candidates.slice(0, max).map(async ({ path }) => await this.#match(path)),
+    );
+    return { matches, truncated: moreParents || candidates.length > max };
   }
 
   /**
@@ -663,7 +787,7 @@ export class Places {
       case "list":
         return await this.list(op.path);
       case "search":
-        return await this.search(op.query, op.limit);
+        return await this.search(op.query, op.limit, op.known);
       case "mkdir":
         return await this.mkdir(op.parent, op.name);
       case "repos":
