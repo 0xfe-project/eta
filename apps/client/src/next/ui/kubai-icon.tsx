@@ -12,6 +12,8 @@ import externalLinkIcon from "kubai-icons/duotone/icons/external-link";
 import fileTextIcon from "kubai-icons/duotone/icons/file-text";
 import filterIcon from "kubai-icons/duotone/icons/filter";
 import folderIcon from "kubai-icons/duotone/icons/folder";
+import folderPlusIcon from "kubai-icons/duotone/icons/folder-plus";
+import gitBranchIcon from "kubai-icons/duotone/icons/git-branch";
 import globeIcon from "kubai-icons/duotone/icons/globe";
 import infoIcon from "kubai-icons/duotone/icons/info";
 import linkIcon from "kubai-icons/duotone/icons/link";
@@ -39,6 +41,7 @@ import zoomInIcon from "kubai-icons/duotone/icons/zoom-in";
 import zoomOutIcon from "kubai-icons/duotone/icons/zoom-out";
 import appWindowLineIcon from "kubai-icons/line/icons/app-window";
 import archiveLineIcon from "kubai-icons/line/icons/archive";
+import arrowDownLineIcon from "kubai-icons/line/icons/arrow-down";
 import bellLineIcon from "kubai-icons/line/icons/bell";
 import chartBarLineIcon from "kubai-icons/line/icons/chart-bar";
 import checkIcon from "kubai-icons/line/icons/check";
@@ -54,6 +57,8 @@ import externalLinkLineIcon from "kubai-icons/line/icons/external-link";
 import fileTextLineIcon from "kubai-icons/line/icons/file-text";
 import filterLineIcon from "kubai-icons/line/icons/filter";
 import folderLineIcon from "kubai-icons/line/icons/folder";
+import folderPlusLineIcon from "kubai-icons/line/icons/folder-plus";
+import gitBranchLineIcon from "kubai-icons/line/icons/git-branch";
 import globeLineIcon from "kubai-icons/line/icons/globe";
 import infoLineIcon from "kubai-icons/line/icons/info";
 import linkLineIcon from "kubai-icons/line/icons/link";
@@ -393,6 +398,23 @@ const KUBAI_SPECS = {
     data: printerIcon as KubaiIconData,
     lineData: printerLineIcon as KubaiIconData,
     hue: { token: "mutedInk" },
+  },
+  arrowDown: {
+    kind: "line",
+    data: arrowDownLineIcon as KubaiIconData,
+    hue: { token: "mutedInk" },
+  },
+  folderPlus: {
+    kind: "duo",
+    data: folderPlusIcon as KubaiIconData,
+    lineData: folderPlusLineIcon as KubaiIconData,
+    hue: { token: "warning" },
+  },
+  gitBranch: {
+    kind: "duo",
+    data: gitBranchIcon as KubaiIconData,
+    lineData: gitBranchLineIcon as KubaiIconData,
+    hue: { token: "green" },
   },
 } satisfies Record<string, KubaiSpec>;
 

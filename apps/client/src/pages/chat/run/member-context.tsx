@@ -3,6 +3,7 @@ import type {
   SessionViewSections,
   ViewDiagnostics,
 } from "@eta/client-contracts";
+import type { ContextFoldItem as FoldItem } from "../../../shared/member-context";
 import { Clipboard, signal, View } from "nsh";
 import {
   Button,
@@ -23,47 +24,15 @@ import {
 import { control, icon, space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { follow, followSession, useHost } from "../../../services/host";
-import { BUILTIN_RUNTIME_LABELS } from "../../settings/runtimes/status";
+import {
+  parseContextTools,
+  parsePromptBlocks,
+  resolveRuntimeLabel as runtimeName,
+} from "../../../shared/member-context";
 import { ToolOutput } from "./tool-code";
 
 /** A prompt block's or a tool's row, folded. */
 const foldRowHeight = { phone: 40, desktop: 32 } as const;
-
-/** A runtime's name: the settings screen's for the built-in ones, the label the user gave an ACP
- * agent (from the `acp` target), else its id. */
-function runtimeName(id: string, acp: Record<string, AcpMachineList>) {
-  const builtin = (BUILTIN_RUNTIME_LABELS as Record<string, string>)[id];
-  if (builtin) return builtin;
-  if (!id.startsWith("acp.")) return id;
-  const label = Object.values(acp)
-    .flatMap((list) => list.agents ?? [])
-    .find((agent) => agent.runtime === id)?.label;
-  return label ?? id.slice(4);
-}
-
-/** One fold: a block of the prompt, or a tool. */
-interface FoldItem {
-  key: string;
-  name: string;
-  /** The muted words after the name: a tool's first line. */
-  brief?: string;
-  /** The caption at the end of the row: a block's half and size. */
-  meta?: string;
-  body: string;
-}
-
-/**
- * Keys for names that come from another process and may repeat: the name, and which one of them
- * this is. A position alone would move an open fold onto another row when one is added.
- */
-function keyed<T extends { name: string }>(items: T[]) {
-  const seen = new Map<string, number>();
-  return items.map((item) => {
-    const nth = (seen.get(item.name) ?? 0) + 1;
-    seen.set(item.name, nth);
-    return { item, key: nth === 1 ? item.name : `${item.name}#${nth}` };
-  });
-}
 
 /**
  * What a member's session has in its context, the old web Inspect: the system prompt block by
@@ -108,39 +77,8 @@ export function MemberContext(props: {
 
   // The blocks cross a process boundary: checked, not assumed, so an older host leaves an empty
   // list rather than a blank screen.
-  const blocks = (): FoldItem[] =>
-    keyed(
-      (Array.isArray(prompt()?.sections) ? prompt()!.sections : [])
-        .filter((block) => block !== null && typeof block === "object")
-        .map((block) => ({
-          name: typeof block.name === "string" ? block.name : "?",
-          stable: block.stable === true,
-          text: typeof block.text === "string" ? block.text : "",
-        })),
-    ).map(({ item, key }) => ({
-      key: `prompt:${key}`,
-      name: item.name,
-      meta: uiText("contextBlockMeta", {
-        half: item.stable ? "stable" : "adaptive",
-        chars: item.text.length.toLocaleString(),
-      }),
-      body: item.text,
-    }));
-  const tools = (): FoldItem[] => {
-    const list = section("tools");
-    return keyed(
-      (Array.isArray(list) ? list : []).map((tool) => ({
-        name: typeof tool?.name === "string" ? tool.name : "?",
-        description:
-          typeof tool?.description === "string" ? tool.description.trim() : "",
-      })),
-    ).map(({ item, key }) => ({
-      key: `tool:${key}`,
-      name: item.name,
-      brief: (item.description.split("\n")[0] ?? "").trim(),
-      body: item.description,
-    }));
-  };
+  const blocks = (): FoldItem[] => parsePromptBlocks(prompt()?.sections);
+  const tools = (): FoldItem[] => parseContextTools(section("tools"));
   const summary = () => {
     if (compaction()?.active) return uiText("contextCompacting");
     const current = usage();

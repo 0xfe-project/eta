@@ -17,7 +17,6 @@ export { SmoothScroll } from "./smooth-scroll";
 export { Caption, Icon, Label, Markdown, RowChevron } from "./text";
 export type { Layout, TextVariant } from "./theme";
 export {
-  appFont,
   colors,
   fill,
   focusRing,

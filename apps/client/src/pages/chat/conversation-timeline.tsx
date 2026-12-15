@@ -25,6 +25,7 @@ import { control, icon, opacity, shadow, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { sameFailureAsNext } from "../../shared/chat-message-helpers";
 import {
   filterTimelineMessages,
   isSystemNotice,
@@ -622,30 +623,4 @@ export function ConversationTimeline(props: {
       </View>
     </If>
   );
-}
-
-// Failures of the host or of the member's environment, which fail everything
-// waiting at once.
-const environmentFailures = new Set(["restart", "unavailable"]);
-
-/** Failed replies whose next reply, from the same member, failed the same
- * environment way: those say "for the reason below" instead of repeating it. */
-function sameFailureAsNext(rows: MessageView[]) {
-  const replies = rows.filter(
-    (message) => message.author === "agent" && message.kind === "message",
-  );
-  const ids = new Set<string>();
-  replies.forEach((message, index) => {
-    const next = replies[index + 1];
-    const code = String(message.data.code ?? "");
-    if (
-      message.status === "failed" &&
-      environmentFailures.has(code) &&
-      next?.agentId === message.agentId &&
-      next.status === "failed" &&
-      next.data.code === code
-    )
-      ids.add(message.id);
-  });
-  return ids;
 }

@@ -10,6 +10,7 @@ import { appInfo, platform, signal } from "nsh";
 import { packagedHostBootstrap } from "../../../packaged-host-bootstrap";
 import { isFlatpak } from "../../services/flatpak";
 import { addressFrom } from "../../services/host";
+import { startedHost } from "../../shared/local-host-state";
 
 export const isDesktopPlatform = ["macos", "linux", "windows"].includes(
   platform.os,
@@ -18,9 +19,6 @@ export const canStartHost = isDesktopPlatform && !isFlatpak;
 export const localProgress = signal<
   { version?: string; received?: number; total?: number } | undefined
 >(undefined);
-
-/** The origin of the host this app started itself, not one it found already running. */
-export const startedHost = signal<string | undefined>(undefined);
 
 export class LocalHostError extends Error {
   constructor(

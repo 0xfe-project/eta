@@ -2,6 +2,9 @@ export const chatMessages = {
   inspectRun: ["Inspect", "查看"],
   inspectTrace: ["Trace", "轨迹"],
   inspectContext: ["Context", "上下文"],
+  inspectMetricContext: ["Context", "上下文"],
+  inspectMetricInputOutput: ["Input / Output", "输入 / 输出"],
+  inspectMetricCache: ["Cache", "缓存"],
   contextPrompt: ["System prompt", "系统提示词"],
   contextPromptSummary: [
     "stable {{stable}} / adaptive {{adaptive}} · {{count}} blocks",

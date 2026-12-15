@@ -40,6 +40,8 @@ export function Modal(props: {
   flush?: boolean;
   panelStyle?: ViewStyle;
   children?: JSX.Element;
+  onEscape?: () => boolean;
+  onBeforeClose?: () => boolean;
   onClose: () => void;
 }) {
   const c = colors();
@@ -58,6 +60,7 @@ export function Modal(props: {
 
   const close = () => {
     if (props.dismissible === false || leaving()) return;
+    if (props.onBeforeClose?.() === false) return;
     leaving.set(true);
     void Promise.all([
       shade.play(fade(0, motion.dialogOut.window)),
@@ -68,7 +71,10 @@ export function Modal(props: {
   };
 
   createDismissable({
-    onDismiss: close,
+    onDismiss: () => {
+      if (props.onEscape?.()) return;
+      close();
+    },
     enabled: () => props.dismissible !== false && !leaving(),
   });
 

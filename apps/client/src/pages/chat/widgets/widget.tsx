@@ -1,8 +1,6 @@
-import type { RunBlock } from "@eta/client-contracts";
 import type { WebViewRef } from "nsh";
 import { cleanup, colorScheme, effect, signal, View, WebView } from "nsh";
 import {
-  appFont,
   Button,
   colors,
   fontFamily,
@@ -15,59 +13,21 @@ import {
 } from "../../../components";
 import { space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
-import { widgetDocument } from "./widget-document";
+import {
+  appFontBytes,
+  WIDGET_APP_FONT,
+  WIDGET_MAX_DRAFT,
+  WIDGET_MAX_HEIGHT,
+  WIDGET_MAX_MESSAGE,
+  WIDGET_MIN_HEIGHT,
+  WIDGET_STARTUP_TIMEOUT,
+  WIDGET_STREAM_INTERVAL,
+  widgetFrom,
+  widgetThemeColors,
+} from "../../../shared/widget/widget-core";
+import { widgetDocument } from "../../../shared/widget/widget-document";
 
-const MAX_CODE = 60_000;
-const MAX_HEIGHT = 1_200;
-const STREAM_INTERVAL = 120;
-const widgetMinHeight = 160;
-
-const appFontData = new Map<string, Promise<string>>();
-
-/**
- * A shipped face as base64, read once for every widget. The frame may load fonts from `data:`
- * only, so the faces go in as bytes, as the web app's widget shell takes them: a widget drawn in a
- * system face would be a second typeface in the product, and one with a single face would draw its
- * bold text as a synthesized bold.
- */
-function appFontBytes(file: string) {
-  let data = appFontData.get(file);
-  if (!data) {
-    data = fetch(file)
-      .then((response) => {
-        if (!response.ok) throw new Error(`font: HTTP ${response.status}`);
-        return response.arrayBuffer();
-      })
-      .then((bytes) => Buffer.from(bytes).toString("base64"));
-    data.catch(() => appFontData.delete(file));
-    appFontData.set(file, data);
-  }
-  return data;
-}
-
-export function widgetFrom(block: RunBlock) {
-  if (
-    block.type !== "tool" ||
-    block.name !== "show_widget" ||
-    block.status === "failed"
-  )
-    return undefined;
-  const source = (block.status === "completed" ? block.details : block.input) as
-    | { widget_code?: unknown; title?: unknown }
-    | undefined;
-  const code = source?.widget_code;
-  if (typeof code !== "string" || code.length > MAX_CODE || !code.trim())
-    return undefined;
-  return {
-    id: block.id,
-    title:
-      typeof source?.title === "string" && source.title.trim()
-        ? source.title
-        : uiText("defaultWidgetTitle"),
-    code,
-    streaming: block.status === "running",
-  };
-}
+export { widgetFrom };
 
 export function Widget(props: {
   value: NonNullable<ReturnType<typeof widgetFrom>>;
@@ -94,7 +54,7 @@ export function Widget(props: {
     clearTimeout(startup);
     startup = setTimeout(() => {
       if (!ready()) problem.set(true);
-    }, 8_000);
+    }, WIDGET_STARTUP_TIMEOUT);
   }
   armTimeout();
   cleanup(() => {
@@ -134,20 +94,7 @@ export function Widget(props: {
       post({
         kind: "theme",
         mode: colorScheme(),
-        colors: {
-          "--color-text-primary": theme.ink,
-          "--color-text-secondary": theme.muted,
-          "--color-background-primary": theme.canvas,
-          "--color-background-secondary": theme.selected,
-          "--color-border-primary": theme.strong,
-          "--color-border-tertiary": theme.border,
-          "--color-text-info": theme.blue,
-          "--color-text-success": theme.green,
-          "--color-text-warning": theme.warning,
-          "--color-text-danger": theme.red,
-          "--font-sans": sans,
-          "--font-mono": mono,
-        },
+        colors: widgetThemeColors(theme, sans, mono),
       });
     }
     const { code, streaming } = props.value;
@@ -160,12 +107,12 @@ export function Widget(props: {
       timer = setTimeout(() => {
         timer = undefined;
         draw();
-      }, STREAM_INTERVAL);
+      }, WIDGET_STREAM_INTERVAL);
     }
   });
 
   function receive({ data }: { data: string }) {
-    if (disposed || data.length > 50_000) return;
+    if (disposed || data.length > WIDGET_MAX_MESSAGE) return;
     let result: unknown;
     try {
       result = JSON.parse(data);
@@ -183,13 +130,18 @@ export function Widget(props: {
       clearTimeout(startup);
       problem.set(false);
       ready.set(true);
-      import("./widget-faces").then(
+      import("../../../shared/widget/widget-faces").then(
         ({ appFaces }) => {
           for (const { weight, file } of appFaces)
             appFontBytes(file).then(
               (data) => {
                 if (!disposed)
-                  post({ kind: "font", family: appFont, weight, data });
+                  post({
+                    kind: "font",
+                    family: WIDGET_APP_FONT,
+                    weight,
+                    data,
+                  });
               },
               (error: unknown) => console.error("eta widget: font", error),
             );
@@ -201,11 +153,13 @@ export function Widget(props: {
       typeof message.height === "number" &&
       Number.isFinite(message.height)
     ) {
-      height.set(Math.min(MAX_HEIGHT, Math.max(0, Math.ceil(message.height))));
+      height.set(
+        Math.min(WIDGET_MAX_HEIGHT, Math.max(0, Math.ceil(message.height))),
+      );
     } else if (
       message.kind === "draft" &&
       typeof message.text === "string" &&
-      message.text.length <= 8192
+      message.text.length <= WIDGET_MAX_DRAFT
     ) {
       const text = message.text.trim();
       if (text) props.onDraft?.(text);
@@ -237,7 +191,7 @@ export function Widget(props: {
         </View>
       </If>
       <If when={!problem() && !height()}>
-        <View style={{ minHeight: widgetMinHeight }}>
+        <View style={{ minHeight: WIDGET_MIN_HEIGHT }}>
           <Revealed>
             <View
               role="progressbar"
@@ -246,7 +200,7 @@ export function Widget(props: {
               })}
               accessibilityState={{ busy: true }}
             >
-              <SkeletonBar width="100%" height={widgetMinHeight} />
+              <SkeletonBar width="100%" height={WIDGET_MIN_HEIGHT} />
             </View>
           </Revealed>
         </View>
