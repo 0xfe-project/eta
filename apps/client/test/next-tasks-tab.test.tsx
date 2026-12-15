@@ -19,9 +19,12 @@ test("defaults to Needs you first without old status-filter bar", async () => {
   expect(texts).not.toContain("Active");
   // Default sort mode is Needs you first
   expect(texts).toContain("Needs you first");
-  expect(texts).toContain("Needs you 1");
-  expect(texts).toContain("Going 1");
-  expect(texts).toContain("Waiting 1");
+  expect(texts).toContain("Needs you");
+  expect(texts).toContain("Going");
+  expect(texts).toContain("Waiting");
+  expect(app.shows("id:next-tasks-section-taskNeedsYou")).toBe(true);
+  expect(app.shows("id:next-tasks-section-taskSectionGoing")).toBe(true);
+  expect(app.shows("id:next-tasks-section-taskSectionWaiting")).toBe(true);
   expect(orderOf(texts)).toEqual([
     "Review auth flow",
     "Parent epic",
@@ -71,7 +74,7 @@ test("switching to Recently updated reorders by latestChange and expands folded 
 
   const texts = app.texts();
   expect(texts).toContain("Recently updated");
-  expect(texts).not.toContain("Needs you 1");
+  expect(texts).not.toContain("Needs you");
   // #18 (1m ago) -> #10 Parent epic (subtask updated 2m ago) -> #15 (12m ago)
   expect(orderOf(texts)).toEqual([
     "Wire login button",
@@ -276,4 +279,40 @@ test("NextTaskLiveRunStrip hides finished/delivered runs and only shows active r
   await app.waitFor("id:next-task-live-run-run-live");
   expect(app.shows("id:next-task-live-log-run-live")).toBe(true);
   expect(app.shows("id:next-task-live-stop-run-live")).toBe(true);
+});
+
+test("aligns NextTasksTab and DockedTaskDetail outer edges to a unified 12px rail", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+  });
+  await app.waitFor("id:next-tasks-toolbar");
+  await app.waitFor("id:next-task-row-task-2");
+
+  const toolbar = app.layout("id:next-tasks-toolbar")!;
+  const section = app.layout("id:next-tasks-section-taskNeedsYou")!;
+  const row2 = app.layout("id:next-task-row-task-2")!;
+  expect(Math.abs(toolbar.x - section.x)).toBeLessThan(0.5);
+  expect(Math.abs(toolbar.x - row2.x)).toBeLessThan(0.5);
+  expect(
+    Math.abs(toolbar.x + toolbar.width - (row2.x + row2.width)),
+  ).toBeLessThan(0.5);
+
+  await app.press("id:next-task-row-task-2");
+  await app.waitFor("id:next-docked-task-detail");
+  await app.waitFor("id:next-docked-goal");
+  await app.waitFor("id:next-task-comment-box");
+
+  const back = app.layout("id:next-docked-task-back")!;
+  const title = app.layout("id:next-docked-title-block")!;
+  const goal = app.layout("id:next-docked-goal")!;
+  const composer = app.layout("id:next-task-comment-box")!;
+  expect(Math.abs(back.x - title.x)).toBeLessThan(0.5);
+  expect(Math.abs(goal.x - title.x)).toBeLessThan(0.5);
+  expect(Math.abs(composer.x - title.x)).toBeLessThan(0.5);
+  expect(Math.abs(title.x - toolbar.x - 12)).toBeLessThan(0.5);
+  expect(
+    Math.abs(goal.x + goal.width - (composer.x + composer.width)),
+  ).toBeLessThan(0.5);
 });

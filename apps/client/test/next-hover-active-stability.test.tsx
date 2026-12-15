@@ -130,6 +130,48 @@ for (const scheme of ["light", "dark"] as const) {
       );
     }
 
+    // 2b. NextTasksTab & DockedTaskDetail (<0.5px hover jitter in Light & Dark)
+    await app.press("id:next-rtab-tasks");
+    await app.waitFor("id:next-tasks-toolbar");
+    await app.waitFor("id:next-task-row-task-811");
+    await app.waitFor("id:next-task-row-task-812");
+    const tasksTabSelectors = [
+      "id:next-tasks-sort-btn",
+      "id:next-tasks-new-btn",
+      "id:next-task-row-task-811",
+      "id:next-task-row-task-812",
+    ];
+    for (const target of tasksTabSelectors) {
+      await checkTransition(
+        app,
+        `${scheme}: hover ${target}`,
+        tasksTabSelectors,
+        () => app.hover(target),
+      );
+    }
+    await app.press("id:next-task-row-task-811");
+    await app.waitFor("id:next-docked-task-detail");
+    const dockedSelectors = [
+      "id:next-docked-task-back",
+      "id:next-docked-status-btn",
+      "id:next-docked-actions-btn",
+      "id:next-docked-goal",
+    ];
+    for (const target of [
+      "id:next-docked-task-back",
+      "id:next-docked-status-btn",
+      "id:next-docked-actions-btn",
+    ]) {
+      await checkTransition(
+        app,
+        `${scheme}: hover ${target}`,
+        dockedSelectors,
+        () => app.hover(target),
+      );
+    }
+    await app.press("id:next-docked-task-back");
+    await app.waitFor("id:next-tasks-toolbar");
+
     // 3. NextComposer recipient pills
     const recipientSelectors = [
       "id:next-recipient-neon",

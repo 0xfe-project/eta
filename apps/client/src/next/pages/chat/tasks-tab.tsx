@@ -54,7 +54,7 @@ import {
   row,
 } from "../../../shared/theme";
 import {
-  avatar,
+  border,
   control,
   nextShadow,
   opacity,
@@ -88,6 +88,7 @@ import { NextProcessModal } from "./process-modal";
 
 const rowAvatarSize = 16;
 const statusDotSize = 6;
+const subtaskTrackWidth = 32;
 // design-value: concept v73 .rs-row-2 line 2 indents 20px to align under title after 14px TaskGlyph + 6px gap
 const rowIndent = 20;
 const sortMenuMinWidth = 160;
@@ -104,6 +105,7 @@ function DockedEdgeSection(props: {
   onSelectTask: (taskId: string) => void;
 }) {
   const c = colors();
+  const el = () => nextElevation(c());
   return (
     <If when={props.edges.length > 0}>
       <View style={{ gap: space[4] }}>
@@ -118,14 +120,15 @@ function DockedEdgeSection(props: {
                 role="button"
                 accessibilityLabel={`#${edge().number} ${edge().title}`}
                 onPress={() => props.onSelectTask(edge().taskId)}
-                hoverStyle={{ backgroundColor: c().selectedSoft }}
+                hoverStyle={el().cardStyle}
                 focusVisibleStyle={focusRing(c(), "inset")}
                 style={{
                   ...row,
-                  gap: space[8],
+                  gap: space[4],
                   paddingVertical: space[4],
                   paddingHorizontal: space[8],
                   borderRadius: radius.md,
+                  ...el().cardGhostStyle,
                   cursor: "pointer",
                 }}
               >
@@ -136,6 +139,7 @@ function DockedEdgeSection(props: {
                 <NextText variant="caption" lines={1} style={{ flex: 1 }}>
                   {edge().title}
                 </NextText>
+                <KubaiIcon name="right" sm tone="faint" />
               </View>
             )}
           </Each>
@@ -280,15 +284,16 @@ function DockedTaskDetail(props: {
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
-                gap: space[4],
+                gap: space[2],
                 paddingVertical: space[2],
-                paddingHorizontal: space[4],
+                paddingLeft: 0,
+                paddingRight: space[4],
                 borderRadius: radius.md,
                 cursor: "pointer",
               }}
             >
               <KubaiIcon name="back" sm />
-              <NextText variant="caption" tone="mutedInk">
+              <NextText variant="caption" tone="ink" weight={weight.medium}>
                 {text("tasks")}
               </NextText>
             </View>
@@ -343,12 +348,13 @@ function DockedTaskDetail(props: {
             ? item().ancestors![item().ancestors!.length - 1]
             : undefined;
 
+        const el = () => nextElevation(c());
         return (
           <View
             testID="next-docked-task-detail"
             style={{ ...grow, minHeight: 0 }}
           >
-            {/* Zone A: Pinned Top Bar */}
+            {/* Region A: Pinned Top Bar (12px rail, 1 focal tactile status pill) */}
             <View
               testID="next-docked-top-bar"
               style={{
@@ -372,22 +378,23 @@ function DockedTaskDetail(props: {
                     ...row,
                     gap: space[2],
                     paddingVertical: space[2],
-                    paddingHorizontal: space[4],
+                    paddingLeft: 0,
+                    paddingRight: space[4],
                     borderRadius: radius.md,
                     cursor: "pointer",
                   }}
                 >
                   <KubaiIcon name="back" sm />
-                  <NextText variant="caption" tone="mutedInk">
+                  <NextText variant="caption" tone="ink" weight={weight.medium}>
                     {text("tasks")}
                   </NextText>
                 </View>
-                <NextText variant="caption" tone="muted" mono>
+                <NextText variant="caption" tone="faint" mono>
                   {`#${item().number}`}
                 </NextText>
               </View>
 
-              <View style={{ ...row, gap: space[2], flexShrink: 0 }}>
+              <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
                 <NextPopover
                   open={statusPickerOpen()}
                   onOpenChange={statusPickerOpen.set}
@@ -398,7 +405,7 @@ function DockedTaskDetail(props: {
                       role="button"
                       accessibilityLabel={taskStatusLabel(item().status)}
                       accessibilityState={{ expanded: statusPickerOpen() }}
-                      hoverStyle={{ backgroundColor: c().selectedSoft }}
+                      hoverStyle={{ backgroundColor: el().cardHover }}
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
@@ -406,6 +413,7 @@ function DockedTaskDetail(props: {
                         height: control.sm,
                         paddingHorizontal: space[8],
                         borderRadius: radius.md,
+                        ...el().cardStyle,
                         cursor: "pointer",
                       }}
                     >
@@ -413,9 +421,7 @@ function DockedTaskDetail(props: {
                       <NextText variant="caption" weight={weight.medium}>
                         {taskStatusLabel(item().status)}
                       </NextText>
-                      <NextText variant="caption" tone="faint">
-                        ▾
-                      </NextText>
+                      <KubaiIcon name="down" sm tone="faint" />
                     </View>
                   }
                 >
@@ -627,7 +633,7 @@ function DockedTaskDetail(props: {
               </View>
             </View>
 
-            {/* Zone B: Scrollable Middle Area */}
+            {/* Region B: Scrollable Middle Area (12px rail, 1 focal Goal card) */}
             <NextScroll
               testID="next-docked-scroll"
               style={grow}
@@ -635,75 +641,92 @@ function DockedTaskDetail(props: {
                 maxWidth: "100%",
                 minWidth: 0,
                 paddingHorizontal: space[12],
-                paddingTop: space[12],
+                paddingTop: space[4],
                 paddingBottom: space[12],
                 gap: space[12],
               }}
               scrollbar={false}
             >
-              {/* Title (plus unobtrusive Archived tag only when archived) */}
-              <View testID="next-docked-title-block" style={{ gap: space[4] }}>
-                <NextText variant="body" weight={weight.strong}>
-                  {item().title}
-                </NextText>
-                <If when={item().archivedAt}>
-                  <View testID="next-docked-archived-tag">
-                    <NextText variant="caption" tone="muted">
-                      {text("nextArchivedTag")}
-                    </NextText>
-                  </View>
-                </If>
+              {/* Title + compact inline meta directly on recessed */}
+              <View style={{ gap: space[4] }}>
+                <View
+                  testID="next-docked-title-block"
+                  style={{ gap: space[4] }}
+                >
+                  <NextText variant="body" weight={weight.strong}>
+                    {item().title}
+                  </NextText>
+                  <If when={item().archivedAt}>
+                    <View testID="next-docked-archived-tag">
+                      <NextText variant="caption" tone="muted">
+                        {text("nextArchivedTag")}
+                      </NextText>
+                    </View>
+                  </If>
+                </View>
+                <View
+                  testID="next-docked-meta"
+                  style={{ ...row, gap: space[4], flexWrap: "wrap" }}
+                >
+                  <WinkfoldAvatar
+                    id={execId() ?? item().createdBy.agentId}
+                    seed={
+                      execId() || item().createdBy.agentId ? undefined : "user"
+                    }
+                    size={rowAvatarSize}
+                    shape="circle"
+                  />
+                  <NextText variant="caption" tone="ink" weight={weight.medium}>
+                    {assigneeName()}
+                  </NextText>
+                  <NextText variant="caption" tone="faint">
+                    ·
+                  </NextText>
+                  <NextText variant="caption" tone="muted">
+                    {`${creatorName()} · ${relativeTime(item().createdAt)}`}
+                  </NextText>
+                </View>
               </View>
 
-              {/* Goal / Description (visibly rendered with 600-char preview) */}
+              {/* The ONE focal elevated surface in Region B: Goal card */}
               <If when={description()}>
                 <View
                   testID="next-docked-goal"
                   style={{
-                    ...row,
-                    alignItems: "flex-start",
-                    gap: space[8],
+                    ...el().cardStyle,
+                    borderRadius: radius.lg,
+                    paddingVertical: space[8],
+                    paddingHorizontal: space[12],
+                    gap: space[4],
                   }}
                 >
-                  <WinkfoldAvatar
-                    id={item().createdBy.agentId}
-                    seed={item().createdBy.agentId ? undefined : "user"}
-                    size={avatar.sm}
-                    shape="circle"
+                  <NextMarkdown
+                    text={{ text: goalText() }}
+                    variant="small"
+                    selectable
                   />
-                  <View style={{ flex: 1, minWidth: 0, gap: space[4] }}>
-                    <View style={{ ...row, gap: space[8] }}>
-                      <NextText variant="caption" weight={weight.strong}>
-                        {creatorName()}
-                      </NextText>
-                      <NextText variant="caption" tone="muted">
-                        {relativeTime(item().createdAt)}
+                  <If when={longGoal()}>
+                    <View
+                      testID="next-docked-goal-toggle"
+                      role="button"
+                      onPress={() => fullGoal.set(!fullGoal())}
+                      style={{ cursor: "pointer", alignSelf: "flex-start" }}
+                    >
+                      <NextText
+                        variant="caption"
+                        tone="blue"
+                        weight={weight.medium}
+                      >
+                        {fullGoal()
+                          ? uiText("collapseFullText")
+                          : uiText("expandFullText")}
                       </NextText>
                     </View>
-                    <NextMarkdown
-                      text={{ text: goalText() }}
-                      variant="small"
-                      selectable
-                    />
-                    <If when={longGoal()}>
-                      <View
-                        testID="next-docked-goal-toggle"
-                        role="button"
-                        onPress={() => fullGoal.set(!fullGoal())}
-                        style={{ cursor: "pointer", alignSelf: "flex-start" }}
-                      >
-                        <NextText variant="caption" tone="mutedInk">
-                          {fullGoal()
-                            ? uiText("collapseFullText")
-                            : uiText("expandFullText")}
-                        </NextText>
-                      </View>
-                    </If>
-                  </View>
+                  </If>
                 </View>
               </If>
 
-              {/* Parent & Subtasks */}
+              {/* Parent & Subtasks: calm on recessed, lift into cardStyle on hover */}
               <If when={parentTask()}>
                 {(parent) => (
                   <View style={{ gap: space[4] }}>
@@ -718,14 +741,15 @@ function DockedTaskDetail(props: {
                       testID={`next-docked-parent-${parent().taskId}`}
                       role="button"
                       onPress={() => props.onSelectTask(parent().taskId)}
-                      hoverStyle={{ backgroundColor: c().selectedSoft }}
+                      hoverStyle={el().cardStyle}
                       focusVisibleStyle={focusRing(c(), "inset")}
                       style={{
                         ...row,
-                        gap: space[8],
+                        gap: space[4],
                         paddingVertical: space[4],
                         paddingHorizontal: space[8],
                         borderRadius: radius.md,
+                        ...el().cardGhostStyle,
                         cursor: "pointer",
                       }}
                     >
@@ -736,6 +760,7 @@ function DockedTaskDetail(props: {
                       <NextText variant="caption" lines={1} style={{ flex: 1 }}>
                         {parent().title}
                       </NextText>
+                      <KubaiIcon name="right" sm tone="faint" />
                     </View>
                   </View>
                 )}
@@ -757,14 +782,15 @@ function DockedTaskDetail(props: {
                           testID={`next-docked-subtask-${ch().taskId}`}
                           role="button"
                           onPress={() => props.onSelectTask(ch().taskId)}
-                          hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          hoverStyle={el().cardStyle}
                           focusVisibleStyle={focusRing(c(), "inset")}
                           style={{
                             ...row,
-                            gap: space[8],
+                            gap: space[4],
                             paddingVertical: space[4],
                             paddingHorizontal: space[8],
                             borderRadius: radius.md,
+                            ...el().cardGhostStyle,
                             cursor: "pointer",
                           }}
                         >
@@ -779,6 +805,7 @@ function DockedTaskDetail(props: {
                           >
                             {ch().title}
                           </NextText>
+                          <KubaiIcon name="right" sm tone="faint" />
                         </View>
                       )}
                     </Each>
@@ -825,26 +852,27 @@ function DockedTaskDetail(props: {
               </If>
             </NextScroll>
 
-            {/* Zone C: Pinned Live Status Strips + Bottom Composer */}
+            {/* Region C: Pinned Bottom Dock (12px rail, 1 focal composer card) */}
             <View
               testID="next-docked-composer-zone"
               style={{
                 flexShrink: 0,
-                paddingTop: space[4],
+                borderTopWidth: border.hair,
+                borderTopColor: c().border,
+                backgroundColor: el().recessed,
+                paddingTop: space[8],
+                paddingHorizontal: space[12],
+                paddingBottom: space[12],
+                gap: space[8],
               }}
             >
               <NextTaskLiveRunStrip
                 task={item()}
                 executorName={assigneeName()}
+                compact
               />
               <If when={activeWatch() || item().status === "blocked"}>
-                <View
-                  style={{
-                    paddingHorizontal: space[12],
-                    paddingTop: space[4],
-                    gap: space[4],
-                  }}
-                >
+                <View style={{ gap: space[4] }}>
                   <If when={activeWatch()}>
                     {(w) => (
                       <View
@@ -968,23 +996,15 @@ function DockedTaskDetail(props: {
                   </If>
                 </View>
               </If>
-              <View
-                style={{
-                  paddingTop: space[4],
-                  paddingHorizontal: space[12],
-                  paddingBottom: space[12],
-                }}
-              >
-                <NextTaskCommentBox
-                  taskId={props.taskId}
-                  task={item()}
-                  activity={activity()}
-                  assigneeName={assigneeName()}
-                  compact
-                  inputTestID="next-docked-reply-input"
-                  sendTestID="next-docked-reply-send"
-                />
-              </View>
+              <NextTaskCommentBox
+                taskId={props.taskId}
+                task={item()}
+                activity={activity()}
+                assigneeName={assigneeName()}
+                compact
+                inputTestID="next-docked-reply-input"
+                sendTestID="next-docked-reply-send"
+              />
             </View>
 
             {/* Edit Task Modal */}
@@ -1191,10 +1211,12 @@ function TaskTreeRow(props: {
   allTasks: BoardTaskView[];
   timeFirst?: boolean;
   muted?: boolean;
+  active?: boolean;
   onSelectTask: (taskId: string) => void;
 }) {
   const host = useHost();
   const c = colors();
+  const el = () => nextElevation(c());
   const text = useText();
   const t = () => props.entry.task;
   const badge = () => taskRunBadge(t());
@@ -1203,8 +1225,11 @@ function TaskTreeRow(props: {
     execId()
       ? (host.agent(execId())?.name ?? execId()!)
       : text("nextUnassigned");
-  const subText = () =>
-    t().subtasks?.total ? `${t().subtasks!.done}/${t().subtasks!.total}` : "";
+  const subTotal = () => t().subtasks?.total ?? 0;
+  const subDone = () => t().subtasks?.done ?? 0;
+  const subText = () => (subTotal() ? `${subDone()}/${subTotal()}` : "");
+  const subFillWidth = () =>
+    subTotal() ? Math.round((subDone() / subTotal()) * subtaskTrackWidth) : 0;
   const changedAt = () => latestChange(t(), props.allTasks);
   const needingCount = () =>
     props.entry.parent && !props.entry.open
@@ -1218,15 +1243,16 @@ function TaskTreeRow(props: {
       role="button"
       accessibilityLabel={`#${t().number} ${t().title}`}
       onPress={() => props.onSelectTask(t().id)}
-      hoverStyle={{ backgroundColor: c().selectedSoft }}
+      hoverStyle={el().cardStyle}
       focusVisibleStyle={focusRing(c(), "inset")}
       style={{
         paddingVertical: isChild() ? space[4] : space[8],
         paddingLeft: space[8] + props.entry.depth * space[16],
         paddingRight: space[8],
-        borderRadius: radius.md,
-        gap: space[2],
+        borderRadius: radius.lg,
+        gap: space[4],
         opacity: props.muted ? opacity.muted : 1,
+        ...(props.active ? el().cardStyle : el().cardGhostStyle),
         cursor: "pointer",
       }}
     >
@@ -1257,9 +1283,6 @@ function TaskTreeRow(props: {
           </View>
         </If>
         <TaskGlyph status={t().status} />
-        <NextText variant="caption" tone="faint" mono>
-          {`#${t().number}`}
-        </NextText>
         <NextText
           variant={isChild() ? "caption" : "small"}
           weight={isChild() ? weight.regular : weight.medium}
@@ -1268,21 +1291,24 @@ function TaskTreeRow(props: {
         >
           {t().title}
         </NextText>
-        <If when={execId()}>
-          {(aid) => (
-            <WinkfoldAvatar id={aid()} size={rowAvatarSize} shape="circle" />
-          )}
-        </If>
       </View>
 
       <View
         style={{
           ...row,
-          gap: space[8],
+          gap: space[4],
           paddingLeft:
             rowIndent + (props.entry.parent ? chevronButtonSize + space[4] : 0),
         }}
       >
+        <NextText variant="caption" tone="faint" mono>
+          {`#${t().number}`}
+        </NextText>
+        <If when={execId()}>
+          {(aid) => (
+            <WinkfoldAvatar id={aid()} size={rowAvatarSize} shape="circle" />
+          )}
+        </If>
         <If when={props.timeFirst}>
           <NextText variant="caption" tone="mutedInk">
             {relativeTime(changedAt())}
@@ -1294,7 +1320,7 @@ function TaskTreeRow(props: {
         <If
           when={badge()}
           else={
-            <NextText variant="caption" tone="muted">
+            <NextText variant="caption" tone="muted" lines={1}>
               {assigneeName()}
             </NextText>
           }
@@ -1302,6 +1328,7 @@ function TaskTreeRow(props: {
           {(b) => (
             <View
               style={{
+                paddingVertical: space[1],
                 paddingHorizontal: space[4],
                 borderRadius: radius.sm,
                 backgroundColor: b().live ? c().greenFill : c().warningFill,
@@ -1310,6 +1337,7 @@ function TaskTreeRow(props: {
               <NextText
                 variant="caption"
                 tone={b().live ? "green" : "warningInk"}
+                weight={weight.medium}
                 mono
               >
                 {b().label}
@@ -1324,16 +1352,41 @@ function TaskTreeRow(props: {
         </If>
         <If when={subText()}>
           {(st) => (
-            <NextText variant="caption" tone="faint" mono>
-              {st()}
-            </NextText>
+            <View
+              style={{
+                ...row,
+                gap: space[4],
+                marginLeft: props.timeFirst ? "auto" : 0,
+              }}
+            >
+              <View
+                style={{
+                  width: subtaskTrackWidth,
+                  height: space[4],
+                  borderRadius: radius.pill,
+                  backgroundColor: c().selected,
+                  overflow: "hidden",
+                }}
+              >
+                <View
+                  style={{
+                    width: subFillWidth(),
+                    height: space[4],
+                    backgroundColor: c().green,
+                  }}
+                />
+              </View>
+              <NextText variant="caption" tone="faint" mono>
+                {st()}
+              </NextText>
+            </View>
           )}
         </If>
         <If when={!props.timeFirst}>
           <NextText
             variant="caption"
             tone="faint"
-            style={{ marginLeft: "auto" }}
+            style={{ marginLeft: subText() ? 0 : "auto" }}
           >
             {relativeTime(changedAt())}
           </NextText>
@@ -1358,6 +1411,7 @@ export function NextTasksTab(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const el = () => nextElevation(c());
   const text = useText();
   const sortOpen = signal(false);
   const openFolded = signal<BoardTaskStatus[]>([]);
@@ -1391,11 +1445,10 @@ export function NextTasksTab(props: {
         else={
           <>
             <View
+              testID="next-tasks-toolbar"
               style={{
                 ...row,
-                justifyContent: "space-between",
-                gap: space[8],
-                paddingHorizontal: space[2],
+                gap: space[4],
               }}
             >
               <NextPopover
@@ -1413,28 +1466,35 @@ export function NextTasksTab(props: {
                     role="button"
                     accessibilityLabel={uiText("tasksSortBy")}
                     accessibilityState={{ expanded: sortOpen() }}
-                    hoverStyle={{ backgroundColor: c().selected }}
+                    hoverStyle={{ backgroundColor: el().cardHover }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       ...row,
+                      flex: 1,
+                      justifyContent: "space-between",
                       gap: space[4],
-                      height: control.sm,
+                      height: control.md,
                       paddingHorizontal: space[8],
-                      borderRadius: radius.md,
+                      borderRadius: radius.lg,
+                      ...el().cardStyle,
                       cursor: "pointer",
                       minWidth: 0,
                     }}
                   >
-                    <KubaiIcon name="sliders" sm />
-                    <NextText
-                      variant="caption"
-                      tone="ink"
-                      weight={weight.medium}
-                      lines={1}
+                    <View
+                      style={{ ...row, gap: space[4], flex: 1, minWidth: 0 }}
                     >
-                      {sortLabel(taskPanelSort())}
-                    </NextText>
-                    <KubaiIcon name="down" sm />
+                      <KubaiIcon name="sliders" sm tone="blue" />
+                      <NextText
+                        variant="caption"
+                        tone="ink"
+                        weight={weight.medium}
+                        lines={1}
+                      >
+                        {sortLabel(taskPanelSort())}
+                      </NextText>
+                    </View>
+                    <KubaiIcon name="down" sm tone="faint" />
                   </View>
                 }
               >
@@ -1494,20 +1554,25 @@ export function NextTasksTab(props: {
                 role="button"
                 accessibilityLabel={text("nextNewTask")}
                 onPress={props.onCreateTask}
-                hoverStyle={{ backgroundColor: c().selected }}
+                hoverStyle={{ opacity: opacity.hover }}
                 focusVisibleStyle={focusRing(c())}
                 style={{
                   ...row,
                   gap: space[4],
-                  height: control.sm,
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
+                  height: control.md,
+                  paddingHorizontal: space[12],
+                  borderRadius: radius.lg,
+                  backgroundColor: c().button,
                   cursor: "pointer",
                   flexShrink: 0,
                 }}
               >
-                <KubaiIcon name="plus" sm />
-                <NextText variant="caption" tone="ink" weight={weight.medium}>
+                <KubaiIcon name="plus" sm tone="buttonInk" />
+                <NextText
+                  variant="caption"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                >
                   {text("nextNew")}
                 </NextText>
               </View>
@@ -1567,19 +1632,27 @@ export function NextTasksTab(props: {
                     treeRows(sectionItems(), tree().revealed, allTasks());
                   return (
                     <If when={sectionItems().length > 0}>
-                      <View style={{ gap: space[1] }}>
-                        <NextText
-                          variant="caption"
-                          tone="muted"
-                          weight={weight.medium}
+                      <View style={{ gap: space[2] }}>
+                        <View
+                          testID={`next-tasks-section-${section()[0]}`}
                           style={{
+                            ...row,
+                            justifyContent: "space-between",
                             paddingTop: space[4],
-                            paddingHorizontal: space[8],
                             paddingBottom: space[2],
                           }}
                         >
-                          {`${uiText(section()[0])} ${sectionItems().length}`}
-                        </NextText>
+                          <NextText
+                            variant="caption"
+                            tone="muted"
+                            weight={weight.medium}
+                          >
+                            {uiText(section()[0])}
+                          </NextText>
+                          <NextText variant="caption" tone="faint" mono>
+                            {String(sectionItems().length)}
+                          </NextText>
+                        </View>
                         <Each of={rows()} key={(entry) => entry.task.id}>
                           {(entry) => (
                             <TaskTreeRow
@@ -1618,15 +1691,14 @@ export function NextTasksTab(props: {
                                 : [...openFolded(), group()[0]],
                             )
                           }
-                          hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          hoverStyle={{ backgroundColor: el().cardHover }}
                           focusVisibleStyle={focusRing(c(), "inset")}
                           style={{
                             ...row,
                             gap: space[4],
-                            paddingTop: space[8],
+                            paddingVertical: space[4],
                             paddingHorizontal: space[8],
-                            paddingBottom: space[2],
-                            borderRadius: radius.md,
+                            borderRadius: radius.lg,
                             cursor: "pointer",
                           }}
                         >
