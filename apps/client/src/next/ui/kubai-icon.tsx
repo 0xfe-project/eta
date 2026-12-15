@@ -82,6 +82,7 @@ import zoomOutLineIcon from "kubai-icons/line/icons/zoom-out";
 import { lineIconMarkup } from "kubai-icons/runtime";
 import { Image, reduceMotion, signal, View } from "nsh";
 import { iconVariantPreference } from "../../app/appearance-preferences";
+import { nextTransition } from "../../shared/motion";
 import { mixHex } from "../../shared/palettes";
 import { colors, nextElevation, nextIconHues } from "../../shared/theme";
 import { icon } from "../../shared/tokens";
@@ -633,8 +634,7 @@ export function KubaiIcon(props: {
         ...(props.rotateDeg !== undefined
           ? {
               transform: [{ rotate: `${props.rotateDeg}deg` }],
-              transitionProperty: "transform",
-              transitionDuration: 100,
+              ...nextTransition("chevron"),
             }
           : {}),
       }}

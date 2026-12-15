@@ -103,7 +103,7 @@ function ColorfulPreview(props: { mode: "light" | "dark" }) {
             ...row,
             gap: space[4],
             padding: space[4],
-            borderRadius: radius.md,
+            borderRadius: radius.xs,
             backgroundColor: p().canvas,
             boxShadow: [...shadowSet().btn],
           }}
@@ -125,7 +125,7 @@ function ColorfulPreview(props: { mode: "light" | "dark" }) {
               gap: space[4],
               paddingHorizontal: space[4],
               paddingVertical: space[2],
-              borderRadius: radius.sm,
+              borderRadius: radius.xs,
               backgroundColor: p().canvas,
               boxShadow: [...shadowSet().btn],
             }}
@@ -252,7 +252,7 @@ function ColorfulPreview(props: { mode: "light" | "dark" }) {
             justifyContent: "space-between",
             height: previewComposerHeight,
             paddingHorizontal: space[8],
-            borderRadius: radius.md,
+            borderRadius: radius.xs,
             backgroundColor: p().canvas,
             boxShadow: [...shadowSet().btn],
           }}
@@ -269,7 +269,7 @@ function ColorfulPreview(props: { mode: "light" | "dark" }) {
             style={{
               width: space[16],
               height: previewPillHeight,
-              borderRadius: radius.sm,
+              borderRadius: radius.xs,
               backgroundColor: p().button,
             }}
           />

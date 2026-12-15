@@ -33,6 +33,7 @@ import { useLoadState } from "../../services/load-status";
 import { resolveAgentAvatarSeed } from "../../shared/etavatar";
 import { buildInboxItems } from "../../shared/inbox-items";
 import { messageTime } from "../../shared/message-time";
+import { foldNext, nextTransition } from "../../shared/motion";
 import {
   isDefaultSidebarNavLayout,
   moveSidebarNavItem,
@@ -62,6 +63,7 @@ import {
 import {
   CaptainBloomAvatar,
   KubaiIcon,
+  NextCollapsible,
   NextEmptyState,
   NextListSkeleton,
   NextScroll,
@@ -195,6 +197,7 @@ function SidebarIconBtn(props: {
         borderRadius: radius.md,
         alignItems: "center",
         justifyContent: "center",
+        ...nextTransition("control"),
         flexShrink: 0,
         cursor: "pointer",
       }}
@@ -263,6 +266,7 @@ function SidebarNavItem(props: {
                 borderColor: c().ring,
               }
             : el().cardGhostStyle),
+        ...nextTransition("hover"),
         opacity: props.dragDimmed ? opacity.disabled : undefined,
         cursor: "pointer",
       }}
@@ -539,6 +543,7 @@ function GroupChatRow(props: {
         borderRadius: radius.lg,
         gap: space[2],
         ...(props.active ? el().cardStyle : el().cardGhostStyle),
+        ...nextTransition("hover"),
         cursor: "pointer",
       }}
     >
@@ -889,7 +894,7 @@ export function NextSidebar(props: {
         height: "100%",
         flexShrink: 0,
         backgroundColor: el().recessed,
-        borderRightWidth: el().isDark ? border.hair : 0,
+        borderRightWidth: border.hair,
         borderColor: el().railBorder,
         padding: space[8],
         gap: space[8],
@@ -1033,63 +1038,65 @@ export function NextSidebar(props: {
             onLayout={({ bounds }) => {
               moreHeaderFrame = bounds;
             }}
-            onPress={() => moreOpen.set(!moreOpen())}
+            onPress={() => {
+              foldNext();
+              moreOpen.set(!moreOpen());
+            }}
             onContextMenu={handleMoreContextMenu}
           />
-          <If when={moreOpen()}>
-            <View
-              onLayout={({ bounds }) => {
-                moreListFrame = bounds;
-              }}
-              style={{ gap: space[1], paddingLeft: space[8] }}
-            >
-              <If when={layout().more.length === 0}>
-                <View
-                  testID="next-nav-more-empty-hint"
-                  style={{
-                    ...row,
-                    paddingVertical: space[4],
-                    paddingHorizontal: space[8],
-                    borderRadius: radius.md,
-                    borderWidth: border.hair,
-                    borderStyle: "dashed",
-                    borderColor:
-                      dragState()?.target?.bucket === "more"
-                        ? c().ring
-                        : el().surfaceBorder,
-                    backgroundColor:
-                      dragState()?.target?.bucket === "more"
-                        ? c().selectedSoft
-                        : "transparent",
-                  }}
-                >
-                  <NextText variant="caption" tone="muted" lines={1}>
-                    {text("nextSidebarDropHere")}
-                  </NextText>
-                </View>
-              </If>
-              <Each of={layout().more} key={(id) => id}>
-                {(id) => (
-                  <DraggableSidebarNavItem
-                    id={id()}
-                    bucket="more"
-                    active={props.page === id()}
-                    collapsed={false}
-                    badgeCount={id() === "pending" ? inboxCount() : undefined}
-                    dragDimmed={dragState()?.id === id()}
-                    onNavigate={(navId) => props.onNavigate(navId)}
-                    onContextMenu={handleNavItemContextMenu}
-                    onFrameLayout={handleFrameLayout}
-                    onFrameRemove={handleFrameRemove}
-                    getStartFrameInNav={getStartFrameInNav}
-                    onDragStart={handleDragStart}
-                    onDragMove={handleDragMove}
-                    onDragEnd={handleDragEnd}
-                  />
-                )}
-              </Each>
-            </View>
-          </If>
+          <NextCollapsible
+            open={moreOpen()}
+            onLayout={({ bounds }) => {
+              moreListFrame = bounds;
+            }}
+            style={{ gap: space[1], paddingLeft: space[8] }}
+          >
+            <If when={layout().more.length === 0}>
+              <View
+                testID="next-nav-more-empty-hint"
+                style={{
+                  ...row,
+                  paddingVertical: space[4],
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.md,
+                  borderWidth: border.hair,
+                  borderStyle: "dashed",
+                  borderColor:
+                    dragState()?.target?.bucket === "more"
+                      ? c().ring
+                      : el().surfaceBorder,
+                  backgroundColor:
+                    dragState()?.target?.bucket === "more"
+                      ? c().selectedSoft
+                      : "transparent",
+                }}
+              >
+                <NextText variant="caption" tone="muted" lines={1}>
+                  {text("nextSidebarDropHere")}
+                </NextText>
+              </View>
+            </If>
+            <Each of={layout().more} key={(id) => id}>
+              {(id) => (
+                <DraggableSidebarNavItem
+                  id={id()}
+                  bucket="more"
+                  active={props.page === id()}
+                  collapsed={false}
+                  badgeCount={id() === "pending" ? inboxCount() : undefined}
+                  dragDimmed={dragState()?.id === id()}
+                  onNavigate={(navId) => props.onNavigate(navId)}
+                  onContextMenu={handleNavItemContextMenu}
+                  onFrameLayout={handleFrameLayout}
+                  onFrameRemove={handleFrameRemove}
+                  getStartFrameInNav={getStartFrameInNav}
+                  onDragStart={handleDragStart}
+                  onDragMove={handleDragMove}
+                  onDragEnd={handleDragEnd}
+                />
+              )}
+            </Each>
+          </NextCollapsible>
         </If>
 
         <If when={dragState()?.target && !dragState()!.target!.isNoOp}>

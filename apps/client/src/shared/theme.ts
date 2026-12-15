@@ -1,4 +1,4 @@
-import type { TextStyle, ViewStyle } from "nsh";
+import type { BoxShadowLayer, TextStyle, ViewStyle } from "nsh";
 import type { Flavor, PaletteId } from "./palettes";
 import type { DensityName } from "./tokens";
 import { context } from "nsh";
@@ -155,14 +155,15 @@ export function nextIconHues(isDark: boolean): NextIconHues {
 /**
  * Multi-step tonal elevation tokens for Next UI (`src/next/`).
  *
- * - Light mode keeps every surface, border, and shadow 100% identical to `light` / `nextShadow.light`.
- * - Dark mode establishes a clear tonal elevation ladder (`canvas` < `recessed` < `card` < `popover` < `cardHover`)
- *   with crisp subtle 1px borders and deep ambient drop shadows, supporting both the default dark palette
- *   and custom dark palettes (Catppuccin, Nord, Tokyo Night, etc.).
+ * - Light mode establishes a cool-neutral 4-step grayscale elevation ladder:
+ *   `input` (Level 0) < `recessed` (Level 1) < `surface` (Level 2) < `canvas` (Level 3),
+ *   supporting both the default light palette and custom light palettes (e.g. Catppuccin Latte).
+ * - Dark mode preserves the crisp dark elevation ladder (`canvas` < `recessed` < `card` < `popover` < `cardHover`).
  */
 export interface NextElevation {
   isDark: boolean;
   canvas: string;
+  surface: string;
   recessed: string;
   card: string;
   cardHover: string;
@@ -185,46 +186,108 @@ export interface NextElevation {
   composerStyle: ViewStyle;
 }
 
+/** Zero-jitter highlight ring layered onto existing `boxShadow` without toggling `borderWidth`. */
+export function highlightRingShadow(
+  color: string,
+  base: readonly BoxShadowLayer[] = [],
+): BoxShadowLayer[] {
+  return [...base, { x: 0, y: 0, blur: 0, spread: 1, color }];
+}
+
+/** Zero-jitter 1px active ring painted via `boxShadow`. */
+export function activeRingShadow(color: string): BoxShadowLayer[] {
+  return [{ x: 0, y: 0, blur: 0, spread: 1, color }];
+}
+
+/** Zero-layout-shift 1px inset hairline on a panel edge (avoids shifting absolutely positioned PaneHandle). */
+export function insetHairlineShadow(
+  edge: "left" | "right",
+  color: string,
+): BoxShadowLayer[] {
+  return [
+    {
+      x: edge === "left" ? border.hair : -border.hair,
+      y: 0,
+      blur: 0,
+      spread: 0,
+      color,
+      inset: true,
+    },
+  ];
+}
+
 /** Compute Next UI tonal elevation surfaces, borders, and shadows from the active palette. */
 export function nextElevation(c: typeof light): NextElevation {
   const isDark = isDarkCanvas(c.canvas);
   if (!isDark) {
+    const isDefaultLight =
+      c.canvas.toLowerCase() === "#ffffff" &&
+      c.surface.toLowerCase() === "#fafafa";
     const shadow = nextShadow.light;
+    const canvas = c.canvas;
+    const surface = isDefaultLight ? "#f5f6f8" : mixHex(c.ink, c.canvas, 0.035);
+    const recessed = isDefaultLight
+      ? "#eef0f4"
+      : mixHex(c.ink, c.canvas, 0.065);
+    const input = isDefaultLight ? "#e9ecf2" : mixHex(c.ink, c.canvas, 0.085);
+    const cardHover = isDefaultLight ? "#e5e9f0" : mixHex(c.ink, c.canvas, 0.1);
+    const cardActive = isDefaultLight
+      ? "#dfe4ed"
+      : mixHex(c.ink, c.canvas, 0.13);
+    const cardBorder = isDefaultLight
+      ? "#e2e5ec"
+      : mixHex(c.ink, c.canvas, 0.11);
+    const cardBorderHover = isDefaultLight
+      ? "#cbd2de"
+      : mixHex(c.ink, c.canvas, 0.18);
+    const surfaceBorder = isDefaultLight
+      ? "#e6e9f0"
+      : mixHex(c.ink, c.canvas, 0.09);
+    const popoverBorder = isDefaultLight
+      ? "#dce0e8"
+      : mixHex(c.ink, c.canvas, 0.14);
+    const railBorder = isDefaultLight
+      ? "#e2e5ec"
+      : mixHex(c.ink, c.canvas, 0.11);
+
     return {
       isDark: false,
-      canvas: c.canvas,
-      recessed: c.surface,
-      card: c.canvas,
-      cardHover: c.selectedSoft,
-      cardActive: c.selected,
-      popover: c.canvas,
-      input: c.surface,
-      cardBorder: "transparent",
-      cardBorderHover: c.strong,
-      surfaceBorder: "transparent",
-      popoverBorder: "transparent",
-      railBorder: "transparent",
+      canvas,
+      surface,
+      recessed,
+      card: canvas,
+      cardHover,
+      cardActive,
+      popover: canvas,
+      input,
+      cardBorder,
+      cardBorderHover,
+      surfaceBorder,
+      popoverBorder,
+      railBorder,
       scrim: c.scrim,
       badgeInk: "#ffffff",
       shadow,
+      // Keep Light cards and tonal surfaces borderless so swapping cardStyle/cardGhostStyle/surfaceStyle never shifts layout.
       cardStyle: {
-        backgroundColor: c.canvas,
+        backgroundColor: canvas,
         boxShadow: [...shadow.btn],
       },
       cardGhostStyle: {
         backgroundColor: "transparent",
       },
       surfaceStyle: {
-        backgroundColor: c.surface,
+        backgroundColor: surface,
+        boxShadow: [...shadow.surface],
       },
       popoverStyle: {
-        backgroundColor: c.canvas,
+        backgroundColor: canvas,
         boxShadow: [...shadow.float],
       },
       composerStyle: {
-        backgroundColor: c.canvas,
+        backgroundColor: canvas,
         borderWidth: border.hair,
-        borderColor: c.border,
+        borderColor: cardBorder,
         boxShadow: [...shadow.composer],
       },
     };
@@ -249,6 +312,7 @@ export function nextElevation(c: typeof light): NextElevation {
   return {
     isDark: true,
     canvas: c.canvas,
+    surface: recessed,
     recessed,
     card,
     cardHover,

@@ -21,10 +21,19 @@ export const motion = {
   menuIn: 240,
   menuOut: 160,
   menuScale: 0.96,
-  fold: 260,
+  fold: 200,
+  micro: {
+    hover: 180,
+    control: 200,
+    seg: 220,
+    toggle: 220,
+    collapse: 200,
+  },
   shift: space[16],
   open: [0.32, 0.72, 0, 1] as Easing,
   close: [0.32, 0, 0.67, 0] as Easing,
+  easeOut: [0.22, 1, 0.36, 1] as Easing,
+  springThumb: [0.34, 1.4, 0.64, 1] as Easing,
   avatarFlick: 60,
   avatarSettle: 160,
   avatarFade: 120,
@@ -87,7 +96,63 @@ export function menuMotion(
 }
 
 function curve(points: Easing) {
-  return `cubic-bezier(${(points as number[]).join(", ")})` as const;
+  return `cubic-bezier(${(points as readonly number[]).join(", ")})` as const;
+}
+
+export type NextTransitionKind =
+  | "hover"
+  | "control"
+  | "seg"
+  | "toggle"
+  | "toggleTrack"
+  | "chevron";
+
+/** Smooth 180–220ms ease-out/spring transitions for Next UI controls, honoring `reduceMotion()`. */
+export function nextTransition(
+  kind: NextTransitionKind,
+  reduced = reduceMotion(),
+): Partial<ViewStyle> {
+  if (reduced) return {};
+  switch (kind) {
+    case "hover":
+      return {
+        transitionProperty:
+          "background-color, border-color, box-shadow, opacity",
+        transitionDuration: motion.micro.hover,
+        transitionTimingFunction: curve(motion.easeOut),
+      };
+    case "control":
+      return {
+        transitionProperty:
+          "background-color, border-color, box-shadow, opacity, transform",
+        transitionDuration: motion.micro.control,
+        transitionTimingFunction: curve(motion.easeOut),
+      };
+    case "seg":
+      return {
+        transitionProperty: "opacity, transform",
+        transitionDuration: motion.micro.seg,
+        transitionTimingFunction: curve(motion.easeOut),
+      };
+    case "toggle":
+      return {
+        transitionProperty: "transform, background-color",
+        transitionDuration: motion.micro.toggle,
+        transitionTimingFunction: curve(motion.springThumb),
+      };
+    case "toggleTrack":
+      return {
+        transitionProperty: "background-color, border-color",
+        transitionDuration: motion.micro.collapse,
+        transitionTimingFunction: curve(motion.easeOut),
+      };
+    case "chevron":
+      return {
+        transitionProperty: "transform",
+        transitionDuration: motion.micro.hover,
+        transitionTimingFunction: curve(motion.easeOut),
+      };
+  }
 }
 
 export function foldNext() {

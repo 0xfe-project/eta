@@ -17,6 +17,7 @@ import {
   filterInboxItems,
   resolveInboxSelection,
 } from "../../../shared/inbox-items";
+import { nextTransition } from "../../../shared/motion";
 import {
   colors,
   focusRing,
@@ -84,6 +85,7 @@ function InboxListRow(props: {
                 ? nextElevation(c()).cardHover
                 : "transparent",
             }),
+        ...nextTransition("hover"),
         cursor: "pointer",
       }}
     >

@@ -34,8 +34,15 @@ export const icon = { sm: 12, md: 16, lg: 20, xl: 32 } as const;
 /** An avatar's size; `xl` is Captain's card and the avatar editor. */
 export const avatar = { sm: 16, md: 24, lg: 32, xl: 40 } as const;
 
-/** Border radii for the Swiss tonal redesign (0–4px, plus 99 for numeric pill badges). */
-export const radius = { none: 0, sm: 2, md: 3, lg: 4, pill: 99 } as const;
+/** Concentric Next UI radius scale (plus legacy-safe `none` and `pill` badges). */
+export const radius = {
+  none: 0,
+  xs: 4,
+  sm: 6,
+  md: 8,
+  lg: 12,
+  pill: 99,
+} as const;
 
 /** The two weights the shipped face draws: Regular, and Bold for 600. */
 export const weight = {
@@ -71,34 +78,49 @@ export const shadow = {
   float: { x: 0, y: 4, blur: 16, color: "#0a0a0a14" },
 } as const;
 
-/** Swiss tonal surface shadows for `src/next/` (light & dark variants matching concept v73). */
+/** Next UI tonal surface shadows (`light` cool-slate elevation & `dark` depth layers). */
 export const nextShadow = {
   light: {
     btn: [
-      { x: 0, y: 1, blur: 2, color: "rgba(17, 17, 17, 0.06)" },
-      { x: 0, y: 0, blur: 0, spread: 1, color: "rgba(17, 17, 17, 0.08)" },
+      { x: 0, y: 1, blur: 2, spread: 0, color: "rgba(15, 23, 42, 0.05)" },
+      { x: 0, y: 0, blur: 0, spread: 1, color: "rgba(15, 23, 42, 0.08)" },
     ],
-    primary: [{ x: 0, y: 1, blur: 2, color: "rgba(17, 17, 17, 0.24)" }],
+    surface: [
+      { x: 0, y: 0, blur: 0, spread: 1, color: "rgba(15, 23, 42, 0.06)" },
+    ],
+    primary: [
+      { x: 0, y: 1, blur: 2, spread: 0, color: "rgba(15, 23, 42, 0.22)" },
+    ],
     float: [
-      { x: 0, y: 12, blur: 30, spread: -8, color: "rgba(17, 17, 17, 0.14)" },
-      { x: 0, y: 2, blur: 6, spread: -1, color: "rgba(17, 17, 17, 0.06)" },
-      { x: 0, y: 0, blur: 0, spread: 1, color: "rgba(17, 17, 17, 0.08)" },
+      { x: 0, y: 10, blur: 28, spread: -4, color: "rgba(15, 23, 42, 0.14)" },
+      { x: 0, y: 2, blur: 8, spread: 0, color: "rgba(15, 23, 42, 0.06)" },
+      { x: 0, y: 0, blur: 0, spread: 1, color: "rgba(15, 23, 42, 0.08)" },
     ],
-    composer: [{ x: 0, y: 2, blur: 8, color: "rgba(17, 17, 17, 0.06)" }],
-    boardDetail: [{ x: -6, y: 0, blur: 20, color: "rgba(0, 0, 0, 0.04)" }],
+    composer: [
+      { x: 0, y: 2, blur: 8, spread: 0, color: "rgba(15, 23, 42, 0.06)" },
+      { x: 0, y: 0, blur: 0, spread: 1, color: "rgba(15, 23, 42, 0.06)" },
+    ],
+    boardDetail: [
+      { x: -6, y: 0, blur: 20, spread: 0, color: "rgba(15, 23, 42, 0.05)" },
+    ],
   },
   dark: {
     btn: [
       { x: 0, y: 2, blur: 6, spread: -1, color: "rgba(0, 0, 0, 0.52)" },
-      { x: 0, y: 1, blur: 2, color: "rgba(0, 0, 0, 0.36)" },
+      { x: 0, y: 1, blur: 2, spread: 0, color: "rgba(0, 0, 0, 0.36)" },
     ],
-    primary: [{ x: 0, y: 2, blur: 6, color: "rgba(0, 0, 0, 0.45)" }],
+    surface: [],
+    primary: [{ x: 0, y: 2, blur: 6, spread: 0, color: "rgba(0, 0, 0, 0.45)" }],
     float: [
       { x: 0, y: 18, blur: 44, spread: -8, color: "rgba(0, 0, 0, 0.76)" },
       { x: 0, y: 6, blur: 16, spread: -4, color: "rgba(0, 0, 0, 0.50)" },
     ],
-    composer: [{ x: 0, y: 2, blur: 8, color: "rgba(0, 0, 0, 0.36)" }],
-    boardDetail: [{ x: -8, y: 0, blur: 28, color: "rgba(0, 0, 0, 0.52)" }],
+    composer: [
+      { x: 0, y: 2, blur: 8, spread: 0, color: "rgba(0, 0, 0, 0.36)" },
+    ],
+    boardDetail: [
+      { x: -8, y: 0, blur: 28, spread: 0, color: "rgba(0, 0, 0, 0.52)" },
+    ],
   },
 } as const;
 

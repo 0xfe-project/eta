@@ -32,6 +32,7 @@ import {
   pressClientUpdateAction,
 } from "../../../shared/client-update-notice";
 import { useHostUpdate } from "../../../shared/host-update";
+import { foldNext } from "../../../shared/motion";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { border, icon, radius, space, weight } from "../../../shared/tokens";
 import {
@@ -46,6 +47,7 @@ import {
 import {
   KubaiIcon,
   Modal,
+  NextCollapsible,
   NextMarkdown,
   NextSpinner,
   NextText,
@@ -730,7 +732,10 @@ export function UpdatesSection(props: UpdatesSectionProps) {
                 role="button"
                 accessibilityLabel={uiText("whatsNew")}
                 accessibilityState={{ expanded: notes() }}
-                onPress={() => notes.set(!notes())}
+                onPress={() => {
+                  foldNext();
+                  notes.set(!notes());
+                }}
                 hoverStyle={{ backgroundColor: c().selectedSoft }}
                 focusVisibleStyle={focusRing(c(), "inset")}
                 style={{
@@ -750,7 +755,7 @@ export function UpdatesSection(props: UpdatesSectionProps) {
                 </View>
                 <KubaiIcon name={notes() ? "down" : "right"} sm tone="muted" />
               </View>
-              <If when={notes()}>
+              <NextCollapsible open={notes()}>
                 <View
                   testID="next-updates-release-notes-body"
                   style={{ gap: space[12], paddingTop: space[4] }}
@@ -776,7 +781,7 @@ export function UpdatesSection(props: UpdatesSectionProps) {
                     )}
                   </If>
                 </View>
-              </If>
+              </NextCollapsible>
             </View>
           )}
         </If>
@@ -1253,7 +1258,10 @@ export function UpdatesSection(props: UpdatesSectionProps) {
             description={!advancedOpen() ? sourceDetail() : undefined}
             accessibilityLabel={uiText("whereUpdatesComeFrom")}
             accessibilityState={{ expanded: advancedOpen() }}
-            onPress={() => advanced.set(!advancedOpen())}
+            onPress={() => {
+              foldNext();
+              advanced.set(!advancedOpen());
+            }}
             trailing={
               <KubaiIcon
                 name={advancedOpen() ? "down" : "right"}
@@ -1262,7 +1270,7 @@ export function UpdatesSection(props: UpdatesSectionProps) {
               />
             }
           />
-          <If when={advancedOpen()}>
+          <NextCollapsible open={advancedOpen()}>
             <SetRow
               divider
               testID="next-updates-upstream-row"
@@ -1307,7 +1315,7 @@ export function UpdatesSection(props: UpdatesSectionProps) {
                 }
               />
             </If>
-          </If>
+          </NextCollapsible>
         </SetSection>
       </If>
 

@@ -346,6 +346,9 @@ const messages = {
   nextResetDefaultOrder: ["Restore default order", "恢复默认顺序"],
   pickerCopied: ["Copied source location", "已复制源码位置"],
   pickerCopyFailed: ["Could not copy source location", "无法复制源码位置"],
+  nextContext: ["Context", "上下文"],
+  nextInputOutput: ["Input / Output", "输入 / 输出"],
+  nextCache: ["Cache", "缓存"],
 } as const;
 
 export type Message = keyof typeof messages;

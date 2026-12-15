@@ -6,6 +6,7 @@ import type {
 import { Scroll, View } from "nsh";
 import { useText } from "../../../i18n";
 import { taskExecutorId } from "../../../shared/chat-helpers";
+import { nextTransition } from "../../../shared/motion";
 import {
   formatTaskUsage,
   taskCompactTime,
@@ -80,6 +81,7 @@ function BoardCard(props: {
             : c().strong
           : el().cardBorder,
         boxShadow: props.active ? [...el().shadow.float] : [...el().shadow.btn],
+        ...nextTransition("hover"),
         cursor: "pointer",
       }}
     >

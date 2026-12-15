@@ -237,4 +237,5 @@ export const commonMessages = {
     "这台主机还不支持。更新主机后就能用。",
   ],
   nothingToChoose: ["Nothing to choose", "没有可选的"],
+  selectedCount: ["{{count}} selected", "已选 {{count}} 项"],
 } as const;

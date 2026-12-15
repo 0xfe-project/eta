@@ -125,12 +125,12 @@ test("NextInsertedAdditions renders inline inside a single unified user bubble f
     const longBubble = app.layout("id:next-user-bubble-u-long")!;
     expect(compactBubble.width).toBeLessThan(longBubble.width);
 
-    // Standalone additions under Captain Review keep their recessed tonal surface container.
+    // Standalone additions under Captain Review use their tonal surface container.
     const revAdditionRow = app.layout("id:next-inserted-addition-rev-ins-1");
     expect(revAdditionRow).not.toBeNull();
     expect(
       app.viewStyle("id:next-inserted-additions >> nth=1")?.backgroundColor,
-    ).toBe(rgbaHex(el.recessed));
+    ).toBe(rgbaHex(el.surface));
 
     // Inline and standalone dividers use visible `c().border` in Light & Dark modes (never transparent).
     const inlineFirst = insertedAdditionRowStyle(pal, {

@@ -566,4 +566,6 @@ export const diagnosticsMessages = {
     "发送到收集器失败：{{error}}",
   ],
   overviewFailedRuns: ["Recent failed runs", "最近失败的运行"],
+  diagnosticsErrorCount: ["{{count}} errors", "{{count}} 个错误"],
+  runtimeModelCount: ["{{count}} models", "{{count}} 个模型"],
 } as const;

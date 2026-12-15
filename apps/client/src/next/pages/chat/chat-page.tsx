@@ -42,7 +42,6 @@ import {
 } from "../../../shared/outbox";
 import {
   colors,
-  focusRing,
   fontFamily,
   Fonts,
   grow,
@@ -55,12 +54,17 @@ import {
   control,
   icon,
   nextShadow,
-  opacity,
   radius,
   space,
   weight,
 } from "../../../shared/tokens";
-import { ArtifactPreviewModal, KubaiIcon, Modal, NextText } from "../../ui";
+import {
+  ArtifactPreviewModal,
+  KubaiIcon,
+  Modal,
+  NextButton,
+  NextText,
+} from "../../ui";
 import { NextChatHeader } from "./chat-header";
 import { NextComposer } from "./composer";
 import { NextPendingJumpBar, NextTaskDraftModal } from "./decision-cards";
@@ -122,38 +126,18 @@ function QuickNewTaskModal(props: {
         <>
           <View />
           <View style={{ ...row, gap: space[8] }}>
-            <View
-              role="button"
+            <NextButton
+              tone="quiet"
+              label={text("nextCancel")}
               onPress={props.onClose}
-              hoverStyle={{ backgroundColor: c().selected }}
-              style={{
-                ...row,
-                height: control.md,
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                cursor: "pointer",
-              }}
-            >
-              <NextText variant="small" tone="mutedInk">
-                {text("nextCancel")}
-              </NextText>
-            </View>
-            <View
-              role="button"
+            />
+            <NextButton
+              tone="primary"
+              label={text("nextCreate")}
+              busy={saving()}
+              disabled={!title().trim()}
               onPress={() => void submit()}
-              style={{
-                ...row,
-                height: control.md,
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                backgroundColor: c().button,
-                cursor: "pointer",
-              }}
-            >
-              <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-                {text("nextCreate")}
-              </NextText>
-            </View>
+            />
           </View>
         </>
       }
@@ -698,32 +682,13 @@ export function NextChatPage(props: {
                   {text("nextPickOrCreateConversation")}
                 </NextText>
                 <If when={props.onNewConversation}>
-                  <View
+                  <NextButton
                     testID="next-chat-empty-new-btn"
-                    role="button"
-                    accessibilityLabel={text("newConversation")}
+                    tone="primary"
+                    icon="plus"
+                    label={text("newConversation")}
                     onPress={() => props.onNewConversation?.()}
-                    hoverStyle={{ opacity: opacity.hover }}
-                    focusVisibleStyle={focusRing(c())}
-                    style={{
-                      ...row,
-                      gap: space[4],
-                      height: control.md,
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.md,
-                      backgroundColor: c().button,
-                      cursor: "pointer",
-                    }}
-                  >
-                    <KubaiIcon name="plus" sm tone="buttonInk" />
-                    <NextText
-                      variant="small"
-                      tone="buttonInk"
-                      weight={weight.strong}
-                    >
-                      {text("newConversation")}
-                    </NextText>
-                  </View>
+                  />
                 </If>
               </View>
             }

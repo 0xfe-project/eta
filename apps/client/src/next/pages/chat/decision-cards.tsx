@@ -29,12 +29,14 @@ import {
   toggleQuestionOption,
 } from "../../../shared/inbox-items";
 import { messageTime } from "../../../shared/message-time";
+import { nextTransition } from "../../../shared/motion";
 import {
+  activeRingShadow,
   colors,
   focusRing,
   fontFamily,
   Fonts,
-  isDarkCanvas,
+  highlightRingShadow,
   nextElevation,
   nextSansFont,
   row,
@@ -45,8 +47,6 @@ import {
   avatar,
   border,
   control,
-  nextShadow,
-  opacity,
   radius,
   space,
   weight,
@@ -55,12 +55,13 @@ import {
   CaptainBloomAvatar,
   KubaiIcon,
   Modal,
+  NextButton,
+  NextIconButton,
   NextMarkdown,
   NextText,
   SegControl,
   WinkfoldAvatar,
 } from "../../ui";
-import { NextSpinner } from "./process-step";
 
 const proposalKeyWidth = 88;
 const draftModalDescriptionMinHeight = 144;
@@ -200,9 +201,6 @@ export function NextProposalCard(props: {
   const text = useText();
   const busy = signal<"" | "approve" | "reject">("");
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
-
   const kindLabel = () => {
     const key = proposalKindKey(props.operation.kind);
     return key ? uiText(key) : props.operation.kind.replaceAll("_", " ");
@@ -243,8 +241,10 @@ export function NextProposalCard(props: {
         ...nextElevation(c()).cardStyle,
         ...(props.highlighted
           ? {
-              borderWidth: border.thick,
-              borderColor: c().blue,
+              boxShadow: highlightRingShadow(
+                c().blue,
+                nextElevation(c()).shadow.btn,
+              ),
             }
           : {}),
       }}
@@ -364,58 +364,23 @@ export function NextProposalCard(props: {
 
       <If when={canDecide()}>
         <View style={{ ...row, gap: space[8] }}>
-          <View
+          <NextButton
             testID={`next-proposal-approve-${props.operation.id}`}
-            role="button"
-            accessibilityLabel={text("nextApprove")}
-            accessibilityState={{
-              disabled: Boolean(busy()),
-              busy: busy() === "approve",
-            }}
+            tone="primary"
+            icon="check"
+            label={text("nextApprove")}
+            busy={busy() === "approve"}
+            disabled={Boolean(busy()) && busy() !== "approve"}
             onPress={() => void decide("approve")}
-            hoverStyle={busy() ? undefined : { opacity: opacity.hover }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              ...row,
-              gap: space[4],
-              height: control.md,
-              paddingHorizontal: space[12],
-              borderRadius: radius.md,
-              backgroundColor: c().button,
-              boxShadow: [...shadowSet().primary],
-              opacity: busy() ? opacity.disabled : 1,
-              cursor: busy() ? "default" : "pointer",
-            }}
-          >
-            <KubaiIcon name="check" sm tone="buttonInk" />
-            <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-              {text("nextApprove")}
-            </NextText>
-          </View>
-          <View
+          />
+          <NextButton
             testID={`next-proposal-reject-${props.operation.id}`}
-            role="button"
-            accessibilityLabel={text("nextReject")}
-            accessibilityState={{
-              disabled: Boolean(busy()),
-              busy: busy() === "reject",
-            }}
+            tone="danger"
+            label={text("nextReject")}
+            busy={busy() === "reject"}
+            disabled={Boolean(busy()) && busy() !== "reject"}
             onPress={() => void decide("reject")}
-            hoverStyle={busy() ? undefined : { backgroundColor: c().redFill }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              ...row,
-              height: control.md,
-              paddingHorizontal: space[12],
-              borderRadius: radius.md,
-              opacity: busy() ? opacity.disabled : 1,
-              cursor: busy() ? "default" : "pointer",
-            }}
-          >
-            <NextText variant="small" tone="red" weight={weight.medium}>
-              {text("nextReject")}
-            </NextText>
-          </View>
+          />
         </View>
       </If>
     </View>
@@ -452,9 +417,6 @@ export function NextQuestionCard(props: {
       busy.set("");
     }
   });
-
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
   const isPending = () => props.interaction.status === "pending";
   const canSubmit = () =>
@@ -498,8 +460,10 @@ export function NextQuestionCard(props: {
         ...nextElevation(c()).cardStyle,
         ...(props.highlighted
           ? {
-              borderWidth: border.thick,
-              borderColor: c().blue,
+              boxShadow: highlightRingShadow(
+                c().blue,
+                nextElevation(c()).shadow.btn,
+              ),
             }
           : {}),
       }}
@@ -644,10 +608,14 @@ export function NextQuestionCard(props: {
                         backgroundColor: active()
                           ? nextElevation(c()).cardActive
                           : nextElevation(c()).recessed,
-                        borderWidth: active() ? border.thick : border.hair,
+                        borderWidth: border.hair,
                         borderColor: active()
                           ? c().ink
                           : nextElevation(c()).surfaceBorder,
+                        ...(active()
+                          ? { boxShadow: activeRingShadow(c().ink) }
+                          : {}),
+                        ...nextTransition("control"),
                         cursor: "pointer",
                       }}
                     >
@@ -703,7 +671,7 @@ export function NextQuestionCard(props: {
                       borderWidth: border.hair,
                       borderColor: nextElevation(c()).cardBorder,
                     }
-                  : { boxShadow: [...shadowSet().btn] }),
+                  : { boxShadow: [...nextElevation(c()).shadow.btn] }),
                 fontFamily: fontFamily(fonts().interface, nextSansFont),
                 ...textStyle(type("small")),
                 color: c().ink,
@@ -711,72 +679,24 @@ export function NextQuestionCard(props: {
               }}
             />
 
-            <View
+            <NextButton
               testID={`next-question-skip-${props.interaction.id}`}
-              role="button"
-              accessibilityLabel={uiText("skip")}
-              accessibilityState={{
-                disabled: Boolean(busy()),
-                busy: busy() === "skip",
-              }}
+              tone="secondary"
+              label={uiText("skip")}
+              busy={busy() === "skip"}
+              disabled={Boolean(busy()) && busy() !== "skip"}
               onPress={() => void sendAnswer({ kind: "none" }, "skip")}
-              hoverStyle={
-                busy()
-                  ? undefined
-                  : { backgroundColor: nextElevation(c()).cardHover }
-              }
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                height: control.md,
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                ...nextElevation(c()).cardStyle,
-                opacity: busy() ? opacity.disabled : 1,
-                cursor: busy() ? "default" : "pointer",
-              }}
-            >
-              <NextText variant="small" tone="mutedInk" weight={weight.medium}>
-                {uiText("skip")}
-              </NextText>
-            </View>
+            />
 
-            <View
+            <NextButton
               testID={`next-question-submit-${props.interaction.id}`}
-              role="button"
-              accessibilityLabel={text("nextSubmitAnswer")}
-              accessibilityState={{
-                disabled: !canSubmit(),
-                busy: busy() === "answer",
-              }}
+              tone="primary"
+              icon="check"
+              label={text("nextSubmitAnswer")}
+              busy={busy() === "answer"}
+              disabled={!canSubmit()}
               onPress={submit}
-              hoverStyle={canSubmit() ? { opacity: opacity.hover } : undefined}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                gap: space[4],
-                height: control.md,
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                backgroundColor: canSubmit() ? c().button : c().selected,
-                ...(canSubmit() ? { boxShadow: [...shadowSet().primary] } : {}),
-                opacity: canSubmit() ? 1 : opacity.disabled,
-                cursor: canSubmit() ? "pointer" : "default",
-              }}
-            >
-              <KubaiIcon
-                name="check"
-                sm
-                tone={canSubmit() ? "buttonInk" : "muted"}
-              />
-              <NextText
-                variant="small"
-                tone={canSubmit() ? "buttonInk" : "muted"}
-                weight={weight.strong}
-              >
-                {text("nextSubmitAnswer")}
-              </NextText>
-            </View>
+            />
           </View>
         </View>
       </If>
@@ -819,9 +739,6 @@ export function NextTaskDraftModal(props: {
       busy.set("");
     }
   });
-
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
   const assigneeId = () => data().assignee ?? props.draft.agentId;
   const assigneeName = () =>
@@ -908,112 +825,36 @@ export function NextTaskDraftModal(props: {
       footer={
         <>
           <If when={isDecidable()} else={<View />}>
-            <View
+            <NextButton
               testID="next-draft-modal-discard"
-              role="button"
-              accessibilityLabel={text("nextDiscard")}
-              accessibilityState={{
-                disabled: Boolean(busy()),
-                busy: busy() === "discard",
-              }}
+              tone="danger"
+              label={text("nextDiscard")}
+              busy={busy() === "discard"}
+              disabled={Boolean(busy()) && busy() !== "discard"}
               onPress={() => void discard()}
-              hoverStyle={busy() ? undefined : { backgroundColor: c().redFill }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                gap: space[4],
-                height: control.md,
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                opacity: busy() && busy() !== "discard" ? opacity.disabled : 1,
-                cursor: busy() ? "default" : "pointer",
-              }}
-            >
-              <If when={busy() === "discard"}>
-                <NextSpinner
-                  tone="red"
-                  testID="next-draft-modal-discard-spinner"
-                />
-              </If>
-              <NextText variant="small" tone="red" weight={weight.medium}>
-                {text("nextDiscard")}
-              </NextText>
-            </View>
+            />
           </If>
 
           <View style={{ ...row, gap: space[8] }}>
-            <View
+            <NextButton
               testID="next-draft-modal-cancel"
-              role="button"
-              accessibilityLabel={text("nextCancel")}
+              tone="quiet"
+              label={text("nextCancel")}
               onPress={props.onClose}
-              hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                height: control.md,
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                cursor: "pointer",
-              }}
-            >
-              <NextText variant="small" tone="mutedInk">
-                {text("nextCancel")}
-              </NextText>
-            </View>
+            />
             <If when={isDecidable()}>
-              <View
+              <NextButton
                 testID="next-draft-modal-confirm"
-                role="button"
-                accessibilityLabel={text("nextConfirm")}
-                accessibilityState={{
-                  disabled: !canConfirm(),
-                  busy: busy() === "confirm",
-                }}
-                onPress={() => void confirm()}
-                hoverStyle={
-                  canConfirm() ? { opacity: opacity.hover } : undefined
+                tone="primary"
+                icon="check"
+                label={text("nextConfirm")}
+                busy={busy() === "confirm"}
+                disabled={
+                  !showPrimaryConfirm() ||
+                  (Boolean(busy()) && busy() !== "confirm")
                 }
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  gap: space[4],
-                  height: control.md,
-                  paddingHorizontal: space[12],
-                  borderRadius: radius.md,
-                  backgroundColor: showPrimaryConfirm()
-                    ? c().button
-                    : c().selected,
-                  ...(showPrimaryConfirm()
-                    ? { boxShadow: [...shadowSet().primary] }
-                    : {}),
-                  opacity: showPrimaryConfirm() ? 1 : opacity.disabled,
-                  cursor: canConfirm() ? "pointer" : "default",
-                }}
-              >
-                <If
-                  when={busy() === "confirm"}
-                  else={
-                    <KubaiIcon
-                      name="check"
-                      sm
-                      tone={showPrimaryConfirm() ? "buttonInk" : "muted"}
-                    />
-                  }
-                >
-                  <NextSpinner
-                    tone="buttonInk"
-                    testID="next-draft-modal-confirm-spinner"
-                  />
-                </If>
-                <NextText
-                  variant="small"
-                  tone={showPrimaryConfirm() ? "buttonInk" : "muted"}
-                  weight={weight.strong}
-                >
-                  {text("nextConfirm")}
-                </NextText>
-              </View>
+                onPress={() => void confirm()}
+              />
             </If>
           </View>
         </>
@@ -1108,7 +949,7 @@ export function NextTaskDraftModal(props: {
                     borderWidth: border.hair,
                     borderColor: nextElevation(c()).cardBorder,
                   }
-                : { boxShadow: [...shadowSet().btn] }),
+                : { boxShadow: [...nextElevation(c()).shadow.btn] }),
               fontFamily: fontFamily(fonts().interface, nextSansFont),
               ...textStyle(type("small")),
               color: c().ink,
@@ -1201,7 +1042,7 @@ export function NextTaskDraftModal(props: {
                       borderWidth: border.hair,
                       borderColor: nextElevation(c()).cardBorder,
                     }
-                  : { boxShadow: [...shadowSet().btn] }),
+                  : { boxShadow: [...nextElevation(c()).shadow.btn] }),
                 fontFamily: fontFamily(fonts().interface, nextSansFont),
                 ...textStyle(type("small")),
                 color: c().ink,
@@ -1260,9 +1101,6 @@ export function NextPendingJumpBar(props: {
       selectedKey.set("");
     }
   });
-
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
   const activeIndex = () => {
     const items = props.items;
@@ -1397,117 +1235,50 @@ export function NextPendingJumpBar(props: {
                 <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
                   <If when={props.items.length > 1}>
                     <View style={{ ...row, gap: space[4] }}>
-                      <View
+                      <NextIconButton
                         testID="next-pending-jump-prev"
-                        role="button"
+                        size="xs"
+                        tone="secondary"
+                        icon="back"
                         accessibilityLabel={text("nextPreviousPending")}
                         onPress={() => step(-1)}
-                        hoverStyle={{
-                          backgroundColor: nextElevation(c()).cardHover,
-                        }}
-                        focusVisibleStyle={focusRing(c())}
-                        style={{
-                          width: control.sm,
-                          height: control.sm,
-                          borderRadius: radius.md,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          ...nextElevation(c()).cardStyle,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <KubaiIcon name="back" sm />
-                      </View>
+                      />
                       <View testID="next-pending-jump-count">
                         <NextText variant="caption" tone="muted" mono tabular>
                           {`${activeIndex() + 1} / ${props.items.length}`}
                         </NextText>
                       </View>
-                      <View
+                      <NextIconButton
                         testID="next-pending-jump-next"
-                        role="button"
+                        size="xs"
+                        tone="secondary"
+                        icon="right"
                         accessibilityLabel={text("nextNextPending")}
                         onPress={() => step(1)}
-                        hoverStyle={{
-                          backgroundColor: nextElevation(c()).cardHover,
-                        }}
-                        focusVisibleStyle={focusRing(c())}
-                        style={{
-                          width: control.sm,
-                          height: control.sm,
-                          borderRadius: radius.md,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          ...nextElevation(c()).cardStyle,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <KubaiIcon name="right" sm />
-                      </View>
+                      />
                     </View>
                   </If>
 
                   <If when={props.detached && props.onBackToLatest}>
-                    <View
+                    <NextButton
                       testID="next-pending-back-latest"
-                      role="button"
-                      accessibilityLabel={text("nextBackToLatest")}
+                      size="xs"
+                      tone="secondary"
+                      label={text("nextBackToLatest")}
                       onPress={() => props.onBackToLatest?.()}
-                      hoverStyle={{
-                        backgroundColor: nextElevation(c()).cardHover,
-                      }}
-                      focusVisibleStyle={focusRing(c())}
-                      style={{
-                        ...row,
-                        height: control.sm,
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.md,
-                        ...nextElevation(c()).cardStyle,
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText
-                        variant="caption"
-                        tone="mutedInk"
-                        weight={weight.medium}
-                      >
-                        {text("nextBackToLatest")}
-                      </NextText>
-                    </View>
+                    />
                   </If>
 
-                  <View
+                  <NextButton
                     testID="next-pending-jump-btn"
-                    role="button"
-                    accessibilityLabel={text("nextJumpToResolve")}
-                    accessibilityState={{ disabled: Boolean(props.busy) }}
+                    size="xs"
+                    tone="primary"
+                    label={text("nextJumpToResolve")}
+                    disabled={Boolean(props.busy)}
                     onPress={() => {
                       if (!props.busy) props.onJump(item());
                     }}
-                    hoverStyle={
-                      props.busy ? undefined : { opacity: opacity.hover }
-                    }
-                    focusVisibleStyle={focusRing(c())}
-                    style={{
-                      ...row,
-                      gap: space[4],
-                      height: control.sm,
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.md,
-                      backgroundColor: c().button,
-                      boxShadow: [...shadowSet().primary],
-                      opacity: props.busy ? opacity.disabled : 1,
-                      cursor: props.busy ? "default" : "pointer",
-                    }}
-                  >
-                    <NextText
-                      variant="caption"
-                      tone="buttonInk"
-                      weight={weight.strong}
-                    >
-                      {text("nextJumpToResolve")}
-                    </NextText>
-                  </View>
+                  />
                 </View>
               </View>
             </View>

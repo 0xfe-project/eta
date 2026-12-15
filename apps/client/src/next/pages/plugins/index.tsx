@@ -1,7 +1,7 @@
 import type { MarketCatalog, PluginView } from "@eta/client-contracts";
 import { cleanup, effect, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
-import { formatLocale, uiText, useText } from "../../../i18n";
+import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import {
   clearClientMarketCache,
@@ -9,13 +9,13 @@ import {
   onClientMarketCacheClear,
   setCachedMarketCatalog,
 } from "../../../shared/market-cache";
+import { nextTransition } from "../../../shared/motion";
 import {
   mergeMarketCatalog,
   replaceMarketCatalogSource,
 } from "../../../shared/plugins-logic";
 import {
   colors,
-  focusRing,
   grow,
   nextElevation,
   nextSansFont,
@@ -23,14 +23,14 @@ import {
   textFaces,
   textStyle,
 } from "../../../shared/theme";
+import { radius, space, weight } from "../../../shared/tokens";
 import {
-  control,
-  opacity,
-  radius,
-  space,
-  weight,
-} from "../../../shared/tokens";
-import { KubaiIcon, NextText, SegControl } from "../../ui";
+  KubaiIcon,
+  NextButton,
+  NextIconButton,
+  NextText,
+  SegControl,
+} from "../../ui";
 import { AddPluginModal } from "./add-plugin-modal";
 import { InstalledScene } from "./installed-scene";
 import { MarketScene } from "./market-scene";
@@ -47,7 +47,6 @@ export function PluginsPage(props: { onSettings: () => void }) {
   const c = colors();
   const text = useText();
   const type = textFaces();
-  const isZh = () => formatLocale().startsWith("zh");
 
   follow(() => "plugins");
 
@@ -155,12 +154,12 @@ export function PluginsPage(props: { onSettings: () => void }) {
     [
       {
         value: "local" as const,
-        label: isZh() ? "已安装" : "Installed",
+        label: uiText("nextPluginsInstalledTab"),
         meta: String(installedCount()),
       },
       {
         value: "market" as const,
-        label: isZh() ? "商城" : "Market",
+        label: uiText("nextPluginsMarketTab"),
         meta: String(marketCount()),
       },
     ] as const;
@@ -196,28 +195,14 @@ export function PluginsPage(props: { onSettings: () => void }) {
 
         <View style={{ ...row, gap: space[8] }}>
           <If when={scene() === "local"}>
-            <View
+            <NextButton
               testID="next-plugins-add-git-btn"
-              role="button"
-              focusable
-              accessibilityLabel={uiText("addFromGit")}
+              size="xs"
+              tone="quiet"
+              icon="plus"
+              label={uiText("addFromGit")}
               onPress={() => addOpen.set(true)}
-              hoverStyle={{ backgroundColor: c().selected }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                height: control.sm,
-                paddingHorizontal: space[8],
-                borderRadius: radius.md,
-                gap: space[4],
-                cursor: "pointer",
-              }}
-            >
-              <KubaiIcon name="plus" sm />
-              <NextText variant="caption" weight={weight.medium}>
-                {uiText("addFromGit")}
-              </NextText>
-            </View>
+            />
           </If>
 
           <If when={scene() === "market"}>
@@ -227,24 +212,17 @@ export function PluginsPage(props: { onSettings: () => void }) {
                 width: marketSearchWidth,
                 height: marketSearchHeight,
                 paddingHorizontal: space[8],
-                borderRadius: radius.lg,
+                borderRadius: radius.md,
                 ...nextElevation(c()).surfaceStyle,
+                ...nextTransition("control"),
                 gap: space[4],
               }}
             >
               <KubaiIcon name="search" sm />
               <Input
                 testID="next-market-search"
-                accessibilityLabel={
-                  isZh()
-                    ? "搜索名称、简介、作者或来源"
-                    : "Search name, description, author, or source"
-                }
-                placeholder={
-                  isZh()
-                    ? "搜索名称、简介、作者或来源…"
-                    : "Search name, author, source…"
-                }
+                accessibilityLabel={uiText("nextMarketSearchAccessibility")}
+                placeholder={uiText("nextMarketSearchPlaceholder")}
                 value={marketQuery()}
                 onChange={({ value }) => marketQuery.set(value)}
                 style={{
@@ -259,63 +237,33 @@ export function PluginsPage(props: { onSettings: () => void }) {
             </View>
           </If>
 
-          <View
+          <NextIconButton
             testID="next-plugins-settings-btn"
-            role="button"
-            focusable
-            accessibilityLabel={
-              isZh() ? "插件来源与 Composio 设置" : uiText("openPluginSettings")
-            }
+            size="xs"
+            tone="quiet"
+            icon="settings"
+            accessibilityLabel={uiText("nextPluginsSettingsTooltip")}
             onPress={props.onSettings}
-            hoverStyle={{ backgroundColor: c().selected }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              width: control.sm,
-              height: control.sm,
-              borderRadius: radius.md,
-              alignItems: "center",
-              justifyContent: "center",
-              cursor: "pointer",
-            }}
-          >
-            <KubaiIcon name="settings" sm />
-          </View>
+          />
 
-          <View
+          <NextIconButton
             testID="next-plugins-refresh-btn"
-            role="button"
-            focusable
+            size="xs"
+            tone="quiet"
+            icon="refresh"
+            disabled={
+              scene() === "market" ? marketLoading() : installedRefreshing()
+            }
             accessibilityLabel={
               scene() === "market"
-                ? isZh()
-                  ? "刷新目录"
-                  : "Refresh catalog"
+                ? uiText("nextMarketRefreshCatalog")
                 : uiText("refreshPlugins")
             }
             onPress={() => {
               if (scene() === "market") void loadCatalog();
               else void refreshInstalled();
             }}
-            hoverStyle={{ backgroundColor: c().selected }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              width: control.sm,
-              height: control.sm,
-              borderRadius: radius.md,
-              alignItems: "center",
-              justifyContent: "center",
-              opacity: (
-                scene() === "market"
-                  ? marketLoading()
-                  : installedRefreshing()
-              )
-                ? opacity.disabled
-                : 1,
-              cursor: "pointer",
-            }}
-          >
-            <KubaiIcon name="refresh" sm />
-          </View>
+          />
         </View>
       </View>
 

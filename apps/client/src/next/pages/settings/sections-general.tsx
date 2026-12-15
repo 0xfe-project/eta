@@ -1030,7 +1030,9 @@ export function DiagnosticsSection() {
             <SetPill
               label={
                 (status()?.errors ?? 0) > 0
-                  ? `${status()?.errors ?? 0} errors`
+                  ? uiText("diagnosticsErrorCount", {
+                      count: status()?.errors ?? 0,
+                    })
                   : lang() === "zh"
                     ? "正常"
                     : "Healthy"
@@ -1328,7 +1330,9 @@ export function RuntimesSection() {
                           rt().version,
                           rt().detail,
                           rt().models?.length
-                            ? `${rt().models.length} models`
+                            ? uiText("runtimeModelCount", {
+                                count: rt().models.length,
+                              })
                             : undefined,
                         ]
                           .filter(Boolean)
@@ -1718,7 +1722,10 @@ export function ArchivedSection() {
     return stored ? stored.archiveAfterDays : DEFAULT_TASK_ARCHIVE_DAYS;
   };
   const dayLabel = (value: number | null) => {
-    const label = value === null ? "Never" : `${value} days`;
+    const label =
+      value === null
+        ? uiText("archiveNever")
+        : uiText("archiveAfterDaysCount", { count: value });
     return value === DEFAULT_TASK_ARCHIVE_DAYS
       ? uiText("autoArchiveDefault", { label })
       : label;

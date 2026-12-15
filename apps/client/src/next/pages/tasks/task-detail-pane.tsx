@@ -44,8 +44,10 @@ import {
 import {
   ArtifactPreviewModal,
   KubaiIcon,
+  NextButton,
   NextDetailSkeleton,
   NextEmptyState,
+  NextIconButton,
   NextMarkdown,
   NextPopover,
   NextScroll,
@@ -192,24 +194,14 @@ export function NextTaskDetailPane(props: {
                 )}
               </If>
             </View>
-            <View
+            <NextIconButton
               testID="next-task-detail-close-btn"
-              role="button"
+              size="xs"
+              tone="quiet"
+              icon="close"
               accessibilityLabel={text("nextClose")}
               onPress={props.onClose}
-              hoverStyle={{ backgroundColor: c().selected }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                width: control.sm,
-                height: control.sm,
-                borderRadius: radius.md,
-                alignItems: "center",
-                justifyContent: "center",
-                cursor: "pointer",
-              }}
-            >
-              <KubaiIcon name="close" sm />
-            </View>
+            />
           </View>
           <View style={grow}>
             <NextEmptyState
@@ -317,96 +309,43 @@ export function NextTaskDetailPane(props: {
 
               <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
                 <If when={item().status === "in_review"}>
-                  <View
+                  <NextButton
                     testID="next-task-detail-done-btn"
-                    role="button"
+                    size="xs"
+                    tone="primary"
+                    icon="check"
+                    label={text("nextDone")}
                     onPress={() => void updateStatus("done")}
-                    hoverStyle={{ opacity: opacity.hover }}
-                    focusVisibleStyle={focusRing(c())}
-                    style={{
-                      ...row,
-                      gap: space[4],
-                      height: control.sm,
-                      paddingHorizontal: space[8],
-                      borderRadius: radius.md,
-                      backgroundColor: c().button,
-                      boxShadow: [...shadowSet().primary],
-                      cursor: "pointer",
-                    }}
-                  >
-                    <KubaiIcon name="check" sm tone="buttonInk" />
-                    <NextText
-                      variant="caption"
-                      tone="buttonInk"
-                      weight={weight.strong}
-                    >
-                      Done
-                    </NextText>
-                  </View>
+                  />
                 </If>
 
-                <View
+                <NextButton
                   testID="next-task-detail-open-btn"
-                  role="button"
-                  accessibilityLabel={text("nextOpen")}
+                  size="xs"
+                  tone="quiet"
+                  icon="external"
+                  label={text("nextOpen")}
                   onPress={() =>
                     props.onOpenInChat(item().conversationId, item().id)
                   }
-                  hoverStyle={{ backgroundColor: c().selectedSoft }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    ...row,
-                    gap: space[4],
-                    height: control.sm,
-                    paddingHorizontal: space[8],
-                    borderRadius: radius.md,
-                    cursor: "pointer",
-                  }}
-                >
-                  <KubaiIcon name="external" sm />
-                  <NextText variant="caption" tone="mutedInk">
-                    {text("nextOpen")}
-                  </NextText>
-                </View>
+                />
 
-                <View
+                <NextButton
                   testID="next-task-detail-modal-btn"
-                  role="button"
-                  accessibilityLabel={text("nextDetails")}
+                  size="xs"
+                  tone="quiet"
+                  label={text("nextDetails")}
                   onPress={props.onOpenModal}
-                  hoverStyle={{ backgroundColor: c().selectedSoft }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    ...row,
-                    height: control.sm,
-                    paddingHorizontal: space[8],
-                    borderRadius: radius.md,
-                    cursor: "pointer",
-                  }}
-                >
-                  <NextText variant="caption" tone="mutedInk">
-                    {text("nextDetails")}
-                  </NextText>
-                </View>
+                />
 
-                <View
+                <NextIconButton
                   testID="next-task-detail-close-btn"
-                  role="button"
+                  size="xs"
+                  tone="quiet"
+                  icon="close"
                   accessibilityLabel={text("nextClose")}
                   onPress={props.onClose}
-                  hoverStyle={{ backgroundColor: c().selected }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    width: control.sm,
-                    height: control.sm,
-                    borderRadius: radius.md,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    cursor: "pointer",
-                  }}
-                >
-                  <KubaiIcon name="close" sm />
-                </View>
+                />
               </View>
             </View>
 
@@ -698,38 +637,18 @@ export function NextTaskDetailPane(props: {
                             gap: space[8],
                           }}
                         >
-                          <View
-                            role="button"
+                          <NextButton
+                            size="xs"
+                            tone="quiet"
+                            label={text("nextCancel")}
                             onPress={() => editingDesc.set(false)}
-                            style={{
-                              paddingVertical: space[4],
-                              paddingHorizontal: space[8],
-                              cursor: "pointer",
-                            }}
-                          >
-                            <NextText variant="caption" tone="mutedInk">
-                              {text("nextCancel")}
-                            </NextText>
-                          </View>
-                          <View
-                            role="button"
+                          />
+                          <NextButton
+                            size="xs"
+                            tone="primary"
+                            label={text("nextSave")}
                             onPress={() => void saveDescription()}
-                            style={{
-                              paddingVertical: space[4],
-                              paddingHorizontal: space[8],
-                              borderRadius: radius.md,
-                              backgroundColor: c().button,
-                              cursor: "pointer",
-                            }}
-                          >
-                            <NextText
-                              variant="caption"
-                              tone="buttonInk"
-                              weight={weight.strong}
-                            >
-                              {text("nextSave")}
-                            </NextText>
-                          </View>
+                          />
                         </View>
                       </View>
                     </If>

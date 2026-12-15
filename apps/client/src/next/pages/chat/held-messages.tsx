@@ -14,6 +14,7 @@ import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { partitionHeldQueue } from "../../../shared/held-queue";
+import { foldNext } from "../../../shared/motion";
 import {
   attachmentsOf,
   formatWaitingNames,
@@ -698,7 +699,10 @@ export function NextHeldMessages(props: {
                   <CollapseToggle
                     collapsed
                     count={partition().hiddenCount}
-                    onToggle={() => expanded.set(true)}
+                    onToggle={() => {
+                      foldNext();
+                      expanded.set(true);
+                    }}
                   />
                 </If>
               </View>
@@ -708,7 +712,10 @@ export function NextHeldMessages(props: {
               <CollapseToggle
                 collapsed={false}
                 count={partition().queuedCount}
-                onToggle={() => expanded.set(false)}
+                onToggle={() => {
+                  foldNext();
+                  expanded.set(false);
+                }}
               />
               <NextScroll
                 testID="next-held-scroll"

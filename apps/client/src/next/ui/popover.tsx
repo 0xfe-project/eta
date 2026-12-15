@@ -61,9 +61,9 @@ export function NextPopover(props: {
       onClose={props.onClose}
       popupStyle={{
         ...el().popoverStyle,
-        borderRadius: radius.md,
+        borderRadius: radius.lg,
         borderWidth: border.hair,
-        borderColor: el().isDark ? el().popoverBorder : c().border,
+        borderColor: el().popoverBorder,
         ...props.popupStyle,
         ...rise().style,
       }}

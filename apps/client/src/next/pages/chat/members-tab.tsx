@@ -27,8 +27,10 @@ import {
   filterRegularMembers,
   memberStatus,
 } from "../../../shared/member-status";
+import { foldNext, nextTransition } from "../../../shared/motion";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
+  border,
   control,
   opacity,
   radius,
@@ -39,12 +41,13 @@ import {
   CaptainBloomAvatar,
   KubaiIcon,
   Modal,
+  NextButton,
+  NextCollapsible,
   NextEmptyState,
   NextListSkeleton,
   NextMarkdown,
   NextPopover,
   NextText,
-  TonalCard,
   WinkfoldAvatar,
 } from "../../ui";
 import { processModalHeight, processModalWidth } from "./process-modal";
@@ -258,7 +261,7 @@ function MemberInspectModal(props: {
           >
             <View style={{ gap: space[2], minWidth: 0 }}>
               <NextText variant="caption" tone="muted">
-                Context
+                {text("nextContext")}
               </NextText>
               <NextText variant="small" weight={weight.strong} mono tabular>
                 {ctxPct() !== null ? `${ctxPct()}%` : "—"}
@@ -266,7 +269,7 @@ function MemberInspectModal(props: {
             </View>
             <View style={{ gap: space[2], minWidth: 0 }}>
               <NextText variant="caption" tone="muted">
-                Input / Output
+                {text("nextInputOutput")}
               </NextText>
               <NextText variant="small" weight={weight.strong} mono tabular>
                 {`${displaySpend(spend()?.input, formatLocale())} / ${displaySpend(spend()?.output, formatLocale())}`}
@@ -274,7 +277,7 @@ function MemberInspectModal(props: {
             </View>
             <View style={{ gap: space[2], minWidth: 0 }}>
               <NextText variant="caption" tone="muted">
-                Cache
+                {text("nextCache")}
               </NextText>
               <NextText variant="small" weight={weight.strong} mono tabular>
                 {displaySpend(spend()?.cache, formatLocale())}
@@ -287,17 +290,27 @@ function MemberInspectModal(props: {
               <NextText variant="caption" tone="muted" weight={weight.strong}>
                 {`${text("nextSteps")} (${steps().filter((s) => s.status === "completed").length}/${steps().length})`}
               </NextText>
-              <View style={{ gap: space[4] }}>
+              <View
+                style={{
+                  borderRadius: radius.lg,
+                  overflow: "hidden",
+                  ...nextElevation(c()).surfaceStyle,
+                }}
+              >
                 <Each of={steps()} key={(s) => s.id}>
-                  {(st) => (
+                  {(st, idx) => (
                     <View
                       style={{
                         ...row,
                         gap: space[8],
-                        paddingVertical: space[4],
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.sm,
-                        ...nextElevation(c()).surfaceStyle,
+                        paddingVertical: space[8],
+                        paddingHorizontal: space[12],
+                        ...(idx() > 0
+                          ? {
+                              borderTopWidth: border.hair,
+                              borderColor: nextElevation(c()).railBorder,
+                            }
+                          : {}),
                       }}
                     >
                       <View
@@ -332,19 +345,26 @@ function MemberInspectModal(props: {
               <NextText variant="caption" tone="muted" weight={weight.strong}>
                 {working() ? text("nextProcess") : text("nextLastReply")}
               </NextText>
-              <View style={{ gap: space[8] }}>
+              <View
+                style={{
+                  borderRadius: radius.lg,
+                  overflow: "hidden",
+                  ...nextElevation(c()).surfaceStyle,
+                }}
+              >
                 <Each of={blocks().slice(-12)} key={(b) => b.id}>
-                  {(block) => {
+                  {(block, idx) => {
                     const b = block();
+                    const div =
+                      idx() > 0
+                        ? {
+                            borderTopWidth: border.hair,
+                            borderColor: nextElevation(c()).railBorder,
+                          }
+                        : {};
                     if (b.type === "text") {
                       return (
-                        <View
-                          style={{
-                            padding: space[12],
-                            borderRadius: radius.md,
-                            ...nextElevation(c()).surfaceStyle,
-                          }}
-                        >
+                        <View style={{ padding: space[12], ...div }}>
                           <NextMarkdown
                             text={{ text: b.text }}
                             variant="small"
@@ -359,10 +379,9 @@ function MemberInspectModal(props: {
                             ...row,
                             justifyContent: "space-between",
                             gap: space[8],
-                            paddingVertical: space[4],
-                            paddingHorizontal: space[8],
-                            borderRadius: radius.sm,
-                            ...nextElevation(c()).surfaceStyle,
+                            paddingVertical: space[8],
+                            paddingHorizontal: space[12],
+                            ...div,
                           }}
                         >
                           <NextText
@@ -384,9 +403,17 @@ function MemberInspectModal(props: {
                       );
                     }
                     return (
-                      <NextText variant="caption" tone="muted" mono>
-                        {b.type}
-                      </NextText>
+                      <View
+                        style={{
+                          paddingVertical: space[8],
+                          paddingHorizontal: space[12],
+                          ...div,
+                        }}
+                      >
+                        <NextText variant="caption" tone="muted" mono>
+                          {b.type}
+                        </NextText>
+                      </View>
                     );
                   }}
                 </Each>
@@ -453,49 +480,19 @@ export function InviteAgentsModal(props: {
         <>
           <View />
           <View style={{ ...row, gap: space[8] }}>
-            <View
-              role="button"
-              accessibilityLabel={text("nextCancel")}
+            <NextButton
+              tone="quiet"
+              label={text("nextCancel")}
               onPress={props.onClose}
-              hoverStyle={{ backgroundColor: c().selected }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                height: control.md,
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                cursor: "pointer",
-              }}
-            >
-              <NextText variant="small" tone="mutedInk">
-                {text("nextCancel")}
-              </NextText>
-            </View>
-            <View
+            />
+            <NextButton
               testID="next-invite-confirm-btn"
-              role="button"
-              accessibilityLabel={uiText("invite2")}
-              accessibilityState={{
-                disabled: saving() || inviteIds().length === 0,
-              }}
+              tone="primary"
+              label={uiText("invite2")}
+              busy={saving()}
+              disabled={inviteIds().length === 0}
               onPress={() => void submit()}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                height: control.md,
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                backgroundColor: c().button,
-                opacity:
-                  saving() || inviteIds().length === 0 ? opacity.disabled : 1,
-                cursor:
-                  saving() || inviteIds().length === 0 ? "default" : "pointer",
-              }}
-            >
-              <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-                {uiText("invite2")}
-              </NextText>
-            </View>
+            />
           </View>
         </>
       }
@@ -587,7 +584,6 @@ function RemoveMemberModal(props: {
   onClose: () => void;
 }) {
   const host = useHost();
-  const c = colors();
   const text = useText();
   const busy = signal(false);
 
@@ -615,49 +611,19 @@ function RemoveMemberModal(props: {
         <>
           <View />
           <View style={{ ...row, gap: space[8] }}>
-            <View
-              role="button"
-              accessibilityLabel={text("nextCancel")}
+            <NextButton
+              tone="quiet"
+              label={text("nextCancel")}
               onPress={props.onClose}
-              hoverStyle={{ backgroundColor: c().selected }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                height: control.md,
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                cursor: "pointer",
-              }}
-            >
-              <NextText variant="small" tone="mutedInk">
-                {text("nextCancel")}
-              </NextText>
-            </View>
-            <View
+            />
+            <NextButton
               testID="next-remove-member-confirm-btn"
-              role="button"
-              accessibilityLabel={uiText("removeMember")}
-              accessibilityState={{
-                disabled: busy() || props.memberCount <= 1,
-              }}
+              tone="dangerSolid"
+              label={uiText("removeMember")}
+              busy={busy()}
+              disabled={props.memberCount <= 1}
               onPress={() => void remove()}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                height: control.md,
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                backgroundColor: c().red,
-                opacity:
-                  busy() || props.memberCount <= 1 ? opacity.disabled : 1,
-                cursor:
-                  busy() || props.memberCount <= 1 ? "default" : "pointer",
-              }}
-            >
-              <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-                {uiText("removeMember")}
-              </NextText>
-            </View>
+            />
           </View>
         </>
       }
@@ -689,9 +655,11 @@ function MemberCard(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const el = () => nextElevation(c());
   const text = useText();
   const stepsOpen = signal(false);
   const compacting = signal(false);
+  const hovered = signal(false);
 
   const sessionTarget = () =>
     props.member.sessionId ? `sessions.${props.member.sessionId}` : undefined;
@@ -701,6 +669,7 @@ function MemberCard(props: {
   const name = () => agent()?.name ?? props.member.agentId;
   const working = () => activeReply(props.member.status);
   const statusLabel = () => memberStatus(props.member.status, compacting());
+  const lifted = () => working() || hovered() || props.menuOpen;
 
   const ctxReading = () => {
     const t = sessionTarget();
@@ -769,7 +738,19 @@ function MemberCard(props: {
   }
 
   return (
-    <TonalCard testID={`next-member-card-${props.member.agentId}`}>
+    <View
+      testID={`next-member-card-${props.member.agentId}`}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
+      style={{
+        ...(lifted() ? el().cardStyle : el().cardGhostStyle),
+        ...nextTransition("hover"),
+        borderRadius: radius.md,
+        paddingVertical: space[8],
+        paddingHorizontal: space[8],
+        gap: space[8],
+      }}
+    >
       <View
         style={{
           ...row,
@@ -860,25 +841,13 @@ function MemberCard(props: {
         </View>
 
         <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-          <View
+          <NextButton
             testID={`next-member-inspect-${props.member.agentId}`}
-            role="button"
-            accessibilityLabel={uiText("inspectRun")}
+            size="xs"
+            tone="quiet"
+            label={uiText("inspectRun")}
             onPress={props.onInspect}
-            hoverStyle={{ backgroundColor: c().selected }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              ...row,
-              height: control.sm,
-              paddingHorizontal: space[8],
-              borderRadius: radius.sm,
-              cursor: "pointer",
-            }}
-          >
-            <NextText variant="caption" tone="mutedInk" weight={weight.medium}>
-              {uiText("inspectRun")}
-            </NextText>
-          </View>
+          />
 
           <NextPopover
             open={props.menuOpen}
@@ -894,9 +863,9 @@ function MemberCard(props: {
               <View
                 testID={`next-member-menu-${props.member.agentId}`}
                 role="button"
-                accessibilityLabel={`${name()} actions`}
+                accessibilityLabel={uiText("memberActions", { name: name() })}
                 accessibilityState={{ expanded: props.menuOpen }}
-                hoverStyle={{ backgroundColor: c().selected }}
+                hoverStyle={{ backgroundColor: el().cardHover }}
                 focusVisibleStyle={focusRing(c())}
                 style={{
                   width: control.sm,
@@ -905,8 +874,9 @@ function MemberCard(props: {
                   alignItems: "center",
                   justifyContent: "center",
                   backgroundColor: props.menuOpen
-                    ? c().selected
+                    ? el().cardActive
                     : "transparent",
+                  ...nextTransition("control"),
                   cursor: "pointer",
                 }}
               >
@@ -988,14 +958,18 @@ function MemberCard(props: {
             <View
               role="button"
               accessibilityState={{ expanded: stepsOpen() }}
-              onPress={() => stepsOpen.set(!stepsOpen())}
-              hoverStyle={{ backgroundColor: c().selected }}
+              onPress={() => {
+                foldNext();
+                stepsOpen.set(!stepsOpen());
+              }}
+              hoverStyle={{ backgroundColor: el().cardHover }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 paddingVertical: space[1],
                 paddingHorizontal: space[4],
                 borderRadius: radius.sm,
-                ...nextElevation(c()).surfaceStyle,
+                backgroundColor: el().surface,
+                ...nextTransition("hover"),
                 cursor: "pointer",
               }}
             >
@@ -1038,13 +1012,13 @@ function MemberCard(props: {
             </If>
           </View>
 
-          <If when={stepsOpen()}>
+          <NextCollapsible open={stepsOpen()}>
             <View
               style={{
                 gap: space[4],
                 paddingTop: space[4],
-                borderTopWidth: 1,
-                borderColor: c().border,
+                borderTopWidth: border.hair,
+                borderColor: el().railBorder,
               }}
             >
               <Each of={steps()} key={(s) => s.id}>
@@ -1081,7 +1055,7 @@ function MemberCard(props: {
                 )}
               </Each>
             </View>
-          </If>
+          </NextCollapsible>
         </View>
       </If>
 
@@ -1106,7 +1080,7 @@ function MemberCard(props: {
                   role="button"
                   accessibilityLabel={`#${tk().number} ${tk().title}`}
                   onPress={() => props.onOpenTask(tk().id)}
-                  hoverStyle={{ backgroundColor: c().selected }}
+                  hoverStyle={{ backgroundColor: el().cardHover }}
                   focusVisibleStyle={focusRing(c(), "inset")}
                   style={{
                     ...row,
@@ -1115,7 +1089,8 @@ function MemberCard(props: {
                     paddingVertical: space[4],
                     paddingHorizontal: space[8],
                     borderRadius: radius.sm,
-                    ...nextElevation(c()).surfaceStyle,
+                    backgroundColor: el().surface,
+                    ...nextTransition("hover"),
                     cursor: "pointer",
                   }}
                 >
@@ -1155,7 +1130,7 @@ function MemberCard(props: {
           </Each>
         </View>
       </If>
-    </TonalCard>
+    </View>
   );
 }
 
@@ -1193,7 +1168,10 @@ export function NextMembersTab(props: {
       captainAgentId: host.captain()?.id,
       agents: host.agents(),
     });
+  const captainHovered = signal(false);
   const captainWorking = () => host.captain()?.status === "working";
+  const captainLifted = () => captainWorking() || captainHovered();
+  const el = () => nextElevation(c());
   const captainConv = () => host.captainConversation();
   const captainLastReply = () => {
     const at = captainConv()?.lastMessageAt;
@@ -1216,7 +1194,7 @@ export function NextMembersTab(props: {
       style={{
         width: "100%",
         minWidth: 0,
-        gap: space[8],
+        gap: space[4],
         ...(props.hidden ? { display: "none" } : {}),
       }}
     >
@@ -1225,7 +1203,6 @@ export function NextMembersTab(props: {
           ...row,
           justifyContent: "space-between",
           gap: space[8],
-          paddingHorizontal: space[2],
         }}
       >
         <NextText variant="caption" tone="muted">
@@ -1237,30 +1214,17 @@ export function NextMembersTab(props: {
           )}
         </NextText>
         <If when={props.isGroup && !props.archived}>
-          <View
+          <NextButton
             testID="next-invite-member-btn"
-            role="button"
-            accessibilityLabel={text("nextInviteMember")}
+            size="xs"
+            tone="quiet"
+            icon="plus"
+            label={text("nextInviteMember")}
             onPress={() => {
               openMenuAgentId.set(undefined);
               inviting.set(true);
             }}
-            hoverStyle={{ backgroundColor: c().selected }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              ...row,
-              gap: space[4],
-              height: control.sm,
-              paddingHorizontal: space[8],
-              borderRadius: radius.md,
-              cursor: "pointer",
-            }}
-          >
-            <KubaiIcon name="plus" sm />
-            <NextText variant="caption" tone="ink" weight={weight.medium}>
-              {text("nextInviteMember")}
-            </NextText>
-          </View>
+          />
         </If>
       </View>
 
@@ -1286,33 +1250,65 @@ export function NextMembersTab(props: {
           </If>
         }
       >
-        <Each
-          of={regularMembers()}
-          key={(m) => `${props.conversationId}:${m.agentId}`}
-        >
-          {(mem) => (
-            <MemberCard
-              conversationId={props.conversationId}
-              member={mem()}
-              memberCount={regularMembers().length}
-              isGroup={props.isGroup}
-              archived={props.archived}
-              stewardId={props.stewardId}
-              runningTasks={tasksForMember(mem().agentId)}
-              menuOpen={openMenuAgentId() === mem().agentId}
-              onMenuOpenChange={(next) =>
-                openMenuAgentId.set(next ? mem().agentId : undefined)
-              }
-              onCloseMenu={() => openMenuAgentId.set(undefined)}
-              onInspect={() => inspectingMember.set(mem())}
-              onRequestRemove={() => removingAgentId.set(mem().agentId)}
-              onOpenTask={props.onOpenTask}
-            />
-          )}
-        </Each>
+        <View style={{ gap: space[2] }}>
+          <Each
+            of={regularMembers()}
+            key={(m) => `${props.conversationId}:${m.agentId}`}
+          >
+            {(mem, idx) => (
+              <>
+                <If when={idx() > 0}>
+                  <View
+                    style={{
+                      height: border.hair,
+                      backgroundColor: el().railBorder,
+                    }}
+                  />
+                </If>
+                <MemberCard
+                  conversationId={props.conversationId}
+                  member={mem()}
+                  memberCount={regularMembers().length}
+                  isGroup={props.isGroup}
+                  archived={props.archived}
+                  stewardId={props.stewardId}
+                  runningTasks={tasksForMember(mem().agentId)}
+                  menuOpen={openMenuAgentId() === mem().agentId}
+                  onMenuOpenChange={(next) =>
+                    openMenuAgentId.set(next ? mem().agentId : undefined)
+                  }
+                  onCloseMenu={() => openMenuAgentId.set(undefined)}
+                  onInspect={() => inspectingMember.set(mem())}
+                  onRequestRemove={() => removingAgentId.set(mem().agentId)}
+                  onOpenTask={props.onOpenTask}
+                />
+              </>
+            )}
+          </Each>
+        </View>
       </If>
 
-      <TonalCard testID="next-member-captain-card">
+      <If when={regularMembers().length > 0}>
+        <View
+          style={{
+            height: border.hair,
+            backgroundColor: el().railBorder,
+          }}
+        />
+      </If>
+
+      <View
+        testID="next-member-captain-card"
+        onMouseEnter={() => captainHovered.set(true)}
+        onMouseLeave={() => captainHovered.set(false)}
+        style={{
+          ...(captainLifted() ? el().cardStyle : el().cardGhostStyle),
+          ...nextTransition("hover"),
+          borderRadius: radius.md,
+          paddingVertical: space[8],
+          paddingHorizontal: space[8],
+        }}
+      >
         <View
           style={{ ...row, justifyContent: "space-between", gap: space[8] }}
         >
@@ -1358,27 +1354,15 @@ export function NextMembersTab(props: {
               </NextText>
             </View>
           </View>
-          <View
-            role="button"
+          <NextButton
+            size="xs"
+            tone="quiet"
+            label={`${text("nextOpen")} ↗`}
             accessibilityLabel={text("nextOpen")}
             onPress={props.onOpenCaptain}
-            hoverStyle={{ backgroundColor: c().selected }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              ...row,
-              gap: space[2],
-              paddingVertical: space[2],
-              paddingHorizontal: space[8],
-              borderRadius: radius.md,
-              cursor: "pointer",
-            }}
-          >
-            <NextText variant="caption" tone="mutedInk">
-              {`${text("nextOpen")} ↗`}
-            </NextText>
-          </View>
+          />
         </View>
-      </TonalCard>
+      </View>
 
       <If when={inspectingMember()}>
         {(member) => (

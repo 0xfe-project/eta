@@ -73,7 +73,7 @@ test("NextSettingsPage renders 17 sections, live search, UI version toggle, all 
   expect(app.texts()).toContain("mac-studio");
   await app.press("id:next-machines-add-btn");
   await app.waitFor("id:next-machine-modal");
-  await app.press("label:关闭");
+  await app.press("label:关闭 >> nth=1");
 
   // 8. CRUD Flow 7: Hosts
   await app.press("id:next-settings-nav-hosts");

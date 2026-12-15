@@ -5,7 +5,7 @@ import type {
 } from "@eta/client-contracts";
 import { effect, signal, View } from "nsh";
 import { Input } from "nsh/base";
-import { useText } from "../../../i18n";
+import { uiText, useText } from "../../../i18n";
 import { agentAllowedInProject } from "../../../services/agent-machine";
 import { useHost } from "../../../services/host";
 import { eligibleTaskExecutors } from "../../../shared/task-facts";
@@ -751,7 +751,9 @@ export function CreateTaskModal(props: {
                   >
                     <NextText variant="small" lines={1} style={{ flex: 1 }}>
                       {dependsOn().length > 0
-                        ? `${dependsOn().length} selected`
+                        ? uiText("selectedCount", {
+                            count: dependsOn().length,
+                          })
                         : text("nextNone")}
                     </NextText>
                     <KubaiIcon name="down" sm tone="faint" />

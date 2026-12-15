@@ -86,7 +86,7 @@ test("NextComposer, NextTaskCommentBox, and NextInsertTrigger render Next UI ski
   await app.waitFor("id:next-suggestion-popover");
   expect(
     app.viewStyle("id:next-suggestion-option >> nth=0")?.backgroundColor,
-  ).toBe(rgbaHex(light.selected));
+  ).toBe(rgbaHex(nextElevation(palette("light")).cardActive));
   expect(
     app.viewStyle("id:next-suggestion-option >> nth=0")?.backgroundColor,
   ).not.toBe(rgbaHex(light.ink));

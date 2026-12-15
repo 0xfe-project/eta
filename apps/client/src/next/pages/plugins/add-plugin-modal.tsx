@@ -5,23 +5,14 @@ import { useHost } from "../../../services/host";
 import { messageOfError } from "../../../shared/plugins-logic";
 import {
   colors,
-  focusRing,
-  isDarkCanvas,
   nextElevation,
   nextMonoFont,
   row,
   textFaces,
   textStyle,
 } from "../../../shared/theme";
-import {
-  control,
-  nextShadow,
-  opacity,
-  radius,
-  space,
-  weight,
-} from "../../../shared/tokens";
-import { Modal, NextText } from "../../ui";
+import { border, control, radius, space, weight } from "../../../shared/tokens";
+import { Modal, NextButton, NextText } from "../../ui";
 
 // design-value: add-from-git modal matches compact Next dialog width
 const addModalWidth = 480;
@@ -29,9 +20,8 @@ const addModalWidth = 480;
 export function AddPluginModal(props: { onClose: () => void }) {
   const host = useHost();
   const c = colors();
+  const el = () => nextElevation(c());
   const type = textFaces();
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
   const repo = signal("");
   const rev = signal("");
@@ -74,13 +64,13 @@ export function AddPluginModal(props: { onClose: () => void }) {
           height: control.md,
           paddingHorizontal: space[8],
           borderRadius: radius.md,
-          backgroundColor: nextElevation(c()).input,
-          ...(nextElevation(c()).isDark
+          backgroundColor: el().input,
+          ...(el().isDark
             ? {
-                borderWidth: 1,
-                borderColor: nextElevation(c()).cardBorder,
+                borderWidth: border.hair,
+                borderColor: el().cardBorder,
               }
-            : { boxShadow: [...shadowSet().btn] }),
+            : { boxShadow: [...el().shadow.btn] }),
           justifyContent: "center",
         }}
       >
@@ -111,47 +101,19 @@ export function AddPluginModal(props: { onClose: () => void }) {
         <View
           style={{ ...row, flex: 1, justifyContent: "flex-end", gap: space[8] }}
         >
-          <View
-            role="button"
-            focusable
-            accessibilityLabel={uiText("cancel")}
+          <NextButton
+            tone="secondary"
+            label={uiText("cancel")}
             onPress={props.onClose}
-            hoverStyle={{ backgroundColor: c().selectedSoft }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              paddingVertical: space[4],
-              paddingHorizontal: space[12],
-              borderRadius: radius.md,
-              backgroundColor: c().canvas,
-              boxShadow: [...shadowSet().btn],
-              cursor: "pointer",
-            }}
-          >
-            <NextText variant="small" weight={weight.medium}>
-              {uiText("cancel")}
-            </NextText>
-          </View>
-          <View
+          />
+          <NextButton
             testID="next-add-plugin-submit"
-            role="button"
-            focusable
-            accessibilityLabel={uiText("addPluginSubmit")}
+            tone="primary"
+            label={uiText("addPluginSubmit")}
+            busy={busy()}
+            disabled={!repo().trim()}
             onPress={() => void submit()}
-            hoverStyle={{ opacity: opacity.muted }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              paddingVertical: space[4],
-              paddingHorizontal: space[12],
-              borderRadius: radius.md,
-              backgroundColor: c().button,
-              opacity: busy() || !repo().trim() ? opacity.disabled : 1,
-              cursor: "pointer",
-            }}
-          >
-            <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-              {uiText("addPluginSubmit")}
-            </NextText>
-          </View>
+          />
         </View>
       }
     >

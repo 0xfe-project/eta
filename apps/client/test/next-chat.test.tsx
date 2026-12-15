@@ -22,7 +22,7 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   const processBox = app.layout("id:next-process-modal")!;
   expect(processBox.width).toBe(960);
   expect(processBox.height).toBe(700);
-  await app.press("label:Close");
+  await app.press("label:关闭");
 
   // 3. Recipient selector bar works (no Everyone toggle)
   expect(app.texts()).not.toContain("所有人");
@@ -37,7 +37,7 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   const inspectBox = app.layout("id:next-member-inspect-modal")!;
   expect(inspectBox.width).toBe(960);
   expect(inspectBox.height).toBe(700);
-  await app.press("label:Close");
+  await app.press("label:关闭");
   await app.press("id:next-member-menu-neon");
   await app.waitFor("id:next-member-popover-neon");
   expect(app.texts()).toContain("停止");
@@ -45,7 +45,7 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   await app.press("id:next-invite-member-btn");
   await app.waitFor("id:next-invite-agents-modal");
   await app.press("id:next-invite-candidate-fable");
-  await app.press("label:Close");
+  await app.press("label:关闭");
 
   // 5. Tasks tab + Docked Detail
   await app.press("id:next-rtab-tasks");
@@ -81,7 +81,7 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   expect(previewBox.height).toBe(736);
   const frameBox = app.layout("id:next-artifact-preview-frame")!;
   expect(frameBox.height).toBeGreaterThan(600);
-  await app.press("label:Close");
+  await app.press("label:关闭");
 
   // 7. Files tab IDE tree + Code Preview Modal
   await app.press("id:next-rtab-files");
@@ -91,7 +91,7 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   await app.press("id:next-file-node-apps/chat-page.tsx");
   await app.waitFor("id:next-code-preview-modal");
   expect(app.texts()).toContain("export function NextChatPage() {");
-  await app.press("label:Close");
+  await app.press("label:关闭");
 
   // 8. Terminal tab
   await app.press("id:next-rtab-terminal");

@@ -5,6 +5,7 @@ import { View } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { taskExecutorId } from "../../../shared/chat-helpers";
+import { foldNext, nextTransition } from "../../../shared/motion";
 import {
   formatTaskUsage,
   taskCompactTime,
@@ -21,6 +22,7 @@ import {
 import { avatar, border, radius, space, weight } from "../../../shared/tokens";
 import {
   KubaiIcon,
+  NextCollapsible,
   NextEmptyState,
   NextListSkeleton,
   NextScroll,
@@ -143,7 +145,10 @@ export function NextTasksList(props: {
                       testID={`next-tasks-group-toggle-${grp().key}`}
                       role="button"
                       accessibilityState={{ expanded: !folded() }}
-                      onPress={() => props.onToggleFold(grp().key)}
+                      onPress={() => {
+                        foldNext();
+                        props.onToggleFold(grp().key);
+                      }}
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
@@ -189,7 +194,7 @@ export function NextTasksList(props: {
                   </View>
 
                   {/* Borderless Tonal Rows */}
-                  <If when={!folded()}>
+                  <NextCollapsible open={!folded()}>
                     <View style={{ gap: space[1] }}>
                       <Each of={grp().items} key={(t) => t.id}>
                         {(t) => {
@@ -235,6 +240,7 @@ export function NextTasksList(props: {
                                   active() && nextElevation(c()).isDark
                                     ? nextElevation(c()).cardBorder
                                     : "transparent",
+                                ...nextTransition("hover"),
                                 cursor: "pointer",
                               }}
                             >
@@ -369,7 +375,7 @@ export function NextTasksList(props: {
                         }}
                       </Each>
                     </View>
-                  </If>
+                  </NextCollapsible>
                 </View>
               );
             }}

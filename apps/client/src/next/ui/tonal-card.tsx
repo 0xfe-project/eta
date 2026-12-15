@@ -1,5 +1,6 @@
 import type { JSX, ViewStyle } from "nsh";
 import { View } from "nsh";
+import { nextTransition } from "../../shared/motion";
 import { colors, focusRing, nextElevation } from "../../shared/theme";
 import { radius, space } from "../../shared/tokens";
 
@@ -39,6 +40,7 @@ export function TonalCard(props: {
       focusVisibleStyle={props.onPress ? focusRing(c()) : undefined}
       style={{
         ...(elevated() ? el().cardStyle : el().surfaceStyle),
+        ...(props.onPress ? nextTransition("hover") : {}),
         borderRadius: radius.lg,
         paddingVertical: cardPadY,
         paddingHorizontal: cardPadX,

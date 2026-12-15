@@ -5,6 +5,7 @@ import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { problemText } from "../../../services/problem-text";
+import { foldNext, nextTransition } from "../../../shared/motion";
 import {
   CAPTAIN_SUPERVISOR_SETTING_KEY,
   captainOffReasonText,
@@ -29,6 +30,7 @@ import {
   CaptainBloomAvatar,
   KubaiIcon,
   NextCardSkeleton,
+  NextCollapsible,
   NextEmptyState,
   NextScroll,
   NextText,
@@ -102,6 +104,7 @@ function AttentionCard(props: {
         paddingHorizontal: attnCardPadX,
         borderRadius: radius.lg,
         ...nextElevation(c()).cardStyle,
+        ...nextTransition("hover"),
         cursor: "pointer",
       }}
     >
@@ -206,6 +209,7 @@ function DutyRow(props: {
         paddingHorizontal: dutyRowPadX,
         borderRadius: radius.lg,
         gap: space[12],
+        ...nextTransition("hover"),
         cursor: "pointer",
       }}
     >
@@ -690,7 +694,10 @@ export function AutomationsPage(props: { headerTrailing?: JSX.Element }) {
                     role="button"
                     accessibilityLabel={uiText("autoPaused")}
                     accessibilityState={{ expanded: pausedOpen() }}
-                    onPress={() => pausedOpen.set(!pausedOpen())}
+                    onPress={() => {
+                      foldNext();
+                      pausedOpen.set(!pausedOpen());
+                    }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       ...row,
@@ -719,7 +726,7 @@ export function AutomationsPage(props: { headerTrailing?: JSX.Element }) {
                     </NextText>
                   </View>
 
-                  <If when={pausedOpen()}>
+                  <NextCollapsible open={pausedOpen()}>
                     <View style={{ gap: space[2], opacity: pausedOpacity }}>
                       <Each of={partitioned().paused} key={(item) => item.id}>
                         {(item) => (
@@ -737,7 +744,7 @@ export function AutomationsPage(props: { headerTrailing?: JSX.Element }) {
                         )}
                       </Each>
                     </View>
-                  </If>
+                  </NextCollapsible>
                 </View>
               </If>
             </If>

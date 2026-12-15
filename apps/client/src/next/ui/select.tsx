@@ -1,4 +1,5 @@
 import { signal, View } from "nsh";
+import { nextTransition } from "../../shared/motion";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
 import { control, opacity, radius, space, weight } from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
@@ -82,6 +83,7 @@ export function NextSelect<T extends string>(props: {
           ? { width: "100%" }
           : { minWidth: props.minWidth ?? defaultSelectMinWidth }),
         ...el().cardStyle,
+        ...nextTransition("control"),
         opacity: props.disabled ? opacity.disabled : 1,
         cursor: props.disabled ? "default" : "pointer",
       }}
@@ -160,8 +162,9 @@ export function NextSelect<T extends string>(props: {
                   gap: space[8],
                   paddingVertical: space[4],
                   paddingHorizontal: space[8],
-                  borderRadius: radius.sm,
+                  borderRadius: radius.md,
                   backgroundColor: selected() ? el().cardActive : "transparent",
+                  ...nextTransition("control"),
                   opacity: opt().disabled ? opacity.disabled : 1,
                   cursor: opt().disabled ? "default" : "pointer",
                 }}

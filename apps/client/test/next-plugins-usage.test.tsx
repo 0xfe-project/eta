@@ -62,7 +62,7 @@ test("Next Plugins page switches Installed and Market, filters sources, and open
   await app.press("id:next-market-preview-danger-btn");
   await app.waitFor("id:next-market-composio-disconnect-modal");
   await app.press("label:取消");
-  await app.press("label:关闭");
+  await app.press("label:关闭 >> nth=1");
 
   // Filter by source eta-market
   await app.press("id:next-market-source:eta-market");
@@ -77,7 +77,7 @@ test("Next Plugins page switches Installed and Market, filters sources, and open
   expect(app.texts()).toContain("Design Auditor");
 
   // Close modal
-  await app.press("label:关闭");
+  await app.press("label:关闭 >> nth=1");
 });
 
 test("Next Usage page renders subscriptions, KPI strip, Daily Trend Cost/Token toggle, and Leaderboards without provider dropdown", async () => {

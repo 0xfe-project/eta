@@ -2,6 +2,7 @@ import type { JSX, ViewStyle } from "nsh";
 import type { KubaiIconName } from "../../ui/kubai-icon";
 import { cleanup, createMotion, effect, reduceMotion, View } from "nsh";
 import { Input } from "nsh/base";
+import { nextTransition } from "../../../shared/motion";
 import {
   colors,
   focusRing,
@@ -14,23 +15,23 @@ import {
 } from "../../../shared/theme";
 import {
   border,
-  control,
   icon,
   opacity,
   radius,
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextSelect, NextSpinner, NextText } from "../../ui";
+import {
+  NextButton,
+  NextIconButton,
+  NextSelect,
+  NextSpinner,
+  NextText,
+  NextToggle,
+} from "../../ui";
 
 // design-value: concept v73 .set-row min-height is 54px
 const setRowMinHeight = 54;
-// design-value: concept v73 .toggle is 34x20px pill with 16px knob
-const toggleWidth = 34;
-const toggleHeight = 20;
-const toggleKnobSize = 16;
-const toggleKnobOffsetOn = 16;
-const toggleKnobOffsetOff = 2;
 // design-value: concept v73 .form-input is 32px, .form-textarea minHeight is 76px
 const formInputHeight = 32;
 const formTextareaMinHeight = 76;
@@ -96,6 +97,7 @@ export function SetRow(props: {
   style?: ViewStyle;
 }) {
   const c = colors();
+  const el = () => nextElevation(c());
   return (
     <View
       testID={props.testID}
@@ -103,7 +105,9 @@ export function SetRow(props: {
       accessibilityLabel={props.accessibilityLabel}
       accessibilityState={props.accessibilityState}
       onPress={props.onPress}
-      hoverStyle={props.onPress ? { backgroundColor: c().selected } : undefined}
+      hoverStyle={
+        props.onPress ? { backgroundColor: el().cardHover } : undefined
+      }
       focusVisibleStyle={props.onPress ? focusRing(c()) : undefined}
       style={{
         ...row,
@@ -113,7 +117,8 @@ export function SetRow(props: {
         paddingVertical: space[12],
         minHeight: setRowMinHeight,
         borderTopWidth: props.divider ? border.hair : 0,
-        borderColor: c().border,
+        borderColor: el().railBorder,
+        ...(props.onPress ? nextTransition("hover") : {}),
         cursor: props.onPress ? "pointer" : undefined,
         ...props.style,
       }}
@@ -201,45 +206,15 @@ export function SetToggle(props: {
   onChange: (next: boolean) => void;
   testID?: string;
 }) {
-  const c = colors();
   return (
-    <View
+    <NextToggle
       testID={props.testID}
-      role="switch"
+      size="md"
+      checked={props.checked}
       accessibilityLabel={props.label}
-      accessibilityState={{ checked: props.checked, disabled: props.disabled }}
-      onPress={() => {
-        if (!props.disabled) props.onChange(!props.checked);
-      }}
-      focusVisibleStyle={focusRing(c())}
-      style={{
-        width: toggleWidth,
-        height: toggleHeight,
-        borderRadius: radius.pill,
-        backgroundColor: props.checked ? c().button : c().border,
-        justifyContent: "center",
-        paddingHorizontal: space[2],
-        opacity: props.disabled ? opacity.disabled : 1,
-        cursor: props.disabled ? "default" : "pointer",
-        flexShrink: 0,
-      }}
-    >
-      <View
-        style={{
-          width: toggleKnobSize,
-          height: toggleKnobSize,
-          borderRadius: radius.pill,
-          backgroundColor: props.checked ? c().buttonInk : c().canvas,
-          transform: [
-            {
-              translateX: props.checked
-                ? toggleKnobOffsetOn - toggleKnobOffsetOff
-                : 0,
-            },
-          ],
-        }}
-      />
-    </View>
+      disabled={props.disabled}
+      onChange={props.onChange}
+    />
   );
 }
 
@@ -325,118 +300,19 @@ export function SetButton(props: {
   testID?: string;
   style?: ViewStyle;
 }) {
-  const c = colors();
-  const el = () => nextElevation(c());
-  const tone = () => props.tone ?? "secondary";
-  const inactive = () => Boolean(props.disabled || props.busy);
-  const bg = () => {
-    switch (tone()) {
-      case "primary":
-        return c().button;
-      case "danger":
-        return c().redFill;
-      case "quiet":
-        return "transparent";
-      default:
-        return el().card;
-    }
-  };
-  const textTone = () => {
-    switch (tone()) {
-      case "primary":
-        return "buttonInk" as const;
-      case "danger":
-        return "red" as const;
-      case "quiet":
-        return "mutedInk" as const;
-      default:
-        return "ink" as const;
-    }
-  };
-  const boxShadow = () => {
-    if (tone() === "primary") return [...el().shadow.primary];
-    if (tone() === "secondary") return [...el().shadow.btn];
-    return undefined;
-  };
-
   return (
-    <View
+    <NextButton
       testID={props.testID}
-      role="button"
-      accessibilityLabel={props.accessibilityLabel ?? props.label}
-      accessibilityState={{
-        disabled: inactive(),
-        ...(props.busy ? { busy: true } : {}),
-      }}
-      onPress={() => {
-        if (!inactive()) props.onPress();
-      }}
-      hoverStyle={
-        inactive()
-          ? undefined
-          : {
-              backgroundColor:
-                tone() === "primary"
-                  ? c().button
-                  : tone() === "danger"
-                    ? c().redFill
-                    : el().cardHover,
-              opacity: tone() === "primary" ? opacity.hover : 1,
-            }
-      }
-      focusVisibleStyle={focusRing(c())}
-      style={{
-        ...row,
-        gap: space[4],
-        height: control.md,
-        paddingHorizontal: space[12],
-        borderRadius: radius.md,
-        backgroundColor: bg(),
-        ...(tone() === "secondary" && el().isDark
-          ? { borderWidth: border.hair, borderColor: el().cardBorder }
-          : {}),
-        boxShadow: boxShadow(),
-        opacity: props.disabled && !props.busy ? opacity.disabled : 1,
-        cursor: inactive() ? "default" : "pointer",
-        flexShrink: 0,
-        ...props.style,
-      }}
-    >
-      <If
-        when={props.busy}
-        else={
-          <If when={props.icon}>
-            {(name) => (
-              <KubaiIcon
-                name={name()}
-                sm
-                tone={
-                  tone() === "primary"
-                    ? "buttonInk"
-                    : tone() === "danger"
-                      ? "red"
-                      : undefined
-                }
-              />
-            )}
-          </If>
-        }
-      >
-        <NextSpinner
-          size={icon.sm}
-          tone={textTone()}
-          testID={props.testID ? `${props.testID}-spinner` : undefined}
-        />
-      </If>
-      <NextText
-        variant="small"
-        tone={textTone()}
-        weight={tone() === "primary" ? weight.strong : weight.medium}
-        lines={1}
-      >
-        {props.label}
-      </NextText>
-    </View>
+      size="sm"
+      tone={props.tone ?? "secondary"}
+      icon={props.icon}
+      label={props.label}
+      accessibilityLabel={props.accessibilityLabel}
+      disabled={props.disabled}
+      busy={props.busy}
+      style={props.style}
+      onPress={props.onPress}
+    />
   );
 }
 
@@ -450,33 +326,16 @@ export function SetIconButton(props: {
   onPress: () => void;
   testID?: string;
 }) {
-  const c = colors();
   return (
-    <View
+    <NextIconButton
       testID={props.testID}
-      role="button"
+      size="sm"
+      tone="quiet"
+      icon={props.icon}
       accessibilityLabel={props.label}
-      accessibilityState={{ disabled: props.disabled }}
-      onPress={() => {
-        if (!props.disabled) props.onPress();
-      }}
-      hoverStyle={
-        props.disabled ? undefined : { backgroundColor: c().selected }
-      }
-      focusVisibleStyle={focusRing(c())}
-      style={{
-        width: control.md,
-        height: control.md,
-        borderRadius: radius.md,
-        alignItems: "center",
-        justifyContent: "center",
-        opacity: props.disabled ? opacity.disabled : 1,
-        cursor: props.disabled ? "default" : "pointer",
-        flexShrink: 0,
-      }}
-    >
-      <KubaiIcon name={props.icon} sm />
-    </View>
+      disabled={props.disabled}
+      onPress={props.onPress}
+    />
   );
 }
 

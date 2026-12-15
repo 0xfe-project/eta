@@ -41,14 +41,14 @@ test("Report Reader Modal renders full Markdown via NextMarkdown with zero feedb
   expect(app.texts()).not.toContain("保存修改");
 
   // Close modal
-  await app.press("label:Close");
+  await app.press("label:关闭");
 
   // Open failed routine report and verify Retry button is available
   await app.press("id:next-auto-attn-open-r2");
   await app.waitFor("id:next-auto-report-retry-btn");
   await app.press("id:next-auto-report-retry-btn");
   await app.waitFor("text:手动触发完成，无新增异常");
-  await app.press("label:Close");
+  await app.press("label:关闭");
 });
 
 test("Rule Create/Edit Modal creates, edits, toggles, deletes, and configures event triggers", async () => {

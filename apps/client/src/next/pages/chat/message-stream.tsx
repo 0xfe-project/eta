@@ -77,15 +77,21 @@ import {
 import { indexInserts } from "../../../shared/insert-message";
 import { activeReply } from "../../../shared/member-status";
 import { messageTime } from "../../../shared/message-time";
+import { nextTransition } from "../../../shared/motion";
 import { openArtifactInBrowser } from "../../../shared/preview-url";
 import {
   processStepCount,
   shownProcessSteps,
 } from "../../../shared/process-helpers";
 import { animateFollow, wheelScroll } from "../../../shared/scroll-follow";
-import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
-  border,
+  colors,
+  focusRing,
+  highlightRingShadow,
+  nextElevation,
+  row,
+} from "../../../shared/theme";
+import {
   control,
   opacity,
   radius,
@@ -377,15 +383,17 @@ function AttachmentTile(props: {
         paddingHorizontal: space[12],
         borderRadius: radius.lg,
         ...nextElevation(c()).cardStyle,
-        ...(props.highlighted
-          ? {
-              borderWidth: border.thick,
-              borderColor: c().blue,
-            }
-          : {}),
-        boxShadow: hovered()
-          ? [...nextElevation(c()).shadow.float]
-          : [...nextElevation(c()).shadow.btn],
+        boxShadow: props.highlighted
+          ? highlightRingShadow(
+              c().blue,
+              hovered()
+                ? nextElevation(c()).shadow.float
+                : nextElevation(c()).shadow.btn,
+            )
+          : hovered()
+            ? [...nextElevation(c()).shadow.float]
+            : [...nextElevation(c()).shadow.btn],
+        ...nextTransition("hover"),
         justifyContent: "space-between",
         gap: space[4],
         cursor: clickable() ? "pointer" : "default",

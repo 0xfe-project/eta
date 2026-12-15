@@ -11,6 +11,7 @@ import { formatLocale, uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { openExternalLink } from "../../../shared/browsers";
+import { nextTransition } from "../../../shared/motion";
 import { settled } from "../../../shared/pending";
 import {
   avatarFill,
@@ -29,20 +30,14 @@ import {
   colors,
   focusRing,
   grow,
-  isDarkCanvas,
   nextElevation,
   row,
 } from "../../../shared/theme";
-import {
-  nextShadow,
-  opacity,
-  radius,
-  space,
-  weight,
-} from "../../../shared/tokens";
+import { opacity, radius, space, weight } from "../../../shared/tokens";
 import { chunkRows } from "../../../shared/usage-format";
 import {
   Modal,
+  NextButton,
   NextCardSkeleton,
   NextEmptyState,
   NextScroll,
@@ -73,11 +68,9 @@ export function MarketScene(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const el = () => nextElevation(c());
   const text = useText();
-  const isZh = () => formatLocale().startsWith("zh");
   const marketSettled = settled(() => !props.loading);
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
   const sourceFilter = signal<string>("__all__");
   const limit = signal(initialLimit);
@@ -337,7 +330,7 @@ export function MarketScene(props: {
   const rows = () => chunkRows(visibleItems(), shelfColumns);
 
   const filterTabs = () => [
-    { value: "__all__", label: isZh() ? "全部" : "All" },
+    { value: "__all__", label: uiText("nextMarketFilterAll") },
     ...sourceNames().map((name) => ({ value: name, label: name })),
   ];
 
@@ -414,33 +407,22 @@ export function MarketScene(props: {
             <View style={{ ...row, gap: space[8], alignItems: "center" }}>
               <NextText variant="caption" tone="faint" mono tabular>
                 {updatedAt()
-                  ? isZh()
-                    ? `共 ${filteredItems().length} 项 · 目录更新于 ${updatedAt()}`
-                    : `${filteredItems().length} items · Updated ${updatedAt()}`
-                  : isZh()
-                    ? `共 ${filteredItems().length} 项`
-                    : `${filteredItems().length} items`}
+                  ? uiText("nextMarketItemCountUpdated", {
+                      count: filteredItems().length,
+                      time: updatedAt()!,
+                    })
+                  : uiText("nextMarketItemCount", {
+                      count: filteredItems().length,
+                    })}
               </NextText>
               <If when={updatedAt()}>
-                <View
+                <NextButton
                   testID="next-market-clear-cache"
-                  role="button"
-                  focusable
-                  accessibilityLabel={uiText("marketClearCache")}
+                  size="xs"
+                  tone="quiet"
+                  label={uiText("marketClearCache")}
                   onPress={() => void props.onClearCache()}
-                  hoverStyle={{ backgroundColor: c().selectedSoft }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    paddingVertical: space[2],
-                    paddingHorizontal: space[8],
-                    borderRadius: radius.md,
-                    cursor: "pointer",
-                  }}
-                >
-                  <NextText variant="caption" tone="muted">
-                    {uiText("marketClearCache")}
-                  </NextText>
-                </View>
+                />
               </If>
             </View>
           </View>
@@ -472,27 +454,12 @@ export function MarketScene(props: {
                     </NextText>
                   </If>
                 </View>
-                <View
-                  role="button"
-                  focusable
-                  accessibilityLabel={uiText("retry")}
+                <NextButton
+                  size="xs"
+                  tone="secondary"
+                  label={uiText("retry")}
                   onPress={() => void props.onReload()}
-                  hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    paddingVertical: space[4],
-                    paddingHorizontal: space[12],
-                    borderRadius: radius.md,
-                    backgroundColor: c().canvas,
-                    boxShadow: [...shadowSet().btn],
-                    flexShrink: 0,
-                    cursor: "pointer",
-                  }}
-                >
-                  <NextText variant="caption" weight={weight.medium}>
-                    {uiText("retry")}
-                  </NextText>
-                </View>
+                />
               </View>
             )}
           </Each>
@@ -537,27 +504,12 @@ export function MarketScene(props: {
                       : uiText("composioKeyRejectedHint")}
                   </NextText>
                 </View>
-                <View
-                  role="button"
-                  focusable
-                  accessibilityLabel={uiText("openPluginSettings")}
+                <NextButton
+                  size="xs"
+                  tone="secondary"
+                  label={uiText("openPluginSettings")}
                   onPress={props.onSettings}
-                  hoverStyle={{ backgroundColor: c().selected }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    paddingVertical: space[4],
-                    paddingHorizontal: space[12],
-                    borderRadius: radius.md,
-                    backgroundColor: c().canvas,
-                    boxShadow: [...shadowSet().btn],
-                    flexShrink: 0,
-                    cursor: "pointer",
-                  }}
-                >
-                  <NextText variant="caption" weight={weight.medium}>
-                    {uiText("openPluginSettings")}
-                  </NextText>
-                </View>
+                />
               </View>
             )}
           </Each>
@@ -586,7 +538,7 @@ export function MarketScene(props: {
                 }
                 error={{
                   title: uiText("marketSourceDidNotLoad", {
-                    name: isZh() ? "插件商城" : "Market",
+                    name: uiText("nextMarketTitle"),
                   }),
                   description: props.error
                     ? problemText(props.error)
@@ -761,7 +713,8 @@ export function MarketScene(props: {
                               flex: 1,
                               flexBasis: 0,
                               minWidth: 0,
-                              ...nextElevation(c()).surfaceStyle,
+                              ...el().surfaceStyle,
+                              ...nextTransition("hover"),
                               borderRadius: radius.lg,
                               padding: space[16],
                               justifyContent: "space-between",
@@ -874,14 +827,19 @@ export function MarketScene(props: {
                                 {footMeta()}
                               </NextText>
                               <If when={!unsupported() && !gitNameTaken()}>
-                                <View
-                                  role="button"
-                                  accessibilityLabel={
+                                <NextButton
+                                  size="xs"
+                                  tone={
+                                    compConnected() ||
+                                    compAdded() ||
+                                    gitInstalled()
+                                      ? "quiet"
+                                      : "secondary"
+                                  }
+                                  label={
                                     isComp()
                                       ? compConnected() || compAdded()
-                                        ? isZh()
-                                          ? "管理"
-                                          : "Manage"
+                                        ? uiText("nextMarketManage")
                                         : (
                                               item() as {
                                                 kind: "composio";
@@ -891,9 +849,7 @@ export function MarketScene(props: {
                                           ? uiText("composioAdd")
                                           : uiText("composioConnect")
                                       : gitInstalled()
-                                        ? isZh()
-                                          ? "打开"
-                                          : "Open"
+                                        ? uiText("nextMarketOpen")
                                         : uiText("marketInstall")
                                   }
                                   onPress={() => {
@@ -903,60 +859,7 @@ export function MarketScene(props: {
                                       openPreview();
                                     }
                                   }}
-                                  hoverStyle={{
-                                    backgroundColor: c().selectedSoft,
-                                  }}
-                                  style={{
-                                    paddingVertical: space[2],
-                                    paddingHorizontal: space[8],
-                                    borderRadius: radius.md,
-                                    backgroundColor:
-                                      compConnected() ||
-                                      compAdded() ||
-                                      gitInstalled()
-                                        ? "transparent"
-                                        : c().canvas,
-                                    boxShadow:
-                                      compConnected() ||
-                                      compAdded() ||
-                                      gitInstalled()
-                                        ? undefined
-                                        : [...shadowSet().btn],
-                                    flexShrink: 0,
-                                    cursor: "pointer",
-                                  }}
-                                >
-                                  <NextText
-                                    variant="caption"
-                                    tone={
-                                      compConnected() ||
-                                      compAdded() ||
-                                      gitInstalled()
-                                        ? "muted"
-                                        : "ink"
-                                    }
-                                    weight={weight.medium}
-                                  >
-                                    {isComp()
-                                      ? compConnected() || compAdded()
-                                        ? isZh()
-                                          ? "管理"
-                                          : "Manage"
-                                        : (
-                                              item() as {
-                                                kind: "composio";
-                                                toolkit: ComposioToolkit;
-                                              }
-                                            ).toolkit.auth === "none"
-                                          ? uiText("composioAdd")
-                                          : uiText("composioConnect")
-                                      : gitInstalled()
-                                        ? isZh()
-                                          ? "打开"
-                                          : "Open"
-                                        : uiText("marketInstall")}
-                                  </NextText>
-                                </View>
+                                />
                               </If>
                             </View>
                           </View>
@@ -982,28 +885,12 @@ export function MarketScene(props: {
 
               <If when={filteredItems().length > visibleItems().length}>
                 <View style={{ alignItems: "center", paddingTop: space[8] }}>
-                  <View
-                    role="button"
-                    focusable
-                    accessibilityLabel={uiText("marketShowMore")}
+                  <NextButton
+                    size="sm"
+                    tone="secondary"
+                    label={uiText("marketShowMore")}
                     onPress={() => limit.update((n) => n + initialLimit)}
-                    hoverStyle={{
-                      backgroundColor: nextElevation(c()).cardHover,
-                    }}
-                    focusVisibleStyle={focusRing(c())}
-                    style={{
-                      paddingVertical: space[4],
-                      paddingHorizontal: space[16],
-                      borderRadius: radius.md,
-                      backgroundColor: c().canvas,
-                      boxShadow: [...shadowSet().btn],
-                      cursor: "pointer",
-                    }}
-                  >
-                    <NextText variant="small" weight={weight.medium}>
-                      {uiText("marketShowMore")}
-                    </NextText>
-                  </View>
+                  />
                 </View>
               </If>
             </View>
@@ -1067,53 +954,21 @@ export function MarketScene(props: {
                   gap: space[8],
                 }}
               >
-                <View
-                  role="button"
-                  focusable
-                  accessibilityLabel={uiText("cancel")}
+                <NextButton
+                  tone="secondary"
+                  label={uiText("cancel")}
+                  disabled={busy()}
                   onPress={() => {
                     if (!busy()) disconnectingToolkit.set(undefined);
                   }}
-                  hoverStyle={{ backgroundColor: c().selectedSoft }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    paddingVertical: space[4],
-                    paddingHorizontal: space[12],
-                    borderRadius: radius.md,
-                    backgroundColor: c().canvas,
-                    boxShadow: [...shadowSet().btn],
-                    cursor: "pointer",
-                  }}
-                >
-                  <NextText variant="small" weight={weight.medium}>
-                    {uiText("cancel")}
-                  </NextText>
-                </View>
-                <View
+                />
+                <NextButton
                   testID="next-market-composio-disconnect-confirm"
-                  role="button"
-                  focusable
-                  accessibilityLabel={uiText("composioDisconnectConfirm")}
+                  tone="dangerSolid"
+                  label={uiText("composioDisconnectConfirm")}
+                  busy={busy()}
                   onPress={() => void confirmDisconnectComposio(tk())}
-                  hoverStyle={{ opacity: opacity.muted }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    paddingVertical: space[4],
-                    paddingHorizontal: space[12],
-                    borderRadius: radius.md,
-                    backgroundColor: c().red,
-                    opacity: busy() ? opacity.disabled : 1,
-                    cursor: "pointer",
-                  }}
-                >
-                  <NextText
-                    variant="small"
-                    tone="buttonInk"
-                    weight={weight.strong}
-                  >
-                    {uiText("composioDisconnectConfirm")}
-                  </NextText>
-                </View>
+                />
               </View>
             }
           >

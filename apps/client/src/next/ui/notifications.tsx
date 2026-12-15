@@ -17,6 +17,13 @@ import {
 import { uiText } from "../../i18n";
 import { Host } from "../../services/host";
 import {
+  fadeIn,
+  foldNext,
+  motion,
+  nextTransition,
+  passing,
+} from "../../shared/motion";
+import {
   errorDetailsOpen,
   NotificationDepth,
   registerNotificationHost,
@@ -54,6 +61,7 @@ import {
   space,
   weight,
 } from "../../shared/tokens";
+import { NextCollapsible } from "./collapsible";
 import { KubaiIcon } from "./kubai-icon";
 import { NextSpinner } from "./spinner";
 import { NextText } from "./text";
@@ -124,6 +132,10 @@ function NextToastStack(props: { phone: () => boolean }) {
         <Each of={activeToasts()} key={(toast) => toast.id}>
           {(toast) => {
             const badge = () => toastBadge(toast().tone);
+            const enter = passing();
+            if (!reduceMotion()) {
+              void enter.play(fadeIn("below", motion.menuIn));
+            }
             return (
               <View
                 role="alert"
@@ -145,6 +157,8 @@ function NextToastStack(props: { phone: () => boolean }) {
                   paddingHorizontal: space[12],
                   borderRadius: radius.lg,
                   ...el().popoverStyle,
+                  ...nextTransition("hover"),
+                  ...enter.style(),
                   cursor: "pointer",
                   pointerEvents: "auto",
                 }}
@@ -547,7 +561,10 @@ function NextHostErrorAlert(props: {
         errorDetailsOpen() ? uiText("hideDetails") : uiText("showDetails")
       }
       accessibilityState={{ expanded: errorDetailsOpen() }}
-      onPress={() => errorDetailsOpen.set(!errorDetailsOpen())}
+      onPress={() => {
+        foldNext();
+        errorDetailsOpen.set(!errorDetailsOpen());
+      }}
       hoverStyle={{ backgroundColor: el().cardHover }}
       focusVisibleStyle={focusRing(c())}
       style={{
@@ -646,7 +663,9 @@ function NextHostErrorAlert(props: {
         </View>
       </View>
 
-      <If when={errorDetailsOpen() && props.host.errorDetail()}>
+      <NextCollapsible
+        open={Boolean(errorDetailsOpen() && props.host.errorDetail())}
+      >
         <View
           style={{
             ...row,
@@ -691,7 +710,7 @@ function NextHostErrorAlert(props: {
             <KubaiIcon name="copy" sm />
           </View>
         </View>
-      </If>
+      </NextCollapsible>
     </View>
   );
 }

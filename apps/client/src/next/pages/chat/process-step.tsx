@@ -3,6 +3,7 @@ import type { JSX, ScrollRef, ViewProps } from "nsh";
 import { context, signal, View } from "nsh";
 import { uiText } from "../../../i18n";
 import { ProcessDetails } from "../../../services/process-detail";
+import { foldNext, nextTransition } from "../../../shared/motion";
 import {
   formatProcessTally,
   toolTally,
@@ -12,6 +13,7 @@ import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { layer, radius, space } from "../../../shared/tokens";
 import {
   KubaiIcon,
+  NextCollapsible,
   NextMarkdown,
   NextScroll,
   NextSpinner,
@@ -62,6 +64,7 @@ export function NextProcessStep(props: { value: RunBlock }) {
   const opened = signal<string | undefined>(undefined);
   const expanded = () => opened() === props.value.id;
   const toggle = () => {
+    foldNext();
     if (expanded()) rowBox.reveal();
     opened.set(expanded() ? undefined : props.value.id);
   };
@@ -123,6 +126,7 @@ export function NextProcessStep(props: { value: RunBlock }) {
               paddingHorizontal: space[12],
               gap: space[8],
               cursor: step().output ? "pointer" : "default",
+              ...nextTransition("hover"),
               ...(expanded() && step().output
                 ? {
                     position: "sticky",
@@ -167,7 +171,7 @@ export function NextProcessStep(props: { value: RunBlock }) {
               </View>
             </If>
           </View>
-          <If when={expanded() && step().output}>
+          <NextCollapsible open={Boolean(expanded() && step().output)}>
             <View
               style={{
                 paddingVertical: space[8],
@@ -182,7 +186,7 @@ export function NextProcessStep(props: { value: RunBlock }) {
                 {step().output ?? ""}
               </NextText>
             </View>
-          </If>
+          </NextCollapsible>
         </View>
       )}
     </If>
@@ -214,6 +218,7 @@ function TextStep(props: {
         accessibilityLabel={label()}
         accessibilityState={{ expanded: open() }}
         onPress={() => {
+          foldNext();
           if (open() && props.kind === "thinking") rowBox.reveal();
           chosen.set({ id: props.id, open: !open() });
         }}
@@ -224,6 +229,7 @@ function TextStep(props: {
           gap: space[4],
           paddingVertical: space[4],
           paddingHorizontal: space[12],
+          ...nextTransition("hover"),
           cursor: "pointer",
           ...(open() && props.kind === "thinking"
             ? {
@@ -240,7 +246,7 @@ function TextStep(props: {
           {label()}
         </NextText>
       </View>
-      <If when={open()}>
+      <NextCollapsible open={open()}>
         <View
           style={{
             paddingHorizontal: space[12],
@@ -263,7 +269,7 @@ function TextStep(props: {
             />
           </If>
         </View>
-      </If>
+      </NextCollapsible>
     </View>
   );
 }

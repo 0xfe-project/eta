@@ -789,4 +789,6 @@ export const settingsMessages = {
   browserSystemDefault: ["System default", "系统默认"],
   browserDefaultBadge: ["Default", "默认"],
   browserOpenWith: ["Open with…", "使用其他浏览器打开…"],
+  archiveNever: ["Never", "从不"],
+  archiveAfterDaysCount: ["{{count}} days", "{{count}} 天"],
 } as const;

@@ -130,6 +130,40 @@ for (const scheme of ["light", "dark"] as const) {
       );
     }
 
+    // 2b. NextMembersTab rows & NextButton (<0.5px stability across hover)
+    await app.waitFor("id:next-member-card-neon");
+    await app.waitFor("id:next-member-card-hydrogen");
+    const memberSelectors = [
+      "id:next-invite-member-btn",
+      "id:next-member-card-neon",
+      "id:next-member-card-hydrogen",
+      "id:next-member-captain-card",
+    ];
+    await checkTransition(
+      app,
+      `${scheme}: hover next-invite-member-btn`,
+      memberSelectors,
+      () => app.hover("id:next-invite-member-btn"),
+    );
+    await checkTransition(
+      app,
+      `${scheme}: hover MemberCard neon`,
+      memberSelectors,
+      () => app.hover("id:next-member-card-neon"),
+    );
+    await checkTransition(
+      app,
+      `${scheme}: hover MemberCard hydrogen`,
+      memberSelectors,
+      () => app.hover("id:next-member-card-hydrogen"),
+    );
+    await checkTransition(
+      app,
+      `${scheme}: hover CaptainCard`,
+      memberSelectors,
+      () => app.hover("id:next-member-captain-card"),
+    );
+
     // 3. NextComposer recipient pills
     const recipientSelectors = [
       "id:next-recipient-neon",
@@ -421,11 +455,22 @@ for (const scheme of ["light", "dark"] as const) {
       () => app.press("id:next-settings-nav-appearance"),
     );
     await app.waitFor("id:next-settings-ui-version-seg");
+    await app.waitFor("id:next-settings-ui-version-seg-indicator");
     await checkTransition(
       app,
       `${scheme}: hover SettingsAppearance SegControl Minimalist`,
-      ["id:next-settings-ui-version-seg", "role:tab[Minimalist]"],
+      [
+        "id:next-settings-ui-version-seg",
+        "id:next-settings-ui-version-seg-indicator",
+        "role:tab[Minimalist]",
+      ],
       () => app.hover("role:tab[Minimalist]"),
+    );
+    await checkTransition(
+      app,
+      `${scheme}: switch SettingsAppearance SegControl Minimalist`,
+      ["id:next-settings-ui-version-seg", "role:tab[Minimalist]"],
+      () => app.press("role:tab[Minimalist]"),
     );
   });
 }

@@ -8,7 +8,7 @@ import {
   composioNeedsOwnConfig,
 } from "@eta/client-contracts";
 import { openUrl, View } from "nsh";
-import { formatLocale, uiText } from "../../../i18n";
+import { uiText } from "../../../i18n";
 import {
   avatarFill,
   avatarInitial,
@@ -16,21 +16,9 @@ import {
   composioAuthLabel,
   marketEntryMarker,
 } from "../../../shared/plugins-logic";
-import {
-  colors,
-  focusRing,
-  isDarkCanvas,
-  nextElevation,
-  row,
-} from "../../../shared/theme";
-import {
-  nextShadow,
-  opacity,
-  radius,
-  space,
-  weight,
-} from "../../../shared/tokens";
-import { KubaiIcon, Modal, NextText } from "../../ui";
+import { colors, nextElevation, row } from "../../../shared/theme";
+import { border, radius, space, weight } from "../../../shared/tokens";
+import { Modal, NextButton, NextText } from "../../ui";
 
 // design-value: concept v73 MarketPreview modal is 600px wide with 38px logo
 const previewModalWidth = 600;
@@ -61,9 +49,7 @@ export function MarketPreviewModal(props: {
   onOpenInstalled: (name: string) => void;
 }) {
   const c = colors();
-  const isZh = () => formatLocale().startsWith("zh");
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const el = () => nextElevation(c());
 
   const isComposio = () => props.target.kind === "composio";
   const name = () =>
@@ -111,26 +97,11 @@ export function MarketPreviewModal(props: {
             {footerLabel()}
           </NextText>
           <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
-            <View
-              role="button"
-              focusable
-              accessibilityLabel={uiText("close")}
+            <NextButton
+              tone="secondary"
+              label={uiText("close")}
               onPress={props.onClose}
-              hoverStyle={{ backgroundColor: c().selectedSoft }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                paddingVertical: space[4],
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                backgroundColor: c().canvas,
-                boxShadow: [...shadowSet().btn],
-                cursor: "pointer",
-              }}
-            >
-              <NextText variant="small" weight={weight.medium}>
-                {uiText("close")}
-              </NextText>
-            </View>
+            />
 
             <If when={props.target.kind === "composio"}>
               {() => {
@@ -147,145 +118,58 @@ export function MarketPreviewModal(props: {
                       <If
                         when={props.composioAdded}
                         else={
-                          <View
+                          <NextButton
                             testID="next-market-preview-primary-btn"
-                            role="button"
-                            focusable
-                            accessibilityLabel={uiText("composioAdd")}
+                            tone="primary"
+                            label={uiText("composioAdd")}
+                            busy={props.busy}
                             onPress={() => props.onAddComposio(tk())}
-                            hoverStyle={{ opacity: opacity.muted }}
-                            focusVisibleStyle={focusRing(c())}
-                            style={{
-                              paddingVertical: space[4],
-                              paddingHorizontal: space[12],
-                              borderRadius: radius.md,
-                              backgroundColor: c().button,
-                              opacity: props.busy ? opacity.disabled : 1,
-                              cursor: "pointer",
-                            }}
-                          >
-                            <NextText
-                              variant="small"
-                              tone="buttonInk"
-                              weight={weight.strong}
-                            >
-                              {uiText("composioAdd")}
-                            </NextText>
-                          </View>
+                          />
                         }
                       >
-                        <View
+                        <NextButton
                           testID="next-market-preview-danger-btn"
-                          role="button"
-                          focusable
-                          accessibilityLabel={uiText("composioRemove")}
+                          tone="danger"
+                          label={uiText("composioRemove")}
+                          disabled={props.busy}
                           onPress={() => props.onRemoveComposio(tk())}
-                          hoverStyle={{ backgroundColor: c().redFill }}
-                          focusVisibleStyle={focusRing(c())}
-                          style={{
-                            paddingVertical: space[4],
-                            paddingHorizontal: space[12],
-                            borderRadius: radius.md,
-                            opacity: props.busy ? opacity.disabled : 1,
-                            cursor: "pointer",
-                          }}
-                        >
-                          <NextText
-                            variant="small"
-                            tone="red"
-                            weight={weight.medium}
-                          >
-                            {uiText("composioRemove")}
-                          </NextText>
-                        </View>
+                        />
                       </If>
                     </If>
 
                     <If when={tk().auth !== "none"}>
                       <If when={composioNeedsOwnConfig(tk())}>
-                        <View
+                        <NextButton
                           testID="next-market-preview-dashboard-btn"
-                          role="button"
-                          focusable
-                          accessibilityLabel={uiText("composioOpenDashboard")}
+                          tone="secondary"
+                          label={uiText("composioOpenDashboard")}
                           onPress={() =>
                             void openUrl(COMPOSIO_AUTH_CONFIGS_URL)
                           }
-                          hoverStyle={{ backgroundColor: c().selectedSoft }}
-                          focusVisibleStyle={focusRing(c())}
-                          style={{
-                            paddingVertical: space[4],
-                            paddingHorizontal: space[12],
-                            borderRadius: radius.md,
-                            backgroundColor: c().canvas,
-                            boxShadow: [...shadowSet().btn],
-                            cursor: "pointer",
-                          }}
-                        >
-                          <NextText variant="small" weight={weight.medium}>
-                            {uiText("composioOpenDashboard")}
-                          </NextText>
-                        </View>
+                        />
                       </If>
 
                       <If when={props.composioConnected}>
-                        <View
+                        <NextButton
                           testID="next-market-preview-danger-btn"
-                          role="button"
-                          focusable
-                          accessibilityLabel={uiText("composioDisconnect")}
+                          tone="danger"
+                          label={uiText("composioDisconnect")}
+                          disabled={props.busy}
                           onPress={() => props.onDisconnectComposio(tk())}
-                          hoverStyle={{ backgroundColor: c().redFill }}
-                          focusVisibleStyle={focusRing(c())}
-                          style={{
-                            paddingVertical: space[4],
-                            paddingHorizontal: space[12],
-                            borderRadius: radius.md,
-                            opacity: props.busy ? opacity.disabled : 1,
-                            cursor: "pointer",
-                          }}
-                        >
-                          <NextText
-                            variant="small"
-                            tone="red"
-                            weight={weight.medium}
-                          >
-                            {uiText("composioDisconnect")}
-                          </NextText>
-                        </View>
+                        />
                       </If>
 
-                      <View
+                      <NextButton
                         testID="next-market-preview-primary-btn"
-                        role="button"
-                        focusable
-                        accessibilityLabel={
+                        tone="primary"
+                        label={
                           props.composioConnected
                             ? uiText("composioReconnect")
                             : uiText("composioConnect")
                         }
+                        busy={props.busy}
                         onPress={() => props.onConnectComposio(tk())}
-                        hoverStyle={{ opacity: opacity.muted }}
-                        focusVisibleStyle={focusRing(c())}
-                        style={{
-                          paddingVertical: space[4],
-                          paddingHorizontal: space[12],
-                          borderRadius: radius.md,
-                          backgroundColor: c().button,
-                          opacity: props.busy ? opacity.disabled : 1,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <NextText
-                          variant="small"
-                          tone="buttonInk"
-                          weight={weight.strong}
-                        >
-                          {props.composioConnected
-                            ? uiText("composioReconnect")
-                            : uiText("composioConnect")}
-                        </NextText>
-                      </View>
+                      />
                     </If>
                   </>
                 );
@@ -313,61 +197,23 @@ export function MarketPreviewModal(props: {
                           </NextText>
                         }
                       >
-                        <View
+                        <NextButton
                           testID="next-market-preview-install-btn"
-                          role="button"
-                          focusable
-                          accessibilityLabel={uiText("marketInstall")}
+                          tone="primary"
+                          icon="plus"
+                          label={uiText("marketInstall")}
+                          busy={props.busy}
                           onPress={() => props.onInstallGit(entry())}
-                          hoverStyle={{ opacity: opacity.muted }}
-                          focusVisibleStyle={focusRing(c())}
-                          style={{
-                            ...row,
-                            gap: space[4],
-                            paddingVertical: space[4],
-                            paddingHorizontal: space[12],
-                            borderRadius: radius.md,
-                            backgroundColor: c().button,
-                            opacity: props.busy ? opacity.disabled : 1,
-                            cursor: "pointer",
-                          }}
-                        >
-                          <KubaiIcon name="plus" sm tone="buttonInk" />
-                          <NextText
-                            variant="small"
-                            tone="buttonInk"
-                            weight={weight.strong}
-                          >
-                            {uiText("marketInstall")}
-                          </NextText>
-                        </View>
+                        />
                       </If>
                     }
                   >
-                    <View
+                    <NextButton
                       testID="next-market-preview-open-btn"
-                      role="button"
-                      focusable
-                      accessibilityLabel={isZh() ? "打开" : "Open"}
+                      tone="primary"
+                      label={uiText("nextMarketOpen")}
                       onPress={() => props.onOpenInstalled(entry().name)}
-                      hoverStyle={{ opacity: opacity.muted }}
-                      focusVisibleStyle={focusRing(c())}
-                      style={{
-                        paddingVertical: space[4],
-                        paddingHorizontal: space[12],
-                        borderRadius: radius.md,
-                        backgroundColor: c().button,
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText
-                        variant="small"
-                        tone="buttonInk"
-                        weight={weight.strong}
-                      >
-                        {isZh() ? "打开" : "Open"}
-                      </NextText>
-                    </View>
+                    />
                   </If>
                 );
               }}
@@ -616,7 +462,7 @@ export function MarketPreviewModal(props: {
                     }}
                   >
                     <NextText variant="caption" tone="muted">
-                      {isZh() ? "包含内容" : "Contents"}
+                      {uiText("nextMarketContents")}
                     </NextText>
                     <NextText variant="small" weight={weight.medium}>
                       {props.preview
@@ -635,7 +481,7 @@ export function MarketPreviewModal(props: {
                     }}
                   >
                     <NextText variant="caption" tone="muted">
-                      {isZh() ? "作者与路径" : "Author & Path"}
+                      {uiText("nextMarketAuthorAndPath")}
                     </NextText>
                     <NextText variant="caption" mono lines={1}>
                       {`${entry().author || sourceName()} · ${props.preview?.path || entry().path || "/"}`}
@@ -684,30 +530,31 @@ export function MarketPreviewModal(props: {
                       tone="muted"
                       weight={weight.strong}
                     >
-                      {isZh()
-                        ? `MCP 服务器（来自固定提交 @${pinnedSha()}）`
-                        : `MCP Servers (pinned @${pinnedSha()})`}
+                      {uiText("nextMarketPinnedServers", { sha: pinnedSha() })}
                     </NextText>
                     <View
                       style={{
-                        ...nextElevation(c()).surfaceStyle,
+                        ...el().surfaceStyle,
                         borderRadius: radius.lg,
-                        padding: space[4],
-                        gap: space[4],
+                        overflow: "hidden",
                       }}
                     >
                       <Each
                         of={props.preview?.servers ?? []}
                         key={(s) => s.name}
                       >
-                        {(srv) => (
+                        {(srv, idx) => (
                           <View
                             style={{
                               paddingVertical: space[8],
                               paddingHorizontal: space[12],
-                              borderRadius: radius.md,
-                              ...nextElevation(c()).cardStyle,
                               gap: space[4],
+                              ...(idx() > 0
+                                ? {
+                                    borderTopWidth: border.hair,
+                                    borderColor: el().railBorder,
+                                  }
+                                : {}),
                             }}
                           >
                             <View
@@ -785,28 +632,31 @@ export function MarketPreviewModal(props: {
                       tone="muted"
                       weight={weight.strong}
                     >
-                      {isZh() ? "包含技能" : "Skills"}
+                      {uiText("nextMarketSkillsLabel")}
                     </NextText>
                     <View
                       style={{
-                        ...nextElevation(c()).surfaceStyle,
+                        ...el().surfaceStyle,
                         borderRadius: radius.lg,
-                        padding: space[4],
-                        gap: space[4],
+                        overflow: "hidden",
                       }}
                     >
                       <Each
                         of={props.preview?.skills ?? []}
                         key={(s) => s.name}
                       >
-                        {(skill) => (
+                        {(skill, idx) => (
                           <View
                             style={{
                               paddingVertical: space[8],
                               paddingHorizontal: space[12],
-                              borderRadius: radius.md,
-                              ...nextElevation(c()).cardStyle,
                               gap: space[2],
+                              ...(idx() > 0
+                                ? {
+                                    borderTopWidth: border.hair,
+                                    borderColor: el().railBorder,
+                                  }
+                                : {}),
                             }}
                           >
                             <NextText
@@ -845,24 +695,27 @@ export function MarketPreviewModal(props: {
                     </NextText>
                     <View
                       style={{
-                        ...nextElevation(c()).surfaceStyle,
+                        ...el().surfaceStyle,
                         borderRadius: radius.lg,
-                        padding: space[4],
-                        gap: space[4],
+                        overflow: "hidden",
                       }}
                     >
                       <Each
                         of={props.preview?.bundledAgents ?? []}
                         key={(a) => a.id}
                       >
-                        {(ag) => (
+                        {(ag, idx) => (
                           <View
                             style={{
                               paddingVertical: space[8],
                               paddingHorizontal: space[12],
-                              borderRadius: radius.md,
-                              ...nextElevation(c()).cardStyle,
                               gap: space[2],
+                              ...(idx() > 0
+                                ? {
+                                    borderTopWidth: border.hair,
+                                    borderColor: el().railBorder,
+                                  }
+                                : {}),
                             }}
                           >
                             <NextText variant="small" weight={weight.strong}>

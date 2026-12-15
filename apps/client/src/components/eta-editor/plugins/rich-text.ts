@@ -112,7 +112,7 @@ function proseStyles(theme: TextTheme) {
       fontFamily: theme.mono,
       fontSize: small.size,
       backgroundColor: isNext ? c.selectedSoft : c.selected,
-      ...(isNext ? { borderRadius: radius.sm } : {}),
+      ...(isNext ? { borderRadius: radius.xs } : {}),
     },
     link: { color: c.blue, textDecorationLine: "underline" as const },
   };
@@ -140,7 +140,7 @@ function proseEditor(theme: TextTheme) {
       height: icon.md,
       borderWidth: 1,
       borderColor: theme.colors.strong,
-      ...(theme.style === "next" ? { borderRadius: radius.sm } : {}),
+      ...(theme.style === "next" ? { borderRadius: radius.xs } : {}),
     },
   };
 }

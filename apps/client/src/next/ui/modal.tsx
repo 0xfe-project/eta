@@ -1,24 +1,12 @@
 import type { JSX, ViewStyle } from "nsh";
 import { cleanup, Overlay, signal, View } from "nsh";
+import { uiText } from "../../i18n";
 import { createDismissable } from "../../shared/dismissable";
 import { fade, fadeIn, fadeOut, motion, passing } from "../../shared/motion";
 import { NotificationDepth } from "../../shared/notification-depth";
-import {
-  colors,
-  fill,
-  focusRing,
-  nextElevation,
-  row,
-} from "../../shared/theme";
-import {
-  border,
-  control,
-  layer,
-  radius,
-  space,
-  weight,
-} from "../../shared/tokens";
-import { KubaiIcon } from "./kubai-icon";
+import { colors, fill, nextElevation, row } from "../../shared/theme";
+import { border, layer, radius, space, weight } from "../../shared/tokens";
+import { NextIconButton } from "./button";
 import { NextNotificationHost } from "./notifications";
 import { NextScroll } from "./scroll";
 import { NextText } from "./text";
@@ -147,23 +135,13 @@ export function Modal(props: {
                 <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
                   {props.headerActions}
                   <If when={props.dismissible !== false}>
-                    <View
-                      role="button"
-                      accessibilityLabel="Close"
+                    <NextIconButton
+                      size="xs"
+                      tone="quiet"
+                      icon="close"
+                      accessibilityLabel={uiText("close")}
                       onPress={close}
-                      hoverStyle={{ backgroundColor: el().cardHover }}
-                      focusVisibleStyle={focusRing(c())}
-                      style={{
-                        width: control.sm,
-                        height: control.sm,
-                        borderRadius: radius.md,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <KubaiIcon name="close" sm />
-                    </View>
+                    />
                   </If>
                 </View>
               </View>
@@ -204,7 +182,7 @@ export function Modal(props: {
                     paddingVertical: space[12],
                     paddingHorizontal: space[20],
                     backgroundColor: el().recessed,
-                    borderTopWidth: el().isDark ? border.hair : 0,
+                    borderTopWidth: border.hair,
                     borderColor: el().surfaceBorder,
                     flexShrink: 0,
                   }}

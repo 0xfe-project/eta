@@ -16,6 +16,7 @@ import { ProcessDetails } from "../../../services/process-detail";
 import { fencedCode } from "../../../shared/file-format";
 import { activeReply } from "../../../shared/member-status";
 import { messageTime } from "../../../shared/message-time";
+import { foldNext, nextTransition } from "../../../shared/motion";
 import {
   formatRunLength,
   hasToolInput,
@@ -35,6 +36,7 @@ import { radius, space, weight } from "../../../shared/tokens";
 import {
   KubaiIcon,
   Modal,
+  NextCollapsible,
   NextDetailSkeleton,
   NextMarkdown,
   NextText,
@@ -250,6 +252,7 @@ export function NextProcessModal(props: {
   };
 
   const toggleStep = (id: string, defaultOpen: boolean) => {
+    foldNext();
     const current = isStepOpen(id, defaultOpen);
     openMap.update((prev) => ({ ...prev, [id]: !current }));
   };
@@ -392,6 +395,7 @@ export function NextProcessModal(props: {
                           gap: space[8],
                           paddingVertical: space[8],
                           paddingHorizontal: space[12],
+                          ...nextTransition("hover"),
                           cursor: expandable() ? "pointer" : "default",
                         }}
                       >
@@ -435,7 +439,7 @@ export function NextProcessModal(props: {
                         </If>
                       </View>
 
-                      <If when={opened() && expandable()}>
+                      <NextCollapsible open={Boolean(opened() && expandable())}>
                         <View
                           style={{
                             gap: space[8],
@@ -468,7 +472,7 @@ export function NextProcessModal(props: {
                             </View>
                           </If>
                         </View>
-                      </If>
+                      </NextCollapsible>
                     </View>
                   );
                 }
@@ -499,6 +503,7 @@ export function NextProcessModal(props: {
                           gap: space[4],
                           paddingVertical: space[8],
                           paddingHorizontal: space[12],
+                          ...nextTransition("hover"),
                           cursor: "pointer",
                         }}
                       >
@@ -507,7 +512,7 @@ export function NextProcessModal(props: {
                           {uiText("runThinking")}
                         </NextText>
                       </View>
-                      <If when={opened()}>
+                      <NextCollapsible open={opened()}>
                         <View
                           style={{
                             paddingHorizontal: space[12],
@@ -518,7 +523,7 @@ export function NextProcessModal(props: {
                             {item().text}
                           </NextText>
                         </View>
-                      </If>
+                      </NextCollapsible>
                     </View>
                   );
                 }

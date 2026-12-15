@@ -36,6 +36,7 @@ import {
   fill,
   focusRing,
   grow,
+  insetHairlineShadow,
   nextElevation,
   row,
 } from "../../../shared/theme";
@@ -392,6 +393,9 @@ export function NextRightSidebar(props: {
         backgroundColor: el().recessed,
         borderLeftWidth: el().isDark ? border.hair : 0,
         borderColor: el().railBorder,
+        boxShadow: el().isDark
+          ? undefined
+          : insetHairlineShadow("left", el().railBorder),
       }}
     >
       <View style={{ ...grow, overflow: "hidden" }}>
