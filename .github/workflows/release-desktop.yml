@@ -174,6 +174,10 @@ jobs:
       ETA_CLIENT_UPDATE_PUBLIC_KEY: ${{ matrix.target != 'ios' && matrix.target != 'harmonyos' && needs.prepare.outputs.update-url && vars.ETA_CLIENT_UPDATE_PUBLIC_KEY || '' }}
       # The OTA root Android builds trust: packages signed by a release key it certified run in them.
       ETA_CLIENT_PACKAGE_ROOT: ${{ matrix.target == 'android' && vars.ETA_CLIENT_PACKAGE_ROOT || '' }}
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+      SCCACHE_IDLE_TIMEOUT: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
       # What is built is what is in git: Windows runners would check out CRLF.
       - run: git config --global core.autocrlf false
@@ -190,6 +194,12 @@ jobs:
       - run: bun install --frozen-lockfile --ignore-scripts
 
       - uses: ./.github/actions/setup-nsh
+
+      - name: Set up sccache
+        id: sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: v0.21.0
 
       - name: Install Flatpak toolchain
         if: matrix.target == 'linux'
@@ -363,7 +373,6 @@ jobs:
               export HVIGOR_HOME="$HOME/hvigor"
               export CARGO_PROFILE_RELEASE_LTO=false
               export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
-              export CARGO_INCREMENTAL=0
               args+=(--runtime-os openharmony --build "$ETA_CLIENT_BUILD")
               ;;
             linux)
@@ -544,6 +553,10 @@ jobs:
             --entry "$GITHUB_WORKSPACE/apps/client" \
             --testflight-only \
             --no-wait
+
+      - name: Show sccache stats
+        if: always() && steps.sccache.outcome == 'success'
+        run: sccache --show-stats
 
   publish:
     needs: [prepare, check, build]

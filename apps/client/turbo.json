@@ -11,6 +11,17 @@
   "tasks": {
     "typecheck": {
       "env": ["ETA_NSH"],
+      // Forward sccache and GitHub Actions cache env vars through Turbo Strict Mode
+      // to `nsh` -> `cargo` -> `rustc` without splitting Turbo task cache keys.
+      "passThroughEnv": [
+        "RUSTC_WRAPPER",
+        "CARGO_INCREMENTAL",
+        "SCCACHE_*",
+        "ACTIONS_CACHE_SERVICE_V2",
+        "ACTIONS_CACHE_URL",
+        "ACTIONS_RESULTS_URL",
+        "ACTIONS_RUNTIME_TOKEN"
+      ],
       "inputs": [
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/.github/actions/setup-nsh/action.yml",
@@ -21,8 +32,18 @@
     "test": {
       "env": ["ETA_NSH"],
       // `scripts/nsh-client-args.ts` reads `CI` to pick `-j 1` on CI runners under
-      // Turbo Strict Mode without splitting cache keys from local runs.
-      "passThroughEnv": ["CI"],
+      // Turbo Strict Mode without splitting cache keys from local runs. Also forward
+      // sccache and GitHub Actions cache env vars to `nsh` -> `cargo` -> `rustc`.
+      "passThroughEnv": [
+        "CI",
+        "RUSTC_WRAPPER",
+        "CARGO_INCREMENTAL",
+        "SCCACHE_*",
+        "ACTIONS_CACHE_SERVICE_V2",
+        "ACTIONS_CACHE_URL",
+        "ACTIONS_RESULTS_URL",
+        "ACTIONS_RUNTIME_TOKEN"
+      ],
       // `nsh check` and `nsh test` both compile the nshm `describe` crates into
       // `~/.nsh/target/describe`. Ordering `test` after `typecheck` avoids
       // running those Cargo builds concurrently on a cold cache.

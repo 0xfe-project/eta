@@ -143,16 +143,7 @@ describe("nsh-client argument resolution", () => {
   });
 
   it("wires CI passthrough and nsh-client-args.ts inputs in apps/client/turbo.json", () => {
-    const turbo = JSON.parse(
-      stripJsonComments(
-        readFileSync(join(root, "apps", "client", "turbo.json"), "utf8"),
-      ),
-    ) as {
-      tasks: {
-        typecheck: { inputs?: string[] };
-        test: { inputs?: string[]; passThroughEnv?: string[] };
-      };
-    };
+    const turbo = readClientTurboConfig();
 
     expect(turbo.tasks.test.passThroughEnv).toContain("CI");
     expect(turbo.tasks.typecheck.inputs).toContain(
@@ -162,7 +153,41 @@ describe("nsh-client argument resolution", () => {
       "$TURBO_ROOT$/scripts/nsh-client-args.ts",
     );
   });
+
+  it("forwards sccache and GHA cache env vars through apps/client/turbo.json", () => {
+    const turbo = readClientTurboConfig();
+    for (const envVar of [
+      "RUSTC_WRAPPER",
+      "CARGO_INCREMENTAL",
+      "SCCACHE_*",
+      "ACTIONS_CACHE_SERVICE_V2",
+      "ACTIONS_CACHE_URL",
+      "ACTIONS_RESULTS_URL",
+      "ACTIONS_RUNTIME_TOKEN",
+    ]) {
+      expect(turbo.tasks.typecheck.passThroughEnv).toContain(envVar);
+      expect(turbo.tasks.test.passThroughEnv).toContain(envVar);
+    }
+  });
 });
+
+function readClientTurboConfig(): {
+  tasks: {
+    typecheck: { inputs?: string[]; passThroughEnv?: string[] };
+    test: { inputs?: string[]; passThroughEnv?: string[] };
+  };
+} {
+  return JSON.parse(
+    stripJsonComments(
+      readFileSync(join(root, "apps", "client", "turbo.json"), "utf8"),
+    ),
+  ) as {
+    tasks: {
+      typecheck: { inputs?: string[]; passThroughEnv?: string[] };
+      test: { inputs?: string[]; passThroughEnv?: string[] };
+    };
+  };
+}
 
 describe("nsh-client HarmonyOS Cargo.lock seeding and guard", () => {
   it("pins compatible ohos-arkui-binding and ohos-xcomponent-binding in apps/client", () => {
