@@ -18,7 +18,7 @@ import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { MachinePlaces } from "./on-machine";
 import type { PlaceStore } from "./store";
-import { repoName } from "@eta/client-contracts";
+import { isOpenablePath, repoName } from "@eta/client-contracts";
 import { PlaceError } from "@eta/places";
 import { Args, productPlugin, publish } from "../wire";
 import { RECENT_PER_MACHINE } from "./store";
@@ -126,6 +126,48 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
     return out;
   };
 
+  /** Deduplicated known directories on a machine (recent places, active projects, and their parents). */
+  const knownDirs = (machine: MachineRecord): string[] => {
+    const rules = onMachine.rules(machine);
+    const seenEntries = new Set<string>();
+    const entries: { path: string; usedAt: number }[] = [];
+    for (const row of places.recent()) {
+      if (row.machineId !== machine.id) continue;
+      const key = rules.key(row.path);
+      if (seenEntries.has(key)) continue;
+      seenEntries.add(key);
+      entries.push({ path: row.path, usedAt: row.usedAt });
+    }
+    for (const project of projects.list()) {
+      if (
+        project.machineId !== machine.id ||
+        project.archived ||
+        project.kind !== "project"
+      )
+        continue;
+      const key = rules.key(project.path);
+      if (seenEntries.has(key)) continue;
+      seenEntries.add(key);
+      entries.push({ path: project.path, usedAt: project.updatedAt });
+    }
+    entries.sort((a, b) => b.usedAt - a.usedAt);
+    const seenDirs = new Set<string>();
+    const dirs: string[] = [];
+    const add = (path: string | null | undefined) => {
+      if (path === null || path === undefined) return;
+      const key = rules.key(path);
+      if (seenDirs.has(key)) return;
+      seenDirs.add(key);
+      dirs.push(path);
+    };
+    for (const entry of entries) {
+      add(entry.path);
+      add(rules.parent(entry.path));
+    }
+    add(places.cloneParent(machine.id));
+    return dirs;
+  };
+
   const cloneViews = (): CloneView[] => {
     const cutoff = now() - ENDED_KEPT_MS;
     for (const [id, running] of clones)
@@ -225,11 +267,19 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
 
         handle("search", async (args) => {
           const machine = machineOf(args);
+          const query = args.optionalString("query") ?? "";
           const limit = args.optionalInteger("limit");
+          const typed = query.trim();
+          const known =
+            typed !== "" &&
+            !isOpenablePath(typed, onMachine.rules(machine).flavor)
+              ? knownDirs(machine)
+              : [];
           const found = await onMachine.ask(machine, {
             op: "search",
-            query: args.optionalString("query") ?? "",
+            query,
             ...(limit === undefined ? {} : { limit }),
+            ...(known.length === 0 ? {} : { known }),
           });
           return { ...found, matches: withProjects(machine, found.matches) };
         }),

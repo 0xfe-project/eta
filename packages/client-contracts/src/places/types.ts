@@ -261,7 +261,8 @@ export type MachinePlaceOp =
   | { op: "capabilities" }
   | { op: "resolve"; path: string }
   | { op: "list"; path?: string }
-  | { op: "search"; query: string; limit?: number }
+  /** Optional host-known directories on this machine; older daemons ignore this field. */
+  | { op: "search"; query: string; limit?: number; known?: string[] }
   | { op: "mkdir"; parent: string; name: string }
   | { op: "repos"; query: string }
   /** Streams `CloneProgress` events; cancelling the call stops git and removes what it left. */
