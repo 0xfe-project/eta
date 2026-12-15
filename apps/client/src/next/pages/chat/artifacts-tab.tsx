@@ -27,15 +27,15 @@ import {
   focusRing,
   fontFamily,
   Fonts,
-  isDarkCanvas,
   nextElevation,
   nextSansFont,
   row,
 } from "../../../shared/theme";
 import {
+  border,
   control,
   layer,
-  nextShadow,
+  opacity,
   radius,
   space,
   weight,
@@ -75,8 +75,7 @@ export function NextArtifactsTab(props: {
   const filterOpen = signal(false);
   const artifactsLoad = useLoadState({ targets: () => ["artifacts"] });
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const el = () => nextElevation(c());
 
   const hasAdvancedFilter = () =>
     filters().withTask || filters().publisher !== null;
@@ -98,6 +97,19 @@ export function NextArtifactsTab(props: {
   const publisherName = (id: string) => {
     if (id === NO_PUBLISHER) return text("nextUnknown");
     return host.agent(id)?.name ?? id;
+  };
+
+  const activeFilterSummary = () => {
+    const parts: string[] = [];
+    if (filters().publisher !== null) {
+      parts.push(
+        `${text("nextPublisher")}: ${publisherName(filters().publisher!)}`,
+      );
+    }
+    if (filters().withTask) {
+      parts.push(text("nextTaskLinkedOnly"));
+    }
+    return parts.join(" · ");
   };
 
   const taskNumberFor = (taskId: string | null) => {
@@ -164,7 +176,6 @@ export function NextArtifactsTab(props: {
         style={{
           ...row,
           gap: space[8],
-          paddingHorizontal: space[2],
           position: "relative",
           zIndex: layer.sticky,
         }}
@@ -177,8 +188,7 @@ export function NextArtifactsTab(props: {
             height: control.md,
             paddingHorizontal: space[8],
             borderRadius: radius.lg,
-            backgroundColor: c().canvas,
-            boxShadow: [...shadowSet().btn],
+            ...el().cardStyle,
             gap: space[4],
           }}
         >
@@ -220,17 +230,28 @@ export function NextArtifactsTab(props: {
               role="button"
               accessibilityLabel={text("nextSortAndFilter")}
               accessibilityState={{ expanded: filterOpen() }}
-              hoverStyle={{ backgroundColor: c().selected }}
+              hoverStyle={{
+                backgroundColor: hasAdvancedFilter()
+                  ? c().blueFill
+                  : el().cardHover,
+              }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 width: control.md,
                 height: control.md,
                 borderRadius: radius.lg,
-                backgroundColor:
-                  filterOpen() || hasAdvancedFilter()
-                    ? c().selected
-                    : c().canvas,
-                boxShadow: [...shadowSet().btn],
+                ...(hasAdvancedFilter()
+                  ? {
+                      backgroundColor: c().blueFill,
+                      borderWidth: border.hair,
+                      borderColor: c().blue,
+                    }
+                  : filterOpen()
+                    ? {
+                        ...el().cardStyle,
+                        backgroundColor: el().cardActive,
+                      }
+                    : el().cardStyle),
                 alignItems: "center",
                 justifyContent: "center",
                 position: "relative",
@@ -238,7 +259,11 @@ export function NextArtifactsTab(props: {
                 cursor: "pointer",
               }}
             >
-              <KubaiIcon name="funnel" sm />
+              <KubaiIcon
+                name="funnel"
+                sm
+                tone={hasAdvancedFilter() ? "blue" : undefined}
+              />
               <If when={hasAdvancedFilter()}>
                 <View
                   testID="next-artifacts-filter-dot"
@@ -387,54 +412,41 @@ export function NextArtifactsTab(props: {
           testID="next-artifacts-active-filters"
           style={{
             ...row,
-            flexWrap: "wrap",
-            gap: space[4],
-            paddingHorizontal: space[2],
+            justifyContent: "space-between",
+            gap: space[8],
+            paddingVertical: space[4],
+            paddingHorizontal: space[8],
+            borderRadius: radius.md,
+            backgroundColor: c().blueFill,
           }}
         >
-          <If when={filters().withTask}>
-            <View
-              style={{
-                paddingVertical: space[1],
-                paddingHorizontal: space[8],
-                borderRadius: radius.sm,
-                backgroundColor: c().blueFill,
-              }}
-            >
-              <NextText variant="caption" tone="blue">
-                {text("nextTaskLinkedOnly")}
-              </NextText>
-            </View>
-          </If>
-          <If when={filters().publisher !== null}>
-            <View
-              style={{
-                paddingVertical: space[1],
-                paddingHorizontal: space[8],
-                borderRadius: radius.sm,
-                backgroundColor: c().selected,
-              }}
-            >
-              <NextText variant="caption" tone="mutedInk">
-                {`${text("nextPublisher")}: ${publisherName(filters().publisher!)}`}
-              </NextText>
-            </View>
-          </If>
+          <NextText
+            variant="caption"
+            tone="blue"
+            weight={weight.medium}
+            lines={1}
+            style={{ flex: 1, minWidth: 0 }}
+          >
+            {activeFilterSummary()}
+          </NextText>
           <View
             testID="next-artifacts-reset-btn"
             role="button"
+            accessibilityLabel={text("nextReset")}
             onPress={() =>
               filters.set({ ...cleared(filters()), sort: "updated" })
             }
-            hoverStyle={{ backgroundColor: c().selected }}
+            hoverStyle={{ opacity: opacity.hover }}
+            focusVisibleStyle={focusRing(c(), "inset")}
             style={{
               paddingVertical: space[1],
               paddingHorizontal: space[4],
               borderRadius: radius.sm,
+              flexShrink: 0,
               cursor: "pointer",
             }}
           >
-            <NextText variant="caption" tone="mutedInk">
+            <NextText variant="caption" tone="blue" weight={weight.medium}>
               {text("nextReset")}
             </NextText>
           </View>
@@ -541,12 +553,13 @@ export function NextArtifactsTab(props: {
                             }),
                           );
                         }}
-                        hoverStyle={{ backgroundColor: c().selectedSoft }}
+                        hoverStyle={el().cardStyle}
                         focusVisibleStyle={focusRing(c(), "inset")}
                         style={{
                           paddingVertical: space[8],
                           paddingHorizontal: space[8],
-                          borderRadius: radius.md,
+                          borderRadius: radius.lg,
+                          ...el().cardGhostStyle,
                           gap: space[2],
                           cursor: "pointer",
                         }}
@@ -562,9 +575,23 @@ export function NextArtifactsTab(props: {
                             {art().title}
                           </NextText>
                           <If when={latestVer() !== undefined}>
-                            <NextText variant="caption" tone="muted" mono>
-                              {`v${latestVer()}`}
-                            </NextText>
+                            <View
+                              style={{
+                                paddingHorizontal: space[4],
+                                paddingVertical: space[1],
+                                borderRadius: radius.sm,
+                                backgroundColor: c().blueFill,
+                              }}
+                            >
+                              <NextText
+                                variant="caption"
+                                tone="blue"
+                                mono
+                                weight={weight.strong}
+                              >
+                                {`v${latestVer()}`}
+                              </NextText>
+                            </View>
                           </If>
                         </View>
 

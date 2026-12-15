@@ -20,18 +20,11 @@ import {
   focusRing,
   fontFamily,
   Fonts,
-  isDarkCanvas,
   nextElevation,
   nextSansFont,
   row,
 } from "../../../shared/theme";
-import {
-  control,
-  nextShadow,
-  radius,
-  space,
-  weight,
-} from "../../../shared/tokens";
+import { control, radius, space, weight } from "../../../shared/tokens";
 import {
   KubaiIcon,
   Modal,
@@ -210,8 +203,7 @@ export function NextFilesTab(props: { project?: ProjectView }) {
     undefined,
   );
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const el = () => nextElevation(c());
 
   const projectId = computed(() => props.project?.id ?? "");
   const rootQuery = useQuery(() =>
@@ -339,7 +331,6 @@ export function NextFilesTab(props: { project?: ProjectView }) {
                 width: "100%",
                 minWidth: 0,
                 gap: space[8],
-                paddingHorizontal: space[2],
               }}
             >
               <View
@@ -350,8 +341,7 @@ export function NextFilesTab(props: { project?: ProjectView }) {
                   height: control.md,
                   paddingHorizontal: space[8],
                   borderRadius: radius.lg,
-                  backgroundColor: c().canvas,
-                  boxShadow: [...shadowSet().btn],
+                  ...el().cardStyle,
                   gap: space[4],
                 }}
               >
@@ -380,14 +370,13 @@ export function NextFilesTab(props: { project?: ProjectView }) {
                 role="button"
                 accessibilityLabel={text("nextCollapseAll")}
                 onPress={collapseAll}
-                hoverStyle={{ backgroundColor: c().selected }}
+                hoverStyle={{ backgroundColor: el().cardHover }}
                 focusVisibleStyle={focusRing(c())}
                 style={{
                   width: control.md,
                   height: control.md,
                   borderRadius: radius.lg,
-                  backgroundColor: c().canvas,
-                  boxShadow: [...shadowSet().btn],
+                  ...el().cardStyle,
                   alignItems: "center",
                   justifyContent: "center",
                   flexShrink: 0,
@@ -459,11 +448,11 @@ export function NextFilesTab(props: { project?: ProjectView }) {
                             });
                           }
                         }}
-                        hoverStyle={{
-                          backgroundColor: isSelected()
-                            ? c().selected
-                            : c().selectedSoft,
-                        }}
+                        hoverStyle={
+                          isSelected()
+                            ? undefined
+                            : { backgroundColor: c().selectedSoft }
+                        }
                         focusVisibleStyle={focusRing(c(), "inset")}
                         style={{
                           ...row,
@@ -473,10 +462,10 @@ export function NextFilesTab(props: { project?: ProjectView }) {
                           paddingLeft: node().depth * indentStep + space[4],
                           paddingRight: space[8],
                           gap: space[4],
-                          borderRadius: radius.md,
-                          backgroundColor: isSelected()
-                            ? c().selected
-                            : "transparent",
+                          borderRadius: radius.lg,
+                          ...(isSelected()
+                            ? el().cardStyle
+                            : el().cardGhostStyle),
                           position: "relative",
                           cursor: "pointer",
                         }}
@@ -528,7 +517,14 @@ export function NextFilesTab(props: { project?: ProjectView }) {
 
                         <NextText
                           variant="small"
-                          weight={node().dir ? weight.medium : weight.regular}
+                          tone={isSelected() || node().dir ? "ink" : "mutedInk"}
+                          weight={
+                            isSelected()
+                              ? weight.strong
+                              : node().dir
+                                ? weight.medium
+                                : weight.regular
+                          }
                           lines={1}
                           style={{ flex: 1, minWidth: 0 }}
                         >
