@@ -97,6 +97,7 @@ import {
   NextEmptyState,
   NextMarkdown,
   NextMessagesSkeleton,
+  NextScroll,
   NextText,
   WinkfoldAvatar,
 } from "../../ui";
@@ -113,8 +114,7 @@ import {
 
 // design-value: concept v73 .att-tile fixed height is 102px for equal-height horizontal cards
 const attachmentTileHeight = 102;
-const attachmentTileBasis = 220;
-const attachmentTileMax = 260;
+const attachmentTileWidth = 248;
 // design-value: match 10px caption text inside 18px mini draft action button
 const draftActionSpinnerSize = 10;
 // design-value: concept v73 .wf-av is 20px
@@ -368,10 +368,9 @@ function AttachmentTile(props: {
       focusVisibleStyle={clickable() ? focusRing(c()) : undefined}
       style={{
         position: "relative",
-        flexGrow: 1,
-        flexShrink: 1,
-        flexBasis: attachmentTileBasis,
-        maxWidth: attachmentTileMax,
+        flexGrow: 0,
+        flexShrink: 0,
+        width: attachmentTileWidth,
         height: attachmentTileHeight,
         paddingVertical: space[8],
         paddingHorizontal: space[12],
@@ -1006,35 +1005,51 @@ function AgentMessageRow(props: {
       </If>
 
       <If when={props.attachments.length > 0}>
-        <View
+        <NextScroll
           testID="next-att-tray"
+          horizontal
+          scrollbar={false}
           style={{
-            ...row,
-            flexWrap: "wrap",
-            alignItems: "stretch",
-            gap: space[8],
+            marginHorizontal: -space[8],
+            marginTop: -space[4],
+            marginBottom: -space[8],
           }}
         >
-          <Each of={props.attachments} key={(att) => att.key}>
-            {(att) => (
-              <AttachmentTile
-                item={att()}
-                highlighted={
-                  att().kind === "draft" &&
-                  att().draftMessage !== undefined &&
-                  Boolean(
-                    props.isCardHighlighted?.(`d:${att().draftMessage!.id}`) ||
-                      props.highlightedMessage,
-                  )
-                }
-                onOpenArtifact={props.onOpenArtifact}
-                onOpenTask={props.onOpenTask}
-                onEditDraft={props.onEditDraft}
-                onMessageUpdated={props.onMessageUpdated}
-              />
-            )}
-          </Each>
-        </View>
+          <View
+            testID="next-att-tray-row"
+            style={{
+              ...row,
+              flexWrap: "nowrap",
+              alignItems: "stretch",
+              flexShrink: 0,
+              gap: space[8],
+              paddingHorizontal: space[8],
+              paddingTop: space[4],
+              paddingBottom: space[8],
+            }}
+          >
+            <Each of={props.attachments} key={(att) => att.key}>
+              {(att) => (
+                <AttachmentTile
+                  item={att()}
+                  highlighted={
+                    att().kind === "draft" &&
+                    att().draftMessage !== undefined &&
+                    Boolean(
+                      props.isCardHighlighted?.(
+                        `d:${att().draftMessage!.id}`,
+                      ) || props.highlightedMessage,
+                    )
+                  }
+                  onOpenArtifact={props.onOpenArtifact}
+                  onOpenTask={props.onOpenTask}
+                  onEditDraft={props.onEditDraft}
+                  onMessageUpdated={props.onMessageUpdated}
+                />
+              )}
+            </Each>
+          </View>
+        </NextScroll>
       </If>
 
       <If when={props.questions.length > 0}>
