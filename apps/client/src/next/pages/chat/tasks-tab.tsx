@@ -105,7 +105,6 @@ function DockedEdgeSection(props: {
   onSelectTask: (taskId: string) => void;
 }) {
   const c = colors();
-  const el = () => nextElevation(c());
   return (
     <If when={props.edges.length > 0}>
       <View style={{ gap: space[4] }}>
@@ -120,7 +119,7 @@ function DockedEdgeSection(props: {
                 role="button"
                 accessibilityLabel={`#${edge().number} ${edge().title}`}
                 onPress={() => props.onSelectTask(edge().taskId)}
-                hoverStyle={el().cardStyle}
+                hoverStyle={{ backgroundColor: c().selectedSoft }}
                 focusVisibleStyle={focusRing(c(), "inset")}
                 style={{
                   ...row,
@@ -128,7 +127,6 @@ function DockedEdgeSection(props: {
                   paddingVertical: space[4],
                   paddingHorizontal: space[8],
                   borderRadius: radius.md,
-                  ...el().cardGhostStyle,
                   cursor: "pointer",
                 }}
               >
@@ -726,7 +724,7 @@ function DockedTaskDetail(props: {
                 </View>
               </If>
 
-              {/* Parent & Subtasks: calm on recessed, lift into cardStyle on hover */}
+              {/* Parent & Subtasks: calm on recessed, selectedSoft on hover */}
               <If when={parentTask()}>
                 {(parent) => (
                   <View style={{ gap: space[4] }}>
@@ -741,7 +739,7 @@ function DockedTaskDetail(props: {
                       testID={`next-docked-parent-${parent().taskId}`}
                       role="button"
                       onPress={() => props.onSelectTask(parent().taskId)}
-                      hoverStyle={el().cardStyle}
+                      hoverStyle={{ backgroundColor: c().selectedSoft }}
                       focusVisibleStyle={focusRing(c(), "inset")}
                       style={{
                         ...row,
@@ -749,7 +747,6 @@ function DockedTaskDetail(props: {
                         paddingVertical: space[4],
                         paddingHorizontal: space[8],
                         borderRadius: radius.md,
-                        ...el().cardGhostStyle,
                         cursor: "pointer",
                       }}
                     >
@@ -782,7 +779,7 @@ function DockedTaskDetail(props: {
                           testID={`next-docked-subtask-${ch().taskId}`}
                           role="button"
                           onPress={() => props.onSelectTask(ch().taskId)}
-                          hoverStyle={el().cardStyle}
+                          hoverStyle={{ backgroundColor: c().selectedSoft }}
                           focusVisibleStyle={focusRing(c(), "inset")}
                           style={{
                             ...row,
@@ -790,7 +787,6 @@ function DockedTaskDetail(props: {
                             paddingVertical: space[4],
                             paddingHorizontal: space[8],
                             borderRadius: radius.md,
-                            ...el().cardGhostStyle,
                             cursor: "pointer",
                           }}
                         >
@@ -1243,7 +1239,9 @@ function TaskTreeRow(props: {
       role="button"
       accessibilityLabel={`#${t().number} ${t().title}`}
       onPress={() => props.onSelectTask(t().id)}
-      hoverStyle={el().cardStyle}
+      hoverStyle={{
+        backgroundColor: props.active ? el().cardHover : c().selectedSoft,
+      }}
       focusVisibleStyle={focusRing(c(), "inset")}
       style={{
         paddingVertical: isChild() ? space[4] : space[8],

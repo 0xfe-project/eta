@@ -1,6 +1,25 @@
+import type { ViewLayout } from "nsh/test";
 import { expect, open, test } from "nsh/test";
+import { nextElevation, palette } from "../src/shared/theme";
 
 const fixture = "./fixtures/next-right-sidebar-redesign.tsx";
+
+const rgbaHex = (hex: string) =>
+  hex.length === 7 ? `${hex.toLowerCase()}ff` : hex.toLowerCase();
+
+function assertNoHoverJitter(
+  before: Record<string, ViewLayout>,
+  after: Record<string, ViewLayout>,
+) {
+  for (const [selector, b] of Object.entries(before)) {
+    const a = after[selector];
+    expect(a).not.toBeNull();
+    expect(Math.abs(a!.x - b.x)).toBeLessThan(0.5);
+    expect(Math.abs(a!.y - b.y)).toBeLessThan(0.5);
+    expect(Math.abs(a!.width - b.width)).toBeLessThan(0.5);
+    expect(Math.abs(a!.height - b.height)).toBeLessThan(0.5);
+  }
+}
 
 test("Top 5-Tab SegControl aligns to 12px rail and fits ZH/EN labels within 268px", async () => {
   const app = await open(fixture, {
@@ -103,4 +122,78 @@ test("Files tab aligns to 12px rail, expands tree, and opens code preview", asyn
 
   await app.press("id:next-file-node-README.md");
   await app.waitFor("id:next-code-preview-modal");
+});
+
+test("Artifacts and Files rows use calm selectedSoft hover without lift or layout jitter in Light and Dark", async () => {
+  const app = await open(fixture, {
+    platform: "macos",
+    width: 1280,
+    height: 800,
+    locale: "zh-CN",
+  });
+
+  for (const scheme of ["light", "dark"] as const) {
+    const pal = palette(scheme);
+    const el = nextElevation(pal);
+    await app.press(
+      scheme === "light" ? "id:fixture-theme-light" : "id:fixture-theme-dark",
+    );
+
+    // Artifacts tab: resting transparent, calm selectedSoft hover, 12px rail, <0.5px jitter
+    await app.press("id:next-rtab-artifacts");
+    await app.waitFor("id:next-tab-artifacts");
+    await app.waitFor("id:next-artifact-row-art-1");
+    await app.waitFor("id:next-artifact-row-art-2");
+
+    const sidebar = app.layout("id:next-right-sidebar")!;
+    const art1Rest = app.layout("id:next-artifact-row-art-1")!;
+    expect(Math.abs(art1Rest.x - (sidebar.x + 12))).toBeLessThanOrEqual(1);
+    expect(Math.abs(art1Rest.width - 268)).toBeLessThanOrEqual(1);
+    expect(
+      app.viewStyle("id:next-artifact-row-art-1")?.backgroundColor ?? null,
+    ).toBeNull();
+    expect(
+      app.viewStyle("id:next-artifact-row-art-1")?.backgroundColor,
+    ).not.toBe(rgbaHex(el.card));
+
+    const artTracked = [
+      "id:next-artifact-row-art-1",
+      "id:next-artifact-row-art-2",
+    ];
+    const artBefore = Object.fromEntries(
+      artTracked.map((s) => [s, app.layout(s)!]),
+    );
+    await app.hover("id:next-artifact-row-art-1");
+    const artHoverBg = app.viewStyle(
+      "id:next-artifact-row-art-1",
+    )?.backgroundColor;
+    expect(artHoverBg).toBe(rgbaHex(pal.selectedSoft));
+    expect(artHoverBg).not.toBe(rgbaHex(el.card));
+    const artAfter = Object.fromEntries(
+      artTracked.map((s) => [s, app.layout(s)!]),
+    );
+    assertNoHoverJitter(artBefore, artAfter);
+
+    // Files tab parity: calm selectedSoft hover and <0.5px jitter
+    await app.press("id:next-rtab-files");
+    await app.waitFor("id:next-tab-files");
+    await app.waitFor("id:next-file-node-README.md");
+    await app.waitFor("id:next-file-node-package.json");
+
+    const fileTracked = [
+      "id:next-file-node-README.md",
+      "id:next-file-node-package.json",
+    ];
+    const fileBefore = Object.fromEntries(
+      fileTracked.map((s) => [s, app.layout(s)!]),
+    );
+    await app.hover("id:next-file-node-README.md");
+    expect(app.viewStyle("id:next-file-node-README.md")?.backgroundColor).toBe(
+      artHoverBg,
+    );
+    const fileAfter = Object.fromEntries(
+      fileTracked.map((s) => [s, app.layout(s)!]),
+    );
+    assertNoHoverJitter(fileBefore, fileAfter);
+  }
 });

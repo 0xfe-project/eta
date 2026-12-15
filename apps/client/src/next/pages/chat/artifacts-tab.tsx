@@ -553,13 +553,12 @@ export function NextArtifactsTab(props: {
                             }),
                           );
                         }}
-                        hoverStyle={el().cardStyle}
+                        hoverStyle={{ backgroundColor: c().selectedSoft }}
                         focusVisibleStyle={focusRing(c(), "inset")}
                         style={{
                           paddingVertical: space[8],
                           paddingHorizontal: space[8],
                           borderRadius: radius.lg,
-                          ...el().cardGhostStyle,
                           gap: space[2],
                           cursor: "pointer",
                         }}

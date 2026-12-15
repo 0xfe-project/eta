@@ -312,7 +312,7 @@ export function NextTaskTimeline(props: {
                 }),
               )
             }
-            hoverStyle={nextElevation(c()).cardStyle}
+            hoverStyle={{ backgroundColor: c().selectedSoft }}
             focusVisibleStyle={focusRing(c())}
             style={{
               ...row,
