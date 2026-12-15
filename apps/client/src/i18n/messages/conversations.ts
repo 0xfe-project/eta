@@ -44,4 +44,20 @@ export const conversationsMessages = {
   useThisDirectory: ["Use this directory", "使用此目录"],
   groupArchivedToast: ["Group archived", "群组已归档"],
   groupArchiveFailed: ["Could not archive the group", "没能归档这个群组"],
+  newConvPlaceholder: [
+    "Search projects, type a path, or paste a Git URL…",
+    "搜索项目、输入路径或粘贴 Git 仓库地址…",
+  ],
+  newConvMachineLabel: ["Machine", "机器"],
+  newConvCloneStatus: ["Cloning {{name}}…", "正在克隆 {{name}}…"],
+  newConvCancelClone: ["Cancel clone", "取消克隆"],
+  newConvUpOneLevel: ["Up one level", "上一级"],
+  newConvMembersPrompt: [
+    "Who should work in this conversation?",
+    "谁来参与这次对话？",
+  ],
+  newConvNextStep: ["Next", "下一步"],
+  newConvCreateFolder: ["New folder", "新建文件夹"],
+  newConvFolderNamePlaceholder: ["Folder name…", "文件夹名称…"],
+  newConvGitCloneAction: ["Clone from GitHub", "从 GitHub 克隆"],
 } as const;

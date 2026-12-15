@@ -4,21 +4,10 @@ import { Button, colors, Label, row } from "../../../components";
 import { space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
-
-/** How long a task has run, "4 min" or "1 h 12 min"; under a minute, "12 s". */
-function elapsed(ms: number) {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60) return uiText("backgroundSeconds", { count: seconds });
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return uiText("taskMinutes", { count: minutes });
-  return `${uiText("taskHours", { count: Math.floor(minutes / 60) })} ${uiText("taskMinutes", { count: minutes % 60 })}`;
-}
-
-const statusWords = {
-  running: "running",
-  pending: "backgroundPending",
-  paused: "backgroundPaused",
-} as const;
+import {
+  BG_TASK_STATUS_KEYS,
+  formatBackgroundElapsed,
+} from "../../../shared/process-helpers";
 
 /**
  * The work a session's runtime runs in the background for the agent, from the session's own
@@ -93,8 +82,8 @@ export function BackgroundTasks(props: {
                 </Label>
                 <Label variant="caption" tone="muted" lines={1}>
                   {[
-                    uiText(statusWords[task().status]),
-                    elapsed(now() - task().startedAt),
+                    uiText(BG_TASK_STATUS_KEYS[task().status]),
+                    formatBackgroundElapsed(now() - task().startedAt),
                     task().detail,
                   ]
                     .filter(Boolean)

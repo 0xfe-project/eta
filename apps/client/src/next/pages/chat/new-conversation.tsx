@@ -1,10 +1,42 @@
-import type { ConversationResults } from "@eta/client-contracts";
-import { signal, View } from "nsh";
+import type {
+  ConversationResults,
+  MachineView,
+  ProjectResults,
+} from "@eta/client-contracts";
+import type { ChoiceRow } from "../../../shared/new-conversation/place-choices";
+import type { DirectoryChoice } from "../../../shared/new-conversation/use-place-flow";
+import type { KubaiIconName } from "../../ui/kubai-icon";
+import {
+  atEntry,
+  chooseMachine,
+  cloneStanding,
+  setQuery,
+  back as stepFlowBack,
+  switchMachine,
+  walkUp,
+} from "@eta/client-contracts";
+import { effect, signal, View } from "nsh";
 import { Input } from "nsh/base";
-import { useText } from "../../../i18n";
+import { uiText, useText } from "../../../i18n";
+import {
+  agentAllowedOnMachine,
+  onlyOnMachineNote,
+} from "../../../services/agent-machine";
 import { useHost } from "../../../services/host";
-import { problemText } from "../../../services/problem-text";
-import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
+import {
+  failureText,
+  placeFailure,
+} from "../../../shared/new-conversation/place-errors";
+import { usePlaceFlow } from "../../../shared/new-conversation/use-place-flow";
+import {
+  colors,
+  focusRing,
+  fontFamily,
+  Fonts,
+  nextElevation,
+  nextSansFont,
+  row,
+} from "../../../shared/theme";
 import {
   avatar,
   control,
@@ -21,12 +53,33 @@ import {
   WinkfoldAvatar,
 } from "../../ui";
 
-const modalWidth = 520;
-const dialogBodyMaxHeight = 420;
+const modalWidth = 560;
+const dialogBodyMaxHeight = 460;
+const inputTextSize = 14;
+const checkBoxSize = 16;
+
+function choiceIconName(entry: ChoiceRow): KubaiIconName {
+  if (entry.git && entry.icon === "folder") return "gitBranch";
+  if (entry.id === "dock:new") return "folderPlus";
+  switch (entry.icon) {
+    case "folder":
+    case "download":
+    case "plus":
+    case "check":
+    case "monitor":
+    case "back":
+      return entry.icon;
+    default:
+      return "folder";
+  }
+}
 
 /**
- * The Next UI's "new conversation" dialog: pick a project and one or more agents,
- * then `conversations.create` and open the group it makes.
+ * Full-parity Next UI "New conversation" wizard:
+ * - Step 1: switch machine, search recent/projects/repos, browse filesystem + create new folders
+ *   (`places.mkdir`), or clone Git repositories (`places.repos` / `places.clone`).
+ * - Step 2: pick compatible members on the target machine, assign/clear group steward, name the
+ *   group, create any missing project (`projects.create`), and open the conversation.
  */
 export function NextNewConversation(props: {
   onOpen: (id: string) => void;
@@ -34,275 +87,1263 @@ export function NextNewConversation(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const fonts = Fonts();
   const text = useText();
+  const picker = usePlaceFlow({ includeExistingProjects: true });
 
-  const agents = () => host.agents().filter((agent) => !agent.systemRole);
-  const projects = () =>
-    host.projects().filter((p) => p.kind === "project" && !p.archived);
-
-  const projectId = signal<string | undefined>(projects()[0]?.id);
-  const chosen = signal<string[]>([]);
+  const query = signal("");
+  let seenTyped = picker.typed();
+  effect(() => {
+    const tick = picker.typed();
+    if (tick !== seenTyped) {
+      seenTyped = tick;
+      query.set(picker.page().query);
+    }
+  });
+  const mkdirOpen = signal(false);
+  const mkdirName = signal("");
+  const fallbackChoice = signal<DirectoryChoice | undefined>(undefined);
+  const pickedAgents = signal<string[] | undefined>(undefined);
+  const steward = signal<string | null | undefined>(undefined);
   const name = signal("");
   const saving = signal(false);
-  const error = signal<string | undefined>(undefined);
+
+  const visibleAgents = () =>
+    host.agents().filter((agent) => !agent.systemRole);
+
+  const hasMachines = () => picker.machines().length > 0;
+  const activeChoice = () => picker.directory() ?? fallbackChoice();
+  const inStepTwo = () => activeChoice() !== undefined;
+  const targetMachineId = () => activeChoice()?.machineId;
+
+  const agentAllowed = (id: string) => {
+    const found = host.agent(id);
+    return (
+      found === undefined || agentAllowedOnMachine(found, targetMachineId())
+    );
+  };
+
+  const chosenAgents = () => {
+    const chosen = pickedAgents();
+    if (chosen !== undefined) return chosen.filter(agentAllowed);
+    return visibleAgents()
+      .filter((agent) => agentAllowedOnMachine(agent, targetMachineId()))
+      .slice(0, 1)
+      .map((agent) => agent.id);
+  };
+
+  const currentSteward = (): string | null | undefined => {
+    if (steward() === null) return null;
+    const members = chosenAgents();
+    const chosen = steward();
+    if (chosen && members.includes(chosen)) return chosen;
+    return members[0];
+  };
 
   const canCreate = () =>
-    !saving() && projectId() !== undefined && chosen().length > 0;
+    !saving() && activeChoice() !== undefined && chosenAgents().length > 0;
+
+  const fallbackProjects = () => {
+    const needle = query().trim().toLowerCase();
+    return host
+      .projects()
+      .filter(
+        (p) =>
+          p.kind === "project" &&
+          !p.archived &&
+          (!needle ||
+            p.name.toLowerCase().includes(needle) ||
+            p.display.toLowerCase().includes(needle)),
+      );
+  };
 
   function toggleAgent(id: string) {
-    chosen.update((all) =>
-      all.includes(id) ? all.filter((x) => x !== id) : [...all, id],
+    if (!agentAllowed(id)) return;
+    const current = chosenAgents();
+    const next = current.includes(id)
+      ? current.filter((x) => x !== id)
+      : [...current, id];
+    pickedAgents.set(next);
+    if (!next.length || (steward() === id && !next.includes(id))) {
+      steward.set(undefined);
+    }
+  }
+
+  function updateSearchQuery(value: string) {
+    query.set(value);
+    mkdirOpen.set(false);
+    picker.error.set(undefined);
+    picker.flow.update((state) => setQuery(state, value));
+  }
+
+  function selectMachine(machine: MachineView) {
+    if (machine.status !== "online") return;
+    picker.error.set(undefined);
+    mkdirOpen.set(false);
+    const kind = picker.kind();
+    picker.flow.update((state) =>
+      kind === "machine"
+        ? chooseMachine(state, machine.id)
+        : switchMachine(state, machine.id),
+    );
+    query.set("");
+  }
+
+  function handleBack(): boolean {
+    if (picker.clone()) {
+      void picker.cancelClone();
+      return true;
+    }
+    if (picker.busy() || saving()) return true;
+    picker.error.set(undefined);
+    if (mkdirOpen()) {
+      mkdirOpen.set(false);
+      mkdirName.set("");
+      return true;
+    }
+    if (inStepTwo()) {
+      picker.directory.set(undefined);
+      fallbackChoice.set(undefined);
+      return true;
+    }
+    if (picker.leaveBrowser()) {
+      query.set(picker.page().query);
+      return true;
+    }
+    if (atEntry(picker.flow()) && picker.page().query) {
+      updateSearchQuery("");
+      return true;
+    }
+    const earlier = stepFlowBack(picker.flow());
+    if (!earlier) return false;
+    picker.flow.set(earlier);
+    query.set(picker.page().query);
+    return true;
+  }
+
+  async function submitInlineMkdir() {
+    const id = picker.machineId();
+    const parent = picker.listing();
+    const folder = mkdirName().trim();
+    if (!id || !parent || !folder || picker.busy()) return;
+    await picker.perform(
+      () =>
+        picker.place("mkdir", {
+          machineId: id,
+          parent: parent.path,
+          name: folder,
+        }),
+      (created) => {
+        mkdirOpen.set(false);
+        mkdirName.set("");
+        picker.directory.set({ ...created, machineId: id });
+      },
     );
   }
 
   async function create() {
-    if (!canCreate()) return;
+    const choice = activeChoice();
+    const agents = chosenAgents();
+    if (!choice || agents.length === 0 || saving()) return;
     saving.set(true);
-    error.set(undefined);
+    picker.error.set(undefined);
     try {
+      const existing = host
+        .projects()
+        .find(
+          (project) =>
+            project.kind === "project" &&
+            !project.archived &&
+            (project.id === choice.projectId ||
+              (project.machineId === choice.machineId &&
+                project.path === choice.path)),
+        );
+      const project =
+        existing ??
+        (
+          await host.call<ProjectResults["create"]>("projects", "create", {
+            machineId: choice.machineId,
+            path: choice.path,
+          })
+        ).project;
+      const nextSteward = currentSteward();
       const created = await host.call<ConversationResults["create"]>(
         "conversations",
         "create",
         {
-          projectId: projectId()!,
+          projectId: project.id,
+          agentIds: agents,
+          ...(nextSteward !== undefined ? { stewardId: nextSteward } : {}),
           ...(name().trim() ? { name: name().trim() } : {}),
-          agentIds: chosen(),
         },
       );
+      if (host.can("places.remember")) {
+        void host
+          .call("places", "remember", {
+            machineId: choice.machineId,
+            path: choice.path,
+            projectId: project.id,
+          })
+          .catch(() => undefined);
+      }
       props.onOpen(created.conversation.id);
     } catch (failure) {
-      error.set(problemText(failure));
+      picker.error.set(placeFailure(failure));
     } finally {
       saving.set(false);
     }
   }
 
+  const stepSubtitle = () => {
+    const choice = activeChoice();
+    if (choice) {
+      const projName =
+        choice.name ??
+        host.projects().find((p) => p.id === choice.projectId)?.name ??
+        choice.display;
+      return hasMachines() ? `${projName} · ${picker.machineName()}` : projName;
+    }
+    if (picker.kind() === "clone-location") {
+      const current = picker.page();
+      if (current.kind === "clone-location") return current.repo.nameWithOwner;
+    }
+    return undefined;
+  };
+
+  const renderSectionedRows = () => {
+    const all = picker.rows();
+    const listRows = all.filter((entry) => !entry.docked);
+    const dockedRows = all.filter((entry) => entry.docked);
+    return { listRows, dockedRows };
+  };
+
+  const canBrowseUp = () => {
+    const current = picker.listing();
+    if (!current) return false;
+    return walkUp(current.display, picker.flavor()) !== null;
+  };
+
+  const isPathBrowsing = () =>
+    picker.mode()?.kind === "path" && picker.listing() !== undefined;
+
+  const canCreateInlineFolder = () =>
+    isPathBrowsing() &&
+    Boolean(picker.capabilities()?.mkdir) &&
+    host.can("places.mkdir");
+
   return (
     <Modal
       testID="next-new-conversation-modal"
       title={text("newConversation")}
+      subtitle={stepSubtitle()}
       width={modalWidth}
+      onEscape={handleBack}
+      onBeforeClose={() => {
+        if (saving()) return false;
+        if (picker.clone()) {
+          void picker.cancelClone();
+          return false;
+        }
+        return true;
+      }}
       onClose={props.onClose}
       footer={
-        <View style={{ ...row, justifyContent: "flex-end", gap: space[8] }}>
-          <View
-            testID="next-new-conversation-cancel"
-            role="button"
-            accessibilityLabel={text("nextCancel")}
-            onPress={props.onClose}
-            hoverStyle={{ backgroundColor: c().selected }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              height: control.md,
-              paddingHorizontal: space[12],
-              borderRadius: radius.md,
-              ...nextElevation(c()).cardStyle,
-              ...row,
-              cursor: "pointer",
-            }}
-          >
-            <NextText variant="small" tone="muted" weight={weight.medium}>
-              {text("nextCancel")}
-            </NextText>
+        <View
+          style={{ ...row, justifyContent: "space-between", gap: space[8] }}
+        >
+          <View>
+            <If
+              when={
+                inStepTwo() ||
+                picker.browsing() ||
+                picker.kind() === "clone-location"
+              }
+            >
+              <View
+                testID="next-newconv-step-back"
+                role="button"
+                accessibilityLabel={text("back")}
+                onPress={() => void handleBack()}
+                hoverStyle={{ backgroundColor: c().selected }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  height: control.md,
+                  paddingHorizontal: space[12],
+                  borderRadius: radius.md,
+                  ...nextElevation(c()).cardStyle,
+                  ...row,
+                  gap: space[4],
+                  cursor: "pointer",
+                }}
+              >
+                <KubaiIcon name="back" sm tone="muted" />
+                <NextText variant="small" tone="muted" weight={weight.medium}>
+                  {text("back")}
+                </NextText>
+              </View>
+            </If>
           </View>
-          <View
-            testID="next-new-conversation-create"
-            role="button"
-            accessibilityLabel={text("nextCreate")}
-            accessibilityState={{ disabled: !canCreate() }}
-            onPress={() => void create()}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              height: control.md,
-              paddingHorizontal: space[12],
-              borderRadius: radius.md,
-              backgroundColor: c().button,
-              ...row,
-              opacity: canCreate() ? 1 : opacity.disabled,
-              cursor: canCreate() ? "pointer" : "default",
-            }}
-          >
-            <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-              {saving() ? text("nextLoading") : text("nextCreate")}
-            </NextText>
+          <View style={{ ...row, gap: space[8] }}>
+            <View
+              testID="next-new-conversation-cancel"
+              role="button"
+              accessibilityLabel={text("nextCancel")}
+              onPress={() => {
+                if (picker.clone()) {
+                  void picker.cancelClone();
+                  return;
+                }
+                props.onClose();
+              }}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                height: control.md,
+                paddingHorizontal: space[12],
+                borderRadius: radius.md,
+                ...nextElevation(c()).cardStyle,
+                ...row,
+                cursor: "pointer",
+              }}
+            >
+              <NextText variant="small" tone="muted" weight={weight.medium}>
+                {text("nextCancel")}
+              </NextText>
+            </View>
+            <If when={inStepTwo()}>
+              <View
+                testID="next-new-conversation-create"
+                role="button"
+                accessibilityLabel={text("nextCreate")}
+                accessibilityState={{ disabled: !canCreate() }}
+                onPress={() => void create()}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  height: control.md,
+                  paddingHorizontal: space[12],
+                  borderRadius: radius.md,
+                  backgroundColor: c().button,
+                  ...row,
+                  opacity: canCreate() ? 1 : opacity.disabled,
+                  cursor: canCreate() ? "pointer" : "default",
+                }}
+              >
+                <NextText
+                  variant="small"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                >
+                  {saving() ? text("nextLoading") : text("nextCreate")}
+                </NextText>
+              </View>
+            </If>
           </View>
         </View>
       }
     >
-      <NextScroll style={{ maxHeight: dialogBodyMaxHeight }} scrollbar={false}>
-        <View style={{ gap: space[12] }}>
-          <View style={{ gap: space[4] }}>
-            <NextText
-              variant="caption"
-              tone="faint"
-              mono
-              weight={weight.strong}
-            >
-              {text("nextProject").toUpperCase()}
-            </NextText>
-            <If
-              when={projects().length > 0}
-              else={
-                <NextText variant="small" tone="muted">
-                  {text("nextNoProjects")}
-                </NextText>
-              }
-            >
-              <View style={{ gap: space[4] }}>
-                <Each of={projects()} key={(p) => p.id}>
-                  {(project) => {
-                    const active = () => projectId() === project().id;
-                    return (
+      <View style={{ gap: space[12] }}>
+        <If
+          when={inStepTwo()}
+          else={
+            <>
+              <If when={hasMachines()}>
+                <View
+                  testID="next-newconv-machines"
+                  style={{ ...row, flexWrap: "wrap", gap: space[8] }}
+                >
+                  <Each of={picker.machines()} key={(m) => m.id}>
+                    {(machine) => {
+                      const active = () => picker.machineId() === machine().id;
+                      const online = () => machine().status === "online";
+                      return (
+                        <View
+                          testID={`next-newconv-machine-${machine().id}`}
+                          role="button"
+                          accessibilityLabel={machine().name}
+                          accessibilityState={{
+                            selected: active(),
+                            disabled: !online(),
+                          }}
+                          onPress={() => selectMachine(machine())}
+                          hoverStyle={
+                            active() || !online()
+                              ? undefined
+                              : { backgroundColor: c().selected }
+                          }
+                          focusVisibleStyle={focusRing(c())}
+                          style={{
+                            ...row,
+                            gap: space[8],
+                            height: control.sm,
+                            paddingHorizontal: space[12],
+                            borderRadius: radius.pill,
+                            ...(active()
+                              ? nextElevation(c()).cardStyle
+                              : nextElevation(c()).surfaceStyle),
+                            opacity: online() ? 1 : opacity.disabled,
+                            cursor: online() ? "pointer" : "default",
+                          }}
+                        >
+                          <KubaiIcon
+                            name="monitor"
+                            sm
+                            tone={active() ? "blue" : "muted"}
+                          />
+                          <NextText
+                            variant="caption"
+                            tone={active() ? "ink" : "muted"}
+                            weight={active() ? weight.strong : weight.medium}
+                          >
+                            {machine().name}
+                          </NextText>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </View>
+              </If>
+
+              <If
+                when={picker.cloneProgress()}
+                else={
+                  <>
+                    <View
+                      style={{
+                        ...row,
+                        gap: space[8],
+                        height: control.lg,
+                        paddingHorizontal: space[12],
+                        borderRadius: radius.md,
+                        backgroundColor: nextElevation(c()).input,
+                        borderWidth: 1,
+                        borderColor: c().border,
+                      }}
+                    >
+                      <KubaiIcon name="search" sm tone="muted" />
+                      <Input
+                        testID="next-newconv-search"
+                        accessibilityLabel={uiText("searchDirectories")}
+                        value={query()}
+                        onChange={({ value }) => updateSearchQuery(value)}
+                        placeholder={uiText("newConvPlaceholder")}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          fontFamily: fontFamily(
+                            fonts().interface,
+                            nextSansFont,
+                          ),
+                          fontSize: inputTextSize,
+                          color: c().ink,
+                        }}
+                      />
+                    </View>
+
+                    <If when={isPathBrowsing()}>
                       <View
-                        testID={`next-project-${project().id}`}
-                        role="button"
-                        accessibilityLabel={project().name}
-                        accessibilityState={{ selected: active() }}
-                        onPress={() => projectId.set(project().id)}
-                        hoverStyle={
-                          active()
-                            ? undefined
-                            : { backgroundColor: c().selected }
-                        }
-                        focusVisibleStyle={focusRing(c())}
                         style={{
                           ...row,
+                          justifyContent: "space-between",
                           gap: space[8],
                           paddingVertical: space[8],
                           paddingHorizontal: space[12],
                           borderRadius: radius.md,
-                          ...(active()
-                            ? nextElevation(c()).cardStyle
-                            : nextElevation(c()).surfaceStyle),
-                          cursor: "pointer",
+                          ...nextElevation(c()).surfaceStyle,
                         }}
                       >
-                        <KubaiIcon
-                          name="folder"
-                          sm
-                          tone={active() ? "ink" : "muted"}
-                        />
-                        <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                          <NextText
-                            variant="small"
-                            tone={active() ? "ink" : "muted"}
-                            weight={weight.medium}
-                            lines={1}
-                          >
-                            {project().name}
-                          </NextText>
-                          <NextText variant="caption" tone="faint" lines={1}>
-                            {project().display}
-                          </NextText>
-                        </View>
-                        <View
-                          style={{ opacity: active() ? 1 : 0, flexShrink: 0 }}
+                        <NextText
+                          variant="caption"
+                          tone="mutedInk"
+                          mono
+                          lines={1}
+                          style={{ flex: 1, minWidth: 0 }}
                         >
-                          <KubaiIcon name="check" sm />
+                          {picker.listing()?.display ?? ""}
+                        </NextText>
+                        <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+                          <If when={canBrowseUp()}>
+                            <View
+                              testID="next-newconv-up"
+                              role="button"
+                              accessibilityLabel={uiText("newConvUpOneLevel")}
+                              onPress={() => {
+                                const cur = picker.listing();
+                                const up = cur
+                                  ? walkUp(cur.display, picker.flavor())
+                                  : null;
+                                if (up) updateSearchQuery(up);
+                              }}
+                              hoverStyle={{ backgroundColor: c().selected }}
+                              focusVisibleStyle={focusRing(c())}
+                              style={{
+                                height: control.sm,
+                                paddingHorizontal: space[8],
+                                borderRadius: radius.sm,
+                                ...nextElevation(c()).cardStyle,
+                                ...row,
+                                gap: space[4],
+                                cursor: "pointer",
+                              }}
+                            >
+                              <KubaiIcon name="back" sm tone="muted" />
+                              <NextText variant="caption" tone="mutedInk">
+                                {uiText("newConvUpOneLevel")}
+                              </NextText>
+                            </View>
+                          </If>
+                          <If when={canCreateInlineFolder()}>
+                            <View
+                              testID="next-newconv-mkdir-toggle"
+                              role="button"
+                              accessibilityLabel={uiText("newConvCreateFolder")}
+                              onPress={() => {
+                                mkdirOpen.update((v) => !v);
+                                mkdirName.set("");
+                              }}
+                              hoverStyle={{ backgroundColor: c().selected }}
+                              focusVisibleStyle={focusRing(c())}
+                              style={{
+                                height: control.sm,
+                                paddingHorizontal: space[8],
+                                borderRadius: radius.sm,
+                                ...nextElevation(c()).cardStyle,
+                                ...row,
+                                gap: space[4],
+                                cursor: "pointer",
+                              }}
+                            >
+                              <KubaiIcon name="folderPlus" sm tone="ink" />
+                              <NextText variant="caption" tone="ink">
+                                {uiText("newConvCreateFolder")}
+                              </NextText>
+                            </View>
+                          </If>
+                          <If when={picker.kind() !== "clone-location"}>
+                            <View
+                              testID="next-newconv-use-dir"
+                              role="button"
+                              accessibilityLabel={uiText("useThisDirectory")}
+                              onPress={() => picker.chooseCurrentFolder()}
+                              focusVisibleStyle={focusRing(c())}
+                              style={{
+                                height: control.sm,
+                                paddingHorizontal: space[12],
+                                borderRadius: radius.sm,
+                                backgroundColor: c().button,
+                                ...row,
+                                cursor: "pointer",
+                              }}
+                            >
+                              <NextText
+                                variant="caption"
+                                tone="buttonInk"
+                                weight={weight.strong}
+                              >
+                                {uiText("useThisDirectory")}
+                              </NextText>
+                            </View>
+                          </If>
                         </View>
                       </View>
-                    );
-                  }}
-                </Each>
-              </View>
-            </If>
-          </View>
+                    </If>
 
-          <View style={{ gap: space[4] }}>
-            <NextText
-              variant="caption"
-              tone="faint"
-              mono
-              weight={weight.strong}
-            >
-              {text("nextAgents").toUpperCase()}
-            </NextText>
-            <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
-              <Each of={agents()} key={(a) => a.id}>
-                {(agent) => {
-                  const active = () => chosen().includes(agent().id);
-                  return (
-                    <View
-                      testID={`next-agent-${agent().id}`}
-                      role="button"
-                      accessibilityLabel={agent().name}
-                      accessibilityState={{ selected: active() }}
-                      onPress={() => toggleAgent(agent().id)}
-                      hoverStyle={
-                        active() ? undefined : { backgroundColor: c().selected }
-                      }
-                      focusVisibleStyle={focusRing(c())}
-                      style={{
-                        ...row,
-                        gap: space[4],
-                        paddingVertical: space[2],
-                        paddingLeft: space[4],
-                        paddingRight: space[8],
-                        borderRadius: radius.md,
-                        ...(active()
-                          ? nextElevation(c()).cardStyle
-                          : nextElevation(c()).surfaceStyle),
-                        cursor: "pointer",
-                      }}
-                    >
-                      <WinkfoldAvatar
-                        id={agent().id}
-                        size={avatar.sm}
-                        shape="circle"
-                      />
-                      <NextText
-                        variant="caption"
-                        tone={active() ? "ink" : "muted"}
-                        weight={weight.medium}
+                    <If when={mkdirOpen() && isPathBrowsing()}>
+                      <View
+                        style={{
+                          ...row,
+                          gap: space[8],
+                          padding: space[8],
+                          borderRadius: radius.md,
+                          ...nextElevation(c()).cardStyle,
+                        }}
                       >
-                        {agent().name}
+                        <Input
+                          testID="next-newconv-mkdir-input"
+                          accessibilityLabel={uiText("newConvCreateFolder")}
+                          value={mkdirName()}
+                          onChange={({ value }) => mkdirName.set(value)}
+                          placeholder={uiText("newConvFolderNamePlaceholder")}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            height: control.sm,
+                            paddingHorizontal: space[8],
+                            borderRadius: radius.sm,
+                            backgroundColor: nextElevation(c()).input,
+                            borderWidth: 1,
+                            borderColor: c().border,
+                            fontFamily: fontFamily(
+                              fonts().interface,
+                              nextSansFont,
+                            ),
+                            fontSize: inputTextSize,
+                            color: c().ink,
+                          }}
+                        />
+                        <View
+                          testID="next-newconv-mkdir-submit"
+                          role="button"
+                          accessibilityLabel={text("nextCreate")}
+                          accessibilityState={{
+                            disabled: !mkdirName().trim() || picker.busy(),
+                          }}
+                          onPress={() => void submitInlineMkdir()}
+                          focusVisibleStyle={focusRing(c())}
+                          style={{
+                            height: control.sm,
+                            paddingHorizontal: space[12],
+                            borderRadius: radius.sm,
+                            backgroundColor: c().button,
+                            ...row,
+                            opacity:
+                              mkdirName().trim() && !picker.busy()
+                                ? 1
+                                : opacity.disabled,
+                            cursor:
+                              mkdirName().trim() && !picker.busy()
+                                ? "pointer"
+                                : "default",
+                          }}
+                        >
+                          <NextText
+                            variant="caption"
+                            tone="buttonInk"
+                            weight={weight.strong}
+                          >
+                            {text("nextCreate")}
+                          </NextText>
+                        </View>
+                      </View>
+                    </If>
+
+                    <NextScroll
+                      style={{ maxHeight: dialogBodyMaxHeight }}
+                      scrollbar={false}
+                    >
+                      <If
+                        when={hasMachines()}
+                        else={
+                          <View style={{ gap: space[4] }}>
+                            <NextText
+                              variant="caption"
+                              tone="faint"
+                              mono
+                              weight={weight.strong}
+                            >
+                              {text("nextProject").toUpperCase()}
+                            </NextText>
+                            <If
+                              when={fallbackProjects().length > 0}
+                              else={
+                                <NextText variant="small" tone="muted">
+                                  {text("nextNoProjects")}
+                                </NextText>
+                              }
+                            >
+                              <View style={{ gap: space[4] }}>
+                                <Each of={fallbackProjects()} key={(p) => p.id}>
+                                  {(project) => (
+                                    <View
+                                      testID={`next-project-${project().id}`}
+                                      role="button"
+                                      accessibilityLabel={project().name}
+                                      onPress={() =>
+                                        fallbackChoice.set({
+                                          machineId: project().machineId,
+                                          path: project().path,
+                                          display: project().display,
+                                          projectId: project().id,
+                                          name: project().name,
+                                        })
+                                      }
+                                      hoverStyle={{
+                                        backgroundColor: c().selected,
+                                      }}
+                                      focusVisibleStyle={focusRing(c())}
+                                      style={{
+                                        ...row,
+                                        gap: space[8],
+                                        paddingVertical: space[8],
+                                        paddingHorizontal: space[12],
+                                        borderRadius: radius.md,
+                                        ...nextElevation(c()).surfaceStyle,
+                                        cursor: "pointer",
+                                      }}
+                                    >
+                                      <KubaiIcon
+                                        name="folder"
+                                        sm
+                                        tone="muted"
+                                      />
+                                      <View
+                                        style={{
+                                          flex: 1,
+                                          minWidth: 0,
+                                          gap: space[2],
+                                        }}
+                                      >
+                                        <NextText
+                                          variant="small"
+                                          tone="ink"
+                                          weight={weight.medium}
+                                          lines={1}
+                                        >
+                                          {project().name}
+                                        </NextText>
+                                        <NextText
+                                          variant="caption"
+                                          tone="faint"
+                                          lines={1}
+                                        >
+                                          {project().display}
+                                        </NextText>
+                                      </View>
+                                      <KubaiIcon name="right" sm tone="muted" />
+                                    </View>
+                                  )}
+                                </Each>
+                              </View>
+                            </If>
+                          </View>
+                        }
+                      >
+                        <View style={{ gap: space[4] }}>
+                          <Each
+                            of={renderSectionedRows().listRows}
+                            key={(entry) =>
+                              `${entry.section ?? ""}:${entry.id}`
+                            }
+                          >
+                            {(entry) => (
+                              <>
+                                <If when={entry().section}>
+                                  {(heading) => (
+                                    <NextText
+                                      variant="caption"
+                                      tone="faint"
+                                      mono
+                                      weight={weight.strong}
+                                      style={{ marginTop: space[8] }}
+                                    >
+                                      {heading().toUpperCase()}
+                                    </NextText>
+                                  )}
+                                </If>
+                                <View
+                                  style={{
+                                    ...row,
+                                    gap: space[8],
+                                    paddingVertical: space[4],
+                                    paddingHorizontal: space[8],
+                                    borderRadius: radius.md,
+                                    ...nextElevation(c()).surfaceStyle,
+                                    opacity: entry().disabled
+                                      ? opacity.disabled
+                                      : 1,
+                                  }}
+                                >
+                                  <View
+                                    testID={
+                                      entry().projectId
+                                        ? `next-project-${entry().projectId}`
+                                        : `next-place-${entry().id}`
+                                    }
+                                    role="button"
+                                    accessibilityLabel={entry().label}
+                                    accessibilityState={{
+                                      disabled: entry().disabled,
+                                    }}
+                                    onPress={() => {
+                                      picker.select(entry());
+                                      query.set(picker.page().query);
+                                    }}
+                                    hoverStyle={
+                                      entry().disabled
+                                        ? undefined
+                                        : { backgroundColor: c().selected }
+                                    }
+                                    focusVisibleStyle={focusRing(c())}
+                                    style={{
+                                      ...row,
+                                      flex: 1,
+                                      minWidth: 0,
+                                      gap: space[8],
+                                      paddingVertical: space[4],
+                                      paddingHorizontal: space[4],
+                                      borderRadius: radius.sm,
+                                      cursor: entry().disabled
+                                        ? "default"
+                                        : "pointer",
+                                    }}
+                                  >
+                                    <KubaiIcon
+                                      name={choiceIconName(entry())}
+                                      sm
+                                      tone="muted"
+                                    />
+                                    <View
+                                      style={{
+                                        flex: 1,
+                                        minWidth: 0,
+                                        gap: space[2],
+                                      }}
+                                    >
+                                      <NextText
+                                        variant="small"
+                                        tone="ink"
+                                        weight={weight.medium}
+                                        lines={1}
+                                      >
+                                        {entry().label}
+                                      </NextText>
+                                      <If when={entry().detail}>
+                                        {(detail) => (
+                                          <NextText
+                                            variant="caption"
+                                            tone="faint"
+                                            lines={1}
+                                          >
+                                            {detail()}
+                                          </NextText>
+                                        )}
+                                      </If>
+                                    </View>
+                                  </View>
+                                  <If when={entry().project}>
+                                    {(badge) => (
+                                      <View
+                                        style={{
+                                          paddingHorizontal: space[8],
+                                          paddingVertical: space[2],
+                                          borderRadius: radius.sm,
+                                          backgroundColor: c().selected,
+                                          flexShrink: 0,
+                                        }}
+                                      >
+                                        <NextText
+                                          variant="caption"
+                                          tone="muted"
+                                        >
+                                          {badge()}
+                                        </NextText>
+                                      </View>
+                                    )}
+                                  </If>
+                                  <If when={entry().choose}>
+                                    {(chooseFn) => (
+                                      <View
+                                        role="button"
+                                        accessibilityLabel={entry().action}
+                                        onPress={() => chooseFn()()}
+                                        hoverStyle={{
+                                          backgroundColor: c().selected,
+                                        }}
+                                        focusVisibleStyle={focusRing(c())}
+                                        style={{
+                                          paddingHorizontal: space[8],
+                                          paddingVertical: space[4],
+                                          borderRadius: radius.sm,
+                                          ...nextElevation(c()).cardStyle,
+                                          flexShrink: 0,
+                                          cursor: "pointer",
+                                        }}
+                                      >
+                                        <NextText
+                                          variant="caption"
+                                          tone="ink"
+                                          weight={weight.medium}
+                                        >
+                                          {text("nextOpen")}
+                                        </NextText>
+                                      </View>
+                                    )}
+                                  </If>
+                                </View>
+                              </>
+                            )}
+                          </Each>
+                        </View>
+                      </If>
+                    </NextScroll>
+
+                    <If
+                      when={
+                        hasMachines() &&
+                        renderSectionedRows().dockedRows.length > 0
+                      }
+                    >
+                      <View
+                        testID="next-newconv-docked"
+                        style={{
+                          ...row,
+                          flexWrap: "wrap",
+                          gap: space[8],
+                          paddingTop: space[8],
+                          borderTopWidth: 1,
+                          borderColor: c().border,
+                        }}
+                      >
+                        <Each
+                          of={renderSectionedRows().dockedRows}
+                          key={(entry) => entry.id}
+                        >
+                          {(entry) => (
+                            <View
+                              testID={`next-newconv-${entry().id.replace(":", "-")}`}
+                              role="button"
+                              accessibilityLabel={entry().label}
+                              accessibilityState={{
+                                disabled: entry().disabled,
+                              }}
+                              onPress={() => {
+                                picker.select(entry());
+                                query.set(picker.page().query);
+                              }}
+                              hoverStyle={
+                                entry().disabled
+                                  ? undefined
+                                  : { backgroundColor: c().selected }
+                              }
+                              focusVisibleStyle={focusRing(c())}
+                              style={{
+                                ...row,
+                                gap: space[8],
+                                height: control.md,
+                                paddingHorizontal: space[12],
+                                borderRadius: radius.md,
+                                ...nextElevation(c()).cardStyle,
+                                opacity: entry().disabled
+                                  ? opacity.disabled
+                                  : 1,
+                                cursor: entry().disabled
+                                  ? "default"
+                                  : "pointer",
+                              }}
+                            >
+                              <KubaiIcon
+                                name={choiceIconName(entry())}
+                                sm
+                                tone="muted"
+                              />
+                              <NextText
+                                variant="caption"
+                                tone="ink"
+                                weight={weight.medium}
+                              >
+                                {entry().label}
+                              </NextText>
+                            </View>
+                          )}
+                        </Each>
+                      </View>
+                    </If>
+                  </>
+                }
+              >
+                {(progress) => (
+                  <View
+                    testID="next-newconv-clone-progress"
+                    style={{
+                      padding: space[16],
+                      borderRadius: radius.md,
+                      ...nextElevation(c()).surfaceStyle,
+                      gap: space[12],
+                    }}
+                  >
+                    <View style={{ ...row, gap: space[8] }}>
+                      <KubaiIcon name="loader" sm tone="blue" />
+                      <NextText
+                        variant="small"
+                        weight={weight.strong}
+                        style={{ flex: 1, minWidth: 0 }}
+                        lines={1}
+                      >
+                        {uiText("newConvCloneStatus", {
+                          name: progress().target.display,
+                        })}
                       </NextText>
                     </View>
-                  );
+                    <If when={progress().progress}>
+                      {() => {
+                        const standing = cloneStanding(progress().progress);
+                        return (
+                          <NextText variant="caption" tone="muted" mono tabular>
+                            {standing.percent !== null
+                              ? `${progress().repo} · ${standing.percent}%`
+                              : progress().repo}
+                          </NextText>
+                        );
+                      }}
+                    </If>
+                    <View style={{ ...row, justifyContent: "flex-end" }}>
+                      <View
+                        testID="next-newconv-cancel-clone"
+                        role="button"
+                        accessibilityLabel={uiText("newConvCancelClone")}
+                        accessibilityState={{ disabled: picker.cancelling() }}
+                        onPress={() => void picker.cancelClone()}
+                        hoverStyle={{ backgroundColor: c().selected }}
+                        focusVisibleStyle={focusRing(c())}
+                        style={{
+                          height: control.sm,
+                          paddingHorizontal: space[12],
+                          borderRadius: radius.sm,
+                          ...nextElevation(c()).cardStyle,
+                          ...row,
+                          opacity: picker.cancelling() ? opacity.disabled : 1,
+                          cursor: picker.cancelling() ? "default" : "pointer",
+                        }}
+                      >
+                        <NextText variant="caption" tone="red">
+                          {uiText("newConvCancelClone")}
+                        </NextText>
+                      </View>
+                    </View>
+                  </View>
+                )}
+              </If>
+            </>
+          }
+        >
+          <NextScroll
+            style={{ maxHeight: dialogBodyMaxHeight }}
+            scrollbar={false}
+          >
+            <View style={{ gap: space[12] }}>
+              <View
+                style={{
+                  ...row,
+                  gap: space[8],
+                  paddingVertical: space[8],
+                  paddingHorizontal: space[12],
+                  borderRadius: radius.md,
+                  ...nextElevation(c()).surfaceStyle,
                 }}
-              </Each>
+              >
+                <KubaiIcon name="folder" sm tone="ink" />
+                <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                  <NextText variant="small" weight={weight.strong} lines={1}>
+                    {activeChoice()?.name ?? activeChoice()?.display ?? ""}
+                  </NextText>
+                  <NextText variant="caption" tone="faint" mono lines={1}>
+                    {hasMachines()
+                      ? `${activeChoice()?.display ?? ""} · ${picker.machineName()}`
+                      : (activeChoice()?.display ?? "")}
+                  </NextText>
+                </View>
+              </View>
+
+              <View style={{ gap: space[4] }}>
+                <NextText
+                  variant="caption"
+                  tone="faint"
+                  mono
+                  weight={weight.strong}
+                >
+                  {uiText("members").toUpperCase()}
+                </NextText>
+                <NextText variant="caption" tone="muted">
+                  {uiText("newConvMembersPrompt")}
+                </NextText>
+                <If
+                  when={visibleAgents().length > 0}
+                  else={
+                    <NextText variant="small" tone="muted">
+                      {uiText("createAnAgentFirstInSettings")}
+                    </NextText>
+                  }
+                >
+                  <View style={{ gap: space[4], marginTop: space[4] }}>
+                    <Each of={visibleAgents()} key={(a) => a.id}>
+                      {(agent) => {
+                        const machinesList = () =>
+                          host.list<MachineView>("machines");
+                        const machineNote = () =>
+                          onlyOnMachineNote(
+                            agent(),
+                            targetMachineId(),
+                            machinesList(),
+                          );
+                        const disabled = () => machineNote() !== undefined;
+                        const active = () =>
+                          !disabled() && chosenAgents().includes(agent().id);
+                        const isSteward = () =>
+                          active() && currentSteward() === agent().id;
+                        return (
+                          <View
+                            style={{
+                              ...row,
+                              gap: space[8],
+                              paddingVertical: space[4],
+                              paddingHorizontal: space[8],
+                              borderRadius: radius.md,
+                              ...(active()
+                                ? nextElevation(c()).cardStyle
+                                : nextElevation(c()).surfaceStyle),
+                              opacity: disabled() ? opacity.disabled : 1,
+                            }}
+                          >
+                            <View
+                              testID={`next-agent-${agent().id}`}
+                              role="button"
+                              accessibilityLabel={agent().name}
+                              accessibilityState={{
+                                selected: active(),
+                                disabled: disabled(),
+                              }}
+                              onPress={() => toggleAgent(agent().id)}
+                              hoverStyle={
+                                disabled() || active()
+                                  ? undefined
+                                  : { backgroundColor: c().selected }
+                              }
+                              focusVisibleStyle={focusRing(c())}
+                              style={{
+                                ...row,
+                                flex: 1,
+                                minWidth: 0,
+                                gap: space[8],
+                                paddingVertical: space[4],
+                                paddingHorizontal: space[4],
+                                borderRadius: radius.sm,
+                                cursor: disabled() ? "default" : "pointer",
+                              }}
+                            >
+                              <View
+                                style={{
+                                  width: checkBoxSize,
+                                  height: checkBoxSize,
+                                  borderRadius: radius.sm,
+                                  borderWidth: 1,
+                                  borderColor: active() ? c().blue : c().strong,
+                                  backgroundColor: active()
+                                    ? c().blue
+                                    : "transparent",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <If when={active()}>
+                                  <KubaiIcon name="check" sm tone="buttonInk" />
+                                </If>
+                              </View>
+                              <WinkfoldAvatar
+                                id={agent().id}
+                                size={avatar.sm}
+                              />
+                              <View style={{ flex: 1, minWidth: 0 }}>
+                                <NextText
+                                  variant="small"
+                                  tone={active() ? "ink" : "muted"}
+                                  weight={weight.medium}
+                                  lines={1}
+                                >
+                                  {agent().name}
+                                </NextText>
+                                <If when={machineNote()}>
+                                  {(note) => (
+                                    <NextText
+                                      variant="caption"
+                                      tone="faint"
+                                      lines={1}
+                                    >
+                                      {note()}
+                                    </NextText>
+                                  )}
+                                </If>
+                              </View>
+                            </View>
+                            <If when={active()}>
+                              <View
+                                testID={`next-steward-${agent().id}`}
+                                role="button"
+                                accessibilityLabel={
+                                  isSteward()
+                                    ? uiText("steward2")
+                                    : uiText("makeSteward")
+                                }
+                                accessibilityState={{ selected: isSteward() }}
+                                onPress={() =>
+                                  steward.set(isSteward() ? null : agent().id)
+                                }
+                                hoverStyle={{ backgroundColor: c().selected }}
+                                focusVisibleStyle={focusRing(c())}
+                                style={{
+                                  height: control.sm,
+                                  paddingHorizontal: space[8],
+                                  borderRadius: radius.sm,
+                                  backgroundColor: isSteward()
+                                    ? c().blueFill
+                                    : "transparent",
+                                  borderWidth: isSteward() ? 0 : 1,
+                                  borderColor: c().border,
+                                  ...row,
+                                  flexShrink: 0,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <NextText
+                                  variant="caption"
+                                  tone={isSteward() ? "blue" : "muted"}
+                                  weight={
+                                    isSteward() ? weight.strong : weight.regular
+                                  }
+                                >
+                                  {isSteward()
+                                    ? uiText("steward2")
+                                    : uiText("makeSteward")}
+                                </NextText>
+                              </View>
+                            </If>
+                          </View>
+                        );
+                      }}
+                    </Each>
+                  </View>
+                </If>
+              </View>
+
+              <View style={{ gap: space[4] }}>
+                <NextText
+                  variant="caption"
+                  tone="faint"
+                  mono
+                  weight={weight.strong}
+                >
+                  {uiText("groupName").toUpperCase()}
+                </NextText>
+                <Input
+                  testID="next-newconv-name"
+                  accessibilityLabel={uiText("groupName")}
+                  value={name()}
+                  onChange={({ value }) => name.set(value)}
+                  placeholder={uiText("groupName")}
+                  style={{
+                    height: control.lg,
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.md,
+                    backgroundColor: nextElevation(c()).input,
+                    borderWidth: 1,
+                    borderColor: c().border,
+                    fontFamily: fontFamily(fonts().interface, nextSansFont),
+                    fontSize: inputTextSize,
+                    color: c().ink,
+                  }}
+                />
+              </View>
             </View>
-          </View>
+          </NextScroll>
+        </If>
 
-          <View style={{ gap: space[4] }}>
-            <NextText
-              variant="caption"
-              tone="faint"
-              mono
-              weight={weight.strong}
-            >
-              {text("nextConversationName").toUpperCase()}
-            </NextText>
-            <Input
-              testID="next-new-conversation-name"
-              accessibilityLabel={text("nextConversationName")}
-              value={name()}
-              onChange={({ value }) => name.set(value)}
-              placeholder={text("nextConversationName")}
-              style={{
-                height: control.md,
-                paddingHorizontal: space[8],
-                borderRadius: radius.md,
-                backgroundColor: nextElevation(c()).input,
-                ...(nextElevation(c()).isDark
-                  ? {
-                      borderWidth: 1,
-                      borderColor: nextElevation(c()).cardBorder,
-                    }
-                  : {}),
-                color: c().ink,
-                placeholderColor: c().faint,
-              }}
-            />
-          </View>
-
-          <If when={error()}>
+        <If when={picker.error()}>
+          {(failure) => (
             <NextText variant="small" tone="red">
-              {error()}
+              {failureText(failure())}
             </NextText>
-          </If>
-        </View>
-      </NextScroll>
+          )}
+        </If>
+      </View>
     </Modal>
   );
 }

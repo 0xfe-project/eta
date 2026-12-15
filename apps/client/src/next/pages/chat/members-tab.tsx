@@ -3,15 +3,12 @@ import type {
   ContextReading,
   GenerationRate,
   MachineView,
-  MemberSpend,
   MemberView,
   SessionCompaction,
   StoredTask,
-  TranscriptSection,
 } from "@eta/client-contracts";
-import { displaySpend, logBlocks } from "@eta/client-contracts";
 import { Canvas, signal, View } from "nsh";
-import { formatLocale, uiText, useText } from "../../../i18n";
+import { uiText, useText } from "../../../i18n";
 import { onlyOnMachineNote } from "../../../services/agent-machine";
 import { clock, followSession, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -41,18 +38,16 @@ import {
   Modal,
   NextEmptyState,
   NextListSkeleton,
-  NextMarkdown,
   NextPopover,
   NextText,
   TonalCard,
   WinkfoldAvatar,
 } from "../../ui";
-import { processModalHeight, processModalWidth } from "./process-modal";
+import { MemberInspectModal } from "./member-inspect-modal";
 
 // design-value: concept v73 .face-ring is 28×28 SVG ring wrapping 20px avatar, 6px status dot
 const faceRingSize = 28;
 const cardAvatarSize = 20;
-const inspectAvatarSize = 32;
 const dotSize = 6;
 // design-value: concept v73 .step-track height is 3px
 const stepTrackHeight = 3;
@@ -162,240 +157,6 @@ function MenuActionRow(props: {
         {props.label}
       </NextText>
     </View>
-  );
-}
-
-function MemberInspectModal(props: {
-  member: MemberView;
-  onClose: () => void;
-}) {
-  const host = useHost();
-  const c = colors();
-  const text = useText();
-
-  const sessionTarget = () =>
-    props.member.sessionId ? `sessions.${props.member.sessionId}` : undefined;
-  followSession(() => props.member.sessionId ?? undefined);
-
-  const agent = () => host.agent(props.member.agentId);
-  const name = () => agent()?.name ?? props.member.agentId;
-  const working = () => activeReply(props.member.status);
-  const statusLabel = () => memberStatus(props.member.status);
-
-  const ctxReading = () => {
-    const t = sessionTarget();
-    return t ? host.section<ContextReading>(t, "context") : undefined;
-  };
-  const ctxPct = () =>
-    contextUsagePercent(ctxReading(), props.member.sessionId);
-
-  const spend = () => {
-    const t = sessionTarget();
-    return t ? host.section<MemberSpend>(t, "spend") : undefined;
-  };
-  const model = () => {
-    const t = sessionTarget();
-    return (
-      (t ? host.section<{ id: string }>(t, "model")?.id : undefined) ??
-      agent()?.model ??
-      uiText("defaultModel")
-    );
-  };
-  const steps = () => {
-    const t = sessionTarget();
-    return t ? host.list<StoredTask>(t, "tasks") : [];
-  };
-  const blocks = () => {
-    const t = sessionTarget();
-    const transcript = t
-      ? host.section<TranscriptSection>(t, "transcript")
-      : undefined;
-    return transcript ? logBlocks(transcript.messages, undefined) : [];
-  };
-
-  return (
-    <Modal
-      testID="next-member-inspect-modal"
-      title={name()}
-      subtitle={`${statusLabel()} · ${model()}`}
-      width={processModalWidth()}
-      panelStyle={{
-        height: processModalHeight(),
-        maxHeight: "100%",
-      }}
-      headerLeading={
-        <WinkfoldAvatar id={props.member.agentId} size={inspectAvatarSize} />
-      }
-      onClose={props.onClose}
-    >
-      <View style={{ gap: space[16] }}>
-        <If
-          when={props.member.sessionId}
-          else={
-            <View
-              style={{
-                padding: space[16],
-                borderRadius: radius.md,
-                ...nextElevation(c()).surfaceStyle,
-                alignItems: "center",
-              }}
-            >
-              <NextText variant="small" tone="muted">
-                {uiText("memberNoConversation")}
-              </NextText>
-            </View>
-          }
-        >
-          <View
-            style={{
-              ...row,
-              flexWrap: "wrap",
-              gap: space[12],
-              padding: space[12],
-              borderRadius: radius.md,
-              ...nextElevation(c()).surfaceStyle,
-            }}
-          >
-            <View style={{ gap: space[2], minWidth: 0 }}>
-              <NextText variant="caption" tone="muted">
-                Context
-              </NextText>
-              <NextText variant="small" weight={weight.strong} mono tabular>
-                {ctxPct() !== null ? `${ctxPct()}%` : "—"}
-              </NextText>
-            </View>
-            <View style={{ gap: space[2], minWidth: 0 }}>
-              <NextText variant="caption" tone="muted">
-                Input / Output
-              </NextText>
-              <NextText variant="small" weight={weight.strong} mono tabular>
-                {`${displaySpend(spend()?.input, formatLocale())} / ${displaySpend(spend()?.output, formatLocale())}`}
-              </NextText>
-            </View>
-            <View style={{ gap: space[2], minWidth: 0 }}>
-              <NextText variant="caption" tone="muted">
-                Cache
-              </NextText>
-              <NextText variant="small" weight={weight.strong} mono tabular>
-                {displaySpend(spend()?.cache, formatLocale())}
-              </NextText>
-            </View>
-          </View>
-
-          <If when={steps().length > 0}>
-            <View style={{ gap: space[8] }}>
-              <NextText variant="caption" tone="muted" weight={weight.strong}>
-                {`${text("nextSteps")} (${steps().filter((s) => s.status === "completed").length}/${steps().length})`}
-              </NextText>
-              <View style={{ gap: space[4] }}>
-                <Each of={steps()} key={(s) => s.id}>
-                  {(st) => (
-                    <View
-                      style={{
-                        ...row,
-                        gap: space[8],
-                        paddingVertical: space[4],
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.sm,
-                        ...nextElevation(c()).surfaceStyle,
-                      }}
-                    >
-                      <View
-                        style={{
-                          width: dotSize,
-                          height: dotSize,
-                          borderRadius: radius.pill,
-                          backgroundColor:
-                            st().status === "completed"
-                              ? c().green
-                              : st().status === "in_progress"
-                                ? c().blue
-                                : c().faint,
-                        }}
-                      />
-                      <NextText
-                        variant="caption"
-                        tone="mutedInk"
-                        style={{ flex: 1 }}
-                      >
-                        {st().content}
-                      </NextText>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </View>
-          </If>
-
-          <If when={blocks().length > 0}>
-            <View style={{ gap: space[8] }}>
-              <NextText variant="caption" tone="muted" weight={weight.strong}>
-                {working() ? text("nextProcess") : text("nextLastReply")}
-              </NextText>
-              <View style={{ gap: space[8] }}>
-                <Each of={blocks().slice(-12)} key={(b) => b.id}>
-                  {(block) => {
-                    const b = block();
-                    if (b.type === "text") {
-                      return (
-                        <View
-                          style={{
-                            padding: space[12],
-                            borderRadius: radius.md,
-                            ...nextElevation(c()).surfaceStyle,
-                          }}
-                        >
-                          <NextMarkdown
-                            text={{ text: b.text }}
-                            variant="small"
-                          />
-                        </View>
-                      );
-                    }
-                    if (b.type === "tool") {
-                      return (
-                        <View
-                          style={{
-                            ...row,
-                            justifyContent: "space-between",
-                            gap: space[8],
-                            paddingVertical: space[4],
-                            paddingHorizontal: space[8],
-                            borderRadius: radius.sm,
-                            ...nextElevation(c()).surfaceStyle,
-                          }}
-                        >
-                          <NextText
-                            variant="caption"
-                            tone="mutedInk"
-                            mono
-                            lines={1}
-                          >
-                            {b.name}
-                          </NextText>
-                          <NextText
-                            variant="caption"
-                            tone={b.status === "failed" ? "red" : "green"}
-                            mono
-                          >
-                            {b.status}
-                          </NextText>
-                        </View>
-                      );
-                    }
-                    return (
-                      <NextText variant="caption" tone="muted" mono>
-                        {b.type}
-                      </NextText>
-                    );
-                  }}
-                </Each>
-              </View>
-            </View>
-          </If>
-        </If>
-      </View>
-    </Modal>
   );
 }
 
@@ -894,7 +655,7 @@ function MemberCard(props: {
               <View
                 testID={`next-member-menu-${props.member.agentId}`}
                 role="button"
-                accessibilityLabel={`${name()} actions`}
+                accessibilityLabel={uiText("memberActions", { name: name() })}
                 accessibilityState={{ expanded: props.menuOpen }}
                 hoverStyle={{ backgroundColor: c().selected }}
                 focusVisibleStyle={focusRing(c())}
@@ -1183,7 +944,9 @@ export function NextMembersTab(props: {
   const c = colors();
   const text = useText();
   const openMenuAgentId = signal<string | undefined>(undefined);
-  const inspectingMember = signal<MemberView | undefined>(undefined);
+  const inspectingAgentId = signal<string | undefined>(undefined);
+  const inspectingMember = () =>
+    props.members.find((m) => m.agentId === inspectingAgentId());
   const inviting = signal(false);
   const removingAgentId = signal<string | undefined>(undefined);
   const agentsLoad = useLoadState({ targets: () => ["agents"] });
@@ -1304,7 +1067,7 @@ export function NextMembersTab(props: {
                 openMenuAgentId.set(next ? mem().agentId : undefined)
               }
               onCloseMenu={() => openMenuAgentId.set(undefined)}
-              onInspect={() => inspectingMember.set(mem())}
+              onInspect={() => inspectingAgentId.set(mem().agentId)}
               onRequestRemove={() => removingAgentId.set(mem().agentId)}
               onOpenTask={props.onOpenTask}
             />
@@ -1384,7 +1147,7 @@ export function NextMembersTab(props: {
         {(member) => (
           <MemberInspectModal
             member={member()}
-            onClose={() => inspectingMember.set(undefined)}
+            onClose={() => inspectingAgentId.set(undefined)}
           />
         )}
       </If>

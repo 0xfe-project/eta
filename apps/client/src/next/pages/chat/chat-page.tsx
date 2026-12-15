@@ -36,13 +36,19 @@ import {
   collectPendingChatDecisions,
   filterOffScreenDecisions,
 } from "../../../shared/chat-decisions";
+import { findRetryPromptSource } from "../../../shared/chat-message-helpers";
 import {
   visibleQueueMessages,
   visibleTimelineRows,
 } from "../../../shared/chat-timeline";
 import { openComposerDraft } from "../../../shared/composer-draft";
 import { createDismissable } from "../../../shared/dismissable";
-import { latestWindow, paged, shownRows } from "../../../shared/history-window";
+import {
+  latestWindow,
+  paged,
+  pagingEdges,
+  shownRows,
+} from "../../../shared/history-window";
 import { keptMessages } from "../../../shared/kept-messages";
 import {
   rightTabOrder,
@@ -323,7 +329,10 @@ export function NextChatPage(props: {
   const inviteOpen = signal(false);
   const windowState = signal<HistoryWindow>(latestWindow);
   const pagingJump = signal(false);
+  const loadingOlder = signal(false);
+  const loadingNewer = signal(false);
   const exhaustedHistory = signal(false);
+  const scrollToEndToken = signal(0);
   const scrollRequest = signal<
     | { token: number; messageId?: string; seq?: number; cardKey?: string }
     | undefined
@@ -331,7 +340,7 @@ export function NextChatPage(props: {
   const editingDraft = signal<
     { draft: MessageView; mode: "edit" | "preview" } | undefined
   >(undefined);
-  const fileDraft = signal<
+  const composerDraft = signal<
     { conversationId: string; text: string } | undefined
   >(undefined);
   const quote = signal<{ conversationId: string; text: string } | undefined>(
@@ -361,10 +370,12 @@ export function NextChatPage(props: {
       inviteOpen.set(false);
       windowState.set(latestWindow);
       pagingJump.set(false);
+      loadingOlder.set(false);
+      loadingNewer.set(false);
       exhaustedHistory.set(false);
       scrollRequest.set(undefined);
       editingDraft.set(undefined);
-      fileDraft.set(undefined);
+      composerDraft.set(undefined);
       quote.set(undefined);
       settledMessages.set({});
       hadTimeline = false;
@@ -678,15 +689,106 @@ export function NextChatPage(props: {
     }
   }
 
+  const hasOlderHistory = () =>
+    !historyExhausted() &&
+    Boolean(windowState().hasOlder ?? timeline()?.hasMore);
+
+  async function loadOlderHistory() {
+    const convId = props.conversationId;
+    if (!convId || loadingOlder() || pagingJump() || !hasOlderHistory()) return;
+    const currentWindow = windowState();
+    const currentRows = shownRows(currentWindow, timeline()?.messages ?? []);
+    const beforeSeq = currentRows[0]?.seq;
+    if (beforeSeq === undefined) {
+      exhaustedHistory.set(true);
+      return;
+    }
+    loadingOlder.set(true);
+    try {
+      const page = await host.action(() =>
+        host.call<HistoryResult>("conversations", "history", {
+          conversationId: convId,
+          beforeSeq,
+        }),
+      );
+      if (!page || props.conversationId !== convId) return;
+      visibleMessageIds.set(undefined);
+      windowState.set(
+        paged(currentWindow, page, timeline()?.messages ?? [], {
+          toward: "before",
+        }),
+      );
+      if (!page.hasMore || page.messages.length === 0) {
+        exhaustedHistory.set(true);
+      }
+    } finally {
+      if (props.conversationId === convId) {
+        loadingOlder.set(false);
+      }
+    }
+  }
+
+  async function loadNewerHistory() {
+    const convId = props.conversationId;
+    const currentWindow = windowState();
+    if (!convId || !currentWindow.detached || loadingNewer() || pagingJump()) {
+      return;
+    }
+    const { afterSeq } = pagingEdges(currentWindow);
+    loadingNewer.set(true);
+    try {
+      const page = await host.action(() =>
+        host.call<HistoryResult>("conversations", "history", {
+          conversationId: convId,
+          afterSeq,
+        }),
+      );
+      if (!page || props.conversationId !== convId) return;
+      visibleMessageIds.set(undefined);
+      windowState.set(
+        paged(currentWindow, page, timeline()?.messages ?? [], {
+          toward: "after",
+        }),
+      );
+    } finally {
+      if (props.conversationId === convId) {
+        loadingNewer.set(false);
+      }
+    }
+  }
+
   function returnToLatest() {
     visibleMessageIds.set(undefined);
     windowState.set(latestWindow);
     exhaustedHistory.set(false);
+    scrollToEndToken.update((n) => n + 1);
     const latest = timeline()?.messages.at(-1);
     if (latest) {
       jumpToken += 1;
       scrollRequest.set({ token: jumpToken, messageId: latest.id });
     }
+  }
+
+  function retryReply(reply: MessageView) {
+    const convId = props.conversationId;
+    if (!convId) return;
+    const source = findRetryPromptSource(messages(), reply);
+    if (!source?.text.trim()) return;
+    if (windowState().detached) {
+      visibleMessageIds.set(undefined);
+      windowState.set(latestWindow);
+      exhaustedHistory.set(false);
+    }
+    scrollToEndToken.update((n) => n + 1);
+    void host.action(() =>
+      host.call("conversations", "send", {
+        conversationId: convId,
+        clientId: crypto.randomUUID(),
+        text: source.text,
+        mode: "queue",
+        mentions: reply.agentId ? [reply.agentId] : source.mentions,
+      }),
+    );
   }
 
   effect(() => {
@@ -752,7 +854,7 @@ export function NextChatPage(props: {
       }
       onOpenCaptain={props.onNavigateCaptain}
       onMentionFile={(path) =>
-        fileDraft.set({
+        composerDraft.set({
           conversationId: props.conversationId,
           text: `@${path} `,
         })
@@ -934,6 +1036,23 @@ export function NextChatPage(props: {
               members={members()}
               load={convLoad}
               historyExhausted={historyExhausted()}
+              hasOlder={hasOlderHistory()}
+              loadingOlder={loadingOlder()}
+              onLoadOlder={() => void loadOlderHistory()}
+              detached={windowState().detached}
+              loadingNewer={loadingNewer()}
+              onLoadNewer={() => void loadNewerHistory()}
+              scrollToEndToken={scrollToEndToken()}
+              onReturnToLatest={returnToLatest}
+              onRetryReply={
+                host.state().status === "open" ? retryReply : undefined
+              }
+              onWidgetDraft={(draftText) =>
+                composerDraft.set({
+                  conversationId: props.conversationId,
+                  text: draftText,
+                })
+              }
               scrollRequest={scrollRequest()}
               onOpenArtifact={(artifact, version) =>
                 previewArtifact.set({ artifact, version })
@@ -986,7 +1105,7 @@ export function NextChatPage(props: {
               }}
               held={queued()}
               sending={queuing()}
-              widgetDraft={fileDraft()}
+              widgetDraft={composerDraft()}
               quote={quote()}
               disabled={!props.conversationId}
             />

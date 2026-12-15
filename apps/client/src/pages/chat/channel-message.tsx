@@ -9,40 +9,12 @@ import { colors, Label, row } from "../../components";
 import { chatText, shownFiles } from "../../components/eta-editor";
 import { avatar, border, space, weight } from "../../components/tokens";
 import { useHost } from "../../services/host";
+import { channelMessageParts } from "../../shared/channel-message";
 import { channelMarkOf } from "../../shared/chat-timeline";
 import { replyBlockGap } from "./message";
 import { accountName, senderName, SocialFace } from "./social-face";
 
 export { channelMarkOf };
-
-/**
- * The host writes the text as a quoted header line (platform, channel, sender, a note that it is
- * external), an empty line, then the sender's words. The header is the host's, the body is not:
- * they are drawn apart. A text without that header gets a header from `data.channel`. The sender's id
- * is not drawn: when the platform gave nothing but the id as the name (what WeChat gives), the header's
- * closing ` · from <id>` is cut, and only there, so the body is left as written. A header the host wrote
- * before it stopped adding ` (id …)` is drawn as it was written.
- */
-function partsOf(text: string, mark: ChannelMessageMark) {
-  const end = text.indexOf("\n\n");
-  if (text.startsWith("> ") && end !== -1)
-    return {
-      source: withoutId(text.slice(2, end), mark),
-      body: text.slice(end + 2),
-    };
-  return {
-    source:
-      mark.senderName === mark.senderId
-        ? mark.platform
-        : `${mark.platform} · ${mark.senderName}`,
-    body: text,
-  };
-}
-
-function withoutId(source: string, mark: ChannelMessageMark): string {
-  const tail = ` · from ${mark.senderId}`;
-  return source.endsWith(tail) ? source.slice(0, -tail.length) : source;
-}
 
 /**
  * A message from a chat platform, in the conversation it was written into, laid out as an agent's
@@ -62,7 +34,7 @@ export function ChannelMessage(props: {
 }) {
   const c = colors();
   const host = useHost();
-  const parts = () => partsOf(props.item.text, props.mark);
+  const parts = () => channelMessageParts(props.item.text, props.mark);
   const name = () => {
     const { channelId, platform, senderId } = props.mark;
     const written = props.mark.senderName;

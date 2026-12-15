@@ -3,6 +3,8 @@ import type {
   AttachmentView,
   BoardTaskView,
   CaptainOperationView,
+  ChannelMessageMark,
+  ChannelView,
   InteractionView,
   MemberView,
   MessageView,
@@ -33,9 +35,11 @@ import { mentionLabel } from "@eta/client-contracts/composer-target";
 import {
   batch,
   cleanup,
+  Clipboard,
   computed,
   context,
   effect,
+  Image,
   List,
   Overlay,
   platform,
@@ -51,6 +55,13 @@ import { chatMaxWidth } from "../../../shared/appearance-types";
 import { isBrowserPickerModifier } from "../../../shared/browsers";
 import { reviewItemsOf } from "../../../shared/captain-review";
 import {
+  channelAccountName,
+  channelMessageParts,
+  channelSenderName,
+  channelSenderProfile,
+  PLATFORM_LOGO_SOURCES,
+} from "../../../shared/channel-message";
+import {
   findStreamEntryIndex,
   operationForProposalMessage,
   unattachedConversationProposals,
@@ -63,6 +74,15 @@ import {
   taskExecutorId,
   taskStatusLabel,
 } from "../../../shared/chat-helpers";
+import {
+  failedReplyDetails,
+  sameFailureAsNext,
+} from "../../../shared/chat-message-helpers";
+import {
+  hasNewAppendedUserMessage,
+  isAwayFromBottom,
+  shouldAutoLoadOlder,
+} from "../../../shared/chat-scroll";
 import {
   channelMarkOf,
   filterTimelineMessages,
@@ -84,6 +104,7 @@ import {
 } from "../../../shared/process-helpers";
 import { animateFollow, wheelScroll } from "../../../shared/scroll-follow";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
+import { showToast } from "../../../shared/toast-store";
 import {
   border,
   control,
@@ -92,6 +113,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
+import { widgetFrom } from "../../../shared/widget/widget-core";
 import {
   KubaiIcon,
   NextEmptyState,
@@ -111,6 +133,7 @@ import {
   NextProcessWindow,
   NextSpinner,
 } from "./process-step";
+import { NextWidgetCard } from "./widget-card";
 
 // design-value: concept v73 .att-tile fixed height is 102px for equal-height horizontal cards
 const attachmentTileHeight = 102;
@@ -127,6 +150,7 @@ const EMPTY_ADDITIONS: MessageView[] = [];
 const processWindowHeight = 176;
 // design-value: centered system notice max width matching legacy noticeWidth (560px)
 const noticeMaxWidth = 560;
+const autoLoadScrollThreshold = 120;
 
 function attachedFiles(message: MessageView): AttachmentView[] {
   return Array.isArray(message.data?.attachments)
@@ -614,10 +638,149 @@ function AttachmentTile(props: {
   );
 }
 
+function MessageCopyButton(props: { messageId: string; text: string }) {
+  const c = colors();
+  const copied = signal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(timer));
+
+  return (
+    <View
+      testID={`next-copy-btn-${props.messageId}`}
+      role="button"
+      accessibilityLabel={uiText("copyAction")}
+      onPress={() => {
+        if (!props.text) return;
+        void Clipboard.writeText(props.text)
+          .then(() => {
+            copied.set(true);
+            clearTimeout(timer);
+            timer = setTimeout(() => copied.set(false), 1500);
+            showToast({ title: uiText("copied") });
+          })
+          .catch(() => undefined);
+      }}
+      hoverStyle={{ backgroundColor: c().selected }}
+      focusVisibleStyle={focusRing(c())}
+      style={{
+        height: messageAvatarSize,
+        paddingHorizontal: space[4],
+        borderRadius: radius.sm,
+        ...row,
+        gap: space[4],
+        flexShrink: 0,
+        cursor: "pointer",
+      }}
+    >
+      <KubaiIcon name={copied() ? "check" : "copy"} sm tone="muted" />
+      <NextText variant="caption" tone={copied() ? "green" : "muted"}>
+        {copied() ? uiText("copied") : uiText("copyAction")}
+      </NextText>
+    </View>
+  );
+}
+
+function NextChannelMessageRow(props: {
+  message: MessageView;
+  mark: ChannelMessageMark;
+  onQuote?: (conversationId: string, text: string) => void;
+}) {
+  const host = useHost();
+  const c = colors();
+  const parts = () => channelMessageParts(props.message.text ?? "", props.mark);
+  const photo = () =>
+    channelSenderProfile(
+      host,
+      props.mark.channelId,
+      props.mark.platform,
+      props.mark.senderId,
+    )()?.image ?? null;
+  const sender = () => {
+    const { channelId, platform: plat, senderId, senderName } = props.mark;
+    const written =
+      senderName === "" || senderName === senderId ? undefined : senderName;
+    const given = host
+      .list<ChannelView>("channels")
+      .find((item) => item.id === channelId)?.senderNames[senderId];
+    return channelSenderName(
+      host,
+      channelId,
+      plat,
+      senderId,
+      written,
+      given,
+      channelAccountName(plat),
+    );
+  };
+
+  return (
+    <View
+      testID={`next-channel-message-${props.message.id}`}
+      style={{ gap: space[8] }}
+    >
+      <View
+        style={{
+          ...row,
+          justifyContent: "space-between",
+          gap: space[8],
+        }}
+      >
+        <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+          <Image
+            testID={`next-channel-face-${props.message.id}`}
+            src={photo() ?? PLATFORM_LOGO_SOURCES[props.mark.platform]}
+            fadeDuration={0}
+            style={{
+              width: messageAvatarSize,
+              height: messageAvatarSize,
+              borderRadius: radius.pill,
+              flexShrink: 0,
+            }}
+          />
+          <NextText variant="small" weight={weight.strong} lines={1}>
+            {sender()}
+          </NextText>
+        </View>
+        <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+          <NextText variant="caption" tone="faint" mono tabular>
+            {messageTime(props.message.createdAt, false)}
+          </NextText>
+        </View>
+      </View>
+      <View
+        testID="next-channel-message-marker"
+        style={{
+          paddingLeft: space[12],
+          borderLeftWidth: border.thick,
+          borderLeftColor: c().strong,
+        }}
+      >
+        <NextText variant="caption" tone="muted" weight={weight.strong}>
+          {parts().source}
+        </NextText>
+      </View>
+      <If when={parts().body.trim() !== ""}>
+        <NextMarkdown
+          text={{
+            text: parts().body,
+            files: attachedFiles(props.message),
+          }}
+        />
+      </If>
+      <If when={parts().body.trim() !== ""}>
+        <View style={{ ...row, gap: space[8] }}>
+          <MessageCopyButton messageId={props.message.id} text={parts().body} />
+        </View>
+      </If>
+    </View>
+  );
+}
+
 function AgentMessageRow(props: {
   message: MessageView;
   members: MemberView[];
   hideBody?: boolean;
+  sameFailureAsNext?: boolean;
   mentionRefs: MentionRef[];
   attachments: ResolvedAttachment[];
   questions: InteractionView[];
@@ -629,6 +792,8 @@ function AgentMessageRow(props: {
   onOpenTask: (taskId: string) => void;
   onEditDraft?: (draft: MessageView, initialMode: "edit" | "preview") => void;
   onMessageUpdated?: (message: MessageView) => void;
+  onRetryReply?: (message: MessageView) => void;
+  onWidgetDraft?: (text: string) => void;
   onSelectionChange?: (
     event: TextSelection,
     reply: ViewRef | undefined,
@@ -641,6 +806,7 @@ function AgentMessageRow(props: {
   const processOpen = signal(false);
   const processCollapsed = signal(false);
   const stopping = signal(false);
+  const rawFailureOpen = signal(false);
   let replyRef: ViewRef | undefined;
 
   let previousId: string | undefined;
@@ -650,6 +816,7 @@ function AgentMessageRow(props: {
       processOpen.set(false);
       processCollapsed.set(false);
       stopping.set(false);
+      rawFailureOpen.set(false);
     }
     previousId = id;
   });
@@ -699,12 +866,29 @@ function AgentMessageRow(props: {
     uiText(stepCount() === 1 ? "oneProcessStep" : "processStepCount", {
       count: stepCount(),
     });
+  const widgets = () =>
+    props.hideBody
+      ? []
+      : steps().flatMap((step) => {
+          const widget = widgetFrom(step);
+          return widget ? [widget] : [];
+        });
+  const failedDetails = () =>
+    failedReplyDetails(props.message, Boolean(props.sameFailureAsNext));
   const showAnswer = () =>
     !props.hideBody &&
     !active() &&
     props.message.status !== "failed" &&
     ((props.message.text ?? "").trim() !== "" ||
       attachedFiles(props.message).length > 0);
+  const canCopyAnswer = () =>
+    !active() &&
+    props.message.status !== "failed" &&
+    (props.message.text ?? "").trim() !== "";
+  const canRetryCompleted = () =>
+    !active() &&
+    props.message.status !== "failed" &&
+    Boolean(props.onRetryReply);
 
   return (
     <View style={{ gap: space[8] }}>
@@ -738,6 +922,36 @@ function AgentMessageRow(props: {
         </View>
         <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
           {props.insertAction}
+          <If when={canCopyAnswer()}>
+            <MessageCopyButton
+              messageId={props.message.id}
+              text={props.message.text ?? ""}
+            />
+          </If>
+          <If when={canRetryCompleted()}>
+            <View
+              testID={`next-retry-btn-${props.message.id}`}
+              role="button"
+              accessibilityLabel={uiText("retry")}
+              onPress={() => props.onRetryReply?.(props.message)}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                height: messageAvatarSize,
+                paddingHorizontal: space[4],
+                borderRadius: radius.sm,
+                ...row,
+                gap: space[4],
+                flexShrink: 0,
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon name="refresh" sm tone="muted" />
+              <NextText variant="caption" tone="muted">
+                {uiText("retry")}
+              </NextText>
+            </View>
+          </If>
           <NextText variant="caption" tone="faint" mono tabular>
             {messageTime(props.message.createdAt, false)}
           </NextText>
@@ -965,16 +1179,99 @@ function AgentMessageRow(props: {
 
       <If when={props.message.status === "failed"}>
         <View
+          testID={`next-failed-reply-${props.message.id}`}
           style={{
             paddingVertical: space[8],
             paddingHorizontal: space[12],
             borderRadius: radius.md,
             backgroundColor: c().redFill,
+            gap: space[8],
           }}
         >
-          <NextText variant="small" tone="red">
-            {props.message.text || uiText("runGenericFailure")}
-          </NextText>
+          <View style={{ ...row, gap: space[8], alignItems: "flex-start" }}>
+            <KubaiIcon name="warning" sm tone="red" />
+            <NextText
+              variant="small"
+              tone="red"
+              style={{ flex: 1, minWidth: 0 }}
+            >
+              {failedDetails().summary}
+            </NextText>
+          </View>
+          <If when={failedDetails().rawDetail}>
+            {(rawDetail) => (
+              <View style={{ gap: space[4] }}>
+                <View
+                  testID={`next-failed-raw-toggle-${props.message.id}`}
+                  role="button"
+                  accessibilityLabel={uiText("reviewRawDetails")}
+                  accessibilityState={{ expanded: rawFailureOpen() }}
+                  onPress={() => rawFailureOpen.update((v) => !v)}
+                  hoverStyle={{ opacity: opacity.muted }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    alignSelf: "flex-start",
+                    cursor: "pointer",
+                  }}
+                >
+                  <KubaiIcon
+                    name={rawFailureOpen() ? "down" : "right"}
+                    sm
+                    tone="muted"
+                  />
+                  <NextText
+                    variant="caption"
+                    tone="muted"
+                    weight={weight.medium}
+                  >
+                    {uiText("reviewRawDetails")}
+                  </NextText>
+                </View>
+                <If when={rawFailureOpen()}>
+                  <View
+                    testID={`next-failed-raw-${props.message.id}`}
+                    style={{
+                      padding: space[8],
+                      borderRadius: radius.sm,
+                      ...nextElevation(c()).surfaceStyle,
+                    }}
+                  >
+                    <NextText variant="caption" tone="mutedInk" mono>
+                      {rawDetail()}
+                    </NextText>
+                  </View>
+                </If>
+              </View>
+            )}
+          </If>
+          <If when={props.onRetryReply}>
+            <View style={{ ...row, gap: space[8] }}>
+              <View
+                testID={`next-retry-btn-${props.message.id}`}
+                role="button"
+                accessibilityLabel={uiText("retry")}
+                onPress={() => props.onRetryReply?.(props.message)}
+                hoverStyle={{ backgroundColor: c().selected }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  height: control.sm,
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.sm,
+                  ...nextElevation(c()).cardStyle,
+                  ...row,
+                  gap: space[4],
+                  cursor: "pointer",
+                }}
+              >
+                <KubaiIcon name="refresh" sm tone="blue" />
+                <NextText variant="caption" tone="ink" weight={weight.medium}>
+                  {uiText("retry")}
+                </NextText>
+              </View>
+            </View>
+          </If>
         </View>
       </If>
 
@@ -1001,6 +1298,16 @@ function AgentMessageRow(props: {
                 : undefined
             }
           />
+        </View>
+      </If>
+
+      <If when={widgets().length > 0}>
+        <View style={{ gap: space[8] }}>
+          <Each of={widgets()} key={(w) => w.id}>
+            {(widget) => (
+              <NextWidgetCard value={widget()} onDraft={props.onWidgetDraft} />
+            )}
+          </Each>
         </View>
       </If>
 
@@ -1193,6 +1500,16 @@ export function NextMessageStream(props: {
   members?: MemberView[];
   load?: LoadState;
   historyExhausted?: boolean;
+  hasOlder?: boolean;
+  loadingOlder?: boolean;
+  onLoadOlder?: () => void;
+  detached?: boolean;
+  loadingNewer?: boolean;
+  onLoadNewer?: () => void;
+  scrollToEndToken?: number;
+  onReturnToLatest?: () => void;
+  onRetryReply?: (message: MessageView) => void;
+  onWidgetDraft?: (text: string) => void;
   scrollRequest?: {
     token: number;
     messageId?: string;
@@ -1214,12 +1531,17 @@ export function NextMessageStream(props: {
   let listRef: ListRef | undefined;
   let lastConv = props.conversationId;
   let lastCount = 0;
+  let lastTailId: string | undefined;
   let shownUserMsgId: string | undefined;
   let appliedScrollToken = 0;
+  let appliedEndToken = props.scrollToEndToken ?? 0;
+  let lastOffsetY = 0;
+  let armedAutoLoad = false;
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
   let scrollSettleTimer: ReturnType<typeof setTimeout> | undefined;
   let initialEndTimer: ReturnType<typeof setTimeout> | undefined;
 
+  const awayFromBottom = signal(false);
   const highlighted = signal<
     { cardKey?: string; messageId?: string } | undefined
   >(undefined);
@@ -1445,14 +1767,19 @@ export function NextMessageStream(props: {
     if (props.conversationId !== lastConv) {
       lastConv = props.conversationId;
       lastCount = 0;
+      lastTailId = undefined;
       shownUserMsgId = undefined;
       appliedScrollToken = 0;
+      lastOffsetY = 0;
+      armedAutoLoad = false;
+      awayFromBottom.set(false);
       highlighted.set(undefined);
       quoteSelection.dismiss();
     }
     const msgs = visibleMessages();
     if (msgs.length === 0) {
       lastCount = 0;
+      lastTailId = undefined;
       return;
     }
     const pendingJump = Boolean(
@@ -1460,29 +1787,38 @@ export function NextMessageStream(props: {
     );
     if (lastCount === 0) {
       lastCount = msgs.length;
+      lastTailId = msgs.at(-1)?.id;
       if (!pendingJump) {
         clearTimeout(initialEndTimer);
-        initialEndTimer = setTimeout(
-          () => listRef?.scrollToEnd({ animated: false }),
-          0,
-        );
+        initialEndTimer = setTimeout(() => {
+          listRef?.scrollToEnd({ animated: false });
+          armedAutoLoad = true;
+        }, 0);
       }
       return;
     }
-    if (msgs.length > lastCount) {
-      const addedUser = msgs
-        .slice(lastCount)
-        .findLast((m) => m.author === "user");
-      if (addedUser && addedUser.id !== shownUserMsgId) {
-        shownUserMsgId = addedUser.id;
-        setTimeout(
-          () =>
-            listRef?.scrollToEnd({ animated: animateFollow(reduceMotion()) }),
-          0,
-        );
-      }
+    const addedUser = hasNewAppendedUserMessage(lastTailId, lastCount, msgs);
+    if (addedUser && addedUser.id !== shownUserMsgId) {
+      shownUserMsgId = addedUser.id;
+      awayFromBottom.set(false);
+      setTimeout(
+        () => listRef?.scrollToEnd({ animated: animateFollow(reduceMotion()) }),
+        0,
+      );
     }
     lastCount = msgs.length;
+    lastTailId = msgs.at(-1)?.id;
+  });
+
+  effect(() => {
+    const token = props.scrollToEndToken ?? 0;
+    if (token === appliedEndToken) return;
+    appliedEndToken = token;
+    awayFromBottom.set(false);
+    setTimeout(
+      () => listRef?.scrollToEnd({ animated: animateFollow(reduceMotion()) }),
+      0,
+    );
   });
 
   effect(() => {
@@ -1712,6 +2048,14 @@ export function NextMessageStream(props: {
     return out;
   }
 
+  const sameFailures = computed(() => sameFailureAsNext(indexed().rows));
+
+  function handleJumpToLatest() {
+    awayFromBottom.set(false);
+    props.onReturnToLatest?.();
+    listRef?.scrollToEnd({ animated: animateFollow(reduceMotion()) });
+  }
+
   return (
     <View style={{ flex: 1, minHeight: 0, position: "relative" }}>
       <List
@@ -1723,14 +2067,111 @@ export function NextMessageStream(props: {
         each={streamModel().entries}
         keyExtractor={(entry) => entry.primary.id}
         initialScrollAtEnd
-        maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 2 }}
+        maintainVisibleContentPosition={
+          props.detached ? undefined : { autoscrollToBottomThreshold: 2 }
+        }
         // design-value: a virtual list's first guess at a row's height, not a drawn size
         estimatedItemSize={134}
-        scrollEventThrottle={onWindows ? 16 : undefined}
+        scrollEventThrottle={16}
         onScroll={(event) => {
           quoteSelection.dismiss();
           if (onWindows) glide.onScroll(event);
+          const scrolledUp = event.offset.y < lastOffsetY;
+          if (
+            event.contentSize.height > event.size.height &&
+            event.offset.y > autoLoadScrollThreshold
+          ) {
+            armedAutoLoad = true;
+          }
+          lastOffsetY = event.offset.y;
+          awayFromBottom.set(
+            isAwayFromBottom(
+              event.offset.y,
+              event.size.height,
+              event.contentSize.height,
+            ),
+          );
+          if (
+            armedAutoLoad &&
+            scrolledUp &&
+            shouldAutoLoadOlder(
+              event.offset.y,
+              event.contentSize.height,
+              event.size.height,
+              Boolean(props.hasOlder),
+              Boolean(props.loadingOlder),
+              autoLoadScrollThreshold,
+            )
+          ) {
+            props.onLoadOlder?.();
+          }
         }}
+        header={() => (
+          <If when={props.hasOlder}>
+            <View style={{ alignItems: "center", paddingBottom: space[4] }}>
+              <View
+                testID="next-load-earlier-btn"
+                role="button"
+                accessibilityLabel={uiText("loadEarlierMessages")}
+                accessibilityState={{ busy: Boolean(props.loadingOlder) }}
+                onPress={() => {
+                  if (!props.loadingOlder) props.onLoadOlder?.();
+                }}
+                hoverStyle={{ backgroundColor: c().selected }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  gap: space[8],
+                  paddingVertical: space[4],
+                  paddingHorizontal: space[12],
+                  borderRadius: radius.pill,
+                  ...nextElevation(c()).surfaceStyle,
+                  cursor: props.loadingOlder ? "default" : "pointer",
+                }}
+              >
+                <If when={props.loadingOlder}>
+                  <NextSpinner />
+                </If>
+                <NextText variant="caption" tone="muted" weight={weight.medium}>
+                  {uiText("loadEarlierMessages")}
+                </NextText>
+              </View>
+            </View>
+          </If>
+        )}
+        footer={() => (
+          <If when={props.detached}>
+            <View style={{ alignItems: "center", paddingTop: space[4] }}>
+              <View
+                testID="next-load-later-btn"
+                role="button"
+                accessibilityLabel={uiText("loadLaterMessages")}
+                accessibilityState={{ busy: Boolean(props.loadingNewer) }}
+                onPress={() => {
+                  if (!props.loadingNewer) props.onLoadNewer?.();
+                }}
+                hoverStyle={{ backgroundColor: c().selected }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  gap: space[8],
+                  paddingVertical: space[4],
+                  paddingHorizontal: space[12],
+                  borderRadius: radius.pill,
+                  ...nextElevation(c()).surfaceStyle,
+                  cursor: props.loadingNewer ? "default" : "pointer",
+                }}
+              >
+                <If when={props.loadingNewer}>
+                  <NextSpinner />
+                </If>
+                <NextText variant="caption" tone="muted" weight={weight.medium}>
+                  {uiText("loadLaterMessages")}
+                </NextText>
+              </View>
+            </View>
+          </If>
+        )}
         onViewableItemsChange={({ viewableItems }) => {
           if (!props.onVisibleMessageIds) return;
           const convId = props.conversationId;
@@ -1834,79 +2275,122 @@ export function NextMessageStream(props: {
                             when={isNotice()}
                             else={
                               <If
-                                when={isUser()}
+                                when={channelMarkOf(msg())}
                                 else={
-                                  <AgentMessageRow
-                                    message={msg()}
-                                    members={props.members ?? []}
-                                    hideBody={entry().cardOnly}
-                                    mentionRefs={mentionRefs()}
-                                    attachments={resolveGroupAttachments(
-                                      entry().cardMessages,
-                                    )}
-                                    questions={
-                                      questionsByReplyId().get(msg().id) ?? []
+                                  <If
+                                    when={isUser()}
+                                    else={
+                                      <AgentMessageRow
+                                        message={msg()}
+                                        members={props.members ?? []}
+                                        hideBody={entry().cardOnly}
+                                        sameFailureAsNext={sameFailures().has(
+                                          msg().id,
+                                        )}
+                                        mentionRefs={mentionRefs()}
+                                        attachments={resolveGroupAttachments(
+                                          entry().cardMessages,
+                                        )}
+                                        questions={
+                                          questionsByReplyId().get(msg().id) ??
+                                          []
+                                        }
+                                        isCardHighlighted={isCardHighlighted}
+                                        highlightedMessage={
+                                          isMessageHighlighted(msg().id) &&
+                                          !highlighted()?.cardKey
+                                        }
+                                        insertAction={renderInsertTrigger(
+                                          "end",
+                                        )}
+                                        additions={additionsOf(msg().id)}
+                                        onOpenArtifact={props.onOpenArtifact}
+                                        onOpenTask={props.onOpenTask}
+                                        onEditDraft={props.onEditDraft}
+                                        onMessageUpdated={
+                                          props.onMessageUpdated
+                                        }
+                                        onRetryReply={props.onRetryReply}
+                                        onWidgetDraft={props.onWidgetDraft}
+                                        onSelectionChange={
+                                          props.onQuote
+                                            ? (event, reply) =>
+                                                quoteSelection.select(
+                                                  msg(),
+                                                  event,
+                                                  reply,
+                                                )
+                                            : undefined
+                                        }
+                                      />
                                     }
-                                    isCardHighlighted={isCardHighlighted}
-                                    highlightedMessage={
-                                      isMessageHighlighted(msg().id) &&
-                                      !highlighted()?.cardKey
-                                    }
-                                    insertAction={renderInsertTrigger("end")}
-                                    additions={additionsOf(msg().id)}
-                                    onOpenArtifact={props.onOpenArtifact}
-                                    onOpenTask={props.onOpenTask}
-                                    onEditDraft={props.onEditDraft}
-                                    onMessageUpdated={props.onMessageUpdated}
-                                    onSelectionChange={
-                                      props.onQuote
-                                        ? (event, reply) =>
-                                            quoteSelection.select(
-                                              msg(),
-                                              event,
-                                              reply,
-                                            )
-                                        : undefined
-                                    }
-                                  />
+                                  >
+                                    <View
+                                      style={{
+                                        alignItems: "flex-end",
+                                        gap: space[4],
+                                      }}
+                                    >
+                                      <View
+                                        style={{
+                                          ...row,
+                                          alignItems: "flex-end",
+                                          justifyContent: "flex-end",
+                                          gap: space[4],
+                                          width: "100%",
+                                        }}
+                                      >
+                                        <If
+                                          when={
+                                            (msg().text ?? "").trim() !== ""
+                                          }
+                                        >
+                                          <MessageCopyButton
+                                            messageId={msg().id}
+                                            text={msg().text ?? ""}
+                                          />
+                                        </If>
+                                        <View
+                                          testID={`next-user-bubble-${msg().id}`}
+                                          style={{
+                                            ...nextElevation(c()).surfaceStyle,
+                                            paddingVertical: space[8],
+                                            paddingHorizontal: space[12],
+                                            borderRadius: radius.lg,
+                                            maxWidth: userBubbleMaxWidth,
+                                          }}
+                                        >
+                                          <NextMarkdown
+                                            text={{
+                                              text: msg().text ?? "",
+                                              blocks: pasteBlocksOf(
+                                                msg().data ?? {},
+                                                msg().text ?? "",
+                                              ),
+                                              mentions: mentionRefs(),
+                                              files: attachedFiles(msg()),
+                                            }}
+                                          />
+                                          <NextInsertedAdditions
+                                            inline
+                                            additions={additionsOf(msg().id)}
+                                            mentionRefs={mentionRefs()}
+                                            attachedFiles={attachedFiles}
+                                          />
+                                        </View>
+                                      </View>
+                                      {renderInsertTrigger("end")}
+                                    </View>
+                                  </If>
                                 }
                               >
-                                <View
-                                  style={{
-                                    alignItems: "flex-end",
-                                    gap: space[4],
-                                  }}
-                                >
-                                  <View
-                                    testID={`next-user-bubble-${msg().id}`}
-                                    style={{
-                                      ...nextElevation(c()).surfaceStyle,
-                                      paddingVertical: space[8],
-                                      paddingHorizontal: space[12],
-                                      borderRadius: radius.lg,
-                                      maxWidth: userBubbleMaxWidth,
-                                    }}
-                                  >
-                                    <NextMarkdown
-                                      text={{
-                                        text: msg().text ?? "",
-                                        blocks: pasteBlocksOf(
-                                          msg().data ?? {},
-                                          msg().text ?? "",
-                                        ),
-                                        mentions: mentionRefs(),
-                                        files: attachedFiles(msg()),
-                                      }}
-                                    />
-                                    <NextInsertedAdditions
-                                      inline
-                                      additions={additionsOf(msg().id)}
-                                      mentionRefs={mentionRefs()}
-                                      attachedFiles={attachedFiles}
-                                    />
-                                  </View>
-                                  {renderInsertTrigger("end")}
-                                </View>
+                                {(mark) => (
+                                  <NextChannelMessageRow
+                                    message={msg()}
+                                    mark={mark()}
+                                    onQuote={props.onQuote}
+                                  />
+                                )}
                               </If>
                             }
                           >
@@ -1980,6 +2464,42 @@ export function NextMessageStream(props: {
           );
         }}
       </List>
+      <If when={awayFromBottom() || Boolean(props.detached)}>
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: space[12],
+            alignItems: "center",
+            pointerEvents: "box-none",
+          }}
+        >
+          <View
+            testID="next-jump-to-latest-btn"
+            role="button"
+            accessibilityLabel={uiText("jumpToLatest")}
+            onPress={handleJumpToLatest}
+            hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              height: control.md,
+              paddingHorizontal: space[12],
+              borderRadius: radius.pill,
+              ...nextElevation(c()).cardStyle,
+              ...row,
+              gap: space[8],
+              pointerEvents: "auto",
+              cursor: "pointer",
+            }}
+          >
+            <KubaiIcon name="arrowDown" sm tone="ink" />
+            <NextText variant="small" tone="ink" weight={weight.medium}>
+              {uiText("jumpToLatest")}
+            </NextText>
+          </View>
+        </View>
+      </If>
       <NextQuoteSelectionOverlay controller={quoteSelection} />
     </View>
   );

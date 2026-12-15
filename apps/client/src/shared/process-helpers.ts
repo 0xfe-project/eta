@@ -1,10 +1,12 @@
 import type {
+  BackgroundTaskView,
   LogBlock,
   MessageView,
   RunBlock,
   ToolBlock,
 } from "@eta/client-contracts";
 import { savedSteps } from "@eta/client-contracts";
+import { uiText } from "../i18n";
 import { toolDescription } from "./run-timing";
 
 /** Tools whose input, given as a string, is a shell command line. */
@@ -131,4 +133,23 @@ export function formatRunLength(ms: number, clockFace: boolean): string {
       : `${m}:${String(s).padStart(2, "0")}`;
   if (h) return `${h}h ${m}m`;
   return m ? `${m}m ${s}s` : `${s}s`;
+}
+
+/** Localized i18n keys for background task status labels. */
+export const BG_TASK_STATUS_KEYS: Record<
+  BackgroundTaskView["status"],
+  "running" | "backgroundPending" | "backgroundPaused"
+> = {
+  running: "running",
+  pending: "backgroundPending",
+  paused: "backgroundPaused",
+};
+
+/** Formats how long a background task has been running ("12 s", "4 min", or "1 h 12 min"). */
+export function formatBackgroundElapsed(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return uiText("backgroundSeconds", { count: seconds });
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return uiText("taskMinutes", { count: minutes });
+  return `${uiText("taskHours", { count: Math.floor(minutes / 60) })} ${uiText("taskMinutes", { count: minutes % 60 })}`;
 }

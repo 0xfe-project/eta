@@ -8,6 +8,10 @@ import { uiText, useText } from "../../../i18n";
 import { follow, followSession, useHost } from "../../../services/host";
 import { resolveAgentAvatarSeed } from "../../../shared/etavatar";
 import {
+  BG_TASK_STATUS_KEYS,
+  formatBackgroundElapsed,
+} from "../../../shared/process-helpers";
+import {
   activeTaskRun,
   latestExecutorRun,
   liveRuns,
@@ -29,21 +33,7 @@ import {
 import { KubaiIcon, NextText } from "../../ui";
 import { NextProcessModal } from "../chat/process-modal";
 
-const bgStatusKeys = {
-  running: "running",
-  pending: "backgroundPending",
-  paused: "backgroundPaused",
-} as const;
-
 const liveDotSize = 6;
-
-function formatBgElapsed(ms: number): string {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60) return uiText("backgroundSeconds", { count: seconds });
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return uiText("taskMinutes", { count: minutes });
-  return `${uiText("taskHours", { count: Math.floor(minutes / 60) })} ${uiText("taskMinutes", { count: minutes % 60 })}`;
-}
 
 /**
  * Compact, non-expandable live-run status strip pinned directly above `NextTaskCommentBox`
@@ -315,8 +305,8 @@ export function NextTaskBackgroundList(props: { task: BoardTaskDetail }) {
                 </NextText>
                 <NextText variant="caption" tone="muted" lines={1}>
                   {[
-                    uiText(bgStatusKeys[bg().status]),
-                    formatBgElapsed(bgNow() - bg().startedAt),
+                    uiText(BG_TASK_STATUS_KEYS[bg().status]),
+                    formatBackgroundElapsed(bgNow() - bg().startedAt),
                     bg().detail,
                   ]
                     .filter(Boolean)
