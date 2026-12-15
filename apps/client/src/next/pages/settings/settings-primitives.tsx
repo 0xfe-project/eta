@@ -1,6 +1,13 @@
-import type { JSX, ViewStyle } from "nsh";
+import type { JSX, ViewRef, ViewStyle } from "nsh";
 import type { KubaiIconName } from "../../ui/kubai-icon";
-import { cleanup, createMotion, effect, reduceMotion, View } from "nsh";
+import {
+  cleanup,
+  context,
+  createMotion,
+  effect,
+  reduceMotion,
+  View,
+} from "nsh";
 import { Input } from "nsh/base";
 import {
   colors,
@@ -39,6 +46,15 @@ const progressSweepWidth = 72;
 const progressTrackTravel = 240;
 const progressSweepDurationMs = 1400;
 
+export interface SettingsHighlightController {
+  highlightedRowId: () => string | undefined;
+  registerRow: (rowId: string, ref: ViewRef | undefined) => void;
+}
+
+export const SettingsHighlightContext = context<
+  SettingsHighlightController | undefined
+>(undefined);
+
 /**
  * Grouped settings section: quiet uppercase/medium header + tonal `surface` card.
  */
@@ -46,11 +62,50 @@ export function SetSection(props: {
   title: string;
   trailing?: JSX.Element;
   children?: JSX.Element;
+  searchRowId?: string;
   testID?: string;
 }) {
   const c = colors();
+  const highlight = SettingsHighlightContext();
+  const isHighlighted = () =>
+    Boolean(
+      props.searchRowId && highlight?.highlightedRowId() === props.searchRowId,
+    );
+
+  cleanup(() => {
+    if (props.searchRowId) highlight?.registerRow(props.searchRowId, undefined);
+  });
+
   return (
-    <View testID={props.testID} style={{ gap: space[8] }}>
+    <View
+      testID={props.testID}
+      ref={
+        props.searchRowId
+          ? (node) => highlight?.registerRow(props.searchRowId!, node)
+          : undefined
+      }
+      style={{ gap: space[8], position: "relative" }}
+    >
+      <If
+        when={
+          isHighlighted() && props.searchRowId ? props.searchRowId : undefined
+        }
+      >
+        {(rowId) => (
+          <View
+            testID={`next-settings-highlight-${rowId()}`}
+            style={{
+              position: "absolute",
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: space[2],
+              backgroundColor: c().blue,
+              zIndex: 1,
+            }}
+          />
+        )}
+      </If>
       <View
         style={{
           ...row,
@@ -67,6 +122,7 @@ export function SetSection(props: {
       <View
         style={{
           ...nextElevation(c()).surfaceStyle,
+          ...(isHighlighted() ? { backgroundColor: c().blueFill } : {}),
           borderRadius: radius.lg,
           overflow: "hidden",
         }}
@@ -92,13 +148,29 @@ export function SetRow(props: {
   onPress?: () => void;
   accessibilityLabel?: string;
   accessibilityState?: { expanded?: boolean; disabled?: boolean };
+  searchRowId?: string;
   testID?: string;
   style?: ViewStyle;
 }) {
   const c = colors();
+  const highlight = SettingsHighlightContext();
+  const isHighlighted = () =>
+    Boolean(
+      props.searchRowId && highlight?.highlightedRowId() === props.searchRowId,
+    );
+
+  cleanup(() => {
+    if (props.searchRowId) highlight?.registerRow(props.searchRowId, undefined);
+  });
+
   return (
     <View
       testID={props.testID}
+      ref={
+        props.searchRowId
+          ? (node) => highlight?.registerRow(props.searchRowId!, node)
+          : undefined
+      }
       role={props.onPress ? "button" : undefined}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityState={props.accessibilityState}
@@ -112,12 +184,33 @@ export function SetRow(props: {
         paddingHorizontal: space[16],
         paddingVertical: space[12],
         minHeight: setRowMinHeight,
+        position: "relative",
         borderTopWidth: props.divider ? border.hair : 0,
         borderColor: c().border,
+        ...(isHighlighted() ? { backgroundColor: c().blueFill } : {}),
         cursor: props.onPress ? "pointer" : undefined,
         ...props.style,
       }}
     >
+      <If
+        when={
+          isHighlighted() && props.searchRowId ? props.searchRowId : undefined
+        }
+      >
+        {(rowId) => (
+          <View
+            testID={`next-settings-highlight-${rowId()}`}
+            style={{
+              position: "absolute",
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: space[2],
+              backgroundColor: c().blue,
+            }}
+          />
+        )}
+      </If>
       <If when={props.leading}>{props.leading}</If>
       <If
         when={props.children}
@@ -172,15 +265,60 @@ export function SetRow(props: {
 export function SetSectionIntro(props: {
   description: string;
   action?: JSX.Element;
+  searchRowId?: string;
 }) {
+  const c = colors();
+  const highlight = SettingsHighlightContext();
+  const isHighlighted = () =>
+    Boolean(
+      props.searchRowId && highlight?.highlightedRowId() === props.searchRowId,
+    );
+
+  cleanup(() => {
+    if (props.searchRowId) highlight?.registerRow(props.searchRowId, undefined);
+  });
+
   return (
     <View
+      ref={
+        props.searchRowId
+          ? (node) => highlight?.registerRow(props.searchRowId!, node)
+          : undefined
+      }
       style={{
         ...row,
         justifyContent: "space-between",
         gap: space[16],
+        position: "relative",
+        borderRadius: radius.md,
+        ...(isHighlighted()
+          ? {
+              backgroundColor: c().blueFill,
+              paddingHorizontal: space[8],
+              paddingVertical: space[4],
+            }
+          : {}),
       }}
     >
+      <If
+        when={
+          isHighlighted() && props.searchRowId ? props.searchRowId : undefined
+        }
+      >
+        {(rowId) => (
+          <View
+            testID={`next-settings-highlight-${rowId()}`}
+            style={{
+              position: "absolute",
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: space[2],
+              backgroundColor: c().blue,
+            }}
+          />
+        )}
+      </If>
       <NextText variant="small" tone="muted" style={{ flex: 1, minWidth: 0 }}>
         {props.description}
       </NextText>

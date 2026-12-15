@@ -4,6 +4,8 @@ import type {
   McpDraftProblems,
   McpFileScope,
   McpFileServer,
+  McpResults,
+  McpServerView,
 } from "@eta/client-contracts";
 import {
   checkMcpDraft,
@@ -11,7 +13,7 @@ import {
   mcpDraftOf,
   mcpNameTaken,
 } from "@eta/client-contracts";
-import { signal, View } from "nsh";
+import { cleanup, Clipboard, signal, View } from "nsh";
 import { useMutation, useQuery } from "tanstack-query-nsh";
 import { mcpApi } from "../../../api/domains/mcp";
 import { useTransport } from "../../../api/transport";
@@ -19,10 +21,24 @@ import { useSubscription } from "../../../api/use-subscription";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import { openExternalLink } from "../../../shared/browsers";
+import {
+  mcpServerKey,
+  serverStatus,
+  statusTone,
+  toolsDescription,
+  transportDescription,
+} from "../../../shared/mcp-presentation";
 import { primaryWritableProjects } from "../../../shared/settings-builders";
 import { row } from "../../../shared/theme";
 import { space } from "../../../shared/tokens";
-import { Modal, NextEmptyState, NextListSkeleton, SegControl } from "../../ui";
+import {
+  Modal,
+  NextEmptyState,
+  NextListSkeleton,
+  NextText,
+  SegControl,
+} from "../../ui";
 import {
   SetButton,
   SetFormField,
@@ -38,7 +54,10 @@ import {
 } from "./settings-primitives";
 
 const modalWidth = 540;
+const oauthModalWidth = 480;
+const confirmModalWidth = 420;
 const commandInputWidth = 140;
+const COPY_FEEDBACK_MS = 1600;
 
 const mcpProblemMessages: Record<string, Parameters<typeof uiText>[0]> = {
   "errors.nameRequired": "mcpErrorNameRequired",
@@ -71,9 +90,27 @@ export function McpServersSection() {
 
   const modalOpen = signal(false);
   const editingName = signal<string | undefined>(undefined);
+  const editingServer = signal<McpFileServer | undefined>(undefined);
   const modalScopeKey = signal("global");
   const draft = signal<McpDraft>(emptyMcpDraft);
   const problems = signal<McpDraftProblems>({});
+
+  // OAuth & connection lifecycle state
+  const detailKey = signal<string | undefined>(undefined);
+  const oauthTarget = signal<McpServerView | undefined>(undefined);
+  const oauthPending = signal<McpResults["login"] | undefined>(undefined);
+  const oauthCallback = signal("");
+  const logoutTarget = signal<McpServerView | undefined>(undefined);
+  const busyServerKey = signal<string | undefined>(undefined);
+  const busyKind = signal<"" | "login" | "complete" | "logout" | "reconnect">(
+    "",
+  );
+  const actionBanner = signal<
+    { tone: "green" | "red"; text: string } | undefined
+  >(undefined);
+  const linkCopied = signal(false);
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(copyTimer));
 
   const scopeFromKey = (key: string): McpFileScope =>
     key === "global" ? { kind: "global" } : { kind: "project", projectId: key };
@@ -98,6 +135,14 @@ export function McpServersSection() {
   const deleteMutation = useMutation(() =>
     mcpApi.mutations.deleteServer(transport, "inline"),
   );
+  const loginMutation = useMutation(() => mcpApi.mutations.login(transport));
+  const completeLoginMutation = useMutation(() =>
+    mcpApi.mutations.completeLogin(transport),
+  );
+  const reconnectMutation = useMutation(() =>
+    mcpApi.mutations.reconnect(transport),
+  );
+  const logoutMutation = useMutation(() => mcpApi.mutations.logout(transport));
   // Disabled `skipToken` queries keep `isPending() === true` in query-core v5.
   const reading = () => host.can("mcp.servers") && fileQuery.isPending();
   const busy = () => saveMutation.isPending() || deleteMutation.isPending();
@@ -108,12 +153,144 @@ export function McpServersSection() {
     modalScopeKey.set(selectedScopeKey());
     if (server) {
       editingName.set(server.name);
+      editingServer.set(server);
       draft.set(mcpDraftOf(server));
     } else {
       editingName.set(undefined);
+      editingServer.set(undefined);
       draft.set(emptyMcpDraft);
     }
     modalOpen.set(true);
+  }
+
+  const operating = (s: McpServerView) =>
+    !s.overriddenBy && s.state !== "disabled";
+
+  const isActionBusy = (
+    s: McpServerView,
+    kind: "login" | "complete" | "logout" | "reconnect",
+  ) => busyServerKey() === mcpServerKey(s) && busyKind() === kind;
+
+  async function startLogin(srv: McpServerView) {
+    if (busyKind()) return;
+    const key = mcpServerKey(srv);
+    busyServerKey.set(key);
+    busyKind.set("login");
+    actionBanner.set(undefined);
+    try {
+      const origin = host.address()?.origin;
+      const result = await loginMutation.mutateAsync({
+        agentId: srv.agentId,
+        server: srv.server,
+        ...(origin ? { redirectOrigin: origin } : {}),
+      });
+      oauthTarget.set(srv);
+      oauthPending.set(result);
+      oauthCallback.set("");
+      linkCopied.set(false);
+      void openExternalLink(result.authorizationUrl).catch(() => {});
+    } catch (cause) {
+      actionBanner.set({ tone: "red", text: problemText(cause) });
+    } finally {
+      busyKind.set("");
+      busyServerKey.set(undefined);
+    }
+  }
+
+  async function finishLogin() {
+    const target = oauthTarget();
+    const pending = oauthPending();
+    const callbackUrl = oauthCallback().trim();
+    if (!target || !pending || !callbackUrl || busyKind()) return;
+    const key = mcpServerKey(target);
+    busyServerKey.set(key);
+    busyKind.set("complete");
+    actionBanner.set(undefined);
+    try {
+      await completeLoginMutation.mutateAsync({
+        pendingId: pending.pendingId,
+        callbackUrl,
+      });
+      oauthTarget.set(undefined);
+      oauthPending.set(undefined);
+      oauthCallback.set("");
+      actionBanner.set({
+        tone: "green",
+        text: `${target.server} · ${uiText("mcpSignedIn")}`,
+      });
+    } catch (cause) {
+      actionBanner.set({ tone: "red", text: problemText(cause) });
+    } finally {
+      busyKind.set("");
+      busyServerKey.set(undefined);
+    }
+  }
+
+  async function reconnectServer(srv: McpServerView) {
+    if (busyKind()) return;
+    const key = mcpServerKey(srv);
+    busyServerKey.set(key);
+    busyKind.set("reconnect");
+    actionBanner.set(undefined);
+    try {
+      const result = await reconnectMutation.mutateAsync({
+        agentId: srv.agentId,
+        server: srv.server,
+      });
+      if (result.ok) {
+        actionBanner.set({
+          tone: "green",
+          text: `${srv.server} · ${uiText("mcpConnected")}`,
+        });
+      } else {
+        actionBanner.set({
+          tone: "red",
+          text:
+            result.message ?? uiText("mcpReloadFailed", { server: srv.server }),
+        });
+      }
+    } catch (cause) {
+      actionBanner.set({ tone: "red", text: problemText(cause) });
+    } finally {
+      busyKind.set("");
+      busyServerKey.set(undefined);
+    }
+  }
+
+  async function confirmSignOut() {
+    const target = logoutTarget();
+    if (!target || busyKind()) return;
+    const key = mcpServerKey(target);
+    busyServerKey.set(key);
+    busyKind.set("logout");
+    actionBanner.set(undefined);
+    try {
+      await logoutMutation.mutateAsync({
+        agentId: target.agentId,
+        server: target.server,
+      });
+      logoutTarget.set(undefined);
+      actionBanner.set({
+        tone: "green",
+        text: `${target.server} · ${uiText("mcpNotSignedIn")}`,
+      });
+    } catch (cause) {
+      actionBanner.set({ tone: "red", text: problemText(cause) });
+    } finally {
+      busyKind.set("");
+      busyServerKey.set(undefined);
+    }
+  }
+
+  async function copyAuthLink(url: string) {
+    try {
+      await Clipboard.writeText(url);
+      linkCopied.set(true);
+      clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => linkCopied.set(false), COPY_FEEDBACK_MS);
+    } catch {
+      // Headless environments may lack clipboard access
+    }
   }
 
   function change(key: keyof McpDraft, value: string | boolean) {
@@ -242,6 +419,7 @@ export function McpServersSection() {
       />
 
       <SetSection
+        searchRowId="mcp-servers"
         title={`${scopeLabel(selectedScopeKey())} · ${configuredServers().length}`}
         trailing={
           <SetSelect
@@ -292,20 +470,84 @@ export function McpServersSection() {
                   divider={idx() > 0}
                   title={srv().name}
                   titleBadge={
-                    <View style={{ ...row, gap: space[4] }}>
+                    <View style={{ ...row, gap: space[4], flexWrap: "wrap" }}>
                       <SetPill label={isStdio() ? "stdio" : "http"} mono />
-                      <If when={live()?.auth === "needs_login"}>
-                        <SetPill
-                          label={lang() === "zh" ? "需登录" : "Needs login"}
-                          tone="warning"
-                        />
+                      <If when={live()}>
+                        {(item) => (
+                          <>
+                            <SetPill
+                              label={serverStatus(item())}
+                              tone={statusTone(item())}
+                            />
+                            <If when={item().auth === "signed_in"}>
+                              <SetPill
+                                label={uiText("mcpSignedIn")}
+                                tone="blue"
+                              />
+                            </If>
+                          </>
+                        )}
                       </If>
                     </View>
                   }
                   description={target()}
                   descriptionMono
                   trailing={
-                    <View style={{ ...row, gap: space[8] }}>
+                    <View
+                      style={{
+                        ...row,
+                        gap: space[8],
+                        flexWrap: "wrap",
+                        justifyContent: "flex-end",
+                      }}
+                    >
+                      <If
+                        when={live() && operating(live()!) ? live() : undefined}
+                      >
+                        {(item) => (
+                          <>
+                            <If
+                              when={
+                                item().auth === "needs_login" &&
+                                host.can("mcp.login")
+                              }
+                            >
+                              <SetButton
+                                testID={`next-mcp-cfg-login-btn-${srv().name}`}
+                                label={uiText("signIn")}
+                                tone="primary"
+                                busy={isActionBusy(item(), "login")}
+                                disabled={Boolean(busyKind())}
+                                onPress={() => void startLogin(item())}
+                              />
+                            </If>
+                            <If
+                              when={
+                                item().auth === "signed_in" &&
+                                host.can("mcp.logout")
+                              }
+                            >
+                              <SetButton
+                                testID={`next-mcp-cfg-logout-btn-${srv().name}`}
+                                label={uiText("signOut")}
+                                tone="quiet"
+                                disabled={Boolean(busyKind())}
+                                onPress={() => logoutTarget.set(item())}
+                              />
+                            </If>
+                            <If when={host.can("mcp.reconnect")}>
+                              <SetButton
+                                testID={`next-mcp-cfg-reconnect-btn-${srv().name}`}
+                                label={uiText("mcpReload")}
+                                tone="quiet"
+                                busy={isActionBusy(item(), "reconnect")}
+                                disabled={Boolean(busyKind())}
+                                onPress={() => void reconnectServer(item())}
+                              />
+                            </If>
+                          </>
+                        )}
+                      </If>
                       <SetToggle
                         testID={`next-mcp-toggle-${srv().name}`}
                         label={srv().name}
@@ -336,37 +578,118 @@ export function McpServersSection() {
 
       <If when={liveServers().length}>
         <SetSection
+          searchRowId="mcp-oauth"
           title={
             lang() === "zh"
               ? `运行中的 MCP 连接 · ${liveServers().length}`
               : `Active MCP Connections · ${liveServers().length}`
           }
         >
-          <Each of={liveServers()} key={(s) => `${s.agentId}:${s.server}`}>
-            {(srv, idx) => (
-              <SetRow
-                divider={idx() > 0}
-                title={srv().server}
-                titleBadge={
-                  <SetPill
-                    label={
-                      srv().auth === "needs_login"
-                        ? lang() === "zh"
-                          ? "需登录"
-                          : "Needs login"
-                        : lang() === "zh"
-                          ? "已连接"
-                          : "Connected"
-                    }
-                    tone={srv().auth === "needs_login" ? "warning" : "green"}
-                  />
-                }
-                description={`${srv().source} · ${srv().transport} · ${srv().toolCount} ${lang() === "zh" ? "个工具" : "tools"}`}
-                descriptionMono
-              />
-            )}
+          <Each of={liveServers()} key={(s) => mcpServerKey(s)}>
+            {(srv, idx) => {
+              const toolsLabel = () =>
+                srv().auth === "needs_login"
+                  ? uiText("externalAgentUnauthenticated")
+                  : toolsDescription(srv().toolCount);
+              const detailText = () =>
+                [
+                  srv().agentName,
+                  srv().source,
+                  transportDescription(srv()),
+                  toolsLabel(),
+                  ...(srv().error ? [problemText(srv().error!)] : []),
+                ].join(" · ");
+              return (
+                <SetRow
+                  divider={idx() > 0}
+                  testID={`next-mcp-active-row-${srv().server}`}
+                  title={srv().server}
+                  onPress={() => detailKey.set(mcpServerKey(srv()))}
+                  titleBadge={
+                    <View style={{ ...row, gap: space[4], flexWrap: "wrap" }}>
+                      <SetPill
+                        testID={`next-mcp-status-pill-${srv().server}`}
+                        label={serverStatus(srv())}
+                        tone={statusTone(srv())}
+                      />
+                      <If when={srv().auth === "signed_in"}>
+                        <SetPill
+                          testID={`next-mcp-signedin-pill-${srv().server}`}
+                          label={uiText("mcpSignedIn")}
+                          tone="blue"
+                        />
+                      </If>
+                      <If when={srv().overriddenBy}>
+                        {(ovr) => (
+                          <SetPill
+                            label={`${uiText("mcpOverriddenBy")}: ${ovr().source}`}
+                            tone="muted"
+                          />
+                        )}
+                      </If>
+                    </View>
+                  }
+                  description={detailText()}
+                  descriptionMono
+                  trailing={
+                    <If when={operating(srv())}>
+                      <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
+                        <If
+                          when={
+                            srv().auth === "needs_login" &&
+                            host.can("mcp.login")
+                          }
+                        >
+                          <SetButton
+                            testID={`next-mcp-login-btn-${srv().server}`}
+                            label={uiText("signIn")}
+                            tone="primary"
+                            busy={isActionBusy(srv(), "login")}
+                            disabled={Boolean(busyKind())}
+                            onPress={() => void startLogin(srv())}
+                          />
+                        </If>
+                        <If
+                          when={
+                            srv().auth === "signed_in" && host.can("mcp.logout")
+                          }
+                        >
+                          <SetButton
+                            testID={`next-mcp-logout-btn-${srv().server}`}
+                            label={uiText("signOut")}
+                            tone="quiet"
+                            disabled={Boolean(busyKind())}
+                            onPress={() => logoutTarget.set(srv())}
+                          />
+                        </If>
+                        <If when={host.can("mcp.reconnect")}>
+                          <SetButton
+                            testID={`next-mcp-reconnect-btn-${srv().server}`}
+                            label={uiText("mcpReload")}
+                            tone="quiet"
+                            busy={isActionBusy(srv(), "reconnect")}
+                            disabled={Boolean(busyKind())}
+                            onPress={() => void reconnectServer(srv())}
+                          />
+                        </If>
+                      </View>
+                    </If>
+                  }
+                />
+              );
+            }}
           </Each>
         </SetSection>
+      </If>
+
+      <If when={actionBanner()}>
+        {(banner) => (
+          <SetStatusBanner
+            testID="next-mcp-action-banner"
+            tone={banner().tone}
+            text={banner().text}
+          />
+        )}
       </If>
 
       <If when={listError()}>
@@ -510,31 +833,269 @@ export function McpServersSection() {
               />
             </If>
 
-            <SetFormField
-              label={
-                lang() === "zh"
-                  ? "环境变量（每行 KEY=VALUE）"
-                  : "Environment Variables (KEY=VALUE per line)"
+            <If when={draft().transport === "command"}>
+              <SetFormField
+                label={
+                  lang() === "zh"
+                    ? "环境变量（每行 KEY=VALUE）"
+                    : "Environment Variables (KEY=VALUE per line)"
+                }
+                error={fieldError("env")}
+              >
+                <SetInput
+                  testID="next-mcp-env-input"
+                  label="Env"
+                  value={draft().env}
+                  placeholder="GITHUB_TOKEN=ghp_…"
+                  mono
+                  multiline
+                  invalid={Boolean(fieldError("env"))}
+                  onChange={(v) => change("env", v)}
+                />
+              </SetFormField>
+            </If>
+
+            <If
+              when={
+                draft().transport === "url" &&
+                editingServer()?.headers &&
+                Object.keys(editingServer()!.headers!).length > 0
               }
-              error={fieldError("env")}
             >
-              <SetInput
-                testID="next-mcp-env-input"
-                label="Env"
-                value={draft().env}
-                placeholder="GITHUB_TOKEN=ghp_…"
-                mono
-                multiline
-                invalid={Boolean(fieldError("env"))}
-                onChange={(v) => change("env", v)}
-              />
-            </SetFormField>
+              <SetFormField label={uiText("diagnosticsHeaders")}>
+                <NextText variant="caption" tone="mutedInk" mono>
+                  {Object.keys(editingServer()!.headers!).join(", ")}
+                </NextText>
+              </SetFormField>
+            </If>
 
             <If when={error()}>
               {(msg) => <SetStatusBanner tone="red" text={msg()} />}
             </If>
           </View>
         </Modal>
+      </If>
+
+      {/* OAuth Login / Callback Completion Modal */}
+      <If when={oauthTarget() && oauthPending() ? oauthTarget() : undefined}>
+        {(srv) => (
+          <Modal
+            testID="next-mcp-oauth-modal"
+            title={`${srv().server} · ${uiText("signIn")}`}
+            subtitle={uiText("mcpSignInHint")}
+            width={oauthModalWidth}
+            dismissible={!busyKind()}
+            onClose={() => {
+              oauthTarget.set(undefined);
+              oauthPending.set(undefined);
+            }}
+            footer={
+              <>
+                <SetButton
+                  label={uiText("cancel")}
+                  disabled={Boolean(busyKind())}
+                  onPress={() => {
+                    oauthTarget.set(undefined);
+                    oauthPending.set(undefined);
+                  }}
+                />
+                <SetButton
+                  testID="next-mcp-complete-login-btn"
+                  label={uiText("finishSignIn")}
+                  tone="primary"
+                  busy={isActionBusy(srv(), "complete")}
+                  disabled={!oauthCallback().trim() || Boolean(busyKind())}
+                  onPress={() => void finishLogin()}
+                />
+              </>
+            }
+          >
+            <View style={{ gap: space[12] }}>
+              <NextText variant="small" tone="mutedInk">
+                {uiText("mcpReturnHint")}
+              </NextText>
+
+              <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
+                <SetButton
+                  testID="next-mcp-open-auth-btn"
+                  label={uiText("openSignInPage")}
+                  icon="external"
+                  onPress={() =>
+                    void openExternalLink(
+                      oauthPending()!.authorizationUrl,
+                    ).catch(() => {})
+                  }
+                />
+                <SetButton
+                  label={linkCopied() ? uiText("copied") : uiText("copyLink")}
+                  icon={linkCopied() ? "check" : "copy"}
+                  tone="quiet"
+                  onPress={() =>
+                    void copyAuthLink(oauthPending()!.authorizationUrl)
+                  }
+                />
+              </View>
+
+              <SetFormField label={uiText("callbackUrl")}>
+                <SetInput
+                  testID="next-mcp-callback-input"
+                  label={uiText("callbackUrl")}
+                  value={oauthCallback()}
+                  placeholder={uiText("pasteTheRedirectedUrl")}
+                  mono
+                  onChange={oauthCallback.set}
+                  onSubmit={() => void finishLogin()}
+                />
+              </SetFormField>
+
+              <If
+                when={
+                  actionBanner()?.tone === "red"
+                    ? actionBanner()!.text
+                    : undefined
+                }
+              >
+                {(err) => <SetStatusBanner tone="red" text={err()} />}
+              </If>
+            </View>
+          </Modal>
+        )}
+      </If>
+
+      {/* Sign Out Confirmation Modal */}
+      <If when={logoutTarget()}>
+        {(srv) => (
+          <Modal
+            testID="next-mcp-logout-modal"
+            title={uiText("mcpConfirmSignOut", { server: srv().server })}
+            width={confirmModalWidth}
+            dismissible={!busyKind()}
+            onClose={() => logoutTarget.set(undefined)}
+            footer={
+              <>
+                <SetButton
+                  label={uiText("cancel")}
+                  disabled={Boolean(busyKind())}
+                  onPress={() => logoutTarget.set(undefined)}
+                />
+                <SetButton
+                  testID="next-mcp-logout-confirm-btn"
+                  label={uiText("signOut")}
+                  tone="danger"
+                  busy={isActionBusy(srv(), "logout")}
+                  onPress={() => void confirmSignOut()}
+                />
+              </>
+            }
+          >
+            <View style={{ gap: space[12] }}>
+              <NextText variant="small" tone="mutedInk">
+                {uiText("mcpSignOutHint")}
+              </NextText>
+              <If
+                when={
+                  actionBanner()?.tone === "red"
+                    ? actionBanner()!.text
+                    : undefined
+                }
+              >
+                {(err) => <SetStatusBanner tone="red" text={err()} />}
+              </If>
+            </View>
+          </Modal>
+        )}
+      </If>
+
+      {/* Active Server Detail Modal */}
+      <If
+        when={
+          detailKey()
+            ? liveServers().find((s) => mcpServerKey(s) === detailKey())
+            : undefined
+        }
+      >
+        {(srv) => (
+          <Modal
+            testID="next-mcp-detail-modal"
+            title={srv().server}
+            subtitle={srv().agentName}
+            width={modalWidth}
+            onClose={() => detailKey.set(undefined)}
+            footer={
+              <>
+                <If when={operating(srv())}>
+                  <If
+                    when={srv().auth === "needs_login" && host.can("mcp.login")}
+                  >
+                    <SetButton
+                      label={uiText("signIn")}
+                      tone="primary"
+                      busy={isActionBusy(srv(), "login")}
+                      onPress={() => void startLogin(srv())}
+                    />
+                  </If>
+                  <If
+                    when={srv().auth === "signed_in" && host.can("mcp.logout")}
+                  >
+                    <SetButton
+                      label={uiText("signOut")}
+                      onPress={() => logoutTarget.set(srv())}
+                    />
+                  </If>
+                  <If when={host.can("mcp.reconnect")}>
+                    <SetButton
+                      label={uiText("mcpReload")}
+                      busy={isActionBusy(srv(), "reconnect")}
+                      onPress={() => void reconnectServer(srv())}
+                    />
+                  </If>
+                </If>
+                <SetButton
+                  label={uiText("close")}
+                  onPress={() => detailKey.set(undefined)}
+                />
+              </>
+            }
+          >
+            <SetSection title={uiText("mcpTransport")}>
+              <SetRow
+                title={uiText("mcpTransport")}
+                trailing={
+                  <SetPill
+                    label={serverStatus(srv())}
+                    tone={statusTone(srv())}
+                  />
+                }
+                description={transportDescription(srv())}
+              />
+              <SetRow
+                divider
+                title={uiText("mcpDefinedIn")}
+                description={srv().source}
+                descriptionMono
+              />
+              <SetRow
+                divider
+                title={uiText("mcpTools")}
+                description={
+                  srv().auth === "needs_login"
+                    ? uiText("externalAgentUnauthenticated")
+                    : toolsDescription(srv().toolCount)
+                }
+              />
+              <If when={srv().error}>
+                {(err) => (
+                  <SetRow
+                    divider
+                    title={uiText("failed")}
+                    description={problemText(err())}
+                    descriptionMono
+                  />
+                )}
+              </If>
+            </SetSection>
+          </Modal>
+        )}
       </If>
     </View>
   );

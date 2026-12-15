@@ -383,6 +383,7 @@ export function AgentsSection(props: { onTemplates?: () => void }) {
       />
 
       <SetSection
+        searchRowId="agents-list"
         title={
           lang() === "zh"
             ? `团队成员 · ${agents().length}`

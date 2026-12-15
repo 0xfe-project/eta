@@ -4,7 +4,6 @@ import type {
   LlmModel,
   ProviderCheck,
   ProviderSummary,
-  ProvidersView,
   SourceQuota,
 } from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
@@ -17,6 +16,7 @@ import { showToast } from "../../../components/toast";
 import { opacity, space } from "../../../components/tokens";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { useModelSources } from "../../../shared/source-summaries";
 import { EntityRow, LetterBox } from "../section";
 import { logoKey, useSourceLogos } from "./logos";
 import { billingClock, localTime, percentText } from "./quota";
@@ -24,16 +24,7 @@ import { billingClock, localTime, percentText } from "./quota";
 /** The bar showing how much of a source's quota is used. */
 const usageBarWidth = 56;
 
-/** Every model source in one list: the gateway's accounts first, then the config's providers. */
-export function useModelSources() {
-  const host = useHost();
-  const providers = () =>
-    host.section<ProvidersView>("providers", "config")?.providers ?? [];
-  const accounts = () =>
-    host.section<LlmAccounts>("llm", "accounts")?.connections ?? [];
-  const count = () => providers().length + accounts().length;
-  return { providers, accounts, count };
-}
+export { useModelSources };
 
 export function ModelSourceList(props: {
   phone: boolean;

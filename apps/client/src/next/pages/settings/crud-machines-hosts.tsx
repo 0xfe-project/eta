@@ -1,15 +1,38 @@
-import type { MachineResults, MachineView } from "@eta/client-contracts";
+import type {
+  MachineResults,
+  MachineView,
+  TailscaleServeStatusView,
+} from "@eta/client-contracts";
 import type { HostAddress } from "../../../services/host";
-import { Clipboard, signal, View } from "nsh";
+import { signal, View } from "nsh";
 import { normalizeHostOrigin, useSavedHosts } from "../../../app/saved-hosts";
 import { formatLocale, uiText } from "../../../i18n";
-import { useHost } from "../../../services/host";
+import { relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { problemText } from "../../../services/problem-text";
+import { useMachineUpdate } from "../../../shared/machine-update";
+import {
+  alternateTailscalePort,
+  isMachineUpdatable,
+  machineStatus,
+  machineSystem,
+  mergeTailscaleServeResult,
+  retrySameTailscalePort,
+  setTailscaleServeArgs,
+  syncLocalSessionAuth,
+  TAILSCALE_SERVE_CALL_TIMEOUT_MS,
+  tailscaleDiagnosticText,
+  tailscaleHttpsUrl,
+} from "../../../shared/remote-access";
 import { validateMaxActiveRuns } from "../../../shared/settings-builders";
-import { colors, nextElevation, row } from "../../../shared/theme";
-import { radius, space } from "../../../shared/tokens";
+import { row } from "../../../shared/theme";
+import { space } from "../../../shared/tokens";
 import { Modal, NextEmptyState, NextListSkeleton, NextText } from "../../ui";
+import {
+  NextAddMachineModal,
+  NextMachineDetailModal,
+  NextPhonePairingModal,
+} from "./machine-modals";
 import {
   SetButton,
   SetFormField,
@@ -20,28 +43,153 @@ import {
   SetSection,
   SetSectionIntro,
   SetStatusBanner,
+  SetToggle,
 } from "./settings-primitives";
 
-const machineModalWidth = 520;
 const hostModalWidth = 480;
+
+function MachineListRow(props: {
+  item: MachineView;
+  divider: boolean;
+  onInspect: (mc: MachineView) => void;
+  onEdit: (mc: MachineView) => void;
+  onRemove: (mc: MachineView) => void;
+}) {
+  const host = useHost();
+  const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
+  const machineUpdate = useMachineUpdate(() => props.item);
+  const updatable = () => isMachineUpdatable(props.item);
+  const pending = () => props.item.status === "pending";
+
+  const pillTone = () => {
+    if (machineUpdate.tone()) return machineUpdate.tone()!;
+    if (pending() || props.item.build === "outdated") return "warning" as const;
+    if (props.item.status === "online") return "green" as const;
+    return "muted" as const;
+  };
+
+  const pillLabel = () => machineUpdate.label() ?? machineStatus(props.item);
+
+  const meta = () =>
+    [
+      props.item.kind === "primary" ? uiText("machinePrimary") : undefined,
+      props.item.status === "offline" && props.item.lastSeenAt
+        ? uiText("machineLastSeen", {
+            time: relativeTime(props.item.lastSeenAt),
+          })
+        : undefined,
+      machineSystem(props.item.os) ?? props.item.platform,
+      props.item.home,
+      props.item.version,
+      typeof props.item.maxActiveRuns === "number"
+        ? uiText("machineCapacity", { count: props.item.maxActiveRuns })
+        : undefined,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+
+  return (
+    <SetRow
+      testID={`next-machine-row-${props.item.id}`}
+      divider={props.divider}
+      title={props.item.name}
+      titleBadge={
+        <View style={{ ...row, gap: space[4], flexWrap: "wrap" }}>
+          <SetPill
+            label={
+              props.item.kind === "primary"
+                ? uiText("machinePrimary")
+                : "Daemon"
+            }
+            tone={props.item.kind === "primary" ? "blue" : "muted"}
+          />
+          <SetPill
+            testID={`next-machine-status-${props.item.id}`}
+            label={pillLabel()}
+            tone={pillTone()}
+            busy={machineUpdate.state() === "updating"}
+          />
+        </View>
+      }
+      description={
+        machineUpdate.state() === "failed" && props.item.updateError
+          ? problemText(props.item.updateError)
+          : meta()
+      }
+      descriptionMono
+      onPress={() => props.onInspect(props.item)}
+      trailing={
+        <View style={{ ...row, gap: space[8] }}>
+          <If when={pending() && host.can("machines.approve")}>
+            <SetButton
+              testID={`next-machine-approve-${props.item.id}`}
+              label={uiText("approve")}
+              tone="primary"
+              onPress={() => props.onInspect(props.item)}
+            />
+          </If>
+          <If when={updatable() && host.can("machines.upgrade")}>
+            <SetButton
+              testID={`next-machine-upgrade-${props.item.id}`}
+              label={
+                machineUpdate.state() === "failed"
+                  ? uiText("updateTryAgain")
+                  : uiText("machineMenuUpdate")
+              }
+              busy={machineUpdate.pressed()}
+              disabled={machineUpdate.pressed()}
+              onPress={() => void machineUpdate.start()}
+            />
+          </If>
+          <If
+            when={
+              !pending() &&
+              (host.can("machines.rename") ||
+                host.can("machines.setMaxActiveRuns"))
+            }
+          >
+            <SetIconButton
+              testID={`next-machine-edit-${props.item.id}`}
+              icon="pencil"
+              label={uiText("edit")}
+              onPress={() => props.onEdit(props.item)}
+            />
+          </If>
+          <If
+            when={props.item.kind !== "primary" && host.can("machines.remove")}
+          >
+            <SetIconButton
+              testID={`next-machine-remove-${props.item.id}`}
+              icon="close"
+              label={lang() === "zh" ? "移除机器" : uiText("removeMachine")}
+              onPress={() => props.onRemove(props.item)}
+            />
+          </If>
+        </View>
+      }
+    />
+  );
+}
 
 export function MachinesSection() {
   const host = useHost();
-  const c = colors();
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
 
   const machinesLoad = useLoadState({ targets: () => ["machines"] });
   const machines = () => host.list<MachineView>("machines");
   const onlineCount = () =>
     machines().filter((m) => m.status === "online").length;
+  const pendingCount = () =>
+    machines().filter((m) => m.status === "pending").length;
 
-  const modalOpen = signal(false);
-  const name = signal("");
-  const hostUrl = signal("");
-  const enrollment = signal<MachineResults["enroll"] | undefined>(undefined);
+  const addresses = signal<MachineResults["addresses"] | undefined>(undefined);
+  const tsToggling = signal<"" | "enabling" | "disabling">("");
+  const tsError = signal("");
+
+  const addModalOpen = signal(false);
+  const pairingOpen = signal(false);
+  const inspectingMachine = signal<MachineView | undefined>(undefined);
   const busy = signal(false);
-  const copied = signal(false);
-  const error = signal("");
   const listError = signal("");
 
   const editingMachine = signal<MachineView | undefined>(undefined);
@@ -55,6 +203,42 @@ export function MachinesSection() {
   );
   const removeLoading = signal(false);
   const removeError = signal("");
+
+  if (host.can("machines.addresses")) {
+    void host
+      .call<MachineResults["addresses"]>(
+        "machines",
+        "addresses",
+        {},
+        { silent: true },
+      )
+      .then((result) => {
+        if (result?.tailscaleServe) addresses.set(result);
+      })
+      .catch(() => {});
+  }
+
+  async function toggleTailscale(enabled: boolean, port?: number) {
+    if (tsToggling()) return;
+    tsToggling.set(enabled ? "enabling" : "disabling");
+    tsError.set("");
+    try {
+      const result = await host.call<MachineResults["setTailscaleServe"]>(
+        "machines",
+        "setTailscaleServe",
+        setTailscaleServeArgs(enabled, port),
+        { timeoutMs: TAILSCALE_SERVE_CALL_TIMEOUT_MS },
+      );
+      if (result.accessToken) {
+        void syncLocalSessionAuth(host, result.accessToken);
+      }
+      addresses.set(mergeTailscaleServeResult(addresses(), result));
+    } catch (cause) {
+      tsError.set(problemText(cause));
+    } finally {
+      tsToggling.set("");
+    }
+  }
 
   function openEditMachine(mc: MachineView) {
     editingMachine.set(mc);
@@ -137,37 +321,6 @@ export function MachinesSection() {
     }
   }
 
-  function openModal() {
-    name.set("");
-    hostUrl.set(host.address()?.origin ?? "");
-    enrollment.set(undefined);
-    copied.set(false);
-    error.set("");
-    modalOpen.set(true);
-  }
-
-  async function generatePairing() {
-    if (busy()) return;
-    busy.set(true);
-    error.set("");
-    try {
-      const res = await host.call<MachineResults["enroll"]>(
-        "machines",
-        "enroll",
-        {
-          name: name().trim() || undefined,
-          url: hostUrl().trim() || host.address()?.origin,
-        },
-      );
-      enrollment.set(res);
-      copied.set(false);
-    } catch (cause) {
-      error.set(problemText(cause));
-    } finally {
-      busy.set(false);
-    }
-  }
-
   async function removeMachine(id: string) {
     if (busy()) return;
     busy.set(true);
@@ -176,6 +329,7 @@ export function MachinesSection() {
     try {
       await host.call("machines", "remove", { machineId: id });
       removingMachine.set(undefined);
+      if (inspectingMachine()?.id === id) inspectingMachine.set(undefined);
     } catch (cause) {
       const msg = problemText(cause);
       if (removingMachine()) removeError.set(msg);
@@ -185,32 +339,214 @@ export function MachinesSection() {
     }
   }
 
+  const ts = (): TailscaleServeStatusView | undefined =>
+    addresses()?.tailscaleServe;
+  const tsDiagnostic = () =>
+    tsError() ||
+    (ts()?.installed && ts()?.running
+      ? (tailscaleDiagnosticText(ts()) ?? "")
+      : !ts()?.installed || !ts()?.running
+        ? (tailscaleDiagnosticText(ts()) ?? "")
+        : "");
+  const tsRetryPort = () => alternateTailscalePort(ts());
+  const tsRetrySamePort = () => retrySameTailscalePort(ts());
+  const tsCanToggle = () => {
+    const status = ts();
+    return (
+      Boolean(status) &&
+      host.can("machines.setTailscaleServe") &&
+      !tsToggling() &&
+      (status!.enabled ||
+        status!.holderStatus === "ours" ||
+        (status!.installed && status!.running))
+    );
+  };
+
+  const machinesSummaryTitle = () => {
+    if (pendingCount() > 0) {
+      return lang() === "zh"
+        ? `已连接机器 · ${onlineCount()} 在线 · ${pendingCount()} 等待批准`
+        : `Connected Machines · ${onlineCount()} online · ${pendingCount()} awaiting approval`;
+    }
+    return lang() === "zh"
+      ? `已连接机器 · ${onlineCount()} 在线`
+      : `Connected Machines · ${onlineCount()} online`;
+  };
+
   return (
     <View testID="next-settings-machines" style={{ gap: space[20] }}>
       <SetSectionIntro
+        searchRowId="machines-phone-qr"
         description={
           lang() === "zh"
-            ? "管理主节点与远端 Daemon 执行机器"
-            : "Manage the primary host and remote Daemon worker machines"
+            ? "管理主节点、远端 Daemon 执行机器（审批、SSH 部署、升级）以及手机扫码与 Tailscale HTTPS 配对"
+            : "Manage the primary host, remote Daemon worker machines, mobile QR pairing, and Tailscale HTTPS"
         }
         action={
-          <SetButton
-            testID="next-machines-add-btn"
-            label={uiText("addMachine")}
-            tone="primary"
-            icon="plus"
-            onPress={openModal}
-          />
+          <View style={{ ...row, gap: space[8] }}>
+            <If when={host.can("machines.phoneLink")}>
+              <SetButton
+                testID="next-machines-connect-phone-btn"
+                label={uiText("connectPhone")}
+                icon="link"
+                onPress={() => pairingOpen.set(true)}
+              />
+            </If>
+            <If when={host.can("machines.enroll")}>
+              <SetButton
+                testID="next-machines-add-btn"
+                label={uiText("addMachine")}
+                tone="primary"
+                icon="plus"
+                onPress={() => addModalOpen.set(true)}
+              />
+            </If>
+          </View>
         }
       />
 
-      <SetSection
-        title={
-          lang() === "zh"
-            ? `已连接机器 · ${onlineCount()} 在线`
-            : `Connected Machines · ${onlineCount()} online`
-        }
-      >
+      <If when={ts()}>
+        {(status) => (
+          <SetSection
+            searchRowId="machines-tailscale"
+            testID="next-machines-tailscale-section"
+            title={uiText("tailscaleHttps")}
+          >
+            <SetRow
+              title={uiText("tailscaleHttps")}
+              titleBadge={
+                <SetPill
+                  testID="next-tailscale-status-pill"
+                  label={
+                    tsToggling() === "enabling"
+                      ? uiText("tailscaleHttpsEnabling")
+                      : tsToggling() === "disabling"
+                        ? uiText("tailscaleHttpsDisabling")
+                        : status().enabled && status().activeUrl
+                          ? lang() === "zh"
+                            ? "已开启"
+                            : "Active"
+                          : status().installed && status().running
+                            ? lang() === "zh"
+                              ? "就绪"
+                              : "Ready"
+                            : lang() === "zh"
+                              ? "未就绪"
+                              : "Unavailable"
+                  }
+                  tone={
+                    status().enabled && status().activeUrl
+                      ? "green"
+                      : status().diagnostic
+                        ? "warning"
+                        : "muted"
+                  }
+                  busy={Boolean(tsToggling())}
+                />
+              }
+              description={
+                status().enabled && status().activeUrl
+                  ? status().activeUrl!
+                  : status().magicDnsName && !tsDiagnostic()
+                    ? tailscaleHttpsUrl(status().magicDnsName!, status().port)
+                    : uiText("tailscaleHttpsReady")
+              }
+              descriptionMono={Boolean(status().enabled && status().activeUrl)}
+              trailing={
+                <SetToggle
+                  testID="next-tailscale-toggle"
+                  label={uiText("tailscaleHttps")}
+                  checked={status().enabled}
+                  disabled={!tsCanToggle()}
+                  onChange={(checked) =>
+                    void toggleTailscale(
+                      checked,
+                      checked
+                        ? tsRetrySamePort()
+                        : !status().enabled && status().holderStatus === "ours"
+                          ? status().port
+                          : undefined,
+                    )
+                  }
+                />
+              }
+            />
+            <If when={tsDiagnostic()}>
+              {(diag) => (
+                <SetRow
+                  testID="next-tailscale-diagnostic"
+                  divider
+                  trailing={
+                    <View style={{ ...row, gap: space[8] }}>
+                      <If
+                        when={
+                          host.can("machines.setTailscaleServe")
+                            ? tsRetryPort()
+                            : undefined
+                        }
+                      >
+                        {(port) => (
+                          <SetButton
+                            label={uiText("tailscaleHttpsRetryPort", {
+                              port: port(),
+                            })}
+                            disabled={Boolean(tsToggling())}
+                            onPress={() => void toggleTailscale(true, port())}
+                          />
+                        )}
+                      </If>
+                      <If
+                        when={
+                          host.can("machines.setTailscaleServe") &&
+                          status().diagnostic === "probe-failed" &&
+                          !status().enabled &&
+                          status().holderStatus === "ours"
+                        }
+                      >
+                        <SetButton
+                          label={uiText("tailscaleHttpsTurnOff")}
+                          disabled={Boolean(tsToggling())}
+                          onPress={() =>
+                            void toggleTailscale(false, status().port)
+                          }
+                        />
+                      </If>
+                      <If
+                        when={
+                          host.can("machines.setTailscaleServe") &&
+                          status().diagnostic === "probe-failed" &&
+                          status().enabled
+                        }
+                      >
+                        <SetButton
+                          label={uiText("retry")}
+                          disabled={Boolean(tsToggling())}
+                          onPress={() =>
+                            void toggleTailscale(true, tsRetrySamePort())
+                          }
+                        />
+                      </If>
+                    </View>
+                  }
+                >
+                  <NextText variant="small" tone="warningInk">
+                    {diag()}
+                  </NextText>
+                </SetRow>
+              )}
+            </If>
+            <If when={status().enabled || status().holderStatus === "ours"}>
+              <SetRow divider>
+                <NextText variant="small" tone="muted">
+                  {uiText("tailscaleHttpsTokenHint")}
+                </NextText>
+              </SetRow>
+            </If>
+          </SetSection>
+        )}
+      </If>
+
+      <SetSection searchRowId="machines-nodes" title={machinesSummaryTitle()}>
         <If
           when={machines().length}
           else={
@@ -226,88 +562,20 @@ export function MachinesSection() {
                 />
               }
               empty={{
-                title:
-                  lang() === "zh"
-                    ? "暂无已连接的机器"
-                    : "No machines connected",
+                title: uiText("noMachinesYet"),
+                description: uiText("noMachinesYetHint"),
               }}
             />
           }
         >
           <Each of={machines()} key={(mc) => mc.id}>
             {(mc, idx) => (
-              <SetRow
-                testID={`next-machine-row-${mc().id}`}
+              <MachineListRow
+                item={mc()}
                 divider={idx() > 0}
-                title={mc().name}
-                titleBadge={
-                  <SetPill
-                    label={
-                      mc().kind === "primary"
-                        ? lang() === "zh"
-                          ? "主节点"
-                          : "Primary"
-                        : "Daemon"
-                    }
-                    tone={mc().kind === "primary" ? "green" : "muted"}
-                  />
-                }
-                description={[
-                  mc().platform,
-                  mc().version,
-                  mc().status === "online"
-                    ? lang() === "zh"
-                      ? "在线"
-                      : "Online"
-                    : lang() === "zh"
-                      ? "离线"
-                      : "Offline",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-                descriptionMono
-                trailing={
-                  <View style={{ ...row, gap: space[8] }}>
-                    <NextText
-                      variant="caption"
-                      tone={mc().status === "online" ? "green" : "faint"}
-                      mono
-                    >
-                      {mc().status === "online"
-                        ? lang() === "zh"
-                          ? "在线"
-                          : "online"
-                        : lang() === "zh"
-                          ? "离线"
-                          : "offline"}
-                    </NextText>
-                    <If
-                      when={
-                        host.can("machines.rename") ||
-                        host.can("machines.setMaxActiveRuns")
-                      }
-                    >
-                      <SetIconButton
-                        testID={`next-machine-edit-${mc().id}`}
-                        icon="pencil"
-                        label={uiText("edit")}
-                        onPress={() => openEditMachine(mc())}
-                      />
-                    </If>
-                    <If
-                      when={
-                        mc().kind !== "primary" && host.can("machines.remove")
-                      }
-                    >
-                      <SetIconButton
-                        testID={`next-machine-remove-${mc().id}`}
-                        icon="close"
-                        label={lang() === "zh" ? "移除机器" : "Remove machine"}
-                        onPress={() => void openRemoveMachine(mc())}
-                      />
-                    </If>
-                  </View>
-                }
+                onInspect={(target) => inspectingMachine.set(target)}
+                onEdit={openEditMachine}
+                onRemove={(target) => void openRemoveMachine(target)}
               />
             )}
           </Each>
@@ -316,6 +584,38 @@ export function MachinesSection() {
 
       <If when={listError()}>
         {(msg) => <SetStatusBanner tone="red" text={msg()} />}
+      </If>
+
+      <If when={pairingOpen()}>
+        <NextPhonePairingModal
+          initialAddresses={addresses()}
+          onAddressesChange={addresses.set}
+          onClose={() => pairingOpen.set(false)}
+        />
+      </If>
+
+      <If when={addModalOpen()}>
+        <NextAddMachineModal onClose={() => addModalOpen.set(false)} />
+      </If>
+
+      <If when={inspectingMachine()}>
+        {(mc) => {
+          const live = () => machines().find((m) => m.id === mc().id) ?? mc();
+          return (
+            <NextMachineDetailModal
+              item={live()}
+              onEdit={(target) => {
+                inspectingMachine.set(undefined);
+                openEditMachine(target);
+              }}
+              onRemove={(target) => {
+                inspectingMachine.set(undefined);
+                void openRemoveMachine(target);
+              }}
+              onClose={() => inspectingMachine.set(undefined)}
+            />
+          );
+        }}
       </If>
 
       <If when={editingMachine()}>
@@ -403,9 +703,10 @@ export function MachinesSection() {
                 />
                 <SetButton
                   testID="next-machine-remove-confirm"
-                  label={lang() === "zh" ? "移除机器" : "Remove machine"}
+                  label={busy() ? uiText("removing") : uiText("removeMachine")}
                   tone="danger"
-                  disabled={busy() || removeLoading()}
+                  busy={busy()}
+                  disabled={busy() || removeLoading() || Boolean(removeError())}
                   onPress={() => void removeMachine(mc().id)}
                 />
               </View>
@@ -427,7 +728,9 @@ export function MachinesSection() {
                       tone={
                         p().agents.length ||
                         p().projects.length ||
-                        p().activeRuns
+                        p().conversations.length ||
+                        p().activeRuns ||
+                        p().activeReplies
                           ? "warning"
                           : "muted"
                       }
@@ -435,10 +738,11 @@ export function MachinesSection() {
                         p().agents.length ||
                         p().projects.length ||
                         p().conversations.length ||
-                        p().activeRuns
+                        p().activeRuns ||
+                        p().activeReplies
                           ? lang() === "zh"
-                            ? `影响范围：${p().agents.length} 个智能体 · ${p().projects.length} 个项目 · ${p().conversations.length} 个会话 · ${p().activeRuns} 个运行中任务`
-                            : `Affected: ${p().agents.length} agents · ${p().projects.length} projects · ${p().conversations.length} chats · ${p().activeRuns} active runs`
+                            ? `影响范围：${p().agents.length} 个智能体 · ${p().projects.length} 个项目 · ${p().conversations.length} 个会话 · ${p().activeRuns} 个运行中任务 · ${p().activeReplies} 条进行中回复`
+                            : `Affected: ${p().agents.length} agents · ${p().projects.length} projects · ${p().conversations.length} chats · ${p().activeRuns} active runs · ${p().activeReplies} active replies`
                           : uiText("removeMachineNoDependents")
                       }
                     />
@@ -451,134 +755,6 @@ export function MachinesSection() {
             </View>
           </Modal>
         )}
-      </If>
-
-      <If when={modalOpen()}>
-        <Modal
-          testID="next-machine-modal"
-          title={
-            lang() === "zh"
-              ? "添加远端执行机器（Daemon）"
-              : "Add Remote Worker Machine (Daemon)"
-          }
-          width={machineModalWidth}
-          dismissible={!busy()}
-          onClose={() => modalOpen.set(false)}
-          footer={
-            <View
-              style={{
-                ...row,
-                justifyContent: "space-between",
-                flex: 1,
-                gap: space[8],
-              }}
-            >
-              <NextText variant="caption" tone="muted">
-                {lang() === "zh"
-                  ? "配对令牌为一次性有效"
-                  : "Pairing token is single-use"}
-              </NextText>
-              <View style={{ ...row, gap: space[8] }}>
-                <SetButton
-                  label={uiText("close")}
-                  onPress={() => modalOpen.set(false)}
-                />
-                <If when={!enrollment()}>
-                  <SetButton
-                    testID="next-machine-generate-btn"
-                    label={uiText("machineGenerateCommand")}
-                    tone="primary"
-                    disabled={busy()}
-                    onPress={() => void generatePairing()}
-                  />
-                </If>
-              </View>
-            </View>
-          }
-        >
-          <View style={{ gap: space[12] }}>
-            <View style={{ ...row, gap: space[12], alignItems: "flex-start" }}>
-              <SetFormField
-                label={
-                  lang() === "zh"
-                    ? "机器名称（可选）"
-                    : "Machine Name (optional)"
-                }
-                style={{ flex: 1 }}
-              >
-                <SetInput
-                  testID="next-machine-name-input"
-                  label="Machine Name"
-                  value={name()}
-                  placeholder="linux-dev-box"
-                  onChange={name.set}
-                />
-              </SetFormField>
-              <SetFormField
-                label={lang() === "zh" ? "主节点地址" : "Host URL"}
-                style={{ flex: 1 }}
-              >
-                <SetInput
-                  testID="next-machine-url-input"
-                  label="Host URL"
-                  value={hostUrl()}
-                  placeholder="http://127.0.0.1:4242"
-                  mono
-                  onChange={hostUrl.set}
-                />
-              </SetFormField>
-            </View>
-
-            <If when={enrollment()}>
-              {(enr) => (
-                <View style={{ gap: space[8] }}>
-                  <NextText variant="small" tone="mutedInk">
-                    {lang() === "zh"
-                      ? "在目标机器上运行以下命令以配对并加入当前主节点："
-                      : "Run this command on the target machine to pair with this host:"}
-                  </NextText>
-                  <View
-                    style={{
-                      ...nextElevation(c()).surfaceStyle,
-                      borderRadius: radius.md,
-                      padding: space[12],
-                    }}
-                  >
-                    <NextText
-                      variant="small"
-                      mono
-                      style={{ userSelect: "text" }}
-                    >
-                      {enr().command}
-                    </NextText>
-                  </View>
-                  <View style={{ ...row, justifyContent: "flex-end" }}>
-                    <SetButton
-                      label={
-                        copied()
-                          ? lang() === "zh"
-                            ? "已复制"
-                            : "Copied"
-                          : lang() === "zh"
-                            ? "复制命令"
-                            : "Copy Command"
-                      }
-                      onPress={() => {
-                        void Clipboard.writeText(enr().command).then(() =>
-                          copied.set(true),
-                        );
-                      }}
-                    />
-                  </View>
-                </View>
-              )}
-            </If>
-
-            <If when={error()}>
-              {(msg) => <SetStatusBanner tone="red" text={msg()} />}
-            </If>
-          </View>
-        </Modal>
       </If>
     </View>
   );
@@ -714,6 +890,7 @@ export function HostsSection(props: {
       </If>
 
       <SetSection
+        searchRowId="hosts-list"
         title={
           lang() === "zh"
             ? `已保存的主机 · ${hosts().length}`

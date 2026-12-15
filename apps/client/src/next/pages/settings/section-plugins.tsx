@@ -100,6 +100,7 @@ export function PluginsSettingsSection(props: {
       />
 
       <SetSection
+        searchRowId="plugins-list"
         testID="next-plugins-sources-section"
         title={uiText("pluginsSourcesTitle")}
         trailing={

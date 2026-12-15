@@ -266,6 +266,7 @@ export function ChannelsSection() {
       />
 
       <SetSection
+        searchRowId="channels-list"
         title={
           lang() === "zh"
             ? `已配置的渠道 · ${channels().length}`
