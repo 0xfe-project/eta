@@ -40,9 +40,9 @@ test("NextRightSidebar Files, Tasks, and Artifacts tabs fill 100% inner width on
   expectFullInnerWidth(sidebar!, nodeA!);
   expectFullInnerWidth(sidebar!, nodeReadme!);
 
-  // Search bar + collapse button row spans the full inner width (with 2px horizontal padding)
+  // Search bar + collapse button row aligns strictly to the 12px outer rail
   const rightEdge = collapseBtn!.x + collapseBtn!.width;
-  const expectedRightEdge = sidebar!.x + sidebar!.width - 12 - 2;
+  const expectedRightEdge = sidebar!.x + sidebar!.width - 12;
   expect(Math.abs(rightEdge - expectedRightEdge)).toBeLessThanOrEqual(2);
 
   // Tasks tab with 0 items also spans full inner width

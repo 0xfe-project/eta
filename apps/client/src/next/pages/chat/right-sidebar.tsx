@@ -58,8 +58,10 @@ export type NextRightTab = RightTabId;
 
 // design-value: concept v73 .ctx-drawer is 292px wide, .ctx-tabbar-wrap is 44px tall
 const tabbarHeight = 44;
-// design-value: concept v73 .ctx-tabbar gap is 14px
-const tabGap = 14;
+// design-value: Option A segmented track is 30px tall
+const tabTrackHeight = 30;
+// design-value: Option A segmented pill height is 26px (30px - 2*2px)
+const tabPillHeight = 26;
 // design-value: 5px horizontal drag threshold to distinguish tab drags from clicks
 const tabDragThreshold = 5;
 
@@ -110,6 +112,7 @@ function DraggableRightTab(props: {
   ) => void;
 }) {
   const c = colors();
+  const el = () => nextElevation(c());
 
   let pressOffset: Point | null = null;
   let originPage: Point | null = null;
@@ -237,9 +240,20 @@ function DraggableRightTab(props: {
         props.onSelect();
       }}
       onContextMenu={props.onContextMenu}
+      hoverStyle={
+        props.active ? undefined : { backgroundColor: el().cardHover }
+      }
       focusVisibleStyle={focusRing(c(), "inset")}
       style={{
-        paddingVertical: space[4],
+        ...row,
+        justifyContent: "center",
+        flexGrow: 1,
+        flexShrink: 1,
+        minWidth: 0,
+        height: tabPillHeight,
+        paddingHorizontal: space[4],
+        borderRadius: radius.md,
+        ...(props.active ? el().cardStyle : el().cardGhostStyle),
         opacity: props.dragDimmed ? opacity.disabled : undefined,
         cursor: "pointer",
       }}
@@ -247,7 +261,8 @@ function DraggableRightTab(props: {
       <NextText
         variant="small"
         tone={props.active ? "ink" : "muted"}
-        weight={weight.medium}
+        weight={props.active ? weight.strong : weight.medium}
+        lines={1}
       >
         {props.label}
       </NextText>
@@ -396,57 +411,74 @@ export function NextRightSidebar(props: {
     >
       <View style={{ ...grow, overflow: "hidden" }}>
         <View
-          role="tablist"
           style={{
-            position: "relative",
-            ...row,
             height: tabbarHeight,
             paddingHorizontal: space[12],
-            gap: tabGap,
+            justifyContent: "center",
             flexShrink: 0,
           }}
         >
-          <Each of={tabs()} key={(t) => t.id}>
-            {(tab) => (
-              <DraggableRightTab
-                id={tab().id}
-                label={tab().label}
-                active={props.tab === tab().id}
-                dragDimmed={dragState()?.id === tab().id}
-                onSelect={() => props.onTabChange(tab().id)}
-                onContextMenu={handleTabContextMenu}
-                onFrameLayout={(id, bounds) => {
-                  tabFrames.set(id, bounds);
-                }}
-                onFrameRemove={(id) => {
-                  tabFrames.delete(id);
-                }}
-                getStartFrame={(id) => tabFrames.get(id) ?? null}
-                onDragStart={() => {
-                  webMenu.set(null);
-                }}
-                onDragMove={handleDragMove}
-                onDragEnd={handleDragEnd}
-              />
-            )}
-          </Each>
+          <View
+            role="tablist"
+            style={{
+              position: "relative",
+              ...row,
+              width: "100%",
+              height: tabTrackHeight,
+              padding: space[2],
+              gap: space[1],
+              borderRadius: radius.lg,
+              ...(el().isDark
+                ? {
+                    backgroundColor: c().canvas,
+                    borderWidth: border.hair,
+                    borderColor: el().surfaceBorder,
+                  }
+                : { backgroundColor: c().selected }),
+            }}
+          >
+            <Each of={tabs()} key={(t) => t.id}>
+              {(tab) => (
+                <DraggableRightTab
+                  id={tab().id}
+                  label={tab().label}
+                  active={props.tab === tab().id}
+                  dragDimmed={dragState()?.id === tab().id}
+                  onSelect={() => props.onTabChange(tab().id)}
+                  onContextMenu={handleTabContextMenu}
+                  onFrameLayout={(id, bounds) => {
+                    tabFrames.set(id, bounds);
+                  }}
+                  onFrameRemove={(id) => {
+                    tabFrames.delete(id);
+                  }}
+                  getStartFrame={(id) => tabFrames.get(id) ?? null}
+                  onDragStart={() => {
+                    webMenu.set(null);
+                  }}
+                  onDragMove={handleDragMove}
+                  onDragEnd={handleDragEnd}
+                />
+              )}
+            </Each>
 
-          <If when={dragState()?.target && !dragState()!.target!.isNoOp}>
-            <View
-              testID="next-rtab-drop-indicator"
-              style={{
-                position: "absolute",
-                pointerEvents: "none",
-                left: dragState()!.target!.indicatorX,
-                top: space[12],
-                bottom: space[12],
-                width: border.thick,
-                borderRadius: radius.pill,
-                backgroundColor: c().ring,
-                zIndex: layer.sticky,
-              }}
-            />
-          </If>
+            <If when={dragState()?.target && !dragState()!.target!.isNoOp}>
+              <View
+                testID="next-rtab-drop-indicator"
+                style={{
+                  position: "absolute",
+                  pointerEvents: "none",
+                  left: dragState()!.target!.indicatorX,
+                  top: space[4],
+                  bottom: space[4],
+                  width: border.thick,
+                  borderRadius: radius.pill,
+                  backgroundColor: c().ring,
+                  zIndex: layer.sticky,
+                }}
+              />
+            </If>
+          </View>
         </View>
 
         <NextScroll
