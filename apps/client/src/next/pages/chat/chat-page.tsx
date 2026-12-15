@@ -3,7 +3,6 @@ import type {
   CaptainOperationView,
   ConversationInfo,
   HistoryResult,
-  MachineView,
   MemberView,
   MessageView,
   TaskResults,
@@ -321,12 +320,6 @@ export function NextChatPage(props: {
   const project = () => {
     const pid = info()?.projectId ?? conversation()?.projectId;
     return pid ? host.projects().find((p) => p.id === pid) : undefined;
-  };
-  const machine = () => {
-    const mid = project()?.machineId;
-    return mid
-      ? host.list<MachineView>("machines").find((m) => m.id === mid)
-      : undefined;
   };
 
   const members = (): MemberView[] => {
@@ -730,8 +723,12 @@ export function NextChatPage(props: {
           >
             <NextChatHeader
               title={conversation()?.name ?? text("chat")}
-              projectPath={project()?.path}
-              machineName={machine()?.name}
+              projectPath={
+                isCaptainConversation()
+                  ? undefined
+                  : project()?.display || project()?.path
+              }
+              isCaptain={isCaptainConversation()}
             />
 
             <NextPendingJumpBar

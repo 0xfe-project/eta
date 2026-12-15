@@ -9,9 +9,9 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
     locale: "zh-CN",
   });
 
-  // 1. Chat header shows title + project path + machine chips
+  // 1. Chat header shows title + shortened project path chip (no machine chip)
   expect(app.texts()).toContain("~/Developer/eta");
-  expect(app.texts()).toContain("mac-studio");
+  expect(app.texts()).not.toContain("mac-studio");
 
   // 2. Message stream shows user & agent messages, process strip, artifact & draft tiles
   expect(app.texts()).toContain("Swiss Redesign Prototype");

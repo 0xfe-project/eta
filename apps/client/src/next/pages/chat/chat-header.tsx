@@ -1,4 +1,5 @@
 import { View } from "nsh";
+import { shortenHomePath } from "../../../shared/path-format";
 import { colors, nextElevation, row } from "../../../shared/theme";
 import { radius, space, weight } from "../../../shared/tokens";
 import { KubaiIcon, NextText } from "../../ui";
@@ -8,15 +9,20 @@ const headerHeight = 44;
 const pathChipMaxWidth = 280;
 
 /**
- * Single clean desktop chat header: chat title + project path & machine meta chips.
- * No redundant right-sidebar toggle button (right sidebar is always flush and visible).
+ * Single clean desktop chat header: chat title + optional shortened project path chip
+ * (hidden in Captain conversations; machine chip removed across all conversations).
  */
 export function NextChatHeader(props: {
   title: string;
   projectPath?: string;
-  machineName?: string;
+  isCaptain?: boolean;
 }) {
   const c = colors();
+  const displayPath = () => {
+    if (props.isCaptain || !props.projectPath) return undefined;
+    const shortened = shortenHomePath(props.projectPath.trim());
+    return shortened || undefined;
+  };
 
   return (
     <View
@@ -40,9 +46,10 @@ export function NextChatHeader(props: {
           {props.title}
         </NextText>
 
-        <If when={props.projectPath}>
+        <If when={displayPath()}>
           {(path) => (
             <View
+              testID="next-chat-header-path"
               style={{
                 ...row,
                 gap: space[4],
@@ -57,27 +64,6 @@ export function NextChatHeader(props: {
               <KubaiIcon name="folder" sm />
               <NextText variant="caption" tone="mutedInk" mono lines={1}>
                 {path()}
-              </NextText>
-            </View>
-          )}
-        </If>
-
-        <If when={props.machineName}>
-          {(machine) => (
-            <View
-              style={{
-                ...row,
-                gap: space[4],
-                paddingVertical: space[2],
-                paddingHorizontal: space[8],
-                borderRadius: radius.sm,
-                ...nextElevation(c()).surfaceStyle,
-                flexShrink: 0,
-              }}
-            >
-              <KubaiIcon name="monitor" sm />
-              <NextText variant="caption" tone="mutedInk" mono lines={1}>
-                {machine()}
               </NextText>
             </View>
           )}
