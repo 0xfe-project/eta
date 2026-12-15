@@ -1,6 +1,25 @@
+import type { ViewLayout } from "nsh/test";
 import { expect, open, test } from "nsh/test";
+import { nextElevation, palette } from "../src/shared/theme";
 
 const fixture = "./fixtures/next-tasks-tab.tsx";
+
+const rgbaHex = (hex: string) =>
+  hex.length === 7 ? `${hex.toLowerCase()}ff` : hex.toLowerCase();
+
+function assertNoHoverJitter(
+  before: Record<string, ViewLayout>,
+  after: Record<string, ViewLayout>,
+) {
+  for (const [selector, b] of Object.entries(before)) {
+    const a = after[selector];
+    expect(a).not.toBeNull();
+    expect(Math.abs(a!.x - b.x)).toBeLessThan(0.5);
+    expect(Math.abs(a!.y - b.y)).toBeLessThan(0.5);
+    expect(Math.abs(a!.width - b.width)).toBeLessThan(0.5);
+    expect(Math.abs(a!.height - b.height)).toBeLessThan(0.5);
+  }
+}
 
 const rootTitles = ["Review auth flow", "Parent epic", "Wire login button"];
 const orderOf = (texts: string[]) =>
@@ -316,3 +335,94 @@ test("aligns NextTasksTab and DockedTaskDetail outer edges to a unified 12px rai
     Math.abs(goal.x + goal.width - (composer.x + composer.width)),
   ).toBeLessThan(0.5);
 });
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`Tasks list, docked rows, and compact artifacts use calm selectedSoft hover without lift or jitter (${scheme})`, async () => {
+    const pal = palette(scheme);
+    const el = nextElevation(pal);
+    const app = await open(fixture, {
+      platform: "macos",
+      width: 1280,
+      height: 800,
+      locale: "en-US",
+      colorScheme: scheme,
+    });
+
+    await app.waitFor("id:next-tasks-toolbar");
+    await app.waitFor("id:next-task-row-task-1");
+    await app.waitFor("id:next-task-row-task-2");
+
+    // Resting task row is transparent on recessed and aligned to the 12px rail
+    expect(
+      app.viewStyle("id:next-task-row-task-2")?.backgroundColor ?? null,
+    ).toBeNull();
+    const toolbar = app.layout("id:next-tasks-toolbar")!;
+    const row2Rest = app.layout("id:next-task-row-task-2")!;
+    expect(Math.abs(toolbar.x - row2Rest.x)).toBeLessThan(0.5);
+    expect(
+      Math.abs(toolbar.x + toolbar.width - (row2Rest.x + row2Rest.width)),
+    ).toBeLessThan(0.5);
+
+    const listTracked = [
+      "id:next-tasks-toolbar",
+      "id:next-task-row-task-1",
+      "id:next-task-row-task-2",
+    ];
+    const listBefore = Object.fromEntries(
+      listTracked.map((s) => [s, app.layout(s)!]),
+    );
+    await app.hover("id:next-task-row-task-2");
+    expect(app.viewStyle("id:next-task-row-task-2")?.backgroundColor).toBe(
+      rgbaHex(pal.selectedSoft),
+    );
+    expect(app.viewStyle("id:next-task-row-task-2")?.backgroundColor).not.toBe(
+      rgbaHex(el.card),
+    );
+    const listAfter = Object.fromEntries(
+      listTracked.map((s) => [s, app.layout(s)!]),
+    );
+    assertNoHoverJitter(listBefore, listAfter);
+
+    // Docked task detail: parent, subtask, dependency, and compact artifact rows
+    await app.press("id:test-open-task-hover-rich");
+    await app.waitFor("id:next-docked-task-detail");
+    const dockedRows = [
+      "id:next-docked-parent-task-1",
+      "id:next-docked-subtask-task-1a",
+      "id:next-docked-edge-task-3",
+      "id:next-task-artifact-art-task-1",
+    ] as const;
+    for (const sel of dockedRows) {
+      await app.waitFor(sel);
+    }
+
+    // Resting fills: transparent for parent/subtask/edge; surfaceStyle for compact artifact
+    expect(
+      app.viewStyle("id:next-docked-parent-task-1")?.backgroundColor ?? null,
+    ).toBeNull();
+    expect(
+      app.viewStyle("id:next-docked-subtask-task-1a")?.backgroundColor ?? null,
+    ).toBeNull();
+    expect(
+      app.viewStyle("id:next-docked-edge-task-3")?.backgroundColor ?? null,
+    ).toBeNull();
+    expect(
+      app.viewStyle("id:next-task-artifact-art-task-1")?.backgroundColor,
+    ).toBe(rgbaHex(el.recessed));
+
+    for (const target of dockedRows) {
+      const before = Object.fromEntries(
+        dockedRows.map((s) => [s, app.layout(s)!]),
+      );
+      await app.hover(target);
+      expect(app.viewStyle(target)?.backgroundColor).toBe(
+        rgbaHex(pal.selectedSoft),
+      );
+      expect(app.viewStyle(target)?.backgroundColor).not.toBe(rgbaHex(el.card));
+      const after = Object.fromEntries(
+        dockedRows.map((s) => [s, app.layout(s)!]),
+      );
+      assertNoHoverJitter(before, after);
+    }
+  });
+}

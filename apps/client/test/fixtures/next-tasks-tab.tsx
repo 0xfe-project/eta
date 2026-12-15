@@ -1,14 +1,15 @@
 import type {
+  ArtifactView,
   BoardTaskDetail,
   BoardTaskView,
   TaskActivityView,
   TaskRunView,
 } from "@eta/client-contracts";
-import { mount, signal, Text, View } from "nsh";
+import { colorScheme, mount, signal, Text, View } from "nsh";
 import { NextTasksTab } from "../../src/next/pages/chat/tasks-tab";
 import { NextTaskDetailPane } from "../../src/next/pages/tasks/task-detail-pane";
 import { createHost, Host } from "../../src/services/host";
-import { palette, Palette } from "../../src/shared/theme";
+import { nextElevation, palette, Palette } from "../../src/shared/theme";
 
 const now = Date.now();
 const minsAgo = (m: number) => now - m * 60_000;
@@ -234,9 +235,83 @@ const extraDetails: Record<string, BoardTaskDetail> = {
   "task-archived": makeDetail("task-archived", 210, "Archived task", "done", {
     archivedAt: minsAgo(10),
   }),
+  "task-hover-rich": makeDetail(
+    "task-hover-rich",
+    211,
+    "Hover parity check task",
+    "in_progress",
+    {
+      ancestors: [
+        {
+          taskId: "task-1",
+          number: 10,
+          title: "Parent epic",
+          status: "in_progress",
+        },
+      ],
+      children: [
+        {
+          taskId: "task-1a",
+          number: 11,
+          title: "Subtask in review",
+          status: "in_review",
+        },
+      ],
+      dependsOn: [
+        {
+          taskId: "task-3",
+          number: 18,
+          title: "Wire login button",
+          status: "todo",
+          requireDone: true,
+          state: "waiting",
+        },
+      ],
+    },
+  ),
 };
 
 const switchableIds = Object.keys(extraDetails);
+
+const hoverArtifact = {
+  id: "art-task-1",
+  title: "Hover verification report",
+  publisherAgentId: "ada",
+  taskId: "task-hover-rich",
+  conversationId: "conv-1",
+  versions: [
+    {
+      number: 2,
+      kind: "html",
+      viewer: "iframe",
+      files: 1,
+      bytes: 4200,
+      size: 4200,
+      createdAt: minsAgo(2),
+      archiveUrl: "/artifacts/art-task-1/2.zip",
+      shareUrl: null,
+      sharedAt: null,
+    },
+  ],
+  createdAt: minsAgo(5),
+  updatedAt: minsAgo(2),
+} as ArtifactView;
+
+const taskHoverRichActivity: TaskActivityView[] = [
+  {
+    id: "ev-art-1",
+    kind: "artifact",
+    runId: null,
+    actor: { kind: "agent", agentId: "ada" },
+    body: "",
+    data: {
+      artifactId: "art-task-1",
+      title: "Hover verification report",
+      version: 2,
+    },
+    createdAt: minsAgo(2),
+  },
+];
 
 const task2Activity: TaskActivityView[] = [
   {
@@ -280,6 +355,11 @@ function Fixture() {
         },
       },
       tasks: { version: 1, revisions: {}, sections: { list: tasks } },
+      artifacts: {
+        version: 1,
+        revisions: {},
+        sections: { list: [hoverArtifact] },
+      },
       "tasks.task-2": {
         version: 1,
         revisions: {},
@@ -291,21 +371,27 @@ function Fixture() {
           {
             version: 1,
             revisions: {},
-            sections: { task: detail, activity: [] },
+            sections: {
+              task: detail,
+              activity: id === "task-hover-rich" ? taskHoverRichActivity : [],
+            },
           },
         ]),
       ),
     },
   }));
 
+  const c = () => palette(colorScheme() === "dark" ? "dark" : "light");
+
   return (
     <Host.Provider value={host}>
-      <Palette.Provider value={() => palette("light")}>
+      <Palette.Provider value={c}>
         <View
           style={{
             width: viewMode() === "pane" ? 480 : 292,
             height: 780,
             padding: 12,
+            backgroundColor: nextElevation(c()).recessed,
           }}
         >
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 2 }}>
