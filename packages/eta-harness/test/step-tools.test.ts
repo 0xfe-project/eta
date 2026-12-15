@@ -176,6 +176,89 @@ describe("step tools", () => {
     ).toBe("No step t99.");
   });
 
+  it("deletes a step, and its id is not handed out again", async () => {
+    const { kernel } = session();
+    const tools = kernel.tools;
+    await tools.execute("create_step", { content: "a mistake" }, call);
+    await tools.execute("create_step", { content: "the real work" }, call);
+
+    const deleted = (await tools.execute(
+      "delete_step",
+      { id: "t1" },
+      call,
+    )) as {
+      isError?: boolean;
+      details: { removed: { id: string }; tasks: { id: string }[] };
+    };
+    expect(deleted.isError).toBeFalsy();
+    expect(textOf(deleted)).toContain("Deleted t1.");
+    expect(deleted.details.removed.id).toBe("t1");
+    expect(deleted.details.tasks.map((task) => task.id)).toEqual(["t2"]);
+
+    const listed = textOf(await tools.execute("list_steps", {}, call));
+    expect(listed).not.toContain("t1");
+    expect(listed).toContain("[ ] t2: the real work");
+    expect(textOf(await tools.execute("get_step", { id: "t1" }, call))).toBe(
+      "No step t1.",
+    );
+    const next = await tools.execute("create_step", { content: "more" }, call);
+    expect(textOf(next)).toContain("Created t3.");
+  });
+
+  it("deletes a step others wait on and prunes their edges to it, on disk too", async () => {
+    const storage = new MemoryStorage();
+    const first = await openSession({ storage, models: fakeModels([]) });
+    for (const tool of createStepTools(first.kernel.tasks))
+      first.kernel.tools.register(toKernelTool(tool, () => undefined));
+    const tools = first.kernel.tools;
+    await tools.execute("create_step", { content: "base" }, call);
+    await tools.execute("create_step", { content: "mid", deps: ["t1"] }, call);
+    await tools.execute(
+      "create_step",
+      { content: "top", deps: ["t1", "t2"] },
+      call,
+    );
+    expect(first.kernel.tasks.get("t1")?.blocks).toEqual(["t2", "t3"]);
+
+    const deleted = await tools.execute("delete_step", { id: "t1" }, call);
+    expect((deleted as { isError?: boolean }).isError).toBeFalsy();
+
+    const edges = (id: string) => {
+      const task = first.kernel.tasks.get(id);
+      return { dependsOn: task?.dependsOn, blocks: task?.blocks };
+    };
+    expect(edges("t2")).toEqual({ dependsOn: [], blocks: ["t3"] });
+    expect(edges("t3")).toEqual({ dependsOn: ["t2"], blocks: [] });
+    expect(
+      textOf(await tools.execute("get_step", { id: "t3" }, call)),
+    ).toContain('"dependsOn":["t2"]');
+    await first.journaling.flush();
+    await first.kernel.dispose();
+
+    // Reopened from the journal: the step is gone and nothing points at it.
+    const again = await openSession({ storage, models: fakeModels([]) });
+    const ids = again.kernel.tasks.list().map((task) => task.id);
+    expect(ids).toEqual(["t2", "t3"]);
+    const pointing = again.kernel.tasks
+      .list()
+      .flatMap((task) => [...(task.dependsOn ?? []), ...(task.blocks ?? [])]);
+    expect(pointing).not.toContain("t1");
+    await again.kernel.dispose();
+  });
+
+  it("refuses to delete a step that does not exist, and leaves the list alone", async () => {
+    const { kernel } = session();
+    await kernel.tools.execute("create_step", { content: "keep me" }, call);
+    const refused = (await kernel.tools.execute(
+      "delete_step",
+      { id: "t99" },
+      call,
+    )) as { isError?: boolean };
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toBe("No step t99.");
+    expect(kernel.tasks.list().map((task) => task.id)).toEqual(["t1"]);
+  });
+
   it("keeps the ledger across a restart, because it was written down", async () => {
     const storage = new MemoryStorage();
     const first = await openSession({ storage, models: fakeModels([]) });

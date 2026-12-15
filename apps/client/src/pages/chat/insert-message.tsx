@@ -1,138 +1,14 @@
-import type { ConversationResults, MessageView } from "@eta/client-contracts";
+import type { MessageView } from "@eta/client-contracts";
+import { View } from "nsh";
 import {
-  captainOutcomeOperationId,
-  captainProposalOf,
-  isCaptainOutcome,
-} from "@eta/client-contracts";
-import { effect, signal, View } from "nsh";
+  createInsertInput,
+  InsertInputField,
+  openInsertDraft,
+} from "../../app/insert-input";
 import { Button, colors, Label, row } from "../../components";
-import {
-  chatText,
-  draft,
-  limit,
-  openDocDraft,
-  serialize,
-  submitKeys,
-} from "../../components/eta-editor";
 import { control, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
-import { problemText } from "../../services/problem-text";
-import { reviewItemsOf } from "./captain-review";
-
-function isAnchorCandidate(message: MessageView): boolean {
-  if (message.data.event === "task_draft_decided" || isCaptainOutcome(message))
-    return false;
-  return (
-    message.author === "user" ||
-    reviewItemsOf(message).length > 0 ||
-    captainProposalOf(message) !== undefined ||
-    (message.author === "agent" && message.kind === "message")
-  );
-}
-
-export function indexInserts(messages: MessageView[]) {
-  const byId = new Map(messages.map((message) => [message.id, message]));
-  const proposalByOpId = new Map<string, string>();
-  for (const message of messages) {
-    const proposal = captainProposalOf(message);
-    if (proposal !== undefined)
-      proposalByOpId.set(proposal.operationId, message.id);
-  }
-  const anchors = new Set(
-    messages.filter(isAnchorCandidate).map((message) => message.id),
-  );
-  const resolveFoldTarget = (message: MessageView): string | undefined => {
-    if (message.author !== "user" || typeof message.data.into !== "string")
-      return undefined;
-    let curId = message.data.into;
-    if (curId === message.id || !anchors.has(curId)) return undefined;
-    const seen = new Set<string>([message.id]);
-    for (let hops = 0; hops < 4; hops++) {
-      if (seen.has(curId)) break;
-      seen.add(curId);
-      const cur = byId.get(curId);
-      if (
-        cur !== undefined &&
-        cur.author === "user" &&
-        typeof cur.data.into === "string" &&
-        cur.data.into !== cur.id &&
-        anchors.has(cur.data.into)
-      ) {
-        curId = cur.data.into;
-        continue;
-      }
-      break;
-    }
-    return curId !== message.id && anchors.has(curId) ? curId : undefined;
-  };
-  const additions = new Map<string, MessageView[]>();
-  const foldedTo = new Map<string, string>();
-  const rows = messages.filter((message) => {
-    // Written for the agent that drafted the task to read: not shown.
-    if (message.data.event === "task_draft_decided") return false;
-    const target = resolveFoldTarget(message);
-    if (target !== undefined) {
-      foldedTo.set(message.id, target);
-      const list = additions.get(target) ?? [];
-      list.push(message);
-      additions.set(target, list);
-      return false;
-    }
-    return true;
-  });
-  const visibleRows = new Set(rows.map((item) => item.id));
-  const resolveReplyAnchor = (message: MessageView): string => {
-    const trigger = message.replyToId ? byId.get(message.replyToId) : undefined;
-    const root = message.rootMessageId
-      ? byId.get(message.rootMessageId)
-      : undefined;
-    if (trigger !== undefined && isCaptainOutcome(trigger)) {
-      const opId = captainOutcomeOperationId(trigger);
-      return (opId ? proposalByOpId.get(opId) : undefined) ?? message.id;
-    }
-    if (trigger !== undefined) {
-      const folded = foldedTo.get(trigger.id);
-      if (folded !== undefined) return folded;
-      if (
-        visibleRows.has(trigger.id) &&
-        anchors.has(trigger.id) &&
-        trigger.author !== "agent"
-      )
-        return trigger.id;
-    }
-    if (root !== undefined) {
-      if (isCaptainOutcome(root)) {
-        const opId = captainOutcomeOperationId(root);
-        return (opId ? proposalByOpId.get(opId) : undefined) ?? message.id;
-      }
-      const folded = foldedTo.get(root.id);
-      if (folded !== undefined) return folded;
-      if (
-        visibleRows.has(root.id) &&
-        anchors.has(root.id) &&
-        root.author !== "agent"
-      )
-        return root.id;
-    }
-    return message.id;
-  };
-  const recipients = new Map<string, string[]>();
-  for (const message of rows) {
-    if (
-      message.author === "agent" &&
-      message.kind === "message" &&
-      message.agentId &&
-      (message.status === "working" || message.status === "waiting_for_input")
-    ) {
-      const anchorId = resolveReplyAnchor(message);
-      const ids = recipients.get(anchorId) ?? [];
-      if (!ids.includes(message.agentId)) ids.push(message.agentId);
-      recipients.set(anchorId, ids);
-    }
-  }
-  return { rows, additions, recipients };
-}
 
 /**
  * The words to add to a turn that is still running, in the popover under the
@@ -155,12 +31,10 @@ export function InsertMessage(props: {
   onLate: () => void;
 }) {
   const host = useHost();
-  const store = openDocDraft(
-    `eta.insert.v1.${JSON.stringify([
-      host.address()?.origin,
-      props.message.conversationId,
-      props.message.id,
-    ])}`,
+  const store = openInsertDraft(
+    host.address()?.origin,
+    props.message.conversationId,
+    props.message.id,
   );
   return (
     <If
@@ -179,84 +53,28 @@ function InsertBody(props: {
   phone: boolean;
   onClose: () => void;
   onLate: () => void;
-  store: ReturnType<typeof openDocDraft>;
+  store: ReturnType<typeof openInsertDraft>;
 }) {
-  const host = useHost();
   const c = colors();
-  const sending = signal(false);
-  const error = signal("");
-  const targets = signal(props.initialRecipients);
-  effect(() => {
-    const live = props.recipients();
-    if (live.length) targets.set(live);
+  const input = createInsertInput({
+    message: props.message,
+    recipients: props.recipients,
+    initialRecipients: props.initialRecipients,
+    store: props.store,
+    onClose: props.onClose,
+    onLate: props.onLate,
   });
-  const limits = limit();
-  const out = serialize();
-  /** One id per wording, so a retry of the same words is the same message. */
-  let attempt: { text: string; id: string } | undefined;
-  const editor = chatText.createEditor({
-    doc: props.store.doc(),
-    plugins: [
-      submitKeys({ onSubmit: () => void send() }),
-      draft({ save: props.store.save }),
-      limits,
-      out,
-    ],
-  });
-  editor.onChange(() => error.set(""));
-  async function send() {
-    if (
-      out.state().blank ||
-      limits.tooLong() ||
-      sending() ||
-      host.state().status !== "open"
-    )
-      return;
-    const sent = out.read();
-    if (attempt?.text !== sent.text)
-      attempt = { text: sent.text, id: crypto.randomUUID() };
-    sending.set(true);
-    error.set("");
-    try {
-      const result = await host.call<ConversationResults["send"]>(
-        "conversations",
-        "send",
-        {
-          conversationId: props.message.conversationId,
-          text: sent.text,
-          blocks: sent.blocks.length ? sent.blocks : undefined,
-          into: props.message.id,
-          mentions: targets(),
-          mode: "steer",
-          clientId: attempt.id,
-        },
-      );
-      editor.clear();
-      attempt = undefined;
-      if (result.message.data.into !== props.message.id) props.onLate();
-      props.onClose();
-    } catch (cause) {
-      error.set(problemText(cause));
-    } finally {
-      sending.set(false);
-    }
-  }
-  const names = () =>
-    targets()
-      .map((id) => host.agent(id)?.name ?? id)
-      .join(", ");
-  const canSend = () =>
-    !out.state().blank && !limits.tooLong() && host.state().status === "open";
+
   return (
     <View testID="insert-popover" style={{ width: popoverWidth }}>
       <View style={{ padding: space[8], gap: space[4] }}>
-        <If when={limits.tooLong()}>
+        <If when={input.tooLong()}>
           <Label variant="caption" tone="warning">
             {uiText("composerTooLong")}
           </Label>
         </If>
-        <chatText.Editor
-          editor={editor}
+        <InsertInputField
+          controller={input}
           label={uiText("insertMessage")}
           placeholder={uiText("addToThisTurn")}
           autoFocus
@@ -272,13 +90,13 @@ function InsertBody(props: {
           style={{ borderWidth: 1, borderColor: c().border }}
         />
       </View>
-      <If when={error()}>
+      <If when={input.error()}>
         <Label
           variant="caption"
           tone="red"
           style={{ paddingHorizontal: space[8], paddingBottom: space[8] }}
         >
-          {error()}
+          {input.error()}
         </Label>
       </If>
       <View
@@ -292,17 +110,17 @@ function InsertBody(props: {
       >
         <Label variant="caption" tone="faint" lines={1} style={{ flex: 1 }}>
           {props.phone
-            ? uiText("to", { join: names() })
-            : uiText("insertHint", { names: names() })}
+            ? uiText("to", { join: input.names() })
+            : uiText("insertHint", { names: input.names() })}
         </Label>
         <Button
           label={uiText("insert")}
           size={control.sm}
-          labelTone={canSend() ? "ink" : "faint"}
+          labelTone={input.canSend() ? "ink" : "faint"}
           dimDisabled={false}
-          disabled={!canSend()}
-          busy={sending()}
-          onPress={() => void send()}
+          disabled={!input.canSend()}
+          busy={input.sending()}
+          onPress={() => void input.send()}
         />
       </View>
     </View>

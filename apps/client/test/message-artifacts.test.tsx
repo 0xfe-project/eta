@@ -10,7 +10,7 @@ const stepCounts = (app: App, words: string) =>
 test("renders artifact cards and widgets for esmrun/esmrunandkeep without inflating step count", async () => {
   const app = await open(fixture, {
     width: 1440,
-    height: 1200,
+    height: 2400,
     locale: "en-US",
     clock: {},
   });
@@ -23,10 +23,20 @@ test("renders artifact cards and widgets for esmrun/esmrunandkeep without inflat
   await app.press("label:Module Output · Version 2");
   expect(app.shows("text:opened:a2@2")).toBe(true);
 
-  // Nested realm calls inside esmrun must not inflate the process step count (1 step each for the 3 esmrun replies).
-  expect(stepCounts(app, "1 step")).toBe(3);
+  // Nested realm calls inside esmrun must not inflate the process step count
+  // (1 step each for 3 esmrun + 1 direct + 1 historical = 5 finished; active uses "Process · 1 step").
+  expect(stepCounts(app, "1 step")).toBe(5);
   expect(stepCounts(app, "2 steps")).toBe(0);
   expect(stepCounts(app, "3 steps")).toBe(0);
+
+  // Direct publish_artifact with details and historical Antigravity call_mcp_tool fallback both render.
+  expect(app.shows("label:Direct Site · Version 1")).toBe(true);
+  expect(app.shows("label:Legacy Gateway Site · Version 1")).toBe(true);
+
+  // Active (working, queued, stopping) replies must render their live indicators without artifact cards.
+  expect(app.shows("text:Queued")).toBe(true);
+  expect(app.shows("text:Stopping…")).toBe(true);
+  expect(app.shows("label:Hidden Active · Version 1")).toBe(false);
 
   // Nested show_widget inside esmrun renders below the reply.
   expect(app.shows("label:Sales chart")).toBe(true);
@@ -42,7 +52,7 @@ test("renders artifact cards and widgets for esmrun/esmrunandkeep without inflat
 test("renders artifact cards below task_result summaries and deduplicates merged refs", async () => {
   const app = await open(fixture, {
     width: 1440,
-    height: 1200,
+    height: 2400,
     locale: "en-US",
   });
 

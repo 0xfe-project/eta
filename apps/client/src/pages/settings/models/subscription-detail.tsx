@@ -17,6 +17,7 @@ import { showToast } from "../../../components/toast";
 import { border, icon, space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { createDismissable } from "../../../ui/behaviors";
 import { LetterBox, PaneBack, SectionHeader } from "../section";
 import { logoKey, useSourceLogos } from "./logos";
 
@@ -26,6 +27,7 @@ export function SubscriptionDetail(props: {
   onClose: () => void;
 }) {
   const host = useHost();
+  createDismissable({ onDismiss: props.onClose });
   const c = colors();
   const logo = useSourceLogos();
   const tab = signal<"models" | "connection">("models");

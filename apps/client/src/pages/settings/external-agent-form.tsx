@@ -34,6 +34,11 @@ import { control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
+import {
+  acpMachines,
+  acpReachable,
+  acpWritable,
+} from "../../shared/settings-builders";
 import { acpStatus } from "./external-agent";
 
 /** A multi-line field (the command's arguments, its environment), and the machine menu off
@@ -46,32 +51,7 @@ const machineMenuWidth = 488;
 // (`checkAcpDraft` in @eta/client-contracts); the host still has the last word, and what it
 // refuses is shown in its own words. A draft can be tested before it is saved.
 
-/** The primary and every daemon: the primary first, then by name. */
-export function acpMachines(machines: readonly MachineView[]): MachineView[] {
-  return machines
-    .filter(
-      (machine) => machine.kind === "primary" || machine.kind === "daemon",
-    )
-    .sort(
-      (a, b) =>
-        Number(b.kind === "primary") - Number(a.kind === "primary") ||
-        a.name.localeCompare(b.name),
-    );
-}
-
-/** A machine that can be asked: the primary always, a daemon while it is online. */
-const acpReachable = (machine: MachineView) =>
-  machine.kind === "primary" || machine.status === "online";
-
-/** Whether agents on the machine can be added or changed now: it answers, and its list came whole. */
-export function acpWritable(
-  machine: MachineView | undefined,
-  lists: Record<string, AcpMachineList>,
-) {
-  if (!machine || !acpReachable(machine)) return false;
-  const list = lists[machine.id];
-  return list !== undefined && list.error === undefined;
-}
+export { acpMachines, acpWritable };
 
 const problemMessages: Record<string, Parameters<typeof uiText>[0]> = {
   "errors.labelRequired": "acpErrorLabelRequired",

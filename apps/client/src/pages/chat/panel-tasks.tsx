@@ -1,5 +1,5 @@
 import type { BoardTaskStatus, BoardTaskView } from "@eta/client-contracts";
-import type { TaskPanelSort } from "./panel-sort";
+import type { TaskPanelSort } from "../../shared/panel-sort";
 import { signal, View } from "nsh";
 import {
   ActionItem,
@@ -17,32 +17,33 @@ import { control, icon, sizes, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { setTaskPanelSort, taskPanelSort } from "../../shared/panel-sort";
+import {
+  isTaskClosed,
+  latestChange,
+  needingYou,
+  parentOpen,
+  setParentOpen,
+  sortTaskRoots,
+  subtasksOf,
+  taskPanelFolded,
+  taskPanelSections,
+  taskRoots,
+  treeRows,
+} from "../../shared/panel-tree";
 import { taskTime } from "../tasks/facts";
 import { Segmented } from "../tasks/segmented";
 import {
   statusName,
   SubtaskSegments,
-  subtasksOf,
   TaskGlyph,
   TaskStatus,
 } from "../tasks/status";
 import { cardUsage, UsageLine, usageShown, useLiveRate } from "../tasks/usage";
-import { setTaskPanelSort, taskPanelSort } from "./panel-sort";
-import {
-  latestChange,
-  needingYou,
-  parentOpen,
-  setParentOpen,
-  taskRoots,
-  treeRows,
-} from "./panel-tree";
 import { SectionHeading, ViewAll } from "./section-heading";
 
-const closed = (task: BoardTaskView) =>
-  task.status === "done" || task.status === "cancelled";
-
 /** A parent's fold: its subtasks under it, or not. */
-export function SubtaskToggle(props: {
+function SubtaskToggle(props: {
   task: BoardTaskView;
   open: boolean;
   onToggle: () => void;
@@ -79,10 +80,7 @@ export function SubtaskToggle(props: {
 }
 
 /** A parent's progress: a segment per subtask, then how many are done. */
-export function SubtaskProgress(props: {
-  task: BoardTaskView;
-  width?: number;
-}) {
+function SubtaskProgress(props: { task: BoardTaskView; width?: number }) {
   const host = useHost();
   return (
     <>
@@ -112,7 +110,7 @@ export function ContextTasks(props: {
   const load = useLoadState({ targets: () => ["tasks"] });
   const open = () =>
     taskRoots(
-      props.tasks.filter((task) => !closed(task)),
+      props.tasks.filter((task) => !isTaskClosed(task)),
       host.tasks(),
     );
   // The Tasks tab lists every unarchived task: offered when that is more than shown here.
@@ -207,15 +205,6 @@ export function ContextTasks(props: {
   );
 }
 
-const sections = [
-  ["taskNeedsYou", ["in_review", "blocked"]],
-  ["taskSectionGoing", ["in_progress"]],
-  ["taskSectionWaiting", ["todo", "backlog"]],
-] as const satisfies readonly (readonly [
-  Parameters<typeof uiText>[0],
-  readonly BoardTaskStatus[],
-])[];
-
 /** The Tasks tab's side inset, on each part rather than the whole, so rows can reach both edges. */
 const inset = space[12];
 
@@ -224,11 +213,6 @@ const taskRowHeight = 52;
 const waitingWidth = 160;
 /** A subtask's row under its parent in the Tasks tab. */
 const subtaskRowHeight = 36;
-
-const folded = [
-  ["done", "taskCompletedCount"],
-  ["cancelled", "taskCancelledCount"],
-] as const;
 
 const sortNames = {
   needs: "tasksSortNeedsYou",
@@ -261,13 +245,7 @@ export function TasksTab(props: {
   // Parents with their subtasks under them, placed and ordered as one: by the parent's status (its
   // subtasks' own), and by when anything in it last changed.
   const tree = () => taskRoots(tasks(), host.tasks());
-  const roots = () => {
-    const all = host.tasks();
-    return tree()
-      .roots.map((task) => ({ task, at: latestChange(task, all) }))
-      .sort((a, b) => b.at - a.at)
-      .map((entry) => entry.task);
-  };
+  const roots = () => sortTaskRoots(tree().roots, host.tasks());
   const branch = (task: BoardTaskView, timeFirst?: boolean) => (
     <TaskBranch
       task={task}
@@ -334,13 +312,13 @@ export function TasksTab(props: {
       <If when={taskPanelSort() === "updated"}>
         <View style={{ height: space[2] }} />
         <Each
-          of={roots().filter((task) => !closed(task))}
+          of={roots().filter((task) => !isTaskClosed(task))}
           key={(task) => task.id}
         >
           {(task) => branch(task(), true)}
         </Each>
       </If>
-      <Each of={taskPanelSort() === "needs" ? sections : []}>
+      <Each of={taskPanelSort() === "needs" ? taskPanelSections : []}>
         {(section, index) => {
           const items = () =>
             roots().filter((task) =>
@@ -368,7 +346,7 @@ export function TasksTab(props: {
           );
         }}
       </Each>
-      <Each of={folded}>
+      <Each of={taskPanelFolded}>
         {(group, index) => {
           const items = () =>
             roots().filter((task) => task.status === group()[0]);

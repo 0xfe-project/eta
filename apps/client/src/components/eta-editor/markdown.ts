@@ -5,6 +5,7 @@ import type {
 import type { PasteRange } from "@eta/client-contracts/composer-draft";
 import type { MentionRef } from "@eta/client-contracts/composer-markdown";
 import type { RichNodeJSON, RichSchema } from "nsh/base";
+import type { StoredText } from "../../shared/markdown-view";
 import { DOC_NODES } from "@eta/client-contracts/composer-doc";
 import {
   docToMarkdown,
@@ -20,14 +21,7 @@ import { starterSchema } from "nsh/base";
 
 let schema: RichSchema | undefined;
 
-/** Text as kept (a message, a description) as the editor's document. */
-export interface StoredText {
-  text: string;
-  /** Folded pastes: where each is in `text`. */
-  blocks?: readonly PasteRange[];
-  /** The members `text` mentions, as it names them. */
-  mentions?: readonly MentionRef[];
-}
+export type { StoredText };
 
 /**
  * Markdown as the editor's document: formatting as its nodes, each folded paste (`blocks`) a paste

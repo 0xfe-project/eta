@@ -1093,46 +1093,4 @@ export class CaptainStore {
     })();
     return this.setting(key);
   }
-
-  retryState(taskId: string): {
-    attempts: number;
-    lastRunId: string | null;
-    stoppedAt: number | null;
-  } {
-    const row = this.#db
-      .query<
-        {
-          attempts: number;
-          last_run_id: string | null;
-          stopped_at: number | null;
-        },
-        [string]
-      >("SELECT * FROM captain_retry WHERE task_id = ?")
-      .get(taskId);
-    return {
-      attempts: row?.attempts ?? 0,
-      lastRunId: row?.last_run_id ?? null,
-      stoppedAt: row?.stopped_at ?? null,
-    };
-  }
-
-  recordRetry(
-    taskId: string,
-    runId: string,
-    attempts: number,
-    stopped: boolean,
-  ): void {
-    this.#db
-      .query(
-        `INSERT INTO captain_retry
-           (task_id, attempts, last_run_id, stopped_at, updated_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(task_id) DO UPDATE SET
-           attempts = excluded.attempts,
-           last_run_id = excluded.last_run_id,
-           stopped_at = excluded.stopped_at,
-           updated_at = excluded.updated_at`,
-      )
-      .run(taskId, attempts, runId, stopped ? Date.now() : null, Date.now());
-  }
 }

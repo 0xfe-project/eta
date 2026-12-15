@@ -1,6 +1,6 @@
 import type { UpgradePhase } from "@eta/client-contracts";
 import type { HostUpdate } from "./host-update";
-import { openUrl, View } from "nsh";
+import { View } from "nsh";
 import { Button, colors, Icon, Label, row } from "../../../components";
 import { chatText } from "../../../components/eta-editor";
 import { Spinner } from "../../../components/spinner";
@@ -8,6 +8,7 @@ import { StatusDot } from "../../../components/status-dot";
 import { control, icon, space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { openExternalLink } from "../../../shared/browsers";
 import { isDesktopPlatform } from "../../connection/local-host";
 import { BusyList } from "./busy-list";
 import {
@@ -344,7 +345,9 @@ export function HostRelease(props: {
               {(url) => (
                 <Button
                   label={uiText("readFullReleaseNotes")}
-                  onPress={() => void host.action(() => openUrl(url()))}
+                  onPress={() =>
+                    void host.action(() => openExternalLink(url()))
+                  }
                 />
               )}
             </If>

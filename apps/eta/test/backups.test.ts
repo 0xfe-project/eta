@@ -8,6 +8,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { mkdir } from "node:fs/promises";
@@ -152,6 +153,23 @@ describe("a backup", () => {
     ).toBe(false);
   });
 
+  it("that a host stopped in the middle of is no backup, and is cleared a day on", async () => {
+    const { dataDir } = await migrated();
+    backupDatabase(dataDir, "manual", "1.0.0", new Date("2026-11-01Z"));
+    const part = join(
+      dataDir,
+      "backups",
+      "manual-20261102T000000Z-1.0.0.sqlite.part",
+    );
+    writeFileSync(part, "half a copy");
+    utimesSync(part, new Date("2026-11-02Z"), new Date("2026-11-02Z"));
+    backupDatabase(dataDir, "manual", "1.0.0", new Date("2026-11-02T12:00Z"));
+    expect(existsSync(part)).toBe(true);
+    expect(listBackups(dataDir)).toHaveLength(2);
+    backupDatabase(dataDir, "manual", "1.0.0", new Date("2026-11-04Z"));
+    expect(readdirSync(join(dataDir, "backups")).join()).not.toContain(".part");
+  });
+
   it("an older host made is listed by what its name says", async () => {
     const { dataDir, db } = await migrated();
     await mkdir(join(dataDir, "backups"));
@@ -201,22 +219,25 @@ describe("daily backups", () => {
 
   it("are made once a day", async () => {
     const { backups, after, kept } = await daily();
-    expect(backups.look()).toMatchObject({ reason: "daily", check: "ok" });
-    expect(after(23)).toBeUndefined();
-    expect(after(1)).toMatchObject({ reason: "daily" });
+    expect(await backups.look()).toMatchObject({
+      reason: "daily",
+      check: "ok",
+    });
+    expect(await after(23)).toBeUndefined();
+    expect(await after(1)).toMatchObject({ reason: "daily" });
     expect(kept()).toHaveLength(2);
   });
 
   it("are not made while they are off", async () => {
     const { backups, kept } = await daily({ "backup.auto": false });
-    expect(backups.look()).toBeUndefined();
+    expect(await backups.look()).toBeUndefined();
     expect(kept()).toEqual([]);
   });
 
   it("are as many as the setting keeps", async () => {
     const { backups, after, kept } = await daily({ "backup.keepDaily": 3 });
-    backups.look();
-    for (const _ of [1, 2, 3, 4]) after(24);
+    await backups.look();
+    for (const _ of [1, 2, 3, 4]) await after(24);
     expect(kept().map(({ at }) => new Date(at).getUTCDate())).toEqual([
       5, 4, 3,
     ]);
@@ -227,8 +248,8 @@ describe("daily backups", () => {
       "backup.maxBytes": 1,
     });
     backupDatabase(dataDir, "migration", "1.0.0");
-    backups.look();
-    const newest = after(24);
+    await backups.look();
+    const newest = await after(24);
     expect(kept()).toEqual([newest]);
     expect(
       listBackups(dataDir).filter(({ reason }) => reason === "migration"),
@@ -237,11 +258,11 @@ describe("daily backups", () => {
 
   it("a copy whose file changed is found when it is read again, a week on", async () => {
     const { dataDir, backups, after } = await daily();
-    const made = backups.look()!;
+    const made = (await backups.look())!;
     appendFileSync(made.path, "x");
-    after(6 * 24);
+    await after(6 * 24);
     expect(listBackups(dataDir).at(-1)).toMatchObject({ check: "ok" });
-    after(24);
+    await after(24);
     expect(listBackups(dataDir).at(-1)).toMatchObject({
       name: made.name,
       check: "the file changed after the backup was made",
@@ -253,7 +274,7 @@ describe("daily backups", () => {
     const old = backupDatabase(dataDir, "upgrade", "0.9.0")!;
     renameSync(old.path.replace(/\.sqlite$/, ".json"), `${old.path}.gone`);
     writeFileSync(old.path, "not a database at all, sixteen+");
-    backups.look();
+    await backups.look();
     expect(listBackups(dataDir)[0]!.check).toMatch(/not a database/);
   });
 
@@ -261,13 +282,13 @@ describe("daily backups", () => {
     const { dataDir, backups, after, store } = await daily();
     // A file where the directory goes: nothing can be listed or written there.
     writeFileSync(join(dataDir, "backups"), "");
-    expect(backups.look()).toBeUndefined();
+    expect(await backups.look()).toBeUndefined();
     expect(backupFailure(store)).toMatchObject({
       at: Date.UTC(2026, 11, 1, 9),
       message: expect.stringContaining("backups"),
     });
     renameSync(join(dataDir, "backups"), join(dataDir, "aside"));
-    expect(after(1)).toMatchObject({ reason: "daily" });
+    expect(await after(1)).toMatchObject({ reason: "daily" });
     expect(backupFailure(store)).toBeNull();
   });
 });
@@ -293,7 +314,7 @@ describe("copies to another folder", () => {
     /** A look `hours` on, and the copying it started done. */
     const after = async (hours: number) => {
       now += hours * HOUR;
-      const made = backups.look();
+      const made = await backups.look();
       await copyBackups(dataDir, store);
       return made;
     };

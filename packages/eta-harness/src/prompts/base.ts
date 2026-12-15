@@ -52,6 +52,7 @@ Steps (always there):
 - create_step { content, deps?, priority? }: add one step to the plan. deps are ids it waits on; priority is high|medium|low.
 - update_step { id, status?, content?, deps?, priority? }: move a step between pending, in_progress, completed and cancelled, or reword it.
 - list_steps: show the whole list. get_step { id }: one step with its dependency edges.
+- delete_step { id }: take a step off the list for good (one added by mistake, a duplicate); steps that waited on it stop waiting. Work you gave up on is cancelled with update_step instead, so the list still shows it.
 
 Code (when the session has a realm):
 - esmrun { script }: run JavaScript in this session's realm. Files, shell, npm packages and every other tool are reached from there; the platform section below says how.

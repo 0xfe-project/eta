@@ -1,29 +1,6 @@
-import type {
-  AttachmentView,
-  MemberView,
-  MessageView,
-  ProjectResults,
-} from "@eta/client-contracts";
-import type { DocNode } from "@eta/client-contracts/composer-doc";
-import type { PasteRange } from "@eta/client-contracts/composer-draft";
-import type { MenuItem } from "@eta/client-contracts/composer-menu";
-import type { Outgoing } from "./composer-draft";
-import { MAX_ATTACHMENTS } from "@eta/client-contracts";
-import { DOC_NODES, isBlankDoc } from "@eta/client-contracts/composer-doc";
-import {
-  composerTarget,
-  mentionLabel,
-} from "@eta/client-contracts/composer-target";
-import {
-  computed,
-  effect,
-  keyboardFrame,
-  signal,
-  untracked,
-  View,
-  windowSize,
-} from "nsh";
-
+import type { MemberView, MessageView } from "@eta/client-contracts";
+import { keyboardFrame, View, windowSize } from "nsh";
+import { ChatInputField, createChatInput } from "../../app/chat-input";
 import {
   Button,
   colors,
@@ -34,31 +11,12 @@ import {
   textFaces,
 } from "../../components";
 import { pickerTarget } from "../../components/element-picker";
-import {
-  attachment,
-  chatText,
-  draft,
-  limit,
-  mention,
-  quote,
-  serialize,
-  submitKeys,
-} from "../../components/eta-editor";
 import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
-import {
-  drainOutbox,
-  openComposerDraft,
-  placedNow,
-  retryOutgoing,
-} from "./composer-draft";
-
+import { openComposerDraft, retryOutgoing } from "./composer-draft";
 import { ComposerRecipients } from "./composer-recipients";
-import { attachmentsOf, HeldMessages } from "./held-messages";
-import { activeReply } from "./member-status";
-
-import { deliveries, waitsForOf } from "./outbox";
+import { HeldMessages } from "./held-messages";
 
 interface ComposerProps {
   id: string;
@@ -81,13 +39,10 @@ interface ComposerProps {
   quote?: { conversationId: string; text: string } | undefined;
 }
 
-/** Quotes already put in a draft: a composer made again (the chat opened again) skips them. */
-const quoted = new WeakSet<object>();
-
-/** The chat's composer: its outbox and queue above, the editor (`chatText.Editor`) and its bar. */
+/** The chat's composer: its outbox and queue above, the shared editor (`ChatInputField`) and its bar. */
 export function Composer(props: ComposerProps) {
   const host = useHost();
-  const origin = host.address()!.origin;
+  const origin = host.address()?.origin ?? "";
   const store = openComposerDraft(origin, props.id);
   return (
     <If when={store.ready()} else={<ComposerShell phone={props.phone} />}>
@@ -148,302 +103,25 @@ function ComposerBody(
   );
   const { store, origin } = props;
   const conversationId = props.id;
-  const flush = () => void drainOutbox(store, host, origin, conversationId);
-  const { edit } = store;
   const offline = () => props.phone && host.disconnected();
-  const blocked = () => !!props.blocked;
-
-  const members = computed(() =>
-    props.members.map((member) => ({
-      id: member.agentId,
-      name: host.agent(member.agentId)?.name ?? member.agentId,
-      busy: activeReply(member.status),
-    })),
-  );
-  const files = signal<string[]>([]);
-  let filesAsked = false;
-  function askFiles() {
-    if (filesAsked || !props.projectId) return;
-    filesAsked = true;
-    void host
-      .call<ProjectResults["files"]>(
-        "projects",
-        "files",
-        {
-          projectId: props.projectId,
-        },
-        { silent: true },
-      )
-      .then((result) => files.set(result.files))
-      .catch(() => {
-        filesAsked = false;
-      });
-  }
-  function describe(item: MenuItem) {
-    if (item.kind === "task") return item.label;
-    if (item.kind === "file") return uiText("projectFile");
-    return uiText(item.hint ? "memberWorking" : "askForAReply");
-  }
-
-  const uploads = store.uploads(host, conversationId);
-  const files$ = attachment({ uploads, blocked });
-  const limits = limit();
-  const out = serialize(uploads);
-  const quotes = quote();
-  // Upload states change without the document changing: re-read them for the Send button.
-  effect(() => {
-    store.states();
-    out.refresh();
-  });
-  /** The members as `@` names them, for reading a message's mentions back. */
-  const mentionRefs = () =>
-    members().map((member) => ({
-      id: member.id,
-      label: mentionLabel(member, members()),
-    }));
-  // The chat's text (formatted, Markdown as you type; long pastes folded; code as code) with the
-  // composer's own: the send keys, `@`, files, the draft, the length limit, quotes.
-  const editor = chatText.createEditor({
-    doc: untracked(() => store.value().doc),
-    plugins: [
-      submitKeys({
-        onSubmit: () => send(),
-        escape: () =>
-          props.writing && out.state().blank ? stopConversation : undefined,
-      }),
-      // A direct chat has one member: `@` offers the project's files and `#` the tasks there,
-      // not people.
-      mention({
-        members: props.group
-          ? () =>
-              members().map((member) => ({
-                ...member,
-                name: mentionLabel(member, members()),
-              }))
-          : undefined,
-        files,
-        onFiles: askFiles,
-        tasks: () => host.tasks(),
-        groupId: conversationId,
-        describe,
-        wide: () => props.tablet,
-      }),
-      files$,
-      draft({ save: (doc) => edit({ doc }) }),
-      limits,
-      quotes,
-      out,
-    ],
-  });
-  // A chat opened again with a draft in it takes the keyboard, to go on writing.
-  const resume = untracked(() => !isBlankDoc(editor.doc())) && !props.blocked;
-
-  const text = computed(() => {
-    editor.revision();
-    return out.text();
-  });
-  const target = computed(() =>
-    composerTarget({
-      text: text(),
-      members: members(),
-      sticky: store.value().sticky,
-      steward: props.steward
-        ? {
-            id: props.steward,
-            name: host.agent(props.steward)?.name ?? props.steward,
-          }
-        : undefined,
-    }),
-  );
-  const names = () =>
-    target()
-      .ids.map((id) => host.agent(id)?.name ?? id)
-      .join(", ");
-  const waitsFor = () =>
-    members()
-      .filter((member) => member.busy && target().ids.includes(member.id))
-      .map((member) => member.name)
-      .join(", ");
-
-  /** Markdown as blocks to put in the box. */
-  const blocksOf = (doc: DocNode) => doc.content ?? [];
-  /**
-   * A message as it goes back in the box: its words as they were written (formatting, folded
-   * pastes, mentions), then its files, one block each.
-   */
-  function messageNodes(message: {
-    text: string;
-    blocks?: PasteRange[];
-    attachments: readonly AttachmentView[];
-  }) {
-    const nodes = blocksOf(
-      chatText.read({
-        text: message.text,
-        blocks: message.blocks,
-        mentions: mentionRefs(),
-      }),
-    );
-    if (message.attachments.length)
-      nodes.push({
-        type: DOC_NODES.paragraph,
-        content: message.attachments.map((file) => ({
-          type: DOC_NODES.file,
-          attrs: {
-            id: file.id,
-            name: file.name,
-            contentType: file.contentType,
-            size: file.size,
-          },
-        })),
-      });
-    return nodes;
-  }
-  /** Text put in from outside (a widget's prompt): above the draft. */
-  function prepend(value: string) {
-    const nodes = blocksOf(
-      chatText.read({ text: value, mentions: mentionRefs() }),
-    );
-    if (isBlankDoc(editor.doc())) editor.insert(nodes);
-    else editor.insert([...nodes, { type: DOC_NODES.paragraph }], 0);
-    editor.focus();
-  }
-  /**
-   * A held message taken out of the queue: its words and its files, above the draft, which stays
-   * as it is. Its files were uploaded when it was sent, so the box shows them done: sending again
-   * names the same ones (`GET /attachments/<id>`) and uploads nothing twice.
-   */
-  function pullBack(message: MessageView) {
-    const files = attachmentsOf(message);
-    store.remember(files);
-    const nodes = messageNodes({
-      text: message.text,
-      blocks: message.data.blocks as PasteRange[] | undefined,
-      attachments: files,
-    });
-    if (isBlankDoc(editor.doc()))
-      editor.setDoc({ type: DOC_NODES.doc, content: nodes });
-    // The files' own line already sets the message apart: another empty line would be one more
-    // between the reader's words and the draft.
-    else
-      editor.insert(
-        files.length ? nodes : [...nodes, { type: DOC_NODES.paragraph }],
-        0,
-      );
-    editor.focus();
-  }
-  let appliedWidgetDraft: typeof props.widgetDraft;
-  effect(() => {
-    const suggestion = props.widgetDraft;
-    if (
-      !suggestion ||
-      suggestion === appliedWidgetDraft ||
-      suggestion.conversationId !== conversationId
-    )
-      return;
-    appliedWidgetDraft = suggestion;
-    untracked(() => prepend(suggestion.text));
-  });
-  effect(() => {
-    const selected = props.quote;
-    if (
-      props.blocked ||
-      !selected ||
-      quoted.has(selected) ||
-      selected.conversationId !== conversationId
-    )
-      return;
-    quoted.add(selected);
-    untracked(() => quotes.append(selected.text));
+  const input = createChatInput({
+    conversationId,
+    origin,
+    store,
+    members: () => props.members,
+    steward: () => props.steward,
+    group: () => props.group,
+    kind: () => props.kind ?? "group",
+    projectId: () => props.projectId,
+    wide: () => props.tablet,
+    writing: () => props.writing,
+    blocked: () => Boolean(props.blocked),
+    offline,
+    held: () => props.held,
+    widgetDraft: () => props.widgetDraft,
+    quote: () => props.quote,
   });
 
-  function stopConversation() {
-    void host.action(() =>
-      host.call("conversations", "stop", { conversationId }),
-    );
-  }
-  const state = () => out.state();
-  const sendable = () =>
-    !limits.tooLong() &&
-    !offline() &&
-    !state().blank &&
-    !state().uploading &&
-    !state().failed &&
-    !props.blocked &&
-    state().files <= MAX_ATTACHMENTS;
-  const outgoing = () => store.value().outgoing;
-  /**
-   * Messages on their way that wait in the queue (every agent they go to was answering as they
-   * went, or the host said so): after the held ones, until the host's rows take their place.
-   */
-  const queuing = computed(() =>
-    deliveries({
-      outgoing: outgoing(),
-      landed: store.landed(),
-      shown: new Set(props.held.map((message) => message.id)),
-    }).filter((entry) => entry.waitsFor.length),
-  );
-  function removeOutgoing(id: string) {
-    return outgoing().filter((item) => item.id !== id);
-  }
-  function send() {
-    if (!sendable()) return;
-    const targetAtSend = target();
-    const sent = out.read();
-    store.forget(
-      host,
-      conversationId,
-      sent.attachments.map((file) => file.id),
-    );
-    const mentions = props.group ? targetAtSend.mentions : undefined;
-    edit({
-      sticky: props.group ? targetAtSend.sticky : undefined,
-      outgoing: [
-        ...outgoing(),
-        placedNow({
-          id: crypto.randomUUID(),
-          text: sent.text,
-          blocks: sent.blocks,
-          mentions,
-          attachments: sent.attachments,
-          at: Date.now(),
-          waitsFor: waitsForOf({
-            kind: props.kind ?? "group",
-            members: props.members,
-            steward: props.steward,
-            mentions,
-          }),
-        }),
-      ],
-    });
-    editor.clear();
-    flush();
-    editor.focus();
-  }
-  /** A failed send back in the box to edit, above what is there. */
-  function restore(message: Outgoing) {
-    store.remember(message.attachments);
-    const nodes = messageNodes(message);
-    edit({ outgoing: removeOutgoing(message.id) });
-    if (isBlankDoc(editor.doc()))
-      editor.setDoc({ type: DOC_NODES.doc, content: nodes });
-    else editor.insert(nodes, 0);
-    editor.focus();
-  }
-  // A failed message the reader chose to edit, from its row in the transcript or the queue.
-  effect(() => {
-    const message = store.editing();
-    if (!message) return;
-    store.editing.set(undefined);
-    untracked(() => restore(message));
-  });
-  function toggle(id: string) {
-    const selected = target().ids;
-    const next = selected.includes(id)
-      ? selected.filter((entry) => entry !== id)
-      : [...selected, id];
-    edit({ sticky: next.length ? next : undefined });
-  }
-  const attachDisabled = () => !!props.blocked || offline();
   return (
     <View
       {...picker}
@@ -485,17 +163,17 @@ function ComposerBody(
       </If>
       <HeldMessages
         messages={props.held}
-        sending={queuing()}
+        sending={input.queuing()}
         onRetry={(id) => retryOutgoing(store, host, origin, conversationId, id)}
-        onEdit={restore}
+        onEdit={input.restore}
         onDiscard={(id) => {
-          edit({ outgoing: removeOutgoing(id) });
-          editor.focus();
+          store.edit({ outgoing: input.removeOutgoing(id) });
+          input.editor.focus();
         }}
-        onSettled={() => editor.focus()}
+        onSettled={() => input.editor.focus()}
         conversationId={conversationId}
         phone={props.phone}
-        onPullBack={pullBack}
+        onPullBack={input.pullBack}
       />
       <If when={props.group}>
         <ComposerRecipients
@@ -505,23 +183,24 @@ function ComposerBody(
           steward={props.steward}
           tablet={props.tablet}
           mentions={
-            target().kind === "everyone"
+            input.target().kind === "everyone"
               ? props.members.map((member) => member.agentId)
               : null
           }
-          recipients={target().ids}
-          running={members()
+          recipients={input.target().ids}
+          running={input
+            .members()
             .filter((member) => member.busy)
             .map((member) => member.id)}
-          names={names()}
-          waitsFor={waitsFor()}
+          names={input.names()}
+          waitsFor={input.waitsFor()}
           onChangeMentions={(mentions) =>
-            edit({ sticky: mentions ? "everyone" : undefined })
+            input.setStickyEveryone(Boolean(mentions))
           }
-          onToggleRecipient={toggle}
+          onToggleRecipient={input.toggleRecipient}
         />
       </If>
-      <If when={limits.tooLong()}>
+      <If when={input.tooLong()}>
         <Label tone="warning" variant="small">
           {uiText("composerTooLong")}
         </Label>
@@ -531,7 +210,7 @@ function ComposerBody(
         style={{
           position: "relative",
           borderWidth: 1,
-          borderColor: editor.focused() ? c().ink : c().border,
+          borderColor: input.editor.focused() ? c().ink : c().border,
           opacity: offline() ? opacity.disabled : 1,
           pointerEvents: offline() ? "none" : undefined,
         }}
@@ -542,12 +221,11 @@ function ComposerBody(
             alignItems: props.phone ? "center" : "stretch",
           }}
         >
-          <chatText.Editor
-            editor={editor}
-            label={uiText("message")}
+          <ChatInputField
+            controller={input}
             placeholder={uiText("messageWithCount", { name: props.name })}
             editable={!props.blocked && !offline()}
-            autoFocus={resume}
+            autoFocus={input.resume}
             maxHeight={
               // Of the screen above the keyboard while it is up.
               (windowSize().height - keyboardFrame().height) * 0.4
@@ -570,11 +248,8 @@ function ComposerBody(
             <View
               role="button"
               accessibilityLabel={uiText("attachFiles")}
-              accessibilityState={{ disabled: attachDisabled() }}
-              onPress={() => {
-                if (!attachDisabled())
-                  void host.action(() => files$.pick(editor));
-              }}
+              accessibilityState={{ disabled: input.attachDisabled() }}
+              onPress={input.pickFiles}
               hoverStyle={{ opacity: opacity.muted }}
               focusVisibleStyle={focusRing(c())}
               style={{
@@ -583,8 +258,8 @@ function ComposerBody(
                 width: props.phone ? control.lg : icon.md,
                 height: props.phone ? control.lg : icon.md,
                 flexShrink: 0,
-                opacity: attachDisabled() ? opacity.disabled : 1,
-                cursor: attachDisabled() ? "default" : "pointer",
+                opacity: input.attachDisabled() ? opacity.disabled : 1,
+                cursor: input.attachDisabled() ? "default" : "pointer",
               }}
             >
               <Icon name="plus" size={icon.md} tone="muted" />
@@ -605,10 +280,12 @@ function ComposerBody(
               }
               tone="primary"
               dimDisabled={
-                state().uploading > 0 || state().failed > 0 || !!props.blocked
+                input.state().uploading > 0 ||
+                input.state().failed > 0 ||
+                Boolean(props.blocked)
               }
-              disabled={!sendable()}
-              onPress={send}
+              disabled={!input.sendable()}
+              onPress={input.send}
             />
           </View>
         </View>

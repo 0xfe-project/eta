@@ -229,7 +229,11 @@ const LEGACY_PROPOSAL_EVENTS: Record<string, string> = {
 export function captainProposalOf<P = Record<string, unknown>>(
   message: Pick<MessageView, "data">,
 ): CaptainProposalRow<P> | undefined {
-  const { event, kind, operationId, proposal } = message.data as {
+  const data = message.data as Record<string, unknown> | null | undefined;
+  if (data === null || data === undefined || typeof data !== "object") {
+    return undefined;
+  }
+  const { event, kind, operationId, proposal } = data as {
     event?: unknown;
     kind?: unknown;
     operationId?: unknown;

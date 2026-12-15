@@ -1,6 +1,6 @@
 import type { MessageView } from "@eta/client-contracts";
 import { expect, test } from "nsh/test";
-import { indexInserts } from "../src/pages/chat/insert-message";
+import { indexInserts } from "../src/shared/insert-message";
 
 const msg = (id: string, fields: Partial<MessageView> = {}): MessageView => ({
   id,

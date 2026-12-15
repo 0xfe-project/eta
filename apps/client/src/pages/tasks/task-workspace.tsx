@@ -2,6 +2,7 @@ import type { Layout } from "../../components";
 import { View } from "nsh";
 import { colors, fill, grow, row } from "../../components";
 import { pushed } from "../../components/motion";
+import { registerBackLayer } from "../../shared/back-layer";
 import { TaskDetail } from "./task-detail";
 import { Tasks } from "./tasks";
 /** The task list beside an open task on a tablet. */
@@ -73,6 +74,9 @@ export function TaskWorkspace(props: {
           onCreate={props.onCreate}
         />
       </View>
+      <If when={props.taskId && props.layout !== "tablet"}>
+        <TaskBack onBack={close} />
+      </If>
       <If when={props.taskId || (phone() && push.leaving())}>
         <If
           when={phone()}
@@ -91,4 +95,9 @@ export function TaskWorkspace(props: {
       </If>
     </View>
   );
+}
+
+function TaskBack(props: { onBack: () => void }) {
+  registerBackLayer({ onBack: props.onBack });
+  return <></>;
 }

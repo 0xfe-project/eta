@@ -1,6 +1,11 @@
 import type {
+  AgentView,
+  ArtifactView,
+  BoardTaskView,
   ConversationSummary,
+  MachineView,
   MessageView,
+  ProjectView,
   TimelineSection,
 } from "@eta/client-contracts";
 import type { Layout } from "../../src/components";
@@ -259,14 +264,16 @@ function captainHeldTimeline(): TimelineSection {
 function Fixture() {
   const host = createHost();
   const lastSend = signal("");
+  const openedTask = signal("");
   const scenario = UrlScheme.url()?.replace("eta://fixture/", "") ?? "";
   const followsReply = scenario === "follow-reply";
   const captain = scenario === "captain-review" || scenario === "captain-held";
+  const phonePanel = scenario === "phone-panel";
   const conversationId = captain ? "captain" : "group";
   const timeline: TimelineSection | undefined =
     scenario === "empty"
       ? { messages: [], hasMore: false, held: [] }
-      : scenario === "short"
+      : scenario === "short" || phonePanel
         ? {
             messages: [
               message(1, "user", "ping"),
@@ -297,12 +304,13 @@ function Fixture() {
   host.state.update((s) => ({
     ...s,
     status: scenario === "offline" ? "reconnecting" : "open",
+    ops: phonePanel ? ["projects.directory", "projects.terminalOpen"] : s.ops,
     targets: {
       ...s.targets,
       inbox: {
         sections: {
           list:
-            scenario === "pending"
+            scenario === "pending" || phonePanel
               ? [
                   {
                     id: "q1",
@@ -326,6 +334,88 @@ function Fixture() {
         revisions: {},
         version: 0,
       },
+      ...(phonePanel
+        ? {
+            agents: {
+              sections: { list: [{ id: "Ada", name: "Ada" } as AgentView] },
+              revisions: {},
+              version: 0,
+            },
+            machines: {
+              sections: {
+                list: [
+                  {
+                    id: "m-local",
+                    kind: "primary",
+                    name: "local",
+                    status: "online",
+                  } as MachineView,
+                ],
+              },
+              revisions: {},
+              version: 0,
+            },
+            projects: {
+              sections: {
+                list: [
+                  {
+                    id: "project",
+                    machineId: "m-local",
+                    path: "/tmp/website",
+                    display: "~/website",
+                    name: "website",
+                    kind: "project",
+                    ownerAgentId: null,
+                    archived: false,
+                    createdAt: 0,
+                    updatedAt: 0,
+                  } as ProjectView,
+                ],
+              },
+              revisions: {},
+              version: 0,
+            },
+            tasks: {
+              sections: {
+                list: [
+                  {
+                    id: "t1",
+                    number: 1,
+                    title: "Ship drawer",
+                    status: "in_progress",
+                    createdBy: { kind: "user" },
+                    assigneeAgentId: "Ada",
+                    conversationId: "group",
+                    runStatus: null,
+                    comments: 0,
+                    createdAt: 0,
+                    updatedAt: 0,
+                  } as BoardTaskView,
+                ],
+              },
+              revisions: {},
+              version: 0,
+            },
+            artifacts: {
+              sections: {
+                list: [
+                  {
+                    id: "a1",
+                    title: "Drawer audit",
+                    publisherAgentId: "Ada",
+                    taskId: "t1",
+                    conversationId: "group",
+                    versions: [{ number: 1 }],
+                    createdAt: 0,
+                    updatedAt: 0,
+                  } as ArtifactView,
+                ],
+              },
+              revisions: {},
+              version: 0,
+            },
+          }
+        : {}),
       conversations: {
         sections: { list: [summary, captainSummary] },
         revisions: {},
@@ -401,7 +491,19 @@ function Fixture() {
   }
   // Inline insert (`conversations.send` with `into`), answered as the host does:
   // writes the user row with `data.into` into the timeline so it renders under the anchor.
-  host.call = async <T,>(_target: string, action: string, args?: unknown) => {
+  host.call = async <T,>(target: string, action: string, args?: unknown) => {
+    if (target === "projects" && action === "directory")
+      return {
+        path: "",
+        truncated: false,
+        entries: [{ name: "README.md", path: "README.md", kind: "file" }],
+      } as T;
+    if (target === "projects" && action === "terminalList")
+      return { terminals: [] } as T;
+    if (target === "projects" && action === "terminalOpen")
+      return { terminalId: "term-1" } as T;
+    if (target === "projects" && action === "terminalAttach")
+      return { text: "$ ", end: 2, open: true, code: null } as T;
     if (action !== "send") return undefined as T;
     const payload = (args ?? {}) as {
       conversationId?: string;
@@ -491,15 +593,19 @@ function Fixture() {
             captain={captain}
             rail={scenario === "short" || scenario === "long"}
             layout={layout()}
-            onTask={noop}
+            taskId={phonePanel ? openedTask() || undefined : undefined}
+            onTask={phonePanel ? (id) => openedTask.set(id) : noop}
             onRelatedTask={noop}
             onAccessLost={noop}
             onRoutines={noop}
-            onCloseTask={noop}
+            onCloseTask={phonePanel ? () => openedTask.set("") : noop}
           />
         </ProcessDetails.Provider>
         <If when={lastSend()}>
           <Text>{lastSend()}</Text>
+        </If>
+        <If when={openedTask()}>
+          <Text>{`opened-task:${openedTask()}`}</Text>
         </If>
       </View>
     </Host.Provider>

@@ -14,8 +14,7 @@ import {
   captainProposalOf,
   isPictureType,
   publishedRefs,
-  runBlocks,
-  runFromOf,
+  replyRunBlocks,
   savedArtifacts,
   savedSteps,
   uniqueArtifactRefs,
@@ -58,11 +57,16 @@ import { clock, follow, useHost } from "../../services/host";
 import { PictureModes } from "../../services/picture-mode";
 import { problemReason } from "../../services/problem-text";
 import { ProcessDetails } from "../../services/process-detail";
+import { reviewItemsOf } from "../../shared/captain-review";
+import {
+  processStepCount,
+  shownProcessSteps,
+} from "../../shared/process-helpers";
 import { Card, Popover } from "../../ui";
 import { subtasksOf, TaskSummary } from "../tasks/status";
 import { Proposal, Question } from "./approvals";
 import { ArtifactRow } from "./artifacts/row";
-import { CaptainReview, reviewItemsOf } from "./captain-review";
+import { CaptainReview } from "./captain-review";
 import { cardOpen, setCardOpen } from "./card-folds";
 import { DeliveryLine } from "./composer-delivery";
 import { activeReply } from "./member-status";
@@ -259,7 +263,8 @@ export function Message(props: {
   /** A mention's press: the member it names, by agent id. */
   onMember?: (agentId: string) => void;
   onTask: (id: string) => void;
-  onPending?: () => void;
+  /** Opens Pending, at the item `focus` names (`pendingKey`) when given. */
+  onPending?: (focus?: string) => void;
   /** Re-send the prompt that triggered a completed or failed reply. */
   onRetry?: () => void;
   onReadDraft: (item: MessageView) => void;
@@ -324,10 +329,10 @@ export function Message(props: {
   const steps = () => {
     const id = target();
     if (!id) return savedSteps(item());
-    return runBlocks(
+    return replyRunBlocks(
+      item(),
       host.section<TranscriptSection>(id, "transcript")?.messages ?? [],
       host.section<ViewCore>(id, "core")?.streaming,
-      runFromOf(item().data),
     );
   };
   /**
@@ -335,13 +340,11 @@ export function Message(props: {
    * in the window (nobody can tell yet which are the answer), so without them Brief would show
    * nothing written until the end.
    */
-  const shownSteps = () =>
-    brief() ? steps().filter((step) => step.type === "text") : steps();
+  const shownSteps = () => shownProcessSteps(steps(), brief());
   const stepsShown = () =>
     brief() ? shownSteps().length > 0 : !processCollapsed();
   /** The steps a count says: a trace of an insert is not one. */
-  const stepCount = () =>
-    steps().filter((step) => step.type !== "steer").length;
+  const stepCount = () => processStepCount(steps());
   const liveCount = () =>
     stepCount() === 1
       ? uiText("processOneStep")

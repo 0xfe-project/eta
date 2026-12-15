@@ -23,7 +23,7 @@ export const RUN_OPTIONS = {
   // may pass them, and the parser would refuse to start. Not in the usage.
   github: { type: "boolean", default: false },
   "no-github": { type: "boolean", default: false },
-  // web_fetch and web_search are on; the search runs on the host's own SearXNG unless given one.
+  // web_search is configured in Settings -> Network (off by default unless --searxng-url is given).
   "no-web": { type: "boolean", default: false },
   "searxng-url": { type: "string" },
   version: { type: "boolean", default: false },
@@ -61,7 +61,7 @@ Flags:
   --tunnel-token <tok>    run a managed cloudflared Named Tunnel (or ETA_TUNNEL_TOKEN; implies
                           --tunnel, forces token auth; pair with --public-url)
   --no-llm                do not load the LLM gateway
-  --no-web                do not give agents web_fetch and web_search
+  --no-web                do not give agents web_search
   --searxng-url <url>     the SearXNG web_search asks
 
 The data directory is $HOME/.eta.

@@ -2,6 +2,7 @@ import type {
   CompactResult,
   PromptImage,
   PromptInput,
+  RuntimeRelease,
   SessionArgs,
   SessionImage,
   SidebarSession,
@@ -10,6 +11,8 @@ import type { CallFrame } from "@eta/client-wire-proto";
 import type {
   GoalState,
   ImageContent,
+  RuntimeBackgroundTask,
+  RuntimeTaskStop,
   StoredTask,
   Task,
   TaskStatus,
@@ -134,6 +137,7 @@ const WATCHED_EVENTS = [
   "compaction:start",
   "compaction:end",
   "compaction:runtime",
+  "runtime:background",
   "retry:scheduled",
   "retry:end",
   "state:config-update",
@@ -159,6 +163,10 @@ export class SessionsService extends Service implements SessionsApi {
   private offs: (() => void)[] = [];
 
   private readonly listeners = new Set<SessionsListener>();
+  /** Who is told when an open session's background work changes (`onBackground`). */
+  private readonly backgroundListeners = new Set<
+    (id: string, tasks: readonly RuntimeBackgroundTask[]) => void
+  >();
 
   constructor(
     ctx: ConstructorParameters<typeof Service>[0],
@@ -291,10 +299,53 @@ export class SessionsService extends Service implements SessionsApi {
     (await this.open(id)).managed.session.runner.abort();
   }
 
-  /** Close a session: its directory stays, its slot and its wire presence go. */
+  /**
+   * The work an open session's runtime runs in the background for the agent, as it is now: what
+   * the session is pending on. Empty for a session that is not open here or has none.
+   */
+  pending(id: string): RuntimeBackgroundTask[] {
+    return this.held.get(id)?.managed.pending?.().tasks ?? [];
+  }
+
+  /** Be told whenever an open session's background work changes, until the returned call. */
+  onBackground(
+    listener: (id: string, tasks: readonly RuntimeBackgroundTask[]) => void,
+  ): () => void {
+    this.backgroundListeners.add(listener);
+    return () => this.backgroundListeners.delete(listener);
+  }
+
+  /**
+   * Stop one task the session's runtime runs in the background (`ManagedSession.stopTask`), not
+   * the turn nor its other tasks. A session whose runtime cannot is told so, not failed.
+   */
+  async stopTask(id: string, taskId: string): Promise<RuntimeTaskStop> {
+    const { managed } = await this.open(id);
+    if (managed.stopTask === undefined)
+      return {
+        stopped: false,
+        reason: "this session's runtime runs no background tasks",
+      };
+    return await managed.stopTask(taskId);
+  }
+
+  /**
+   * Let the session's idle runtime process go, keeping the session open: the next run resumes the
+   * runtime's conversation (`SessionManager.releaseRuntime`). A session that is not open has no
+   * process to let go, and is not opened for this.
+   */
+  release(id: string): Promise<RuntimeRelease> {
+    return this.manager.releaseRuntime(id);
+  }
+
+  /**
+   * Close a session: its directory stays, its slot and its wire presence go. Not one pending on
+   * background work (`SessionManager.close`): it stays as it is, and this answers `false`.
+   */
   async close(id: string): Promise<boolean> {
     const attached = this.held.get(id);
     if (attached === undefined) return false;
+    if (this.manager.isPending(id)) return false;
     await this.detach(id);
     await this.manager.close(id);
     await this.refresh();
@@ -712,6 +763,20 @@ export class SessionsService extends Service implements SessionsApi {
       subscribeBus(managed, (name, payload) => {
         if (name === "turn:run-start") attached.running = true;
         if (name === "turn:run-end") attached.running = false;
+        if (name === "runtime:background") {
+          const { tasks } = payload as { tasks: RuntimeBackgroundTask[] };
+          for (const listener of this.backgroundListeners) {
+            try {
+              listener(id, tasks);
+            } catch (error) {
+              this.warn(
+                `[eta-server] a background listener failed: ${String(error)}`,
+              );
+            }
+          }
+          // The session's `background` section moved: a stop button is waiting on it.
+          this.wire.pushNow(`sessions.${id}`);
+        }
         attached.updated = Date.now();
         this.announce(attached);
         // Context observations are published through the validated projection.
@@ -905,6 +970,16 @@ export function sessionsPlugin(options: SessionsPluginOptions) {
               throw new Error("sessions.abort needs a session");
             await service.abort(session);
             return {};
+          }),
+        );
+        registrations.push(
+          routed("stopTask", async (call) => {
+            const { session, taskId } = (call.args ?? {}) as Partial<
+              SessionArgs["stopTask"]
+            >;
+            if (session === undefined || typeof taskId !== "string")
+              throw new Error("sessions.stopTask needs a session and a taskId");
+            return { result: await service.stopTask(session, taskId) };
           }),
         );
         registrations.push(

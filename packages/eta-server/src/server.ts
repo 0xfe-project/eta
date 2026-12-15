@@ -27,10 +27,12 @@ import type {
   PrivateNetworkConfig,
 } from "@eta/client-contracts";
 import type { CompactionSummarizer, KernelModels } from "@eta/core";
+import type { MemorySessionKind } from "@eta/harness";
 import type { ProvidersPluginOptions } from "./bundled/providers";
 import type { RemoteSessions } from "./bundled/sessions";
 import type { SessionManagerOptions } from "./manager";
 import type { EtaConfig } from "./providers/config-types";
+import type { WebSearchSecretConfig } from "./providers/store";
 import type { Settings } from "./settings";
 import type { SessionMeta } from "./store";
 import type { TransportDeps, WireServer, WireServerOptions } from "./transport";
@@ -50,7 +52,11 @@ import { observedModels } from "./observed-models";
 import { discoverPersonas } from "./personas";
 import { PluginManager } from "./plugins";
 import { buildModels, withSessionHeader } from "./providers/runtime";
-import { defaultConfigPath, ProviderConfigStore } from "./providers/store";
+import {
+  defaultConfigPath,
+  ProviderConfigStore,
+  webSearchSecretOf,
+} from "./providers/store";
 import { messageText } from "./search";
 import { settingsPath, SettingsStore } from "./settings";
 import { renderSkillsBlock } from "./skills";
@@ -91,6 +97,13 @@ export interface AssembleOptions {
   onPrivateNetwork?:
     | ((privateNetwork: PrivateNetworkConfig | undefined) => void)
     | undefined;
+  /**
+   * Told what the config's `web.search` says (including the active provider's API key): once when
+   * the config is first read, and again whenever it changes.
+   */
+  onWebSearch?:
+    | ((webSearch: WebSearchSecretConfig | undefined) => void | Promise<void>)
+    | undefined;
   /** The summarizer sessions compact with. Without one they run unbound. */
   compaction?: CompactionSummarizer;
   /** The base system prompt for local sessions; absent uses the harness default. */
@@ -130,6 +143,16 @@ export interface AssembleOptions {
   askObserve?: SessionManagerOptions["askObserve"] | undefined;
   /** Whether a session may read, recall or write project/long-term memory. */
   memoryEnabledFor?: SessionManagerOptions["memoryEnabledFor"] | undefined;
+  /** Per-session layered memory metadata (agent-private path, author label, session kind, auto-consolidate). */
+  memoryContextFor?:
+    | ((meta: SessionMeta) => {
+        agentMemoryPath?: string | undefined;
+        author?: string | undefined;
+        sessionKind?: MemorySessionKind | undefined;
+        autoConsolidate?: boolean | (() => boolean) | undefined;
+        trashDays?: number | (() => number) | undefined;
+      })
+    | undefined;
   /** The external agent runtimes sessions may run on (`runtimes.ts`). */
   runtimes?: SessionManagerOptions["runtimes"] | undefined;
   /**
@@ -277,6 +300,34 @@ export async function assembleServer(
     providers.watch((view) => tell(view.privateNetwork));
     try {
       tell((await providers.view()).privateNetwork);
+    } catch (error) {
+      warn(`[eta-server] ${String(error)}`);
+    }
+  }
+  if (options.onWebSearch !== undefined) {
+    const tell = options.onWebSearch;
+    let lastWebSearchKey: string | undefined;
+    const notifyWebSearch = (config: EtaConfig | undefined) => {
+      const next = config === undefined ? undefined : webSearchSecretOf(config);
+      const key = JSON.stringify(next ?? null);
+      if (key === lastWebSearchKey) return;
+      lastWebSearchKey = key;
+      void Promise.resolve(tell(next)).catch((error: unknown) =>
+        warn(`[eta-server] ${String(error)}`),
+      );
+    };
+    providers.watch((_view, config) => {
+      if (config !== undefined) {
+        notifyWebSearch(config);
+        return;
+      }
+      void providers
+        .read()
+        .then(({ config: fresh }) => notifyWebSearch(fresh))
+        .catch((error: unknown) => warn(`[eta-server] ${String(error)}`));
+    });
+    try {
+      notifyWebSearch((await providers.read()).config);
     } catch (error) {
       warn(`[eta-server] ${String(error)}`);
     }
@@ -444,38 +495,77 @@ export async function assembleServer(
     // The project's memory, read and written through the session's own filesystem, and the
     // extraction call it makes at a run boundary. The call is the session's own model: notes
     // that cost tokens are notes the session pays for.
-    memoryFor: (meta) => ({
-      home: options.home ?? homedir(),
-      call: async (systemPrompt, prompt) => {
-        const identity =
-          meta.model === undefined ? undefined : parseModelId(meta.model);
-        const models = modelsOf(meta);
-        const model =
-          identity === undefined
-            ? undefined
-            : models.getModel(identity.provider, identity.modelId);
-        if (model === undefined) {
-          // No model to ask: a throw here is a declined extraction, which is the honest
-          // outcome — inventing notes would be worse.
-          throw new Error(`model_unavailable: ${meta.model ?? "unknown"}`);
+    // The project's memory, read and written through the session's own filesystem, and the
+    // extraction call it makes at a run boundary. Built-in sessions use their own model;
+    // external runtime sessions fall back to the first configured host model (or omit
+    // auto-extraction gracefully when no host model is configured, keeping snapshots,
+    // tail deltas, and MCP memory tools active).
+    memoryFor: (meta) => {
+      const ctx = options.memoryContextFor?.(meta);
+      const resolveExtractionModel = (models: KernelModels) => {
+        if (meta.model !== undefined) {
+          const identity = parseModelId(meta.model);
+          const exact = models.getModel(identity.provider, identity.modelId);
+          if (exact !== undefined) return exact;
         }
-        const reply = await models.completeSimple(
-          model,
-          {
-            systemPrompt,
-            messages: [
-              {
-                role: "user",
-                content: [{ type: "text", text: prompt }],
-                timestamp: Date.now(),
-              } as never,
-            ],
-          },
-          {},
-        );
-        return messageText(reply);
-      },
-    }),
+        if (meta.runtime !== undefined) {
+          for (const provider of live.providers ?? []) {
+            for (const item of provider.models ?? []) {
+              const candidate = models.getModel(provider.id, item.id);
+              if (candidate !== undefined) return candidate;
+            }
+          }
+        }
+        return undefined;
+      };
+      const hasExtractionModel =
+        meta.runtime === undefined ||
+        resolveExtractionModel(modelsOf(meta)) !== undefined;
+      return {
+        home: options.home ?? homedir(),
+        ...(ctx?.agentMemoryPath === undefined
+          ? {}
+          : { agentMemoryPath: ctx.agentMemoryPath }),
+        ...(ctx?.author === undefined ? {} : { author: ctx.author }),
+        ...(ctx?.sessionKind === undefined
+          ? {}
+          : { sessionKind: ctx.sessionKind }),
+        ...(ctx?.autoConsolidate === undefined
+          ? {}
+          : { autoConsolidate: ctx.autoConsolidate }),
+        ...(ctx?.trashDays === undefined ? {} : { trashDays: ctx.trashDays }),
+        ...(hasExtractionModel
+          ? {
+              call: async (systemPrompt, prompt) => {
+                const models = modelsOf(meta);
+                const model = resolveExtractionModel(models);
+                if (model === undefined) {
+                  // No model to ask: a throw here is a declined extraction, which is the honest
+                  // outcome — inventing notes would be worse.
+                  throw new Error(
+                    `model_unavailable: ${meta.model ?? "unknown"}`,
+                  );
+                }
+                const reply = await models.completeSimple(
+                  model,
+                  {
+                    systemPrompt,
+                    messages: [
+                      {
+                        role: "user",
+                        content: [{ type: "text", text: prompt }],
+                        timestamp: Date.now(),
+                      } as never,
+                    ],
+                  },
+                  {},
+                );
+                return messageText(reply);
+              },
+            }
+          : {}),
+      };
+    },
     ...(options.compaction === undefined
       ? {}
       : { compaction: options.compaction }),

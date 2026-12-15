@@ -1,4 +1,5 @@
 import type { ArtifactView } from "@eta/client-contracts";
+import type { ContextMenuEvent, PressEvent } from "nsh";
 import type { DayGroup } from "./filter";
 import { Text, View } from "nsh";
 import {
@@ -13,8 +14,10 @@ import {
 import { control, icon, space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { clock, useHost } from "../../../services/host";
+import { isBrowserPickerModifier } from "../../../shared/browsers";
 import { messageTime } from "../message-time";
 import { highlightParts } from "./filter";
+import { openArtifactInBrowser } from "./preview-url";
 
 /**
  * When, as short as the row's place lets it be: under a Today or Yesterday heading the clock is
@@ -67,12 +70,34 @@ export function ArtifactRow(props: {
     props.onTask && props.artifact.taskId
       ? host.tasks().find((task) => task.id === props.artifact.taskId)
       : undefined;
+  const handlePress = (event: PressEvent) => {
+    if (isBrowserPickerModifier(event?.modifiers)) {
+      openArtifactInBrowser(host, props.artifact, version(), {
+        modifiers: event.modifiers,
+      });
+      return;
+    }
+    props.onPress();
+  };
+  const handleContextMenu = (event: ContextMenuEvent) => {
+    if (
+      !event.modifiers.control &&
+      !event.modifiers.platform &&
+      !isBrowserPickerModifier(event.modifiers)
+    ) {
+      return;
+    }
+    openArtifactInBrowser(host, props.artifact, version(), {
+      modifiers: event.modifiers,
+    });
+  };
   if (!props.placement)
     return (
       <View
         role="button"
         accessibilityLabel={title()}
-        onPress={props.onPress}
+        onPress={handlePress}
+        onContextMenu={handleContextMenu}
         hoverStyle={{ backgroundColor: c().selected }}
         focusVisibleStyle={focusRing(c(), "inset")}
         style={{
@@ -111,7 +136,8 @@ export function ArtifactRow(props: {
         role="button"
         accessibilityLabel={title()}
         accessibilityHint={metadata()}
-        onPress={props.onPress}
+        onPress={handlePress}
+        onContextMenu={handleContextMenu}
         focusVisibleStyle={focusRing(c(), "inset")}
         style={{ ...fill, cursor: "pointer" }}
       />

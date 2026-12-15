@@ -22,7 +22,7 @@ async function removeWithRetry(path: string): Promise<void> {
       if (
         process.platform !== "win32" ||
         (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY") ||
-        attempt >= 20
+        attempt >= 80
       )
         throw error;
       await new Promise((resolve) => setTimeout(resolve, 100));

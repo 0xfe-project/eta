@@ -8,9 +8,13 @@ import type {
   TaskActor,
   TaskArchivedFilter,
   TaskArtifactRef,
+  TaskCommentRoute,
   TaskDependencyView,
   TaskDraftTimeoutAction,
+  TaskMoveAnswer,
+  TaskMoveCause,
   TaskRefView,
+  TaskRunChoices,
   TaskWaitView,
   TaskWorkspaceMode,
 } from "@eta/client-contracts";
@@ -34,7 +38,7 @@ import type { DraftInput, TaskCards } from "./cards";
 import type { GraphEdge, GraphTask } from "./graph";
 import type { TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
-import { TASK_STATUSES } from "@eta/client-contracts";
+import { TASK_AGENT_WAKES, TASK_STATUSES } from "@eta/client-contracts";
 import { checkExternalAgentProject } from "../agents/bounds";
 import { viewOf as attachmentView } from "../conversations/attachments";
 import {
@@ -44,6 +48,7 @@ import {
 } from "./assignee";
 import { nameOf, TaskGraph } from "./graph";
 import { finished, workable } from "./status";
+import { executorOf } from "./store";
 
 /** A dependency as a caller names it: the task (`#N` or id), and whether only done resolves it. */
 export interface DependencyInput {
@@ -89,6 +94,8 @@ export interface TaskStatusChange {
 
 /** What the system writes on a status it set because a dependency was cancelled. */
 const DEPENDENCY_CANCELLED = "dependency_cancelled";
+/** The reason on a `blocked` entry the system wrote because the executor's run failed. */
+const RUN_FAILED = "run_failed";
 
 const SYSTEM: TaskActor = { kind: "system", agentId: null };
 
@@ -117,9 +124,16 @@ interface Fields {
  * after the board, because it works through the board, so it is attached afterwards).
  */
 export interface TaskRuns {
-  /** A task that may run was made (or moved out of the backlog): queue its first run. */
+  /** A task that may run was made, or its dependencies let it go again: queue its first run. */
   start: (taskId: string) => void;
-  /** The task is done or cancelled: its runs stop. */
+  /**
+   * The executor's work is asked for outright (`start`): a run that is going or queued is left as
+   * it is; else one carries on in the task's session when it ran before, or starts afresh.
+   */
+  proceed: (taskId: string) => void;
+  /** What of the task is going, waiting or queued, for the question a move asks (`moveAnswer`). */
+  state: (taskId: string) => TaskRunState;
+  /** The task is done or cancelled, or `stopRun` was asked: its runs stop. */
   stop: (taskId: string, why: string) => void;
   /** The task is finished, archived or deleted: its worktree, if it has one, can go. */
   release?: (task: TaskRecord) => void;
@@ -136,14 +150,27 @@ export interface TaskRuns {
   /** Something that decides whether a queued run may start has changed: look at the queue again. */
   pump: () => void;
   /**
-   * A comment on the task, for whoever should read it: the executor's run, and the agents it
-   * mentions. `wake: false` only hands it to a run that is going (a mentioned agent's answer).
+   * A comment on the task, for whoever should read it: the agents `route` names are woken by it
+   * (or read it in their run that is going); a run of the executor that is going reads it too,
+   * unless the executor wrote it. Nobody else is woken.
    */
   deliver: (
     taskId: string,
     activity: TaskActivityView,
-    options?: { wake?: boolean },
+    route: TaskCommentRoute,
   ) => void;
+}
+
+/** What of a task's work is in flight, as its runner knows it. */
+export interface TaskRunState {
+  /** A run of it is starting or working. */
+  going: boolean;
+  /** A run of it waits in the queue. */
+  queued: boolean;
+  /** A run of it waits on work its runtime runs in the background. */
+  background: boolean;
+  /** Comments wait to wake its executor. */
+  waiting: boolean;
 }
 
 export interface TaskBoardDeps {
@@ -267,6 +294,7 @@ export class TaskBoard {
   readonly #listeners = new Set<(change: BoardChange) => void>();
   readonly #statusListeners = new Set<(change: TaskStatusChange) => void>();
   readonly #draftListeners = new Set<(draft: MessageView) => void>();
+  readonly #draftStateListeners = new Set<() => void>();
   #runs: TaskRuns | undefined;
   /** Settling the graph changes statuses, which asks for settling again: once is enough. */
   #settling = false;
@@ -290,6 +318,17 @@ export class TaskBoard {
   onDrafted(listener: (draft: MessageView) => void): () => void {
     this.#draftListeners.add(listener);
     return () => this.#draftListeners.delete(listener);
+  }
+
+  /** Be told whenever pending drafts change (drafted, confirmed, discarded, or auto-settled). */
+  onDraftsChange(listener: () => void): () => void {
+    this.#draftStateListeners.add(listener);
+    return () => this.#draftStateListeners.delete(listener);
+  }
+
+  /** All drafts still waiting for a decision, oldest first. */
+  pendingDrafts(): MessageView[] {
+    return this.#deps.cards.pending();
   }
 
   /** Be told after a task's status change is committed, until the returned function is called. */
@@ -607,10 +646,38 @@ export class TaskBoard {
     return made.map((task) => this.#detailOf(this.#existing(task.id)));
   }
 
-  update(id: string, input: FieldsInput, actor: TaskActor): BoardTaskDetail {
+  /**
+   * Change a task's fields. A status move changes the status and nothing else: `done` and
+   * `cancelled` stop its runs, and `choices` says outright whether to start or carry on the
+   * executor's work (`start`) or stop what is going or queued (`stopRun`). Neither, and a run that
+   * is going goes on, and one that is not stays not; `moveAnswer` says when to ask which.
+   */
+  update(
+    id: string,
+    input: FieldsInput,
+    actor: TaskActor,
+    choices: TaskRunChoices = {},
+  ): BoardTaskDetail {
     const before = this.#existing(id);
     const fields = this.#fieldsOf(input);
     const graph = this.graph();
+    if (choices.start === true && choices.stopRun === true)
+      throw new Error("start and stopRun cannot both be asked for");
+    if (choices.start === true) {
+      const status = fields.status ?? before.status;
+      if (!workable(status))
+        throw new Error(
+          `a task in ${status} is not worked on, so it cannot start; move it to todo or in_progress with start`,
+        );
+      if (graph.hasChildren(id))
+        throw new Error(
+          `#${before.number} has subtasks: it does not run itself. Start a subtask instead`,
+        );
+      if (executorOf(before) === null)
+        throw new Error(
+          `#${before.number} has no executor: only a task with an agent to work it runs`,
+        );
+    }
     const parent =
       fields.status !== undefined &&
       fields.status !== before.status &&
@@ -675,22 +742,125 @@ export class TaskBoard {
         actor,
         reason: null,
       });
-      // Done or cancelled work is not worked on any more. Out of the backlog, a task that never
-      // ran starts; one that has run already is rerun by hand.
+      // Done or cancelled work is not worked on any more. Any other move starts and stops
+      // nothing by itself: that is what the choices below are for.
       if (after.status === "done" || after.status === "cancelled") {
         this.#runs?.stop(id, `The task is ${after.status}.`);
         this.#runs?.release?.(after);
-      } else if (
-        workable(after.status) &&
-        !workable(before.status) &&
-        this.#deps.runs.ofTask(id).length === 0 &&
-        !parent
-      )
-        this.#runs?.start(id);
+      }
       // What waits for this task reads it again, and may start, block or unblock.
       this.#statusMoved(id);
     }
+    if (choices.stopRun === true && !finished(after.status))
+      this.#runs?.stop(id, "Stopped by the user.");
+    if (choices.start === true) this.#runs?.proceed(id);
     return this.#detailOf(this.#existing(id));
+  }
+
+  /**
+   * Whether moving the task to `status` leaves the user something to choose about its runs, and
+   * what. It is asked only when the answer is not plain:
+   * - a run is going or queued, or waits on background work or for comments to wake it: the
+   *   choice is `stopRun` (keeping it is the default);
+   * - nothing is going and the move is to `todo` or `in_progress` of a task an agent works: the
+   *   choice is `start` (a first run, or carrying on the one before).
+   *
+   * `done` and `cancelled` stop the runs by themselves (`stopsRuns`, with the `causes` naming what
+   * stops), a task with subtasks does not run itself, and a move to where the task already is moves
+   * nothing: none of those is a question.
+   */
+  moveAnswer(id: string, target: string): TaskMoveAnswer {
+    const task = this.#existing(id);
+    const status = this.#fieldsOf({ status: target }).status!;
+    const state = this.#runs?.state(task.id) ?? {
+      going: false,
+      queued: false,
+      background: false,
+      waiting: false,
+    };
+    const inFlight =
+      state.going || state.queued || state.background || state.waiting;
+    const plain: TaskMoveAnswer = {
+      ambiguous: false,
+      choices: [],
+      causes: [],
+      stopsRuns: false,
+    };
+    if (status === task.status || this.graph().hasChildren(task.id))
+      return plain;
+    const causes: TaskMoveCause[] = [];
+    if (state.going) causes.push("run_going");
+    if (state.queued) causes.push("run_queued");
+    if (state.background) causes.push("background");
+    if (state.waiting) causes.push("waiting");
+    // Said, not asked: the causes name what the move stops.
+    if (finished(status)) return { ...plain, causes, stopsRuns: inFlight };
+    if (inFlight)
+      return { ...plain, ambiguous: true, choices: ["stopRun"], causes };
+    if (
+      (status === "todo" || status === "in_progress") &&
+      executorOf(task) !== null &&
+      this.#runs !== undefined
+    ) {
+      const ran = this.#deps.runs.lastSessionOf(task.id) !== undefined;
+      return {
+        ...plain,
+        ambiguous: true,
+        choices: ["start"],
+        causes: [ran ? "run_would_continue" : "run_would_start"],
+      };
+    }
+    return plain;
+  }
+
+  /**
+   * The executor's run failed and will not be tried again: the task is blocked, its entry naming
+   * the failure, for the user to look at. A task that is not being worked on any more (backlog,
+   * done, cancelled) is left where it is.
+   */
+  blockOnRunFailure(
+    taskId: string,
+    failure: { runId: string; error: string; retried: boolean },
+  ): void {
+    const task = this.#deps.tasks.get(taskId);
+    if (
+      task === undefined ||
+      !workable(task.status) ||
+      task.status === "blocked"
+    )
+      return;
+    const system: TaskActor = { kind: "system", agentId: null };
+    this.#commit(
+      taskId,
+      "changed",
+      () => {
+        this.#deps.tasks.update(
+          taskId,
+          {
+            status: "blocked",
+            statusReason: RUN_FAILED,
+            statusData: {
+              runId: failure.runId,
+              error: failure.error,
+              ...(failure.retried ? { retried: true } : {}),
+            },
+          },
+          system,
+        );
+      },
+      [task.parentId],
+    );
+    const after = this.#deps.tasks.get(taskId);
+    if (after !== undefined && after.status !== task.status) {
+      this.#emitStatusChange({
+        task: after,
+        from: task.status,
+        to: after.status,
+        actor: system,
+        reason: RUN_FAILED,
+      });
+      this.#statusMoved(taskId);
+    }
   }
 
   /* ---------------------------------------------------------------- the graph */
@@ -815,10 +985,77 @@ export class TaskBoard {
   }
 
   /**
-   * Comment on a task. A comment that is not the executor's own words (a run's tools say so with
-   * `deliver: false`) is also handed to the run that is going, which carries on with it, and to the
-   * agents it `mentions` (ids, kept in its data). `wake: false` hands it only to a run that is
-   * going. A retry with the same client id is the same comment and is delivered once.
+   * Who a comment would wake, and why: the same rule whoever writes it (`TaskCommentRoute`).
+   *
+   * - It mentions nobody: it goes to the executor, when the task is one an executor works on.
+   * - It mentions agents: it goes to each of them, and to the executor only if it is one of them.
+   * - Its author is never among the agents it wakes.
+   * - `wake: false` wakes nobody.
+   * - Agents' comments wake agents at most `TASK_AGENT_WAKES` times between two of the user's
+   *   comments, so two agents cannot keep waking each other.
+   *
+   * A mentioned agent is woken whatever the task's status, as it only answers; the executor is
+   * woken only on a task it works (`workable`) that has no subtasks.
+   */
+  routeComment(
+    id: string,
+    actor: TaskActor,
+    options: { mentions?: readonly string[]; wake?: boolean } = {},
+  ): TaskCommentRoute {
+    const task = this.#existing(id);
+    const author = actor.kind === "agent" ? actor.agentId : null;
+    const named = [...new Set(options.mentions ?? [])];
+    const mentions = named.filter((agentId) => agentId !== author);
+    const quiet = (why: NonNullable<TaskCommentRoute["quiet"]>) =>
+      ({ reason: "none", recipients: [], quiet: why }) as TaskCommentRoute;
+    if (options.wake === false) return quiet("wake_off");
+    if (named.length > 0 && mentions.length === 0) return quiet("own_comment");
+    const executor = executorOf(task);
+    const worked = workable(task.status) && !this.isParent(task.id);
+    let recipients: TaskCommentRoute["recipients"];
+    if (mentions.length > 0) {
+      recipients = mentions
+        .filter((agentId) => agentId !== executor || worked)
+        .map((agentId) => ({ agentId, reason: "mention" as const }));
+      if (recipients.length === 0) return quiet("not_worked");
+    } else {
+      if (executor === null) return quiet("no_executor");
+      if (executor === author) return quiet("own_comment");
+      if (!worked) return quiet("not_worked");
+      recipients = [{ agentId: executor, reason: "executor" }];
+    }
+    if (actor.kind === "agent" && this.#agentWakes(id) >= TASK_AGENT_WAKES)
+      return quiet("budget");
+    return {
+      reason: mentions.length > 0 ? "mention" : "executor",
+      recipients,
+    };
+  }
+
+  /** How many of the agents' comments woke someone since the user last commented on the task. */
+  #agentWakes(id: string): number {
+    let count = 0;
+    const entries = this.#deps.tasks.activity(id);
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const entry = entries[i]!;
+      if (entry.kind !== "comment") continue;
+      if (entry.actor.kind === "user") break;
+      if (
+        entry.actor.kind === "agent" &&
+        Array.isArray(entry.data.wakes) &&
+        entry.data.wakes.length > 0
+      )
+        count++;
+    }
+    return count;
+  }
+
+  /**
+   * Comment on a task. It goes where `routeComment` says (the agents it `mentions`, ids kept in its
+   * data, or else the executor), and a run of the executor that is going reads it too. `wake:
+   * false` wakes nobody. `deliver: false` hands it to nobody at all (words a run writes for the
+   * record, such as its own summary). The agents it woke are kept in its `data.wakes`. A retry with
+   * the same client id is the same comment and is delivered once.
    */
   comment(
     id: string,
@@ -832,7 +1069,11 @@ export class TaskBoard {
       /** Files uploaded for this task (`tasks.attach`), by id: the comment claims them. */
       attachments?: readonly string[];
     } = {},
-  ): { task: BoardTaskDetail; activity: TaskActivityView } {
+  ): {
+    task: BoardTaskDetail;
+    activity: TaskActivityView;
+    route?: TaskCommentRoute;
+  } {
     const { clientId } = options;
     const mentions = [...new Set(options.mentions ?? [])];
     const task = this.#existing(id);
@@ -847,6 +1088,11 @@ export class TaskBoard {
         : this.#deps.tasks.commentByClientId(id, clientId);
     if (earlier !== undefined)
       return { task: this.#detailOf(this.#existing(id)), activity: earlier };
+    const route =
+      options.deliver === false
+        ? undefined
+        : this.routeComment(id, actor, { mentions, wake: options.wake });
+    const wakes = route?.recipients.map((recipient) => recipient.agentId) ?? [];
     let activity!: TaskActivityView;
     this.#commit(id, "changed", () => {
       const store = this.#deps.attachments;
@@ -857,6 +1103,7 @@ export class TaskBoard {
       const data = {
         ...(clientId === undefined ? {} : { clientId }),
         ...(mentions.length === 0 ? {} : { mentions }),
+        ...(wakes.length === 0 ? {} : { wakes }),
         ...(files.length === 0
           ? {}
           : { attachments: files.map(attachmentView) }),
@@ -871,9 +1118,12 @@ export class TaskBoard {
           activity.id,
         );
     });
-    if (options.deliver !== false)
-      this.#runs?.deliver(id, activity, { wake: options.wake !== false });
-    return { task: this.#detailOf(this.#existing(id)), activity };
+    if (route !== undefined) this.#runs?.deliver(id, activity, route);
+    return {
+      task: this.#detailOf(this.#existing(id)),
+      activity,
+      ...(route === undefined ? {} : { route }),
+    };
   }
 
   /** Link the task to a conversation, or (null) take the link away. */
@@ -1228,6 +1478,7 @@ export class TaskBoard {
       },
     });
     this.#deps.changed([input.conversationId]);
+    this.#notifyDraftsChanged();
     for (const listener of [...this.#draftListeners]) listener(row);
     return row;
   }
@@ -1275,6 +1526,7 @@ export class TaskBoard {
       })();
     if (created) {
       this.#announce(task.id, "created", [input.conversationId]);
+      this.#notifyDraftsChanged();
       for (const edge of dependsOn) this.#announce(edge.taskId, "changed", []);
       const parentId = this.#existing(task.id).parentId;
       if (parentId !== null) this.#adopted(parentId, moved);
@@ -1295,6 +1547,7 @@ export class TaskBoard {
   } {
     const message = this.#deps.cards.discard(input);
     this.#deps.changed([input.conversationId]);
+    this.#notifyDraftsChanged();
     return { message };
   }
 
@@ -1322,6 +1575,7 @@ export class TaskBoard {
         const reason = error instanceof Error ? error.message : String(error);
         this.#deps.cards.failAuto(row.id, reason);
         this.#deps.changed([row.conversationId]);
+        this.#notifyDraftsChanged();
         failed.push({ messageId: row.id, error: reason });
       }
     }
@@ -1628,6 +1882,10 @@ export class TaskBoard {
     this.#derived(moved);
   }
 
+  #notifyDraftsChanged(): void {
+    for (const listener of [...this.#draftStateListeners]) listener();
+  }
+
   #announce(
     taskId: string,
     kind: BoardChange["kind"],
@@ -1679,6 +1937,20 @@ export class TaskBoard {
       children: graph.childrenOf(task.id).map(refOf),
       ancestors: graph.ancestorsOf(task.id).reverse().map(refOf),
     };
+  }
+
+  /**
+   * The agents a comment on the task can mention, by id: the members of the group it came from, or
+   * (undefined) any agent.
+   */
+  mentionable(id: string): string[] | undefined {
+    const task = this.#existing(id);
+    if (task.originConversationId === null) return undefined;
+    const origin = this.#deps.conversations.get(task.originConversationId);
+    if (origin?.kind !== "group") return undefined;
+    return this.#deps.conversations
+      .participants(origin.id)
+      .map((member) => member.agentId);
   }
 
   /**

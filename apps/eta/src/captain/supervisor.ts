@@ -2,7 +2,6 @@ import type { BoardTaskView, InteractionView } from "@eta/client-contracts";
 import type { Inbox } from "../inbox/inbox";
 import type { MachineStore } from "../machines/store";
 import type { TaskBoard } from "../tasks/board";
-import type { TaskRunner } from "../tasks/runner";
 import type { TaskRunStore } from "../tasks/runs";
 import type { CaptainAudit } from "./audit";
 import type { CaptainService } from "./service";
@@ -16,7 +15,6 @@ export interface CaptainSupervisorDeps {
   board: TaskBoard;
   runs: TaskRunStore;
   machines: MachineStore;
-  runner: TaskRunner;
   inbox: Inbox;
   now?: (() => number) | undefined;
   timer?: boolean | undefined;
@@ -80,7 +78,11 @@ export class CaptainSupervisor {
     this.#requestTimer.unref?.();
   }
 
-  /** Look at failures, inactivity, Inbox age and the patrol interval. Re-entrant calls coalesce. */
+  /**
+   * Look at inactivity, blocked tasks, Inbox age and the patrol interval. Re-entrant calls
+   * coalesce. A failed run is not Captain's to retry: the runner tries an infrastructure failure
+   * once and blocks the task otherwise, and a blocked task is raised here like any other.
+   */
   tick = (): void => {
     if (this.#stopped) return;
     if (this.#requestTimer !== undefined) {
@@ -98,7 +100,6 @@ export class CaptainSupervisor {
       if (!settings.supervisorEnabled) return;
       const tasks = this.#deps.board.list();
       const inbox = this.#deps.inbox.list();
-      this.#handleFailures(tasks, settings.retryLimit);
       this.#handleStuck(tasks, settings.stuckMinutes);
       this.#handleInbox(inbox, settings.inboxMinutes);
       void this.#deps.captain
@@ -133,75 +134,6 @@ export class CaptainSupervisor {
       if (this.#requested) this.requestTick(0);
     }
   };
-
-  #handleFailures(tasks: readonly BoardTaskView[], limit: number): void {
-    for (const task of tasks) {
-      if (
-        task.status === "backlog" ||
-        task.status === "done" ||
-        task.status === "cancelled"
-      )
-        continue;
-      const runs = this.#deps.runs.ofTask(task.id);
-      const latest = runs.at(-1);
-      if (latest === undefined) continue;
-      const retry = this.#deps.store.retryState(task.id);
-      // A successful run breaks the failure streak. Queued/starting/running runs do not: they are
-      // the retry of the failure we are counting, and clearing here would make the limit endless.
-      if (latest.status === "completed") {
-        if (retry.attempts !== 0 && retry.lastRunId !== latest.id)
-          this.#deps.store.recordRetry(task.id, latest.id, 0, false);
-        continue;
-      }
-      if (latest.status !== "failed") continue;
-      const latestFailure = latest;
-      if (retry.lastRunId === latestFailure.id) continue;
-      const attempts = retry.attempts + 1;
-      const nonRetryable = latestFailure.retryable === false;
-      const stopped = nonRetryable || attempts >= limit;
-      this.#deps.store.recordRetry(
-        task.id,
-        latestFailure.id,
-        attempts,
-        stopped,
-      );
-      void this.#deps.audit.record({
-        action: "captain.task.failure",
-        data: {
-          taskId: task.id,
-          runId: latestFailure.id,
-          attempts,
-          stopped,
-          error: latestFailure.error,
-        },
-      });
-      if (stopped) {
-        this.#deps.store.createReview({
-          kind: nonRetryable ? "task_failure_non_retryable" : "task_failure",
-          dedupeKey: `task-failure:${task.id}:${latestFailure.id}`,
-          taskId: task.id,
-          body: `Task #${task.number} “${task.title}” failed ${attempts} time(s)${nonRetryable ? " with a non-retryable error" : ""}: ${latestFailure.error ?? "no error text"}.`,
-          data: {
-            taskId: task.id,
-            taskNumber: task.number,
-            runId: latestFailure.id,
-            attempts,
-            nonRetryable,
-            errorCode: latestFailure.errorCode,
-            error: latestFailure.error,
-          },
-        });
-        continue;
-      }
-      try {
-        this.#deps.runner.rerun(task.id);
-      } catch (error) {
-        this.#deps.warn?.(
-          `[eta] Captain could not retry task ${task.number}: ${String(error)}`,
-        );
-      }
-    }
-  }
 
   #handleStuck(tasks: readonly BoardTaskView[], minutes: number): void {
     const now = this.#now();

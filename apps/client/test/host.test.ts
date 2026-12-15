@@ -3,7 +3,7 @@ import type { HostAddress } from "../src/services/host";
 import { WireError } from "@eta/client-contracts/wire";
 import { expect, test } from "nsh/test";
 import { syncLocalSessionAuth } from "../src/pages/settings/machines/remote-access";
-import { createHost } from "../src/services/host";
+import { createHost, deliverFrame } from "../src/services/host";
 import {
   conversationUploads,
   createUploadQueue,
@@ -280,4 +280,35 @@ test("upload-queue attach marks disconnected on connection failure while unattac
   expect(host.disconnected()).toBe(false);
 
   host.start(null);
+});
+
+// #1367: a frame handler that throws while the native socket loop is reading (a page render
+// error surfacing through wire setState) must not look like a transport failure — the socket
+// stays open and later frames still arrive.
+test("deliverFrame isolates a throwing message handler and keeps later frames", () => {
+  const received: string[] = [];
+  let closed = 0;
+  const warnings: unknown[] = [];
+  const warn = console.warn;
+  console.warn = (...args: unknown[]) => warnings.push(args);
+  try {
+    const events: WireSocketEvents = {
+      open: () => {},
+      message: (text) => {
+        if (text === "bad") throw new Error("render blew up");
+        received.push(text);
+      },
+      close: () => closed++,
+    };
+
+    deliverFrame(events, "bad");
+    expect(closed).toBe(0);
+    expect(warnings.flat().join(" ")).toContain("render blew up");
+
+    deliverFrame(events, "good");
+    expect(received).toEqual(["good"]);
+    expect(closed).toBe(0);
+  } finally {
+    console.warn = warn;
+  }
 });

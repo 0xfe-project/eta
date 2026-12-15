@@ -1,7 +1,9 @@
 import type {
+  ArtifactRef,
   MessageStatus,
   MessageView,
   PromptImage,
+  RuntimeRelease,
   SendResult,
 } from "@eta/client-contracts";
 import type { KernelModels, KernelTool } from "@eta/core";
@@ -213,6 +215,8 @@ interface Running {
   release: () => void;
   /** The end of the wait for a run that was told to stop. */
   deadline?: ReturnType<typeof setTimeout> | undefined;
+  /** Artifacts published during this reply, persisted onto `data.artifacts` when finishing. */
+  artifacts: ArtifactRef[];
 }
 
 export class Engine {
@@ -466,6 +470,7 @@ export class Engine {
         ended: over,
         // Nothing waits for this run: the end below finds its row already over.
         release: () => undefined,
+        artifacts: [],
       });
       this.#changed([conversationId]);
     });
@@ -482,6 +487,7 @@ export class Engine {
         return;
       }
       const mine = this.#running.get(key);
+      const published = mine?.replyId === row.id ? mine.artifacts : [];
       if (mine?.replyId === row.id) {
         clearTimeout(mine.deadline);
         this.#running.delete(key);
@@ -490,6 +496,7 @@ export class Engine {
       const ended = {
         ...row.data,
         ...(said.activity.length === 0 ? {} : { activity: said.activity }),
+        ...(published.length === 0 ? {} : { artifacts: published }),
       };
       this.#timeline.finish(
         row.id,
@@ -508,6 +515,30 @@ export class Engine {
             },
       );
       this.#changed([conversationId]);
+    });
+  }
+
+  /** Record an artifact published during the agent's active chat reply in `conversationId`. */
+  artifactPublished(
+    conversationId: string,
+    agentId: string,
+    artifact: { artifactId: string; title: string; version: number },
+  ): void {
+    const running = this.#running.get(keyOf(conversationId, agentId));
+    if (running === undefined) return;
+    if (
+      running.artifacts.some(
+        (entry) =>
+          entry.artifactId === artifact.artifactId &&
+          entry.version === artifact.version,
+      )
+    )
+      return;
+    running.artifacts.push({
+      id: `${running.replyId}:artifact:${artifact.artifactId}:${artifact.version}`,
+      artifactId: artifact.artifactId,
+      title: artifact.title,
+      version: artifact.version,
     });
   }
 
@@ -587,6 +618,21 @@ export class Engine {
       stamp: this.#stamp(input.agent, away, input.key),
       created: input.created,
     });
+  }
+
+  /**
+   * Let a session's idle runtime process go where it lives (`SessionPlace.release`): a task's run
+   * that parked on an external wait does not hold a Claude Code or an ACP agent up while it waits.
+   * The session stays, and `openRunSession` with it as `existing` resumes it.
+   */
+  async releaseSession(
+    sessionId: string,
+    machine: MachineRecord,
+  ): Promise<RuntimeRelease> {
+    const place = this.#placeOf(machine);
+    if (place === undefined)
+      throw new Error(`Sessions cannot run on ${machine.name}.`);
+    return await place.release(sessionId, machine);
   }
 
   #placeOf(machine: MachineRecord): SessionPlace | undefined {
@@ -1101,6 +1147,61 @@ export class Engine {
   }
 
   /**
+   * A message the host writes in an agent's name from outside the conversation (a task's result),
+   * naming `mentions` and waking `wake` of them: each woken member answers it in the conversation,
+   * in its own session there, told everything it has not seen yet. It is its own root, so what the
+   * woken members mention among themselves has a wake budget of its own. Members who left are not
+   * woken. Returns the row and whom it woke.
+   */
+  postFrom(input: {
+    conversationId: string;
+    agentId: string;
+    text: string;
+    mentions: readonly string[];
+    wake: readonly string[];
+    data: Record<string, unknown>;
+    /** Merged into `data` only when the row woke someone (what a wake budget counts). */
+    wokeData?: Record<string, unknown> | undefined;
+  }): { message: MessageView; woke: string[] } {
+    const members = new Set(
+      this.#conversations
+        .participants(input.conversationId)
+        .map((participant) => participant.agentId),
+    );
+    const woke = [...new Set(input.wake)].filter(
+      (id) => id !== input.agentId && members.has(id),
+    );
+    const replies: MessageView[] = [];
+    let message!: MessageView;
+    this.#db.transaction(() => {
+      const id = crypto.randomUUID();
+      message = this.#timeline.append({
+        id,
+        conversationId: input.conversationId,
+        kind: "message",
+        author: "agent",
+        agentId: input.agentId,
+        text: input.text,
+        mentions: input.mentions,
+        rootMessageId: id,
+        data: {
+          ...input.data,
+          ...(woke.length > 0 ? input.wokeData : {}),
+          woke,
+        },
+      });
+      for (const agentId of woke)
+        replies.push(
+          this.#timeline.queueReply(input.conversationId, agentId, message),
+        );
+    })();
+    for (const reply of replies)
+      this.#schedule(input.conversationId, reply.agentId!, reply.id);
+    this.#changed([input.conversationId]);
+    return { message, woke };
+  }
+
+  /**
    * A file an agent hands to the user (`send_file`): written into the conversation as a message of
    * the agent's, with the file as its attachment, and passed on to the chat the turn came from when
    * there is one. Throws a sentence for the agent when the file cannot be sent. Only files on this
@@ -1248,7 +1349,6 @@ export class Engine {
     return [
       `Conversation: ${conversation.name}${described.note === undefined ? "" : ` (${described.note})`}`,
       `Project: ${project === undefined ? "(gone)" : `${project.name}, at ${project.path}`}`,
-      `Decided so far: ${conversation.decided === "" ? "(nothing yet)" : conversation.decided}`,
       `Members: ${members.join(", ")}`,
       ...described.lines,
     ].join("\n");
@@ -1259,8 +1359,8 @@ export class Engine {
   /**
    * Start every member's context over. After many compactions a session's context decays, and
    * the way out is a new session. Refused while a reply is in flight: the run holds its session.
-   * What the members are told next is only what is said after this; the conversation's
-   * decisions still reach them through `conversation_info`.
+   * What the members are told next is only what is said after this; settled team decisions live
+   * in the project's layered memory (`.eta/MEMORY.md` and `memory/topics/*.md`).
    */
   resetContext(conversationId: string): number {
     this.#requireConversation(conversationId);
@@ -1478,12 +1578,18 @@ export class Engine {
       }
       return undefined;
     }
+    const running =
+      row.agentId === null
+        ? undefined
+        : this.#running.get(keyOf(row.conversationId, row.agentId));
+    const published = running?.replyId === row.id ? running.artifacts : [];
     const ended = this.#timeline.finish(replyId, {
       status: "stopped",
       text: row.text,
       thinking: row.thinking,
       data: {
         ...row.data,
+        ...(published.length === 0 ? {} : { artifacts: published }),
         ...extra,
         code,
         ...(note === undefined ? {} : { stopNote: note }),
@@ -1526,7 +1632,13 @@ export class Engine {
         const failed = this.#timeline.finish(row.id, {
           status: "failed",
           text: `${lost} while this reply was running, so what it did there is unknown. Nothing was run again.`,
-          data: { ...row.data, code: "link_lost" },
+          data: {
+            ...row.data,
+            ...(running.artifacts.length === 0
+              ? {}
+              : { artifacts: running.artifacts }),
+            code: "link_lost",
+          },
         });
         if (failed === undefined) continue;
         this.#release(row);
@@ -1712,6 +1824,7 @@ export class Engine {
       },
       ended: Promise.resolve(),
       release,
+      artifacts: [],
     };
     this.#running.set(key, running);
     // The row says where the run starts in the session. The page cannot tell from the session: its
@@ -1738,6 +1851,9 @@ export class Engine {
       const activity = {
         ...(result.activity === undefined ? {} : { activity: result.activity }),
         ...(result.process === undefined ? {} : { process: result.process }),
+        ...(running.artifacts.length === 0
+          ? {}
+          : { artifacts: running.artifacts }),
       };
       if (this.#closing && result.status === "aborted") {
         this.#timeline.finish(replyId, {
@@ -1774,7 +1890,13 @@ export class Engine {
         text: lost
           ? `The link to ${machine.name} failed while this reply was running, so what it did there is unknown. Nothing was run again. (${error.message})`
           : explainRunError(messageOf(error)),
-        data: { ...reply.data, code: lost ? "link_lost" : "run_failed" },
+        data: {
+          ...reply.data,
+          ...(running.artifacts.length === 0
+            ? {}
+            : { artifacts: running.artifacts }),
+          code: lost ? "link_lost" : "run_failed",
+        },
       });
     } finally {
       clearTimeout(running.deadline);

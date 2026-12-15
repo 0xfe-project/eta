@@ -5,7 +5,13 @@ import type { ProjectStore } from "../projects/store";
 import type { MemorySection } from "./memory-file";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { MemoryDocument, nodeMemoryFs, updateMemoryFile } from "@eta/harness";
+import {
+  MemoryDocument,
+  memoryFileLabel,
+  MemoryStore,
+  nodeMemoryFs,
+  updateMemoryFile,
+} from "@eta/harness";
 import { agentHome } from "../agents/store";
 import { fileEntries, fileEntry } from "./memory-file";
 
@@ -23,6 +29,12 @@ export interface CaptainMemoryItem {
 const archiveId = (agentId: string, memoryId: string): string =>
   `${agentId}:${memoryId}`;
 
+/**
+ * Captain's memory governance view over an agent's private layer
+ * (`agent_home/.eta/`) and every project layer (`<project>/.eta/`) the agent
+ * participates in, spanning hot `MEMORY.md`, `memory/topics/*.md`, and
+ * `memory/journal/*.md`.
+ */
 export class CaptainMemory {
   readonly #db: Database;
   readonly #dataDir: string;
@@ -66,38 +78,66 @@ export class CaptainMemory {
     if (item === undefined) throw new Error("no such memory");
     if (item.path === null) throw new Error("memory service is not configured");
     const path = item.path;
-    const removed = await updateMemoryFile(nodeMemoryFs(), path, (document) => {
+    const fs = nodeMemoryFs();
+
+    // Notes in layered sub-files (`topics/` or `journal/`) go through MemoryStore
+    // so they are also archived under `memory/_archive/` and the index stays in sync.
+    const isSubTier =
+      path.includes("/memory/topics/") ||
+      path.includes("\\memory\\topics\\") ||
+      path.includes("/memory/journal/") ||
+      path.includes("\\memory\\journal\\");
+
+    if (isSubTier) {
+      const mainPath = this.#mainPathOf(path);
+      const store = new MemoryStore({
+        fs,
+        mainPath,
+        label: memoryFileLabel(mainPath, ""),
+        scope: item.source === "agent" ? "agent" : "project",
+      });
+      const entries = await store.allEntries({ includeArchived: false });
+      const matched = entries.find(
+        (candidate) =>
+          candidate.file === path &&
+          fileEntry(path, {
+            section: candidate.section,
+            num: candidate.num,
+            text: candidate.text,
+          }).id === id,
+      );
+      if (matched === undefined) throw new Error("no such memory");
+      this.#recordArchiveRow(
+        agentId,
+        id,
+        path,
+        matched.section,
+        matched.text,
+        actorAgentId,
+      );
+      const archived = await store.archive(matched.id, {
+        reason: `deleted by ${actorAgentId}`,
+        actor: actorAgentId,
+      });
+      if (archived === undefined) throw new Error("no such memory");
+      return;
+    }
+
+    // Hot MEMORY.md uses updateMemoryFile directly, preserving exact file layout.
+    const removed = await updateMemoryFile(fs, path, (document) => {
       const note = document
         .notes()
         .find((candidate) => fileEntry(path, candidate).id === id);
       if (note === undefined) return false;
-      // Archived before the removal is written: if the write fails the note is
-      // in both places, never in neither.
-      this.#db.transaction(() => {
-        this.#db
-          .query(
-            `INSERT INTO captain_memory_archive
-               (id, agent_id, path, section, text, deleted_by, deleted_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(id) DO UPDATE SET
-               agent_id = excluded.agent_id,
-               path = excluded.path,
-               section = excluded.section,
-               text = excluded.text,
-               deleted_by = excluded.deleted_by,
-               deleted_at = excluded.deleted_at,
-               restored_at = NULL`,
-          )
-          .run(
-            archiveId(agentId, id),
-            agentId,
-            path,
-            note.section,
-            note.text,
-            actorAgentId,
-            Date.now(),
-          );
-      })();
+      // Record before writing so a crash leaves the note in both places, never neither.
+      this.#recordArchiveRow(
+        agentId,
+        id,
+        path,
+        note.section,
+        note.text,
+        actorAgentId,
+      );
       return document.remove(note.num);
     });
     if (!removed) throw new Error("no such memory");
@@ -123,9 +163,38 @@ export class CaptainMemory {
       .get(archiveId(agentId, id), agentId);
     if (row !== null) {
       if (row.restored_at !== null) return;
-      await updateMemoryFile(nodeMemoryFs(), row.path, (document) =>
-        document.add(row.section, row.text),
-      );
+      const fs = nodeMemoryFs();
+      const isSubTier =
+        row.path.includes("/memory/topics/") ||
+        row.path.includes("\\memory\\topics\\") ||
+        row.path.includes("/memory/journal/") ||
+        row.path.includes("\\memory\\journal\\");
+
+      if (isSubTier) {
+        const mainPath = this.#mainPathOf(row.path);
+        const store = new MemoryStore({
+          fs,
+          mainPath,
+          label: memoryFileLabel(mainPath, ""),
+          scope: "project",
+        });
+        const archived = await store.listArchived();
+        const hit = archived.find(
+          (entry) => entry.section === row.section && entry.text === row.text,
+        );
+        if (hit !== undefined) {
+          await store.restore(hit.id);
+        } else {
+          await updateMemoryFile(fs, mainPath, (document) =>
+            document.add(row.section, row.text),
+          );
+        }
+      } else {
+        await updateMemoryFile(fs, row.path, (document) =>
+          document.add(row.section, row.text),
+        );
+      }
+
       this.#db
         .query(
           "UPDATE captain_memory_archive SET restored_at = ? WHERE id = ? AND agent_id = ?",
@@ -134,6 +203,48 @@ export class CaptainMemory {
       return;
     }
     throw new Error("no such memory");
+  }
+
+  #recordArchiveRow(
+    agentId: string,
+    id: string,
+    path: string,
+    section: MemorySection,
+    text: string,
+    actorAgentId: string,
+  ): void {
+    this.#db.transaction(() => {
+      this.#db
+        .query(
+          `INSERT INTO captain_memory_archive
+             (id, agent_id, path, section, text, deleted_by, deleted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             agent_id = excluded.agent_id,
+             path = excluded.path,
+             section = excluded.section,
+             text = excluded.text,
+             deleted_by = excluded.deleted_by,
+             deleted_at = excluded.deleted_at,
+             restored_at = NULL`,
+        )
+        .run(
+          archiveId(agentId, id),
+          agentId,
+          path,
+          section,
+          text,
+          actorAgentId,
+          Date.now(),
+        );
+    })();
+  }
+
+  #mainPathOf(subFile: string): string {
+    const marker = subFile.includes("\\memory\\") ? "\\memory\\" : "/memory/";
+    const idx = subFile.lastIndexOf(marker);
+    if (idx < 0) return subFile;
+    return join(subFile.slice(0, idx), "MEMORY.md");
   }
 
   async #files(agentId: string): Promise<CaptainMemoryItem[]> {
@@ -159,21 +270,76 @@ export class CaptainMemory {
       if (used && !paths.has(join(project.path, ".eta", "MEMORY.md")))
         paths.set(join(project.path, ".eta", "MEMORY.md"), "project");
     }
+
+    const fs = nodeMemoryFs();
     const items: CaptainMemoryItem[] = [];
-    for (const [path, source] of paths) {
-      const text = await readFile(path, "utf8").catch(() => undefined);
-      if (text === undefined) continue;
-      for (const entry of fileEntries(path, MemoryDocument.parse(text)))
-        items.push({
-          id: entry.id,
-          agentId,
-          text: entry.text,
-          source,
-          conversationId: null,
-          path,
-          section: entry.section,
-          deletedAt: null,
-        });
+    for (const [mainPath, source] of paths) {
+      // 1. Hot MEMORY.md
+      const text = await readFile(mainPath, "utf8").catch(() => undefined);
+      if (text !== undefined) {
+        for (const entry of fileEntries(mainPath, MemoryDocument.parse(text))) {
+          items.push({
+            id: entry.id,
+            agentId,
+            text: entry.text,
+            source,
+            conversationId: null,
+            path: mainPath,
+            section: entry.section,
+            deletedAt: null,
+          });
+        }
+      }
+
+      // 2. Layered topics/*.md and journal/*.md
+      const store = new MemoryStore({
+        fs,
+        mainPath,
+        label: memoryFileLabel(mainPath, ""),
+        scope: source,
+      });
+      for (const topic of await store.listTopics()) {
+        const loaded = await store.readTopic(topic.slug);
+        if (loaded === undefined) continue;
+        for (const entry of loaded.entries) {
+          const hashed = fileEntry(entry.file, {
+            section: entry.section,
+            num: entry.num,
+            text: entry.text,
+          });
+          items.push({
+            id: hashed.id,
+            agentId,
+            text: entry.text,
+            source,
+            conversationId: null,
+            path: entry.file,
+            section: entry.section,
+            deletedAt: null,
+          });
+        }
+      }
+      for (const month of await store.listJournalMonths()) {
+        const loaded = await store.readJournal(month);
+        if (loaded === undefined) continue;
+        for (const entry of loaded.entries) {
+          const hashed = fileEntry(entry.file, {
+            section: entry.section,
+            num: entry.num,
+            text: entry.text,
+          });
+          items.push({
+            id: hashed.id,
+            agentId,
+            text: entry.text,
+            source,
+            conversationId: null,
+            path: entry.file,
+            section: entry.section,
+            deletedAt: null,
+          });
+        }
+      }
     }
     return items;
   }

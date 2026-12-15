@@ -156,3 +156,110 @@ export interface DiagnosticsStatus {
 }
 
 export type ExportTest = { ok: true } | { ok: false; error: string };
+
+/**
+ * What a diagnostics bundle can hold. `titles` and the trajectories (`BundleChoice.sessions`) are
+ * what was said, and are in it only when the user picks them.
+ */
+export const BUNDLE_PARTS = [
+  "system",
+  "log",
+  "runs",
+  "database",
+  "crashReports",
+  "sessionIds",
+  "titles",
+] as const;
+export type BundlePart = (typeof BUNDLE_PARTS)[number];
+
+/** What a bundle holds when nobody chose. */
+export const DEFAULT_BUNDLE_PARTS: readonly BundlePart[] = [
+  "system",
+  "log",
+  "runs",
+  "database",
+  "crashReports",
+  "sessionIds",
+];
+
+/**
+ * What a bundle takes out of what it holds: `credentials` writes the keys and tokens in the
+ * trajectories `[redacted]`, `home` writes the home directory `~`. Both unless the user turns them
+ * off. The log needs neither: it is scrubbed when it is written.
+ */
+export const BUNDLE_REDACTIONS = ["credentials", "home"] as const;
+export type BundleRedaction = (typeof BUNDLE_REDACTIONS)[number];
+
+export interface BundleChoice {
+  parts: BundlePart[];
+  /** The log, the runs and the crash reports from this time on, epoch milliseconds. */
+  since: number;
+  /** The sessions whose trajectory goes in. */
+  sessions: string[];
+  redactions: BundleRedaction[];
+}
+
+/** A session that ran in a bundle's time range, to pick its trajectory. */
+export interface BundleSession {
+  sessionId: string;
+  /** Its title when it last ran; null when it had none. */
+  title: string | null;
+  lastRunAt: number;
+  /** The size of its trajectory on disk. */
+  bytes: number;
+}
+
+export const DIAGNOSTICS_ACTIONS = [
+  "logs",
+  "sources",
+  "problems",
+  "runs",
+  "trace",
+  "report",
+  "bundle",
+  "bundleSize",
+  "bundleSessions",
+  "clear",
+  "setExport",
+  "setHeader",
+  "testExport",
+] as const;
+
+export type DiagnosticsAction = (typeof DIAGNOSTICS_ACTIONS)[number];
+
+export interface DiagnosticBundle {
+  name: string;
+  text: string;
+}
+
+export interface DiagnosticsArgs {
+  logs: LogQuery;
+  sources: Record<string, never>;
+  problems: Record<string, never>;
+  runs: { before?: number; limit?: number };
+  trace: { traceId: string };
+  report: Record<string, never>;
+  bundle: Partial<BundleChoice>;
+  bundleSize: Partial<BundleChoice>;
+  bundleSessions: { since: number };
+  clear: Record<string, never>;
+  setExport: Partial<ExportSettings>;
+  setHeader: { name: string; value: string | null };
+  testExport: Record<string, never>;
+}
+
+export interface DiagnosticsResults {
+  logs: LogPage;
+  sources: string[];
+  problems: ProblemGroup[];
+  runs: RunPage;
+  trace: TraceDetail;
+  report: { text: string };
+  bundle: DiagnosticBundle;
+  bundleSize: { bytes: number };
+  bundleSessions: BundleSession[];
+  clear: Record<string, never>;
+  setExport: ExportSettings;
+  setHeader: { headers: string[] };
+  testExport: ExportTest;
+}

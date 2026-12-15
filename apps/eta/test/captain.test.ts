@@ -1062,9 +1062,22 @@ describe("captain controls", () => {
     expect(result.details.nested).toContain("[REDACTED:secret]");
   });
 
-  it("continues a task through the group instead of taking it over", async () => {
-    const { models } = scriptedModels(() => say("I will continue."));
-    const w = await world({ ...options, models });
+  it("continues a group task via a task comment and wakes the executor's task run instead of posting to the group", async () => {
+    const taskRunPrompts: string[] = [];
+    let taskRunSystem = "";
+    const { models } = scriptedModels((request) => {
+      if (request.system.includes("In this task you are")) {
+        if (request.lastRole !== "toolResult") {
+          taskRunPrompts.push(request.last);
+          taskRunSystem = request.system;
+        }
+        return request.lastRole === "toolResult"
+          ? say("Continued.")
+          : call("finish_task", { summary: "Continued and finished." });
+      }
+      return say("Unexpected chat reply.");
+    });
+    const w = await world({ captain: true, models });
     const ada = await w.agent("Ada");
     const project = await w.project();
     const group = await w.group(project.id, [ada.id], "continued");
@@ -1078,19 +1091,46 @@ describe("captain controls", () => {
       },
       { kind: "agent", agentId: ada.id },
     );
+    const captainId = w.host.product.captain.identity()!.agentId;
+
     await w.host.product.captain.taskControl({
       taskId: task.id,
       action: "continue",
       text: "Please continue #1 and report back.",
     });
-    await until(() =>
+
+    const comment = w.host.product.board
+      .activity(task.id)
+      .find(
+        (entry) =>
+          entry.kind === "comment" &&
+          entry.actor.kind === "agent" &&
+          entry.actor.agentId === captainId,
+      );
+    expect(comment).toBeDefined();
+    expect(comment!.body).toBe("Please continue #1 and report back.");
+    expect(comment!.data.wakes).toEqual([ada.id]);
+
+    await until(
+      () =>
+        w.host.product.board
+          .detail(task.id)
+          ?.runs.some((run) => run.status === "completed") ?? false,
+    );
+    expect(taskRunSystem).toContain("In this task you are Ada");
+    expect(
+      taskRunPrompts.some((prompt) =>
+        prompt.includes("Please continue #1 and report back."),
+      ),
+    ).toBe(true);
+    expect(
       w
         .rows(group.id)
         .some(
           (row) =>
             row.author === "captain" && row.text.includes("Please continue #1"),
         ),
-    );
+    ).toBe(false);
     expect(
       w.host.db
         .query<
@@ -1101,58 +1141,17 @@ describe("captain controls", () => {
     ).toEqual({ created_by_agent: ada.id, assignee_agent: null });
   });
 
-  it("stops automatic retries after five consecutive failures", async () => {
+  it("retries no failed run: the runner blocks the task, and Captain raises it as blocked", async () => {
     const { w } = await captainWorld();
     const ada = await w.agent("Ada");
     const project = await w.project();
-    const group = await w.group(project.id, [ada.id], "retry");
-    const task = w.host.product.board.create(
-      {
-        title: "Retry me",
-        conversationId: group.id,
-        workspace: "local",
-        status: "todo",
-      },
-      { kind: "agent", agentId: ada.id },
-    );
-    const primary = w.host.db
-      .query<{ id: string }, []>(
-        "SELECT id FROM machine WHERE kind = 'primary'",
-      )
-      .get()!;
-    const runs = w.host.product.captain.store;
-    for (let attempt = 1; attempt <= 5; attempt += 1) {
-      // A failed run is what the supervisor sees; the run store is reached through the product's
-      // board while this test is deliberately kept about the policy boundary.
-      w.host.db
-        .query(
-          `INSERT INTO task_run (id, task_id, machine_id, status, error, created_at)
-           VALUES (?, ?, ?, 'failed', 'test failure', ?)`,
-        )
-        .run(crypto.randomUUID(), task.id, primary.id, Date.now() + attempt);
-      w.host.product.captainSupervisor.tick();
-      expect(runs.retryState(task.id).attempts).toBe(attempt);
-      const failures = w.host.product.captain.store
-        .reviews()
-        .filter((review) => review.kind === "task_failure");
-      expect(failures).toHaveLength(attempt < 5 ? 0 : 1);
-    }
-    expect(runs.retryState(task.id).stoppedAt).not.toBeNull();
-    // The stop is on the task and in Captain's review; it is not written again as an alert.
-    expect(notificationCount(w)).toBe(0);
-  });
-
-  it("asks Captain immediately for a non-retryable task failure", async () => {
-    const { w } = await captainWorld();
-    const ada = await w.agent("Ada");
-    const project = await w.project();
-    const group = await w.group(project.id, [ada.id], "credentials");
+    const group = await w.group(project.id, [ada.id], "no-retry");
     const task = w.host.product.board.create(
       {
         title: "Needs a key",
         conversationId: group.id,
         workspace: "local",
-        status: "todo",
+        status: "backlog",
       },
       { kind: "agent", agentId: ada.id },
     );
@@ -1161,36 +1160,41 @@ describe("captain controls", () => {
         "SELECT id FROM machine WHERE kind = 'primary'",
       )
       .get()!;
+    w.host.product.board.update(
+      task.id,
+      { status: "in_progress" },
+      { kind: "user", agentId: null },
+    );
     w.host.db
       .query(
         `INSERT INTO task_run
            (id, task_id, machine_id, status, error, error_code, retryable,
             created_at, started_at, finished_at, last_event_at)
-         VALUES (?, ?, ?, 'failed', ?, 'auth', 0, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, 'failed', ?, 'rate_limit', 1, ?, ?, ?, ?)`,
       )
       .run(
         crypto.randomUUID(),
         task.id,
         primary.id,
-        "OpenAI API error (401): api_key_revoked",
+        "429: slow down",
         Date.now(),
         Date.now(),
         Date.now(),
         Date.now(),
       );
-
+    const count = () =>
+      w.host.db
+        .query<{ n: number }, [string]>(
+          "SELECT COUNT(*) AS n FROM task_run WHERE task_id = ?",
+        )
+        .get(task.id)!.n;
     w.host.product.captainSupervisor.tick();
-    const review = w.host.product.captain.store
-      .reviews()
-      .find((item) => item.taskId === task.id)!;
-    expect(review).toMatchObject({
-      kind: "task_failure_non_retryable",
-      status: expect.stringMatching(/pending|running|completed/),
-    });
+    expect(count()).toBe(1);
     expect(
-      w.host.product.captain.store.retryState(task.id).stoppedAt,
-    ).not.toBeNull();
-    expect(w.host.product.captain.store.retryState(task.id).attempts).toBe(1);
+      w.host.product.captain.store
+        .reviews()
+        .filter((review) => review.kind.startsWith("task_failure")),
+    ).toEqual([]);
   });
 
   it("classifies a missing configuration from the error code, not its text", async () => {

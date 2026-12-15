@@ -25,11 +25,22 @@ import process from "node:process";
 import { DaemonLink, DaemonNode } from "@eta/daemon";
 import { fakeAgent } from "@eta/runtime-acp/testing";
 import { describe, expect, it } from "vitest";
+import { MachineStore } from "../src/machines/store";
 import { until } from "./support/client";
 import { machineView } from "./support/daemon";
 import { scriptedModels } from "./support/models";
 import { remoteWorld, sessionOf } from "./support/remote";
 import { world } from "./support/world";
+
+/** Whether a process is there (signal 0 asks without sending anything). */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** A host whose eta models must never be asked. */
 async function host(): Promise<World> {
@@ -504,6 +515,61 @@ describe("an ACP agent on a daemon", () => {
       expect(JSON.stringify(failed)).toContain(
         "the ACP agent elsewhere is not configured on this machine",
       );
+    },
+    process.platform === "win32" ? 90_000 : undefined,
+  );
+});
+
+describe("letting an ACP agent's process go on a daemon", () => {
+  it(
+    "goes over the link: the daemon's agent process exits, and the next reply resumes its session there",
+    async () => {
+      const fake = fakeAgent("fake");
+      const dataDir = await mkdtemp(join(tmpdir(), "eta-daemon-acp-"));
+      mkdirSync(join(dataDir, ".eta"), { recursive: true });
+      writeFileSync(
+        join(dataDir, ".eta", "acp.json"),
+        JSON.stringify({ agents: [fake.config] }),
+      );
+      const r = await remoteWorld({}, { dataDir });
+      const ace = await r.agent("Ace", {
+        runtime: "acp.fake",
+        machineId: r.daemon.machineId,
+      });
+      const group = await r.group(r.remoteProject.id, [ace.id]);
+      await r.watch(group.id);
+      const first = await r.send(group.id, "one");
+      expect((await r.settled(group.id, first.replies[0]!.id)).status).toBe(
+        "done",
+      );
+      const session = sessionOf(r, group.id)!;
+      const opened = fake
+        .log()
+        .find((entry) => entry.method === "session/prompt")!;
+      expect(alive(opened.pid)).toBe(true);
+      const machine = new MachineStore(r.host.db).get(r.daemon.machineId)!;
+      const { engine } = r.host.product;
+      expect(await engine.releaseSession(session, machine)).toEqual({
+        kind: "released",
+      });
+      await until(() => !alive(opened.pid));
+      // Nothing left up to let go.
+      expect(await engine.releaseSession(session, machine)).toEqual({
+        kind: "none",
+      });
+
+      const second = await r.send(group.id, "state");
+      const done = await r.settled(group.id, second.replies[0]!.id);
+      expect(JSON.parse(done.text)).toMatchObject({
+        prompts: 2,
+        openedBy: "resume",
+      });
+      expect(sessionOf(r, group.id)).toBe(session);
+      const resumed = fake
+        .log()
+        .find((entry) => entry.method === "session/resume")!;
+      expect(resumed.sessionId).toBe(opened.sessionId);
+      expect(resumed.pid).not.toBe(opened.pid);
     },
     process.platform === "win32" ? 90_000 : undefined,
   );

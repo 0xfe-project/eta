@@ -14,16 +14,7 @@ import type { Layout } from "../../components";
 import type { ArtifactFilters } from "./artifacts/filter";
 import type { PanelTab } from "./conversation-panel";
 import type { Focus, HistoryWindow, MessageAnchor } from "./history-window";
-import { isHiddenFromQueue } from "@eta/client-contracts";
-import {
-  cleanup,
-  computed,
-  effect,
-  signal,
-  untracked,
-  View,
-  windowSize,
-} from "nsh";
+import { cleanup, computed, effect, signal, untracked, View } from "nsh";
 import { desktopPanelOpen, setDesktopPanelOpen } from "../../app/desktop-panel";
 import { paneWidth } from "../../app/pane-width";
 import {
@@ -55,13 +46,18 @@ import { CaptainFace } from "../../navigation/captain";
 import { RailButton } from "../../navigation/rail-controls";
 import { follow, useHost } from "../../services/host";
 import { FileScope } from "../../services/local-files";
+import {
+  filterHeldMessages,
+  visibleQueueMessages,
+} from "../../shared/chat-timeline";
+import { indexInserts } from "../../shared/insert-message";
+import { keptMessages } from "../../shared/kept-messages";
 import { isActiveRunStatus } from "../tasks/run-log";
 import { flashQuestion, PendingStrip, pendingStripHeight } from "./approvals";
 import { defaultFilters } from "./artifacts/filter";
 import { ArtifactPreview } from "./artifacts/preview";
 import { Composer } from "./composer";
 import { openComposerDraft, placedNow, retryOutgoing } from "./composer-draft";
-import { PhoneConversationInfo } from "./conversation-info";
 import { ConversationPanel, panelAttention } from "./conversation-panel";
 import { ConversationTimeline } from "./conversation-timeline";
 import { ProjectFilePreview } from "./files/file-preview";
@@ -74,8 +70,7 @@ import {
   pagingEdges,
   shownRows,
 } from "./history-window";
-import { indexInserts, InsertMessage } from "./insert-message";
-import { keptMessages } from "./kept-messages";
+import { InsertMessage } from "./insert-message";
 import { InviteAgents, StewardMenu } from "./members";
 import { deliveries, outgoingRow, waitsForOf } from "./outbox";
 import { QuestionDialog } from "./pending";
@@ -106,7 +101,8 @@ export function Conversation(props: {
   onAccessLost: () => void;
   onRoutines: (id?: string) => void;
   /** Opens the Pending tab, from Captain's approvals strip on a phone. */
-  onPending?: () => void;
+  /** Opens Pending, at the item `focus` names (`pendingKey`) when given. */
+  onPending?: (focus?: string) => void;
   contentWidth?: number;
   alignComposer?: boolean;
   rail?: boolean;
@@ -155,7 +151,6 @@ export function Conversation(props: {
   const focus = signal<Focus | undefined>(undefined);
   const toEnd = signal(0);
   const paging = signal(false);
-  const model = signal("");
   const target = () => `conversations.${props.id}`;
   follow(target);
   const reloadArtifacts = follow(() => "artifacts");
@@ -202,9 +197,7 @@ export function Conversation(props: {
    * sent a busy agent is Captain's, not the user's, so both wait unseen and show in the transcript
    * once a lane takes them. Their reply rows stay held back from the transcript like any other.
    */
-  const queued = computed(() =>
-    held().filter((message) => !isHiddenFromQueue(message)),
-  );
+  const queued = computed(() => visibleQueueMessages(held()));
   /*
    * A message that waits for a lane is not in the conversation yet, and neither is the reply the
    * host queued for it. The host leaves the message out of the window but not the reply rows under
@@ -230,7 +223,7 @@ export function Conversation(props: {
   );
   const onTheWay = computed(() =>
     deliveries({
-      outgoing: outbox.value().outgoing,
+      outgoing: outbox.outgoing(),
       landed: outbox.landed(),
       shown: shownIds(),
     }),
@@ -242,11 +235,11 @@ export function Conversation(props: {
     const kind = info()?.kind ?? summary()?.kind;
     const memberViews = members();
     if (!kind || !memberViews.length || !outbox.ready()) return;
-    const unplaced = outbox.value().outgoing.filter((item) => !item.waitsFor);
+    const unplaced = outbox.outgoing().filter((item) => !item.waitsFor);
     if (!unplaced.length) return;
     untracked(() =>
       outbox.edit({
-        outgoing: outbox.value().outgoing.map((item) =>
+        outgoing: outbox.outgoing().map((item) =>
           item.waitsFor
             ? item
             : placedNow({
@@ -267,12 +260,12 @@ export function Conversation(props: {
     onRetry: () =>
       retryOutgoing(outbox, host, host.address()!.origin, props.id, id),
     onEdit: () => {
-      const message = outbox.value().outgoing.find((item) => item.id === id);
+      const message = outbox.outgoing().find((item) => item.id === id);
       if (message) outbox.editing.set(message);
     },
     onDiscard: () =>
       outbox.edit({
-        outgoing: outbox.value().outgoing.filter((item) => item.id !== id),
+        outgoing: outbox.outgoing().filter((item) => item.id !== id),
       }),
   });
   const sending = computed(() =>
@@ -306,18 +299,12 @@ export function Conversation(props: {
     mine.set(new Set([...known, ...ids]));
     untracked(leaveDetached);
   });
-  const listRows = computed(() => {
-    const waiting = new Set(held().map((message) => message.id));
-    return shownRows(windowState(), timeline()?.messages ?? []).filter(
-      (message) =>
-        !waiting.has(message.id) &&
-        !(
-          message.author === "agent" &&
-          (waiting.has(message.rootMessageId ?? "") ||
-            waiting.has(message.replyToId ?? ""))
-        ),
-    );
-  });
+  const listRows = computed(() =>
+    filterHeldMessages(
+      shownRows(windowState(), timeline()?.messages ?? []),
+      held(),
+    ),
+  );
   const messages = computed(() =>
     keep([
       ...listRows(),
@@ -586,7 +573,7 @@ export function Conversation(props: {
   function closeDrawer() {
     drawer.set(false);
     member.set(undefined);
-    props.onCloseTask();
+    if (!phone()) props.onCloseTask();
   }
   function Panel() {
     return (
@@ -594,11 +581,10 @@ export function Conversation(props: {
         id={props.id}
         layout={props.layout}
         captain={props.captain}
-        taskId={props.taskId}
-        drawer={props.layout === "tablet" && drawer()}
+        taskId={phone() ? undefined : props.taskId}
+        drawer={props.layout !== "desktop" && drawer()}
         tab={panel}
         artifactFilters={artifactFilters}
-        model={model}
         info={info()}
         project={project()}
         members={members()}
@@ -610,7 +596,10 @@ export function Conversation(props: {
         onInspect={member.set}
         onInvite={() => invite.set(true)}
         onRemove={removing.set}
-        onTask={props.onTask}
+        onTask={(id) => {
+          if (phone()) drawer.set(false);
+          props.onTask(id);
+        }}
         onRelatedTask={props.onRelatedTask}
         onCloseTask={props.onCloseTask}
         onCloseDrawer={() => drawer.set(false)}
@@ -630,9 +619,8 @@ export function Conversation(props: {
             title={title()}
             layout={props.layout}
             onBack={props.onBack}
-            inset={
-              phone() ? (props.captain ? space[16] : undefined) : space[12]
-            }
+            inset={phone() && props.captain ? space[16] : undefined}
+            spacer={phone() && !props.captain}
             end={phone() && !props.captain ? space[4] : undefined}
             compact={phone() && !props.captain}
             leading={
@@ -683,10 +671,8 @@ export function Conversation(props: {
                   when={props.layout === "desktop"}
                   else={
                     <Button
-                      label={
-                        phone() ? uiText("conversationInfo") : uiText("panel")
-                      }
-                      icon={phone() ? "info" : "sidebar"}
+                      label={uiText("panel")}
+                      icon="sidebar"
                       iconOnly={phone()}
                       tone={phone() ? "ghost" : "plain"}
                       size={phone() ? control.touch : undefined}
@@ -717,18 +703,19 @@ export function Conversation(props: {
                 </If>
                 <If
                   when={
-                    props.layout === "tablet" && panelAttention(host, props.id)
+                    props.layout !== "desktop" && panelAttention(host, props.id)
                   }
                 >
                   <View
                     testID="panel-attention"
                     style={{
                       position: "absolute",
-                      top: -3,
-                      right: -3,
+                      top: phone() ? 10 : -3,
+                      right: phone() ? 10 : -3,
                       width: dotSize,
                       height: dotSize,
                       backgroundColor: c().blue,
+                      pointerEvents: "none",
                     }}
                   />
                 </If>
@@ -1005,35 +992,16 @@ export function Conversation(props: {
           }
         >
           <Modal
-            title={phone() ? uiText("conversationInfo") : uiText("panel")}
+            title={uiText("panel")}
             width={dialogWidth.sm}
-            side={!phone()}
+            side
             hideHeader
-            sheet={phone()}
             blurBackdrop={false}
             overPhoneNavigation
-            height={phone() ? Math.max(0, windowSize().height - 104) : "100%"}
-            phone={phone()}
+            height="100%"
             onClose={closeDrawer}
           >
-            <If when={phone()} else={<Panel />}>
-              <PhoneConversationInfo
-                id={props.id}
-                name={title()}
-                project={project()?.display ?? project()?.path}
-                projectView={project()}
-                members={members()}
-                onClose={closeDrawer}
-                onInspect={member.set}
-                onTask={(id) => {
-                  drawer.set(false);
-                  props.onTask(id);
-                }}
-                onArtifact={openArtifact}
-                onOpenFile={(path) => filePreview.set(path)}
-                artifactFilters={artifactFilters}
-              />
-            </If>
+            <Panel />
           </Modal>
         </If>
         <If when={question()}>

@@ -278,6 +278,7 @@ describe("a host already serving the data directory", () => {
       dataDir,
       pid: 1,
       up: async () => true,
+      accountDataDir: () => dataDir,
       installed: service(["/usr/bin/eta-host", "--port", "8790"]),
     });
     expect(found).toEqual({
@@ -290,6 +291,7 @@ describe("a host already serving the data directory", () => {
         dataDir,
         pid: 1,
         up: async () => true,
+        accountDataDir: () => dataDir,
         installed: service([
           "/usr/bin/eta-host",
           "--port",
@@ -308,6 +310,7 @@ describe("a host already serving the data directory", () => {
         dataDir,
         pid: 1,
         up: async () => true,
+        accountDataDir: () => dataDir,
         installed: service(["/usr/bin/eta-host", "--port", "8790", "--tunnel"]),
       }),
     ).toEqual({
@@ -320,6 +323,7 @@ describe("a host already serving the data directory", () => {
         dataDir,
         pid: 1,
         up: async () => true,
+        accountDataDir: () => dataDir,
         installed: service(["/usr/bin/eta-host"], false),
       }),
     ).toBeUndefined();
@@ -328,11 +332,38 @@ describe("a host already serving the data directory", () => {
         dataDir,
         pid: 1,
         up: async () => true,
+        accountDataDir: () => dataDir,
         installed: async () => {
           throw new Error("no systemd here");
         },
       }),
     ).toBeUndefined();
+  });
+
+  it("is not the computer's service for a host started with another home", async () => {
+    const dataDir = await tempDir();
+    const installed = async () => ({
+      argv: ["/usr/bin/eta-host", "--port", "8790"],
+      status: async (): Promise<ServiceStatus> => ({
+        running: true,
+        crashed: false,
+        restarting: false,
+        pid: 77,
+      }),
+    });
+    const asked = (accountDataDir: () => string | undefined) =>
+      findRunningHost({
+        dataDir,
+        pid: 1,
+        up: async () => true,
+        accountDataDir,
+        installed,
+      });
+    expect(
+      await asked(() => join(dataDir, "elsewhere", ".eta")),
+    ).toBeUndefined();
+    // Nothing says where the account's home is: the service still counts.
+    expect(await asked(() => undefined)).toMatchObject({ from: "service" });
   });
 
   it("is reached on loopback when it listens everywhere", () => {

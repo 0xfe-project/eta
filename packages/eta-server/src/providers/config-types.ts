@@ -99,6 +99,13 @@ export interface EtaConfig {
   /** What the host's own web tools may reach. Hand-edited, so every field is checked on read. */
   web?: {
     privateNetwork?: { allow?: unknown; loopback?: unknown };
+    search?: {
+      mode?: unknown;
+      provider?: unknown;
+      apiKey?: unknown;
+      apiKeys?: Record<string, unknown>;
+      searxngUrl?: unknown;
+    };
   };
 }
 

@@ -573,6 +573,172 @@ describe("a runtime that refuses MCP credentials (Antigravity)", () => {
     await manager.closeAll();
   });
 
+  it("unwraps call_mcp_tool gateway calls and restores host tool details end-to-end", async () => {
+    let seq = 0;
+    const publishArtifact = {
+      name: "publish_artifact",
+      description: "Publish an artifact",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string" },
+          title: { type: "string" },
+        },
+        required: ["path", "title"],
+        additionalProperties: false,
+      },
+      execute: (args: Record<string, unknown>) => {
+        seq += 1;
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Published "${String(args.title)}" as artifact art-${seq}, version 1 (2 files).`,
+            },
+          ],
+          details: {
+            artifactId: `art-${seq}`,
+            title: String(args.title),
+            version: 1,
+            files: 2,
+          },
+        };
+      },
+    } as unknown as KernelTool;
+
+    const manager = new SessionManager({
+      store: new MemorySessionStore(),
+      modelsFor: () => {
+        throw new Error("an eta model was asked for");
+      },
+      runtimes: createOarRuntimes({
+        registry: createRuntimeRegistry([
+          asReal(
+            "antigravity",
+            scriptedRuntime({
+              id: "antigravity",
+              turn: async (turn) => {
+                const server = turn.options.mcpServers?.find(
+                  (entry) => entry.name === "eta",
+                );
+                if (server === undefined || "type" in server)
+                  throw new Error("expected credential-free stdio eta server");
+                await turn.tool(
+                  "call_mcp_tool",
+                  JSON.stringify({
+                    ServerName: "eta",
+                    ToolName: "publish_artifact",
+                    Arguments: {
+                      path: "dist",
+                      title: "Gateway Object",
+                      toolSummary: "Publish object args",
+                    },
+                    toolSummary: "Call publish_artifact",
+                  }),
+                  async () =>
+                    await callViaBridge(
+                      server,
+                      turn.options.env,
+                      "publish_artifact",
+                      {
+                        path: "dist",
+                        title: "Gateway Object",
+                        toolSummary: "Publish object args",
+                      },
+                    ),
+                );
+                await turn.tool(
+                  "call_mcp_tool",
+                  JSON.stringify({
+                    ServerName: "eta",
+                    ToolName: "publish_artifact",
+                    Arguments: JSON.stringify({
+                      path: "site",
+                      title: "Gateway JSON",
+                      toolSummary: "Publish string args",
+                    }),
+                  }),
+                  async () =>
+                    await callViaBridge(
+                      server,
+                      turn.options.env,
+                      "publish_artifact",
+                      {
+                        path: "site",
+                        title: "Gateway JSON",
+                        toolSummary: "Publish string args",
+                      },
+                    ),
+                );
+                turn.say("done");
+              },
+            }),
+          ),
+        ]),
+      }),
+      sessionTools: () => [publishArtifact],
+    });
+
+    const created = await manager.create({
+      cwd: "/work",
+      runtime: "antigravity",
+    });
+    expect((await run(created, "publish")).status).toBe("completed");
+
+    const transcript = created.session.journaling.transcript();
+    const calls = transcript
+      .filter(
+        (message): message is Extract<AgentMessage, { role: "assistant" }> =>
+          message.role === "assistant",
+      )
+      .flatMap((message) =>
+        message.content.filter(
+          (block): block is Extract<typeof block, { type: "toolCall" }> =>
+            block.type === "toolCall",
+        ),
+      );
+    expect(
+      calls.map((c) => ({ name: c.name, arguments: c.arguments })),
+    ).toEqual([
+      {
+        name: "publish_artifact",
+        arguments: { path: "dist", title: "Gateway Object" },
+      },
+      {
+        name: "publish_artifact",
+        arguments: { path: "site", title: "Gateway JSON" },
+      },
+    ]);
+
+    const results = transcript.filter(
+      (message): message is Extract<AgentMessage, { role: "toolResult" }> =>
+        message.role === "toolResult",
+    );
+    expect(results).toMatchObject([
+      {
+        toolName: "publish_artifact",
+        details: {
+          artifactId: "art-1",
+          title: "Gateway Object",
+          version: 1,
+          files: 2,
+        },
+        isError: false,
+      },
+      {
+        toolName: "publish_artifact",
+        details: {
+          artifactId: "art-2",
+          title: "Gateway JSON",
+          version: 1,
+          files: 2,
+        },
+        isError: false,
+      },
+    ]);
+    await manager.closeAll();
+  });
+
   it("bridges credentialed HTTP and stdio plugin servers through mcp-bridge + SessionOptions.env without leaking credentials", async () => {
     const httpRequests: Record<string, string | string[] | undefined>[] = [];
     const httpPluginServer = createServer((req, res) => {

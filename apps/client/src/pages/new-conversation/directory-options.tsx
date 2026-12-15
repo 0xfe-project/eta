@@ -57,6 +57,7 @@ export function DirectoryOptions(props: {
   const {
     flow,
     busy,
+    browsing,
     clone,
     selected,
     options,
@@ -82,6 +83,8 @@ export function DirectoryOptions(props: {
   // While a clone runs, its progress takes the list's place.
   const listed = () =>
     cloneProgress() ? [] : rows().filter((entry) => !entry.docked);
+  const emptyStart = () =>
+    mode()?.kind === "start" && listed().length === 0 && !error() && !loading();
   const docked = () => rows().filter((entry) => entry.docked);
   const current = () => rows()[selected()];
   const refreshingShown = shownWhile(
@@ -110,8 +113,8 @@ export function DirectoryOptions(props: {
         );
       default:
         return localizedText(
-          "Search folders, type a path, or gh to clone",
-          "搜索文件夹、输入路径，或输入 gh 克隆",
+          "Search folders or enter a path",
+          "搜索文件夹或输入路径",
         );
     }
   };
@@ -120,6 +123,7 @@ export function DirectoryOptions(props: {
   /** What an empty list says: what it lists, and the search that found none. */
   const nothing = () => {
     const asked = mode();
+    if (browsing()) return localizedText("No subfolders", "没有子文件夹");
     if (kind() === "machine") return localizedText("No machines", "没有机器");
     switch (asked?.kind) {
       case "name":
@@ -140,10 +144,7 @@ export function DirectoryOptions(props: {
       case "machine":
         return localizedText("No machines match", "没有匹配的机器");
       case "start":
-        return localizedText(
-          "Nothing used yet. Search, or type a path.",
-          "还没有用过的文件夹。搜索，或输入路径。",
-        );
+        return localizedText("No recent folders", "暂无最近使用的文件夹");
       default:
         return localizedText("No folders here", "这里没有文件夹");
     }
@@ -151,6 +152,8 @@ export function DirectoryOptions(props: {
   /** Why the list may not be all there is, when it may not. */
   const notice = () => {
     if (!partial() || cloneProgress()) return undefined;
+    if (browsing())
+      return localizedText("Folder list truncated", "文件夹列表未完整显示");
     switch (mode()?.kind) {
       case "path":
         return listed().length > 0
@@ -173,7 +176,7 @@ export function DirectoryOptions(props: {
         return undefined;
     }
   };
-  const quiet = () => !!clone() || busy();
+  const quiet = () => !!clone() || busy() || (browsing() && stale());
   /** The three steps of a clone, as its progress names them. */
   const cloneSteps = () => [
     localizedText("Connect", "连接"),
@@ -232,35 +235,51 @@ export function DirectoryOptions(props: {
     act();
   };
   // The bindings leave with these rows, so Enter can edit the conversation name on the members step.
-  keymap.bind(
-    { down: () => move("next"), up: () => move("previous") },
-    { when: "always", repeat: true },
-  );
-  keymap.bind("enter", () => select(settled()), { when: "always" });
-  keymap.bind("mod+enter", () => run((entry) => entry.choose ?? entry.select), {
-    when: "always",
+  effect(() => {
+    // In the browser, Tab and Enter operate the focused drive, folder or footer button.
+    if (browsing()) return;
+    cleanup(
+      keymap.bind(
+        { down: () => move("next"), up: () => move("previous") },
+        { when: "always", repeat: true },
+      ),
+    );
+    cleanup(
+      keymap.bind(
+        {
+          enter: () => select(settled()),
+          "mod+enter": () => run((entry) => entry.choose ?? entry.select),
+          tab: () => run((entry) => entry.walk),
+          "shift+tab": () => {
+            if (stale()) return;
+            if (mode()?.kind === "path") {
+              const up = listing()?.parent;
+              if (up)
+                props.picker.type(
+                  walkInto(up.display, flavor()),
+                  listing()?.path,
+                );
+              return;
+            }
+            run((entry) => entry.reveal);
+          },
+        },
+        { when: "always" },
+      ),
+    );
   });
-  keymap.bind("tab", () => run((entry) => entry.walk), { when: "always" });
-  keymap.bind(
-    "shift+tab",
-    () => {
-      const asked = mode();
-      if (stale()) return;
-      if (asked?.kind === "path") {
-        const up = listing()?.parent;
-        if (up)
-          props.picker.type(walkInto(up.display, flavor()), listing()?.path);
-        return;
-      }
-      run((entry) => entry.reveal);
-    },
-    { when: "always" },
-  );
   const walking = () => mode()?.kind === "path";
   const multiple = () => machines().length > 1;
   const strip = () => {
     const entry = current();
-    if (cloneProgress() || !entry || entry.disabled) return "";
+    if (
+      emptyStart() ||
+      browsing() ||
+      cloneProgress() ||
+      !entry ||
+      entry.disabled
+    )
+      return "";
     // A key does nothing until the list answers the box: the line says so instead.
     if (!settled()) return waiting();
     return `⏎ ${entry.action}`;
@@ -295,7 +314,7 @@ export function DirectoryOptions(props: {
 
   const Row = (rowProps: { entry: ChoiceRow; index: number }) => {
     const entry = () => rowProps.entry;
-    const active = () => selected() === rowProps.index;
+    const active = () => !browsing() && selected() === rowProps.index;
     const trailing = () =>
       entry().choose
         ? {
@@ -321,8 +340,11 @@ export function DirectoryOptions(props: {
           disabled: !!entry().disabled || quiet(),
           selected: active(),
         }}
-        onPress={() => select(entry())}
+        onPress={() => {
+          if (!quiet()) select(entry());
+        }}
         onMouseMove={(event) => {
+          if (browsing()) return;
           // A list that changes under a resting pointer keeps the keyboard's row.
           const { x, y } = event.pagePosition;
           if (pointer && pointer.x === x && pointer.y === y) return;
@@ -330,6 +352,7 @@ export function DirectoryOptions(props: {
           if (!quiet() && !entry().disabled && !active())
             flow.update((state) => setActive(state, rowProps.index));
         }}
+        hoverStyle={browsing() ? { backgroundColor: c().selected } : undefined}
         focusVisibleStyle={focusRing(c(), "inset")}
         style={{
           ...row,
@@ -345,7 +368,7 @@ export function DirectoryOptions(props: {
           opacity: entry().disabled ? opacity.disabled : 1,
         }}
       >
-        <If when={phone() || entry().docked}>
+        <If when={browsing() || phone() || entry().docked}>
           <Icon name={entry().icon} size={icon.md} tone="muted" />
         </If>
         <View
@@ -418,95 +441,130 @@ export function DirectoryOptions(props: {
 
   return (
     <View style={{ ...grow }}>
-      <View
-        style={{
-          ...row,
-          height: phone() ? control.touch + space[4] : space[40],
-          flexShrink: 0,
-          paddingLeft: space[16],
-          paddingRight: space[8],
-          gap: space[8],
-          borderBottomWidth: 1,
-          borderColor: c().border,
-        }}
-      >
-        <Icon name="search" size={icon.md} tone="muted" />
-        <Each of={[`${pageKey(page())}\0${typed()}`]}>
-          {() => (
-            <Input
-              ref={(node: InputRef) => {
-                box = node;
-              }}
-              accessibilityLabel={props.title}
-              value={page().query}
-              placeholder={placeholder()}
-              autoFocus={!phone()}
-              autoCapitalize="none"
-              autoCorrect={false}
-              submitBehavior="submit"
-              onSubmit={() => select(settled())}
-              onChange={({ value }) => {
-                error.set(undefined);
-                flow.update((state) => setQuery(state, value));
-              }}
-              style={{
-                ...grow,
-                height: phone() ? control.touch : control.lg,
-                color: c().ink,
-                placeholderColor: c().muted,
-                fontSize: type("body").size,
-              }}
-            />
-          )}
-        </Each>
-        <If when={refreshingShown()}>
-          <Spinner size={icon.sm} tone="muted" />
-        </If>
-        <If when={walking() ? listing()?.parent : undefined}>
-          {(up) => (
+      <If when={!browsing()}>
+        <View
+          style={{
+            ...row,
+            height: phone() ? control.touch + space[4] : space[40],
+            flexShrink: 0,
+            paddingLeft: space[16],
+            paddingRight: space[8],
+            gap: space[8],
+            borderBottomWidth: 1,
+            borderColor: c().border,
+          }}
+        >
+          <Icon name="search" size={icon.md} tone="muted" />
+          <Each of={[`${pageKey(page())}\0${typed()}`]}>
+            {() => (
+              <Input
+                ref={(node: InputRef) => {
+                  box = node;
+                }}
+                accessibilityLabel={props.title}
+                value={page().query}
+                placeholder={placeholder()}
+                autoFocus={!phone()}
+                autoCapitalize="none"
+                autoCorrect={false}
+                submitBehavior="submit"
+                onSubmit={() => select(settled())}
+                onChange={({ value }) => {
+                  error.set(undefined);
+                  flow.update((state) => setQuery(state, value));
+                }}
+                style={{
+                  ...grow,
+                  height: phone() ? control.touch : control.lg,
+                  color: c().ink,
+                  placeholderColor: c().muted,
+                  fontSize: type("body").size,
+                }}
+              />
+            )}
+          </Each>
+          <If when={refreshingShown()}>
+            <Spinner size={icon.sm} tone="muted" />
+          </If>
+          <If when={walking() ? listing()?.parent : undefined}>
+            {(up) => (
+              <Button
+                label={localizedText("Up one level", "上一级")}
+                icon="arrowUp"
+                iconOnly
+                tone="ghost"
+                size={phone() ? control.touch : control.sm}
+                tooltip={localizedText("Up one level (⇧Tab)", "上一级（⇧Tab）")}
+                onPress={() =>
+                  props.picker.type(
+                    walkInto(up().display, flavor()),
+                    listing()?.path,
+                  )
+                }
+              />
+            )}
+          </If>
+          <If when={page().query}>
             <Button
-              label={localizedText("Up one level", "上一级")}
-              icon="arrowUp"
+              label={localizedText("Clear", "清空")}
+              icon="close"
               iconOnly
               tone="ghost"
               size={phone() ? control.touch : control.sm}
-              tooltip={localizedText("Up one level (⇧Tab)", "上一级（⇧Tab）")}
-              onPress={() =>
-                props.picker.type(
-                  walkInto(up().display, flavor()),
-                  listing()?.path,
-                )
-              }
+              tooltip={localizedText("Clear (Esc)", "清空（Esc）")}
+              onPress={() => {
+                error.set(undefined);
+                props.picker.type("");
+              }}
             />
-          )}
-        </If>
-        <If when={page().query}>
-          <Button
-            label={localizedText("Clear", "清空")}
-            icon="close"
-            iconOnly
-            tone="ghost"
-            size={phone() ? control.touch : control.sm}
-            tooltip={localizedText("Clear (Esc)", "清空（Esc）")}
-            onPress={() => {
-              error.set(undefined);
-              props.picker.type("");
-            }}
-          />
-        </If>
-        <If when={kind() === "search" && multiple()}>
-          <Button
-            label={machineName()}
-            tone="ghost"
-            size={control.sm}
-            labelVariant="small"
-            labelTone="muted"
-            tooltip={localizedText("Switch machine (@)", "换机器（@）")}
-            onPress={() => props.picker.type("@")}
-          />
-        </If>
-      </View>
-      <If when={walking() && listing() && !cloneProgress()}>
+          </If>
+          <If when={kind() === "search" && multiple()}>
+            <Button
+              label={machineName()}
+              tone="ghost"
+              size={control.sm}
+              labelVariant="small"
+              labelTone="muted"
+              tooltip={localizedText("Switch machine (@)", "换机器（@）")}
+              onPress={() => props.picker.type("@")}
+            />
+          </If>
+        </View>
+      </If>
+      <If when={browsing() && (listing()?.drives.length ?? 0) > 0}>
+        <View
+          style={{
+            ...row,
+            flexWrap: "wrap",
+            gap: space[4],
+            paddingHorizontal: space[12],
+            borderBottomWidth: 1,
+            borderColor: c().border,
+          }}
+        >
+          <Each of={listing()?.drives ?? []} key={(drive) => drive}>
+            {(drive) => (
+              <Button
+                label={drive()}
+                tone="ghost"
+                selected={listing()
+                  ?.path.toLowerCase()
+                  .startsWith(drive().toLowerCase())}
+                size={phone() ? control.touch : control.md}
+                onPress={() => props.picker.type(drive())}
+              />
+            )}
+          </Each>
+        </View>
+      </If>
+      <If
+        when={
+          walking() &&
+          listing() &&
+          !cloneProgress() &&
+          !(browsing() && listing()?.drives.includes(listing()!.path))
+        }
+      >
         <View
           style={{
             ...row,
@@ -518,6 +576,23 @@ export function DirectoryOptions(props: {
             borderColor: c().border,
           }}
         >
+          <If when={browsing() && listing()?.parent}>
+            <Button
+              label={localizedText("Up one level", "上一级")}
+              icon="arrowUp"
+              iconOnly
+              tone="ghost"
+              size={phone() ? control.touch : control.md}
+              onPress={() => {
+                const up = listing()?.parent;
+                if (up)
+                  props.picker.type(
+                    walkInto(up.display, flavor()),
+                    listing()?.path,
+                  );
+              }}
+            />
+          </If>
           <Each of={listing()?.crumbs ?? []} key={(crumb) => crumb.path}>
             {(crumb, index) => (
               <View style={row}>
@@ -533,6 +608,11 @@ export function DirectoryOptions(props: {
                 </If>
                 <Button
                   label={crumb().name}
+                  style={
+                    phone()
+                      ? { minWidth: 0, paddingHorizontal: space[4] }
+                      : undefined
+                  }
                   tone="ghost"
                   size={phone() ? control.touch : control.sm}
                   labelVariant="small"
@@ -567,7 +647,9 @@ export function DirectoryOptions(props: {
           />
         )}
       </If>
-      <SmoothScroll style={grow}>
+      <SmoothScroll
+        style={emptyStart() ? { flexGrow: 0, flexShrink: 0 } : grow}
+      >
         <Each of={listed()} key={(entry) => entry.id}>
           {(entry, index) => (
             <View>
@@ -597,6 +679,7 @@ export function DirectoryOptions(props: {
         <If
           when={
             listed().length === 0 &&
+            !emptyStart() &&
             !loading() &&
             !busy() &&
             !error() &&

@@ -121,6 +121,7 @@ export {
 } from "./types/config";
 export * from "./types/entries";
 export {
+  type BackgroundEvents,
   type CompactionEvents,
   type ContextPartStats,
   type Emit,
@@ -135,6 +136,8 @@ export {
   type On,
   type PersonaEvents,
   type PromptEvents,
+  type RuntimeBackgroundTask,
+  type RuntimeTaskStop,
   type StateEvents,
   type StorageEvents,
   type SubagentEvents,

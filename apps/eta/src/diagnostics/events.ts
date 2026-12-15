@@ -57,7 +57,9 @@ export function transportEntry(
       const held =
         blocked !== undefined &&
         blocked.lateMs >= HEARTBEAT_TIMEOUT_MS &&
-        now - blocked.at <= AFTER_BLOCKED_MS;
+        now - blocked.at <= AFTER_BLOCKED_MS &&
+        // Open while it was held: one that connected since did not wait through it.
+        event.durationMs >= now - blocked.at;
       return {
         level: held || FAULT_CODES.has(event.code) ? "warn" : "info",
         source: "client",

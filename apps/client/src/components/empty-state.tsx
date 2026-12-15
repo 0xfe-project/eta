@@ -1,4 +1,5 @@
 import type { JSX, ViewStyle } from "nsh";
+import type { EmptyStatus } from "../shared/pending";
 import type { EmptyArt } from "./empty-art";
 import type { IconName } from "./icons";
 import {
@@ -43,7 +44,6 @@ import { control, icon, space, weight } from "./tokens";
 type EmptySize = "page" | "card" | "row" | "menu";
 
 /** Which of the three a region is in. */
-export type EmptyStatus = "loading" | "error" | "empty";
 
 export interface EmptyAction {
   label: string;

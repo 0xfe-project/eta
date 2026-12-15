@@ -1,0 +1,110 @@
+import type { ViewStyle } from "nsh";
+import { View } from "nsh";
+import { colors, focusRing, nextElevation, row } from "../../shared/theme";
+import { opacity, radius, space, weight } from "../../shared/tokens";
+import { NextText } from "./text";
+
+export interface SegOption<T extends string | number = string> {
+  value: T;
+  label: string;
+  meta?: string | number;
+  dotColor?: string;
+}
+
+// design-value: concept v73 .seg-item is 26px tall, 10px horizontal padding, 6px status dot
+const segItemHeight = 26;
+const segItemPadX = 10;
+const dotSize = 6;
+
+export function SegControl<T extends string | number = string>(props: {
+  value: T;
+  options: readonly SegOption<T>[];
+  onChange: (value: T) => void;
+  disabled?: boolean;
+  accessibilityLabel?: string;
+  testID?: string;
+  style?: ViewStyle;
+}) {
+  const c = colors();
+  const el = () => nextElevation(c());
+
+  return (
+    <View
+      testID={props.testID}
+      role="tablist"
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityState={props.disabled ? { disabled: true } : undefined}
+      style={{
+        ...row,
+        alignSelf: "flex-start",
+        ...el().surfaceStyle,
+        padding: space[2],
+        borderRadius: radius.lg,
+        gap: space[2],
+        flexShrink: 0,
+        opacity: props.disabled ? opacity.disabled : 1,
+        ...props.style,
+      }}
+    >
+      <Each of={props.options} key={(opt) => String(opt.value)}>
+        {(opt) => {
+          const active = () => props.value === opt().value;
+          return (
+            <View
+              role="tab"
+              accessibilityLabel={opt().label}
+              accessibilityState={{
+                selected: active(),
+                ...(props.disabled ? { disabled: true } : {}),
+              }}
+              onPress={() => {
+                if (!props.disabled) props.onChange(opt().value);
+              }}
+              hoverStyle={
+                props.disabled || active()
+                  ? undefined
+                  : { backgroundColor: el().cardHover }
+              }
+              focusVisibleStyle={focusRing(c(), "inset")}
+              style={{
+                ...row,
+                height: segItemHeight,
+                paddingHorizontal: segItemPadX,
+                borderRadius: radius.md,
+                gap: space[4],
+                ...(active() ? el().cardStyle : el().cardGhostStyle),
+                cursor: props.disabled ? "default" : "pointer",
+              }}
+            >
+              <If when={opt().dotColor}>
+                {(dot) => (
+                  <View
+                    style={{
+                      width: dotSize,
+                      height: dotSize,
+                      borderRadius: radius.none,
+                      backgroundColor: dot(),
+                      flexShrink: 0,
+                    }}
+                  />
+                )}
+              </If>
+              <NextText
+                variant="small"
+                tone={active() ? "ink" : "muted"}
+                weight={weight.medium}
+              >
+                {opt().label}
+              </NextText>
+              <If when={opt().meta !== undefined}>
+                <NextText variant="caption" tone="faint" mono tabular>
+                  {opt().meta}
+                </NextText>
+              </If>
+            </View>
+          );
+        }}
+      </Each>
+    </View>
+  );
+}

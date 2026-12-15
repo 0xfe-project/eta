@@ -1,5 +1,4 @@
 import { expect, open, test } from "nsh/test";
-import { motion } from "../src/components/motion";
 
 // The conversation page is three blocks: the header, the message area and the
 // composer. Whatever the message area holds (the loading skeleton, the empty
@@ -34,7 +33,8 @@ for (const [name, width, height] of sizes)
         urlScheme: `eta://fixture/${scenario}`,
       });
       // A skeleton is drawn only once its wait has lasted `motion.reveal`.
-      if (scenario === "loading") await app.wait(motion.reveal + 50);
+      if (scenario === "loading")
+        await app.waitFor(`${messages} >> ${content}`);
       expect(app.shows(`${messages} >> ${content}`)).toBe(true);
       expect(app.shows(composer)).toBe(true);
       expect(app.shows(`${messages} >> ${composer}`)).toBe(false);
@@ -241,21 +241,32 @@ test("the desktop panel remembers both positions and never marks its button with
   expect(last.shows("id:panel-attention")).toBe(false);
 });
 
-test("the tablet panel button still marks pending work, since its panel is in a drawer", async () => {
-  const app = await open(fixture, {
-    width: 834,
-    height: 1112,
-    locale: "en-US",
-    urlScheme: "eta://fixture/pending",
+for (const [name, width, height] of [
+  ["tablet", 834, 1112],
+  ["phone", 390, 844],
+] as const)
+  test(`the ${name} panel button still marks pending work, since its panel is in a drawer`, async () => {
+    const app = await open(fixture, {
+      width,
+      height,
+      locale: "en-US",
+      urlScheme: "eta://fixture/pending",
+    });
+    expect(app.shows("label:Panel")).toBe(true);
+    expect(app.shows("id:panel-attention")).toBe(true);
   });
-  expect(app.shows("label:Panel")).toBe(true);
-  expect(app.shows("id:panel-attention")).toBe(true);
+
+test("a phone Captain conversation does not render the Panel button", async () => {
+  const app = await open(fixture, {
+    width: 390,
+    height: 844,
+    locale: "en-US",
+    urlScheme: "eta://fixture/captain-held",
+  });
+  expect(app.shows("label:Panel")).toBe(false);
 });
 
-for (const [width, button] of [
-  [834, "Panel"],
-  [390, "Conversation info"],
-] as const)
+for (const width of [834, 390] as const)
   test(`the ${width}px chat keeps its own panel entry`, async () => {
     const app = await open(fixture, {
       width,
@@ -263,12 +274,60 @@ for (const [width, button] of [
       locale: "en-US",
       storage: { "eta.panel.open": "false" },
     });
-    await app.press(`label:${button}`);
-    expect(app.shows(width === 834 ? "label:Context" : "label:Close")).toBe(
-      true,
-    );
+    await app.press("label:Panel");
+    expect(app.shows("label:Context")).toBe(true);
+    expect(app.shows("label:Close")).toBe(true);
+    expect(app.shows("label:Conversation info")).toBe(false);
     expect(app.shows("label:Resize panel")).toBe(false);
     expect(app.storage()["eta.panel.open"]).toBe("false");
+    await app.press("label:Close");
+    await app.waitUntil(() => !app.shows("label:Context"));
+  });
+
+for (const width of [390, 360] as const)
+  test(`phone drawer at ${width}px keeps all 6 tabs and CloseButton unclipped, and task navigation closes the drawer`, async () => {
+    const app = await open(fixture, {
+      width,
+      height: 844,
+      locale: "en-US",
+      urlScheme: "eta://fixture/phone-panel",
+    });
+    expect(app.shows("label:Panel")).toBe(true);
+    expect(app.shows("id:panel-attention")).toBe(true);
+    await app.press("label:Panel");
+    await app.waitFor("label:Context");
+
+    const tabs = [
+      "Context",
+      "Tasks",
+      "Pending",
+      "Artifacts",
+      "Files",
+      "Terminal",
+    ] as const;
+    for (const tabName of tabs) {
+      await app.press(`role:button[${tabName}]`);
+      const closeBox = app.layout("label:Close");
+      expect(closeBox).not.toBeNull();
+      expect(closeBox!.width).toBeGreaterThanOrEqual(24);
+      expect(closeBox!.x).toBeGreaterThanOrEqual(0);
+      expect(closeBox!.x + closeBox!.width).toBeLessThanOrEqual(width);
+      for (const tab of tabs) {
+        const tabBox = app.layout(`role:button[${tab}]`);
+        expect(tabBox).not.toBeNull();
+        expect(tabBox!.x + tabBox!.width).toBeLessThanOrEqual(closeBox!.x);
+      }
+    }
+
+    await app.press("label:Context");
+    await app.press("label:Ship drawer");
+    await app.waitUntil(() => !app.shows("label:Close"));
+    expect(app.shows("text:opened-task:t1")).toBe(true);
+
+    // Re-opening the drawer while taskId is set shows tabs without double-mounting PanelTask.
+    await app.press("label:Panel");
+    await app.waitFor("label:Context");
+    expect(app.accessibility("label:Context")?.selected).toBe(true);
   });
 
 test("the transcript follows replies at the bottom and holds its place when scrolled up", async () => {

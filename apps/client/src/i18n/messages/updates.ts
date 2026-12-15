@@ -319,4 +319,20 @@ export const updatesMessages = {
   whereUpdatesComeFrom: ["Where updates come from", "从哪里下载"],
   whichVersions: ["Which versions", "接收哪些版本"],
   releaseNotes: ["Release notes", "更新说明"],
+  updateVersionsSection: ["Versions & updates", "版本与更新"],
+  updateNotUpdatable: ["Not self-updating", "不支持自动更新"],
+  updateClientNotChecked: ["Not checked yet", "尚未检查"],
+  updateReadyStatus: ["Ready", "准备就绪"],
+  updateChannelStable: ["Stable", "正式版"],
+  updateChannelPrerelease: ["Pre-release", "预发布版"],
+  connectHost: ["Connect host", "连接宿主"],
+  setTokenAction: ["Set", "设置"],
+  updateClientDownloadedOf: [
+    "{{received}} of {{total}}",
+    "已下载 {{received}} / {{total}}",
+  ],
+  updateClientDownloadedSome: [
+    "{{received}} downloaded",
+    "已下载 {{received}}",
+  ],
 } as const;

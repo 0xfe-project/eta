@@ -14,6 +14,7 @@ import { space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import { validateMaxActiveRuns } from "../../../shared/settings-builders";
 
 /** Maximum height of the scrollable preview summary inside the remove-machine confirmation modal. */
 const previewMaxHeight = 240;
@@ -62,16 +63,20 @@ export function MachineRunsLimit(props: {
   const host = useHost();
   const limit = signal(String(props.item.maxActiveRuns));
   const busy = signal(false);
-  const valid = () =>
-    /^(?:[1-9]|1\d|20)$/.test(limit().trim()) &&
-    Number(limit().trim()) !== props.item.maxActiveRuns;
+  const parsedLimit = () => validateMaxActiveRuns(limit());
+  const valid = () => {
+    const value = parsedLimit();
+    return value !== undefined && value !== props.item.maxActiveRuns;
+  };
   async function save() {
-    if (busy() || !valid()) return;
+    const value = parsedLimit();
+    if (busy() || value === undefined || value === props.item.maxActiveRuns)
+      return;
     busy.set(true);
     const result = await host.action(() =>
       host.call("machines", "setMaxActiveRuns", {
         machineId: props.item.id,
-        maxActiveRuns: Number(limit().trim()),
+        maxActiveRuns: value,
       }),
     );
     busy.set(false);

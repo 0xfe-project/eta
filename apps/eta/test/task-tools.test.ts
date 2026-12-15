@@ -85,7 +85,9 @@ describe("the task tools", () => {
       "#1 [todo] Write the docs — never run, created by Ada",
     );
     expect(results[2]).toBe('#1 is now [in_review] "Write the docs".');
-    expect(results[3]).toBe("Commented on #1.");
+    expect(results[3]).toBe(
+      "Commented on #1. It wakes nobody: you are the only one it would go to.",
+    );
     // The task in full: its line, its description, and a timeline an agent can read.
     expect(results[4]).toContain(
       "#1 [in_review] Write the docs — never run, created by Ada",
@@ -261,7 +263,7 @@ describe("the task tools", () => {
       /^#2 is now \[todo\] "Renamed"\.\n\nNote: #2 was archived: the user archived it by hand at \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC: they put it away on purpose\. This change brought it back onto the board; tell the user\.$/,
     );
     expect(commented).toMatch(
-      /^Commented on #3\.\n\nNote: #3 was archived: the user archived it by hand at .*This change brought it back onto the board; tell the user\.$/,
+      /^Commented on #3\. It wakes nobody: you are the only one it would go to\.\n\nNote: #3 was archived: the user archived it by hand at .*This change brought it back onto the board; tell the user\.$/,
     );
     expect(reread).toMatch(
       /^#2 \[todo\] Renamed — never run, created by Ada\nWorks in/,
@@ -277,7 +279,9 @@ describe("the task tools", () => {
 
     // A task that is not archived gets no note.
     expect(plainUpdate).toBe('#1 is now [todo] "Kept still".');
-    expect(plainComment).toBe("Commented on #1.");
+    expect(plainComment).toBe(
+      "Commented on #1. It wakes nobody: you are the only one it would go to.",
+    );
   });
 
   it("let an agent hand a drafted task to the user, who confirms it and sees a card the agent keeps current", async () => {

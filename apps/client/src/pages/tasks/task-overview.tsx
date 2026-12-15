@@ -54,7 +54,9 @@ import {
 import { statusName, TaskGlyph } from "./status";
 import { TabletOverview } from "./tablet-overview";
 import { TaskCommentBox, TaskFields, TaskRail } from "./task-fields";
+import { taskScrollTracking } from "./task-scroll";
 import { PhoneRunTokens, TaskUsageSection } from "./usage-section";
+import { TaskWatchPanel } from "./watch-panel";
 
 /** How wide the overview's column runs: a parent's and a task's in the side layout, and the
  * page's own. */
@@ -121,7 +123,12 @@ function RunSummary(props: { item: BoardTaskDetail; state: TaskDetailState }) {
                 >
                   <View style={{ flex: 1, gap: space[2] }}>
                     <Label variant="small" weight={weight.strong}>
-                      {runDoingText(line().doing, name(line().run))}
+                      {runDoingText(
+                        line().doing,
+                        name(line().run),
+                        props.item,
+                        line().run,
+                      )}
                     </Label>
                     <Label variant="caption" tone="muted">
                       {uiText("executionLogWithCount", {
@@ -270,7 +277,12 @@ export function RunLine(props: {
                     <StatusDot color={c().warning} />
                   </If>
                   <Label variant="caption" weight={weight.strong} lines={1}>
-                    {runDoingText(line().doing, name(line().run))}
+                    {runDoingText(
+                      line().doing,
+                      name(line().run),
+                      props.item,
+                      line().run,
+                    )}
                   </Label>
                   <If when={activeTaskRun(line().run)}>
                     <Label variant="caption" tone="muted">
@@ -344,10 +356,12 @@ function DesktopOverview(props: {
   const item = () => props.item;
   const parent = () => !!item().children?.length;
   const opensWithHeading = () => /^\s*#/.test(item().description);
+  const track = taskScrollTracking(() => item().id);
   return (
     <View style={{ ...row, ...grow, alignItems: "stretch" }}>
-      <SmoothScroll style={grow}>
+      <SmoothScroll {...track.scroll} style={grow}>
         <View
+          {...track.content}
           style={{
             paddingTop: space[16],
             paddingBottom: space[20],
@@ -523,6 +537,7 @@ function DesktopOverview(props: {
               props.state.artifact.set({ artifact, version })
             }
           />
+          <TaskWatchPanel item={item()} state={props.state} />
           <RunLine item={item()} state={props.state} />
           <TaskCommentBox state={props.state} />
         </View>
@@ -575,6 +590,7 @@ export function TaskOverview(props: {
   const item = () => props.item;
   const parent = () => !!item().subtasks?.total;
   const opensWithHeading = () => /^\s*#/.test(item().description);
+  const pageTrack = taskScrollTracking(() => item().id);
   const partOf = () => {
     const up = item().ancestors?.at(-1);
     if (!up) return "";
@@ -639,8 +655,9 @@ export function TaskOverview(props: {
         }
       >
         <View style={{ ...row, ...grow, alignItems: "stretch" }}>
-          <SmoothScroll style={grow} scrollbar={false}>
+          <SmoothScroll {...pageTrack.scroll} style={grow} scrollbar={false}>
             <View
+              {...pageTrack.content}
               style={{
                 paddingHorizontal: phone() ? space[16] : space[20],
                 paddingTop: phone() ? space[16] : space[12],
@@ -704,6 +721,11 @@ export function TaskOverview(props: {
               <If when={phone()}>
                 <RunSummary item={item()} state={props.state} />
               </If>
+              <TaskWatchPanel
+                item={item()}
+                state={props.state}
+                compact={phone()}
+              />
               <Prerequisites
                 item={item()}
                 submitting={submitting()}

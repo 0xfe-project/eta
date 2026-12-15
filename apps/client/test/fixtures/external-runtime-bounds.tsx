@@ -53,12 +53,12 @@ const machines: MachineView[] = [
     status: "online",
     fingerprint: null,
     home: null,
-    os: "linux",
+    os: "win32",
     maxActiveRuns: 2,
     createdAt: now,
     lastSeenAt: now,
     version: null,
-    platform: "linux-x64",
+    platform: "windows-x64",
     install: null,
     protocol: null,
     updateError: null,
@@ -454,9 +454,11 @@ function Fixture() {
   }));
   host.call = async <T,>(target: string, action: string, args?: unknown) => {
     if (target === "agents" && action === "runtimes") return { runtimes } as T;
+    const windows =
+      (args as { machineId?: string } | undefined)?.machineId === "m-daemon";
     if (target === "places" && action === "capabilities")
       return {
-        flavor: "posix",
+        flavor: windows ? "win32" : "posix",
         home: "/home/developer",
         git: true,
         gh: "missing",
@@ -475,6 +477,32 @@ function Fixture() {
     }
     if (target === "places" && action === "list") {
       const asked = (args as { path?: string } | undefined)?.path ?? "";
+      if (windows) {
+        const drives = ["C:\\", "E:\\"];
+        const path = asked.startsWith("E:")
+          ? asked.replace(/([^:])\\$/, "$1")
+          : "C:\\Users\\dev";
+        const sample = {
+          name: "sample",
+          path: "E:\\sample",
+          display: "E:\\sample",
+        };
+        return {
+          path,
+          display: path,
+          drives,
+          parent:
+            path === sample.path
+              ? { path: drives[1]!, display: drives[1]! }
+              : null,
+          crumbs: [{ name: path, path }],
+          entries:
+            path === drives[1]
+              ? [{ ...sample, git: false, hidden: false, projectId: null }]
+              : [],
+          truncated: false,
+        } satisfies PlaceListing as T;
+      }
       // A folder whose list never comes: what a key does while the list is on its way.
       if (/hold[\\/]?$/.test(asked)) return new Promise<T>(() => {});
       // A folder that is not there, under the one whose list never comes.

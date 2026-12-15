@@ -8,6 +8,8 @@ import { uiText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
 import { ownerLine } from "./creator";
 import {
+  activeExternalWait,
+  externalWaitPhase,
   isWaiting,
   runningFor,
   stepOf,
@@ -160,6 +162,11 @@ export function PhoneTaskList(props: {
                         });
                       }
                       if (task.runStatus === "queued") return uiText("queued");
+                      const extWait = activeExternalWait(task);
+                      if (extWait)
+                        return uiText("taskExternalWait", {
+                          phase: externalWaitPhase(extWait),
+                        });
                       if (task.status === "in_progress")
                         return `■ ${runningFor(task)}`;
                       return statusName(task.status);
@@ -286,6 +293,14 @@ function PhoneRowEnd(props: { task: BoardTaskView; time: string }) {
   );
   return (
     <View style={{ alignItems: "flex-end", gap: space[2], flexShrink: 0 }}>
+      {/* The run's background work: its own mark, beside the task's state rather than in it. */}
+      <If when={props.task.pending}>
+        {(pending) => (
+          <Label variant="caption" tone="blue">
+            {uiText("taskBackgroundCount", { count: pending().background })}
+          </Label>
+        )}
+      </If>
       <If
         when={rate()}
         else={
@@ -345,6 +360,11 @@ export function TabletTaskList(props: {
     const state = () => {
       if (task.status === "in_review") return uiText("forYouToCheck2");
       if (task.status === "blocked") return uiText("taskNeedsDecision");
+      const extWait = activeExternalWait(task);
+      if (extWait)
+        return uiText("taskExternalWait", {
+          phase: externalWaitPhase(extWait),
+        });
       if (task.status === "in_progress") return `■ ${runningFor(task)}`;
       if (task.status === "done") {
         const step = stepOf(task, host.tasks());

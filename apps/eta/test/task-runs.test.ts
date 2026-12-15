@@ -203,21 +203,12 @@ describe("a task run", () => {
     const outside = await r.w.group(r.project.id, [bob.id], "private");
     nextGroup = next.id;
     outsideGroup = outside.id;
-    await r.w.client.call("conversations", "update", {
-      conversationId: r.group.id,
-      decided: "first decision",
-    });
-    await r.w.client.call("conversations", "update", {
-      conversationId: next.id,
-      decided: "second decision",
-    });
     taskId = make(r, "read group").id;
     await until(() => reviewed(r.w, taskId));
-    expect(results[0]).toContain("first decision");
-    expect(results[1]).toContain("second decision");
-    expect(results[1]).toContain("second");
+    expect(results[0]).toContain("Conversation: login");
+    expect(results[1]).toContain("Conversation: second");
     expect(results[1]).toContain("Bob");
-    expect(results[1]).not.toContain("first decision");
+    expect(results[1]).not.toContain("Conversation: login");
     expect(results[2]).toContain("not a member");
     expect(results[2]).not.toContain("private");
     expect(results[3]).toContain("not linked");
@@ -357,7 +348,7 @@ describe("a task run", () => {
       return { w, ada, group, draft, requests, confirm };
     }
 
-    it("is put on the board when confirmed and not run, and runs once the user moves it to todo", async () => {
+    it("is put on the board when confirmed and not run, and runs once the user moves it to todo with start", async () => {
       const r = await proposed({ status: "backlog" });
       expect(r.draft.data).toMatchObject({ status: "backlog" });
 
@@ -373,10 +364,11 @@ describe("a task run", () => {
         runStatus: null,
       });
 
-      // The user takes it out of the backlog: it starts, as a confirmed draft would have.
+      // The user takes it out of the backlog and starts it, as a confirmed draft would have.
       await r.w.client.call("tasks", "update", {
         taskId: task.id,
         status: "todo",
+        start: true,
       });
       await until(() => reviewed(r.w, task.id));
       expect(runStatuses(r.w, task.id)).toEqual(["completed"]);
@@ -939,7 +931,10 @@ describe("a comment that wakes the task", () => {
     const project = await w.project();
     const group = await w.group(project.id, [ada.id], "login");
     await w.watch(group.id);
-    await w.send(group.id, "hello");
+    const hello = await w.send(group.id, "hello");
+    await Promise.all(
+      hello.replies.map((reply) => w.settled(group.id, reply.id)),
+    );
     const task = make({ w, ada, group }, "Carry on");
     await until(() => runStatuses(w, task.id).join() === "completed");
     await w.client.call("tasks", "comment", {
@@ -1228,12 +1223,12 @@ describe("stopping and running again", () => {
           "SELECT status, error FROM task_run",
         )
         .all();
-    expect(rows()).toEqual([
-      {
-        status: "failed",
-        error: "The server restarted before this run finished.",
-      },
-    ]);
+    // The cut-off run is failed; it is tried once more (task-status-runs.test.ts follows that).
+    expect(rows()[0]).toEqual({
+      status: "failed",
+      error: "The server restarted before this run finished.",
+    });
+    expect(rows()).toHaveLength(2);
     client.close();
   });
 });

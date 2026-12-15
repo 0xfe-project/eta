@@ -10,17 +10,21 @@
  * chains, steering, stopping and recovery are the same for both.
  */
 import type {
+  Backgrounded,
   DaemonRunEvent,
+  PendingView,
   PromptImage,
   RunMessageUsage,
   RunOutcome,
+  RuntimeRelease,
   ThinkingLevel,
 } from "@eta/client-contracts";
+import type { BackgroundWait } from "@eta/daemon";
 import type { ManagedSession, SessionsService } from "@eta/server";
 import type { AgentRecord } from "../agents/store";
 import type { MachineRecord } from "../machines/store";
 import { kernelOn } from "@eta/core";
-import { lastSeq, runAndWait } from "@eta/daemon";
+import { lastSeq, runAndWait, waitBackground } from "@eta/daemon";
 import { formatModelId } from "@eta/server";
 
 /** One session, as the engine drives it. */
@@ -68,7 +72,27 @@ export interface SessionHandle {
   stop: () => Promise<void>;
   /** Observe run activity while a caller needs liveness evidence. */
   onActivity?: (listener: (kind: DaemonRunEvent["kind"]) => void) => () => void;
+  /**
+   * After `run`: wait while the session's runtime still runs work in the background for the
+   * agent (`waitBackground` in `@eta/daemon`, here or on the session's daemon). Absent where the
+   * session cannot tell: such a session is done when its run is.
+   */
+  backgrounded?: (wait: BackgroundWait) => Promise<Backgrounded>;
+  /**
+   * How many tasks the session's runtime still runs in the background for the agent now (the
+   * oar delegate's count). Absent where the session cannot tell.
+   */
+  pendingBackground?: () => number;
+  /**
+   * The work the session's runtime runs in the background for the agent now (`backgrounded` waits
+   * on it). Absent where the session cannot tell, as `backgrounded` is.
+   */
+  pending?: () => PendingView;
+  /** Be told whenever that work changes, until the returned call. Absent with `pending`. */
+  onPending?: (listener: () => void) => () => void;
 }
+
+export type { Backgrounded, BackgroundWait };
 
 /** What a place needs to find or make an agent's session in a conversation. */
 export interface EnsureInput {
@@ -107,6 +131,18 @@ export interface SessionPlace {
     machine: MachineRecord,
     settings: SessionSettings,
   ) => Promise<void>;
+  /**
+   * Let a session's idle external runtime process go (a Claude Code, a Codex, an ACP agent),
+   * keeping the session: its journal, its id and the runtime's own conversation stay, and the next
+   * `ensure` with it as `existing` resumes the same context. Refused, with the process kept, while
+   * the runtime still runs tasks in the background for the agent, or anything else is under way
+   * (`RuntimeRelease`). A session on eta's own loop has no process: `none`. Rejects when the
+   * session's machine could not be asked.
+   */
+  release: (
+    sessionId: string,
+    machine: MachineRecord,
+  ) => Promise<RuntimeRelease>;
   /** A machine of this place went out of reach, and why: whatever ran there is lost to us. */
   onLost?: (
     listener: (machineId: string, reason: string) => void,
@@ -237,21 +273,39 @@ class LocalHandle implements SessionHandle {
   ): Promise<RunOutcome> {
     return runAndWait(this.#managed, prompt, keepGoing, images).then(
       (outcome) => {
-        const { meta } = this.#managed;
-        tellUsage(
-          this.#usage,
-          {
-            sessionId: meta.id,
-            agentId: meta.agentId,
-            conversationId: meta.conversationId,
-            cwd: meta.cwd,
-          },
-          outcome,
-          this.#warn,
-        );
+        this.#tellUsage(outcome);
         return outcome;
       },
     );
+  }
+
+  #tellUsage(outcome: RunOutcome): void {
+    const { meta } = this.#managed;
+    tellUsage(
+      this.#usage,
+      {
+        sessionId: meta.id,
+        agentId: meta.agentId,
+        conversationId: meta.conversationId,
+        cwd: meta.cwd,
+      },
+      outcome,
+      this.#warn,
+    );
+  }
+
+  get pending(): (() => PendingView) | undefined {
+    const pending = this.#managed.pending;
+    return pending === undefined ? undefined : () => pending();
+  }
+
+  get onPending(): ((listener: () => void) => () => void) | undefined {
+    if (this.#managed.pending === undefined) return undefined;
+    const on = kernelOn(this.#managed.session.kernel.ctx);
+    return (listener) => {
+      const off = on("runtime:background", () => listener());
+      return () => void off();
+    };
   }
 
   abort(): void {
@@ -261,6 +315,21 @@ class LocalHandle implements SessionHandle {
   stop(): Promise<void> {
     this.abort();
     return Promise.resolve();
+  }
+
+  /**
+   * The runtime's turn ended with work still running in the background: wait for the turn the
+   * runtime opens on that work's end (`waitBackground`). That turn's usage is told like a run's.
+   */
+  pendingBackground(): number {
+    return this.#managed.background?.() ?? 0;
+  }
+
+  backgrounded(wait: BackgroundWait): Promise<Backgrounded> {
+    return waitBackground(this.#managed, wait).then((came) => {
+      if (came.kind === "turn") this.#tellUsage(came.outcome);
+      return came;
+    });
   }
 
   onActivity(listener: (kind: DaemonRunEvent["kind"]) => void): () => void {
@@ -386,6 +455,13 @@ export class LocalPlace implements SessionPlace {
       await sessions.thinkingLevel(sessionId, settings.thinkingLevel, {
         fallback: true,
       });
+  }
+
+  release(sessionId: string, _machine: MachineRecord): Promise<RuntimeRelease> {
+    const sessions = this.#sessions;
+    if (sessions === undefined)
+      return Promise.reject(new Error("the session host is not running"));
+    return sessions.release(sessionId);
   }
 
   /**

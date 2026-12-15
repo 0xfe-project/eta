@@ -7,14 +7,15 @@ import type {
   ProblemGroup,
   RunTrace,
 } from "@eta/client-contracts";
-import { Button, colors, grow, SmoothScroll } from "../../../components";
+import { View } from "nsh";
+import { colors, grow, Label, SmoothScroll } from "../../../components";
 import { StatusDot } from "../../../components/status-dot";
-import { control } from "../../../components/tokens";
+import { space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { ListRow } from "../../../ui";
-import { SectionHeader } from "../section";
 import { onThisMachine, when } from "./format";
+import { Group } from "./group";
 import { ProblemRow, useProblems } from "./problems";
 import { RunRow } from "./runs";
 
@@ -39,7 +40,7 @@ export type OverviewTarget = "logs" | "data" | "telemetry";
 
 /**
  * Settings › Logs & debugging › Overview: which host this is and how it is doing, what needs a
- * look, the runs that failed lately, and what to send the eta team.
+ * look, and the runs that failed lately.
  */
 export function OverviewPage(props: {
   status: DiagnosticsStatus | undefined;
@@ -50,8 +51,6 @@ export function OverviewPage(props: {
   onOpen: (target: OverviewTarget) => void;
   onProblem: (problem: ProblemGroup) => void;
   onRun: (traceId: string) => void;
-  onBundle?: () => void;
-  onReport: () => void;
 }) {
   const c = colors();
   const host = useHost();
@@ -70,8 +69,22 @@ export function OverviewPage(props: {
 
   /** Each thing that wants a look, as a line that leads to where it is dealt with. */
   const items = () => {
-    const found: { title: string; detail?: string; target: OverviewTarget }[] =
-      [];
+    const found: {
+      title: string;
+      detail?: string;
+      warning?: boolean;
+      target: OverviewTarget;
+    }[] = [];
+    const end = previous();
+    if (end?.kind === "unclean")
+      found.push({
+        title:
+          end.at === null
+            ? uiText("overviewUncleanUnknown")
+            : uiText("overviewUnclean", { at: when(end.at) }),
+        warning: true,
+        target: "logs",
+      });
     if (data() && check() !== undefined) {
       const { at, ahead } = check()!;
       if (ahead !== undefined && ahead.length > 0)
@@ -141,115 +154,98 @@ export function OverviewPage(props: {
       .slice(0, RECENT_FAILED);
   const groups = () => problems.value() ?? [];
 
+  const address = () => host.address()?.origin.replace(/^https?:\/\//, "");
+  /** The version and how long it has run, and when the run before it stopped. */
+  const summary = () => {
+    const end = previous();
+    return [
+      ...(run()
+        ? [
+            uiText("overviewHostRun", {
+              version: run()!.version,
+              for: lasted(Date.now() - run()!.startedAt),
+            }),
+          ]
+        : []),
+      ...(end?.kind === "stopped"
+        ? [uiText("overviewStopped", { at: when(end.at ?? 0) })]
+        : []),
+    ].join(" · ");
+  };
+
   return (
     <SmoothScroll style={grow} scrollbar={false}>
-      <ListRow
-        title={uiText(local() ? "overviewHostLocal" : "overviewHostRemote")}
-        detail={[
-          host.address()?.origin.replace(/^https?:\/\//, ""),
-          ...(run()
-            ? [
-                uiText("overviewHostRun", {
-                  version: run()!.version,
-                  for: lasted(Date.now() - run()!.startedAt),
-                }),
-              ]
-            : []),
-        ]
-          .filter(Boolean)
-          .join(" · ")}
-      />
-      <If when={previous()}>
-        {(end) => (
-          <ListRow
-            title={uiText("overviewLastEnd")}
-            detail={
-              end().kind === "stopped"
-                ? uiText("overviewStopped", { at: when(end().at ?? 0) })
-                : end().at === null
-                  ? uiText("overviewUncleanUnknown")
-                  : uiText("overviewUnclean", { at: when(end().at!) })
-            }
-            leading={
-              <If when={end().kind === "unclean"}>
-                <StatusDot color={c().warningInk} />
-              </If>
-            }
-            chevron
-            onPress={() => props.onOpen("logs")}
-          />
-        )}
-      </If>
-
-      <SectionHeader title={uiText("overviewAttention")} phone={props.phone} />
-      <If
-        when={items().length + groups().length > 0}
-        else={<ListRow title={uiText("overviewAllGood")} />}
+      <View
+        style={{
+          flexShrink: 0,
+          gap: space[2],
+          padding: space[16],
+          borderBottomWidth: 1,
+          borderColor: c().border,
+        }}
       >
-        <Each of={items()}>
-          {(item) => (
-            <ListRow
-              title={item().title}
-              detail={item().detail}
-              chevron
-              onPress={() => props.onOpen(item().target)}
-            />
-          )}
-        </Each>
-        <Each of={groups()} key={(group) => group.fingerprint}>
-          {(group) => (
-            <ProblemRow
-              problem={group()}
-              onPress={() => props.onProblem(group())}
-            />
-          )}
-        </Each>
-      </If>
+        <Label weight={weight.strong}>
+          {[
+            uiText(local() ? "overviewHostLocal" : "overviewHostRemote"),
+            address(),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </Label>
+        <If when={summary()}>
+          <Label variant="small" tone="muted">
+            {summary()}
+          </Label>
+        </If>
+      </View>
+
+      <Group
+        title={uiText("overviewAttention")}
+        count={items().length + groups().length || undefined}
+      >
+        <If
+          when={items().length + groups().length > 0}
+          else={<ListRow title={uiText("overviewAllGood")} />}
+        >
+          <Each of={items()}>
+            {(item) => (
+              <ListRow
+                title={item().title}
+                detail={item().detail}
+                leading={
+                  <If when={item().warning}>
+                    <StatusDot color={c().warningInk} />
+                  </If>
+                }
+                chevron
+                onPress={() => props.onOpen(item().target)}
+              />
+            )}
+          </Each>
+          <Each of={groups()} key={(group) => group.fingerprint}>
+            {(group) => (
+              <ProblemRow
+                problem={group()}
+                onPress={() => props.onProblem(group())}
+              />
+            )}
+          </Each>
+        </If>
+      </Group>
 
       <If when={failed().length}>
-        <SectionHeader
-          title={uiText("overviewFailedRuns")}
-          phone={props.phone}
-        />
-        <Each of={failed()} key={(one) => String(one.id)}>
-          {(one) => (
-            <RunRow
-              run={one()}
-              phone={props.phone}
-              onPress={() => props.onRun(one().traceId)}
-            />
-          )}
-        </Each>
-      </If>
-
-      <SectionHeader title={uiText("overviewShare")} phone={props.phone} />
-      <If when={props.onBundle}>
-        {(save) => (
-          <ListRow
-            title={uiText("overviewBundle")}
-            detail={uiText("overviewBundleHint")}
-            trailing={
-              <Button
-                label={uiText("overviewBundleSave")}
-                tone="primary"
-                size={props.phone ? control.md : control.sm}
-                onPress={() => save()()}
+        <Group title={uiText("overviewFailedRuns")} count={failed().length}>
+          <Each of={failed()} key={(one) => String(one.id)}>
+            {(one) => (
+              <RunRow
+                run={one()}
+                phone={props.phone}
+                onPress={() => props.onRun(one().traceId)}
               />
-            }
-          />
-        )}
+            )}
+          </Each>
+        </Group>
       </If>
-      <ListRow
-        title={uiText("overviewReport")}
-        detail={uiText("overviewReportHint")}
-        trailing={
-          <Button
-            label={uiText("copy")}
-            size={props.phone ? control.md : control.sm}
-            onPress={props.onReport}
-          />
-        }
-      />
     </SmoothScroll>
   );
 }

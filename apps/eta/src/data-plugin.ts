@@ -22,8 +22,8 @@ import type { Database } from "bun:sqlite";
 import type { SettingStore } from "./settings/store";
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { inBackupThread } from "./backup-thread";
 import {
-  backupDatabase,
   backupFailure,
   backupSettings,
   copyBackups,
@@ -32,7 +32,7 @@ import {
   removeBackup,
   setBackupSettings,
 } from "./backups";
-import { checkDatabaseIfDue, checkedAt, noteChecked } from "./database-failure";
+import { checkedAt, noteChecked } from "./database-failure";
 import { loadMigrations, migrationsAhead } from "./db";
 import { readMaintenance, startMaintenance } from "./maintenance";
 import { placesOf, revealPlace } from "./places";
@@ -208,8 +208,14 @@ export function dataPlugin(deps: DataPluginDeps, applied: () => void) {
           changed();
           return { result: { id } };
         }),
-        wire.handle("data", "backupNow", () => {
-          const made = backupDatabase(dataDir, "manual", version);
+        wire.handle("data", "backupNow", async () => {
+          const made = await inBackupThread({
+            do: "backup",
+            dataDir,
+            reason: "manual",
+            version,
+            now: Date.now(),
+          });
           // The copy read every page and passed its check: the database is whole as of now.
           if (made !== undefined) noteChecked(settings, Date.now());
           void copyBackups(dataDir, settings).then(changed);
@@ -264,22 +270,20 @@ export function dataPlugin(deps: DataPluginDeps, applied: () => void) {
           walking?.stop.abort();
           return { result: {} };
         }),
-        wire.handle("data", "check", (): { result: CheckResult } => {
-          const now = Date.now();
-          try {
-            checkDatabaseIfDue(db, { force: true, now });
-          } catch (error) {
-            return {
-              result: {
-                ok: false,
-                result: error instanceof Error ? error.message : String(error),
-              },
-            };
-          }
-          noteChecked(settings, now);
-          changed();
-          return { result: { ok: true, at: now } };
-        }),
+        wire.handle(
+          "data",
+          "check",
+          async (): Promise<{
+            result: CheckResult;
+          }> => {
+            const now = Date.now();
+            const said = await inBackupThread({ do: "check", dataDir, now });
+            if (!said.ok) return { result: said };
+            noteChecked(settings, now);
+            changed();
+            return { result: { ok: true, at: now } };
+          },
+        ),
       ];
       // A host started again by the worker comes up before the worker says it is done.
       const finishing = setInterval(() => {

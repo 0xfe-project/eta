@@ -29,9 +29,11 @@ import { avatar, control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { registerBackLayer } from "../../shared/back-layer";
 import { taskDropZones } from "./drag";
 import { PhoneTaskList, TabletTaskList } from "./list";
 import { FilterTrigger, TaskMenu, TaskMenuItem, TaskMenuRule } from "./menu";
+import { confirmMove } from "./run-confirm";
 import { Segmented } from "./segmented";
 import { TaskListSkeleton } from "./skeleton";
 import { TaskGlyph } from "./status";
@@ -65,12 +67,15 @@ export function Tasks(props: {
   const boardDrag = taskDropZones<BoardTaskStatus>((id, status) => {
     const task = host.tasks().find((item) => item.id === id);
     if (task && !task.subtasks && task.status !== status) {
-      // The card lands in its column at once (#380); a refused move puts it back.
-      void host.action(() =>
-        host.optimistic(id, { status }, () =>
-          host.call("tasks", "update", { taskId: id, status }),
-        ),
-      );
+      // What the move does to its runs is asked first, when the host says it is not plain
+      // (#790); then the card lands in its column at once (#380), and a refused move puts it back.
+      void host.action(async () => {
+        const choices = await confirmMove(host, id, status);
+        if (choices === undefined) return;
+        await host.optimistic(id, { status }, () =>
+          host.call("tasks", "update", { taskId: id, status, ...choices }),
+        );
+      });
     }
   });
   const view = signal<keyof typeof taskViews>("Board");
@@ -150,11 +155,8 @@ export function Tasks(props: {
             title={uiText("tasks2")}
             count={shown().length}
             layout={props.layout}
-            inset={space[16]}
-            end={space[12]}
             countVariant="body"
           >
-            <View style={{ flex: 1 }} />
             <ExecutorMenu
               tablet
               align="end"
@@ -200,7 +202,7 @@ export function Tasks(props: {
                 : shown().length
           }
           layout={props.layout}
-          inset={tablet() ? space[16] : undefined}
+          spacer={!tablet()}
           end={phone() ? space[8] : undefined}
         >
           <If when={phone()}>
@@ -606,6 +608,7 @@ function ArchivedTasks(props: {
 }) {
   const c = colors();
   const type = textFaces();
+  registerBackLayer({ onBack: props.onBack });
   return (
     <View
       style={{

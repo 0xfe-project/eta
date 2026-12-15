@@ -10,6 +10,7 @@ import { colors, Label, row } from "../../components";
 import { space, weight } from "../../components/tokens";
 import { formatLocale, uiText } from "../../i18n";
 import { followSession, useHost } from "../../services/host";
+import { reportedTaskTokens } from "../../shared/usage-format";
 
 /**
  * A task's token usage where tasks are listed (#669): the board's cards, the list's rows, the
@@ -124,10 +125,11 @@ function runsSummary(
 
 /** The lines of a usage hover: exact total and runs, the split, the models. */
 function usageHint(brief: TaskUsageBrief): string[] {
-  if (!brief.tokens) return [uiText("usageNoData"), runsText(brief.runs)];
+  const reported = reportedTaskTokens(brief.tokens, brief.runs);
+  if (!reported) return [uiText("usageNoData"), runsText(brief.runs)];
   return [
-    `${uiText("usageExact", { count: exactTokens(brief.tokens.total) })} · ${runsSummary(brief)}`,
-    breakdown(brief.tokens, true),
+    `${uiText("usageExact", { count: exactTokens(reported.total) })} · ${runsSummary(brief)}`,
+    breakdown(reported, true),
     ...(brief.model
       ? [brief.models > 1 ? `${brief.model} +${brief.models - 1}` : brief.model]
       : []),
@@ -163,9 +165,10 @@ export function usageText(
   options: { model?: boolean; short?: boolean } = {},
 ): string {
   const { brief, withSubtasks } = usage;
-  if (!brief.tokens)
+  const reported = reportedTaskTokens(brief.tokens, brief.runs);
+  if (!reported)
     return uiText(options.short ? "usageNoDataShort" : "usageNoData");
-  const parts = [uiText("usageTok", { count: tokens(brief.tokens.total) })];
+  const parts = [uiText("usageTok", { count: tokens(reported.total) })];
   if (withSubtasks) parts.push(uiText("usageWithSubtasks"));
   else if (options.model && brief.model)
     parts.push(
@@ -208,7 +211,11 @@ export function UsageLine(props: {
         >
           <Label
             variant={props.variant ?? "small"}
-            tone={current().brief.tokens ? (props.tone ?? "muted") : "faint"}
+            tone={
+              reportedTaskTokens(current().brief.tokens, current().brief.runs)
+                ? (props.tone ?? "muted")
+                : "faint"
+            }
             lines={1}
             style={{ flexShrink: 1, minWidth: 0, ...props.textStyle }}
           >

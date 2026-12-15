@@ -2,7 +2,7 @@
  * A small ACP agent on stdio, for tests: the agent side of the same SDK the runtime uses.
  *
  * What it does is chosen by words in the prompt (`tool`, `write`, `slow`, `die`, `state`,
- * `[usage:...]`), and what it is by its environment:
+ * `[usage:...]`, `[[call ...]]`), and what it is by its environment:
  *
  * - `FAKE_ACP_DIR`: where it keeps its sessions (so one survives its process) and its log.
  * - `FAKE_ACP_CAPS`: `resume` (default), `load`, or `none`: how a session can be picked up.
@@ -10,6 +10,7 @@
  * - `FAKE_ACP_SYSTEM_PROMPT=1`: it takes a system prompt.
  * - `FAKE_ACP_INIT_DELAY_MS`: how long `initialize` waits before it answers (none by default).
  */
+import { Buffer } from "node:buffer";
 import {
   appendFileSync,
   existsSync,
@@ -205,6 +206,47 @@ const app = acp
           ...(messageId === undefined ? {} : { messageId }),
         },
       });
+    // `[[call <tool> <base64url JSON>]]`, any number of them: it calls each of the host's tools over
+    // the `eta` MCP server it was given, in order, says what each answered, and ends its turn. The
+    // arguments are base64url so a directive can carry another one (a watch's handoff) unharmed.
+    const calls = [...asked.matchAll(/\[\[call (\S+) ([\w-]*)\]\]/g)];
+    if (calls.length > 0) {
+      for (const [, name, encoded] of calls) {
+        const args = JSON.parse(
+          Buffer.from(encoded!, "base64url").toString("utf8"),
+        ) as Record<string, unknown>;
+        let answer = "no eta server";
+        if (stored.eta !== undefined) {
+          const response = await fetch(stored.eta.url, {
+            method: "POST",
+            headers: {
+              ...Object.fromEntries(
+                stored.eta.headers.map((h) => [h.name, h.value]),
+              ),
+              "content-type": "application/json",
+              accept: "application/json, text/event-stream",
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "tools/call",
+              params: { name, arguments: args },
+            }),
+          });
+          const reply = (await response.json()) as {
+            result?: { content: { text?: string }[] };
+            error?: { message: string };
+          };
+          answer =
+            reply.result?.content.map((part) => part.text ?? "").join("") ??
+            reply.error?.message ??
+            "no result";
+        }
+        log({ method: "eta/tool", name, answer });
+        await say(`${name}: ${answer}\n`);
+      }
+      return { stopReason: "end_turn" };
+    }
     // `[usage:<json>]`: it works as a task's executor does (calls `finish_task` over the MCP server
     // it was given) and answers the prompt with that JSON as the turn's tokens (ACP's unstable
     // `PromptResponse.usage`); `[usage:none]` answers with none. Either way it sends a

@@ -283,6 +283,19 @@ export class Timeline {
     return changed === 0 ? undefined : this.get(id);
   }
 
+  /** All drafts still waiting for a decision, oldest first. */
+  pendingDrafts(): MessageView[] {
+    return this.#db
+      .query<Row, []>(
+        `SELECT * FROM message
+          WHERE kind = 'task_draft'
+            AND COALESCE(json_extract(data, '$.discarded'), 0) = 0
+          ORDER BY created_at, seq`,
+      )
+      .all()
+      .map(viewOf);
+  }
+
   /** Drafts still waiting for a decision that were written at or before `cutoff`, oldest first. */
   pendingDraftsBefore(cutoff: number): MessageView[] {
     return this.#db
@@ -585,6 +598,26 @@ export class Timeline {
           WHERE conversation_id = ? AND root_message_id = ? AND kind = 'mention'`,
       )
       .get(conversationId, rootMessageId)!.n;
+  }
+
+  /**
+   * How many rows a task posted in a conversation woke someone (`data.taskWake` is the task's id),
+   * since the user last wrote there and after `since` (ms; the user's last word on the task).
+   */
+  countTaskWakes(
+    conversationId: string,
+    taskId: string,
+    since: number,
+  ): number {
+    return this.#db
+      .query<{ n: number }, [string, string, string, number]>(
+        `SELECT COUNT(*) AS n FROM message
+          WHERE conversation_id = ? AND json_extract(data, '$.taskWake') = ?
+            AND seq > COALESCE(
+              (SELECT MAX(seq) FROM message WHERE conversation_id = ? AND author = 'user'), 0)
+            AND created_at > ?`,
+      )
+      .get(conversationId, taskId, conversationId, since)!.n;
   }
 
   /** What a conversation list shows about a timeline. */

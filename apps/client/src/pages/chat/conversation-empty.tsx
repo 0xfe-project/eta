@@ -2,7 +2,7 @@ import type { ViewRef } from "nsh";
 import { View } from "nsh";
 import { grow, Header } from "../../components";
 import { EmptyState } from "../../components/empty-state";
-import { control, icon, space } from "../../components/tokens";
+import { control, icon } from "../../components/tokens";
 import { uiText, useText } from "../../i18n";
 import { RailButton } from "../../navigation/rail-controls";
 import { useHost } from "../../services/host";
@@ -72,7 +72,6 @@ export function ConversationEmpty(props: {
         <Header
           title={text("chat")}
           layout="tablet"
-          inset={space[12]}
           leading={
             <RailButton
               label={text("expandSidebar")}

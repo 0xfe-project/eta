@@ -14,6 +14,7 @@
  * call fails and the run says so.
  */
 import type {
+  DaemonBackgroundEvent,
   DaemonInstall,
   DaemonRunEvent,
   DaemonServiceParams,
@@ -78,7 +79,7 @@ import {
 } from "./plugin-launch";
 import { loadPlugin } from "./plugin-package";
 import { Reports } from "./reports";
-import { lastSeq, runAndWait } from "./run";
+import { lastSeq, runAndWait, waitBackground } from "./run";
 import { TerminalSet } from "./terminal/set";
 import { proxyTools } from "./tools";
 import { daemonPlatform, installKind } from "./upgrade";
@@ -322,6 +323,24 @@ export class DaemonNode {
           peer: () => this.#peer,
         });
       },
+      sessionAttach: ({ meta, session }) => {
+        const opening = this.#openingOf(meta);
+        if (
+          opening !== undefined &&
+          !opening.tools.some((spec) => spec.name === "web_search")
+        ) {
+          const pinned = session.kernel.config.read("activeToolNames");
+          if (pinned.includes("web_search")) {
+            session.kernel.config.update({
+              activeToolNames: pinned.filter((name) => name !== "web_search"),
+            });
+            warn(
+              `[eta-daemon] session ${meta.id}: took disabled web_search off its pin`,
+            );
+          }
+        }
+        return Promise.resolve();
+      },
       askObserve: (meta): AskObserver | undefined => {
         if (this.#openingOf(meta) === undefined) return undefined;
         return (action, payload) => {
@@ -422,6 +441,38 @@ export class DaemonNode {
         );
       } finally {
         signal.removeEventListener("abort", stop);
+      }
+    });
+    // After a run, the wait for the runtime's own turn on background work (`waitBackground`). A
+    // cancel from the primary (a comment, a stop) ends the wait, not a turn already going: that is
+    // stopped with `sessions.abort`, like a run's.
+    peer.handle("backgrounded", async (raw, { emit, signal }) => {
+      const {
+        session,
+        limitMs,
+        activity: wantsActivity,
+      } = raw as DaemonServiceParams["backgrounded"];
+      const { managed } = await this.#service().open(session);
+      const tell = (event: DaemonBackgroundEvent): void => {
+        try {
+          emit(event);
+        } catch {
+          // A dying link loses the event; the wait goes on until its call is cancelled.
+        }
+      };
+      let offs: (() => void)[] = [];
+      try {
+        return await waitBackground(managed, {
+          limitMs,
+          signal,
+          following: () => {
+            tell({ kind: "following" });
+            if (wantsActivity === true)
+              offs = this.#activity(managed, (kind) => tell({ kind }));
+          },
+        });
+      } finally {
+        for (const off of offs) off();
       }
     });
     peer.handle("exec", async (raw, { signal }) => {
@@ -575,26 +626,33 @@ export class DaemonNode {
     const keepGoing = (): boolean => !signal.aborted;
     if (wantsActivity !== true)
       return await runAndWait(managed, text, keepGoing, images);
-    const on = kernelOn(managed.session.kernel.ctx);
-    const activity = (kind: DaemonRunEvent["kind"]): void => {
+    const offs = this.#activity(managed, (kind) => {
       try {
         emit({ kind });
       } catch {
         // The run keeps going if a dying link can no longer carry its liveness signal.
       }
-    };
-    const offs = [
-      on("tool:start", () => activity("tool-start")),
-      on("tool:update", () => activity("tool-update")),
-      on("tool:end", () => activity("tool-end")),
-      on("message:start", () => activity("message")),
-      on("message:end", () => activity("message")),
-    ];
+    });
     try {
       return await runAndWait(managed, text, keepGoing, images);
     } finally {
       for (const off of offs) off();
     }
+  }
+
+  /** A run's liveness, as the primary is told it while it waits on the run. */
+  #activity(
+    managed: ManagedSession,
+    tell: (kind: DaemonRunEvent["kind"]) => void,
+  ): (() => void)[] {
+    const on = kernelOn(managed.session.kernel.ctx);
+    return [
+      on("tool:start", () => tell("tool-start")),
+      on("tool:update", () => tell("tool-update")),
+      on("tool:end", () => tell("tool-end")),
+      on("message:start", () => tell("message")),
+      on("message:end", () => tell("message")),
+    ];
   }
 
   #openingOf(meta: SessionMeta): Opening | undefined {
@@ -693,6 +751,8 @@ export class DaemonNode {
         const { managed } = await this.#service().open(session);
         return { seq: lastSeq(managed) };
       },
+      // Never opens the session: one that is not open has no process to let go.
+      release: ({ session }) => this.#service().release(session),
     };
     return (Object.keys(handlers) as (keyof MachineActionArgs)[]).map(
       (action) =>

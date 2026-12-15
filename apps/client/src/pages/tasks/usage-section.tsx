@@ -15,6 +15,7 @@ import { ToggleSwitch } from "../../components/toggle-switch";
 import { control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { clock, useHost } from "../../services/host";
+import { reportedTaskTokens } from "../../shared/usage-format";
 import {
   breakdown,
   exactTokens,
@@ -64,6 +65,36 @@ const plus = (a: TaskTokenTotals | null, b: TaskTokenTotals | null) => {
   };
 };
 
+/** Normalize unreported all-zero token counters on runs/models/totals to null. */
+function normalizeUsageView(view: TaskUsageView): TaskUsageView {
+  let runsWithoutData = 0;
+  const runs = view.runs.map((run) => {
+    const runTokens = reportedTaskTokens(run.tokens);
+    if (!runTokens) runsWithoutData += 1;
+    return {
+      ...run,
+      tokens: runTokens,
+      models: run.models.map((entry) => ({
+        ...entry,
+        tokens: reportedTaskTokens(entry.tokens),
+      })),
+    };
+  });
+  return {
+    ...view,
+    totals: {
+      ...view.totals,
+      tokens: reportedTaskTokens(view.totals.tokens, view.totals.runs),
+      runsWithoutData,
+    },
+    models: view.models.map((model) => ({
+      ...model,
+      tokens: reportedTaskTokens(model.tokens, model.runs),
+    })),
+    runs,
+  };
+}
+
 /** The view narrowed to the task's own runs: totals and models summed again from them. */
 function ownOnly(view: TaskUsageView, taskId: string): TaskUsageView {
   const runs = view.runs.filter((run) => run.taskId === taskId);
@@ -71,8 +102,9 @@ function ownOnly(view: TaskUsageView, taskId: string): TaskUsageView {
   const models = new Map<string, TaskModelUsage>();
   for (const run of runs) {
     totals.runs += 1;
-    if (!run.tokens) totals.runsWithoutData += 1;
-    totals.tokens = plus(totals.tokens, run.tokens);
+    const runTokens = reportedTaskTokens(run.tokens);
+    if (!runTokens) totals.runsWithoutData += 1;
+    totals.tokens = plus(totals.tokens, runTokens);
     for (const entry of run.models) {
       const key = `${entry.provider}\u0000${entry.model}`;
       const group = models.get(key) ?? {
@@ -83,8 +115,9 @@ function ownOnly(view: TaskUsageView, taskId: string): TaskUsageView {
         runsWithoutData: 0,
       };
       group.runs += 1;
-      if (!entry.tokens) group.runsWithoutData += 1;
-      group.tokens = plus(group.tokens, entry.tokens);
+      const entryTokens = reportedTaskTokens(entry.tokens);
+      if (!entryTokens) group.runsWithoutData += 1;
+      group.tokens = plus(group.tokens, entryTokens);
       models.set(key, group);
     }
   }
@@ -145,7 +178,10 @@ export function TaskUsageSection(props: {
   const view = () => {
     const all = full();
     if (!all) return undefined;
-    return parent() && include() ? all : ownOnly(all, props.item.id);
+    const normalized = normalizeUsageView(all);
+    return parent() && include()
+      ? normalized
+      : ownOnly(normalized, props.item.id);
   };
   /** A task none of whose runs (its subtasks' included) got going has no section. */
   const present = () => (full()?.runs.length ?? 0) > 0;
@@ -999,35 +1035,38 @@ export function PhoneRunTokens(props: {
   const rate = useLiveRate(() => (going() ? props.session : undefined));
   return (
     <If when={run()}>
-      {(current) => (
-        <View style={{ alignItems: "flex-end", gap: 1, flexShrink: 0 }}>
-          <Label variant="caption" tone={current().tokens ? "ink" : "faint"}>
-            {current().tokens
-              ? uiText("usageTok", { count: tokens(current().tokens!.total) })
-              : uiText("usageNoDataShort")}
-          </Label>
-          <If
-            when={going()}
-            else={
-              <If when={average(current())}>
+      {(current) => {
+        const runTokens = () => reportedTaskTokens(current().tokens);
+        return (
+          <View style={{ alignItems: "flex-end", gap: 1, flexShrink: 0 }}>
+            <Label variant="caption" tone={runTokens() ? "ink" : "faint"}>
+              {runTokens()
+                ? uiText("usageTok", { count: tokens(runTokens()!.total) })
+                : uiText("usageNoDataShort")}
+            </Label>
+            <If
+              when={going()}
+              else={
+                <If when={average(current())}>
+                  {(value) => (
+                    <Label variant="caption" tone="muted">
+                      {uiText("usageRateAvg", { rate: value().toFixed(1) })}
+                    </Label>
+                  )}
+                </If>
+              }
+            >
+              <If when={rate()}>
                 {(value) => (
-                  <Label variant="caption" tone="muted">
-                    {uiText("usageRateAvg", { rate: value().toFixed(1) })}
+                  <Label variant="caption" tone="green">
+                    {uiText("usageRate", { rate: value().toFixed(1) })}
                   </Label>
                 )}
               </If>
-            }
-          >
-            <If when={rate()}>
-              {(value) => (
-                <Label variant="caption" tone="green">
-                  {uiText("usageRate", { rate: value().toFixed(1) })}
-                </Label>
-              )}
             </If>
-          </If>
-        </View>
-      )}
+          </View>
+        );
+      }}
     </If>
   );
 }

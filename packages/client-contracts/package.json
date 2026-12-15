@@ -18,8 +18,10 @@
     "./host-launcher": "./src/host-launcher.ts",
     "./plugin-fields": "./src/plugin-fields.ts",
     "./routing": "./src/routing.ts",
+    "./rpc": "./src/rpc.ts",
     "./themes": "./src/themes.ts",
     "./tool-shape": "./src/tool-shape.ts",
+    "./trpc": "./src/trpc.ts",
     "./wire": "./src/wire.ts"
   },
   "main": "./src/index.ts",
@@ -32,12 +34,14 @@
   },
   "dependencies": {
     "@eta/client-wire-proto": "*",
+    "@trpc/server": "11.36.15",
     "diff": "^9.0.0",
     "git-url-parse": "16.1.0",
     "hosted-git-info": "10.1.1",
     "re2js": "2.9.1"
   },
   "devDependencies": {
+    "@trpc/client": "11.36.15",
     "@types/hosted-git-info": "3.0.5",
     "@types/node": "22.19.19",
     "typescript": "5.9.3",

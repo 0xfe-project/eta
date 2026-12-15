@@ -6,11 +6,7 @@ import { StatusDot } from "../../components/status-dot";
 import { icon, space } from "../../components/tokens";
 
 import { useText } from "../../i18n";
-import { onMac } from "../../services/mac-permissions";
 import { sections } from "./overview";
-
-/** Every section this app has: Permissions are the macOS app's own. */
-const listed = sections.filter(([name]) => name !== "Permissions" || onMac);
 
 /** Settings' section list: its column off phones and a row. */
 const navWidth = 192;
@@ -52,7 +48,7 @@ export function SettingsNavigation(props: {
           gap: props.phone ? 0 : space[2],
         }}
       >
-        <Each of={listed}>
+        <Each of={sections}>
           {(item) => (
             <View
               {...pickerTarget(

@@ -17,12 +17,11 @@ import {
   useAttachmentPictures,
 } from "../../../services/pictures";
 import { problemText } from "../../../services/problem-text";
-import { hint } from "../../controls";
-import { Lightbox, picturePreview } from "../../picture-viewer";
 import { colors } from "../../theme";
 import { showToast } from "../../toast";
 import { isBmp, pastedFile } from "../bmp-to-png";
-import { Chip } from "../chip";
+import { EtaNodeView } from "../node-view";
+import { EtaEditorSkinContext } from "../skin";
 import { oneStep } from "../step";
 import { standIn } from "../view-source";
 
@@ -57,6 +56,7 @@ function FileView(input: {
   const props = input.view;
   const uploads = input.uploads;
   const c = colors();
+  const skin = EtaEditorSkinContext();
   const pictureOf = useAttachmentPictures();
   const id = () => String(props.node.attrs.id);
   const name = () => String(props.node.attrs.name);
@@ -88,7 +88,7 @@ function FileView(input: {
     return current?.state === "done" ? fileSize(current.attachment.size) : "";
   };
   return (
-    <Chip
+    <skin.Chip
       label={name()}
       icon={image() ? undefined : "file"}
       thumbnail={image() ? uploads.thumbnail(id()) : undefined}
@@ -98,7 +98,9 @@ function FileView(input: {
       tooltip={(() => {
         const shown = picture();
         // Why it failed, drawn (a bare string tooltip draws nothing on the web).
-        return shown ? picturePreview(shown, 248) : hint(failure()?.error, c);
+        return shown
+          ? skin.PicturePreview(shown, 248)
+          : skin.hint(failure()?.error, c);
       })()}
       cursor={picture() ? "zoom-in" : failure() ? "pointer" : undefined}
       dim={state()?.state === "uploading"}
@@ -149,6 +151,7 @@ function ShownFileChip(props: {
   file: { id: string; name: string; contentType: string; size: number };
 }) {
   const host = Host();
+  const skin = EtaEditorSkinContext();
   const pictureOf = host ? useAttachmentPictures() : undefined;
   const open = signal(false);
   const image = () => isImage(props.file.contentType);
@@ -160,14 +163,14 @@ function ShownFileChip(props: {
   effect(() => picture()?.load());
   return (
     <>
-      <Chip
+      <skin.Chip
         label={props.file.name}
         icon={picture()?.src() ? undefined : "file"}
         thumbnail={picture()?.src()}
         detail={image() ? undefined : fileSize(props.file.size)}
         tooltip={(() => {
           const shown = picture();
-          return shown ? picturePreview(shown, 248) : undefined;
+          return shown ? skin.PicturePreview(shown, 248) : undefined;
         })()}
         cursor={picture() ? "zoom-in" : undefined}
         accessibilityLabel={
@@ -184,7 +187,7 @@ function ShownFileChip(props: {
       />
       <If when={picture()}>
         {(shown) => (
-          <Lightbox
+          <skin.Lightbox
             pictures={() => [shown()]}
             index={() => (open() ? 0 : undefined)}
             onIndex={(at) => open.set(at !== undefined)}
@@ -201,8 +204,9 @@ function SavedFileChip(props: {
   file: { id: string; name: string; contentType: string; size: number };
 }) {
   const files = AttachmentFiles();
+  const skin = EtaEditorSkinContext();
   return (
-    <Chip
+    <skin.Chip
       label={props.file.name}
       icon="file"
       detail={fileSize(props.file.size)}
@@ -338,11 +342,14 @@ export function attachment(options: {
               },
             ],
           },
-          addNodeView: () => (props: RichNodeViewProps) => (
-            <FileView view={props} uploads={uploads} onOpen={open.set} />
-          ),
+          addNodeView: () => EtaNodeView,
         }),
       ],
+      nodeViews: {
+        [DOC_NODES.file]: (props: RichNodeViewProps) => (
+          <FileView view={props} uploads={uploads} onOpen={open.set} />
+        ),
+      },
       files: insert,
       setup(editor) {
         handle = editor;
@@ -398,6 +405,7 @@ function PictureLightbox(props: {
   uploads: Uploads;
   open: Signal<string | undefined>;
 }) {
+  const skin = EtaEditorSkinContext();
   const pictureOf = useAttachmentPictures();
   const pictures = computed(() =>
     props.ids().flatMap((id) => {
@@ -414,7 +422,7 @@ function PictureLightbox(props: {
     return at < 0 ? undefined : at;
   };
   return (
-    <Lightbox
+    <skin.Lightbox
       pictures={pictures}
       index={index}
       onIndex={(at) =>

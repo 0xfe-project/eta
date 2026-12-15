@@ -15,6 +15,7 @@ import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
 import { DeliveryLine } from "./composer-delivery";
+import { attachmentsOf, formatWaitingNames, heldWokeIds } from "./outbox";
 
 /** More names than this read as a list nobody reads: say "them" instead. */
 const MAX_NAMES = 3;
@@ -29,20 +30,14 @@ function waitingNames(
   message: MessageView,
   nameOf: (agentId: string) => string,
 ): string {
-  const ids = Array.isArray(message.data.woke)
-    ? (message.data.woke as string[])
-    : [];
-  if (ids.length === 0 || ids.length > MAX_NAMES) return uiText("queueThem");
-  return ids.map(nameOf).join(uiText("queueSeparator"));
+  return formatWaitingNames(heldWokeIds(message), nameOf, {
+    maxNames: MAX_NAMES,
+    themLabel: uiText("queueThem"),
+    separator: uiText("queueSeparator"),
+  });
 }
 
 const reason = (error: unknown) => problemText(error);
-
-/** The files that came with a held message (the row's `data.attachments`). */
-export function attachmentsOf(message: MessageView): AttachmentView[] {
-  const files = message.data.attachments;
-  return Array.isArray(files) ? (files as AttachmentView[]) : [];
-}
 
 /** The cards' spoken names, which say what the message carries. */
 type Spoken =

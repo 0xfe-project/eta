@@ -382,3 +382,84 @@ test("hybrid fallback: native enumeration error falls back to Local Font Access 
   await app.waitFor("label:Menlo");
   expect(app.shows("label:Zapfino")).toBe(true);
 });
+
+test("windows desktop: 320+ system fonts open in a non-native virtualized picker, filter, scroll, select, and reset", async () => {
+  const manyFamilies = Array.from(
+    { length: 320 },
+    (_, index) => `Font Family ${String(index + 1).padStart(3, "0")}`,
+  );
+  const app = await open("./fixtures/font-row-unavailable.tsx", {
+    width: 600,
+    height: 480,
+    locale: "zh-CN",
+    platform: "windows",
+    modules: {
+      "nsh-fonts": {
+        "Fonts.available": () => true,
+        "Fonts.families": () => manyFamilies,
+      },
+    },
+  });
+
+  await app.waitFor("id:font-interface-trigger");
+  await app.waitFor("id:font-mono-trigger");
+
+  // Open Interface Font picker with 320 system fonts.
+  await app.press("id:font-interface-trigger");
+  await app.waitFor("label:默认（Eta Sans）");
+  await app.waitFor("id:font-interface-list");
+  await app.waitFor("label:Font Family 001");
+  // Non-native popover + virtualized List: does not mount the native Menu scroll
+  // container or all 320 rows in one frame.
+  expect(app.shows("id:menu-scroll")).toBe(false);
+  expect(app.shows("label:Font Family 320")).toBe(false);
+
+  // Scrolling the virtualized list brings later fonts into view.
+  await app.scroll("id:font-interface-list", 4000);
+  await app.waitUntil(() => !app.shows("label:Font Family 001"));
+
+  // Filtering narrows the 320 fonts while keeping the default option pinned.
+  await app.type("label:搜索字体", "280");
+  await app.waitFor("label:Font Family 280");
+  expect(app.shows("label:默认（Eta Sans）")).toBe(true);
+  expect(app.shows("label:Font Family 001")).toBe(false);
+
+  // Selecting applies, persists, and closes the popover.
+  await app.press("label:Font Family 280");
+  await app.waitFor("text:fonts:Font Family 280/");
+  await app.waitUntil(() => !app.shows("label:默认（Eta Sans）"));
+
+  // Re-opening starts with a cleared search and resets to default cleanly.
+  await app.press("id:font-interface-trigger");
+  await app.waitFor("label:默认（Eta Sans）");
+  await app.waitFor("label:Font Family 001");
+  await app.press("label:默认（Eta Sans）");
+  await app.waitFor("text:fonts:/");
+  await app.waitUntil(() => !app.shows("label:默认（Eta Sans）"));
+
+  // Mono Font picker also handles 320+ fonts: open, search, select, and reset.
+  await app.press("id:font-mono-trigger");
+  await app.waitFor("label:跟随界面字体");
+  await app.waitFor("id:font-mono-list");
+  expect(app.shows("label:Font Family 320")).toBe(false);
+
+  await app.type("label:搜索字体", "315");
+  await app.waitFor("label:Font Family 315");
+  await app.press("label:Font Family 315");
+  await app.waitFor("text:fonts:/Font Family 315");
+  await app.waitUntil(() => !app.shows("label:跟随界面字体"));
+
+  const expectedSelected = JSON.stringify({
+    interface: "",
+    mono: "Font Family 315",
+  });
+  await app.waitFor(`text:value:${expectedSelected}`);
+  await app.waitFor(`text:stored:${expectedSelected}`);
+
+  // Reset Mono Font back to following the interface font.
+  await app.press("id:font-mono-trigger");
+  await app.waitFor("label:跟随界面字体");
+  await app.press("label:跟随界面字体");
+  await app.waitFor("text:fonts:/");
+  await app.waitUntil(() => !app.shows("label:跟随界面字体"));
+});

@@ -48,6 +48,9 @@ const initialArtifacts: ArtifactView[] = [
   artifact("a2", "Module Output", 2),
   artifact("a3", "Task Spec", 2, "t1"),
   artifact("a4", "Merged Report", 1),
+  artifact("a5", "Direct Site", 1),
+  artifact("a6", "Legacy Gateway Site", 1),
+  artifact("a7", "Hidden Active", 1),
 ];
 
 const members: MemberView[] = [
@@ -221,11 +224,159 @@ const dedupMessage: MessageView = {
   updatedAt: at + 6,
 };
 
+const directMessage: MessageView = {
+  id: "m-direct",
+  conversationId: "group",
+  seq: 5,
+  kind: "message",
+  author: "agent",
+  agentId: "ada",
+  text: "Direct publish.",
+  thinking: "",
+  status: "done",
+  revision: 1,
+  mentions: [],
+  rootMessageId: null,
+  replyToId: null,
+  data: {
+    activity: [
+      {
+        id: "c5",
+        name: "publish_artifact",
+        input: { path: "dist", title: "Direct Site" },
+        status: "completed",
+        details: { artifactId: "a5", title: "Direct Site", version: 1 },
+      },
+    ],
+    process: [
+      { type: "tool", id: "c5" },
+      { type: "text", text: "Direct publish." },
+    ],
+  },
+  createdAt: at + 7,
+  updatedAt: at + 8,
+};
+
+const historicalGatewayMessage: MessageView = {
+  id: "m-hist-gateway",
+  conversationId: "group",
+  seq: 6,
+  kind: "message",
+  author: "agent",
+  agentId: "ada",
+  text: "Historical call_mcp_tool publish.",
+  thinking: "",
+  status: "done",
+  revision: 1,
+  mentions: [],
+  rootMessageId: null,
+  replyToId: null,
+  data: {
+    activity: [
+      {
+        id: "c6",
+        name: "call_mcp_tool",
+        input: {
+          ServerName: "eta",
+          ToolName: "publish_artifact",
+          Arguments: { path: "legacy", title: "Legacy Gateway Site" },
+        },
+        output:
+          'Published "Legacy Gateway Site" as artifact a6, version 1 (2 files). The user can preview, share and download it. To revise it, publish again with artifactId "a6".',
+        status: "completed",
+      },
+    ],
+    process: [
+      { type: "tool", id: "c6" },
+      { type: "text", text: "Historical call_mcp_tool publish." },
+    ],
+  },
+  createdAt: at + 9,
+  updatedAt: at + 10,
+};
+
+const activeWorkingMessage: MessageView = {
+  id: "m-active-working",
+  conversationId: "group",
+  seq: 7,
+  kind: "message",
+  author: "agent",
+  agentId: "ada",
+  text: "",
+  thinking: "",
+  status: "working",
+  revision: 1,
+  mentions: [],
+  rootMessageId: null,
+  replyToId: null,
+  data: {
+    activity: [
+      {
+        id: "c7",
+        name: "publish_artifact",
+        input: { path: "wip", title: "Hidden Active" },
+        status: "completed",
+        details: { artifactId: "a7", title: "Hidden Active", version: 1 },
+      },
+    ],
+    process: [{ type: "tool", id: "c7" }],
+    artifacts: [
+      {
+        id: "saved-a7",
+        artifactId: "a7",
+        title: "Hidden Active",
+        version: 1,
+      },
+    ],
+  },
+  createdAt: at + 11,
+  updatedAt: at + 12,
+};
+
+const activeQueuedMessage: MessageView = {
+  ...activeWorkingMessage,
+  id: "m-active-queued",
+  seq: 8,
+  status: "queued",
+  data: {
+    artifacts: [
+      {
+        id: "saved-a7-q",
+        artifactId: "a7",
+        title: "Hidden Active",
+        version: 1,
+      },
+    ],
+  },
+};
+
+const activeStoppingMessage: MessageView = {
+  ...activeWorkingMessage,
+  id: "m-active-stopping",
+  seq: 9,
+  status: "stopping",
+  data: {
+    artifacts: [
+      {
+        id: "saved-a7-s",
+        artifactId: "a7",
+        title: "Hidden Active",
+        version: 1,
+      },
+    ],
+  },
+};
+
 const messages = [
   esmrunMessage,
   esmrunandkeepMessage,
   taskResultMessage,
   dedupMessage,
+  directMessage,
+  historicalGatewayMessage,
+  activeWorkingMessage,
+  activeQueuedMessage,
+  activeStoppingMessage,
 ];
 
 function Fixture() {

@@ -1,4 +1,5 @@
 import type { ArtifactView } from "@eta/client-contracts";
+import type { PressEvent } from "nsh";
 import type { Layout } from "../../../components";
 import { View } from "nsh";
 import {
@@ -36,7 +37,7 @@ export function ArtifactToolbar(props: {
   onShare: () => void;
   onExport: () => void;
   onDownload: () => void;
-  onPreview: () => void;
+  onPreview: (event: PressEvent) => void;
   onClose: () => void;
 }) {
   const c = colors();

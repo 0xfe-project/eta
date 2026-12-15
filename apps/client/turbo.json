@@ -23,6 +23,10 @@
       // `scripts/nsh-client-args.ts` reads `CI` to pick `-j 1` on CI runners under
       // Turbo Strict Mode without splitting cache keys from local runs.
       "passThroughEnv": ["CI"],
+      // `nsh check` and `nsh test` both compile the nshm `describe` crates into
+      // `~/.nsh/target/describe`. Ordering `test` after `typecheck` avoids
+      // running those Cargo builds concurrently on a cold cache.
+      "dependsOn": ["$TURBO_EXTENDS$", "typecheck"],
       "inputs": [
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/.github/actions/setup-nsh/action.yml",

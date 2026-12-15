@@ -25,6 +25,7 @@
  * `TaskStatus` already mean the session's todo items.
  */
 import type { CallFrame } from "@eta/client-wire-proto";
+import type { RunPendingView } from "./background";
 import type { AttachmentView, MessageView } from "./product";
 
 /* ------------------------------------------------------------------ views */
@@ -117,6 +118,61 @@ export interface TaskActor {
   agentId: string | null;
 }
 
+/**
+ * What a `declarative`, `esm`, or `event` watch ran as.
+ */
+export type TaskWatchMode = "declarative" | "esm" | "event";
+
+/** Where a watch stands: waiting (`active`) or one of its endings. */
+export type TaskWatchStatus =
+  | "active"
+  | "woken"
+  | "timed_out"
+  | "failed"
+  | "cancelled";
+
+/** One state transition recorded by a watch. */
+export interface TaskWatchTransitionView {
+  from: string;
+  to: string;
+  label: string | null;
+  at: number;
+}
+
+/** One binding call (`Effect`) observed during the latest watch check. */
+export interface TaskWatchEffectView {
+  name: string;
+  status: "ok" | "failed" | "blocked" | "aborted";
+  ms: number;
+  detail: string;
+}
+
+/** Brief view of an active external wait (`wait_external`), carried on a board card. */
+export interface TaskWatchSummaryView {
+  id: string;
+  summary: string;
+  currentState: string;
+  phaseLabel: string | null;
+  nextCheckAt: number;
+  expiresAt: number;
+  consecutiveFailures: number;
+  lastError: string | null;
+}
+
+/** Full view of an external wait (`wait_external`), carried on a task's detail. */
+export interface TaskWatchDetailView extends TaskWatchSummaryView {
+  mode: TaskWatchMode;
+  status: TaskWatchStatus;
+  handoff: string;
+  history: TaskWatchTransitionView[];
+  lastEffects: TaskWatchEffectView[];
+  /** Brief summary of what the latest probe saw, if any. */
+  lastProbeSummary: string | null;
+  createdAt: number;
+  updatedAt: number;
+  finishedAt: number | null;
+}
+
 /** A task as the board lists it. */
 export interface BoardTaskView {
   id: string;
@@ -154,6 +210,16 @@ export interface BoardTaskView {
    * host.
    */
   runStartedAt?: number | null;
+  /**
+   * The work its live run has the runtime run in the background, with or without a turn going.
+   * Run state, beside the status and not instead of it. Absent with none, and from older hosts.
+   */
+  pending?: RunPendingView;
+  /**
+   * The active external wait (`wait_external`) this task is parked on, if any.
+   * Run state, beside the status and not instead of it. Absent with none, and from older hosts.
+   */
+  activeWatch?: TaskWatchSummaryView;
   /**
    * The tasks it waits for: its first run (and a rerun) starts only once every one is resolved.
    * Absent from a host older than dependencies, which is none.
@@ -325,6 +391,11 @@ export interface BoardTaskDetail extends BoardTaskView {
   children?: TaskRefView[];
   /** Its parent, the parent's parent and so on, the top first: a breadcrumb. */
   ancestors?: TaskRefView[];
+  /**
+   * The active (or latest) external wait (`wait_external`) detail for this task, if any.
+   * Absent when the task has no watch, and from older hosts.
+   */
+  watchDetail?: TaskWatchDetailView;
 }
 
 /**
@@ -342,7 +413,9 @@ export interface BoardTaskDetail extends BoardTaskView {
  * it in its own language from `data` (`dependencyEntry`); an entry written before that has its
  * words, in English, in `body`.
  * A `status` entry the system wrote because of a cancelled dependency has `reason:
- * "dependency_cancelled"`: only such a block is undone by the system.
+ * "dependency_cancelled"`: only such a block is undone by the system. One it wrote because the
+ * executor's run failed has `reason: "run_failed"`, with the run's `runId`, its `error`, and
+ * `retried` when an infrastructure failure was tried once more and failed again.
  * `parent` is on a task whose parent changed (`from`, `to`: task refs or null, and `deleted` when
  * the parent left because it was deleted); `subtask` on the parent (`action`: `added`, `removed`,
  * `deleted`, with the subtask as `taskId`, `number`, `title`; or `all_cancelled`). Like
@@ -640,6 +713,8 @@ export interface TaskListSections {
   list: BoardTaskView[];
   /** Archived tasks, the one archived last first. Absent from an older host. */
   archived?: BoardTaskView[];
+  /** Pending task drafts across all conversations, oldest first. Absent from an older host. */
+  drafts?: MessageView[];
   /** Absent from an older host. */
   settings?: TaskBoardSettings;
 }
@@ -752,7 +827,9 @@ export interface TaskUsageView {
 export const TASK_ACTIONS = [
   "create",
   "update",
+  "moveAnswer",
   "comment",
+  "commentRoute",
   "delete",
   "link",
   "confirmDraft",
@@ -771,6 +848,7 @@ export const TASK_ACTIONS = [
   "attach",
   "unattach",
   "attachment",
+  "cancelWatch",
 ] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
 
@@ -814,14 +892,102 @@ export interface TaskFields {
   status?: BoardTaskStatus;
 }
 
+/**
+ * What a change to a task does to its runs, said outright. A status move by itself starts and
+ * stops nothing (`done` and `cancelled` aside: they stop the task's runs). `start` starts the
+ * executor's work, or carries it on in its session when it ran before; a run already going or
+ * queued is left as it is. `stopRun` stops the task's runs that are going or queued, and what
+ * waits to wake one. Not both at once.
+ */
+export interface TaskRunChoices {
+  start?: boolean | undefined;
+  stopRun?: boolean | undefined;
+}
+
+/** One choice a move can take (`TaskRunChoices`). */
+export type TaskRunChoice = keyof TaskRunChoices;
+
+/**
+ * Why a move needs the user to choose:
+ * - `run_would_start`: no run is going and the task never ran; the move could start one.
+ * - `run_would_continue`: no run is going, the task ran before; the move could carry it on.
+ * - `run_going`: a run is starting or working.
+ * - `run_queued`: a run waits in the queue.
+ * - `background`: a run waits on work its runtime runs in the background.
+ * - `waiting`: comments wait to wake the executor.
+ */
+export type TaskMoveCause =
+  | "run_would_start"
+  | "run_would_continue"
+  | "run_going"
+  | "run_queued"
+  | "background"
+  | "waiting";
+
+/**
+ * The host's answer to "what does moving this task to that status do to its runs". A client asks
+ * before it moves a task and asks the user only when `ambiguous`, offering `choices`; the rule is
+ * the host's, so every client asks the same thing at the same moment. `stopsRuns` is a move that
+ * stops what is going by itself (`done`, `cancelled`), which is not a question: its `causes` name
+ * what it stops, for the client to say before it moves.
+ */
+export interface TaskMoveAnswer {
+  ambiguous: boolean;
+  choices: TaskRunChoice[];
+  causes: TaskMoveCause[];
+  stopsRuns: boolean;
+}
+
+/**
+ * Why a comment reaches an agent: it mentions nobody, so it goes to the task's executor; or it
+ * names the agent with an @mention. `none` is a comment that wakes nobody.
+ */
+export type TaskCommentReason = "executor" | "mention" | "none";
+
+/**
+ * Why a comment wakes nobody: `wake_off` (it was said with `wake: false`), `own_comment` (the only
+ * one it would go to is its author: nobody wakes themselves), `no_executor` (no agent works the
+ * task), `not_worked` (the task is in the backlog, done or cancelled, or has subtasks, so its
+ * executor is not woken), `budget` (agents' comments have woken agents `TASK_AGENT_WAKES` times
+ * since the user last commented; the user's next comment starts again).
+ */
+export type TaskCommentQuiet =
+  | "wake_off"
+  | "own_comment"
+  | "no_executor"
+  | "not_worked"
+  | "budget";
+
+/** How many times agents' comments on a task may wake agents between two of the user's comments. */
+export const TASK_AGENT_WAKES = 5;
+
+/**
+ * Who a comment would wake, and why: the same rule for the user and for agents. Without @ it goes
+ * to the executor; with @ only to the agents named (the executor too if it is one of them); an
+ * agent's own comment never wakes itself; `wake: false` wakes nobody. A run of the task that is
+ * going reads a comment meant for its lane whether or not it is woken by it.
+ */
+export interface TaskCommentRoute {
+  /** `none` when `recipients` is empty; else `mention` when the comment names agents, `executor` otherwise. */
+  reason: TaskCommentReason;
+  recipients: { agentId: string; reason: Exclude<TaskCommentReason, "none"> }[];
+  /** Set when `reason` is `none`. */
+  quiet?: TaskCommentQuiet;
+}
+
 export interface TaskArgs {
   /**
    * The user's own tasks, from the page's form: the call is the user pressing "Create", the
    * confirmation an agent's draft waits for (`confirmDraft`). Agents cannot make tasks this way.
    */
   create: CreateTasksArgs;
-  /** Moving a task to `done` or `cancelled` stops its runs. */
-  update: TaskFields & { taskId: string };
+  /**
+   * Moving a task to `done` or `cancelled` stops its runs. Any other move changes only the status
+   * unless `start` or `stopRun` says otherwise (`TaskRunChoices`); `moveAnswer` says when to ask.
+   */
+  update: TaskFields & TaskRunChoices & { taskId: string };
+  /** Whether moving the task to `status` needs the user to choose what happens to its runs. */
+  moveAnswer: { taskId: string; status: BoardTaskStatus };
   /**
    * A comment on a task is always read. A run of the task is going: it goes into that run's session
    * and steers it. None is going and the task is one an executor works on (`todo`, `in_progress`,
@@ -844,10 +1010,21 @@ export interface TaskArgs {
     /**
      * Agents the comment mentions (ids). Each that is not the executor is woken in a run of its own
      * on the task to answer in the thread; the comment wakes the executor only when it mentions the
-     * executor or nobody. Kept in the comment's `data.mentions`.
+     * executor or nobody (`TaskCommentRoute`). Kept in the comment's `data.mentions`, and the agents
+     * it woke in `data.wakes`.
      */
     mentions?: string[];
+    /**
+     * `false`: a note. It is recorded and wakes nobody (`quiet: "wake_off"`); a run of the
+     * executor that is going still reads it.
+     */
+    wake?: boolean;
   };
+  /**
+   * Who a draft comment would wake, and why (`TaskCommentRoute`), as `comment` with the same
+   * `mentions` and `wake` would route it now, for the user. Nothing is recorded.
+   */
+  commentRoute: { taskId: string; mentions?: string[]; wake?: boolean };
   /**
    * The task goes, and its activity with it; its cards stay in the timelines, marked deleted. A
    * task with a run going cannot be deleted.
@@ -930,11 +1107,20 @@ export interface TaskArgs {
   unattach: { taskId: string; attachmentId: string };
   /** Reads a picture a comment of the task carried, to show it on the timeline. */
   attachment: { taskId: string; attachmentId: string };
+  /** Cancel the task's active external wait (`wait_external`) and wake the executor. */
+  cancelWatch: { taskId: string };
 }
 export interface TaskResults {
   create: { tasks: BoardTaskDetail[] };
   update: { task: BoardTaskDetail };
-  comment: { task: BoardTaskDetail; activity: TaskActivityView };
+  moveAnswer: { answer: TaskMoveAnswer };
+  /** `route`: whom the comment went to and why (absent on a retry that returned the earlier comment). */
+  comment: {
+    task: BoardTaskDetail;
+    activity: TaskActivityView;
+    route?: TaskCommentRoute;
+  };
+  commentRoute: { route: TaskCommentRoute };
   delete: { taskId: string };
   link: { task: BoardTaskDetail };
   confirmDraft: { task: BoardTaskDetail; message: MessageView };
@@ -953,6 +1139,7 @@ export interface TaskResults {
   attach: { attachment: AttachmentView | null };
   unattach: { removed: boolean };
   attachment: { contentType: string; data: string };
+  cancelWatch: { task: BoardTaskDetail };
 }
 export type TaskCall = {
   [A in TaskAction]: Omit<CallFrame, "target" | "action" | "args"> & {

@@ -1,6 +1,6 @@
 /**
- * The step tools — create_step / list_steps / get_step / update_step (port of
- * eta-agent's `tools/tasks.ts`).
+ * The step tools — create_step / list_steps / get_step / update_step /
+ * delete_step (port of eta-agent's `tools/tasks.ts`).
  *
  * They are a thin surface over the kernel's task primitive: the ledger itself
  * (ids never reused, dependency edges kept even when they form a cycle, a
@@ -24,6 +24,7 @@ import type { TSchema } from "typebox";
 import type { HarnessTool, ToolResult } from "./tool";
 import { Type } from "typebox";
 import { renderCurrentSteps, STEP_UPDATE_SUCCESS } from "../prompts/tasks";
+import { toolError } from "./tool";
 
 export type { TaskStatus };
 
@@ -45,6 +46,7 @@ const createSchema = Type.Object({
 
 const listSchema = Type.Object({});
 const getSchema = Type.Object({ id: Type.String() });
+const deleteSchema = Type.Object({ id: Type.String() });
 
 const updateSchema = Type.Object({
   id: Type.String(),
@@ -61,7 +63,7 @@ const updateSchema = Type.Object({
   priority: prioritySchema,
 });
 
-/** The four step tools over a session's ledger. */
+/** The step tools over a session's ledger. */
 export function createStepTools(
   tasks: TaskService,
 ): HarnessTool<object | undefined, TSchema, unknown>[] {
@@ -151,6 +153,31 @@ export function createStepTools(
             },
           ],
           details: { task: result.task, warnings: result.warnings },
+        };
+      },
+    },
+    {
+      name: "delete_step",
+      label: "delete_step",
+      description:
+        "Remove a step from your plan for good, e.g. one added by mistake. Steps that waited on it stop waiting on it. To give up on a step but keep it on the list, cancel it with update_step instead.",
+      parameters: deleteSchema,
+      execute(args: { id: string }): ToolResult<unknown> {
+        // Removal, and the pruning of other steps' edges to it, is the kernel's: one place keeps
+        // the ledger consistent, whichever surface asked.
+        const task = tasks.get(args.id);
+        if (task === undefined) return toolError(`No step ${args.id}.`);
+        tasks.remove(args.id);
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Deleted ${args.id}. ${STEP_UPDATE_SUCCESS}`,
+            },
+          ],
+          // The list as it now stands: a UI showing this call shows the plan without the step,
+          // not the removed step as if it were still in it.
+          details: { removed: task, tasks: tasks.list() },
         };
       },
     },

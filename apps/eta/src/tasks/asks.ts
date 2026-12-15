@@ -19,22 +19,30 @@
  */
 import type { InboxResponse, InteractionView } from "@eta/client-contracts";
 import type { AgentStore } from "../agents/store";
+import type { Engine } from "../conversations/engine";
+import type { ConversationStore } from "../conversations/store";
+import type { Timeline } from "../conversations/timeline";
 import type { Inbox } from "../inbox/inbox";
 import type { TaskBoard } from "./board";
 import type { TaskRunner } from "./runner";
 import type { TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
+import { GROUP_WAKE_BUDGET, groupWakesSpent, linkedGroup } from "./group-wake";
 import { executorOf } from "./store";
 
 /** How long the maker has before the question goes to the user. */
 const ASK_OWNER_TIMEOUT_MS = 10 * 60_000;
 
 export interface TaskAsksDeps {
-  tasks: Pick<TaskStore, "get">;
+  tasks: Pick<TaskStore, "get" | "activity">;
+  timeline: Pick<Timeline, "countTaskWakes">;
   runs: Pick<TaskRunStore, "bySession">;
   agents: Pick<AgentStore, "get">;
   board: Pick<TaskBoard, "comment">;
   runner: Pick<TaskRunner, "consult">;
+  /** When present, tasks linked to a group wake the maker inside its group session instead of an isolated consult lane. */
+  conversations?: Pick<ConversationStore, "get" | "participants"> | undefined;
+  engine?: Pick<Engine, "postFrom"> | undefined;
   inbox: Pick<Inbox, "get">;
   /** Hand an answer to the session that asked: the path every Inbox answer takes. */
   answer: (
@@ -89,11 +97,77 @@ export class TaskAsks {
     );
     timer.unref?.();
     this.#timers.set(interaction.id, timer);
+    // Prefer waking the maker inside the task's currently linked group so it can
+    // judge using the group's full conversation history. Fall back to an isolated
+    // task consult run when there is no linked group or the maker left the group.
+    const result = this.#wakeInGroup(route.task, route.makerId, interaction);
+    if (result === "woken") return;
+    if (result === "exhausted") {
+      this.#send(interaction, route.task, {
+        kind: "system",
+        why: "the task has used its automatic group wake budget",
+      });
+      return;
+    }
     this.#deps.runner.consult(
       route.task.id,
       route.makerId,
       this.#brief(route.task, interaction),
     );
+  }
+
+  #wakeInGroup(
+    task: TaskRecord,
+    makerId: string,
+    interaction: InteractionView,
+  ): "woken" | "unavailable" | "exhausted" {
+    const { conversations, engine } = this.#deps;
+    if (conversations === undefined || engine === undefined)
+      return "unavailable";
+    const group = linkedGroup(task, conversations);
+    if (group === undefined) return "unavailable";
+    if (groupWakesSpent(this.#deps, task.id, group.id) >= GROUP_WAKE_BUDGET)
+      return "exhausted";
+    const inGroup = conversations
+      .participants(group.id)
+      .some((member) => member.agentId === makerId);
+    if (!inGroup) return "unavailable";
+    const executorId = executorOf(task);
+    if (executorId === null) return "unavailable";
+    const makerName = this.#deps.agents.get(makerId)?.name;
+    const minutes = Math.max(1, Math.round(this.#timeoutMs / 60_000));
+    const text = [
+      `#${task.number} ${task.title} — question for the user (id ${interaction.id})`,
+      interaction.prompt,
+      ...(interaction.options.length === 0
+        ? []
+        : [
+            `Options${interaction.multi ? " (more than one may be chosen)" : ""}:\n${interaction.options.map((option) => `- ${option}`).join("\n")}`,
+          ]),
+      `If not answered or escalated within ${minutes} min, this goes to the user's Inbox.`,
+      ...(makerName === undefined ? [] : [`@${makerName}`]),
+    ].join("\n\n");
+    try {
+      const { woke } = engine.postFrom({
+        conversationId: group.id,
+        agentId: executorId,
+        text,
+        mentions: [makerId],
+        wake: [makerId],
+        wokeData: { taskWake: task.id },
+        data: {
+          event: "task_ask",
+          taskId: task.id,
+          interactionId: interaction.id,
+        },
+      });
+      return woke.includes(makerId) ? "woken" : "unavailable";
+    } catch (error) {
+      this.#deps.warn(
+        `[eta] could not wake task maker in linked group ${group.id}; falling back to task consult: ${String(error)}`,
+      );
+      return "unavailable";
+    }
   }
 
   /** The maker answers for the user; the answer and its basis go on the task's timeline. */

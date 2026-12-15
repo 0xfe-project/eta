@@ -112,7 +112,7 @@ interface PendingCall {
   output?: string;
   /** The steps the runtime's subagent took inside this call, deeper subagents flattened in. */
   children: OarChildStep[];
-  /** The runtime's MCP gateway tool this host tool was called through (Grok's `use_tool`). */
+  /** The runtime's MCP gateway tool this call was called through (e.g. Grok's `use_tool`, Antigravity's `call_mcp_tool`). */
   via?: string;
   /** Whether this call targets an `eta` host tool directly (not through a gateway). */
   host?: boolean;
@@ -243,6 +243,8 @@ export class Translator {
   readonly #pending = new Map<string, PendingCall>();
   /** The root call each runtime task belongs to, until that call's result is written. */
   readonly #tasks = new Map<string, string>();
+  /** Subagent calls started through an MCP gateway, keyed by child callId. */
+  readonly #childVia = new Map<string, string>();
   /** The running total the last message was charged up to. */
   #charged: TokenTotals | undefined;
   /** The running total the runtime reported last. */
@@ -421,6 +423,7 @@ export class Translator {
   finish(outcome: "completed" | "aborted" | "failed", error?: string): void {
     this.#claude?.reset();
     this.#claudeUsage = undefined;
+    this.#childVia.clear();
     if (!this.#open && (this.#reported || !this.#hadMessage))
       this.#target.emit("usage:detached", { usage: this.#takeUsage() });
     this.#hadMessage = false;
@@ -620,13 +623,27 @@ export class Translator {
   #callInput(callId: string, input: string): void {
     const pending = this.#pending.get(callId);
     const raw = argumentsOf(input);
+    const via =
+      pending === undefined || pending.host === true
+        ? undefined
+        : (pending.via ?? pending.name);
+    const gateway =
+      via === undefined ? undefined : this.#calls.gateway(via, raw);
     const args =
-      pending?.via !== undefined
-        ? (this.#calls.gateway(pending.via, raw)?.args ?? pending.args)
-        : pending?.host === true
-          ? this.#calls.normalizeArgs(raw)
-          : raw;
-    if (pending !== undefined) pending.args = args;
+      gateway !== undefined
+        ? gateway.args
+        : pending?.via !== undefined
+          ? pending.args
+          : pending?.host === true
+            ? this.#calls.normalizeArgs(raw)
+            : raw;
+    if (pending !== undefined) {
+      if (gateway !== undefined) {
+        pending.via ??= via;
+        pending.name = gateway.name;
+      }
+      pending.args = args;
+    }
     const open = this.#open;
     const index = this.#callIndex(callId);
     if (open === undefined || index < 0) return;
@@ -634,6 +651,7 @@ export class Translator {
       Block,
       { type: "toolCall" }
     >;
+    if (gateway !== undefined) block.name = gateway.name;
     block.arguments = args;
     this.#update({
       type: "toolcall_end",
@@ -789,13 +807,22 @@ export class Translator {
     };
     switch (event.kind) {
       case "tool_call_started": {
+        const gateway = this.#calls.gateway(
+          event.tool,
+          argumentsOf(event.input),
+        );
+        if (gateway !== undefined) this.#childVia.set(event.callId, event.tool);
         const name =
-          this.#calls.hostTool(event.callId, event.tool) ?? event.tool;
+          gateway?.name ??
+          this.#calls.hostTool(event.callId, event.tool) ??
+          event.tool;
+        const input =
+          gateway !== undefined ? JSON.stringify(gateway.args) : event.input;
         add({
           kind: "tool",
           id: event.callId,
           name,
-          ...(event.input === undefined ? {} : { input: event.input }),
+          ...(input === undefined ? {} : { input }),
           status: "running",
         });
         this.#target.emit("tool:update", {
@@ -807,7 +834,7 @@ export class Translator {
             content: [
               {
                 type: "text",
-                text: `→ ${name}${event.input === undefined ? "" : ` ${event.input}`}`,
+                text: `→ ${name}${input === undefined ? "" : ` ${input}`}`,
               },
             ],
           },
@@ -816,7 +843,17 @@ export class Translator {
       }
       case "tool_call_input": {
         const step = toolStep(event.callId);
-        if (step !== undefined) step.input = event.input;
+        if (step !== undefined) {
+          const via = this.#childVia.get(event.callId) ?? step.name;
+          const gateway = this.#calls.gateway(via, argumentsOf(event.input));
+          if (gateway !== undefined) {
+            this.#childVia.set(event.callId, via);
+            step.name = gateway.name;
+            step.input = JSON.stringify(gateway.args);
+          } else {
+            step.input = event.input;
+          }
+        }
         break;
       }
       case "tool_call_input_delta": {
@@ -827,6 +864,7 @@ export class Translator {
       }
       case "tool_call_ended": {
         const step = toolStep(event.callId);
+        this.#childVia.delete(event.callId);
         if (step === undefined) break;
         // A subagent's call to a host tool spends its answer; a step has no details to put it on.
         this.#calls.take(

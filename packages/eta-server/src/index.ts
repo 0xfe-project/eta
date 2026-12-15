@@ -63,6 +63,7 @@ export {
   SessionManager,
   type SessionManagerOptions,
   type SessionMcpWiring,
+  type SessionPending,
 } from "./manager";
 export { MemorySessionStore } from "./memory-store";
 export {
@@ -134,6 +135,7 @@ export {
   ProviderConfigStore,
   type ProviderConfigStoreOptions,
 } from "./providers/store";
+export type { WebSearchSecretConfig } from "./providers/store";
 export { redactionMiddleware } from "./redact";
 export {
   type OpContext,
@@ -216,6 +218,12 @@ export {
   type WireServer,
   type WireServerOptions,
 } from "./transport";
+export {
+  createEtaTrpcHandler,
+  createEtaTrpcRouter,
+  type EtaAppRouter,
+  type EtaTrpcContext,
+} from "./trpc";
 
 export {
   type FrameSink,

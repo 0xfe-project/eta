@@ -23,6 +23,7 @@ import { crashReportOf } from "../src/diagnostics/crash-report";
 import { transportEntry } from "../src/diagnostics/events";
 import { stallOf } from "../src/diagnostics/pulse";
 import { DiagnosticsStore, openDiagnostics } from "../src/diagnostics/store";
+import { runTracer } from "../src/diagnostics/tracer";
 import { loadSecretKey } from "../src/secret";
 import { connect, until } from "./support/client";
 import { tempDir, testHost } from "./support/host";
@@ -616,18 +617,11 @@ describe("over the wire", () => {
   });
 
   /** The entry of a connection that closed with `code`, the event loop last held as `blocked` says. */
-  const closedWith = (code: number, blocked?: Blocked, now = 100_000) =>
+  const closedWith = (code: number, blocked?: Blocked, durationMs = 60_000) =>
     transportEntry(
-      {
-        kind: "closed",
-        socket: 1,
-        code,
-        reason: "",
-        durationMs: 60_000,
-        clients: 0,
-      },
+      { kind: "closed", socket: 1, code, reason: "", durationMs, clients: 0 },
       blocked,
-      now,
+      100_000,
     );
 
   it("a close after the event loop was held longer than a client waits is a warning that says so", () => {
@@ -641,6 +635,12 @@ describe("over the wire", () => {
   it("a close after a short hold, or long after a long one, is not put down to it", () => {
     expect(closedWith(1005, { at: 95_000, lateMs: 3000 }).level).toBe("info");
     expect(closedWith(1005, { at: 10_000, lateMs: 12_300 }).level).toBe("info");
+  });
+
+  it("a close of a connection made after the hold is not put down to it", () => {
+    expect(closedWith(1005, { at: 95_000, lateMs: 12_300 }, 2100).level).toBe(
+      "info",
+    );
   });
 
   it("a connection that ended without saying so is no problem, and one closed for breaking a rule is", () => {
@@ -734,7 +734,7 @@ describe("a run", () => {
     expect(tool.attributes["error.type"]).toBe("unknown_tool");
   });
 
-  it("counts the wait for a model's answer as the model's", async () => {
+  it("counts the wait for a model's answer as the model's, and says how long its first words took", async () => {
     const answered = Promise.withResolvers<void>();
     const asked = Promise.withResolvers<void>();
     const { models } = scriptedModels(async () => {
@@ -756,6 +756,59 @@ describe("a run", () => {
     const model = spans.find((span) => span.kind === "model")!;
     expect(model.startedAt).toBeLessThanOrEqual(waited);
     expect(model.endedAt).toBeGreaterThan(waited + 20);
+    expect(
+      model.attributes["gen_ai.response.time_to_first_chunk"],
+    ).toBeGreaterThanOrEqual(0.02);
+  });
+
+  it("says when a model's answer began, and how fast it came, apart from the tools after it", async () => {
+    const store = new DiagnosticsStore(":memory:");
+    const listeners = new Map<string, (payload: never) => void>();
+    let clock = 0;
+    const hooks = runTracer(store, () => clock);
+    await hooks.sessionAttach!({
+      meta: { id: "eta-s1" },
+      session: {
+        kernel: {
+          ctx: {
+            on: (name: string, listener: (payload: never) => void) => {
+              listeners.set(name, listener);
+              return () => true;
+            },
+          },
+        },
+      },
+    } as unknown as Parameters<NonNullable<typeof hooks.sessionAttach>>[0]);
+    const emit = (name: string, payload: object) =>
+      listeners.get(name)!(payload as never);
+    emit("turn:run-start", { runId: "r", startedAt: 0 });
+    emit("turn:start", { runId: "r", turnId: "t" });
+    clock = 500;
+    emit("message:update", { runId: "r", turnId: "t" });
+    clock = 1500;
+    emit("message:update", { runId: "r", turnId: "t" });
+    clock = 9000;
+    emit("turn:end", {
+      runId: "r",
+      turnId: "t",
+      message: { model: "m", provider: "p", stopReason: "toolUse" },
+      usage: { input: 1, output: 100, cacheRead: 0, cacheWrite: 0 },
+    });
+    emit("turn:run-end", {
+      runId: "r",
+      turns: 1,
+      endedAt: 9000,
+      status: "completed",
+    });
+    const run = store.runs({}).runs[0]!;
+    expect(run.sessionId).toBe("eta-s1");
+    const model = store
+      .trace(run.traceId)
+      .spans.find((span) => span.kind === "model")!;
+    expect(model.attributes).toMatchObject({
+      "gen_ai.response.time_to_first_chunk": 0.5,
+      "eta.response.output_tokens_per_second": 100,
+    });
   });
 
   it("that fails is an error in the log, tied to the run", async () => {
@@ -774,7 +827,11 @@ describe("a run", () => {
     expect(run!.status).toBe("failed");
     const { logs, spans } = store.trace(run!.traceId);
     expect(logs).toMatchObject([
-      { level: "error", source: "run", attributes: { agent: ada.id } },
+      {
+        level: "error",
+        source: "run",
+        attributes: { "gen_ai.agent.id": ada.id },
+      },
     ]);
     const asked = spans.filter((span) => span.kind === "model");
     expect(asked.length).toBeGreaterThan(0);
@@ -920,7 +977,7 @@ describe("the export", () => {
       endedAt: 1250,
       ok: true,
       attributes: {
-        "gen_ai.conversation.id": "s1",
+        "session.id": "s1",
         "eta.session.title": "my private plans",
       },
     });
@@ -1084,15 +1141,23 @@ describe("the export", () => {
 
 describe("the pulse", () => {
   it.each([
-    // late, processor time, what is said
-    [1500, 1400, undefined],
-    [3000, 2900, "blocked for 3.0 s"],
-    [8000, 100, undefined],
-    [3_600_000, 50, "did not run for 3600.0 s"],
-  ])("a tick %d ms late on %d ms of processor: %s", (late, cpu, said) => {
-    expect(stallOf(late, cpu)?.message ?? "").toContain(said ?? "");
-    expect(stallOf(late, cpu) === undefined).toBe(said === undefined);
-  });
+    // late, processor time, what the second thread counted, what is said
+    [1500, 1400, 3, undefined],
+    [3000, 2900, 6, "blocked for 3.0 s"],
+    // Waiting on a disk: no processor time, and the process ran all the while.
+    [111_500, 900, 220, "blocked for 111.5 s"],
+    [8000, 100, 1, undefined],
+    [3_600_000, 50, 2, "did not run for 3600.0 s"],
+    // Without the second thread the processor time is all there is to go by.
+    [3000, 2900, undefined, "blocked for 3.0 s"],
+    [111_500, 900, undefined, "did not run for 111.5 s"],
+  ])(
+    "a tick %d ms late on %d ms of processor and %s counted: %s",
+    (late, cpu, beats, said) => {
+      expect(stallOf(late, cpu, beats)?.message ?? "").toContain(said ?? "");
+      expect(stallOf(late, cpu, beats) === undefined).toBe(said === undefined);
+    },
+  );
 });
 
 describe("a crash report", () => {

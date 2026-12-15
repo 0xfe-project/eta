@@ -5,9 +5,15 @@ import type {
   MessageView,
   PromptImage,
   RunFailureView,
+  RunOutcome,
+  RunPendingView,
+  RuntimeRelease,
   TaskActivityView,
   TaskActor,
+  TaskCommentRoute,
   TaskQueueReason,
+  TaskWatchDetailView,
+  TaskWatchSummaryView,
 } from "@eta/client-contracts";
 import type { SshTransport } from "@eta/ssh";
 /**
@@ -30,21 +36,31 @@ import type { SshTransport } from "@eta/ssh";
  *   `waitsForDeps`). Whether they are resolved is the graph's answer (`graph.ts`), asked through the
  *   board; a comment's wake and a mentioned agent's answer do not wait for them.
  * - **A run ends with `finish_task`.** The executor calls it to say what it did: the task moves to
- *   review (or `blocked`), its summary is a comment, and the same words are posted in the
- *   conversation the task came from, as the agent. A run that goes quiet without it is reminded
- *   once, then fails.
+ *   review (or `blocked`), its summary is a comment, and the same words are posted in the task's
+ *   linked group (else the conversation it came from), as the agent. There the result @-mentions
+ *   the maker (with `tasks.reactToResults` on) and the members `notify` names, who wake in the
+ *   group with its history, within the task's group wake budget (`group-wake.ts`). A run that goes
+ *   quiet without it is reminded once, then fails.
  * - **A comment is always read.** A run that is going gets it as a user message and carries on;
  *   between two turns it waits in the run and goes in with the next. With no run going the comment
  *   is a prompt: it wakes the executor with another run, in the session the task already has, so it
  *   carries on from what it did rather than learning the project again. A task that is not worked
  *   on any more (`backlog`, `done`, `cancelled`) only records the comment.
- * - **Mentions.** A user's comment can mention other agents. Each is woken in a run of its own on
- *   the task (its lane: `agentId` on the run), in a session of its own that it carries on the next
- *   time it is mentioned; it reads the task and the work, answers in the thread and is done — it
- *   does not take the task over or move it. Its answer reaches the executor if a run of it is going,
- *   and wakes nobody. A comment that mentions only others does not wake the executor either.
+ * - **Comments are speech** (the board's `routeComment`), the same for the user and for agents.
+ *   Without @ a comment goes to the executor; with @ it goes only to the agents it mentions. Each
+ *   mentioned agent is woken in a run of its own on the task (its lane: `agentId` on the run), in a
+ *   session of its own that it carries on the next time it is mentioned; it reads the task and the
+ *   work, answers in the thread and is done — it does not take the task over or move it. An agent's
+ *   own comment never wakes itself, `wake: false` wakes nobody, and agents' comments wake agents a
+ *   bounded number of times between two of the user's.
  * - **Stopping.** Interrupting a run stops its session; so does moving the task to done or
  *   cancelled. A restart ends the runs it interrupted as failures that say so; queued runs wait.
+ *   A run that was only waiting on its runtime's background work when the host went ends as
+ *   completed, with a note: the work died with the host, and the session's next prompt tells the
+ *   agent so (`lostBackgroundNote`), so a comment picks the task up again.
+ * - **Background work.** A turn that ends with work left running in the background (a long build)
+ *   does not end the run, the executor's or a mentioned agent's: it waits for the turn the runtime
+ *   opens itself when that work ends, at most an hour. A comment or a stop ends the wait.
  * - **The worktree stays.** What a run left in its worktree is the work under review, and the next
  *   run of the task finds it again.
  *
@@ -59,15 +75,21 @@ import type {
   AttachmentStore,
 } from "../conversations/attachments";
 import type { RunHooks, RunInfo } from "../conversations/engine";
-import type { SessionHandle } from "../conversations/places";
+import type { Backgrounded, SessionHandle } from "../conversations/places";
 import type { ConversationStore } from "../conversations/store";
 import type { Timeline } from "../conversations/timeline";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
-import type { TaskBoard, TaskRuns } from "./board";
+import type { TaskBoard, TaskRuns, TaskRunState } from "./board";
 import type { RunRecord, TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
 import type { TaskUsageStore } from "./usage";
+import type { EventCheck, EventWatch, EventWatchReader } from "./watch-event";
+import type { EsmWatchDryRun } from "./watch-realm";
+import type { WatchEnding, WatchSchedulerProbe } from "./watch-scheduler";
+import type { TaskWatchRecord, TaskWatchStore } from "./watch-store";
+import type { WatchDryRun } from "./watch-tree";
+import type { Undelivered } from "./workspace";
 import { homedir } from "node:os";
 import { isExternalRuntime } from "@eta/client-contracts";
 import { LinkError } from "@eta/daemon";
@@ -75,9 +97,32 @@ import { shellQuote } from "@eta/ssh";
 import { externalAgentProjectError } from "../agents/bounds";
 import { explainRunError } from "../agents/model";
 import { mentionKey, sessionKeyOf, taskKey } from "../session-owner";
+import {
+  GROUP_WAKE_BUDGET,
+  groupMembersNamed,
+  groupWakesSpent,
+  linkedGroup,
+} from "./group-wake";
 import { workable } from "./status";
 import { executorOf } from "./store";
-import { prepareWorktree, removeWorktree } from "./workspace";
+import {
+  checkEventWatch,
+  EVENT_WAITING,
+  eventSummaryOf,
+  eventWatchOf,
+  isEventWatchInput,
+  metPatch,
+  onTimeoutOf,
+  repliesSeen,
+  replyMatches,
+  replyOfComment,
+  validateEventWatch,
+} from "./watch-event";
+import { dryRunEsmWatch, fitWatchExtract } from "./watch-realm";
+import { machineOfWatch } from "./watch-scheduler";
+import { TaskWatchError } from "./watch-store";
+import { dryRunWatch } from "./watch-tree";
+import { prepareWorktree, removeWorktree, undelivered } from "./workspace";
 
 /**
  * What a run says when the agent that is to execute the task is not in the registry. It names the
@@ -100,6 +145,28 @@ const capitalized = (text: string): string =>
 
 /** What a run says when the process died under it. */
 const RUN_RESTART_TEXT = "The server restarted before this run finished.";
+
+/** What a run that was waiting on background work says when the host stopped under it. */
+const RUN_RESTART_BACKGROUND_TEXT =
+  "The server restarted while this run waited on work running in the background. That work was " +
+  "lost; the agent is told so the next time it is woken, and reruns it if it is still needed.";
+
+/**
+ * The failures that are the infrastructure's and not the work's: the host restarted, the link to
+ * the machine was lost or a call over it timed out, the request never reached the model. Such a
+ * run is tried once more, carrying on in its session; anything else (the model, its credentials
+ * or quota, the configuration, a run that stopped without reporting) blocks the task at once.
+ */
+const INFRA_FAILURES: ReadonlySet<string> = new Set([
+  "restart",
+  "link_lost",
+  "dispatch_timeout",
+  "network",
+]);
+
+const isInfraFailure = (run: RunRecord): boolean =>
+  (run.errorCode !== null && INFRA_FAILURES.has(run.errorCode)) ||
+  run.error === RUN_RESTART_TEXT;
 
 export interface TaskRunnerDeps {
   board: TaskBoard;
@@ -125,6 +192,27 @@ export interface TaskRunnerDeps {
       /** The machine the task's project is on, when the session is made on another one. */
       awayFrom?: MachineRecord | undefined;
     }) => Promise<SessionHandle>;
+    /**
+     * Write a message in an agent's name into a conversation, waking `wake` of the members it
+     * names there (`Engine.postFrom`): how a task's result reaches its group.
+     */
+    postFrom: (input: {
+      conversationId: string;
+      agentId: string;
+      text: string;
+      mentions: readonly string[];
+      wake: readonly string[];
+      data: Record<string, unknown>;
+      wokeData?: Record<string, unknown> | undefined;
+    }) => { message: MessageView; woke: string[] };
+    /**
+     * Let a session's idle runtime process go, keeping the session (`SessionPlace.release`): what
+     * a run that parked on an external wait does once its slot is free. Absent, nothing is let go.
+     */
+    releaseSession?: (
+      sessionId: string,
+      machine: MachineRecord,
+    ) => Promise<RuntimeRelease>;
     /**
      * Files that came with a comment, as a session takes them: where it can open them (a line for
      * each), the images among them as image input when its model takes them, and whether there
@@ -161,6 +249,211 @@ export interface TaskRunnerDeps {
   reactToResults?: (() => boolean) | undefined;
   /** Captain makes tasks too, and its results are its own: it is never woken here. */
   isCaptain?: ((agentId: string) => boolean) | undefined;
+  /** External waits (`wait_external`, #1285): where they are kept, how they probe, who checks them. */
+  watches?:
+    | {
+        store: TaskWatchStore;
+        probe: WatchSchedulerProbe;
+        /** A watch was made: the scheduler looks at when the next one is due. */
+        poke: () => void;
+        /** What an event watch (`mode: "event"`) reads of the board. Absent: none are kept. */
+        events?: EventWatchReader | undefined;
+        now?: () => number;
+      }
+    | undefined;
+}
+
+/** What `wait_external` asks for: the machine to wait on, and in a line what it waits for. */
+export interface ParkRequest {
+  watch: unknown;
+  summary: string;
+}
+
+type AnyWatchDryRun = WatchDryRun | EsmWatchDryRun;
+
+/** What came of `wait_external`. */
+export type ParkOutcome =
+  /** The runtime still runs work in the background: that is not an external wait. */
+  | { kind: "background"; pending: number }
+  /** The machine does not check, or its first probe got no answer: nothing was kept. */
+  | { kind: "invalid"; dryRun: Extract<AnyWatchDryRun, { ok: false }> }
+  /** The first probe already reached a state that wakes: nothing to wait for. */
+  | { kind: "ready"; dryRun: Extract<AnyWatchDryRun, { ok: true }> }
+  /** An event watch that does not check: nothing was kept. */
+  | { kind: "event_invalid"; errors: { path: string; message: string }[] }
+  /** An event watch whose condition is already met: nothing to wait for. */
+  | { kind: "event_ready"; check: Extract<EventCheck, { kind: "checked" }> }
+  /** Waits that only timed out, with nothing seen or committed between, ran out: the task is blocked. */
+  | { kind: "blocked"; timeouts: number }
+  /** The watch is kept, and the run ends with this turn. */
+  | {
+      kind: "parked";
+      watch: TaskWatchRecord;
+      /** What the static check let through but finds odd. */
+      warnings: string[];
+    };
+
+/**
+ * Timeout-only wakes in a row (nothing seen, nothing committed between them) after which another
+ * `wait_external` blocks the task instead of waiting again.
+ */
+const WATCH_SELF_WAKE_LIMIT = 3;
+
+/** The most of a check's answer a wake message carries. */
+const WAKE_DATA_CHARS = 6000;
+
+const clock = (at: number): string => new Date(at).toISOString();
+
+/** The last answer a watch got, as a wake message shows it. */
+function seenOf(watch: TaskWatchRecord): string {
+  const data = watch.lastResult?.data;
+  if (data === undefined || data === null) return "(no check got an answer)";
+  let json = JSON.stringify(data, null, 2);
+  if (json.length > WAKE_DATA_CHARS)
+    json = `${json.slice(0, WAKE_DATA_CHARS)}\n… (cut)`;
+  return `\`\`\`json\n${json}\n\`\`\``;
+}
+
+/** Where a watch went, oldest first, as a list. */
+function trailOf(watch: TaskWatchRecord, initial: string): string {
+  return [
+    `- ${clock(watch.createdAt)}: waiting from "${initial}"`,
+    ...watch.history.map(
+      (move) =>
+        `- ${clock(move.at)}: ${move.from} → ${move.to}${move.label === null ? "" : ` (${move.label})`}`,
+    ),
+    `- now: "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}`,
+  ].join("\n");
+}
+
+/**
+ * What the executor is told when its wait ends: why it ended, what it waited on, the states it
+ * went through, what the last check saw, and the handoff it left itself.
+ */
+function wakeMessageOf(
+  task: { number: number },
+  watch: TaskWatchRecord,
+  end: TaskWatchRecord["status"],
+  /** Comments the wait held back (a reply wait's, from others than it waited for). */
+  held: readonly string[] = [],
+): string {
+  let initial = watch.currentState;
+  try {
+    initial =
+      watch.mode === "event" ? EVENT_WAITING : machineOfWatch(watch).initial;
+  } catch {
+    // A machine that no longer reads still has its row to tell from.
+  }
+  const why =
+    end === "woken"
+      ? watch.mode === "event"
+        ? `what you waited for happened${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}`
+        : `it reached "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}, a state you said to wake on`
+      : end === "timed_out"
+        ? `it ran out of time (${clock(watch.expiresAt)}) while still in "${watch.currentState}"`
+        : end === "failed"
+          ? `ALERT: its checks failed ${watch.consecutiveFailures} times in a row, so the host stopped checking. Last error: ${watch.lastError ?? "unknown"}`
+          : watch.lastError === "Cancelled by the user."
+            ? "the user cancelled the wait"
+            : "a comment on the task ended it (the comment is below)";
+  return [
+    `Your external wait on task #${task.number} is over: ${why}.`,
+    `## What you waited on\n\n${watch.summary}`,
+    `## State trail\n\n${trailOf(watch, initial)}`,
+    `## What the last check saw\n\n${seenOf(watch)}`,
+    held.length === 0
+      ? undefined
+      : `## Also said on the task while you waited\n\n${held.join("\n\n")}`,
+    watch.handoff.trim() === ""
+      ? undefined
+      : `## Your handoff\n\n${watch.handoff.trim()}`,
+    "## Carrying on\n\nThis is the same session and the same workspace. Act on what the wait found. To wait again, call wait_external again; when the task is done, or you need the user, call finish_task.",
+  ]
+    .filter((part) => part !== undefined)
+    .join("\n\n");
+}
+
+function probeSummaryOf(watch: TaskWatchRecord): string | null {
+  const result = watch.lastResult;
+  if (result === null) return watch.lastError;
+  if (result.ok === false) {
+    return typeof result.error === "string"
+      ? result.error
+      : (watch.lastError ?? "Probe failed");
+  }
+  const adapter = result.adapter;
+  const data = result.data as Record<string, unknown> | null | undefined;
+  if (adapter === "github_pr" && data && typeof data === "object") {
+    const number = data.number;
+    const state = data.state;
+    const mergeable = data.mergeable;
+    const mergeableState =
+      typeof data.mergeableState === "string" && data.mergeableState !== ""
+        ? data.mergeableState
+        : null;
+    const mergeStatus =
+      mergeable === false || mergeableState === "dirty"
+        ? `conflict (${mergeableState ?? "dirty"})`
+        : mergeableState !== null
+          ? mergeableState
+          : typeof mergeable === "boolean"
+            ? mergeable
+              ? "mergeable"
+              : "conflict"
+            : null;
+    const summary = data.summary as Record<string, number> | undefined;
+    const checks = summary
+      ? [
+          summary.pass ? `${summary.pass} pass` : undefined,
+          summary.fail ? `${summary.fail} fail` : undefined,
+          summary.pending ? `${summary.pending} pending` : undefined,
+        ]
+          .filter(Boolean)
+          .join(", ")
+      : "";
+    return `PR #${number} (${state})${mergeStatus ? ` · ${mergeStatus}` : ""}${checks ? ` · ${checks}` : ""}`;
+  }
+  if (adapter === "http" && data && typeof data === "object") {
+    return `HTTP ${data.status} ${data.url}`;
+  }
+  if (data !== undefined && data !== null) {
+    const text = JSON.stringify(data);
+    return text.length > 200 ? `${text.slice(0, 200)}…` : text;
+  }
+  return watch.lastError;
+}
+
+function watchSummaryOf(watch: TaskWatchRecord): TaskWatchSummaryView {
+  return {
+    id: watch.id,
+    summary: watch.summary,
+    currentState: watch.currentState,
+    phaseLabel: watch.phaseLabel,
+    nextCheckAt: watch.nextCheckAt,
+    expiresAt: watch.expiresAt,
+    consecutiveFailures: watch.consecutiveFailures,
+    lastError: watch.lastError,
+  };
+}
+
+function watchDetailOf(watch: TaskWatchRecord): TaskWatchDetailView {
+  return {
+    ...watchSummaryOf(watch),
+    mode: watch.mode,
+    status: watch.status,
+    handoff: watch.handoff,
+    history: watch.history.map((move) => ({ ...move })),
+    lastEffects: watch.lastEffects.map((effect) => ({
+      name: effect.name,
+      status: effect.status,
+      ms: effect.ms,
+      detail: effect.detail,
+    })),
+    lastProbeSummary: probeSummaryOf(watch),
+    createdAt: watch.createdAt,
+    updatedAt: watch.updatedAt,
+    finishedAt: watch.finishedAt,
+  };
 }
 
 /** What `finish_task` is told. */
@@ -168,6 +461,8 @@ export interface Submission {
   summary: string;
   /** Where the task goes: to review (the work is done) or `blocked` (the user must act). */
   status: Extract<BoardTaskStatus, "in_review" | "blocked">;
+  /** Members of the task's linked group the result @-mentions and wakes, by name or id. */
+  notify?: readonly string[] | undefined;
 }
 
 /**
@@ -189,6 +484,19 @@ interface Live {
   agentId?: string | undefined;
   /** Whether a turn of the session is in flight, which a comment can join. */
   inFlight: boolean;
+  /** The run parked on this watch (`wait_external`): it ends with its turn, and the host waits. */
+  watch?: string | undefined;
+  /** The last `ask_group` posted in this run, so `wait_external` (`reply`) watches that group too. */
+  askedGroup?: { conversationId: string; at: number } | undefined;
+  /**
+   * The run is waiting on work its runtime runs in the background, no turn in flight: what is
+   * said to it, or a stop, ends the wait.
+   */
+  parked?: AbortController | undefined;
+  /** Stops listening to the session's background work (`SessionHandle.onPending`). */
+  unwatchPending?: (() => void) | undefined;
+  /** The host stopped while the run was parked: it ends as completed, not as a failure. */
+  parkedAtClose?: boolean | undefined;
   /** Comments that arrived when no turn was in flight; they go in with the next. */
   pending: Said[];
   /** The steers handed to the turn in flight, one after another, so they arrive in order. */
@@ -208,6 +516,8 @@ interface Live {
 interface Ended {
   status: "completed" | "failed" | "interrupted";
   error?: string | undefined;
+  /** What a completed run's end says about itself. */
+  note?: string | undefined;
   failure?: RunFailureView | undefined;
 }
 
@@ -239,6 +549,19 @@ const NUDGE =
   "You stopped without calling finish_task. If the task is done, or you cannot go on without " +
   "the user, call finish_task now with a summary of where it stands; otherwise carry on.";
 
+/** The nudge after waiting on work the runtime ran in the background, and no turn came of it. */
+const NUDGE_BACKGROUND =
+  "You stopped without calling finish_task, and the work you left running in the background " +
+  "has not brought you back. Check on it: if the task is done, or you cannot go on without the " +
+  "user, call finish_task now with a summary of where it stands; otherwise carry on.";
+
+/**
+ * How long a run whose turn ended with work in the background waits for the runtime's own turn
+ * when that work ends. Generous, for a long build; a bound all the same, so a notification that
+ * never comes cannot hold the task's slot for ever.
+ */
+const BACKGROUND_LIMIT_MS = 60 * 60_000;
+
 /**
  * How many comments wait for a run that has not started. A comment is a turn of the task, not a
  * queue with no end: what a run that finally starts is told is what people said lately.
@@ -260,14 +583,6 @@ const laneKey = (lane: Lane): string =>
 /** Who a run's events are by: a mentioned agent's are its own; the executor's are the system's. */
 const actorOf = (run: RunRecord): TaskActor | undefined =>
   run.agentId === null ? undefined : { kind: "agent", agentId: run.agentId };
-
-/** The agents a comment mentions, as its data keeps them. */
-const mentionsOf = (activity: TaskActivityView): string[] => {
-  const raw = activity.data.mentions;
-  return Array.isArray(raw)
-    ? raw.filter((id): id is string => typeof id === "string")
-    : [];
-};
 
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -310,6 +625,62 @@ const workingIn = (
       ? `You work in the project's directory, ${cwd}, itself: your changes are made in place.`
       : `You work in ${cwd}, a git worktree of the project on the branch ${branch}. Commit your work there; the worktree stays after you finish, for the user to review.`;
 
+/**
+ * Where the executor puts its result before it reports the task done, by the kind of work and,
+ * for code, by where it works: a worktree's branch goes up as a pull request, the user's own
+ * checkout keeps its changes. The platform block's artifact paragraph says how an artifact and
+ * its reply share the report; this says that the result has to be out of the session at all.
+ */
+const delivering = (
+  branch: string | null,
+  elsewhere: boolean,
+  again: boolean,
+): string => {
+  const code = elsewhere
+    ? "- Code: in a git repository with a GitHub remote, commit on a branch of its own, push it and open a pull request, and put its URL in the summary. Do not merge unless the task says to. Without a GitHub remote, or when the push fails, push what you can and say exactly where the commits are."
+    : branch !== null
+      ? `- Code: commit it on ${branch}, push the branch and open a pull request, and put its URL in the summary.${again ? " A pull request already open for it follows the branch: push again, and say so in the summary." : ""} Do not merge unless the task says to. Without a GitHub remote, or when the push fails, push what you can and say exactly where the commits are.`
+      : "- Code: this is the user's own checkout. Commit, or leave the changes uncommitted, as the task says, and list the changed files and any commits in the summary. Do not push or open a pull request unless the task asks.";
+  return [
+    "## Delivering the result",
+    "",
+    "Before finish_task with in_review, put the work where the user can see it without opening this session or its files. Uncommitted changes, a branch only on this machine and files only in your workspace are not delivered.",
+    code,
+    "- Anything else (research, an investigation, a design, a document, a review): publish it as an artifact on the task with publish_artifact. Files the user needs go into the artifact, or to the user with send_file when you have it. What you wrote only to build the artifact is not part of the work: do not commit it, and remove it once it is published.",
+    "- A short answer or a decision: the summary itself is the delivery.",
+    "- The summary links the delivery (the pull request or the artifact), says what to check, and states inline any decision the user has to make.",
+    "- finish_task with blocked needs none of this: say what you need from the user.",
+  ].join("\n");
+};
+
+/**
+ * What `finish_task` adds to its result when the worktree still holds work the user cannot see.
+ * The task is already in review by then; this says what to fix before the turn ends.
+ */
+export function undeliveredNote(
+  found: Undelivered,
+  path: string,
+): string | undefined {
+  const branch = found.branch ?? "the detached HEAD";
+  const lines: string[] = [];
+  if (found.changes > 0)
+    lines.push(
+      `- ${path} has ${found.changes === 1 ? "1 uncommitted change" : `${found.changes} uncommitted changes`} (${found.changed.join(", ")}${found.changes > found.changed.length ? ", …" : ""}): commit what belongs to the result, and remove what only went into a published artifact.`,
+    );
+  if (found.unpushed > 0)
+    lines.push(
+      found.hasRemote
+        ? `- ${branch} has ${found.unpushed === 1 ? "1 commit" : `${found.unpushed} commits`} that no remote has: push it, and open the pull request if there is none.`
+        : `- The repository has no remote, so ${found.unpushed === 1 ? "the commit" : `the ${found.unpushed} commits`} on ${branch} ${found.unpushed === 1 ? "is" : "are"} only on this machine: say exactly where they are.`,
+    );
+  if (lines.length === 0) return undefined;
+  return [
+    "Not delivered yet: the user cannot see this without opening your worktree.",
+    ...lines,
+    "Do it before you end this turn, then post the link (or where the work is) with comment_task.",
+  ].join("\n");
+}
+
 export interface TaskRunFinishedNotice {
   run: RunRecord;
   task: TaskRecord | undefined;
@@ -324,6 +695,8 @@ export class TaskRunner implements TaskRuns {
   readonly #runFinishedListeners = new Set<
     (notice: TaskRunFinishedNotice) => void
   >();
+  /** Who is told when what a task's parked run waits on changes (`onPending`). */
+  readonly #pendingListeners = new Set<(taskId: string) => void>();
   #attached = false;
   #closing = false;
   /** `pump` is going; a call from inside it (a run ended, a task was blocked) asks for one more pass. */
@@ -339,6 +712,74 @@ export class TaskRunner implements TaskRuns {
   onRunFinished(listener: (notice: TaskRunFinishedNotice) => void): () => void {
     this.#runFinishedListeners.add(listener);
     return () => this.#runFinishedListeners.delete(listener);
+  }
+
+  /**
+   * The work the task's live run has its runtime run in the background, turn or no turn (a parked
+   * run waits on it, `#background`). Undefined while no run of the task has any. It is the run's
+   * state, not the task's: the board shows it beside the status, not instead of it.
+   */
+  pendingOf(taskId: string): RunPendingView | undefined {
+    for (const [runId, live] of this.#live) {
+      if (this.#deps.runs.get(runId)?.taskId !== taskId) continue;
+      const pending = live.handle?.pending?.();
+      if (pending !== undefined && pending.background > 0)
+        return {
+          runId,
+          background: pending.background,
+          tasks: pending.tasks.map((task) => ({ ...task })),
+        };
+    }
+    return undefined;
+  }
+
+  /** Be told when `pendingOf` of a task may have changed, until the returned call. */
+  onPending(listener: (taskId: string) => void): () => void {
+    this.#pendingListeners.add(listener);
+    return () => this.#pendingListeners.delete(listener);
+  }
+
+  #pendingChanged(runId: string): void {
+    const taskId = this.#deps.runs.get(runId)?.taskId;
+    if (taskId === undefined) return;
+    for (const listener of this.#pendingListeners) listener(taskId);
+  }
+
+  /** The active external wait (`wait_external`) this task is parked on, if any. */
+  activeWatchOf(taskId: string): TaskWatchSummaryView | undefined {
+    const watch = this.#deps.watches?.store.activeOf(taskId);
+    return watch === undefined ? undefined : watchSummaryOf(watch);
+  }
+
+  /** The active (or latest) external wait detail for this task, if any. */
+  watchDetailOf(taskId: string): TaskWatchDetailView | undefined {
+    const watch = this.#deps.watches?.store.lastOf(taskId);
+    return watch === undefined ? undefined : watchDetailOf(watch);
+  }
+
+  /** Be told whenever a task's external wait is created, updated, or finished. */
+  onWatch(listener: (taskId: string) => void): () => void {
+    return this.#deps.watches?.store.onChange(listener) ?? (() => undefined);
+  }
+
+  /** Cancel the task's active external wait and wake the executor in its session. */
+  cancelWatch(taskId: string): BoardTaskDetail {
+    const task = this.#task(taskId);
+    const ended = this.#cancelWatch(task.id, "Cancelled by the user.");
+    if (ended === undefined)
+      throw new Error("this task has no active external wait");
+    const system: TaskActor = { kind: "system", agentId: null };
+    this.#deps.board.comment(
+      task.id,
+      `The wait on "${ended.summary}" was cancelled; the executor is woken.`,
+      system,
+      { deliver: false },
+    );
+    if (workable(task.status) && !this.#deps.board.isParent(task.id)) {
+      const text = wakeMessageOf(task, ended, "cancelled");
+      this.#hand({ taskId: task.id, agentId: null }, { text }, true);
+    }
+    return this.#deps.board.detail(task.id)!;
   }
 
   /** Begin taking runs: the queue is looked at now, and every time something changes. */
@@ -357,7 +798,9 @@ export class TaskRunner implements TaskRuns {
     this.#attached = false;
     for (const live of this.#live.values()) {
       live.stopped = "closing";
+      live.parkedAtClose = live.parked !== undefined;
       live.handle?.abort();
+      live.parked?.abort();
     }
     await Promise.allSettled([...this.#work]);
   }
@@ -370,12 +813,13 @@ export class TaskRunner implements TaskRuns {
         runId: run.id,
         body: RUN_RESTART_TEXT,
       });
+      this.#failed(run);
     }
   }
 
   /* ---------------------------------------------------------------- asking for runs */
 
-  /** The task's first run (it was confirmed, or taken out of the backlog). */
+  /** The task's first run (it was made in todo, confirmed, or unblocked by its dependencies). */
   start(taskId: string): void {
     if (!this.#attached) return;
     // A task with subtasks does not run itself: that is the design, not something to warn about.
@@ -391,6 +835,34 @@ export class TaskRunner implements TaskRuns {
   }
 
   /**
+   * The executor's work, asked for outright (`start` on a move): a run of it that is going or
+   * queued is left alone; else it carries on in the task's session when it ran before, or starts.
+   * A task that cannot run says why.
+   */
+  proceed(taskId: string): void {
+    const task = this.#task(taskId);
+    if (this.#openIn({ taskId: task.id, agentId: null }).length > 0) return;
+    const ran = this.#deps.runs.lastSessionOf(task.id) !== undefined;
+    this.#queue(task.id, ran ? { continues: true } : {});
+  }
+
+  state(taskId: string): TaskRunState {
+    const open = this.#deps.runs.openOf(taskId);
+    return {
+      going: open.some(
+        (run) => run.status === "starting" || run.status === "running",
+      ),
+      queued: open.some((run) => run.status === "queued"),
+      background: open.some(
+        (run) => this.#live.get(run.id)?.parked !== undefined,
+      ),
+      waiting:
+        (this.#waiting.get(laneKey({ taskId, agentId: null }))?.texts.length ??
+          0) > 0,
+    };
+  }
+
+  /**
    * A new run of a task, in a session of its own that remembers nothing. Refused while the task has
    * a run that has not ended. What was said on the task and never got read still goes: a rerun
    * forgets what the executor did, not what was asked of it.
@@ -399,6 +871,8 @@ export class TaskRunner implements TaskRuns {
     const task = this.#task(taskId);
     if (this.#openIn({ taskId: task.id, agentId: null }).length > 0)
       throw new Error("this task already has a run that has not ended");
+    // A rerun starts over: what the last run was waiting on is not this one's.
+    this.#cancelWatch(task.id, "The task was rerun.");
     const run = this.#queue(task.id);
     return { task: this.#deps.board.detail(task.id)!, run };
   }
@@ -423,6 +897,41 @@ export class TaskRunner implements TaskRuns {
   stop(taskId: string, why: string): void {
     this.#forget(taskId);
     for (const run of this.#deps.runs.openOf(taskId)) this.#stop(run, why);
+    // A parent made done by its subtasks while its executor waits for exactly that: the wait is
+    // met, and wakes it, rather than ending with the task.
+    if (this.#subtasksMet(taskId)) return;
+    this.#cancelWatch(taskId, why);
+  }
+
+  /**
+   * The task's active watch is a `subtasks_done` one whose condition holds now: it ends `woken`, and
+   * the executor is woken (`wakeFromWatch`). Returns whether it did.
+   */
+  #subtasksMet(taskId: string): boolean {
+    const watches = this.#deps.watches;
+    const events = watches?.events;
+    if (watches === undefined || events === undefined) return false;
+    const watch = watches.store.activeOf(taskId);
+    if (watch === undefined || watch.mode !== "event") return false;
+    if (this.#deps.tasks.get(taskId)?.status === "cancelled") return false;
+    let spec: EventWatch;
+    try {
+      spec = eventWatchOf(watch.spec);
+    } catch {
+      return false;
+    }
+    if (spec.condition.kind !== "subtasks_done") return false;
+    const check = checkEventWatch(spec, watch, events);
+    if (check.kind !== "checked" || !check.holds) return false;
+    const done = watches.store.finish(
+      watch.id,
+      "woken",
+      metPatch(watch, check, watches.now?.() ?? Date.now()),
+    );
+    if (done === undefined) return false;
+    watches.poke();
+    this.wakeFromWatch({ watch: done, end: "woken" });
+    return true;
   }
 
   /**
@@ -537,20 +1046,18 @@ export class TaskRunner implements TaskRuns {
 
   /**
    * A comment arrived on the task, and it is read: a run that is going gets it as a user message
-   * and carries on; a task with no run going is woken by it, and the comment is what the run that
-   * wakes it is asked to work on. Nothing is running that could read it and the task is not worked
-   * on any more (`backlog`, `done`, `cancelled`) — then it is a line on the timeline and nothing
-   * more.
+   * and carries on; a lane with no run going is woken by it when the comment is meant for it, and
+   * the comment is what the run that wakes it is asked to work on.
    *
-   * The agents a user's comment mentions are each woken in their own lane to answer it. The
-   * executor is woken only by a comment meant for it: one that mentions it, or nobody; one that
-   * mentions only others it reads if it is working. `wake: false` (a mentioned agent's answer)
-   * wakes nobody at all.
+   * Who it wakes is the board's answer (`routeComment`): the agents it mentions, each in its own
+   * lane to answer it, or else the executor. A run of the executor that is going reads it even when
+   * it is not meant for it (it mentions only others, or wakes nobody), unless the executor wrote it:
+   * nobody is handed their own words.
    */
   deliver(
     taskId: string,
     activity: TaskActivityView,
-    options: { wake?: boolean } = {},
+    route: TaskCommentRoute,
   ): void {
     if (activity.body === null || activity.actor.kind === "system") return;
     const task = this.#deps.tasks.get(taskId);
@@ -566,10 +1073,14 @@ export class TaskRunner implements TaskRuns {
       activityId: activity.id,
     };
     const executor = this.#executorOf(task);
-    // Only the user calls agents in: agents mentioning each other could wake one another forever.
-    const mentions = activity.actor.kind === "user" ? mentionsOf(activity) : [];
-    for (const agentId of mentions) {
-      if (agentId === executor) continue;
+    const author =
+      activity.actor.kind === "agent" ? activity.actor.agentId : null;
+    let toExecutor = false;
+    for (const { agentId } of route.recipients) {
+      if (agentId === executor) {
+        toExecutor = true;
+        continue;
+      }
       if (this.#deps.agents.get(agentId) === undefined) {
         this.#deps.warn(
           `[eta] task ${taskId} mentions agent ${agentId}, which is gone`,
@@ -578,20 +1089,476 @@ export class TaskRunner implements TaskRuns {
       }
       this.#hand({ taskId, agentId }, said, true);
     }
-    const forExecutor =
-      options.wake !== false &&
-      (mentions.length === 0 ||
-        (executor !== null && mentions.includes(executor)));
-    // Words left with a task that will not be worked on again are none of the runner's business,
-    // and a task with subtasks is not worked on itself: a run of it that is going (an executor
-    // splitting its task) still reads them, but nothing wakes one.
+    if (executor !== null && executor === author) return;
+    // A wait for a reply (#1285 H): a comment it waits for wakes the executor with it, whoever the
+    // comment was meant for (a mentioned agent's answer too); one from another agent is left for the
+    // executor to read when it wakes, and the wait goes on. The user's words always end a wait.
+    const reply = this.#replyTo(task, activity);
+    if (reply.kind === "woken") {
+      const text = `${said.text}\n\n${wakeMessageOf(task, reply.watch, "woken", this.#heldBy(task, reply.watch, activity.id))}`;
+      if (this.#deps.board.isParent(task.id))
+        this.#wakeParent(task, { ...said, text });
+      else this.#hand({ taskId, agentId: null }, { ...said, text }, true);
+      return;
+    }
+    const wakesExecutor = toExecutor && reply.kind !== "held";
+    // A comment for the executor while it waits on something outside: the wait is over, and the
+    // comment wakes it with what the wait had seen, for it to decide what comes next.
+    const cancelled = wakesExecutor
+      ? this.#cancelWatch(task.id, "A comment ended the wait.")
+      : undefined;
     this.#hand(
       { taskId, agentId: null },
-      said,
-      forExecutor &&
-        workable(task.status) &&
-        !this.#deps.board.isParent(task.id),
+      cancelled === undefined
+        ? said
+        : {
+            ...said,
+            text: `${said.text}\n\n${wakeMessageOf(task, cancelled, "cancelled")}`,
+          },
+      wakesExecutor,
     );
+  }
+
+  /* ---------------------------------------------------------------- external waits */
+
+  /**
+   * A comment on a task that waits for a reply: `woken` when it is the reply (the watch ended
+   * `woken` here, and the board says so), `held` when the wait is for someone else's and this is
+   * not the user's, `none` when the task waits for no reply on itself or lost the race to end it.
+   */
+  #replyTo(
+    task: TaskRecord,
+    activity: TaskActivityView,
+  ):
+    | { kind: "none" }
+    | { kind: "held" }
+    | { kind: "woken"; watch: TaskWatchRecord } {
+    const none = { kind: "none" } as const;
+    const watches = this.#deps.watches;
+    if (watches === undefined) return none;
+    const watch = watches.store.activeOf(task.id);
+    if (watch === undefined || watch.mode !== "event") return none;
+    let condition: EventWatch["condition"];
+    try {
+      condition = eventWatchOf(watch.spec).condition;
+    } catch {
+      return none;
+    }
+    if (condition.kind !== "reply") return none;
+    const reply = replyOfComment(
+      activity,
+      (id) => this.#deps.agents.get(id)?.name,
+    );
+    if (reply === undefined) return none;
+    if (!replyMatches(condition, reply, this.#executorOf(task)))
+      return reply.author.kind === "user" ? none : { kind: "held" };
+    const done = watches.store.finish(
+      watch.id,
+      "woken",
+      metPatch(
+        watch,
+        { label: `${reply.name} replied`, seen: repliesSeen([reply]) },
+        watches.now?.() ?? Date.now(),
+      ),
+    );
+    if (done === undefined) return none;
+    this.#unwatch(done.id);
+    watches.poke();
+    this.#announceWake(task, done, "woken");
+    return { kind: "woken", watch: done };
+  }
+
+  /** Whether this host keeps external waits (`wait_external` is offered). */
+  waits(): boolean {
+    return this.#deps.watches !== undefined;
+  }
+
+  /**
+   * The task's active watch ends `cancelled`, if it has one, and a run parked on it no longer is.
+   * Returns the watch as it ended (the comment that cancelled it hands that on), or undefined.
+   */
+  #cancelWatch(taskId: string, why: string): TaskWatchRecord | undefined {
+    const watches = this.#deps.watches;
+    if (watches === undefined) return undefined;
+    const ended = watches.store.cancelOf(taskId, why);
+    if (ended === undefined) return undefined;
+    this.#unwatch(ended.id);
+    watches.poke();
+    return ended;
+  }
+
+  /** A run still going that parked on `watchId` is a run like any other again. */
+  #unwatch(watchId: string): void {
+    for (const live of this.#live.values())
+      if (live.watch === watchId) live.watch = undefined;
+  }
+
+  /**
+   * `wait_external`: the executor's run waits on something outside the task (a PR's CI, a deploy).
+   *
+   * - A session whose runtime still runs work in the background is not waiting on the outside: it
+   *   is told to end its turn, and the runtime wakes it (`#background`).
+   * - The machine is checked and probed once, now, while the run can still fix it: a mistake comes
+   *   back as one; a first answer that already wakes comes back as the answer.
+   * - Otherwise the watch is kept and the run ends with this turn (completed, without reporting):
+   *   its slot is free for the next queued run, the task stays `in_progress` (what depends on it
+   *   still waits), its worktree and session stay. The host checks the watch from here on and
+   *   wakes the task, in this session, when it ends (`wakeFromWatch`).
+   * - Waits that only ran out of time, {@link WATCH_SELF_WAKE_LIMIT} in a row with nothing seen and
+   *   nothing committed between them, block the task for the user instead of waiting again.
+   */
+  async park(
+    runId: string,
+    request: ParkRequest,
+    signal?: AbortSignal,
+  ): Promise<ParkOutcome> {
+    const watches = this.#deps.watches;
+    if (watches === undefined)
+      throw new Error("this host does not keep external waits");
+    const run = this.#deps.runs.get(runId);
+    const live = this.#live.get(runId);
+    if (run === undefined || live === undefined || run.status === "queued")
+      throw new Error("this run is not going, so it has nothing to wait in");
+    if (run.agentId !== null)
+      throw new Error("only the task's executor waits on the outside");
+    if (live.reported)
+      throw new Error("this run has already finished the task");
+    if (live.watch !== undefined)
+      throw new Error(
+        "this run is already waiting: end your turn, and you will be woken",
+      );
+    const summary = request.summary.trim();
+    if (summary === "")
+      throw new Error("say in a line what you are waiting for (summary)");
+    const pending = live.handle?.pendingBackground?.() ?? 0;
+    if (pending > 0) return { kind: "background", pending };
+    const machine = live.machine;
+    const task = this.#task(run.taskId);
+    const now = () => watches.now?.() ?? Date.now();
+    // What the watch is kept as: checked, and found not met yet, while the run can still fix it.
+    let kept: Omit<
+      Parameters<TaskWatchStore["create"]>[0],
+      | "taskId"
+      | "runId"
+      | "machineId"
+      | "summary"
+      | "consecutiveTimeouts"
+      | "headCommit"
+    >;
+    let warnings: string[];
+    if (isEventWatchInput(request.watch)) {
+      const events = watches.events;
+      if (events === undefined)
+        throw new Error("this host does not keep waits on eta's own events");
+      const checked = validateEventWatch(request.watch, {
+        taskId: task.id,
+        agent: (name) => {
+          const agent =
+            this.#deps.agents.get(name) ??
+            this.#deps.agents
+              .list()
+              .find(
+                (candidate) =>
+                  candidate.name.toLowerCase() === name.toLowerCase(),
+              );
+          return agent === undefined
+            ? undefined
+            : { id: agent.id, name: agent.name };
+        },
+        task: (ref) => this.#deps.board.find(ref),
+        subtasks: (id) => events.subtasks(id).length,
+      });
+      if (!checked.ok) return { kind: "event_invalid", errors: checked.errors };
+      const spec = checked.watch;
+      if (
+        spec.condition.kind === "reply" &&
+        live.askedGroup !== undefined &&
+        linkedGroup(task, this.#deps.conversations)?.id ===
+          live.askedGroup.conversationId
+      ) {
+        spec.condition.group = {
+          conversationId: live.askedGroup.conversationId,
+        };
+        spec.condition.since ??= live.askedGroup.at;
+      }
+      const at = now();
+      const check = checkEventWatch(
+        spec,
+        { taskId: task.id, createdAt: at },
+        events,
+      );
+      if (check.kind === "gone")
+        return {
+          kind: "event_invalid",
+          errors: [{ path: "condition", message: check.error }],
+        };
+      if (check.holds) {
+        live.askedGroup = undefined;
+        return { kind: "event_ready", check };
+      }
+      live.askedGroup = undefined;
+      kept = {
+        mode: "event",
+        handoff: spec.handoff,
+        spec,
+        initialState: EVENT_WAITING,
+        phaseLabel: check.label,
+        lastResult: { data: check.seen },
+        // Nothing polls an event watch: an event brings it due, else its expiry does.
+        nextCheckAt: at + spec.timeoutMs,
+        expiresAt: at + spec.timeoutMs,
+      };
+      warnings = [];
+    } else {
+      const probe = (
+        spec: Parameters<WatchSchedulerProbe>[0],
+        options: { signal?: AbortSignal | undefined },
+      ) =>
+        watches.probe(spec, machine?.id ?? run.machineId, {
+          signal: options.signal ?? new AbortController().signal,
+        });
+      const isEsm =
+        typeof request.watch === "object" &&
+        request.watch !== null &&
+        !Array.isArray(request.watch) &&
+        (request.watch as { mode?: unknown }).mode === "esm";
+      const dryRun: AnyWatchDryRun = isEsm
+        ? await dryRunEsmWatch(request.watch, probe, {
+            signal,
+            now: watches.now?.(),
+          })
+        : await dryRunWatch(request.watch, probe, { signal });
+      if (!dryRun.ok) return { kind: "invalid", dryRun };
+      if (dryRun.decision.wake) return { kind: "ready", dryRun };
+      const at = now();
+      const { machine: spec, decision } = dryRun;
+      kept = {
+        mode: spec.mode,
+        handoff: spec.handoff,
+        spec,
+        initialState: decision.state,
+        phaseLabel: decision.phaseLabel,
+        vars: "vars" in dryRun ? dryRun.vars : {},
+        history: decision.moves.map((move) => ({ ...move, at })),
+        lastEffects: "effects" in dryRun ? dryRun.effects : [],
+        lastResult:
+          "result" in dryRun
+            ? (dryRun.result as unknown as Record<string, unknown>)
+            : Object.hasOwn(dryRun, "extract")
+              ? fitWatchExtract(dryRun.extract)
+              : null,
+        nextCheckAt: at + decision.intervalMs,
+        expiresAt: at + spec.timeoutMs,
+      };
+      warnings = dryRun.warnings;
+    }
+    // Re-read: the dry run took time, and the run may have been stopped or reported meanwhile.
+    if (this.#live.get(runId) !== live || live.reported || live.stopped)
+      throw new Error("this run ended while the watch was being checked");
+    const head =
+      machine === undefined ? null : await this.#head(machine, run.workspace);
+    const previous = watches.store.lastOf(task.id);
+    const timeouts =
+      previous !== undefined &&
+      previous.status === "timed_out" &&
+      previous.history.length === 0 &&
+      previous.headCommit === head
+        ? previous.consecutiveTimeouts + 1
+        : 0;
+    if (timeouts >= WATCH_SELF_WAKE_LIMIT) {
+      const executor: TaskActor = {
+        kind: "agent",
+        agentId: this.#executorOf(task),
+      };
+      const said = `Blocked: ${timeouts} waits in a row on "${previous!.summary}" ran out of time with nothing seen and nothing committed in between. The host stopped waiting again; the task needs the user.`;
+      this.#deps.board.comment(task.id, said, executor, { deliver: false });
+      if (!this.#deps.board.isParent(task.id))
+        this.#deps.board.update(task.id, { status: "blocked" }, executor);
+      live.reported = true;
+      this.#post(task, executor, said, [], []);
+      return { kind: "blocked", timeouts };
+    }
+    let watch: TaskWatchRecord;
+    try {
+      watch = watches.store.create({
+        ...kept,
+        taskId: task.id,
+        runId: run.id,
+        machineId: machine?.id ?? run.machineId,
+        summary,
+        consecutiveTimeouts: timeouts,
+        headCommit: head,
+      });
+    } catch (error) {
+      if (error instanceof TaskWatchError && error.code === "active_exists")
+        throw new Error("this task is already waiting on something outside");
+      throw error;
+    }
+    live.watch = watch.id;
+    this.#deps.board.comment(
+      task.id,
+      watch.mode === "event"
+        ? `Waiting for ${eventSummaryOf(eventWatchOf(watch.spec))}: ${summary} (until ${clock(watch.expiresAt)} at the latest).`
+        : `Waiting on: ${summary} (now "${watch.currentState}"${watch.phaseLabel === null ? "" : `, ${watch.phaseLabel}`}; until ${clock(watch.expiresAt)} at the latest).`,
+      { kind: "system", agentId: null },
+      { deliver: false },
+    );
+    watches.poke();
+    return { kind: "parked", watch, warnings };
+  }
+
+  /**
+   * A watch ended by its checks (the scheduler won the compare-and-set, so this is called once per
+   * watch). The executor is woken in the task's session with what the wait found; a watch whose
+   * machine says `onTimeout: "block"` blocks the task instead. A task nobody works on any more is
+   * left alone.
+   */
+  wakeFromWatch({ watch, end }: WatchEnding): void {
+    this.#unwatch(watch.id);
+    const task = this.#deps.tasks.get(watch.taskId);
+    if (task === undefined) return;
+    // A spec that no longer reads wakes the task, which is the safe way to end.
+    const onTimeout = onTimeoutOf(watch.spec);
+    const system: TaskActor = { kind: "system", agentId: null };
+    const executor: TaskActor = {
+      kind: "agent",
+      agentId: this.#executorOf(task),
+    };
+    if (end === "timed_out" && onTimeout === "block") {
+      const said = `The wait on "${watch.summary}" ran out of time in "${watch.currentState}", and it was set to block the task: it needs the user.`;
+      this.#deps.board.comment(task.id, said, system, { deliver: false });
+      if (workable(task.status) && !this.#deps.board.isParent(task.id))
+        this.#deps.board.update(task.id, { status: "blocked" }, system);
+      this.#post(task, executor, said, [], []);
+      return;
+    }
+    this.#announceWake(task, watch, end);
+    const text = wakeMessageOf(task, watch, end, this.#heldBy(task, watch));
+    if (this.#deps.board.isParent(task.id)) {
+      this.#wakeParent(task, { text });
+      return;
+    }
+    if (!workable(task.status)) return;
+    this.#hand({ taskId: task.id, agentId: null }, { text }, true);
+  }
+
+  /**
+   * The comments a reply wait held back: other agents' words on the task while it waited for
+   * someone else's, which woke nobody then and are read now, from the timeline (so a restart loses
+   * none). `except` is the comment that ended the wait, which the wake carries already.
+   */
+  #heldBy(task: TaskRecord, watch: TaskWatchRecord, except?: string): string[] {
+    if (watch.mode !== "event") return [];
+    let condition: EventWatch["condition"];
+    try {
+      condition = eventWatchOf(watch.spec).condition;
+    } catch {
+      return [];
+    }
+    if (condition.kind !== "reply") return [];
+    const since = condition.since ?? watch.createdAt;
+    const executor = this.#executorOf(task);
+    const until = watch.finishedAt ?? Number.POSITIVE_INFINITY;
+    const held: string[] = [];
+    for (const entry of this.#deps.board.activity(task.id)) {
+      if (
+        entry.id === except ||
+        entry.createdAt < since ||
+        entry.createdAt > until
+      )
+        continue;
+      const reply = replyOfComment(
+        entry,
+        (id) => this.#deps.agents.get(id)?.name,
+      );
+      if (reply === undefined || reply.author.kind === "user") continue;
+      if (reply.author.kind === "agent" && reply.author.agentId === executor)
+        continue;
+      if (replyMatches(condition, reply, executor)) continue;
+      held.push(`${reply.name} (${clock(reply.at)}):\n\n${reply.text}`);
+    }
+    return held;
+  }
+
+  /** What the board says when a wait ends and its executor is woken. */
+  #announceWake(
+    task: TaskRecord,
+    watch: TaskWatchRecord,
+    end: WatchEnding["end"],
+  ): void {
+    const system: TaskActor = { kind: "system", agentId: null };
+    this.#deps.board.comment(
+      task.id,
+      end === "woken"
+        ? watch.mode === "event"
+          ? `The wait on "${watch.summary}" is over${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}; the executor is woken.`
+          : `The wait on "${watch.summary}" ended in "${watch.currentState}"; the executor is woken.`
+        : end === "timed_out"
+          ? `The wait on "${watch.summary}" ran out of time; the executor is woken.`
+          : `The wait on "${watch.summary}" stopped: its checks failed ${watch.consecutiveFailures} times in a row (${watch.lastError ?? "no answer"}). The executor is woken.`,
+      system,
+      { deliver: false },
+    );
+  }
+
+  /**
+   * A task that split itself into subtasks does not run itself, and its status is theirs (done once
+   * they all are). But its executor parked on a wait (most often `subtasks_done`) and asked to be
+   * woken when it ended, so it is, once, whatever that status: a run that continues its session,
+   * which `#pass` lets start (`#mayRunParent`). A cancelled task is not woken.
+   */
+  #wakeParent(task: TaskRecord, said: Said): void {
+    const lane: Lane = { taskId: task.id, agentId: null };
+    if (task.status === "cancelled") return;
+    if (this.#openIn(lane).length > 0) {
+      this.#hand(lane, said, true);
+      return;
+    }
+    this.#park(lane, said);
+    try {
+      this.#queue(task.id, { continues: true, parent: true });
+    } catch (error) {
+      this.#waiting.delete(laneKey(lane));
+      this.#deps.warn(
+        `[eta] task ${task.id} was not woken by its subtasks: ${messageOf(error)}`,
+      );
+    }
+  }
+
+  /**
+   * Whether a queued run of a task with subtasks may start: only the executor's continuation, woken
+   * by the end of its wait (the task's newest watch ended, not cancelled, before the run was
+   * queued). Read from the rows, so it holds across a restart.
+   */
+  #mayRunParent(run: RunRecord): boolean {
+    if (run.agentId !== null || run.waitsForDeps) return false;
+    const last = this.#deps.watches?.store.lastOf(run.taskId);
+    return (
+      last !== undefined &&
+      last.status !== "active" &&
+      last.status !== "cancelled" &&
+      last.finishedAt !== null &&
+      last.finishedAt <= run.createdAt
+    );
+  }
+
+  /** The commit a workspace is at, or null when it is not a repository or cannot be asked. */
+  async #head(
+    machine: MachineRecord,
+    cwd: string | null,
+  ): Promise<string | null> {
+    if (cwd === null) return null;
+    try {
+      const result = await this.#deps
+        .transport(machine)
+        .run(`git -C ${shellQuote(cwd)} rev-parse HEAD 2>/dev/null`, {
+          timeoutMs: 15_000,
+        });
+      const sha = result.stdout.trim();
+      return result.code === 0 && /^[0-9a-f]{7,64}$/.test(sha) ? sha : null;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -623,6 +1590,7 @@ export class TaskRunner implements TaskRuns {
         });
       } else {
         live.pending.push(said);
+        live.parked?.abort();
       }
       return;
     }
@@ -772,16 +1740,35 @@ export class TaskRunner implements TaskRuns {
     taskId: string,
     agentId: string | null = null,
   ): RunRecord | undefined {
-    return this.#openIn({ taskId, agentId }).find(
+    const open = this.#openIn({ taskId, agentId }).filter(
       (run) => run.status === "starting" || run.status === "running",
     );
+    const liveOpen = open.find((run) => this.#live.has(run.id));
+    if (liveOpen !== undefined) return liveOpen;
+    for (const runId of this.#live.keys()) {
+      const run = this.#deps.runs.get(runId);
+      if (
+        run !== undefined &&
+        run.taskId === taskId &&
+        run.agentId === agentId &&
+        run.status !== "queued"
+      )
+        return run;
+    }
+    return open[0];
   }
 
   /**
-   * A mentioned agent answers in the thread. The answer is a comment in its name that the
-   * executor reads if it is working, and that wakes nobody. Returns what to tell the model.
+   * A mentioned agent answers in the thread. The answer is a comment in its name, routed as any
+   * comment is (`routeComment`): without @ it goes to the executor, with @ to the agents it names,
+   * and with `wake: false` it wakes nobody. Returns whom it went to.
    */
-  answer(taskId: string, agentId: string, body: string): string {
+  answer(
+    taskId: string,
+    agentId: string,
+    body: string,
+    options: { mentions?: readonly string[]; wake?: boolean } = {},
+  ): TaskCommentRoute {
     const run = this.workingRunOf(taskId, agentId);
     const live = run === undefined ? undefined : this.#live.get(run.id);
     if (run === undefined || live === undefined)
@@ -789,14 +1776,14 @@ export class TaskRunner implements TaskRuns {
         "you are not answering on this task now, so there is nothing to answer",
       );
     const task = this.#task(taskId);
-    this.#deps.board.comment(
+    const { route } = this.#deps.board.comment(
       task.id,
       body,
       { kind: "agent", agentId },
-      { wake: false },
+      { mentions: options.mentions, wake: options.wake },
     );
     live.reported = true;
-    return `Your answer is in the thread of #${task.number}.`;
+    return route ?? { reason: "none", recipients: [] };
   }
 
   /** Mark a mentioned/consulted agent's active run as having already posted its outcome. */
@@ -819,12 +1806,17 @@ export class TaskRunner implements TaskRuns {
     if (live.reported)
       throw new Error("this run has already finished the task");
     const task = this.#task(run.taskId);
+    // Reporting is the end of waiting: what the run parked on is not waited for any more.
+    if (live.watch !== undefined)
+      this.#cancelWatch(task.id, "The task was reported.");
     const executor: TaskActor = {
       kind: "agent",
       agentId: this.#executorOf(task),
     };
     const summary = submission.summary.trim();
     if (summary === "") throw new Error("finish_task needs a summary");
+    // Checked before anything is written: a name that is not the group's refuses the whole call.
+    const notify = this.#notifyOf(task, submission.notify ?? []);
     // The comment is the executor's own words: the run that wrote it does not read it back.
     this.#deps.board.comment(task.id, summary, executor, { deliver: false });
     // A task the executor split into subtasks takes its status from them, not from this run.
@@ -832,18 +1824,135 @@ export class TaskRunner implements TaskRuns {
     if (!split)
       this.#deps.board.update(task.id, { status: submission.status }, executor);
     live.reported = true;
-    this.#post(
+    // A mentioned agent's run answers in the thread; only the executor's run reports a result,
+    // and only a result wakes the maker.
+    const maker =
+      run.agentId === null && !split ? this.#makerToWake(task) : undefined;
+    const posted = this.#post(
       task,
       executor,
       summary,
       this.#runArtifacts(task.id, run, executor),
+      [...(maker === undefined ? [] : [maker]), ...notify],
     );
-    // A mentioned agent's run answers in the thread; only the executor's run reports a result.
-    if (run.agentId === null && !split)
-      this.#wakeMaker(task, submission.status, summary);
-    return split
+    const said = split
       ? `Your summary is posted. Task #${task.number} has subtasks, so its status comes from them: it is [${this.#task(task.id).status}].`
       : `Task #${task.number} is now [${submission.status}] and your summary is posted.`;
+    return `${said}${posted}`;
+  }
+
+  /**
+   * Ask the task's linked group a question mid-task (`ask_group`): quotes the task number,
+   * @-mentions only current members of that group (never the executor itself), wakes them there
+   * within the task's group wake budget, and remembers the question so a following `wait_external`
+   * (`reply`) wakes on a reply in the group or a comment on the task. Refused when unlinked.
+   */
+  askGroup(
+    runId: string,
+    request: { question: string; mention?: readonly string[] | undefined },
+  ): string {
+    const run = this.#deps.runs.get(runId);
+    const live = this.#live.get(runId);
+    if (run === undefined || live === undefined || run.status === "queued")
+      throw new Error("this run is not going, so it cannot ask the group");
+    if (run.agentId !== null)
+      throw new Error("only the task's executor can ask the group");
+    if (live.reported)
+      throw new Error("this run has already finished the task");
+    const question = request.question.trim();
+    if (question === "") throw new Error("ask_group needs a question");
+    const task = this.#task(run.taskId);
+    const executorId = this.#executorOf(task);
+    if (executorId === null)
+      throw new Error("this task has no executor to speak for it");
+    const group = linkedGroup(task, this.#deps.conversations);
+    if (group === undefined)
+      throw new Error("this task is not linked to a group");
+    const named = this.#groupMembersNamed(
+      task,
+      group,
+      request.mention ?? [],
+      executorId,
+    );
+    const posted = this.#postToGroup({
+      task,
+      conversationId: group.id,
+      executorId,
+      body: question,
+      wake: named,
+      event: "task_question",
+    });
+    if (posted.createdAt !== undefined)
+      live.askedGroup = { conversationId: group.id, at: posted.createdAt };
+    return `Posted your question to "${group.name}".${posted.note} You can keep working, or call wait_external with { mode: "event", condition: { kind: "reply" }, ... } to park and wake when someone replies in the group or on the task.`;
+  }
+
+  /** The members `finish_task`'s `notify` names, checked against the task's linked group. */
+  #notifyOf(task: TaskRecord, names: readonly string[]): string[] {
+    const group = linkedGroup(task, this.#deps.conversations);
+    return this.#groupMembersNamed(
+      task,
+      group,
+      names,
+      this.#executorOf(task) ?? "",
+    );
+  }
+
+  #groupMembersNamed(
+    _task: TaskRecord,
+    group: ReturnType<typeof linkedGroup>,
+    names: readonly string[],
+    self: string,
+  ): string[] {
+    const members =
+      group === undefined
+        ? []
+        : this.#deps.conversations.participants(group.id).flatMap((member) => {
+            const agent = this.#deps.agents.get(member.agentId);
+            return agent === undefined
+              ? []
+              : [
+                  {
+                    id: agent.id,
+                    name: agent.name,
+                    systemRole: agent.systemRole,
+                  },
+                ];
+          });
+    return groupMembersNamed(names, group, members, self);
+  }
+
+  /**
+   * What the executor of a task in a worktree has not delivered yet when it reports the task done:
+   * uncommitted changes, or commits no remote has. Only a note for `finish_task` to add to what it
+   * says (it never refuses), so a task in local mode, a run on another machine than the
+   * project's, a worktree that is not a git one, and any failure to ask all give nothing.
+   */
+  async undelivered(runId: string): Promise<string | undefined> {
+    try {
+      const run = this.#deps.runs.get(runId);
+      if (run === undefined) return undefined;
+      const task = this.#task(run.taskId);
+      if (
+        task.workspaceMode !== "worktree" ||
+        task.worktreePath === null ||
+        task.projectId === null
+      )
+        return undefined;
+      const project = this.#deps.projects.get(task.projectId);
+      if (project === undefined || run.machineId !== project.machineId)
+        return undefined;
+      const machine = this.#deps.machines.get(project.machineId);
+      if (machine === undefined) return undefined;
+      const found = await undelivered(
+        this.#deps.transport(machine),
+        task.worktreePath,
+      );
+      if (found === null) return undefined;
+      return undeliveredNote(found, task.worktreePath);
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -895,60 +2004,138 @@ export class TaskRunner implements TaskRuns {
     return [...byArtifact.values()];
   }
 
-  /** The result goes where the task came from, in the executor's name. */
+  /**
+   * The result goes to the task's linked group (else where the task came from), in the executor's
+   * name. In the group it @-mentions `wake`, who wake there with its history, unless the task has
+   * used its group wakes since the user last wrote: then it mentions them and wakes nobody, and a
+   * notice says so. Returns what to add to the executor's answer.
+   */
   #post(
     task: TaskRecord,
     executor: TaskActor,
     summary: string,
-    artifacts: readonly ArtifactRef[] = [],
-  ): void {
-    const conversationId = task.originConversationId;
-    if (conversationId === null || executor.agentId === null) return;
+    artifacts: readonly ArtifactRef[],
+    wake: readonly string[],
+  ): string {
+    const group = linkedGroup(task, this.#deps.conversations);
+    const conversationId = group?.id ?? task.originConversationId;
+    if (conversationId === null || executor.agentId === null) return "";
+    const named = group === undefined ? [] : [...new Set(wake)];
+    return this.#postToGroup({
+      task,
+      conversationId,
+      executorId: executor.agentId,
+      body: summary,
+      wake: named,
+      event: "task_result",
+      artifacts,
+    }).note;
+  }
+
+  #postToGroup(input: {
+    task: TaskRecord;
+    conversationId: string;
+    executorId: string;
+    body: string;
+    wake: readonly string[];
+    event: "task_result" | "task_question";
+    artifacts?: readonly ArtifactRef[] | undefined;
+  }): { createdAt?: number; note: string } {
+    const { task, conversationId, executorId, body, event } = input;
+    const { agents, timeline } = this.#deps;
+    const named = [...new Set(input.wake)];
+    const names = named.map((id) => agents.get(id)?.name ?? id);
+    const spent =
+      named.length === 0
+        ? 0
+        : groupWakesSpent(
+            { timeline, tasks: this.#deps.tasks },
+            task.id,
+            conversationId,
+          );
+    const over = spent >= GROUP_WAKE_BUDGET;
+    const artifacts = input.artifacts ?? [];
     try {
-      const row: MessageView = this.#deps.timeline.append({
+      const { message, woke } = this.#deps.engine.postFrom({
         conversationId,
-        kind: "message",
-        author: "agent",
-        agentId: executor.agentId,
-        text: `#${task.number} ${task.title}\n\n${summary}`,
+        agentId: executorId,
+        text: [
+          `#${task.number} ${task.title}`,
+          body,
+          ...(names.length === 0
+            ? []
+            : [names.map((name) => `@${name}`).join(" ")]),
+        ].join("\n\n"),
+        mentions: named,
+        wake: over ? [] : named,
         data: {
-          event: "task_result",
+          event,
           taskId: task.id,
           ...(artifacts.length > 0 ? { artifacts } : {}),
         },
+        wokeData: { taskWake: task.id },
       });
-      this.#deps.changed([row.conversationId]);
+      if (over) {
+        const noun = event === "task_question" ? "question" : "result";
+        const notice = timeline.system(
+          conversationId,
+          `Task #${task.number} has used its ${GROUP_WAKE_BUDGET} automatic wake-ups of this group since the user last wrote here or on the task: its ${noun} is posted but woke nobody (${names.join(", ")}). The next message of the user starts a new budget.`,
+          {
+            event: "task_wake_budget",
+            taskId: task.id,
+            taskNumber: task.number,
+            budget: GROUP_WAKE_BUDGET,
+          },
+        );
+        this.#deps.changed([notice.conversationId]);
+        return {
+          createdAt: message.createdAt,
+          note: ` It mentions ${names.join(", ")} but woke nobody: the task has used its ${GROUP_WAKE_BUDGET} automatic wake-ups of the group since the user last wrote.`,
+        };
+      }
+      const wokeNames = woke.map((id) => agents.get(id)?.name ?? id);
+      return {
+        createdAt: message.createdAt,
+        note:
+          woke.length === 0
+            ? ""
+            : ` It woke ${wokeNames.join(", ")} in the group, who will answer there.`,
+      };
     } catch (error) {
+      if (event === "task_question") throw error;
       // A conversation that is gone is not the run's to mourn; the summary is on the task.
       this.#deps.warn(
         `[eta] task ${task.id} could not post its result: ${messageOf(error)}`,
       );
+      return { note: "" };
     }
   }
 
   /**
-   * With `tasks.reactToResults` on, the agent that made the task is woken once, in its lane, to
-   * review the result. Nothing it says wakes anyone: its lane's answers are comments that wake nobody,
-   * and only an executor's run reaches here. The user's tasks, the executor's own, Captain's and
-   * tasks with no conversation to come back to are left as they are.
+   * With `tasks.reactToResults` on, the agent that made the task is woken by its result, in the
+   * linked group, to follow it up there with the group's whole history. The user's tasks, the
+   * executor's own, Captain's, an agent that is gone or cannot work in the task's project, and
+   * tasks with no group to come back to are left as they are.
    */
-  #wakeMaker(
-    task: TaskRecord,
-    status: Submission["status"],
-    summary: string,
-  ): void {
-    const { agents } = this.#deps;
+  #makerToWake(task: TaskRecord): string | undefined {
     const makerId = task.createdBy.agentId;
     if (
       this.#deps.reactToResults?.() !== true ||
-      task.originConversationId === null ||
       makerId === null ||
       makerId === this.#executorOf(task) ||
       this.#deps.isCaptain?.(makerId) === true
     )
-      return;
-    const maker = agents.get(makerId);
-    if (maker === undefined) return;
+      return undefined;
+    const group = linkedGroup(task, this.#deps.conversations);
+    if (
+      group === undefined ||
+      !this.#deps.conversations
+        .participants(group.id)
+        .some((member) => member.agentId === makerId)
+    )
+      return undefined;
+    const maker = this.#deps.agents.get(makerId);
+    if (maker === undefined) return undefined;
     const project =
       task.projectId === null
         ? undefined
@@ -958,17 +2145,8 @@ export class TaskRunner implements TaskRuns {
       externalAgentProjectError(maker, project, this.#deps.machines) !==
         undefined
     )
-      return;
-    const executor = agents.get(this.#executorOf(task) ?? "")?.name;
-    this.consult(
-      task.id,
-      makerId,
-      [
-        `This is not a comment from the user. ${executor ?? "The executor"} finished its work on task #${task.number}, "${task.title}", and you made the task, so the result comes to you first. The user is often away: follow it up yourself.`,
-        `## Result (status: ${status === "blocked" ? "blocked: the user must act" : "in review"})\n\n${summary}`,
-        `## What to do\n\n- Read the work (get_task shows the task and its timeline) and check it against what the task asked.\n- If it is good, say so in the thread; mark the task done if you may.\n- If it is not, comment on the task what is missing: that carries the executor on.\n- Tell the user only what needs their decision. A new task you draft is yours to weigh: each one runs on its own.`,
-      ].join("\n\n"),
-    );
+      return undefined;
+    return makerId;
   }
 
   /* ---------------------------------------------------------------- the queue */
@@ -994,7 +2172,12 @@ export class TaskRunner implements TaskRuns {
    */
   #queue(
     taskId: string,
-    options: { continues?: boolean; agentId?: string | null } = {},
+    options: {
+      continues?: boolean;
+      agentId?: string | null;
+      /** A task with subtasks, woken by its wait on them (`#wakeParent`). */
+      parent?: boolean;
+    } = {},
   ): RunRecord {
     const { runs, board, projects, agents } = this.#deps;
     const task = this.#task(taskId);
@@ -1009,7 +2192,7 @@ export class TaskRunner implements TaskRuns {
       // A task the user made runs too, once it names its executor (`TaskBoard.make`).
       if (executor === null)
         throw new Error("this task has no executor: only an agent's task runs");
-      if (board.isParent(task.id))
+      if (board.isParent(task.id) && options.parent !== true)
         throw new Error(
           `#${task.number} has subtasks: it does not run itself, and its status comes from them. Run or comment on a subtask instead`,
         );
@@ -1090,7 +2273,11 @@ export class TaskRunner implements TaskRuns {
     for (const run of runs.queued()) {
       const machine =
         run.machineId === null ? undefined : machines.get(run.machineId);
-      if (run.agentId === null && graph.hasChildren(run.taskId)) {
+      if (
+        run.agentId === null &&
+        graph.hasChildren(run.taskId) &&
+        !this.#mayRunParent(run)
+      ) {
         // A task with subtasks does not run itself; this run should have been withdrawn with it
         // (its `subtask` entries say why).
         this.withdraw(run.taskId, "executor");
@@ -1129,7 +2316,10 @@ export class TaskRunner implements TaskRuns {
             body: boundProblem,
           });
           this.#waiting.delete(laneKey(run));
-          if (done !== undefined) this.#emitRunFinished(done);
+          if (done !== undefined) {
+            this.#emitRunFinished(done);
+            this.#failed(done);
+          }
         }
         continue;
       }
@@ -1148,6 +2338,7 @@ export class TaskRunner implements TaskRuns {
           });
           this.#waiting.delete(laneKey(run));
           this.#emitRunFinished(done);
+          this.#failed(done);
         }
         continue;
       }
@@ -1199,6 +2390,7 @@ export class TaskRunner implements TaskRuns {
     }
     live.stopped ??= "interrupt";
     if (live.inFlight) live.handle?.abort();
+    live.parked?.abort();
   }
 
   /**
@@ -1222,7 +2414,51 @@ export class TaskRunner implements TaskRuns {
         actor: actorOf(run),
       });
       this.#emitRunFinished(done);
+      this.#failed(done);
     }
+  }
+
+  /**
+   * The executor's run ended failed. An infrastructure failure (`INFRA_FAILURES`) is tried once
+   * more, carrying on in the task's session; a second one in a row, or any other failure, blocks
+   * the task with the failure named, for the user (one blocked already stays as it is). A mentioned
+   * agent's run, and a task nobody works on any more, are left alone. Nothing else retries: a
+   * failure is not worked around in silence.
+   */
+  #failed(run: RunRecord): void {
+    if (run.status !== "failed" || run.agentId !== null) return;
+    const task = this.#deps.tasks.get(run.taskId);
+    if (task === undefined || !workable(task.status)) return;
+    if (this.#deps.board.isParent(task.id)) return;
+    const error = run.error ?? "The run failed.";
+    const infra = isInfraFailure(run);
+    const lane = this.#deps.runs
+      .ofTask(task.id)
+      .filter((other) => other.agentId === null);
+    const before = lane[lane.findIndex((other) => other.id === run.id) - 1];
+    const retried =
+      infra &&
+      before !== undefined &&
+      before.status === "failed" &&
+      isInfraFailure(before);
+    if (infra && !retried) {
+      try {
+        this.#queue(task.id, { continues: true });
+        return;
+      } catch (queued) {
+        this.#deps.warn(
+          `[eta] task ${task.id} could not be tried again: ${messageOf(queued)}`,
+        );
+      }
+    }
+    // Words left for the executor would wake it on the blocked task at once; they are on the
+    // timeline, and a comment from the user wakes it when they have looked.
+    this.#waiting.delete(laneKey({ taskId: task.id, agentId: null }));
+    this.#deps.board.blockOnRunFailure(task.id, {
+      runId: run.id,
+      error,
+      retried,
+    });
   }
 
   /* ---------------------------------------------------------------- a run */
@@ -1245,28 +2481,36 @@ export class TaskRunner implements TaskRuns {
       ended = made.ended;
       info = made.info;
     } catch (error) {
-      // A link cut under the run: what the machine did is unknown, and nothing is run again.
+      // A link cut under the run, or a call over it that timed out: what the machine did is
+      // unknown. It is the infrastructure's failure, which is tried once more (`#failed`).
       const lost =
         error instanceof LinkError &&
         (error.kind === "lost" || error.kind === "timeout");
       ended = {
         status: "failed",
         error: lost
-          ? `The link to ${machine.name} failed while this run was working, so what it did there is unknown. Nothing was run again. (${error.message})`
+          ? `The link to ${machine.name} failed while this run was working, so what it did there is unknown. (${error.message})`
           : messageOf(error),
         ...(lost
           ? {
               failure: {
-                code: "unknown_outcome",
+                code: error.kind === "lost" ? "link_lost" : "dispatch_timeout",
                 attempt: 1,
-                retryable: false,
+                retryable: true,
               },
             }
           : failureFromThrown(error)),
       };
     }
     if (live.stopped === "closing")
-      ended = { status: "failed", error: RUN_RESTART_TEXT };
+      ended =
+        live.parkedAtClose === true
+          ? { status: "completed", note: RUN_RESTART_BACKGROUND_TEXT }
+          : {
+              status: "failed",
+              error: RUN_RESTART_TEXT,
+              failure: { code: "restart", attempt: 1, retryable: true },
+            };
     else if (live.stopped === "failed" && ended.status !== "completed")
       ended = {
         status: "failed",
@@ -1278,6 +2522,8 @@ export class TaskRunner implements TaskRuns {
         error: live.stopError ?? "Stopped by the user.",
       };
     this.#live.delete(run.id);
+    live.unwatchPending?.();
+    this.#pendingChanged(run.id);
     const done = this.#deps.runs.finish(
       run.id,
       ended.status,
@@ -1290,7 +2536,9 @@ export class TaskRunner implements TaskRuns {
         runId: run.id,
         actor: actorOf(run),
         ...(ended.error === undefined || ended.status === "completed"
-          ? {}
+          ? ended.note === undefined
+            ? {}
+            : { body: ended.note }
           : { body: ended.error }),
       });
       this.#emitRunFinished(done);
@@ -1302,9 +2550,60 @@ export class TaskRunner implements TaskRuns {
     if (live.stopped === undefined && live.read)
       this.#parkAll(run, live.pending.splice(0));
     else this.#waiting.delete(laneKey(run));
+    if (done !== undefined) this.#failed(done);
     this.#after(info, ended, live.said);
     // A comment left unread, a run that has now ended, a task still being worked on: that is a run.
     this.pump();
+    // Parked on a watch: the slot is free, and the runtime's process need not wait with the task.
+    const parkedOn = live.watch;
+    if (ended.status === "completed" && parkedOn !== undefined)
+      await this.#releaseParked(run, live, parkedOn);
+  }
+
+  /**
+   * A run that parked on an external wait ended (D4 of #1285): let its session's runtime process
+   * go (a Claude Code, a Codex, an ACP agent idle until the watch wakes the task), keeping the
+   * session, whose journal and id the wake carries on in (`continues`, `openRunSession` with it
+   * as `existing`). Not when the watch already ended (the wake is on its way into the same
+   * session), and never while the runtime still runs tasks in the background for the agent: they
+   * would die with its process, so the place refuses and the process stays.
+   */
+  async #releaseParked(
+    run: RunRecord,
+    live: Live,
+    watchId: string,
+  ): Promise<void> {
+    const { engine } = this.#deps;
+    const { handle, machine } = live;
+    if (
+      engine.releaseSession === undefined ||
+      handle === undefined ||
+      machine === undefined
+    )
+      return;
+    if (this.#closing) return;
+    if (this.#deps.watches?.store.get(watchId)?.status !== "active") return;
+    let outcome: RuntimeRelease;
+    try {
+      outcome = await engine.releaseSession(handle.id, machine);
+    } catch (error) {
+      this.#deps.warn(
+        `[eta] run ${run.id} parked; could not let the runtime of session ${handle.id} go: ${messageOf(error)}`,
+      );
+      return;
+    }
+    if (outcome.kind === "released")
+      this.#deps.warn(
+        `[eta] run ${run.id} parked: let the runtime process of session ${handle.id} go; the wake resumes it`,
+      );
+    else if (outcome.kind === "background")
+      this.#deps.warn(
+        `[eta] run ${run.id} parked: kept the runtime process of session ${handle.id}, which still runs ${outcome.pending} task(s) in the background`,
+      );
+    else if (outcome.kind === "kept")
+      this.#deps.warn(
+        `[eta] run ${run.id} parked: the runtime of session ${handle.id} kept its process (busy, or it could not resume the session)`,
+      );
   }
 
   /** Everything between "the run may start" and "the session is quiet for good". */
@@ -1420,6 +2719,10 @@ export class TaskRunner implements TaskRuns {
     // new one, and a run with nothing above it is told the whole brief again.
     const carriesOn = reused !== undefined && handle.id === reused.sessionId;
     live.handle = handle;
+    live.unwatchPending?.();
+    live.unwatchPending = handle.onPending?.(() =>
+      this.#pendingChanged(run.id),
+    );
     if (live.stopped !== undefined) return { ended: { status: "interrupted" } };
 
     runs.running(run.id);
@@ -1489,17 +2792,26 @@ export class TaskRunner implements TaskRuns {
       images = said.images;
     }
 
+    /** A turn the runtime opened itself while the run waited on its background work. */
+    let woken: RunOutcome | undefined;
+    /** What a mentioned agent's run last posted as its answer, so it is not posted twice. */
+    let answered = "";
     for (;;) {
       if (live.stopped !== undefined)
         return { ended: { status: "interrupted" }, info };
-      live.inFlight = true;
-      const stopActivity = this.#watchActivity(run.id, handle);
-      let result;
-      try {
-        result = await handle.run(prompt, () => !this.#closing, images);
-      } finally {
-        stopActivity();
-        live.inFlight = false;
+      let result: RunOutcome;
+      if (woken !== undefined) {
+        result = woken;
+        woken = undefined;
+      } else {
+        live.inFlight = true;
+        const stopActivity = this.#watchActivity(run.id, handle);
+        try {
+          result = await handle.run(prompt, () => !this.#closing, images);
+        } finally {
+          stopActivity();
+          live.inFlight = false;
+        }
       }
       // A steer still being put together lands in `pending` now, for the next turn.
       await live.steering;
@@ -1539,21 +2851,60 @@ export class TaskRunner implements TaskRuns {
       }
       if (mentioned) {
         // An answer that never went to the thread goes there now: what it said last is it.
-        if (!live.reported && live.said.trim() !== "")
+        if (!live.reported && live.said.trim() !== "" && live.said !== answered)
           board.comment(
             task.id,
             live.said,
             { kind: "agent", agentId: agent.id },
             { wake: false },
           );
+        answered = live.said;
+        // Work it left running in the background brings it back to answer again, as an
+        // executor's does: the runtime's own turn when it ends is this run's.
+        const waited = await this.#background(run.id, handle, live);
+        if (waited.kind === "turn") {
+          woken = waited.outcome;
+          live.reported = false;
+          continue;
+        }
+        if (live.stopped !== undefined)
+          return { ended: { status: "interrupted" }, info };
+        if (live.pending.length > 0) {
+          ({ text: prompt, images } = await this.#told(
+            task.id,
+            live.pending.splice(0),
+            live,
+          ));
+          continue;
+        }
         return { ended: { status: "completed" }, info };
       }
       if (live.reported) return { ended: { status: "completed" }, info };
+      // The run parked on a watch: it ends here, and the host waits in its place.
+      if (live.watch !== undefined)
+        return { ended: { status: "completed" }, info };
+      // The turn ended with work left running in the background (a long build): the run is not
+      // over. The runtime opens a turn of its own when that work ends, and that turn is this run's.
+      const waited = await this.#background(run.id, handle, live);
+      if (waited.kind === "turn") {
+        woken = waited.outcome;
+        continue;
+      }
+      if (live.stopped !== undefined)
+        return { ended: { status: "interrupted" }, info };
+      if (live.pending.length > 0) {
+        ({ text: prompt, images } = await this.#told(
+          task.id,
+          live.pending.splice(0),
+          live,
+        ));
+        continue;
+      }
       const current = runs.get(run.id);
       if (current?.nudged !== true) {
         runs.nudged(run.id);
         board.runEvent(task.id, { kind: "run_nudged", runId: run.id });
-        prompt = NUDGE;
+        prompt = waited.kind === "quiet" ? NUDGE_BACKGROUND : NUDGE;
         images = undefined;
         continue;
       }
@@ -1564,6 +2915,45 @@ export class TaskRunner implements TaskRuns {
         },
         info,
       };
+    }
+  }
+
+  /**
+   * Wait while the run's runtime still runs work in the background: until it opens its own turn
+   * on that work's end, the work ends without one, the limit passes, or somebody says something
+   * to the run or stops it. The runtime's turn is in flight like one of the run's own meanwhile:
+   * a comment steers it and a stop aborts it.
+   */
+  async #background(
+    runId: string,
+    handle: SessionHandle,
+    live: Live,
+  ): Promise<Backgrounded> {
+    if (handle.backgrounded === undefined) return { kind: "none" };
+    const parked = new AbortController();
+    live.parked = parked;
+    this.#pendingChanged(runId);
+    let stopActivity: (() => void) | undefined;
+    try {
+      return await handle.backgrounded({
+        limitMs: BACKGROUND_LIMIT_MS,
+        signal: parked.signal,
+        following: () => {
+          live.parked = undefined;
+          this.#pendingChanged(runId);
+          live.inFlight = true;
+          stopActivity = this.#watchActivity(runId, handle);
+        },
+      });
+    } finally {
+      stopActivity?.();
+      live.inFlight = false;
+      if (live.parked === parked) {
+        live.parked = undefined;
+        this.#pendingChanged(runId);
+      }
+      // A steer still being put together lands in `pending` now, for the next turn.
+      await live.steering;
     }
   }
 
@@ -1586,7 +2976,8 @@ export class TaskRunner implements TaskRuns {
         : `It came from the conversation "${conversation.name}" (id ${conversation.id}); your result is posted there.`,
       `## Where you work\n\n${workingIn(cwd, branch, elsewhere)}`,
       REVIEW_EVIDENCE,
-      `## Reporting\n\n- comment_task posts a progress note or a question on the task.\n- When the work is done, or you cannot go on without the user, call finish_task with a summary: what you did, the result, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n- The user may comment on the task while you work; their comments reach you as messages, and a comment left once this run has ended wakes another one, in this session. Other agents the user mentions on the task answer in its thread; their answers reach you while you work.\n- Merging (opening a pull request) is decided after review: do not merge into the main branch unless the task says to.\n- get_task shows the whole task with its timeline.`,
+      delivering(branch, elsewhere, false),
+      `## Reporting\n\n- Execution details and artifacts stay on the task; the linked group is for decisions and acceptance. Do not write a bare @Name in task comments expecting to reach the group: task comments only wake an agent in the task's own thread (without the group's history). Use \`ask_group\` to ask members in the linked group mid-task (and \`wait_external\` with \`condition: { kind: "reply" }\` if you want to wait for their reply).\n- comment_task posts a progress note or a question on the task. Your own comment wakes nobody; @mention another agent (@Name) to ask it something in the task's thread, and its answer comes back to you here.\n- When the work is done and delivered, or you cannot go on without the user, call finish_task with a summary: what you did, where the result is, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n- The user may comment on the task while you work; their comments reach you as messages, and a comment left once this run has ended wakes another one, in this session. Other agents mentioned on the task answer in its thread; their answers reach you while you work, or wake you again when they ask for more.\n- get_task shows the whole task with its timeline.`,
     ]
       .filter((part) => part !== undefined)
       .join("\n\n");
@@ -1622,7 +3013,8 @@ export class TaskRunner implements TaskRuns {
       }\n\nRead what is above before you read the project again, and do not redo what you already did. get_task shows the whole task with its timeline, including anything changed since you were first briefed.`,
       `## Where you work\n\n${workingIn(cwd, branch, elsewhere)}`,
       REVIEW_EVIDENCE,
-      `## Reporting\n\n- comment_task posts a progress note or a question on the task.\n- When this round is done, or you cannot go on without the user, call finish_task with a summary: what you did, the result, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n- Merging (opening a pull request) is decided after review: do not merge into the main branch unless the task says to.`,
+      delivering(branch, elsewhere, true),
+      `## Reporting\n\n- Execution details and artifacts stay on the task; the linked group is for decisions and acceptance. Do not write a bare @Name in task comments expecting to reach the group; use \`ask_group\` to reach members in the linked group.\n- comment_task posts a progress note or a question on the task. Your own comment wakes nobody; @mention another agent (@Name) to ask it something in the task's thread, and its answer comes back to you here.\n- When this round is done and delivered, or you cannot go on without the user, call finish_task with a summary: what you did, where the result is, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.`,
       hasWords
         ? "What was said on the task is below."
         : "Nothing was left for you to read below it: open get_task, and answer what its timeline last asked of the task.",
@@ -1652,7 +3044,7 @@ export class TaskRunner implements TaskRuns {
         ? undefined
         : `## The task\n\n${task.description.trim() === "" ? "(no description)" : task.description.trim()}`,
       `## Where the work is\n\n${cwd}${branch === null ? "" : ` (the branch ${branch})`}. The executor works there too: change nothing unless the comment asks you to.`,
-      `## Answering\n\n- comment_task posts your answer in the task's thread, in your name; the user and the executor read it there. When you have answered, stop: there is nothing to finish, and you are woken again in this session the next time you are mentioned.\n- If you stop without comment_task, what you said last is posted as your answer.\n- get_task shows the whole task with its timeline.`,
+      `## Answering\n\n- comment_task posts your answer in the task's thread, in your name; the user and the executor read it there. When you have answered, stop: there is nothing to finish, and you are woken again in this session the next time you are mentioned.\n- Without an @mention your answer goes to the executor and wakes it: do that when you ask for rework. When you only approve, acknowledge or answer the user, pass \`wake: false\` (or say it in the group). An @mention goes only to the agents named.\n- If you stop without comment_task, what you said last is posted as your answer.\n- get_task shows the whole task with its timeline.`,
       "What you were asked is below.",
     ]
       .filter((part) => part !== undefined)

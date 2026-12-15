@@ -1,3 +1,4 @@
+import type { OnboardingStep } from "./record";
 import { Image, View } from "nsh";
 import photo from "../../../assets/onboard.jpg";
 import { fill, Label, row } from "../../components";
@@ -7,7 +8,16 @@ import { uiText } from "../../i18n";
 /** The photograph atop the welcome step. */
 const photoHeight = { phone: 200, other: 272 } as const;
 
-export function WelcomeStep(props: { phone: boolean }) {
+const stepLabels: Record<OnboardingStep, Parameters<typeof uiText>[0]> = {
+  appearance: "chooseInterfaceStyle",
+  model: "connectAModel",
+  agents: "installAgents",
+};
+
+export function WelcomeStep(props: {
+  phone: boolean;
+  steps: readonly OnboardingStep[];
+}) {
   return (
     <>
       <View
@@ -57,21 +67,29 @@ export function WelcomeStep(props: { phone: boolean }) {
           <Label tracking="tight" variant="title" weight={weight.strong}>
             {uiText("welcomeToEta")}
           </Label>
-          <Label tone="mutedInk">{uiText("twoShortStepsThenYourAgents")}</Label>
+          <Label tone="mutedInk">
+            {uiText(
+              props.steps.length >= 3
+                ? "threeShortStepsThenYourAgents"
+                : "twoShortStepsThenYourAgents",
+            )}
+          </Label>
         </View>
         <View style={{ gap: space[4] }}>
-          <View style={{ ...row, gap: space[8] }}>
-            <Label variant="small" tone="muted" style={{ width: space[16] }}>
-              1
-            </Label>
-            <Label>{uiText("connectAModel")}</Label>
-          </View>
-          <View style={{ ...row, gap: space[8] }}>
-            <Label variant="small" tone="muted" style={{ width: space[16] }}>
-              2
-            </Label>
-            <Label>{uiText("installAgents")}</Label>
-          </View>
+          <Each of={props.steps}>
+            {(item, index) => (
+              <View style={{ ...row, gap: space[8] }}>
+                <Label
+                  variant="small"
+                  tone="muted"
+                  style={{ width: space[16] }}
+                >
+                  {String(index() + 1)}
+                </Label>
+                <Label>{uiText(stepLabels[item()])}</Label>
+              </View>
+            )}
+          </Each>
         </View>
       </View>
     </>

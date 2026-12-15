@@ -1,0 +1,1002 @@
+import type {
+  AgentResults,
+  AgentRuntime,
+  AgentRuntimeInfo,
+  AgentView,
+  LlmModel,
+  MachineView,
+  PluginView,
+  ProvidersView,
+  ThinkingLevel,
+} from "@eta/client-contracts";
+import {
+  agentThinking,
+  isExternalRuntime,
+  keptLevel,
+} from "@eta/client-contracts";
+import { cleanup, effect, signal, View } from "nsh";
+import { formatLocale, uiText } from "../../../i18n";
+import { useHost } from "../../../services/host";
+import { useLoadState } from "../../../services/load-status";
+import { problemText } from "../../../services/problem-text";
+import {
+  askRuntimes,
+  externalModelPickerState,
+  externalRuntimeInfo,
+  LOGIN_COMMANDS,
+  preferredMachineId,
+  reasonText,
+  runtimeLabelFor,
+  runtimeListFor,
+  runtimeReasonOf,
+} from "../../../shared/agent-runtimes";
+import {
+  acpMachines,
+  buildAgentPatch,
+} from "../../../shared/settings-builders";
+import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
+import {
+  border,
+  control,
+  opacity,
+  radius,
+  space,
+  weight,
+} from "../../../shared/tokens";
+import {
+  Modal,
+  NextEmptyState,
+  NextListSkeleton,
+  NextText,
+  SegControl,
+  WinkfoldAvatar,
+} from "../../ui";
+import { NextSpinner } from "../chat/process-step";
+import {
+  SetButton,
+  SetFormField,
+  SetIconButton,
+  SetInput,
+  SetRow,
+  SetSection,
+  SetSectionIntro,
+  SetSelect,
+  SetStatusBanner,
+} from "./settings-primitives";
+
+const avatarSize = 28;
+const avatarChipSize = 20;
+const promptMinHeight = 140;
+const modalWidth = 580;
+const confirmModalWidth = 440;
+
+type AgentTab = "basic" | "prompt" | "plugins";
+
+export function AgentsSection() {
+  const host = useHost();
+  const c = colors();
+  const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
+
+  const agents = () => host.people();
+  const agentsLoad = useLoadState({ targets: () => ["agents"] });
+  const machines = () => acpMachines(host.list<MachineView>("machines"));
+  const installedPlugins = () => host.list<PluginView>("plugins");
+  const configuredModels = () => {
+    const fromProviders = (
+      host.section<ProvidersView>("providers", "config")?.providers ?? []
+    ).flatMap((p) =>
+      p.models.map((m) => ({
+        id: `${p.id}:${m.id}`,
+        label: `${m.name || m.id} (${p.name || p.id})`,
+      })),
+    );
+    const fromLlm = host.list<LlmModel>("llm", "models").map((m) => ({
+      id: m.id,
+      label: `${m.name || m.id} (${m.connector})`,
+    }));
+    const seen = new Set<string>();
+    return [...fromProviders, ...fromLlm].filter((m) => {
+      if (seen.has(m.id)) return false;
+      seen.add(m.id);
+      return true;
+    });
+  };
+
+  const modalOpen = signal(false);
+  const editingId = signal<string | undefined>(undefined);
+  const tab = signal<AgentTab>("basic");
+  const name = signal("");
+  const runtime = signal<AgentRuntime>("eta");
+  const machineId = signal<string>("");
+  const model = signal("");
+  const thinkingLevel = signal<ThinkingLevel | null>(null);
+  const persona = signal("");
+  const instructions = signal("");
+  const selectedPlugins = signal<string[]>([]);
+  const avatarPending = signal<string | undefined>(undefined);
+  const deletingAgent = signal<AgentView | undefined>(undefined);
+  const busy = signal(false);
+  const error = signal("");
+  const listError = signal("");
+  const installed = signal<AgentRuntimeInfo[] | null | undefined>(undefined);
+  const probing = signal(false);
+  const probeError = signal<string | undefined>(undefined);
+
+  effect(() => {
+    if (!modalOpen()) return;
+    const machine = machineId() || null;
+    if (!host.can("agents.runtimes")) {
+      installed.set([]);
+      return;
+    }
+    let current = true;
+    installed.set(undefined);
+    probeError.set(undefined);
+    cleanup(() => {
+      current = false;
+    });
+    void askRuntimes(host, machine).then(
+      (runtimes) => {
+        if (current) installed.set(runtimes);
+      },
+      (cause) => {
+        if (current) {
+          installed.set(null);
+          probeError.set(problemText(cause));
+        }
+      },
+    );
+  });
+
+  async function reprobe() {
+    if (probing()) return;
+    const machine = machineId() || null;
+    probing.set(true);
+    probeError.set(undefined);
+    try {
+      const runtimes = await askRuntimes(host, machine, true);
+      if ((machineId() || null) === machine) installed.set(runtimes);
+    } catch (cause) {
+      if ((machineId() || null) === machine) {
+        installed.set(null);
+        probeError.set(problemText(cause));
+      }
+    } finally {
+      probing.set(false);
+    }
+  }
+
+  const editingAgent = (): AgentView | undefined =>
+    editingId() ? host.agent(editingId()!) : undefined;
+
+  const wornAvatarSeed = () => {
+    const saved = editingAgent();
+    if (!saved) return name().trim() || "agent";
+    return avatarPending() ?? saved.avatarSeed ?? saved.id;
+  };
+
+  const avatarHistory = () => {
+    const saved = editingAgent();
+    if (!saved) return [];
+    const base = saved.avatarSeeds?.length
+      ? saved.avatarSeeds
+      : [saved.avatarSeed ?? saved.id];
+    const pending = avatarPending();
+    if (!pending) return base;
+    return [pending, ...base.filter((s) => s !== pending)].slice(0, 8);
+  };
+
+  const external = () => externalRuntimeInfo(installed(), runtime());
+  const modelPickerState = () =>
+    externalModelPickerState(installed(), probing(), runtime());
+  const runtimeOptions = () =>
+    runtimeListFor(installed(), runtime()).map((rt) => {
+      const reason = runtimeReasonOf(rt, installed());
+      return {
+        value: rt,
+        label: runtimeLabelFor(rt, installed(), uiText("etaBuiltIn")),
+        badge: reason ? uiText(reasonText[reason]) : undefined,
+        disabled: !!reason && runtime() !== rt,
+      };
+    });
+  const runtimeHint = () => {
+    if (!isExternalRuntime(runtime())) return undefined;
+    if (installed() === null) {
+      return probeError() || uiText("runtimeUnreachable");
+    }
+    const info = external();
+    if (!info) return undefined;
+    if (info.status === "unauthenticated") {
+      const command = LOGIN_COMMANDS[info.id];
+      if (command) {
+        return uiText("runtimeSignInHint", {
+          runtime: info.label,
+          command,
+        });
+      }
+    }
+    if (info.status === "missing") {
+      return uiText("runtimeMissingHint", { runtime: info.label });
+    }
+    if (info.status === "error") {
+      return uiText("runtimeErrorHint", { runtime: info.label });
+    }
+    return undefined;
+  };
+
+  const thinkingSpec = () =>
+    agentThinking(runtime(), model(), { runtimes: installed() });
+
+  function openModal(ag?: AgentView) {
+    tab.set("basic");
+    error.set("");
+    probeError.set(undefined);
+    probing.set(false);
+    avatarPending.set(undefined);
+    if (ag) {
+      editingId.set(ag.id);
+      name.set(ag.name);
+      runtime.set(ag.runtime);
+      machineId.set(ag.machineId ?? "");
+      model.set(ag.model ?? "");
+      thinkingLevel.set(ag.thinkingLevel ?? null);
+      persona.set(!isExternalRuntime(ag.runtime) ? ag.persona : "");
+      instructions.set(ag.instructions ?? "");
+      selectedPlugins.set([...ag.plugins]);
+    } else {
+      editingId.set(undefined);
+      name.set("");
+      runtime.set("eta");
+      machineId.set(preferredMachineId(machines()) ?? "");
+      model.set("");
+      thinkingLevel.set(null);
+      persona.set("");
+      instructions.set("");
+      selectedPlugins.set([]);
+    }
+    modalOpen.set(true);
+  }
+
+  async function wearAvatarSeed(nextSeed: string) {
+    const id = editingId();
+    if (!id || busy() || nextSeed === wornAvatarSeed()) return;
+    avatarPending.set(nextSeed);
+    error.set("");
+    try {
+      await host.call<AgentResults["update"]>("agents", "update", {
+        agentId: id,
+        avatarSeed: nextSeed,
+      });
+    } catch (cause) {
+      avatarPending.set(undefined);
+      error.set(problemText(cause));
+    }
+  }
+
+  function drawNewAvatar() {
+    const next =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID().slice(0, 8)
+        : Math.random().toString(36).slice(2, 10);
+    void wearAvatarSeed(next);
+  }
+
+  function togglePlugin(pluginName: string) {
+    selectedPlugins.update((list) =>
+      list.includes(pluginName)
+        ? list.filter((p) => p !== pluginName)
+        : [...list, pluginName],
+    );
+  }
+
+  const canSave = () => {
+    if (busy() || !name().trim()) return false;
+    if (isExternalRuntime(runtime()) && !machineId()) return false;
+    return true;
+  };
+
+  async function saveAgent() {
+    if (!canSave()) return;
+    busy.set(true);
+    error.set("");
+    try {
+      const saved = editingAgent();
+      const targetMachine = machineId() || null;
+      const payload = buildAgentPatch(saved, {
+        name: name(),
+        instructions: instructions(),
+        model: model(),
+        runtime: runtime(),
+        plugins: selectedPlugins(),
+        persona: isExternalRuntime(runtime()) ? "" : persona(),
+        machineId: targetMachine,
+        thinkingLevel: thinkingLevel(),
+      });
+      if (editingId()) {
+        await host.call<AgentResults["update"]>("agents", "update", {
+          agentId: editingId()!,
+          ...payload,
+        });
+      } else {
+        await host.call<AgentResults["create"]>("agents", "create", payload);
+      }
+      modalOpen.set(false);
+    } catch (cause) {
+      error.set(problemText(cause));
+    } finally {
+      busy.set(false);
+    }
+  }
+
+  async function deleteAgent(id: string) {
+    if (busy()) return;
+    busy.set(true);
+    error.set("");
+    listError.set("");
+    try {
+      await host.call<AgentResults["delete"]>("agents", "delete", {
+        agentId: id,
+      });
+      deletingAgent.set(undefined);
+      if (editingId() === id) modalOpen.set(false);
+    } catch (cause) {
+      const msg = problemText(cause);
+      if (modalOpen()) error.set(msg);
+      else listError.set(msg);
+    } finally {
+      busy.set(false);
+    }
+  }
+
+  const machineNameOf = (id: string | null | undefined) => {
+    if (!id) return lang() === "zh" ? "默认机器" : "Default";
+    return machines().find((m) => m.id === id)?.name ?? id;
+  };
+
+  return (
+    <View testID="next-settings-agents" style={{ gap: space[20] }}>
+      <SetSectionIntro
+        description={
+          lang() === "zh"
+            ? "配置团队智能体的模型、运行机器、系统指令与可用插件"
+            : "Configure team agents, models, target machines, instructions, and plugins"
+        }
+        action={
+          <SetButton
+            testID="next-agents-new-btn"
+            label={uiText("newAgent")}
+            tone="primary"
+            icon="plus"
+            onPress={() => openModal()}
+          />
+        }
+      />
+
+      <SetSection
+        title={
+          lang() === "zh"
+            ? `团队成员 · ${agents().length}`
+            : `Team Agents · ${agents().length}`
+        }
+      >
+        <If
+          when={agents().length}
+          else={
+            <NextEmptyState
+              testID="next-settings-agents-empty"
+              size="card"
+              load={agentsLoad}
+              loading={
+                <NextListSkeleton
+                  label={uiText("loadingAgents")}
+                  compact
+                  rows={3}
+                />
+              }
+              empty={{ title: uiText("settingsNoAgents") }}
+            />
+          }
+        >
+          <Each of={agents()} key={(ag) => ag.id}>
+            {(ag, idx) => {
+              const isSystem = () => ag().systemRole === "captain";
+              return (
+                <SetRow
+                  testID={`next-agent-row-${ag().id}`}
+                  divider={idx() > 0}
+                  leading={
+                    <WinkfoldAvatar
+                      seed={ag().avatarSeed || ag().id}
+                      size={avatarSize}
+                    />
+                  }
+                  title={ag().name}
+                  description={`${machineNameOf(ag().machineId)} · ${ag().model || ag().runtime} · ${ag().plugins.length} ${lang() === "zh" ? "个插件" : "plugins"}`}
+                  descriptionMono
+                  trailing={
+                    <View style={{ ...row, gap: space[4] }}>
+                      <SetIconButton
+                        testID={`next-agent-edit-${ag().id}`}
+                        icon="pencil"
+                        label={uiText("edit")}
+                        onPress={() => openModal(ag())}
+                      />
+                      <If when={!isSystem() && host.can("agents.delete")}>
+                        <SetIconButton
+                          testID={`next-agent-delete-${ag().id}`}
+                          icon="close"
+                          label={uiText("delete")}
+                          onPress={() => deletingAgent.set(ag())}
+                        />
+                      </If>
+                    </View>
+                  }
+                />
+              );
+            }}
+          </Each>
+        </If>
+      </SetSection>
+
+      <If when={listError()}>
+        {(msg) => <SetStatusBanner tone="red" text={msg()} />}
+      </If>
+
+      <If when={modalOpen()}>
+        <Modal
+          testID="next-agent-modal"
+          title={
+            editingId()
+              ? `${lang() === "zh" ? "编辑智能体" : "Edit Agent"} · ${name()}`
+              : uiText("newAgent")
+          }
+          width={modalWidth}
+          dismissible={!busy()}
+          headerLeading={
+            <WinkfoldAvatar seed={wornAvatarSeed()} size={avatarSize} />
+          }
+          headerActions={
+            <SegControl
+              testID="next-agent-modal-tabs"
+              value={tab()}
+              options={[
+                { value: "basic", label: lang() === "zh" ? "基本" : "Basic" },
+                {
+                  value: "prompt",
+                  label: lang() === "zh" ? "系统指令" : "Instructions",
+                },
+                {
+                  value: "plugins",
+                  label: lang() === "zh" ? "插件" : "Plugins",
+                },
+              ]}
+              onChange={tab.set}
+            />
+          }
+          onClose={() => modalOpen.set(false)}
+          footer={
+            <View
+              style={{
+                ...row,
+                justifyContent: "space-between",
+                flex: 1,
+                gap: space[8],
+              }}
+            >
+              <If
+                when={
+                  editingId() &&
+                  editingAgent()?.systemRole !== "captain" &&
+                  host.can("agents.delete")
+                }
+                else={<View />}
+              >
+                <SetButton
+                  testID="next-agent-modal-delete"
+                  label={uiText("delete")}
+                  tone="danger"
+                  disabled={busy()}
+                  onPress={() => {
+                    const current = editingAgent();
+                    if (current) deletingAgent.set(current);
+                  }}
+                />
+              </If>
+              <View style={{ ...row, gap: space[8] }}>
+                <SetButton
+                  label={uiText("cancel")}
+                  disabled={busy()}
+                  onPress={() => modalOpen.set(false)}
+                />
+                <SetButton
+                  testID="next-agent-modal-save"
+                  label={uiText("save")}
+                  tone="primary"
+                  disabled={!canSave()}
+                  onPress={() => void saveAgent()}
+                />
+              </View>
+            </View>
+          }
+        >
+          <View style={{ gap: space[16] }}>
+            <If when={tab() === "basic"}>
+              <View
+                style={{ ...row, gap: space[12], alignItems: "flex-start" }}
+              >
+                <SetFormField
+                  label={lang() === "zh" ? "名称" : "Name"}
+                  style={{ flex: 1 }}
+                >
+                  <SetInput
+                    testID="next-agent-name-input"
+                    label={lang() === "zh" ? "名称" : "Name"}
+                    value={name()}
+                    placeholder="Neon"
+                    onChange={name.set}
+                  />
+                </SetFormField>
+                <SetFormField
+                  label={lang() === "zh" ? "运行机器" : "Machine"}
+                  style={{ flex: 1 }}
+                >
+                  <SetSelect
+                    testID="next-agent-machine-select"
+                    label={lang() === "zh" ? "运行机器" : "Machine"}
+                    value={machineId()}
+                    fullWidth
+                    options={[
+                      {
+                        value: "",
+                        label:
+                          lang() === "zh"
+                            ? "默认（主节点）"
+                            : "Default (Primary)",
+                      },
+                      ...machines().map((m) => ({
+                        value: m.id,
+                        label: m.name,
+                      })),
+                    ]}
+                    onChange={machineId.set}
+                  />
+                </SetFormField>
+              </View>
+
+              <View
+                style={{ ...row, gap: space[12], alignItems: "flex-start" }}
+              >
+                <SetFormField
+                  label={lang() === "zh" ? "运行时" : "Runtime"}
+                  hint={runtimeHint()}
+                  trailing={
+                    <SetButton
+                      testID="next-agent-runtimes-refresh"
+                      label={lang() === "zh" ? "刷新" : "Refresh"}
+                      tone="quiet"
+                      icon="refresh"
+                      disabled={probing()}
+                      onPress={() => void reprobe()}
+                    />
+                  }
+                  style={{ flex: 1 }}
+                >
+                  <SetSelect
+                    testID="next-agent-runtime-select"
+                    label={lang() === "zh" ? "运行时" : "Runtime"}
+                    value={runtime()}
+                    fullWidth
+                    options={runtimeOptions()}
+                    onChange={(v) => {
+                      const next = v as AgentRuntime;
+                      if (next === runtime()) return;
+                      runtime.set(next);
+                      model.set("");
+                      if (isExternalRuntime(next)) {
+                        persona.set("");
+                        if (!machineId()) {
+                          const preferred = preferredMachineId(machines());
+                          if (preferred) machineId.set(preferred);
+                        }
+                      }
+                      thinkingLevel.set(
+                        keptLevel(
+                          agentThinking(next, "", { runtimes: installed() }),
+                          thinkingLevel(),
+                        ),
+                      );
+                    }}
+                  />
+                </SetFormField>
+                <SetFormField
+                  label={lang() === "zh" ? "默认模型" : "Default Model"}
+                  error={
+                    isExternalRuntime(runtime()) &&
+                    modelPickerState() === "error"
+                      ? probeError() || uiText("runtimeModelsLoadFailed")
+                      : undefined
+                  }
+                  trailing={
+                    <If
+                      when={
+                        isExternalRuntime(runtime()) &&
+                        modelPickerState() === "error"
+                      }
+                    >
+                      <SetButton
+                        testID="next-agent-model-retry"
+                        label={uiText("runtimeRetry")}
+                        tone="quiet"
+                        disabled={probing()}
+                        onPress={() => void reprobe()}
+                      />
+                    </If>
+                  }
+                  style={{ flex: 1 }}
+                >
+                  <If
+                    when={runtime() === "eta"}
+                    else={
+                      <If
+                        when={modelPickerState() === "loading"}
+                        else={
+                          <If
+                            when={modelPickerState() === "select"}
+                            else={
+                              <SetInput
+                                testID="next-agent-model-input"
+                                label={
+                                  lang() === "zh" ? "默认模型" : "Default Model"
+                                }
+                                value={model()}
+                                placeholder={uiText("runtimeDefault")}
+                                mono
+                                onChange={(v) => {
+                                  model.set(v);
+                                  thinkingLevel.set(
+                                    keptLevel(
+                                      agentThinking(runtime(), v, {
+                                        runtimes: installed(),
+                                      }),
+                                      thinkingLevel(),
+                                    ),
+                                  );
+                                }}
+                              />
+                            }
+                          >
+                            <SetSelect
+                              testID="next-agent-model-select"
+                              label={
+                                lang() === "zh" ? "默认模型" : "Default Model"
+                              }
+                              value={model()}
+                              fullWidth
+                              options={(() => {
+                                const extModels = external()?.models ?? [];
+                                const known = extModels.some(
+                                  (m) => `${runtime()}:${m.id}` === model(),
+                                );
+                                return [
+                                  {
+                                    value: "",
+                                    label: uiText("runtimeDefault"),
+                                  },
+                                  ...extModels.map((m) => ({
+                                    value: `${runtime()}:${m.id}`,
+                                    label: m.name || m.id,
+                                  })),
+                                  ...(model() && !known
+                                    ? [{ value: model(), label: model() }]
+                                    : []),
+                                ];
+                              })()}
+                              onChange={(v) => {
+                                model.set(v);
+                                thinkingLevel.set(
+                                  keptLevel(thinkingSpec(), thinkingLevel()),
+                                );
+                              }}
+                            />
+                          </If>
+                        }
+                      >
+                        <View
+                          testID="next-agent-model-loading"
+                          accessibilityLabel={uiText("loadingModels")}
+                          accessibilityState={{ disabled: true, busy: true }}
+                          style={{
+                            ...row,
+                            gap: space[8],
+                            height: control.md,
+                            paddingHorizontal: space[12],
+                            borderRadius: radius.md,
+                            width: "100%",
+                            ...nextElevation(c()).cardStyle,
+                            opacity: opacity.disabled,
+                          }}
+                        >
+                          <NextSpinner />
+                          <NextText variant="small" tone="muted" lines={1}>
+                            {uiText("loadingModels")}
+                          </NextText>
+                        </View>
+                      </If>
+                    }
+                  >
+                    <If
+                      when={configuredModels().length > 0}
+                      else={
+                        <SetInput
+                          testID="next-agent-model-input"
+                          label={lang() === "zh" ? "默认模型" : "Default Model"}
+                          value={model()}
+                          placeholder="gemini-4-neon"
+                          mono
+                          onChange={(v) => {
+                            model.set(v);
+                            thinkingLevel.set(
+                              keptLevel(
+                                agentThinking(runtime(), v, {}),
+                                thinkingLevel(),
+                              ),
+                            );
+                          }}
+                        />
+                      }
+                    >
+                      <SetSelect
+                        testID="next-agent-model-select"
+                        label={lang() === "zh" ? "默认模型" : "Default Model"}
+                        value={model()}
+                        fullWidth
+                        options={[
+                          { value: "", label: uiText("modelDefault") },
+                          ...configuredModels().map((m) => ({
+                            value: m.id,
+                            label: m.label,
+                          })),
+                          ...(model() &&
+                          !configuredModels().some((m) => m.id === model())
+                            ? [{ value: model(), label: model() }]
+                            : []),
+                        ]}
+                        onChange={(v) => {
+                          model.set(v);
+                          thinkingLevel.set(
+                            keptLevel(thinkingSpec(), thinkingLevel()),
+                          );
+                        }}
+                      />
+                    </If>
+                  </If>
+                </SetFormField>
+              </View>
+
+              <View
+                style={{ ...row, gap: space[12], alignItems: "flex-start" }}
+              >
+                <SetFormField
+                  label={uiText("thinkingLevel")}
+                  style={{ flex: 1 }}
+                >
+                  <SetSelect
+                    testID="next-agent-thinking-select"
+                    label={uiText("thinkingLevel")}
+                    value={thinkingLevel() ?? ""}
+                    fullWidth
+                    options={[
+                      { value: "", label: uiText("modelDefault") },
+                      ...thinkingSpec().levels.map((lvl) => ({
+                        value: lvl,
+                        label: lvl,
+                      })),
+                    ]}
+                    onChange={(v) =>
+                      thinkingLevel.set(v ? (v as ThinkingLevel) : null)
+                    }
+                  />
+                </SetFormField>
+                <If when={!isExternalRuntime(runtime())}>
+                  <SetFormField
+                    label={lang() === "zh" ? "角色设定（Persona）" : "Persona"}
+                    style={{ flex: 1 }}
+                  >
+                    <SetInput
+                      testID="next-agent-persona-input"
+                      label="Persona"
+                      value={persona()}
+                      placeholder={lang() === "zh" ? "可选" : "Optional"}
+                      onChange={persona.set}
+                    />
+                  </SetFormField>
+                </If>
+              </View>
+
+              <If when={editingId()}>
+                <SetFormField
+                  label={lang() === "zh" ? "头像" : "Avatar"}
+                  trailing={
+                    <SetButton
+                      testID="next-agent-avatar-roll"
+                      label={
+                        lang() === "zh" ? "重新抽一张" : "Draw another face"
+                      }
+                      tone="quiet"
+                      disabled={busy()}
+                      onPress={drawNewAvatar}
+                    />
+                  }
+                >
+                  <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
+                    <Each of={avatarHistory()} key={(seed) => seed}>
+                      {(seed) => {
+                        const active = () => wornAvatarSeed() === seed();
+                        return (
+                          <View
+                            role="button"
+                            accessibilityLabel={seed()}
+                            accessibilityState={{ selected: active() }}
+                            onPress={() => void wearAvatarSeed(seed())}
+                            focusVisibleStyle={focusRing(c())}
+                            style={{
+                              ...row,
+                              gap: space[8],
+                              paddingVertical: space[4],
+                              paddingHorizontal: space[8],
+                              borderRadius: radius.md,
+                              borderWidth: border.hair,
+                              borderColor: active() ? c().strong : c().border,
+                              backgroundColor: active()
+                                ? nextElevation(c()).cardActive
+                                : nextElevation(c()).card,
+                              cursor: "pointer",
+                            }}
+                          >
+                            <WinkfoldAvatar
+                              seed={seed()}
+                              size={avatarChipSize}
+                            />
+                            <NextText
+                              variant="caption"
+                              mono
+                              weight={weight.medium}
+                            >
+                              {seed().slice(0, 8)}
+                            </NextText>
+                          </View>
+                        );
+                      }}
+                    </Each>
+                  </View>
+                </SetFormField>
+              </If>
+            </If>
+
+            <If when={tab() === "prompt"}>
+              <SetFormField
+                label={
+                  lang() === "zh"
+                    ? "系统指令（System Prompt）"
+                    : "System Instructions"
+                }
+              >
+                <SetInput
+                  testID="next-agent-prompt-input"
+                  label="System Prompt"
+                  value={instructions()}
+                  multiline
+                  placeholder={
+                    lang() === "zh"
+                      ? "定义该智能体的职责边界、沟通风格与交付规范…"
+                      : "Define responsibilities, communication style, and delivery standards…"
+                  }
+                  onChange={instructions.set}
+                  style={{ minHeight: promptMinHeight }}
+                />
+              </SetFormField>
+            </If>
+
+            <If when={tab() === "plugins"}>
+              <SetFormField
+                label={lang() === "zh" ? "允许使用的插件" : "Allowed Plugins"}
+              >
+                <If
+                  when={installedPlugins().length}
+                  else={
+                    <NextText variant="small" tone="muted">
+                      {lang() === "zh"
+                        ? "当前暂无已安装插件"
+                        : "No installed plugins yet"}
+                    </NextText>
+                  }
+                >
+                  <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
+                    <Each of={installedPlugins()} key={(pl) => pl.name}>
+                      {(pl) => {
+                        const active = () =>
+                          selectedPlugins().includes(pl().name);
+                        return (
+                          <View
+                            role="button"
+                            accessibilityLabel={pl().name}
+                            accessibilityState={{ selected: active() }}
+                            onPress={() => togglePlugin(pl().name)}
+                            focusVisibleStyle={focusRing(c())}
+                            style={{
+                              paddingVertical: space[4],
+                              paddingHorizontal: space[12],
+                              borderRadius: radius.md,
+                              borderWidth: border.hair,
+                              borderColor: active() ? c().button : c().border,
+                              backgroundColor: active()
+                                ? c().button
+                                : nextElevation(c()).recessed,
+                              cursor: "pointer",
+                            }}
+                          >
+                            <NextText
+                              variant="small"
+                              tone={active() ? "buttonInk" : "ink"}
+                              weight={weight.medium}
+                            >
+                              {pl().name}
+                            </NextText>
+                          </View>
+                        );
+                      }}
+                    </Each>
+                  </View>
+                </If>
+              </SetFormField>
+            </If>
+
+            <If when={error()}>
+              {(msg) => <SetStatusBanner tone="red" text={msg()} />}
+            </If>
+          </View>
+        </Modal>
+      </If>
+      <If when={deletingAgent()}>
+        {(ag) => (
+          <Modal
+            testID="next-agent-delete-confirm-modal"
+            title={lang() === "zh" ? "删除智能体？" : "Delete agent?"}
+            width={confirmModalWidth}
+            dismissible={!busy()}
+            onClose={() => deletingAgent.set(undefined)}
+            footer={
+              <View
+                style={{
+                  ...row,
+                  justifyContent: "flex-end",
+                  flex: 1,
+                  gap: space[8],
+                }}
+              >
+                <SetButton
+                  label={uiText("cancel")}
+                  disabled={busy()}
+                  onPress={() => deletingAgent.set(undefined)}
+                />
+                <SetButton
+                  testID="next-agent-delete-confirm-btn"
+                  label={uiText("delete")}
+                  tone="danger"
+                  disabled={busy()}
+                  onPress={() => void deleteAgent(ag().id)}
+                />
+              </View>
+            }
+          >
+            <NextText variant="small" tone="muted">
+              {lang() === "zh"
+                ? `删除 ${ag().name}？其私聊将归档，文件会留在主机上。`
+                : `Delete ${ag().name}? Its direct chat will be archived. Its files stay on the host.`}
+            </NextText>
+          </Modal>
+        )}
+      </If>
+    </View>
+  );
+}

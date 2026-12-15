@@ -5,11 +5,15 @@ import type {
   MenuTask,
 } from "@eta/client-contracts/composer-menu";
 import type { RichNodeViewProps } from "nsh/base";
+import type {
+  EditorMentionChipProps,
+  EditorSuggestionListProps,
+} from "../../../shared/editor-skin-types";
 import type { EtaEditorHandle } from "../editor";
 import type { TextPlugin } from "../plugin";
 import { DOC_NODES } from "@eta/client-contracts/composer-doc";
 import { buildMenu } from "@eta/client-contracts/composer-menu";
-import { computed, effect, signal, untracked, View } from "nsh";
+import { effect, signal, untracked } from "nsh";
 import {
   defineExtension,
   exitSuggestion,
@@ -19,16 +23,12 @@ import {
   suggestion,
 } from "nsh/base";
 import { uiText } from "../../../i18n";
-import { EmptyState } from "../../empty-state";
-import { SmoothScroll } from "../../smooth-scroll";
-import { Caption, Label } from "../../text";
-import { colors, row } from "../../theme";
-import { control, opacity, shadow, space, weight } from "../../tokens";
-import { MentionChip } from "../chip";
+import { EtaNodeView } from "../node-view";
+import { EtaEditorSkinContext } from "../skin";
 import { standIn } from "../view-source";
 
-const menuWidth = 300;
-const listHeight = 224;
+const SUGGESTION_MAX_ANCHOR_OFFSET = 300;
+const SUGGESTION_CARET_MARGIN = 12;
 
 /** What may come right before `@` or `#`: a space, or a CJK or Latin punctuation mark. */
 const PREFIXES = [
@@ -51,8 +51,9 @@ const PREFIXES = [
 const KEYS = ["ArrowUp", "ArrowDown", "Enter", "Tab"];
 
 function MentionView(props: RichNodeViewProps) {
+  const skin = EtaEditorSkinContext();
   return (
-    <MentionChip
+    <skin.MentionChip
       label={String(props.node.attrs.label)}
       selected={props.selected}
       accessibilityLabel={uiText("mention", {
@@ -60,6 +61,16 @@ function MentionView(props: RichNodeViewProps) {
       })}
     />
   );
+}
+
+function ShownMentionChip(props: EditorMentionChipProps) {
+  const skin = EtaEditorSkinContext();
+  return <skin.MentionChip {...props} />;
+}
+
+function EditorSuggestionList(props: EditorSuggestionListProps) {
+  const skin = EtaEditorSkinContext();
+  return <skin.SuggestionList {...props} />;
 }
 
 /** Mentions where the text is shown: `@Opus` in blue; with `onOpen`, a press opens the member. */
@@ -71,7 +82,7 @@ function mentionView(onOpen?: (id: string) => void): TextPlugin["view"] {
         const label = node.attributes?.label ?? "";
         const id = node.attributes?.id ?? "";
         return (
-          <MentionChip
+          <ShownMentionChip
             label={label}
             variant={view.variant}
             accessibilityLabel={uiText(onOpen ? "openMember" : "mention", {
@@ -215,7 +226,7 @@ export function mention(options: {
               },
             ],
           },
-          addNodeView: () => MentionView,
+          addNodeView: () => EtaNodeView,
         }),
         defineExtension({
           name: "mentionSuggestion",
@@ -241,6 +252,7 @@ export function mention(options: {
           ],
         }),
       ],
+      nodeViews: { [DOC_NODES.mention]: MentionView },
       setup(handle) {
         editor = handle;
         const stop = handle.session.on("transaction", read);
@@ -255,13 +267,19 @@ export function mention(options: {
         return stop;
       },
       overlay: () => (
-        <SuggestionList
+        <EditorSuggestionList
           menu={menu}
           missed={missed}
           selected={selected}
           anchor={() =>
             // Under the `@`, kept inside the box.
-            Math.max(-1, Math.min(anchor() - 12, (editor?.width() ?? 0) - 300))
+            Math.max(
+              -1,
+              Math.min(
+                anchor() - SUGGESTION_CARET_MARGIN,
+                (editor?.width() ?? 0) - SUGGESTION_MAX_ANCHOR_OFFSET,
+              ),
+            )
           }
           wide={options.wide}
           describe={options.describe}
@@ -276,131 +294,4 @@ export function mention(options: {
       ),
     },
   };
-}
-
-function SuggestionList(props: {
-  menu: () => (MenuState & { key: string }) | null;
-  missed: () => { key: "mention" | "task"; query: string } | null;
-  selected: () => number;
-  anchor: () => number;
-  wide?: () => boolean;
-  describe?: (item: MenuItem) => string;
-  onHover: (index: number) => void;
-  onPick: (item: MenuItem) => void;
-  onDismiss: () => void;
-}) {
-  const c = colors();
-  const open = computed(
-    () => (props.menu()?.items.length ?? 0) > 0 || props.missed() !== null,
-  );
-  const missedText = () => {
-    const missed = props.missed();
-    if (!missed) return "";
-    const query = missed.query.trim();
-    if (missed.key === "task")
-      return query
-        ? uiText("noTaskSuggestionsMatch", { query })
-        : uiText("noTaskSuggestions");
-    return query ? uiText("noMentionsMatch", { query }) : uiText("noMentions");
-  };
-  const wide = () => props.wide?.() ?? false;
-  return (
-    <If when={open()}>
-      <View
-        role="listbox"
-        accessibilityLabel={uiText("mentionAnAgent")}
-        style={{
-          position: "absolute",
-          bottom: "100%",
-          left: wide() ? -1 : props.anchor(),
-          right: wide() ? -1 : undefined,
-          // design-value: over the composer's own layers (its text, the send row), not the app's
-          zIndex: 3,
-          width: wide() ? undefined : menuWidth,
-          maxWidth: wide() ? undefined : "100%",
-          borderWidth: 1,
-          borderColor: c().strong,
-          backgroundColor: c().canvas,
-          boxShadow: wide() ? undefined : [shadow.popover],
-        }}
-      >
-        <Caption
-          text={uiText(
-            props.menu()?.kind === "hash" || props.missed()?.key === "task"
-              ? "taskSuggestions"
-              : "mentions",
-          )}
-          style={{
-            paddingHorizontal: space[12],
-            paddingTop: space[8],
-            paddingBottom: space[4],
-          }}
-        />
-        <SmoothScroll style={{ maxHeight: listHeight, flexShrink: 1 }}>
-          <Each
-            of={props.menu()?.items ?? []}
-            key={(entry) => entry.kind + entry.value}
-          >
-            {(entry, i) => (
-              <View
-                role="option"
-                accessibilityLabel={
-                  entry().kind === "member"
-                    ? uiText("mention", { name: entry().label })
-                    : entry().value.trim()
-                }
-                accessibilityState={{ selected: props.selected() === i() }}
-                onMouseEnter={() => props.onHover(i())}
-                onPress={() => props.onPick(entry())}
-                hoverStyle={
-                  props.selected() === i()
-                    ? undefined
-                    : { backgroundColor: c().selected }
-                }
-                style={{
-                  ...row,
-                  height: control.md,
-                  paddingHorizontal: space[12],
-                  gap: space[8],
-                  cursor: "pointer",
-                  backgroundColor:
-                    props.selected() === i() ? c().ink : "transparent",
-                }}
-              >
-                <Label
-                  variant="small"
-                  weight={weight.strong}
-                  lines={1}
-                  tone={props.selected() === i() ? "canvas" : "ink"}
-                >
-                  {entry().value.trim()}
-                </Label>
-                <Label
-                  variant="small"
-                  lines={1}
-                  tone={props.selected() === i() ? "canvas" : "muted"}
-                  style={{
-                    opacity: props.selected() === i() ? opacity.muted : 1,
-                  }}
-                >
-                  {props.describe?.(entry()) ?? ""}
-                </Label>
-              </View>
-            )}
-          </Each>
-        </SmoothScroll>
-        <If when={!props.menu() && props.missed()}>
-          <EmptyState
-            size="menu"
-            status="empty"
-            loading={null}
-            error={null}
-            empty={{ title: missedText() }}
-            announce
-            style={{ paddingHorizontal: space[12] }}
-          />
-        </If>
-      </View>
-    </If>
-  );
 }

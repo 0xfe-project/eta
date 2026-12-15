@@ -13,15 +13,7 @@ import {
   COMPOSIO_AUTH_CONFIGS_URL,
   composioNeedsOwnConfig,
 } from "@eta/client-contracts";
-import {
-  cleanup,
-  effect,
-  lifecycle,
-  openUrl,
-  signal,
-  untracked,
-  View,
-} from "nsh";
+import { cleanup, effect, lifecycle, signal, untracked, View } from "nsh";
 import {
   Button,
   colors,
@@ -43,6 +35,13 @@ import { avatar, control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
+import { openExternalLink } from "../../shared/browsers";
+import {
+  clearClientMarketCache,
+  getCachedMarketCatalog,
+  onClientMarketCacheClear,
+  setCachedMarketCatalog,
+} from "../../shared/market-cache";
 import { ComposioDisconnect, linkAndOpen } from "./composio-actions";
 import { sheetEdge } from "./configure";
 import {
@@ -67,13 +66,7 @@ const cardWidth = 264;
 const searchWidth = 480;
 const detailHeight = 440;
 
-/** The last list shown per host, kept for as long as the host lives: the market opened again draws it on its first frame. */
-const lastCatalogs = new WeakMap<object, MarketCatalog>();
-
-/** Clears the kept market catalog for a host (e.g. after changing market sources or Composio key). */
-export function clearMarketCache(host: object): void {
-  lastCatalogs.delete(host);
-}
+onClientMarketCacheClear(clearLogoCache);
 
 /** How often, and how many times, the market asks Composio whether a toolkit got connected (about three minutes). */
 const POLL_MS = 3000;
@@ -105,6 +98,7 @@ export function Market(props: {
   layout: Layout;
   tabs: () => JSX.Element;
   onBack?: () => void;
+  onReturnToNewAgent?: () => void;
   /** Opens Settings on the plugin sources and Composio API key. */
   onSettings: () => void;
   /** Opens an address in the browser; the system's by default. */
@@ -113,9 +107,11 @@ export function Market(props: {
   const host = useHost();
   const c = colors();
   const type = textFaces();
-  const catalog = signal<MarketCatalog | undefined>(lastCatalogs.get(host));
+  const catalog = signal<MarketCatalog | undefined>(
+    getCachedMarketCatalog(host),
+  );
   const show = (next: MarketCatalog) => {
-    lastCatalogs.set(host, next);
+    setCachedMarketCatalog(host, next);
     catalog.set(next);
   };
   const loading = signal(false);
@@ -217,6 +213,15 @@ export function Market(props: {
   };
   /** The height of the content when scrolling last drew a batch: another is drawn only once the content has grown. */
   let drawnAt = 0;
+  cleanup(
+    onClientMarketCacheClear((clearedHost) => {
+      if (clearedHost === host) {
+        catalog.set(undefined);
+        rows.set(0);
+        drawnAt = 0;
+      }
+    }),
+  );
   // The first batch, once there is something to draw and the columns are known.
   effect(() => {
     if (known() && total() > 0 && rows() === 0)
@@ -368,7 +373,7 @@ export function Market(props: {
     busy.set(true);
     installError.set("");
     try {
-      await linkAndOpen(host, props.open ?? openUrl, toolkit.slug);
+      await linkAndOpen(host, props.open ?? openExternalLink, toolkit.slug);
       // Already connected: nothing to wait for, the mark is there.
       if (!isConnected(toolkit.slug)) startWaiting(toolkit.slug);
     } catch (error) {
@@ -434,8 +439,7 @@ export function Market(props: {
   }
   async function clearCache() {
     await host.action(() => host.call("plugins", "marketClearCache", {}));
-    lastCatalogs.delete(host);
-    clearLogoCache(host);
+    clearClientMarketCache(host);
     catalog.set(undefined);
     rows.set(0);
     drawnAt = 0;
@@ -805,11 +809,17 @@ export function Market(props: {
       <Header
         title={uiText("plugins")}
         layout={props.layout}
-        inset={phone() ? undefined : space[12]}
         onBack={phone() ? props.onBack : undefined}
       >
-        <View style={{ flex: 1 }} />
         <View style={{ ...row, gap: space[12] }}>
+          <If when={!phone() && props.onReturnToNewAgent}>
+            <Button
+              label={uiText("backToNewAgent")}
+              icon="back"
+              size={control.sm}
+              onPress={() => props.onReturnToNewAgent?.()}
+            />
+          </If>
           {/* Like the refresh button beside it, small and ghost on every layout. */}
           <PluginSettingsButton layout="desktop" onPress={props.onSettings} />
           <Button
@@ -1282,7 +1292,9 @@ export function Market(props: {
                     tone="plain"
                     size={phone() ? control.touch : control.md}
                     onPress={() =>
-                      void (props.open ?? openUrl)(COMPOSIO_AUTH_CONFIGS_URL)
+                      void (props.open ?? openExternalLink)(
+                        COMPOSIO_AUTH_CONFIGS_URL,
+                      )
                     }
                   />
                 </If>

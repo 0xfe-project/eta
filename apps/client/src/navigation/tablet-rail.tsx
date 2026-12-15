@@ -1,4 +1,4 @@
-import type { Navigation } from "./routes";
+import type { Navigation, Page } from "./routes";
 import { View } from "nsh";
 import { colors, focusRing, sizes } from "../components";
 import { avatar, space } from "../components/tokens";
@@ -21,6 +21,10 @@ export function TabletRail(
   const host = useHost();
   const check = () =>
     host.tasks().filter((task) => task.status === "in_review").length;
+  // The phone's Pending tab count, over the rail: questions waiting for an answer stay visible
+  // from wherever the user is (#1315).
+  const waiting = (page: Page) =>
+    page === "pending" ? host.pending().length : page === "tasks" ? check() : 0;
   return (
     <View
       web={{ element: "nav" }}
@@ -67,7 +71,7 @@ export function TabletRail(
             item={item()}
             layout="tablet"
             selected={props.page === item()[0]}
-            count={item()[0] === "tasks" ? check() : 0}
+            count={waiting(item()[0])}
             onPress={() => props.onNavigate(item()[0])}
           />
         )}

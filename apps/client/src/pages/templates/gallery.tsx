@@ -1596,6 +1596,17 @@ export function TemplateGallery(props: TemplateGalleryProps) {
       modalFocus
       hideHeader={props.phone}
       dismissible={!busy()}
+      onEscape={
+        props.phone
+          ? () => {
+              if (chosen()) {
+                chosenId.set(undefined);
+                return true;
+              }
+              return false;
+            }
+          : undefined
+      }
       onClose={props.onClose}
     >
       <If

@@ -51,6 +51,7 @@ export function ConversationMembers(props: {
         <Icon name="folder" size={icon.md} />
         <Label
           variant="small"
+          style={{ minWidth: 0, flexShrink: 1 }}
           lines={1}
         >{`${props.directory.name ?? host.projects().find((project) => project.id === props.directory.projectId)?.name ?? props.directory.display} · ${props.machineName}`}</Label>
       </View>

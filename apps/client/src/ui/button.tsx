@@ -1,4 +1,4 @@
-import type { ViewRef, ViewStyle } from "nsh";
+import type { PressEvent, ViewRef, ViewStyle } from "nsh";
 import type { IconName } from "../components/icons";
 import type { light, TextVariant } from "../components/theme";
 import { View } from "nsh";
@@ -53,7 +53,7 @@ export function Button(props: {
   /** Keyboard focus ring placement; "inset" keeps the ring inside views flush against an edge. */
   focusRingKind?: "ring" | "inset";
   style?: ViewStyle;
-  onPress: () => void;
+  onPress: (event: PressEvent) => void;
   onPressDown?: () => void;
   onPressUp?: () => void;
 }) {
@@ -70,7 +70,7 @@ export function Button(props: {
     expanded: () => props.expanded,
     focusRingKind: props.focusRingKind,
     hoverBackground: () => (primary() ? color().ink : color().selected),
-    onPress: () => props.onPress(),
+    onPress: (event) => props.onPress(event),
     onPressDown: () => props.onPressDown?.(),
     onPressUp: () => props.onPressUp?.(),
   });
@@ -209,7 +209,7 @@ export function Button(props: {
 }
 
 interface NavigationButtonProps {
-  onPress: () => void;
+  onPress: (event: PressEvent) => void;
   disabled?: boolean;
   size?: number;
   iconSize?: number;

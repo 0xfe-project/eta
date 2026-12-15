@@ -29,7 +29,7 @@ The **steward** belongs to a group: `conversation.steward_id` is one of its memb
 
 ## Conversations and members
 
-- A conversation's `kind` is `group` or `captain`. It has two text blocks, `goal` and `decided` (the discussion's goal and the conclusions reached), plus `read_seq` (how far the user has read) and `archived`.
+- A conversation's `kind` is `group` or `captain`. It tracks `read_seq` (how far the user has read) and `archived`. Settled project and team decisions live in the project's layered memory (`.eta/MEMORY.md` and `memory/topics/*.md`; see [Context and Layered Memory](context-and-memory.md)) rather than on the conversation row.
 - **Conversation policy** (`conversations/policy.ts`): what differs by kind is asked of the kind's policy, never of `kind` directly — who a user message wakes (`route`), whether members may join or leave (`canChangeMembers`: `invite`, `remove`, `setSteward`), whether `conversations.update` may change it (`updateRefusal`), whether it is a row of `conversations.list` (`listed`), what `conversation_info` tells an agent (`describe`), and what follows an agent's rename or deletion (`onAgentRenamed`, `onAgentDeleted`). The conversations module registers only the group's (`group-policy.ts`); another module registers its own kind when its plugin starts. A kind nobody registered (a module that is off) is left alone: listed nowhere, unchanged, waking nobody.
 - **Captain's conversation** is kind `captain`, owned by the captain module (`captain/policy.ts`, registered by the captain plugin). Captain finds or makes it itself (`CaptainService.conversation`, in Captain's workspace, Captain its only member); clients reach it through `captain.direct`, whose arguments and result are unchanged. A message that names nobody goes to Captain; nobody can be invited or removed, and `conversations.update` refuses it (name, goal and archive alike). It is not in `conversations.list`, but `conversations.<id>` and `send`, `stop`, `steer`, `history`, `attach` work on it as on any conversation. What the host posts for Captain lands there: a routine's report line, and a proposal's outcome with nowhere else to go.
 - `participant`: who takes part. `session_id` is that agent's session in this conversation (created on first wake-up, reused ever after, and found again from this row after a restart); `last_seq` is the line it has been told up to.
@@ -59,7 +59,7 @@ Agents hand work to each other with the `mention` tool (by name or id; an unknow
 
 **What a woken agent sees** (`briefing.ts`): its own session has only ever heard what was said to it, so each wake carries every line after `last_seq` (who said it + content, at most 100 lines, each truncated to 2000 characters), plus the line that triggered it. Lines not yet finished don't count as seen, and the watermark won't pass them.
 
-Tools in a conversation (registered on each (agent × conversation) session): `mention`, plus `conversation_info` (to see the current conversation's goal and members); other features add their own (tasks, artifacts, memory, routines).
+Tools in a conversation (registered on each (agent × conversation) session): `mention`, `history`, plus `conversation_info` (to see the current conversation's members and project directory); other features add their own (tasks, artifacts, layered memory, routines).
 
 ## Inbox and approvals
 

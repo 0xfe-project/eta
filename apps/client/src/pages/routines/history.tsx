@@ -11,6 +11,7 @@ import { control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useAgentMentions } from "../../services/agent-mentions";
 import { problemText } from "../../services/problem-text";
+import { reportBody } from "../../shared/routines/automations";
 import { Badge } from "../../ui";
 import {
   clockDistance,
@@ -259,14 +260,7 @@ function runTitle(run: RunView) {
       : uiText("noReport");
 }
 
-/** The report without a first heading that only repeats its title, which is shown above it. */
-export function reportBody(run: RunView) {
-  const report = run.report ?? "";
-  const heading = /^#{1,6}\s+(.+)\n*/.exec(report);
-  return heading && heading[1]!.trim() === run.title?.trim()
-    ? report.slice(heading[0].length)
-    : report;
-}
+export { reportBody };
 
 /** How much of the latest report its card shows before it is opened. */
 const reportPreviewHeight = 280;

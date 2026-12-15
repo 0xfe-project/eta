@@ -1,15 +1,21 @@
 /**
- * `eta:{layer}:memory`: structured access to one layer's MEMORY.md.
+ * `eta:{layer}:memory`: structured access to one layer's MEMORY.md and its
+ * companion `memory/topics/`, `memory/journal/`, and `memory/_archive/` tiers.
  *
- * The file is the storage and a human may edit it at any time, so nothing is
- * cached: every read reads it, and every write re-reads it first, so a hand
- * edit is neither missed nor overwritten. The format, and what happens to
- * hand-written lines and sections, is `../memory-document.ts`, shared with the
- * end-of-run extraction; writes go through the same `updateMemoryFile`.
+ * Keeps synchronous `list`/`get` and async `add`/`remove` fully backwards-compatible,
+ * while exposing layered read/search/write/archive/restore backed by `MemoryStore`.
  */
 
 import type { MemoryEntry } from "../memory";
 import type { MemoryNote, MemorySection } from "../memory-document";
+import type {
+  MemorySearchHit,
+  StoredMemoryEntry,
+  TopicMeta,
+  TopicOverview,
+  WriteMemoryInput,
+  WriteMemoryResult,
+} from "../memory-store";
 import { readFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import {
@@ -18,19 +24,48 @@ import {
   MemoryDocument,
 } from "../memory-document";
 import { nodeMemoryFs, updateMemoryFile } from "../memory-file";
+import { MemoryStore } from "../memory-store";
 
 export type { MemoryEntry } from "../memory";
 export type { MemorySection } from "../memory-document";
 export { MEMORY_FILE, MEMORY_SECTIONS } from "../memory-document";
 
 export interface MemoryApi {
+  /** Synchronously lists hot entries in MEMORY.md. */
   list: (section?: MemorySection) => MemoryEntry[];
+  /** Synchronously looks up one hot entry in MEMORY.md by id. */
   get: (id: string) => MemoryEntry | undefined;
+  /** Appends one hot entry to MEMORY.md. */
   add: (section: MemorySection, text: string) => Promise<string>;
+  /** Removes one hot entry from MEMORY.md by id. */
   remove: (id: string) => Promise<boolean>;
+  /** Lists all topic files under `memory/topics/`. */
+  listTopics: () => Promise<TopicOverview[]>;
+  /** Reads a topic file's frontmatter and entries. */
+  readTopic: (
+    slug: string,
+  ) => Promise<
+    { meta: TopicMeta; file: string; entries: StoredMemoryEntry[] } | undefined
+  >;
+  /** Searches across hot, topic, journal, and optionally archived notes. */
+  search: (
+    query: string,
+    options?: { includeArchived?: boolean; limit?: number },
+  ) => Promise<MemorySearchHit[]>;
+  /** Looks up an entry by id across all tiers including archive. */
+  getAny: (id: string) => Promise<StoredMemoryEntry | undefined>;
+  /** Layered write supporting core, topic, journal, and atomic supersedes. */
+  write: (input: WriteMemoryInput) => Promise<WriteMemoryResult>;
+  /** Soft-deletes an entry into `memory/_archive/`. */
+  archive: (
+    id: string,
+    reason?: string,
+  ) => Promise<StoredMemoryEntry | undefined>;
+  /** Restores a soft-deleted entry from `memory/_archive/`. */
+  restore: (id: string) => Promise<StoredMemoryEntry | undefined>;
 }
 
-/** FNV-1a, 4 hex chars: same as the harness so ids agree across both. */
+/** FNV-1a, 4 hex chars: matches the harness so ids agree across both. */
 function shortHash(value: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < value.length; i++) {
@@ -42,8 +77,7 @@ function shortHash(value: string): string {
 
 /**
  * Path-derived label. `{project}/.eta/MEMORY.md` is named after `{project}`
- * (matching the harness, e.g. `eta~dcdc`); any other file after its directory
- * (`~/.eta/sessions/{id}` → `{id}~…`, `~/.eta/global` → `global~…`).
+ * (e.g. `eta~dcdc`); any other file after its parent directory.
  */
 export function memoryFileLabel(path: string): string {
   const dir = dirname(path);
@@ -52,7 +86,6 @@ export function memoryFileLabel(path: string): string {
   return `${name}~${shortHash(owner)}`;
 }
 
-/** A section name from realm code is untrusted input. */
 function checkSection(section: unknown): MemorySection {
   if (!isMemorySection(section))
     throw new TypeError(
@@ -61,7 +94,6 @@ function checkSection(section: unknown): MemorySection {
   return section;
 }
 
-/** One line per entry: newlines would split it into lines the parser reads differently. */
 function checkText(text: unknown): string {
   if (typeof text !== "string")
     throw new TypeError("memory text must be a string");
@@ -71,28 +103,35 @@ function checkText(text: unknown): string {
 }
 
 /**
- * The API over one MEMORY.md. A missing file reads as `[]`.
- *
- * `list`/`get` are synchronous (that is the module's API), so they read with
- * `readFileSync`. Writes go through `updateMemoryFile`.
+ * Creates the realm API over one layer's MEMORY.md directory.
+ * A missing file reads as empty.
  */
 export function createMemoryModule(path: string): MemoryApi {
   const label = memoryFileLabel(path);
   const fs = nodeMemoryFs();
+  const store = new MemoryStore({
+    fs,
+    mainPath: path,
+    label,
+    scope: "project",
+  });
+
   const entry = (note: MemoryNote): MemoryEntry => ({
     id: `${label}#${note.num}`,
     num: note.num,
     file: path,
     section: note.section,
     text: note.text,
+    ...(note.date === undefined ? {} : { date: note.date }),
+    ...(note.author === undefined ? {} : { author: note.author }),
+    ...(note.inCore === true ? { inCore: true } : {}),
   });
-  /** The number an id of this file names; undefined for another file's id. */
+
   const numberOf = (id: string): number | undefined => {
     const num = id.startsWith(`${label}#`) ? id.slice(label.length + 1) : "";
     return /^\d+$/.test(num) ? Number(num) : undefined;
   };
 
-  /** Synchronous because `list`/`get` are; a missing file is just empty. */
   function readNow(): MemoryEntry[] {
     try {
       return MemoryDocument.parse(readFileSync(path, "utf8"))
@@ -128,5 +167,16 @@ export function createMemoryModule(path: string): MemoryApi {
       if (num === undefined) return false;
       return updateMemoryFile(fs, path, (document) => document.remove(num));
     },
+    listTopics: () => store.listTopics(),
+    readTopic: (slug) => store.readTopic(slug),
+    search: (query, options) => store.search(query, options),
+    getAny: (id) => store.get(id),
+    write: (input) => store.write(input),
+    archive: (id, reason) =>
+      store.archive(id, {
+        ...(reason === undefined ? {} : { reason }),
+        actor: "realm",
+      }),
+    restore: (id) => store.restore(id),
   };
 }

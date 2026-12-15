@@ -9,26 +9,11 @@ import { colors, Label, row } from "../../components";
 import { chatText, shownFiles } from "../../components/eta-editor";
 import { avatar, border, space, weight } from "../../components/tokens";
 import { useHost } from "../../services/host";
+import { channelMarkOf } from "../../shared/chat-timeline";
 import { replyBlockGap } from "./message";
 import { accountName, senderName, SocialFace } from "./social-face";
 
-/**
- * What a channel wrote: a row the host authored (`author` is "system"; its `kind` is "message" as
- * written today, "system" is read the same) whose `data.channel` only the host sets. Other rows the
- * host authors have no `data.channel`, which is what tells them apart.
- */
-export function channelMarkOf(
-  message: MessageView,
-): ChannelMessageMark | undefined {
-  if (message.author !== "system") return undefined;
-  const mark = message.data.channel as Partial<ChannelMessageMark> | undefined;
-  return typeof mark?.channelId === "string" &&
-    typeof mark.platform === "string" &&
-    typeof mark.senderId === "string" &&
-    typeof mark.senderName === "string"
-    ? (mark as ChannelMessageMark)
-    : undefined;
-}
+export { channelMarkOf };
 
 /**
  * The host writes the text as a quoted header line (platform, channel, sender, a note that it is

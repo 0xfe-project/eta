@@ -64,14 +64,16 @@ describe("the platform briefing", () => {
   it("points at the memory file when the project already has one", () => {
     const text = renderPlatformBlock({ ...base, memoryExists: true });
     expect(text).toContain("/work/0xts/.eta/MEMORY.md");
-    expect(text).toContain("loaded above as the memory block");
+    expect(text).toContain("frozen snapshot");
+    expect(text).toContain("memory_read");
+    expect(text).toContain("memory_write");
     expect(text).not.toContain("nothing has been remembered");
   });
 
-  it("tells the agent to create .eta/MEMORY.md when the project has none", () => {
+  it("tells the agent how layered memory works when the project has none", () => {
     const text = renderPlatformBlock({ ...base, memoryExists: false });
     expect(text).toContain("nothing has been remembered");
-    expect(text).toContain("create /work/0xts/.eta/");
+    expect(text).toContain("memory_write");
     expect(text).toContain("MEMORY.md");
     // The rule, not just the instruction: the nearest one up the tree is loaded.
     expect(text).toContain("nearest .eta/MEMORY.md up the tree");
@@ -98,6 +100,19 @@ describe("the platform briefing", () => {
     const text = renderPlatformBlock({ ...base, memoryExists: true });
     expect(text).not.toContain("journal.jsonl");
   });
+
+  it("does not unconditionally advertise web_search in the realm briefing", () => {
+    const text = renderPlatformBlock({
+      ...base,
+      memoryExists: true,
+      realm: true,
+      tools: ["esmrun", "draft_task", "mention", "publish_artifact"],
+    });
+    expect(text).toContain(
+      "so a workflow can call `draft_task`, `mention` or `publish_artifact` from code",
+    );
+    expect(text).not.toContain("web_search");
+  });
 });
 
 describe("the board rules an eta session reads", () => {
@@ -109,6 +124,67 @@ describe("the board rules an eta session reads", () => {
     expect(text).toContain(
       "- Work that changes files, runs a build or tests, needs the user to accept a result, or takes more than a couple of tool rounds is not chat work, and it is not a step either. Propose it with `draft_task` and let the user confirm it. `create_task` is not a shortcut around that, and neither is a step list: draft first, then create.\n",
     );
+  });
+
+  it("omits board-tool guidance when tools omit board tools (e.g. Captain)", () => {
+    const text = renderPlatformBlock({
+      ...base,
+      memoryExists: true,
+      tools: ["esmrun", "control_task", "mention", "web_search"],
+    });
+    expect(text).toContain("`create_step`");
+    expect(text).not.toContain("A step and a task are two different things");
+    for (const token of [
+      "draft_task",
+      "create_task",
+      "update_task",
+      "comment_task",
+      "finish_task",
+      "wake: false",
+    ])
+      expect(text).not.toContain(token);
+  });
+
+  it("gates board-tool guidance to the conversation board tools actually present", () => {
+    const text = renderPlatformBlock({
+      ...base,
+      memoryExists: true,
+      tools: ["draft_task", "create_task", "update_task", "comment_task"],
+    });
+    expect(text).toContain(
+      "- A task lives on the board. It outlives the conversation, the user can see it and confirm it, and it runs in a session of its own. `create_task` puts one there; `update_task` and `comment_task` act on it.\n",
+    );
+    expect(text).toContain("`draft_task`");
+    expect(text).toContain("`wake: false`");
+    expect(text).not.toContain("finish_task");
+  });
+
+  it("omits draft_task and create_task instructions in a task-run toolset", () => {
+    const text = renderPlatformBlock({
+      ...base,
+      memoryExists: true,
+      tools: ["update_task", "comment_task", "finish_task"],
+    });
+    expect(text).toContain(
+      "- A task lives on the board. It outlives the conversation, the user can see it and confirm it, and it runs in a session of its own. `update_task`, `comment_task` and `finish_task` act on it.\n",
+    );
+    expect(text).toContain("`wake: false`");
+    expect(text).not.toContain("draft_task");
+    expect(text).not.toContain("create_task");
+  });
+
+  it("omits the wake: false commenting note when comment_task is absent", () => {
+    const text = renderPlatformBlock({
+      ...base,
+      memoryExists: true,
+      tools: ["draft_task", "create_task"],
+    });
+    expect(text).toContain("`create_task` puts one there.\n");
+    expect(text).toContain("`draft_task`");
+    expect(text).not.toContain("comment_task");
+    expect(text).not.toContain("update_task");
+    expect(text).not.toContain("finish_task");
+    expect(text).not.toContain("wake: false");
   });
 });
 
@@ -153,7 +229,10 @@ describe("the runtime briefing", () => {
   });
 
   it("leaves the board out of a session that has no board tools", () => {
-    const text = renderRuntimePlatformBlock({ ...paths, tools: ["web_fetch"] });
+    const text = renderRuntimePlatformBlock({
+      ...paths,
+      tools: ["web_search"],
+    });
     expect(text).toContain(base.configPath);
     expect(text).not.toContain("board");
   });
@@ -186,5 +265,118 @@ describe("host-supplied platform facts", () => {
     expect(text).toContain("/remote/work/.eta/MEMORY.md");
     expect(text).not.toContain(`${base.home}/.eta/persona`);
     expect(text).toContain(base.configPath);
+  });
+});
+
+describe("the artifact paragraph", () => {
+  const eta = { ...base, memoryExists: true };
+  const runtime = { configPath: base.configPath };
+  const decide =
+    "Anything that needs the user's decision or answer is also in the reply itself: each open question, its options and your recommendation.";
+
+  it("tells an eta session with publish_artifact to report in an artifact and decide in the reply", () => {
+    const text = renderPlatformBlock({
+      ...eta,
+      tools: ["publish_artifact", "draft_task"],
+    });
+    expect(text).toContain("Artifacts are how you report:");
+    expect(text).toContain(decide);
+    expect(text).toContain("`artifactId`, never a second artifact");
+    expect(text).not.toContain("finish_task` summary");
+  });
+
+  it("tells a runtime session with publish_artifact the same, in the same words", () => {
+    const text = renderRuntimePlatformBlock({
+      ...runtime,
+      tools: ["publish_artifact", "draft_task"],
+    });
+    expect(text).toContain("Artifacts are how you report:");
+    expect(text).toContain(decide);
+    expect(text.endsWith("</platform>")).toBe(true);
+  });
+
+  it("puts the decisions of a task in the finish_task summary", () => {
+    for (const text of [
+      renderPlatformBlock({
+        ...eta,
+        tools: ["publish_artifact", "finish_task"],
+      }),
+      renderRuntimePlatformBlock({
+        ...runtime,
+        tools: ["publish_artifact", "comment_task", "finish_task"],
+      }),
+    ])
+      expect(text).toContain(
+        "the report is an artifact on the task, and the `finish_task` summary carries the decisions",
+      );
+  });
+
+  it("is left out of a session without publish_artifact", () => {
+    for (const text of [
+      renderPlatformBlock(eta),
+      renderPlatformBlock({ ...eta, tools: ["draft_task", "finish_task"] }),
+      renderRuntimePlatformBlock({
+        ...runtime,
+        tools: ["draft_task", "finish_task"],
+      }),
+    ]) {
+      expect(text).not.toContain("artifact");
+      expect(text).not.toContain("publish_artifact");
+    }
+  });
+
+  it("is enough on its own for a runtime session to get a block", () => {
+    const text = renderRuntimePlatformBlock({ tools: ["publish_artifact"] });
+    expect(text.startsWith("<platform>")).toBe(true);
+    expect(text).toContain("Artifacts are how you report:");
+  });
+});
+
+describe("the wait_external paragraph", () => {
+  const eta = { ...base, memoryExists: true };
+  const runtime = { configPath: base.configPath };
+
+  it("tells both eta and runtime sessions with wait_external to release the slot instead of polling", () => {
+    for (const text of [
+      renderPlatformBlock({
+        ...eta,
+        tools: ["wait_external", "finish_task"],
+      }),
+      renderRuntimePlatformBlock({
+        ...runtime,
+        tools: ["comment_task", "finish_task", "wait_external"],
+      }),
+    ]) {
+      expect(text).toContain("Waiting on external state (`wait_external`):");
+      expect(text).toContain("mcp__eta__wait_external");
+      expect(text).toContain("gh run watch");
+      expect(text).toContain("gh pr checks --watch");
+      expect(text).toContain("`schedule`/timer");
+      expect(text).toContain("`summary`");
+      expect(text).toContain("`watch`");
+      expect(text).toContain("without calling `finish_task`");
+      expect(text).toContain("not an external wait");
+    }
+  });
+
+  it("is left out of sessions without wait_external", () => {
+    for (const text of [
+      renderPlatformBlock(eta),
+      renderPlatformBlock({ ...eta, tools: ["draft_task", "finish_task"] }),
+      renderRuntimePlatformBlock({
+        ...runtime,
+        tools: ["draft_task", "comment_task"],
+      }),
+    ]) {
+      expect(text).not.toContain("wait_external");
+      expect(text).not.toContain("Waiting on external state");
+    }
+  });
+
+  it("is enough on its own for a runtime session to get a block", () => {
+    const text = renderRuntimePlatformBlock({ tools: ["wait_external"] });
+    expect(text.startsWith("<platform>")).toBe(true);
+    expect(text.endsWith("</platform>")).toBe(true);
+    expect(text).toContain("Waiting on external state (`wait_external`):");
   });
 });

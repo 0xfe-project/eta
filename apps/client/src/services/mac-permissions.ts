@@ -4,10 +4,9 @@
  *
  * Checking is not requesting. Notifications are read from macOS; the folders and the local
  * network have no status macOS gives out without a chance of its prompt, so their state is what
- * Eta saw the last time it used them, or when the user pressed Request for a folder. A check of its
- * own never reads a folder: macOS asks again whenever it has forgotten its answer (a reinstalled or
- * rebuilt app), and a prompt is the user's to start. The user's Check again reads the folders that
- * have an answer, to see a change made in System Settings.
+ * Eta saw the last time it used them, or when the user pressed Allow for a folder. A check reads
+ * the folders that have an answer again, to see a change made in System Settings, and never one
+ * macOS has not been asked about: that prompt is the user's to start.
  *
  * They are the app's own, Eta.app on this Mac. The host it starts runs under its answers; a host
  * it did not start, or one on another machine, answers to its own and is not recorded here.
@@ -166,13 +165,9 @@ async function listFolder(
   }
 }
 
-/** Checks one without raising a system prompt. */
-/** Checks one. `readFolders`: a folder with a recorded answer is read again, to see a change
- * made in System Settings; only the user's own Check again asks for it. */
-async function readPermission(
-  name: MacPermission,
-  readFolders: boolean,
-): Promise<PermissionReading> {
+/** Checks one. A folder with a recorded answer is read again, to see a change made in System
+ * Settings. */
+async function readPermission(name: MacPermission): Promise<PermissionReading> {
   if (name === "notifications") {
     try {
       return { state: fromNotifications[await notificationPermission()] };
@@ -183,7 +178,7 @@ async function readPermission(
   const seen = await lastSeen(name);
   // macOS says nothing of the local network to an app, even after it asked.
   if (!seen) return { state: name === "localNetwork" ? "unknown" : "notUsed" };
-  if (!readFolders || !isFolder(name)) return seen;
+  if (!isFolder(name)) return seen;
   const now = await listFolder(name);
   if (!now) return seen;
   await recordPermissionUse(name, now);
@@ -237,27 +232,23 @@ export async function openPermissionSettings(
 /**
  * What macOS says of each, checked when made and again each time the app comes back to the
  * front: the user changes them in System Settings, outside the app. `undefined` until the first
- * check answers. `check({ readFolders: true })` is the user's own Check again.
+ * check answers.
  */
 export function createPermissionReading() {
   const readings = signal<Partial<Record<MacPermission, PermissionReading>>>(
     {},
   );
-  const checking = signal(false);
   let round = 0;
-  async function check(options: { readFolders?: boolean } = {}) {
+  async function check() {
     const mine = ++round;
-    checking.set(true);
     const read = await Promise.all(
       macPermissions.map(
-        async (name) =>
-          [name, await readPermission(name, !!options.readFolders)] as const,
+        async (name) => [name, await readPermission(name)] as const,
       ),
     );
     // A later check started meanwhile: it says what is true now.
     if (mine !== round) return;
     readings.set(Object.fromEntries(read));
-    checking.set(false);
   }
   let active = untracked(lifecycle) === "active";
   effect(() => {
@@ -268,7 +259,6 @@ export function createPermissionReading() {
   void check();
   return {
     reading: (name: MacPermission) => readings()[name],
-    checking,
     check,
   };
 }

@@ -1,0 +1,606 @@
+import type { Stand } from "@eta/client-contracts/composer-markdown";
+import type { ViewStyle } from "nsh";
+import type {
+  TextViewDocument,
+  TextViewInline,
+  TextViewSelectionEvent,
+  TextViewStyles,
+} from "nsh/base";
+import type { TextSelection } from "../../app/quote-selection";
+import type { ShownText } from "../../shared/markdown-view";
+import type { NextShownPicture } from "./markdown-pictures";
+import { isPictureType } from "@eta/client-contracts";
+import { DOC_NODES, lineCount } from "@eta/client-contracts/composer-doc";
+import { fileSize } from "@eta/client-contracts/composer-draft";
+import { computed, context, signal, Text, untracked, View } from "nsh";
+import { TextView } from "nsh/base";
+import {
+  selectedText,
+  selectShown,
+  takeShownCopies,
+} from "../../app/quote-selection";
+import { uiText } from "../../i18n";
+import { Host } from "../../services/host";
+import { MarkdownPicture, useShownLocal } from "../../services/local-files";
+import { PictureModes } from "../../services/picture-mode";
+import { useAttachmentPictures } from "../../services/pictures";
+import {
+  lineEnds,
+  neededExtensions,
+  readsDirectly,
+  someInline,
+  standIn,
+  standNode,
+  swapInline,
+  viewDocument,
+  viewSource,
+} from "../../shared/markdown-view";
+import {
+  colors,
+  focusRing,
+  fontFamily,
+  Fonts,
+  monoFontFamily,
+  nextElevation,
+  nextSansFont,
+  row,
+  textFaces,
+  textStyle,
+} from "../../shared/theme";
+import { border, icon, radius, space, weight } from "../../shared/tokens";
+import { NextPastePreview } from "./editor-skin";
+import { KubaiIcon } from "./kubai-icon";
+import {
+  NextPictureCards,
+  NextPictureChip,
+  NextPictureLightbox,
+} from "./markdown-pictures";
+import { NextText } from "./text";
+
+function sameStand(a: Stand, b: Stand): boolean {
+  if (a === b) return true;
+  if (a.type !== b.type || a.text !== b.text) return false;
+  const aAttrs = a.attrs;
+  const bAttrs = b.attrs;
+  if (aAttrs !== bAttrs) {
+    if (!aAttrs || !bAttrs) return false;
+    const keys = Object.keys(aAttrs);
+    if (keys.length !== Object.keys(bAttrs).length) return false;
+    for (const k of keys) {
+      if (aAttrs[k] !== bAttrs[k]) return false;
+    }
+  }
+  const aContent = a.content;
+  const bContent = b.content;
+  if (aContent !== bContent) {
+    if (!aContent || !bContent || aContent.length !== bContent.length) {
+      return false;
+    }
+    for (let i = 0; i < aContent.length; i++) {
+      if (!sameStand(aContent[i]!, bContent[i]!)) return false;
+    }
+  }
+  return true;
+}
+
+function sameViewSource(
+  a: ReturnType<typeof viewSource>,
+  b: ReturnType<typeof viewSource>,
+): boolean {
+  if (a.markdown !== b.markdown) return false;
+  if (a.stands.length !== b.stands.length) return false;
+  for (let i = 0; i < a.stands.length; i++) {
+    if (!sameStand(a.stands[i]!, b.stands[i]!)) return false;
+  }
+  return true;
+}
+
+const EMPTY: TextViewDocument = { blocks: [] };
+const pasteChipMaxWidth = 280;
+const NEXT_PICTURE = "nextPicture";
+
+/** Test-only hook letting headless tests trigger `TextView`'s selection handler on a rendered `NextMarkdown`. */
+export const MarkdownSelectionTestHook = context<
+  | ((fire: (event: TextViewSelectionEvent) => void, text: string) => void)
+  | undefined
+>(undefined);
+
+/** Expands a folded paste's text into inline text and break nodes in place. */
+function asLines(text: string): TextViewInline[] {
+  return text
+    .split("\n")
+    .flatMap((line, at): TextViewInline[] => [
+      ...(at ? [{ type: "break" } as const] : []),
+      ...(line ? [{ type: "text", text: line } as const] : []),
+    ]);
+}
+
+const MENTION_EXT = standIn(DOC_NODES.mention);
+const FILE_EXT = standIn(DOC_NODES.file);
+const PASTE_EXT = standIn(DOC_NODES.paste);
+const EXTENSIONS = [lineEnds, MENTION_EXT, FILE_EXT, PASTE_EXT];
+
+export function buildNextMarkdownStyles(
+  c: ReturnType<ReturnType<typeof colors>>,
+  sans: string,
+  mono: string,
+  face: ReturnType<typeof textFaces>,
+  variant: "body" | "small",
+): TextViewStyles {
+  const bodyFace = face(variant);
+  const smallFace = face("small");
+  const titleFace = face("title");
+  const subtitleFace = face("subtitle");
+  const el = nextElevation(c);
+
+  return {
+    root: {
+      color: c.ink,
+      fontFamily: sans,
+      ...textStyle(bodyFace, "prose"),
+      gap: 0,
+    },
+    paragraph: {
+      marginTop: 0,
+      marginBottom: 0,
+    },
+    heading1: {
+      fontSize: titleFace.size,
+      lineHeight: titleFace.prose,
+      fontWeight: weight.strong,
+      marginTop: space[4],
+      marginBottom: 0,
+    },
+    heading2: {
+      fontSize: subtitleFace.size,
+      lineHeight: subtitleFace.prose,
+      fontWeight: weight.strong,
+      marginTop: space[8],
+      marginBottom: 0,
+    },
+    heading3: {
+      fontSize: bodyFace.size,
+      lineHeight: bodyFace.prose,
+      fontWeight: weight.strong,
+      marginTop: space[4],
+      marginBottom: 0,
+    },
+    blockquote: {
+      borderLeftWidth: border.thick,
+      borderColor: c.strong,
+      paddingLeft: space[12],
+      color: c.muted,
+      marginVertical: 0,
+      gap: 0,
+    },
+    list: {
+      marginVertical: 0,
+      gap: 0,
+      paddingLeft: 0,
+    },
+    listItem: {
+      marginVertical: 0,
+      gap: 0,
+    },
+    listItemContent: {
+      gap: 0,
+    },
+    listMarker: {
+      color: c.muted,
+    },
+    taskMarker: {
+      width: icon.md,
+      height: icon.md,
+      borderWidth: 1,
+      borderRadius: radius.none,
+      borderColor: c.strong,
+      marginRight: space[8],
+    },
+    taskMarkerChecked: {
+      backgroundColor: c.ink,
+      borderColor: c.ink,
+    },
+    codeBlock: {
+      backgroundColor: c.surface,
+      borderWidth: border.hair,
+      borderColor: el.isDark ? el.surfaceBorder : c.border,
+      borderRadius: radius.md,
+      marginVertical: space[4],
+    },
+    codeBlockCode: {
+      fontFamily: mono,
+      fontSize: smallFace.size,
+      lineHeight: smallFace.prose,
+      color: c.ink,
+    },
+    rule: {
+      borderTopWidth: 1,
+      borderColor: c.border,
+      marginVertical: space[8],
+    },
+    strong: {
+      fontWeight: weight.strong,
+    },
+    emphasis: {
+      fontStyle: "italic",
+    },
+    strikethrough: {
+      textDecorationLine: "line-through",
+    },
+    code: {
+      fontFamily: mono,
+      fontSize: smallFace.size,
+      color: c.ink,
+      backgroundColor: c.selectedSoft,
+      borderRadius: radius.sm,
+    },
+    link: {
+      color: c.blue,
+      textDecorationLine: "underline",
+    },
+    tableGrid: {
+      borderTopColor: c.border,
+      borderLeftColor: c.border,
+    },
+    tableHead: {
+      backgroundColor: c.overlay,
+    },
+    tableCell: {
+      color: c.ink,
+      borderRightColor: c.border,
+      borderBottomColor: c.border,
+    },
+    tableHeaderCell: {
+      color: c.mutedInk,
+      fontWeight: weight.strong,
+      borderRightColor: c.border,
+      borderBottomColor: c.border,
+    },
+  };
+}
+
+/**
+ * Rich Markdown & inline-block renderer for `src/next/` backed by `nsh/base` `TextView`
+ * and pure helpers in `src/shared/markdown-view.ts`.
+ */
+export function NextMarkdown(props: {
+  text: ShownText;
+  label?: string;
+  variant?: "body" | "small";
+  streaming?: boolean;
+  selectable?: boolean;
+  onMentionPress?: (agentId: string) => void;
+  onSelectionChange?: (event: TextSelection) => void;
+  style?: ViewStyle;
+}) {
+  const c = colors();
+  const fonts = Fonts();
+  const face = textFaces();
+  const local = useShownLocal();
+  const pictureModes = PictureModes();
+  const expandedPictures = () => pictureModes.mode() === "expanded";
+  const host = Host();
+  const ofFile = host ? useAttachmentPictures() : undefined;
+  const openedPicture = signal<number | undefined>(undefined);
+  const openedPastes = signal<ReadonlySet<string>>(new Set());
+  const knownPictures = new Map<string, NextShownPicture>();
+
+  function pictureOf(node: TextViewInline): NextShownPicture | undefined {
+    if (node.type === "image") {
+      const key = `image:${node.src}`;
+      let picture = knownPictures.get(key);
+      if (!picture) {
+        const onMachine = local.pictureOf(node);
+        if (onMachine) {
+          knownPictures.set(key, onMachine);
+          knownPictures.set(onMachine.key, onMachine);
+          return onMachine;
+        }
+      }
+      if (!picture) {
+        const name = node.alt || node.title || uiText("pictureUnnamed");
+        const src = node.src;
+        picture = {
+          key,
+          name,
+          caption: name,
+          src: () => src,
+          failed: () => false,
+          load: () => {},
+        };
+        knownPictures.set(key, picture);
+      }
+      return picture;
+    }
+    if (node.type !== "custom" || node.name !== DOC_NODES.file) {
+      return undefined;
+    }
+    const attrs = node.attributes ?? {};
+    if (!isPictureType(attrs.contentType)) return undefined;
+    const key = attrs.id ?? "";
+    let picture = knownPictures.get(key);
+    if (!picture) {
+      const named = {
+        id: key,
+        name: attrs.name ?? "",
+        size: Number(attrs.size ?? 0),
+      };
+      picture = {
+        key,
+        name: named.name,
+        src: () => undefined,
+        failed: () => false,
+        load: () => {},
+        ...ofFile?.(named),
+        caption: `${named.name} · ${fileSize(named.size)}`,
+      };
+      knownPictures.set(key, picture);
+    }
+    return picture;
+  }
+
+  const source = computed(() => viewSource(props.text), {
+    equals: sameViewSource,
+  });
+  const hasPictures = computed(() => {
+    const current = source();
+    return (
+      current.markdown.includes("![") ||
+      current.stands.some(
+        (stand) =>
+          stand.type === DOC_NODES.file &&
+          isPictureType(String(stand.attrs?.contentType ?? "")),
+      )
+    );
+  });
+  const direct = computed(() => {
+    const current = source();
+    return (
+      !hasPictures() &&
+      openedPastes().size === 0 &&
+      readsDirectly(current.markdown, current.stands)
+    );
+  });
+  const parsedDocument = computed(() => {
+    if (direct()) return undefined;
+    const { markdown, stands } = source();
+    return viewDocument(
+      TextView.parse(
+        markdown,
+        { html: false, streaming: props.streaming },
+        EXTENSIONS,
+      ),
+      stands,
+    );
+  });
+  const pictures = computed<NextShownPicture[]>(() => {
+    const doc = parsedDocument();
+    if (!doc) return [];
+    const out: NextShownPicture[] = [];
+    someInline(doc, (node) => {
+      const picture = pictureOf(node);
+      if (picture && !out.includes(picture)) out.push(picture);
+    });
+    return out;
+  });
+  const document = computed(() => {
+    const doc = parsedDocument();
+    if (!doc) return undefined;
+    const opened = openedPastes();
+    const hasPics = pictures().length > 0;
+    const expanded = expandedPictures();
+    if (!hasPics && opened.size === 0) return doc;
+    return swapInline(doc, (node) => {
+      if (hasPics) {
+        const picture = pictureOf(node);
+        if (picture) {
+          return expanded
+            ? []
+            : [
+                {
+                  type: "custom",
+                  name: NEXT_PICTURE,
+                  attributes: { key: picture.key },
+                  text: picture.name,
+                },
+              ];
+        }
+      }
+      if (
+        opened.size > 0 &&
+        node.type === "custom" &&
+        node.name === DOC_NODES.paste &&
+        opened.has(node.attributes?.id ?? "")
+      ) {
+        return asLines(node.text ?? "");
+      }
+      return undefined;
+    });
+  });
+  const openPicture = (key: string) => {
+    const at = pictures().findIndex((picture) => picture.key === key);
+    if (at >= 0) openedPicture.set(at);
+  };
+
+  function readSelection(text: string) {
+    const { markdown, stands } = source();
+    const whole = direct()
+      ? viewDocument(
+          TextView.parse(markdown, { html: false }, EXTENSIONS),
+          stands,
+        )
+      : (document() ?? parsedDocument() ?? EMPTY);
+    return selectedText(text, whole) ?? text;
+  }
+
+  const self = {};
+  takeShownCopies(self);
+  const handleSelectionChange = (event: TextViewSelectionEvent) => {
+    const read = () => untracked(() => readSelection(event.text));
+    selectShown(self, event.text, read);
+    props.onSelectionChange?.({ ...event, read });
+  };
+  const selectionHook = MarkdownSelectionTestHook();
+  if (selectionHook) selectionHook(handleSelectionChange, props.text.text);
+
+  const styles = computed(() =>
+    buildNextMarkdownStyles(
+      c(),
+      fontFamily(fonts().interface, nextSansFont),
+      monoFontFamily(fonts()),
+      face,
+      props.variant ?? "body",
+    ),
+  );
+
+  return (
+    <View
+      testID="next-markdown"
+      accessibilityLabel={props.label}
+      style={props.style}
+    >
+      <TextView
+        markdown={direct() ? source().markdown : undefined}
+        document={document() ?? (direct() ? undefined : EMPTY)}
+        extensions={
+          direct() ? neededExtensions(EXTENSIONS, source().stands) : undefined
+        }
+        options={{ html: false, streaming: props.streaming }}
+        selectable={props.selectable ?? true}
+        onSelectionChange={handleSelectionChange}
+        links="report"
+        onLinkPress={local.onLinkPress}
+        renderImage={(image) => (
+          <MarkdownPicture image={image} picture={local.pictureOf(image)} />
+        )}
+        onImagePress={({ image }) => local.openImage(image)}
+        styles={styles()}
+        codeBlockActions={[{ id: "copy", label: uiText("copyCode") }]}
+        renderCustom={(read) => {
+          const node = direct()
+            ? standNode(read, untracked(source).stands)
+            : read;
+          if (node.name === DOC_NODES.mention) {
+            const label = node.attributes?.label ?? "";
+            const id = node.attributes?.id ?? "";
+            const clickable = Boolean(props.onMentionPress && id);
+            return (
+              <View
+                role={clickable ? "button" : undefined}
+                accessibilityLabel={`@${label}`}
+                onPress={
+                  clickable ? () => props.onMentionPress?.(id) : undefined
+                }
+                focusVisibleStyle={clickable ? focusRing(c()) : undefined}
+                style={{
+                  ...row,
+                  paddingHorizontal: space[4],
+                  paddingVertical: space[1],
+                  borderRadius: radius.sm,
+                  backgroundColor: c().blueFill,
+                  cursor: clickable ? "pointer" : "default",
+                }}
+              >
+                <NextText
+                  variant={props.variant === "small" ? "caption" : "small"}
+                  tone="blue"
+                  weight={weight.medium}
+                >
+                  {`@${label}`}
+                </NextText>
+              </View>
+            );
+          }
+          if (node.name === NEXT_PICTURE) {
+            const picture = knownPictures.get(node.attributes?.key ?? "");
+            return picture ? (
+              <NextPictureChip
+                picture={picture}
+                onOpen={() => openPicture(picture.key)}
+              />
+            ) : (
+              <Text style={{ color: c().ink }}>{node.text ?? ""}</Text>
+            );
+          }
+          if (node.name === DOC_NODES.file) {
+            const fileName = node.attributes?.name ?? node.text ?? "";
+            return (
+              <View
+                style={{
+                  ...row,
+                  gap: space[4],
+                  paddingHorizontal: space[8],
+                  paddingVertical: space[2],
+                  borderRadius: radius.sm,
+                  backgroundColor: c().selected,
+                }}
+              >
+                <KubaiIcon name="file" sm />
+                <NextText variant="caption" tone="ink" mono>
+                  {fileName}
+                </NextText>
+              </View>
+            );
+          }
+          if (node.name === DOC_NODES.paste) {
+            const text = node.text ?? "";
+            const count = lineCount(text);
+            const id = node.attributes?.id ?? "";
+            return (
+              <View
+                testID="next-paste-chip"
+                role="button"
+                tooltip={<NextPastePreview text={text} />}
+                accessibilityLabel={uiText("unfoldPaste", { count })}
+                onPress={() =>
+                  openedPastes.set(new Set([...openedPastes(), id]))
+                }
+                hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+                focusVisibleStyle={focusRing(c(), "inset")}
+                style={{
+                  ...row,
+                  gap: space[4],
+                  maxWidth: pasteChipMaxWidth,
+                  paddingHorizontal: space[8],
+                  paddingVertical: space[2],
+                  borderRadius: radius.sm,
+                  borderWidth: border.hair,
+                  borderColor: c().border,
+                  backgroundColor: c().selected,
+                  cursor: "pointer",
+                }}
+              >
+                <KubaiIcon name="file" sm tone="muted" />
+                <NextText variant="caption" tone="muted">
+                  {uiText("pastedKind")}
+                </NextText>
+                <NextText variant="caption" tone="faint">
+                  ·
+                </NextText>
+                <NextText
+                  variant="caption"
+                  tone="ink"
+                  weight={weight.strong}
+                  lines={1}
+                >
+                  {uiText("pastedLines", { count })}
+                </NextText>
+              </View>
+            );
+          }
+          return <Text style={{ color: c().ink }}>{node.text ?? ""}</Text>;
+        }}
+      />
+      <If when={pictures().length > 0}>
+        <If when={expandedPictures()}>
+          <NextPictureCards pictures={pictures()} onOpen={openPicture} />
+        </If>
+        <NextPictureLightbox
+          pictures={pictures}
+          index={openedPicture}
+          onIndex={openedPicture.set}
+        />
+      </If>
+    </View>
+  );
+}

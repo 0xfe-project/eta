@@ -68,6 +68,9 @@ export function createOarRuntimes(
         mcpBridge: options.mcpBridge,
         launchArgs: input.launchArgs,
         wake: input.wake,
+        lost: input.lost,
+        lostTold: input.lostTold,
+        backgroundChanged: input.backgroundChanged,
         warn,
       });
       return {
@@ -76,6 +79,9 @@ export function createOarRuntimes(
         compact: async (config) => await delegate.compact(config),
         manualCompaction: () => delegate.manualCompaction(),
         residency: () => delegate.residency(),
+        background: () => delegate.background(),
+        backgroundTasks: () => delegate.backgroundTasks(),
+        stopTask: async (taskId) => await delegate.stopTask(taskId),
         release: async () => await delegate.release(),
         dispose: async () => await delegate.dispose(),
       };

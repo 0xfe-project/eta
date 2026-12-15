@@ -31,15 +31,20 @@
 import type {
   CallFrame,
   ClientFrame,
-  ErrorProblem,
   OpDescriptor,
   PingFrame,
   ServerFrame,
 } from "@eta/client-wire-proto";
 import type { DispatchOutcome, OpContext } from "./registry";
 import type { WireService } from "./wire-service";
+import {
+  TRPC_CAPABILITY_HEADER,
+  TRPC_PATH,
+  WELL_KNOWN_HOST_PATH,
+} from "@eta/client-contracts";
 import { decodeClientFrame, encodeFrame } from "@eta/client-wire-proto";
 import { UnknownOpError } from "./registry";
+import { createEtaTrpcHandler, problemOf } from "./trpc";
 
 /** What one connected client looks like to this file. */
 export interface Socket {
@@ -79,6 +84,8 @@ export interface TransportDeps {
   mounted: () => import("@eta/client-contracts").MountedPlugin[];
   /** Which build the host is, said in `hello`. */
   build?: string | undefined;
+  /** Whether `/trpc` HTTP RPC is mounted alongside `/ws`, advertised in `hello`. */
+  trpc?: boolean | undefined;
   /** Diagnostics. */
   warn?: (message: string) => void;
   /** Told of connections that come and go, and of calls that fail. */
@@ -91,23 +98,6 @@ export interface Connection {
   /** Send a frame to this client (a pushed state, an event). */
   send: (frame: ServerFrame) => void;
   close: () => void;
-}
-
-/**
- * The `problem` an error carries (a stable code and its params, for the client to translate), if
- * it has one. A plugin passes it through unchanged; the transport only forwards it.
- */
-function problemOf(error: unknown): ErrorProblem | undefined {
-  if (typeof error !== "object" || error === null || !("problem" in error))
-    return undefined;
-  const { problem } = error as { problem: unknown };
-  if (
-    typeof problem !== "object" ||
-    problem === null ||
-    typeof (problem as { code?: unknown }).code !== "string"
-  )
-    return undefined;
-  return problem as ErrorProblem;
 }
 
 /** Everything that is true of one connection, with no socket library involved. */
@@ -149,6 +139,7 @@ export function createConnection(
         ),
     ),
     heartbeat: true,
+    ...(deps.trpc === true ? { trpc: true } : {}),
     ...(deps.build === undefined ? {} : { build: deps.build }),
   };
   send(hello);
@@ -308,6 +299,8 @@ export interface WireServerOptions {
    * upgrades, and these are its handlers"; `authorize` still runs first.
    */
   endpoints?: readonly WebSocketEndpoint[] | undefined;
+  /** Whether to mount the `/trpc` HTTP RPC endpoint alongside `/ws` (default `true`). */
+  trpc?: boolean | undefined;
 }
 
 /** What an endpoint is given to talk to one peer. */
@@ -382,6 +375,8 @@ export function serveWire(
     (options.endpoints ?? []).map((endpoint) => [endpoint.path, endpoint]),
   );
   const peers = new Map<number, EndpointConnection>();
+  const trpcEnabled = options.trpc !== false;
+  const trpcHandler = trpcEnabled ? createEtaTrpcHandler(deps) : undefined;
 
   const server = Bun.serve<{
     socketId: number;
@@ -395,12 +390,19 @@ export function serveWire(
       if (address !== undefined) peerAddresses.set(request, address);
       const refused = options.authorize?.(request);
       if (refused !== undefined) return refused;
-      if (new URL(request.url).pathname === "/ws") {
+      const { pathname } = new URL(request.url);
+      if (pathname === "/ws") {
         if (bunServer.upgrade(request, { data: { socketId: 0 } }))
           return undefined;
         return new Response("websocket upgrade failed", { status: 400 });
       }
-      const endpoint = endpoints.get(new URL(request.url).pathname);
+      if (
+        trpcHandler !== undefined &&
+        (pathname === TRPC_PATH || pathname.startsWith(`${TRPC_PATH}/`))
+      ) {
+        return trpcHandler(request);
+      }
+      const endpoint = endpoints.get(pathname);
       if (endpoint !== undefined) {
         const accepted = endpoint.accept(request);
         if (accepted instanceof Response) return accepted;
@@ -415,9 +417,23 @@ export function serveWire(
           return undefined;
         return new Response("websocket upgrade failed", { status: 400 });
       }
-      return Promise.resolve(options.fetch?.(request)).then(
-        (response) => response ?? new Response("not found", { status: 404 }),
-      );
+      return Promise.resolve(options.fetch?.(request)).then((response) => {
+        const resolved = response ?? new Response("not found", { status: 404 });
+        if (
+          trpcEnabled &&
+          pathname === WELL_KNOWN_HOST_PATH &&
+          resolved.status === 200
+        ) {
+          const headers = new Headers(resolved.headers);
+          headers.set(TRPC_CAPABILITY_HEADER, "1");
+          return new Response(resolved.body, {
+            status: resolved.status,
+            statusText: resolved.statusText,
+            headers,
+          });
+        }
+        return resolved;
+      });
     },
     websocket: {
       open(raw) {
@@ -443,7 +459,10 @@ export function serveWire(
           id,
           send: (frame) => raw.send(encodeFrame(frame)),
         };
-        connections.set(id, createConnection(socket, deps));
+        connections.set(
+          id,
+          createConnection(socket, { ...deps, trpc: trpcEnabled }),
+        );
         raw.data.openedAt = performance.now();
         deps.observe?.({
           kind: "opened",

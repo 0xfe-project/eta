@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   logBlocks,
   publishedRefs,
+  replyRunBlocks,
   runBlocks,
   savedArtifacts,
   savedSteps,
@@ -152,6 +153,51 @@ describe("the run in flight", () => {
         runFrom,
       ),
     ).toMatchObject([{ text: "this one" }]);
+  });
+
+  // A reply is pushed queued, before the host says where its run starts, while the session still
+  // ends with the last run: nothing of that run may show in the new reply's window.
+  it("never lists the last run's steps in a reply that has not started", () => {
+    const last = [
+      user("first"),
+      assistant(2, [
+        { type: "thinking", thinking: "last thought" },
+        { type: "toolCall", id: "c1", name: "read", arguments: {} },
+      ]),
+      row({
+        role: "toolResult",
+        toolCallId: "c1",
+        content: [],
+        isError: false,
+      }),
+      assistant(3, [{ type: "text", text: "last answer" }]),
+    ];
+    const queued = { status: "queued", data: {} };
+    expect(replyRunBlocks(queued, last, undefined)).toEqual([]);
+
+    const runFrom = last.at(-1)!.seq;
+    const working = { status: "working", data: { runFrom } };
+    expect(replyRunBlocks(working, last, undefined)).toEqual([]);
+    const thinking = streaming(4, [
+      { type: "thinking", thinking: "new thought" },
+    ]);
+    expect(replyRunBlocks(working, last, thinking)).toMatchObject([
+      { type: "thinking", text: "new thought" },
+    ]);
+    const asked = [
+      ...last,
+      user("second"),
+      assistant(4, [{ type: "thinking", thinking: "new thought" }]),
+    ];
+    expect(replyRunBlocks(working, asked, undefined)).toMatchObject([
+      { type: "thinking", text: "new thought" },
+    ]);
+
+    // A daemon too old to name the place: once working, the run starts after its own message.
+    const old = { status: "working", data: {} };
+    expect(replyRunBlocks(old, asked, undefined)).toMatchObject([
+      { type: "thinking", text: "new thought" },
+    ]);
   });
 
   it("keeps the steps before a steer and marks where it arrived", () => {
@@ -724,6 +770,131 @@ describe("realm calls and saved artifacts", () => {
       { id: "c1.0", artifactId: "a1", title: "Report", version: 1 },
       { id: "c1.1", artifactId: "a1", title: "Report", version: 2 },
       { id: "saved-2", artifactId: "a2", title: "Spec", version: 1 },
+    ]);
+  });
+
+  it("extracts direct publish_artifact refs and falls back cleanly for historical Antigravity call_mcp_tool rows", () => {
+    const steps = savedSteps({
+      thinking: "",
+      data: {
+        activity: [
+          {
+            id: "direct-1",
+            name: "publish_artifact",
+            input: { path: "dist", title: "Direct" },
+            status: "completed",
+            details: { artifactId: "a-direct", title: "Direct", version: 3 },
+          },
+          {
+            id: "hist-1",
+            name: "call_mcp_tool",
+            input: {
+              ServerName: "eta",
+              ToolName: "publish_artifact",
+              Arguments: { path: "dist", title: 'Q4 "Perf" 报告' },
+            },
+            output:
+              'Published "Q4 "Perf" 报告" as artifact art-hist-1, version 12 (1 files). The user can preview, share and download it. To revise it, publish again with artifactId "art-hist-1".',
+            status: "completed",
+          },
+          {
+            id: "hist-failed",
+            name: "call_mcp_tool",
+            input: { ServerName: "eta", ToolName: "publish_artifact" },
+            output:
+              'Published "Should Ignore" as artifact art-bad, version 1 (1 files).',
+            status: "failed",
+          },
+          {
+            id: "hist-other-server",
+            name: "call_mcp_tool",
+            input: { ServerName: "docs", ToolName: "publish_artifact" },
+            output:
+              'Published "Other Server" as artifact art-other, version 1 (2 files).',
+            status: "completed",
+          },
+          {
+            id: "hist-other-tool",
+            name: "call_mcp_tool",
+            input: { ServerName: "eta", ToolName: "search_artifacts" },
+            output:
+              'Published "Wrong Tool" as artifact art-wrong, version 1 (2 files).',
+            status: "completed",
+          },
+          {
+            id: "hist-bad-output",
+            name: "call_mcp_tool",
+            input: { ServerName: "eta", ToolName: "publish_artifact" },
+            output: "the root of the site has no index.html",
+            status: "completed",
+          },
+          {
+            id: "hist-with-details",
+            name: "call_mcp_tool",
+            input: { ServerName: "eta", ToolName: "publish_artifact" },
+            output:
+              'Published "Has Details" as artifact art-det, version 1 (2 files).',
+            details: { some: "other" },
+            status: "completed",
+          },
+        ],
+        process: [
+          { type: "tool", id: "direct-1" },
+          { type: "tool", id: "hist-1" },
+          { type: "tool", id: "hist-failed" },
+          { type: "tool", id: "hist-other-server" },
+          { type: "tool", id: "hist-other-tool" },
+          { type: "tool", id: "hist-bad-output" },
+          { type: "tool", id: "hist-with-details" },
+          { type: "text", text: "Done." },
+        ],
+      },
+    });
+
+    const refs = publishedRefs([
+      ...steps,
+      {
+        type: "tool",
+        id: "hist-running",
+        name: "call_mcp_tool",
+        input: { ServerName: "eta", ToolName: "publish_artifact" },
+        output: 'Published "Running" as artifact art-run, version 1 (1 files).',
+        status: "running",
+      },
+    ]);
+    expect(refs).toEqual([
+      { id: "direct-1", artifactId: "a-direct", title: "Direct", version: 3 },
+      {
+        id: "hist-1",
+        artifactId: "art-hist-1",
+        title: 'Q4 "Perf" 报告',
+        version: 12,
+      },
+    ]);
+
+    // Deduplicates cleanly against savedArtifacts(data).
+    expect(
+      uniqueArtifactRefs([
+        ...savedArtifacts({
+          artifacts: [
+            {
+              id: "saved-hist",
+              artifactId: "art-hist-1",
+              title: 'Q4 "Perf" 报告',
+              version: 12,
+            },
+          ],
+        }),
+        ...refs,
+      ]),
+    ).toEqual([
+      {
+        id: "saved-hist",
+        artifactId: "art-hist-1",
+        title: 'Q4 "Perf" 报告',
+        version: 12,
+      },
+      { id: "direct-1", artifactId: "a-direct", title: "Direct", version: 3 },
     ]);
   });
 });

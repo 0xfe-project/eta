@@ -60,6 +60,26 @@ function inTurn<T>(path: string, task: () => Promise<T>): Promise<T> {
 }
 
 /**
+ * Runs `task` inside the per-path in-process queue and cross-process `.lock`
+ * file. Shared by `updateMemoryFile` and multi-file `MemoryStore` operations
+ * so concurrent writes serialize cleanly without lock re-entrancy deadlocks.
+ */
+export function withMemoryFileLock<T>(
+  fs: MemoryFs,
+  path: string,
+  task: () => Promise<T>,
+): Promise<T> {
+  return inTurn(path, async () => {
+    const release = await fs.lock?.(path);
+    try {
+      return await task();
+    } finally {
+      await release?.();
+    }
+  });
+}
+
+/**
  * Applies `change` to the file's document and writes it back if it changed
  * anything. A missing file is an empty document. Returns what `change` returned.
  */
@@ -68,16 +88,11 @@ export function updateMemoryFile<T>(
   path: string,
   change: (document: MemoryDocument) => T,
 ): Promise<T> {
-  return inTurn(path, async () => {
-    const release = await fs.lock?.(path);
-    try {
-      const document = MemoryDocument.parse((await fs.readFile(path)) ?? "");
-      const result = change(document);
-      if (document.changed) await fs.writeFile(path, document.render());
-      return result;
-    } finally {
-      await release?.();
-    }
+  return withMemoryFileLock(fs, path, async () => {
+    const document = MemoryDocument.parse((await fs.readFile(path)) ?? "");
+    const result = change(document);
+    if (document.changed) await fs.writeFile(path, document.render());
+    return result;
   });
 }
 
@@ -142,7 +157,22 @@ export function nodeMemoryFs(): MemoryFs {
       const tmp = `${path}.${process.pid}.${tmpSeq++}.tmp`;
       try {
         await writeFile(tmp, content, "utf8");
-        await rename(tmp, path);
+        // Windows NTFS / antivirus can briefly hold a handle on the destination
+        // file during rapid atomic renames, surfacing transient EPERM/EBUSY.
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            await rename(tmp, path);
+            break;
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code;
+            const retryable =
+              code === "EPERM" || code === "EBUSY" || code === "EACCES";
+            if (!retryable || attempt >= 5) throw error;
+            await new Promise((resolve) =>
+              setTimeout(resolve, 20 * (attempt + 1)),
+            );
+          }
+        }
       } catch (error) {
         await rm(tmp, { force: true });
         throw error;

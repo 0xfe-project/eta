@@ -10,6 +10,7 @@ import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { ownerLine } from "./creator";
 import {
+  activeExternalWait,
   dependentsOf,
   isWaiting,
   runningFor,
@@ -17,6 +18,8 @@ import {
   taskDay,
   taskTime,
 } from "./facts";
+import { RunBackground } from "./run-background";
+import { RunExternalWait } from "./run-external-wait";
 import { progressColor, SubtreeGlyph, TaskGlyph, tones } from "./status";
 import { UsageLine } from "./usage";
 
@@ -234,7 +237,12 @@ export function BoardCard(props: {
                   </Label>
                 </If>
               </If>
-              <If when={props.task.status === "in_progress"}>
+              <If
+                when={
+                  props.task.status === "in_progress" &&
+                  !activeExternalWait(props.task)
+                }
+              >
                 <If
                   when={!tablet()}
                   else={
@@ -276,6 +284,12 @@ export function BoardCard(props: {
             </If>
           </View>
           <Label lines={4}>{props.task.title}</Label>
+          <If when={props.task.pending}>
+            <RunBackground task={props.task} />
+          </If>
+          <If when={activeExternalWait(props.task)}>
+            {(watch) => <RunExternalWait watch={watch()} />}
+          </If>
           <If when={isParent()}>
             <View style={{ ...row, gap: space[2], height: space[4] }}>
               <Each of={children()} key={(task) => task.id}>

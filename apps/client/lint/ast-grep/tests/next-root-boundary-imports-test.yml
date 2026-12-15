@@ -1,0 +1,10 @@
+id: next-root-boundary-imports
+valid:
+  - 'import { colors } from "../shared/theme";'
+  - 'import { useHost } from "../services/host";'
+  - 'import { NextSidebar } from "./navigation/sidebar";'
+invalid:
+  - 'import { Button } from "../ui/button";'
+  - 'import { Label } from "../components";'
+  - 'import { DesktopSidebar } from "../navigation/sidebar";'
+  - 'import { Settings } from "../pages/settings/settings";'

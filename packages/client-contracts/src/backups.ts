@@ -133,3 +133,41 @@ export interface MaintenanceStatus {
   /** What the command said. */
   output: string[];
 }
+
+export const DATA_ACTIONS = [
+  "maintain",
+  "backupNow",
+  "delete",
+  "setSettings",
+  "space",
+  "measureWorktrees",
+  "stopWorktrees",
+  "reveal",
+  "check",
+] as const;
+
+export type DataAction = (typeof DATA_ACTIONS)[number];
+
+export interface DataArgs {
+  maintain: MaintenanceAction;
+  backupNow: Record<string, never>;
+  delete: { name: string };
+  setSettings: Partial<BackupSettings>;
+  space: Record<string, never>;
+  measureWorktrees: Record<string, never>;
+  stopWorktrees: Record<string, never>;
+  reveal: { place: DataPlaceKey };
+  check: Record<string, never>;
+}
+
+export interface DataResults {
+  maintain: { id: string };
+  backupNow: { name: string | null };
+  delete: Record<string, never>;
+  setSettings: BackupSettings;
+  space: DataSpace;
+  measureWorktrees: Record<string, never>;
+  stopWorktrees: Record<string, never>;
+  reveal: Record<string, never>;
+  check: CheckResult;
+}

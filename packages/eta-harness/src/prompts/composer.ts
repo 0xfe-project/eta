@@ -33,8 +33,10 @@ export interface EtaPromptState {
    * (`<platform>`). Stable, after skills.
    */
   platform?: string | undefined;
-  /** Rendered `<memory>` block; always last, it changes most often. */
+  /** Rendered `<memory>` block; stable when frozen at session open, adaptive otherwise. */
   memory?: string | undefined;
+  /** True when `memory` is a frozen session snapshot (belongs to the cacheable prefix). */
+  memoryFrozen?: boolean | undefined;
 }
 
 /** One section of the prompt pipeline: order and stable/adaptive defined once. */
@@ -64,6 +66,13 @@ function sections(base: string, state: EtaPromptState): EtaPromptSection[] {
   if (state.platform !== undefined && state.platform.length > 0) {
     out.push({ name: "platform", text: state.platform, stable: true });
   }
+  if (
+    state.memoryFrozen === true &&
+    state.memory !== undefined &&
+    state.memory.length > 0
+  ) {
+    out.push({ name: "memory", text: state.memory, stable: true });
+  }
   if (state.goal !== undefined && state.goal.status === "active") {
     out.push({
       name: "goal",
@@ -78,7 +87,11 @@ function sections(base: string, state: EtaPromptState): EtaPromptSection[] {
       stable: false,
     });
   }
-  if (state.memory !== undefined && state.memory.length > 0) {
+  if (
+    state.memoryFrozen !== true &&
+    state.memory !== undefined &&
+    state.memory.length > 0
+  ) {
     out.push({ name: "memory", text: state.memory, stable: false });
   }
   return out.filter((section) => section.text.length > 0);

@@ -8,6 +8,7 @@ note: |
   `// design-value: <reason>`.
 ignores:
   - src/components/tokens.ts
+  - src/shared/tokens.ts
 rule:
   kind: variable_declarator
   all:

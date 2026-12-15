@@ -108,7 +108,7 @@ export function ChatList(
           <Header
             title={text("chat")}
             layout={props.layout}
-            inset={phone() ? space[16] : space[12]}
+            inset={phone() ? space[16] : undefined}
             end={phone() ? space[4] : undefined}
           >
             <View style={{ flex: 1 }} />

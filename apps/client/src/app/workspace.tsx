@@ -21,6 +21,7 @@ import type { ChatWidth, Theme } from "../pages/settings/appearance";
 import type { SettingsSection } from "../pages/settings/overview";
 import type { ImportedBotDraft } from "../pages/templates/local-import";
 import type { HostAddress } from "../services/host";
+import type { UiVersion } from "../shared/appearance-types";
 import {
   cleanup,
   effect,
@@ -64,6 +65,7 @@ import { Plugins } from "../pages/plugins/plugins";
 import { Routines } from "../pages/routines/routines";
 import { Settings } from "../pages/settings/settings";
 import { NewTask } from "../pages/tasks/new-task";
+import { TaskRunConfirm } from "../pages/tasks/run-confirm";
 import { TaskDetail } from "../pages/tasks/task-detail";
 import { TaskWorkspace } from "../pages/tasks/task-workspace";
 import { openAgentChat } from "../pages/templates/agent-chat";
@@ -74,6 +76,8 @@ import {
 import { requestedTemplate } from "../pages/templates/link";
 import { UsagePage } from "../pages/usage/usage-page";
 import { follow, useHost } from "../services/host";
+import { chatMaxWidth } from "../shared/appearance-types";
+import { hasBackLayer, popBackLayer } from "../shared/back-layer";
 import { dismissTop, topDismissable } from "../ui/behaviors";
 import { backAction } from "./back";
 import { showsPhoneHostSetup } from "./workspace-gate";
@@ -96,6 +100,8 @@ export function Workspace(props: {
   chatRail: boolean;
   onChatRail: (on: boolean) => void;
   onFonts: (fonts: { interface: string; mono: string }) => void;
+  uiVersion?: UiVersion;
+  onUiVersion?: (version: UiVersion) => void;
   /** Whether eta tells the user what waits, and how to change that. */
   notifications?: {
     enabled: () => boolean;
@@ -106,6 +112,8 @@ export function Workspace(props: {
   /** Host origin whose phone setup gate was dismissed by the parent app (survives Connection round-trips). */
   phoneSetupDismissedFor?: string;
   onDismissPhoneSetup?: (origin: string) => void;
+  /** When true, the parent App hosts the onboarding modal across UI versions. */
+  onboardingManaged?: boolean;
 }) {
   const host = useHost();
   const c = colors();
@@ -135,17 +143,12 @@ export function Workspace(props: {
   const desktopRail = () => props.layout === "desktop" && collapsed();
   const narrowChat = () => desktopRail() && props.chatWidth === "standard";
   const settings = signal<SettingsSection | undefined>(start.settings);
+  const settingsAgent = signal<string | undefined>(undefined);
   const conversationWidth = () =>
-    props.chatWidth === "extra-narrow"
-      ? 600
-      : props.chatWidth === "compact"
-        ? 640
-        : props.chatWidth === "standard"
-          ? narrowChat()
-            ? 720
-            : 1040
-          : undefined;
+    chatMaxWidth(props.chatWidth, { narrow: narrowChat() });
   const routineId = signal("");
+  /** The run Routines opens its report at, from a link to it (Pending's "Open run"). */
+  const routineRun = signal("");
   const task = signal("");
   const phone = () => props.layout === "phone";
   // On a phone a page pushed in (a conversation over the chat list, a task, Settings) comes in
@@ -202,9 +205,10 @@ export function Workspace(props: {
     mobileOpen.set(shown);
   }
   const newGroup = signal(false);
-  /** Where the Plugins page should open (tab and/or specific plugin). */
+  /** Where the Plugins page should open (tab, specific plugin, or return path). */
   const pluginsIntent = signal<
-    { tab?: PluginsTab; plugin?: string } | undefined
+    | { tab?: PluginsTab; plugin?: string; returnToNewAgent?: boolean }
+    | undefined
   >(undefined);
   /** The template gallery, open on a template id ("" for none in particular). */
   const templateGallery = signal<string | undefined>(undefined);
@@ -284,12 +288,20 @@ export function Workspace(props: {
     }
   }
   /** The onboarding when it is open: the steps it asks, and whether it opens on the welcome. */
+  const availableSteps = () =>
+    onboardingSteps.filter(
+      (step) =>
+        step !== "appearance" ||
+        (!phone() && Boolean(props.uiVersion && props.onUiVersion)),
+    );
   const setup = signal<OnboardingFlow | undefined>(
-    start.page === "onboard" ? fullOnboarding : undefined,
+    !props.onboardingManaged && start.page === "onboard"
+      ? { ...fullOnboarding, steps: availableSteps() }
+      : undefined,
   );
   /** The onboarding steps this device has been through; null until read. */
   const onboarded = signal<OnboardingStep[] | undefined | null>(null);
-  void readOnboarded().then(onboarded.set);
+  if (!props.onboardingManaged) void readOnboarded().then(onboarded.set);
   let checkedSetup = false;
   /** Leaves the onboarding, finished or skipped: it does not open by itself again. */
   function leaveSetup() {
@@ -344,7 +356,12 @@ export function Workspace(props: {
             ? "chat"
             : next.page,
         );
-        setup.set(next.page === "onboard" ? fullOnboarding : undefined);
+        if (!props.onboardingManaged)
+          setup.set(
+            next.page === "onboard"
+              ? { ...fullOnboarding, steps: availableSteps() }
+              : undefined,
+          );
         settings.set(next.settings);
         conversation.set(next.conversation);
         showConversation(Boolean(next.conversation));
@@ -360,6 +377,7 @@ export function Workspace(props: {
           overlay: topDismissable(),
           settings: settings(),
           task: taskCovers(),
+          layer: hasBackLayer(),
           phone: phone(),
           page: page(),
           conversation: mobileOpen(),
@@ -374,6 +392,9 @@ export function Workspace(props: {
             break;
           case "close-task":
             closeTask();
+            break;
+          case "close-layer":
+            popBackLayer();
             break;
           case "back-to-list":
             back();
@@ -393,6 +414,8 @@ export function Workspace(props: {
   function open(id: string) {
     rememberPlace("group", id);
     openTask("");
+    settings.set(undefined);
+    settingsPush.settle();
     page.set("chat");
     if (conversation() && conversation() !== id) previous.push(conversation());
     conversation.set(id);
@@ -410,14 +433,16 @@ export function Workspace(props: {
   }
   /** The section Settings goes back off the page under it with. */
   let leavingSettings: SettingsSection = "Agents";
-  function showSettings(section: SettingsSection = "Agents") {
+  function showSettings(section: SettingsSection = "Agents", agent?: string) {
     if (phone() && !settings()) void settingsPush.enter();
+    settingsAgent.set(agent);
     settings.set(section);
     link("settings");
   }
   /** Settings closes the way its own close does, off the page under it. */
   function closeSettings(section: SettingsSection) {
     leavingSettings = section;
+    settingsAgent.set(undefined);
     settings.set(undefined);
     if (phone() && page() === "chat" && !conversation()) {
       navigate("more");
@@ -431,9 +456,17 @@ export function Workspace(props: {
     const id = await openAgentChat(host, agent);
     if (id) open(id);
   }
-  function openPlugins(intent?: { tab?: PluginsTab; plugin?: string }) {
+  function openPlugins(intent?: {
+    tab?: PluginsTab;
+    plugin?: string;
+    returnToNewAgent?: boolean;
+  }) {
     navigate("plugins");
     pluginsIntent.set(intent);
+  }
+  function returnToNewAgent() {
+    pluginsIntent.set(undefined);
+    showSettings("Agents", "new");
   }
   let openingCaptain = false;
   /** Why Captain's conversation did not open: shown in its pane, with Retry. */
@@ -469,8 +502,15 @@ export function Workspace(props: {
     mobileOpen.set(false);
     link(next);
   }
-  function showRoutine(id?: string) {
+  /** The item Pending selects on arrival (`pendingKey`), from a link to it. */
+  const pendingFocus = signal("");
+  function openPending(focus?: string) {
+    pendingFocus.set(focus ?? "");
+    navigate("pending");
+  }
+  function showRoutine(id?: string, run?: string) {
     routineId.set(id ?? "");
+    routineRun.set(run ?? "");
     navigate("routines");
     step("end");
   }
@@ -526,6 +566,7 @@ export function Workspace(props: {
     const providers = host.section<ProvidersView>("providers", "config");
     const record = onboarded();
     if (
+      !props.onboardingManaged &&
       !checkedSetup &&
       record !== null &&
       providers &&
@@ -537,20 +578,22 @@ export function Workspace(props: {
       const agentsSetUp =
         host.people().length > 0 ||
         host.conversations().some((item) => item.kind === "group");
+      const steps = availableSteps();
       const missing: Record<OnboardingStep, boolean> = {
+        appearance: !phone() && Boolean(props.uiVersion && props.onUiVersion),
         model: !models().length,
         agents: !agentsSetUp,
       };
       // A version that kept no record opened its onboarding only on a host without agents or
       // groups: a host that has them went through every step there is.
       const handled = record ?? (agentsSetUp ? onboardingSteps : []);
-      const pending = onboardingSteps.filter(
+      const pending = steps.filter(
         (step) => !handled.includes(step) && missing[step],
       );
       if (start.page === "chat" && !phone() && pending.length)
         setup.set({
           steps: pending,
-          welcome: pending.length === onboardingSteps.length,
+          welcome: pending.length === steps.length,
         });
     }
     const all = host.conversations();
@@ -614,7 +657,7 @@ export function Workspace(props: {
             captain
             onExpandList={listHidden() ? toggleList : undefined}
             attachExpandList={attachListToggle}
-            onPending={() => navigate("pending")}
+            onPending={openPending}
             onTask={openTask}
             onAccessLost={leaveUnavailableChat}
             onRelatedTask={openRelatedTask}
@@ -638,7 +681,7 @@ export function Workspace(props: {
             layout={props.layout}
             onExpandList={listHidden() ? toggleList : undefined}
             attachExpandList={attachListToggle}
-            onPending={() => navigate("pending")}
+            onPending={openPending}
             onTask={openTask}
             onAccessLost={leaveUnavailableChat}
             onRelatedTask={openRelatedTask}
@@ -664,6 +707,50 @@ export function Workspace(props: {
     settingsPush.settle();
     open(id);
   }
+  const renderSettings = (section: SettingsSection) => (
+    <Settings
+      initial={section}
+      initialAgent={settingsAgent()}
+      layout={props.layout}
+      theme={props.theme}
+      onTheme={props.onTheme}
+      paletteId={props.paletteId}
+      onPalette={props.onPalette}
+      flavor={props.flavor}
+      onFlavor={props.onFlavor}
+      chatWidth={props.chatWidth}
+      onChatWidth={props.onChatWidth}
+      chatRail={props.chatRail}
+      onChatRail={props.onChatRail}
+      onFonts={props.onFonts}
+      uiVersion={props.uiVersion}
+      onUiVersion={props.onUiVersion}
+      notifications={props.notifications}
+      onTask={(id) => {
+        navigate("tasks");
+        openTask(id);
+      }}
+      onConnect={props.onConnect}
+      onSwitchHost={props.onSwitchHost}
+      onClose={() => closeSettings(section)}
+      onTemplates={() => {
+        closeSettings(section);
+        templateDraft.set(undefined);
+        templateGallery.set("");
+      }}
+      onOpenMarket={(context) => {
+        closeSettings(section);
+        openPlugins({
+          tab: "Market",
+          returnToNewAgent: context?.returnToNewAgent,
+        });
+      }}
+      onOpenPlugins={(plugin) => {
+        closeSettings(section);
+        openPlugins({ tab: "Plugins", plugin });
+      }}
+    />
+  );
   const workspace = () => (
     <View style={grow}>
       <SystemNotifications
@@ -671,6 +758,7 @@ export function Workspace(props: {
         onOpen={openNotification}
         enabled={() => props.notifications?.enabled() ?? false}
       />
+      <TaskRunConfirm layout={props.layout} />
       <If
         when={
           host.disconnected() &&
@@ -682,12 +770,12 @@ export function Workspace(props: {
         <ReconnectingBanner phone={phone()} onConnect={props.onConnect} />
       </If>
       <View style={{ ...row, ...grow, alignItems: "stretch" }}>
-        <If when={props.layout === "desktop"}>
+        <If when={props.layout === "desktop" && !settings()}>
           <DesktopSidebar
-            page={desktopRail() && settings() ? "settings" : page()}
+            page={page()}
             onNavigate={navigate}
             // A group reads as current only while its conversation is open.
-            selected={page() === "chat" && !settings() ? conversation() : ""}
+            selected={page() === "chat" ? conversation() : ""}
             onConversation={open}
             onCreate={() => newGroup.set(true)}
             onArchived={leaveArchived}
@@ -706,11 +794,9 @@ export function Workspace(props: {
           />
         </If>
         <View
-          accessibilityElementsHidden={
-            props.layout === "tablet" && !!settings()
-          }
+          accessibilityElementsHidden={props.layout !== "phone" && !!settings()}
           importantForAccessibility={
-            props.layout === "tablet" && settings()
+            props.layout !== "phone" && settings()
               ? "no-hide-descendants"
               : "auto"
           }
@@ -719,9 +805,9 @@ export function Workspace(props: {
             ...grow,
             alignItems: "stretch",
             ...pane.style(),
-            display: props.layout === "tablet" && settings() ? "none" : "flex",
+            display: props.layout !== "phone" && settings() ? "none" : "flex",
             visibility:
-              props.layout === "tablet" && settings() ? "hidden" : "visible",
+              props.layout !== "phone" && settings() ? "hidden" : "visible",
           }}
         >
           <If
@@ -783,6 +869,7 @@ export function Workspace(props: {
               onPlugins={() => navigate("plugins")}
               onPluginSettings={() => showSettings("Plugins")}
               initialId={routineId()}
+              initialRun={routineRun()}
               layout={props.layout}
               onBack={
                 phone()
@@ -801,13 +888,18 @@ export function Workspace(props: {
               initialPlugin={pluginsIntent()?.plugin}
               onSettings={() => showSettings("Plugins")}
               onImportAgent={openPluginAgent}
+              onReturnToNewAgent={
+                pluginsIntent()?.returnToNewAgent ? returnToNewAgent : undefined
+              }
               onBack={
-                phone()
-                  ? () => {
-                      navigate("more");
-                      step("start");
-                    }
-                  : undefined
+                pluginsIntent()?.returnToNewAgent
+                  ? returnToNewAgent
+                  : phone()
+                    ? () => {
+                        navigate("more");
+                        step("start");
+                      }
+                    : undefined
               }
             />
           </If>
@@ -828,9 +920,11 @@ export function Workspace(props: {
           <If when={page() === "pending"}>
             <Pending
               layout={props.layout}
+              focus={pendingFocus()}
               onTask={openTask}
               onRoutines={showRoutine}
               onConversation={open}
+              onMessage={openMessage}
             />
           </If>
           <If when={page() === "more"}>
@@ -845,6 +939,9 @@ export function Workspace(props: {
             />
           </If>
         </View>
+        <If when={props.layout === "desktop" ? settings() : undefined}>
+          {(section) => renderSettings(section())}
+        </If>
       </View>
       {/* The keyboard covers the tab bar, as a native tab bar is: the space
           above it goes to the page and its input. */}
@@ -854,19 +951,26 @@ export function Workspace(props: {
           onNavigate={navigate}
         />
       </If>
-      <If when={setup()}>
+      <If when={props.onboardingManaged ? undefined : setup()}>
         {(flow) => (
           <Onboard
             phone={phone()}
             steps={flow().steps}
             welcome={flow().welcome}
+            uiVersion={props.uiVersion}
+            onUiVersion={props.onUiVersion}
+            theme={props.theme}
+            onTheme={props.onTheme}
             onClose={leaveSetup}
           />
         )}
       </If>
       <If
         when={
-          settings() ?? (settingsPush.leaving() ? leavingSettings : undefined)
+          props.layout !== "desktop"
+            ? (settings() ??
+              (settingsPush.leaving() ? leavingSettings : undefined))
+            : undefined
         }
       >
         {(section) => {
@@ -881,42 +985,7 @@ export function Workspace(props: {
                 bottom: phoneTabs() ? sizes.phoneNav : 0,
               }}
             >
-              <Settings
-                initial={section()}
-                layout={props.layout}
-                theme={props.theme}
-                onTheme={props.onTheme}
-                paletteId={props.paletteId}
-                onPalette={props.onPalette}
-                flavor={props.flavor}
-                onFlavor={props.onFlavor}
-                chatWidth={props.chatWidth}
-                onChatWidth={props.onChatWidth}
-                chatRail={props.chatRail}
-                onChatRail={props.onChatRail}
-                onFonts={props.onFonts}
-                notifications={props.notifications}
-                onTask={(id) => {
-                  navigate("tasks");
-                  openTask(id);
-                }}
-                onConnect={props.onConnect}
-                onSwitchHost={props.onSwitchHost}
-                onClose={() => closeSettings(section())}
-                onTemplates={() => {
-                  closeSettings(section());
-                  templateDraft.set(undefined);
-                  templateGallery.set("");
-                }}
-                onOpenMarket={() => {
-                  closeSettings(section());
-                  openPlugins({ tab: "Market" });
-                }}
-                onOpenPlugins={(plugin) => {
-                  closeSettings(section());
-                  openPlugins({ tab: "Plugins", plugin });
-                }}
-              />
+              {renderSettings(section())}
             </View>
           );
         }}

@@ -452,6 +452,13 @@ function systemText(context: Context, row: MessageView): string {
       return t("stewardLeft", { from: name(notice.from) });
     case "wakeBudget":
       return t("wakeBudget", { budget: notice.budget });
+    case "taskWakeBudget":
+      return notice.taskNumber === null
+        ? t("taskWakeBudgetBare", { budget: notice.budget })
+        : t("taskWakeBudget", {
+            number: notice.taskNumber,
+            budget: notice.budget,
+          });
     case "createdByCaptain":
       return t("createdByCaptain");
     case "routineReport":

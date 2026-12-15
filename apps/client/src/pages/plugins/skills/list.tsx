@@ -50,6 +50,7 @@ export function Skills(props: {
   layout: Layout;
   tabs: () => JSX.Element;
   onBack?: () => void;
+  onReturnToNewAgent?: () => void;
   onSettings: () => void;
 }) {
   const host = useHost();
@@ -595,14 +596,17 @@ export function Skills(props: {
             {props.tabs()}
           </If>
           <If when={!phone()}>
-            <Header
-              title={uiText("plugins")}
-              layout={props.layout}
-              inset={space[12]}
-            >
-              <View style={{ flex: 1 }} />
+            <Header title={uiText("plugins")} layout={props.layout}>
               <If when={!showing()}>
                 <View style={{ ...row, gap: space[12] }}>
+                  <If when={props.onReturnToNewAgent}>
+                    <Button
+                      label={uiText("backToNewAgent")}
+                      icon="back"
+                      size={control.sm}
+                      onPress={() => props.onReturnToNewAgent?.()}
+                    />
+                  </If>
                   {deviceMenu(160)}
                   <PluginSettingsButton
                     layout={props.layout}
@@ -645,10 +649,7 @@ export function Skills(props: {
             count={entries().length}
             layout="tablet"
             background="canvas"
-            inset={space[16]}
-            end={space[12]}
           >
-            <View style={{ flex: 1 }} />
             <PluginSettingsButton layout="tablet" onPress={props.onSettings} />
             <Button
               label={uiText("skillReload")}

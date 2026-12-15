@@ -17,6 +17,7 @@ export function Header(props: {
   subtitle?: string;
   subtitleTone?: "green" | "warning" | "muted";
   layout?: Layout;
+  /** Side padding; defaults to the group chat's 12 on desktop and tablet. Only narrow panes and dialogs set it. */
   inset?: number;
   /** Right padding when the trailing control carries its own inset (a phone's 40pt button). */
   end?: number;
@@ -37,6 +38,8 @@ export function Header(props: {
   gap?: number;
   backIcon?: IconName;
   backIconSize?: number;
+  /** A filler between the title and the children, pushing them to the trailing edge; on by default. */
+  spacer?: boolean;
   children?: JSX.Element;
   onBack?: () => void;
 }) {
@@ -47,7 +50,7 @@ export function Header(props: {
   // A phone top bar: 8pt insets around 40pt buttons, a `body` semibold title.
   const phoneBar = () => phone() && !props.compact && !props.dialog;
   const fallbackInset = () =>
-    phone() ? (back() ? space[8] : space[16]) : space[24];
+    phone() ? (back() ? space[8] : space[16]) : space[12];
   const paddingLeft = () => {
     if (phone() && back()) return props.compact ? 0 : space[8];
     return props.inset ?? fallbackInset();
@@ -142,7 +145,7 @@ export function Header(props: {
           {props.count}
         </Label>
       </If>
-      <If when={props.inset === undefined}>
+      <If when={props.spacer !== false}>
         <View style={{ flex: 1 }} />
       </If>
       {props.children}

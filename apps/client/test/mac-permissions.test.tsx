@@ -68,33 +68,28 @@ test("the local network reads as unknown: macOS does not say", async () => {
   expect(app.shows("text:localNetwork: unknown")).toBe(true);
 });
 
-test("a folder Eta read keeps what it saw, and a check of its own never lists it", async () => {
-  const { app, mac } = await openOn("granted");
-  await app.press("label:Read a project in Documents");
-  await app.setLifecycle("inactive");
-  await app.setLifecycle("active");
-  await app.waitFor("text:documents: granted");
-  expect(mac.listed).toEqual([]);
-});
-
-test("Check again reads a folder with an answer, and shows a change made in System Settings", async () => {
+test("coming back to the front reads a folder with an answer again, and shows a change made in System Settings", async () => {
   const { app, mac } = await openOn("granted");
   mac.refused.add(`${homeFolder}/Desktop`);
   await app.press("label:Be refused Desktop");
   await app.press("label:Check again");
   await app.waitFor("text:desktop: denied");
+  await app.setLifecycle("inactive");
   mac.refused.clear();
-  await app.press("label:Check again");
+  await app.setLifecycle("active");
   await app.waitFor("text:desktop: granted");
-  expect(mac.listed).toContain(`${homeFolder}/Desktop`);
+  expect(mac.listed).toEqual([
+    `${homeFolder}/Desktop`,
+    `${homeFolder}/Desktop`,
+  ]);
 });
 
-test("requesting a folder lists it once and keeps macOS's answer", async () => {
+test("requesting a folder lists only that folder and keeps macOS's answer", async () => {
   const { app, mac } = await openOn("granted");
   mac.refused.add(`${homeFolder}/Desktop`);
   await app.press("label:Request desktop");
   await app.waitFor("text:desktop: denied");
-  expect(mac.listed).toEqual([`${homeFolder}/Desktop`]);
+  expect(new Set(mac.listed)).toEqual(new Set([`${homeFolder}/Desktop`]));
 });
 
 test("a folder macOS refused reads as denied", async () => {

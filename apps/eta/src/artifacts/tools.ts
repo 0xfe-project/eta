@@ -152,6 +152,12 @@ export function artifactSessionTools(deps: {
   isCaptain: (agentId: string) => boolean;
   /** An agent's name, for who published what. */
   agentName: (agentId: string) => string | undefined;
+  /** A chat session published an artifact: record it directly on the active reply row. */
+  conversationArtifactPublished?: (
+    conversationId: string,
+    agentId: string,
+    artifact: { artifactId: string; title: string; version: number },
+  ) => void;
 }): NonNullable<SessionHooks["sessionTools"]> {
   return ({ meta }) => {
     const { agentId, conversationId } = meta;
@@ -176,9 +182,11 @@ export function artifactSessionTools(deps: {
         "`dist`. Route with the hash, or set `spa: true` for path routes; with `spa` a root path " +
         "such as `/assets/app.js` in index.html is refused, and the router needs " +
         '`basename={new URL(".", document.baseURI).pathname}`.\n\n' +
-        "The user sees the artifact as a card beside your reply, so the reply should not repeat " +
-        "it. Say what it is in a line, then only what it does not carry: what failed, what to " +
-        "watch for, what needs a decision.",
+        "Artifacts are how you report: anything long goes here, not in the chat. The user sees " +
+        "the artifact as a card beside your reply, so the reply does not repeat it: one line on " +
+        "what it is, then every decision or question for the user, each with its options and " +
+        "your recommendation, so they can decide without opening it; then only what the artifact " +
+        "does not carry: what failed, what to watch for.",
       parameters: parameters(),
       async execute(args, run) {
         try {
@@ -255,6 +263,13 @@ export function artifactSessionTools(deps: {
               actor,
               publishRunId === undefined ? undefined : { runId: publishRunId },
             );
+          }
+          if (held !== "task" && held !== "routine") {
+            deps.conversationArtifactPublished?.(conversationId, agentId, {
+              artifactId: artifact.id,
+              title: artifact.title,
+              version: version.number,
+            });
           }
           return text(
             `Published "${artifact.title}" as artifact ${artifact.id}, version ${version.number} ` +

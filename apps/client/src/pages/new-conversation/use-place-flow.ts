@@ -77,6 +77,8 @@ export function usePlaceFlow() {
   const directory = signal<DirectoryChoice | undefined>(undefined);
   /** New folder was pressed: the folder being walked lists with its first row naming one. */
   const naming = signal(false);
+  const browseFrom = signal<string | undefined>(undefined);
+  const browsing = () => browseFrom() !== undefined;
   const busy = signal(false);
   const error = signal<PlaceFailure | undefined>(undefined);
   const clone = signal<CloneView | undefined>(undefined);
@@ -226,7 +228,8 @@ export function usePlaceFlow() {
                 const home = thisMacHome();
                 if (home && placeFailure(failure).code === "denied")
                   notePlaceRead(asked.words, home, "denied");
-                if (current) listing.set(undefined);
+                // Keep the last readable folder available to navigate out of a failed browse.
+                if (current && !untracked(browsing)) listing.set(undefined);
                 // The answer to a folder that is not there is the nearest one that is.
                 if (placeFailure(failure).code === "not_found")
                   await findNearest(asked.id, asked.words, () => current);
@@ -386,11 +389,13 @@ export function usePlaceFlow() {
   /** Walk the folder the box is in, or the home: to browse it, or to name a new folder there. */
   function walk(name: boolean) {
     const asked = mode();
-    type(
-      asked?.kind === "path" && (name || naming())
-        ? page().query
-        : walkInto("~", flavor()),
-    );
+    if (!name) {
+      naming.set(false);
+      browseFrom.set(page().query);
+      type(walkInto(asked?.kind === "path" ? asked.folder : "~", flavor()));
+      return;
+    }
+    type(asked?.kind === "path" ? page().query : walkInto("~", flavor()));
     naming.set(name);
   }
   // Naming a new folder is a way of walking: it ends when the box no longer holds a path.
@@ -425,6 +430,7 @@ export function usePlaceFlow() {
       recent,
       type,
       naming,
+      browsing,
       walk,
       cloneTo,
       loading,
@@ -445,7 +451,21 @@ export function usePlaceFlow() {
       entry.select();
     }
   }
+  function leaveBrowser() {
+    const previous = browseFrom();
+    if (previous === undefined) return false;
+    browseFrom.set(undefined);
+    type(previous);
+    return true;
+  }
   return {
+    browsing,
+    leaveBrowser,
+    chooseCurrentFolder() {
+      const id = machineId();
+      const folder = listing();
+      if (id && folder && !stale() && !error()) choose(id, folder);
+    },
     cancelClone,
     cancelling,
     clone,

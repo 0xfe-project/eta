@@ -3667,11 +3667,12 @@ describe("web.privateNetwork", () => {
   const closed = { allow: [], loopback: false, invalid: [] };
 
   it("refuses a private address by default and lets one through once the list opens it", async () => {
-    // 198.18.0.0/15 is where a fake-IP proxy answers from; nothing listens there, so a request
-    // that is let through ends in a connection failure or a timeout, not in a refusal.
+    // 192.0.2.0/24 is a documentation network; nothing listens there, so a request that is let
+    // through ends in a connection failure or a timeout, not in a refusal. (198.18.0.0/15 and 2001:2::/48,
+    // where fake-IP proxies answer from, are open without a list.)
     const t = await setup(telegram(), {
       fetch: undefined,
-      apiBase: "http://198.18.0.1:9",
+      apiBase: "http://192.0.2.1:9",
       timeoutMs: 1_500,
     });
     const channel = await t.add();
@@ -3683,7 +3684,7 @@ describe("web.privateNetwork", () => {
       ),
     });
 
-    t.w.host.product.setPrivateNetwork({ ...closed, allow: ["198.18.0.0/15"] });
+    t.w.host.product.setPrivateNetwork({ ...closed, allow: ["192.0.2.0/24"] });
     t.clock.now += 1_000;
     await t.channels.tick();
     expect(t.view(channel.id).status).toBe("error");

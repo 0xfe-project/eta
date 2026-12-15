@@ -1,7 +1,8 @@
 import type { TextTheme } from "../look";
 import type { TextPlugin } from "../plugin";
 import { markdown, StarterKit } from "nsh/base";
-import { border, icon, space, weight } from "../../tokens";
+import { nextElevation } from "../../theme";
+import { border, icon, radius, space, weight } from "../../tokens";
 
 /**
  * Formatted text, written as Markdown is: `# ` a heading, `- ` / `1. ` / `[ ] ` a list, `> ` a
@@ -61,6 +62,8 @@ const heading = (
 function proseStyles(theme: TextTheme) {
   const c = theme.colors;
   const small = theme.face("small");
+  const isNext = theme.style === "next";
+  const el = isNext ? nextElevation(c) : undefined;
   return {
     heading1: heading(theme, "title", 4),
     heading2: heading(theme, "subtitle", 6),
@@ -72,18 +75,31 @@ function proseStyles(theme: TextTheme) {
       color: c.muted,
     },
     list: { paddingLeft: space[20] },
-    codeBlock: {
-      backgroundColor: c.surface,
-      borderWidth: 1,
-      borderColor: c.border,
-      borderRadius: 0,
-      paddingVertical: space[8],
-      paddingHorizontal: space[12],
-      marginVertical: space[2],
-      fontFamily: theme.mono,
-      fontSize: small.size,
-      lineHeight: small.prose,
-    },
+    codeBlock: el
+      ? {
+          backgroundColor: el.isDark ? el.recessed : c.surface,
+          borderWidth: border.hair,
+          borderColor: el.isDark ? el.surfaceBorder : c.border,
+          borderRadius: radius.md,
+          paddingVertical: space[8],
+          paddingHorizontal: space[12],
+          marginVertical: space[4],
+          fontFamily: theme.mono,
+          fontSize: small.size,
+          lineHeight: small.prose,
+        }
+      : {
+          backgroundColor: c.surface,
+          borderWidth: 1,
+          borderColor: c.border,
+          borderRadius: 0,
+          paddingVertical: space[8],
+          paddingHorizontal: space[12],
+          marginVertical: space[2],
+          fontFamily: theme.mono,
+          fontSize: small.size,
+          lineHeight: small.prose,
+        },
     rule: {
       borderTopWidth: 1,
       borderColor: c.border,
@@ -95,7 +111,8 @@ function proseStyles(theme: TextTheme) {
     code: {
       fontFamily: theme.mono,
       fontSize: small.size,
-      backgroundColor: c.selected,
+      backgroundColor: isNext ? c.selectedSoft : c.selected,
+      ...(isNext ? { borderRadius: radius.sm } : {}),
     },
     link: { color: c.blue, textDecorationLine: "underline" as const },
   };
@@ -123,6 +140,7 @@ function proseEditor(theme: TextTheme) {
       height: icon.md,
       borderWidth: 1,
       borderColor: theme.colors.strong,
+      ...(theme.style === "next" ? { borderRadius: radius.sm } : {}),
     },
   };
 }

@@ -39,7 +39,7 @@ export interface ConversationPolicy {
   /** What the caller is told when `canChangeMembers` says no. */
   readonly membersFixed?: string | undefined;
   /**
-   * Why `conversations.update` may not change it (its name, decisions, or whether it is put
+   * Why `conversations.update` may not change it (its name or whether it is put
    * away), or undefined when it may. `archived` is what the update asks for.
    */
   updateRefusal: (

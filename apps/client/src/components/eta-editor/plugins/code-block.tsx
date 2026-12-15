@@ -6,7 +6,7 @@ import {
   lineCount,
   normalizeNewlines,
 } from "@eta/client-contracts/composer-doc";
-import { Clipboard, Text, View } from "nsh";
+import { Clipboard, computed, Text, View } from "nsh";
 import {
   defineExtension,
   insertContent,
@@ -15,11 +15,20 @@ import {
 } from "nsh/base";
 import { uiText } from "../../../i18n";
 import { canHover } from "../../menu";
-import { colors, row, textFaces } from "../../theme";
+import {
+  colors,
+  fontFamily,
+  Fonts,
+  nextElevation,
+  nextSansFont,
+  row,
+  textFaces,
+} from "../../theme";
 import { showToast } from "../../toast";
-import { opacity, space } from "../../tokens";
+import { border, opacity, radius, space } from "../../tokens";
 import { modKey } from "../keys";
 import { blocksOf } from "../positions";
+import { EtaEditorSkinContext } from "../skin";
 import { oneStep } from "../step";
 
 /** A code block longer than this folds when it is pasted in. */
@@ -30,6 +39,24 @@ interface Box {
   y: number;
   width: number;
   height: number;
+}
+
+interface CodeBlockItem {
+  pos: number;
+  node: DocNode;
+  box: Box;
+}
+
+const EMPTY_BLOCKS: CodeBlockItem[] = [];
+
+function hasCodeBlock(node: DocNode): boolean {
+  if (node.type === "codeBlock") return true;
+  const children = node.content;
+  if (!children) return false;
+  for (let i = 0; i < children.length; i++) {
+    if (hasCodeBlock(children[i]!)) return true;
+  }
+  return false;
 }
 
 const codeOf = (node: DocNode) =>
@@ -128,24 +155,37 @@ function foldStyles(theme: TextTheme) {
  * fold's bar. Placed by the blocks' boxes, in the text's own layer, so it scrolls with them. */
 function CodeBlockChrome(props: { editor: EtaEditorHandle }) {
   const c = colors();
+  const fonts = Fonts();
   const type = textFaces();
+  const skin = EtaEditorSkinContext();
+  const isNext = skin.style === "next";
+  const el = () => nextElevation(c());
   const editor = props.editor;
-  const blocks = () => {
+  const blocks = computed<CodeBlockItem[]>(() => {
     editor.revision();
     editor.laidOut();
-    return blocksOf(editor.doc(), "codeBlock").flatMap(({ pos, node }) => {
+    const doc = editor.doc();
+    if (!hasCodeBlock(doc)) return EMPTY_BLOCKS;
+    const found = blocksOf(doc, "codeBlock");
+    if (found.length === 0) return EMPTY_BLOCKS;
+    const out: CodeBlockItem[] = [];
+    for (const { pos, node } of found) {
       let box: Box | null = null;
       try {
         box = editor.session.nodeRect(pos) as Box | null;
       } catch {
         box = null;
       }
-      return box ? [{ pos, node, box }] : [];
-    });
-  };
+      if (box) out.push({ pos, node, box });
+    }
+    return out.length === 0 ? EMPTY_BLOCKS : out;
+  });
   const caption = (value: string, tone: string) => (
     <Text
       style={{
+        ...(isNext
+          ? { fontFamily: fontFamily(fonts().interface, nextSansFont) }
+          : {}),
         fontSize: type("caption").size,
         lineHeight: type("caption").line,
         color: tone,
@@ -161,9 +201,14 @@ function CodeBlockChrome(props: { editor: EtaEditorHandle }) {
           const language = () => String(block().node.attrs?.language ?? "");
           const folded = () => !!block().node.attrs?.folded;
           const editable = () => editor.session.isEditable;
+          const borderColor = () =>
+            isNext && el().isDark ? el().surfaceBorder : c().border;
+          const barBg = () =>
+            isNext && el().isDark ? el().recessed : c().surface;
           return (
             <>
               <View
+                testID="eta-code-block-header"
                 style={{
                   ...row,
                   position: "absolute",
@@ -173,8 +218,15 @@ function CodeBlockChrome(props: { editor: EtaEditorHandle }) {
                   height: type("caption").line + 8,
                   paddingHorizontal: space[12],
                   gap: space[8],
-                  borderBottomWidth: 1,
-                  borderColor: c().border,
+                  borderBottomWidth: isNext ? border.hair : 1,
+                  borderColor: borderColor(),
+                  ...(isNext
+                    ? {
+                        backgroundColor: barBg(),
+                        borderTopLeftRadius: radius.sm,
+                        borderTopRightRadius: radius.sm,
+                      }
+                    : {}),
                 }}
               >
                 <View style={{ flex: 1 }}>
@@ -204,6 +256,7 @@ function CodeBlockChrome(props: { editor: EtaEditorHandle }) {
               </View>
               <If when={folded()}>
                 <View
+                  testID="eta-code-block-fold"
                   role="button"
                   accessibilityLabel={uiText("codeShowAll", {
                     count: lineCount(codeOf(block().node)),
@@ -213,7 +266,9 @@ function CodeBlockChrome(props: { editor: EtaEditorHandle }) {
                       oneStep(setNodeAttribute(block().pos, "folded", false)),
                     )
                   }
-                  hoverStyle={{ backgroundColor: c().selected }}
+                  hoverStyle={{
+                    backgroundColor: isNext ? el().cardHover : c().selected,
+                  }}
                   style={{
                     ...row,
                     position: "absolute",
@@ -226,9 +281,15 @@ function CodeBlockChrome(props: { editor: EtaEditorHandle }) {
                       9,
                     height: type("small").line + 8,
                     paddingHorizontal: space[12],
-                    borderTopWidth: 1,
-                    borderColor: c().border,
-                    backgroundColor: c().surface,
+                    borderTopWidth: isNext ? border.hair : 1,
+                    borderColor: borderColor(),
+                    backgroundColor: barBg(),
+                    ...(isNext
+                      ? {
+                          borderBottomLeftRadius: radius.sm,
+                          borderBottomRightRadius: radius.sm,
+                        }
+                      : {}),
                     cursor: "pointer",
                   }}
                 >

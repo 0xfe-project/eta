@@ -17,6 +17,10 @@ export const feedMessages = defineMessages({
     stewardLeft: "{from} left the group; it has no steward now.",
     wakeBudget:
       "This message has used its {budget} wake-ups; later @mentions stay in the conversation and wake nobody until you write again.",
+    taskWakeBudget:
+      "Task #{number} has used its {budget} group wake-ups; its message stays in the conversation and wakes nobody until you write again.",
+    taskWakeBudgetBare:
+      "This task has used its {budget} group wake-ups; its message stays in the conversation and wakes nobody until you write again.",
     createdByCaptain: "Created by Captain",
     routineReport: "Routine “{name}” sent a report: {title}",
     routineReportUntitled: "Routine “{name}” sent a report",
@@ -43,6 +47,10 @@ export const feedMessages = defineMessages({
     stewardLeft: "{from} 退出了群，现在没有主理人。",
     wakeBudget:
       "这条消息已经用完 {budget} 次唤醒；之后的 @ 只记入对话，等你再发言才会唤醒。",
+    taskWakeBudget:
+      "任务 #{number} 已用完 {budget} 次群唤醒；后续消息会留在群里但不再自动唤醒，等你再发言后重置。",
+    taskWakeBudgetBare:
+      "该任务已用完 {budget} 次群唤醒；后续消息会留在群里但不再自动唤醒，等你再发言后重置。",
     createdByCaptain: "由 Captain 创建",
     routineReport: "定时任务「{name}」发来汇报：{title}",
     routineReportUntitled: "定时任务「{name}」发来汇报",

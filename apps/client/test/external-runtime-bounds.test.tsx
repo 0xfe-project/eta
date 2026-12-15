@@ -200,6 +200,21 @@ test("NewConversation goes back a page with Back and closes at once with the hea
   await app.waitUntil(() => !app.shows("label:Close"));
 });
 
+test("NewConversation browses another drive without typing and keeps the folder on Back", async () => {
+  const app = await openPage("new-conv");
+  await app.press("text:gpu-box");
+  await app.press("label:Browse folders");
+  await app.press("label:E:\\");
+  await app.press("label:sample");
+  await app.waitFor("text:No subfolders");
+  await app.press("label:Select this folder");
+  await app.waitFor("text:E:\\sample · gpu-box");
+  await app.press("label:Back");
+  await app.waitFor("text:No subfolders");
+  await app.press("label:Back");
+  await app.waitFor("label:Browse folders");
+});
+
 test("NewConversation walks into a typed folder and chooses a folder inside it", async () => {
   const app = await openPage("new-conv");
   await app.waitFor("text:studio");
@@ -236,7 +251,8 @@ test("NewConversation names a new folder in the folder being browsed, and goes b
   await app.type("label:New conversation", "demo");
   await app.waitFor("text:⏎ Create and choose ~/code/demo");
   await app.press("label:Browse folders");
-  await app.waitFor("text:⏎ Go to ~/code");
+  await app.waitFor("label:Select this folder");
+  expect(app.shows("text:Type its name")).toBe(false);
 });
 
 test("NewConversation keeps naming a new folder while it walks into one", async () => {

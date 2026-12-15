@@ -1,14 +1,15 @@
 import type { ProjectResults } from "@eta/client-contracts";
 import type { Signal } from "nsh";
-import type { TextViewImage } from "nsh/base";
+import type { TextViewImage, TextViewLinkPressEvent } from "nsh/base";
 import type { ShownPicture } from "../components/picture-cards";
 import { MAX_PATH_IMAGE_BYTES } from "@eta/client-contracts";
-import { context, Image, platform, signal, View } from "nsh";
+import { computed, context, effect, Image, platform, signal, View } from "nsh";
 import { Label } from "../components/text";
 import { colors } from "../components/theme";
 import { space } from "../components/tokens";
 import { uiText } from "../i18n";
 import { formatFileSize } from "../pages/chat/files/format";
+import { openLinkOrPickBrowser } from "../shared/browsers";
 import { Host } from "./host";
 import { baseName, imageTarget, linkTarget } from "./local-target";
 import { pictureUrl } from "./pictures";
@@ -49,6 +50,12 @@ export function createLocalFiles() {
 export const LocalFiles = context<
   ReturnType<typeof createLocalFiles> | undefined
 >(undefined);
+
+/** Only a connected host's hello can tell us that it lacks path previews. */
+export function pathPreviewSupport(host: NonNullable<ReturnType<typeof Host>>) {
+  if (host.state().status !== "open") return "offline";
+  return host.can("projects.readPath") ? "supported" : "unsupported";
+}
 
 // The pictures, by host, project and path: fetched once and kept, so a reply that is still being
 // written (its blocks drawn again as it grows) shows the same one without asking again. A failure
@@ -118,16 +125,22 @@ function load(
 function useLocalPicture() {
   const host = Host();
   if (!host) return undefined;
+  const support = computed(() => pathPreviewSupport(host));
   return (
     path: string,
     projectId: string | undefined,
     name?: string,
   ): ShownPicture & { problem: () => string | undefined } => {
     const state = (): { src?: string; problem?: string; at?: string } => {
+      if (support() === "unsupported")
+        return { problem: uiText("filePreviewNeedsHostUpdate") };
       const address = host.address();
-      return address
+      const cached = address
         ? entryOf(keyOf(address.origin, projectId, path)).state()
         : {};
+      return support() === "offline" && !cached.src
+        ? { problem: uiText("problemOffline") }
+        : cached;
     };
     const named = name || baseName(path);
     return {
@@ -142,31 +155,39 @@ function useLocalPicture() {
       problem: () => state().problem,
       load: () => {
         const address = host.address();
-        if (address) load(host, address.origin, projectId, path);
+        if (address && support() === "supported")
+          load(host, address.origin, projectId, path);
       },
     };
   };
 }
 
 /**
- * What shown text does with what it points at: a link to a file opens it in the preview, any other
- * link is left to the view (`links="open"`: sites and other apps as before, headings of the text
- * reported only); an image on the machine is drawn by `MarkdownPicture` and opens in the lightbox.
+ * What shown text does with what it points at: a link to a file opens it in the preview, `#`
+ * anchors stay inside the view, and any other link (sites and allowed non-http schemes such as
+ * `x-apple.systempreferences:`) routes through `openLinkOrPickBrowser` (`links="report"` so
+ * `openExternalLink` and `Option/Alt + Click` apply); an image on the machine is drawn by
+ * `MarkdownPicture` and opens in the lightbox.
  */
 export function useShownLocal() {
   const files = LocalFiles();
   const scope = FileScope();
   const picture = useLocalPicture();
   return {
-    onLinkPress: (event: { url: string }) => {
+    onLinkPress: (event: TextViewLinkPressEvent) => {
       const target = linkTarget(event.url);
-      if (target.kind !== "local" || !files) return;
-      const projectId = scope();
-      files.openPath({
-        path: target.path,
-        ...(target.line === undefined ? {} : { line: target.line }),
-        ...(projectId === undefined ? {} : { projectId }),
-      });
+      if (target.kind === "local" && files) {
+        const projectId = scope();
+        files.openPath({
+          path: target.path,
+          ...(target.line === undefined ? {} : { line: target.line }),
+          ...(projectId === undefined ? {} : { projectId }),
+        });
+        return;
+      }
+      if (!event.url.startsWith("#") && target.kind !== "local") {
+        void openLinkOrPickBrowser(event.url, { modifiers: event.modifiers });
+      }
     },
     pictureOf: (image: Pick<TextViewImage, "src" | "alt" | "title">) => {
       const target = imageTarget(image.src);
@@ -222,7 +243,7 @@ export function MarkdownPicture(props: {
   );
   const room = signal(0);
   const failedRemote = signal(false);
-  props.picture?.load();
+  effect(() => props.picture?.load());
   const src = () =>
     props.picture?.src() ?? (props.picture ? undefined : props.image.src);
   const problem = () =>

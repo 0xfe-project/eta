@@ -314,6 +314,7 @@ export function platformDts(
       (name) =>
         `declare module ${JSON.stringify(`mcp:${name}`)} { const tools: Record<string, (input?: object) => Promise<any>>; export default tools; }`,
     ),
+    'declare module "eta:project:memory" { export function list(section?: "decision" | "preference" | "lesson"): any[]; export function get(id: string): any | undefined; export function add(section: "decision" | "preference" | "lesson", text: string): Promise<string>; export function remove(id: string): Promise<boolean>; export function listTopics(): Promise<any[]>; export function readTopic(slug: string): Promise<any | undefined>; export function search(query: string, options?: { includeArchived?: boolean; limit?: number }): Promise<any[]>; export function getAny(id: string): Promise<any | undefined>; export function write(input: { target: "core" | "topic" | "journal"; section: "decision" | "preference" | "lesson"; text: string; topic?: string; supersedes?: string }): Promise<any>; export function archive(id: string, reason?: string): Promise<any | undefined>; export function restore(id: string): Promise<any | undefined>; }',
     "/** ripgrep; paths relative to the session cwd. */",
     "declare function search(pattern: string, options?: { glob?: string; cwd?: string; limit?: number }): Promise<{ file: string; line: number; column?: number; text: string; match?: string }[]>;",
     "/** Lines with 1-indexed `N: ` prefixes. Defaults: start 1, limit 50. */",

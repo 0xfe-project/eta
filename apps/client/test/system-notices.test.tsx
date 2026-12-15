@@ -12,6 +12,7 @@ const english = [
   "Bob left the group; it has no steward now.",
   "Cy is no longer the steward.",
   "This message has used its 5 wake-ups; later @mentions stay in the conversation and wake nobody until you write again.",
+  "Task #12 has used its 3 group wake-ups; its message stays in the conversation and wakes nobody until you write again.",
   "Created by Captain",
   "Routine “Weekly digest” sent a report: Five launches",
 ];
@@ -22,6 +23,7 @@ const chinese = [
   "Bob 退出了群，现在没有主理人。",
   "Cy 不再是主理人。",
   "这条消息已经用完 5 次唤醒；之后的 @ 只记入对话，等你再发言才会唤醒。",
+  "任务 #12 已用完 3 次群唤醒；后续消息会留在群里但不再自动唤醒，等你再发言后重置。",
   "由 Captain 创建",
   "定时任务「Weekly digest」发来汇报：Five launches",
 ];

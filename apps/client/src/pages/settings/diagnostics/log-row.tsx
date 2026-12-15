@@ -12,8 +12,7 @@ import { levelName, levelTone, stamp } from "./format";
 /** A line of the log, and the same on a phone, where the message has a line of its own. */
 export const logRowHeight = 28;
 export const phoneLogRowHeight = 56;
-/** The part of the host a line came from, and an attribute's name. */
-const sourceWidth = 72;
+/** An attribute's name. */
 const attributeWidth = 160;
 
 /** One entry: a line that opens in place to all there is to it. */
@@ -43,7 +42,7 @@ export function LogRow(props: {
       variant="small"
       tone="muted"
       lines={1}
-      style={props.phone ? { flex: 1 } : { width: sourceWidth, flexShrink: 0 }}
+      style={props.phone ? { flex: 1 } : { flexShrink: 0 }}
     >
       {entry().source}
     </Label>
@@ -95,89 +94,105 @@ export function LogRow(props: {
         <View style={{ ...row, gap: space[8], minWidth: 0 }}>
           {time()}
           <StatusDot color={c()[levelTone(entry().level)]} />
-          {source()}
-          <If when={!props.phone}>{message()}</If>
+          <If when={props.phone} else={message()}>
+            {source()}
+          </If>
+          <If when={!props.phone}>{source()}</If>
         </View>
         <If when={props.phone}>{message()}</If>
       </View>
       <If when={props.open}>
         <View
           style={{
+            ...row,
+            alignItems: "flex-start",
             gap: space[8],
             paddingHorizontal: space[16],
             paddingTop: space[4],
             paddingBottom: space[12],
           }}
         >
-          <Label variant="small" mono style={{ userSelect: "text" }}>
-            {entry().message}
-          </Label>
-          <If when={entry().detail}>
-            <Label
-              variant="small"
-              tone="mutedInk"
-              mono
-              style={{ userSelect: "text" }}
+          {/* As wide as the time and the mark above, so what follows starts under the message. */}
+          <If when={!props.phone}>
+            <View
+              accessibilityElementsHidden
+              style={{ ...row, gap: space[8], opacity: 0 }}
             >
-              {entry().detail ?? ""}
-            </Label>
+              {time()}
+              <StatusDot color={c().border} />
+            </View>
           </If>
-          <If when={Object.keys(entry().attributes).length}>
-            <View style={{ gap: space[4] }}>
-              <Each
-                of={Object.entries(entry().attributes)}
-                key={([key]) => key}
+          <View style={{ flex: 1, minWidth: 0, gap: space[8] }}>
+            <Label variant="small" mono style={{ userSelect: "text" }}>
+              {entry().message}
+            </Label>
+            <If when={entry().detail}>
+              <Label
+                variant="small"
+                tone="mutedInk"
+                mono
+                style={{ userSelect: "text" }}
               >
-                {(pair) => (
-                  <View
-                    style={
-                      props.phone
-                        ? undefined
-                        : { ...row, alignItems: "flex-start", gap: space[8] }
-                    }
-                  >
-                    <Label
-                      variant="small"
-                      tone="muted"
-                      mono
+                {entry().detail ?? ""}
+              </Label>
+            </If>
+            <If when={Object.keys(entry().attributes).length}>
+              <View style={{ gap: space[4] }}>
+                <Each
+                  of={Object.entries(entry().attributes)}
+                  key={([key]) => key}
+                >
+                  {(pair) => (
+                    <View
                       style={
                         props.phone
                           ? undefined
-                          : { width: attributeWidth, flexShrink: 0 }
+                          : { ...row, alignItems: "flex-start", gap: space[8] }
                       }
                     >
-                      {pair()[0]}
-                    </Label>
-                    <Label
-                      variant="small"
-                      mono
-                      style={{
-                        ...(props.phone ? {} : { flex: 1, minWidth: 0 }),
-                        userSelect: "text",
-                      }}
-                    >
-                      {String(pair()[1])}
-                    </Label>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </If>
-          <View style={{ ...row, gap: space[8] }}>
-            <If when={props.onRun && entry().traceId}>
-              {(traceId) => (
-                <Button
-                  label={uiText("diagnosticsOpenRun")}
-                  size={props.phone ? control.touch : control.sm}
-                  onPress={() => props.onRun?.(String(traceId()))}
-                />
-              )}
+                      <Label
+                        variant="small"
+                        tone="muted"
+                        mono
+                        style={
+                          props.phone
+                            ? undefined
+                            : { width: attributeWidth, flexShrink: 0 }
+                        }
+                      >
+                        {pair()[0]}
+                      </Label>
+                      <Label
+                        variant="small"
+                        mono
+                        style={{
+                          ...(props.phone ? {} : { flex: 1, minWidth: 0 }),
+                          userSelect: "text",
+                        }}
+                      >
+                        {String(pair()[1])}
+                      </Label>
+                    </View>
+                  )}
+                </Each>
+              </View>
             </If>
-            <CopyButton
-              label={uiText("diagnosticsCopyJson")}
-              size={props.phone ? control.touch : control.sm}
-              value={() => JSON.stringify(entry(), null, 2)}
-            />
+            <View style={{ ...row, gap: space[8] }}>
+              <If when={props.onRun && entry().traceId}>
+                {(traceId) => (
+                  <Button
+                    label={uiText("diagnosticsOpenRun")}
+                    size={props.phone ? control.touch : control.sm}
+                    onPress={() => props.onRun?.(String(traceId()))}
+                  />
+                )}
+              </If>
+              <CopyButton
+                label={uiText("diagnosticsCopyJson")}
+                size={props.phone ? control.touch : control.sm}
+                value={() => JSON.stringify(entry(), null, 2)}
+              />
+            </View>
           </View>
         </View>
       </If>

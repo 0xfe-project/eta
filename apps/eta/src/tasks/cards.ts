@@ -379,6 +379,11 @@ export class TaskCards {
     return message;
   }
 
+  /** All drafts still waiting for a decision, oldest first. */
+  pending(): MessageView[] {
+    return this.#deps.timeline.pendingDrafts();
+  }
+
   /** The drafts still waiting that were written at or before `cutoff`. */
   pendingBefore(cutoff: number): MessageView[] {
     return this.#deps.timeline.pendingDraftsBefore(cutoff);

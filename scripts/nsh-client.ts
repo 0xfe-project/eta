@@ -20,8 +20,11 @@ import {
   desktopHostProcessGrants,
 } from "../packages/client-contracts/src/host-launcher";
 import { writeClientIcons } from "./client-icons";
-import { resolveNshClientArgs } from "./nsh-client-args";
-import { prepareWebTextEngine } from "./nsh-web-caret";
+import {
+  assertUniqueHarmonyosCargoCrates,
+  resolveNshClientArgs,
+  seedHarmonyosRunnerCargoLock,
+} from "./nsh-client-args";
 
 const root = resolve(import.meta.dir, "..");
 const cwd = join(root, "apps", "client");
@@ -158,6 +161,7 @@ const manifest =
   !args.includes("-h") &&
   !!(updateUrl || updateKey);
 let staging: string | undefined;
+let harmonyosRunnerLock: string | undefined;
 const flatpakState = join(cwd, ".flatpak-builder");
 const hadFlatpakState = existsSync(flatpakState);
 function stripOption(argv: string[], name: string): string[] {
@@ -202,6 +206,7 @@ try {
       join(staging, "src/pages/chat/artifacts/system-share.ts"),
       `/** HarmonyOS has no nsh-extra build. Nothing shares there. */\nexport async function shareAvailable(): Promise<boolean> {\n  return false;\n}\nexport async function showShare(content: { title: string; files: string[] }): Promise<{ action: "dismissed" }> {\n  return { action: "dismissed" };\n}\n`,
     );
+
     const harmonyosLock = join(cwd, "harmonyos.nsh.lock");
     if (existsSync(harmonyosLock))
       copyFileSync(harmonyosLock, join(staging, "nsh.lock"));
@@ -212,6 +217,11 @@ try {
       mkdirSync(targetDir, { recursive: true });
       symlinkSync(targetDir, join(stagingNsh, dir), "dir");
     }
+    // nsh-platform-harmonyos v0.8.1 declares ohos-arkui-binding = "0.6.7" (^0.6.7)
+    // alongside ohos-xcomponent-binding = "0.6.3"; ohos-arkui-binding 0.6.8 bumped
+    // ohos-xcomponent-binding to ^0.7.0. runner::write preserves runner/Cargo.lock,
+    // so pre-seeding it keeps the compatible 0.6.7 + 0.6.3 dependency graph.
+    harmonyosRunnerLock = seedHarmonyosRunnerCargoLock(cwd);
     const entry = command.indexOf("App.tsx", 1);
     if (entry === -1)
       throw new Error(
@@ -239,6 +249,7 @@ try {
             github: "huacnlee/nsh-platform-harmonyos",
             tag: "v0.8.1",
           },
+          "nsh-browsers": meta.dependencies["nsh-browsers"],
           "nsh-directories": meta.dependencies["nsh-directories"],
           "nsh-fonts": meta.dependencies["nsh-fonts"],
         },
@@ -342,14 +353,11 @@ try {
       }),
     );
   }
-  if (target === "web" && !args.includes("--help") && !args.includes("-h")) {
-    if (args.includes("--shared-runtime"))
-      throw new Error(
-        "Eta's Web client requires its linked runtime; omit --shared-runtime",
-      );
-    await run(nsh, command, cwd, prepareWebTextEngine(cwd, nsh));
-  } else {
-    await run(nsh, command);
+  await run(nsh, command);
+  if (harmonyos && harmonyosRunnerLock && existsSync(harmonyosRunnerLock)) {
+    assertUniqueHarmonyosCargoCrates(
+      await Bun.file(harmonyosRunnerLock).text(),
+    );
   }
 } finally {
   if (staging) rmSync(staging, { recursive: true, force: true });

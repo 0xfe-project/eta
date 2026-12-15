@@ -187,7 +187,7 @@ export function ConversationArtifacts(props: {
 }
 
 /** Every artifact of a group: search, filter, sort and pages over the list the host sent. */
-export function ArtifactBrowser(props: {
+function ArtifactBrowser(props: {
   artifacts: ArtifactView[];
   filters: Signal<ArtifactFilters>;
   phone: boolean;

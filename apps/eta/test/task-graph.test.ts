@@ -375,7 +375,11 @@ describe("a cancelled dependency", () => {
       status: "cancelled",
     });
     await until(() => taskOf(r.w, b.id).status === "blocked");
-    await r.w.client.call("tasks", "update", { taskId: a.id, status: "todo" });
+    await r.w.client.call("tasks", "update", {
+      taskId: a.id,
+      status: "todo",
+      start: true,
+    });
     await until(() => taskOf(r.w, b.id).status === "todo");
     await until(() => lastRun(r.w, b.id)?.queueReason === "waiting_deps");
     await until(() => reviewed(r.w, a.id));
@@ -399,9 +403,9 @@ describe("a cancelled dependency", () => {
       dependsOn: a.id,
     });
     expect(taskOf(r.w, b.id).status).toBe("blocked");
-    // Out of the backlog it asked for a run, which the cancelled dependency withdrew; nothing
-    // asks for another, since the block is the user's.
-    expect(runsOf(r.w, b.id).map((run) => run.status)).toEqual(["interrupted"]);
+    // Moving it out of the backlog started nothing, and nothing asks for a run now: the block is
+    // the user's.
+    expect(runsOf(r.w, b.id)).toEqual([]);
   });
 });
 

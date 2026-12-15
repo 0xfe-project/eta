@@ -14,12 +14,13 @@ import type {
   WireSocketEvents,
   WireState,
 } from "@eta/client-contracts/wire";
+import type { JSX } from "nsh";
 import type { WebSocketConnection } from "websocket";
 import {
   fromWebSocket,
   initialWireState,
   Wire,
-  WireError,
+  wireErrorOf,
 } from "@eta/client-contracts/wire";
 import {
   appInfo,
@@ -133,7 +134,7 @@ function openSocket(
       for (;;) {
         const frame = await started.read();
         if (closed || frame === null) break;
-        if (typeof frame === "string") events.message(frame);
+        if (typeof frame === "string") deliverFrame(events, frame);
       }
       lost();
     })
@@ -154,9 +155,25 @@ function openSocket(
   };
 }
 
+/**
+ * Hand one text frame to the wire. On native this runs inside the socket's read
+ * loop, whose promise is chained into `.catch(lost)`: a synchronous throw while a
+ * frame is processed — a page render error surfacing through wire setState — would
+ * be swallowed there as a transport failure and the socket closed (#1367). Isolate
+ * the throw, keep the raw text where a developer looks, and let the loop go on.
+ */
+export function deliverFrame(events: WireSocketEvents, frame: string): void {
+  try {
+    events.message(frame);
+  } catch (problem) {
+    logProblem(problem);
+  }
+}
+
 /** Whether `problem` is a connection-level wire failure (not a server-side refusal). */
 export function isConnectionWireError(problem: unknown): boolean {
-  return problem instanceof WireError && problem.code !== "server";
+  const wireError = wireErrorOf(problem);
+  return wireError !== undefined && wireError.code !== "server";
 }
 
 export interface HostOptions {
@@ -211,6 +228,18 @@ export function createHost(options: HostOptions = {}) {
       });
     active = now;
   });
+
+  const attachedEffects = signal<readonly (() => void)[]>([]);
+  effect(() => {
+    for (const run of attachedEffects()) run();
+  });
+  function attachEffect(run: () => void) {
+    untracked(() => {
+      attachedEffects.update((list) =>
+        list.includes(run) ? list : [...list, run],
+      );
+    });
+  }
 
   /**
    * Opens the wire to `next`, or closes it. `keepWorkspace` is for the app reconnecting to the
@@ -457,6 +486,7 @@ export function createHost(options: HostOptions = {}) {
     onEvent: (target: string, listener: (event: WireEvent) => void) =>
       wire?.onEvent(target, listener) ?? (() => {}),
     action,
+    attachEffect,
     optimistic,
     upgrade: upgrades.status,
     upgradeUnreachable: upgrades.unreachable,
@@ -505,9 +535,44 @@ export function createHost(options: HostOptions = {}) {
   };
 }
 
-export const Host = context<ReturnType<typeof createHost> | undefined>(
-  undefined,
-);
+type HostValue = ReturnType<typeof createHost> | undefined;
+type HostProviderBridge = (
+  getHost: () => HostValue,
+  getChildren: () => JSX.Element,
+) => JSX.Element;
+
+let hostProviderBridge: HostProviderBridge | undefined;
+
+/**
+ * Registers a wrapper applied by `<Host.Provider>` (used by `api/eta-query.tsx`
+ * so standalone host fixtures get a lazy `QueryClientContext` without circular imports).
+ */
+export function setHostProviderBridge(bridge: HostProviderBridge): void {
+  hostProviderBridge = bridge;
+}
+
+const RawHost = context<HostValue>(undefined);
+const rawHostProvider = RawHost.Provider;
+const BridgedProvider = (props: {
+  value: HostValue;
+  children?: JSX.Element;
+}) => {
+  return rawHostProvider({
+    value: props.value,
+    get children() {
+      return hostProviderBridge
+        ? hostProviderBridge(
+            () => props.value,
+            () => props.children,
+          )
+        : props.children;
+    },
+  });
+};
+
+export const Host = Object.assign(RawHost, {
+  Provider: BridgedProvider,
+});
 export function useHost() {
   const host = Host();
   if (!host) throw new Error("The Eta host context is missing.");

@@ -6,7 +6,7 @@
 import type { ClientFrame } from "@eta/client-wire-proto";
 import type { WireSocketEvents, WireState } from "../src/wire";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initialWireState, Wire, WireError } from "../src/wire";
+import { initialWireState, Wire, WireError, wireErrorOf } from "../src/wire";
 
 class Socket {
   readonly sent: ClientFrame[] = [];
@@ -33,7 +33,7 @@ class Socket {
 
 const hello = (
   state: Record<string, object> = {},
-  extra: { heartbeat?: true; build?: string } = {},
+  extra: { heartbeat?: true; trpc?: true; build?: string } = {},
 ) => ({
   type: "hello",
   ops: [{ name: "a.go", target: "a", action: "go" }],
@@ -451,5 +451,38 @@ describe("the host's build", () => {
     last().events.open();
     last().receive(hello());
     expect(state().build).toBeUndefined();
+  });
+});
+
+describe("tRPC capability negotiation & wireErrorOf", () => {
+  it("tracks supportsTrpc from hello.trpc, retains it across reconnects, and clears on legacy hello", () => {
+    const { wire, last, state } = setup();
+    expect(state().supportsTrpc).toBe(false);
+    expect(wire.supportsTrpc).toBe(false);
+
+    last().events.open();
+    last().receive(hello({}, { trpc: true }));
+    expect(state().supportsTrpc).toBe(true);
+    expect(wire.supportsTrpc).toBe(true);
+
+    // Keeps supportsTrpc across transient disconnects so queries can fall back to HTTP.
+    last().events.close();
+    expect(state().status).toBe("reconnecting");
+    expect(wire.supportsTrpc).toBe(true);
+
+    // Reconnecting to an older host without hello.trpc turns supportsTrpc back off.
+    vi.advanceTimersByTime(100);
+    last().events.open();
+    last().receive(hello());
+    expect(state().supportsTrpc).toBe(false);
+    expect(wire.supportsTrpc).toBe(false);
+  });
+
+  it("extracts WireError directly or from wrapper cause", () => {
+    const direct = new WireError("server", "bad", { code: "invalid" });
+    expect(wireErrorOf(direct)).toBe(direct);
+    expect(wireErrorOf(new Error("wrapped", { cause: direct }))).toBe(direct);
+    expect(wireErrorOf(new Error("plain"))).toBeUndefined();
+    expect(wireErrorOf("plain")).toBeUndefined();
   });
 });

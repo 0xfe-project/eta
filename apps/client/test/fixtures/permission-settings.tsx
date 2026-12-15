@@ -2,7 +2,7 @@ import { mount, windowSize } from "nsh";
 import { Settings } from "../../src/pages/settings/settings";
 import { createHost, Host } from "../../src/services/host";
 
-// Settings opened at Permissions, over a host with nothing in it: the permissions are this
+// Settings opened at Notifications, where the macOS app lists its permissions, over a host with nothing in it: the permissions are this
 // device's own, so none of them comes from the host.
 
 function Fixture() {
@@ -15,7 +15,7 @@ function Fixture() {
   return (
     <Host.Provider value={host}>
       <Settings
-        initial="Permissions"
+        initial="Notifications"
         layout={layout}
         theme="light"
         chatWidth="standard"

@@ -1,0 +1,10 @@
+id: next-deep-boundary-imports
+valid:
+  - 'import { colors } from "../../../shared/theme";'
+  - 'import { useHost } from "../../../services/host";'
+  - 'import { KubaiIcon } from "../../ui/kubai-icon";'
+invalid:
+  - 'import { Button } from "../../../ui/button";'
+  - 'import { Label } from "../../../components";'
+  - 'import { DesktopSidebar } from "../../../navigation/sidebar";'
+  - 'import { Settings } from "../../../pages/settings/settings";'

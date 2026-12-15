@@ -266,6 +266,28 @@ export function providersPlugin(options: ProvidersPluginOptions) {
               },
             };
           }),
+          wire.handle("providers", "setWebSearch", async (call) => {
+            const args = (call.args ?? {}) as Partial<
+              ProviderArgs["setWebSearch"]
+            >;
+            const view = await options.store.setWebSearch(
+              {
+                mode: args.mode,
+                provider: args.provider,
+                apiKey: args.apiKey,
+                searxngUrl: args.searxngUrl,
+              },
+              args.revision,
+            );
+            latest = view;
+            wire.pushNow("providers");
+            return {
+              result: {
+                revision: view.revision,
+                webSearch: view.webSearch ?? null,
+              },
+            };
+          }),
           wire.handle("providers", "discover", async (call) => {
             const args = (call.args ?? {}) as Partial<ProviderArgs["discover"]>;
             // Never echo URLs, keys, headers or upstream error bodies.

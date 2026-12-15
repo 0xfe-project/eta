@@ -5,30 +5,24 @@ const fixture = "./fixtures/member-context.tsx";
 const ada = "Context 50% · 64,000 / 128,000 tokens";
 const bo = "Context 25% · 32,000 / 128,000 tokens";
 
-for (const [width, open_] of [
-  [1440, undefined],
-  [834, "label:Panel"],
+for (const [width, height, open_] of [
+  [1440, 900, undefined],
+  [834, 900, "label:Panel"],
+  [390, 844, "label:Panel"],
 ] as const) {
   test(`a member row shows its context ring and percentage at ${width}px`, async () => {
-    const app = await open(fixture, { width, height: 900, locale: "en-US" });
+    const app = await open(fixture, { width, height, locale: "en-US" });
     if (open_) await app.press(open_);
     expect(app.shows(`label:${ada}`)).toBe(true);
     expect(app.shows(`label:${bo}`)).toBe(true);
     expect(app.texts()).toContain("50%");
     expect(app.texts()).toContain("25%");
+    expect(app.texts()).toContain("Cyrus");
     // A member with no session has nothing to measure.
     expect(app.texts()).toContain("no conversation with it in this group yet");
     expect(app.texts().filter((text) => /^\d+%$/.test(text))).toHaveLength(2);
   });
 }
-
-test("the phone sheet puts the percentage beside each member's status", async () => {
-  const app = await open(fixture, { width: 390, height: 844, locale: "en-US" });
-  await app.press("label:Conversation info");
-  expect(app.texts()).toContain("Idle · 50%");
-  expect(app.texts()).toContain("Idle · 25%");
-  expect(app.texts()).toContain("Cyrus");
-});
 
 test("root readings change independently of billed tokens and of the other member", async () => {
   const app = await open(fixture, {

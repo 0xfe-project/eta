@@ -163,6 +163,11 @@ export function DesktopSidebar(
   const host = useHost();
   const check = () =>
     host.tasks().filter((task) => task.status === "in_review").length;
+  // A section's badge: the tasks waiting for review, and the questions waiting for an answer —
+  // the count the phone's Pending tab already carries, so a question asked while the user is
+  // elsewhere in the app is visible from wherever they are (#1315).
+  const waiting = (page: Destination[0]) =>
+    page === "pending" ? host.pending().length : page === "tasks" ? check() : 0;
   let focusToggle = false;
   function toggleSidebar() {
     focusToggle = true;
@@ -273,7 +278,7 @@ export function DesktopSidebar(
                   flush="bottom"
                   compact
                   selected={props.page === item()[0]}
-                  count={item()[0] === "tasks" ? check() : 0}
+                  count={waiting(item()[0])}
                   onPress={() => props.onNavigate(item()[0])}
                 />
               }
@@ -282,7 +287,7 @@ export function DesktopSidebar(
                 label={text(item()[1])}
                 icon={item()[2]}
                 selected={props.page === item()[0]}
-                count={item()[0] === "tasks" ? check() : 0}
+                count={waiting(item()[0])}
                 onPress={() => props.onNavigate(item()[0])}
               />
             </If>

@@ -1,11 +1,12 @@
 import type { PluginResults } from "@eta/client-contracts";
 import type { Layout } from "../../components";
-import { effect, openUrl, signal, untracked, View } from "nsh";
+import { effect, signal, untracked, View } from "nsh";
 import { Button, colors, Label, row } from "../../components";
 import { hint } from "../../components/controls";
 import { avatar, control, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { openExternalLink } from "../../shared/browsers";
 import { ComposioDisconnect, linkAndOpen } from "./composio-actions";
 import { ComposioPluginSwitch, useComposioPlugins } from "./composio-plugins";
 import { PluginLogo } from "./plugin-logo";
@@ -60,7 +61,7 @@ export function ComposioConnected(props: {
   async function reauth(slug: string) {
     error.set("");
     try {
-      await linkAndOpen(host, props.open ?? openUrl, slug);
+      await linkAndOpen(host, props.open ?? openExternalLink, slug);
     } catch (cause) {
       error.set(cause instanceof Error ? cause.message : String(cause));
     }

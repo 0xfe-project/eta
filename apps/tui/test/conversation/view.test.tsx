@@ -71,7 +71,6 @@ function info(patch: Partial<ConversationInfo> = {}): ConversationInfo {
     projectId: "p1",
     kind: "group",
     name: "Release notes",
-    decided: "",
     archived: false,
     stewardId: "a1",
     readSeq: 0,

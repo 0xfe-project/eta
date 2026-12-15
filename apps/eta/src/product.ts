@@ -23,6 +23,7 @@ import type {
   RemoteSessions,
   RuntimeExtras,
   SessionMeta,
+  WebSearchSecretConfig,
   WebSocketEndpoint,
   WireService,
 } from "@eta/server";
@@ -52,6 +53,7 @@ import type { WebOptions } from "./web/service";
 import { readFile } from "node:fs/promises";
 import { arch, homedir, hostname, platform, release } from "node:os";
 import { join } from "node:path";
+import process from "node:process";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import { WELL_KNOWN_HOST_PATH } from "@eta/client-contracts";
 import { kernelOn, thinkingLevelsFor } from "@eta/core";
@@ -61,7 +63,7 @@ import { AcpService } from "./acp/service";
 import { deleteAgent } from "./agents/delete";
 import { ensureHome } from "./agents/home";
 import { agentsPlugin } from "./agents/plugin";
-import { AgentStore } from "./agents/store";
+import { agentHome, AgentStore } from "./agents/store";
 import { approvalMiddleware } from "./approval-middleware";
 import { loadKey } from "./artifacts/capability";
 import { DEFAULT_LIMITS } from "./artifacts/files";
@@ -106,6 +108,7 @@ import { ConversationPolicies } from "./conversations/policy";
 import { ConversationStore } from "./conversations/store";
 import { ConversationTargets } from "./conversations/targets";
 import { Timeline } from "./conversations/timeline";
+import { MemberPending } from "./conversations/views";
 import { EncryptedCredentialTable } from "./credentials/table";
 import { dataPlugin } from "./data-plugin";
 import { databasePath } from "./db";
@@ -130,6 +133,8 @@ import { transportOn } from "./machines/shell";
 import { MachineStore } from "./machines/store";
 import { mcpPlugin } from "./mcp/plugin";
 import { McpService } from "./mcp/service";
+import { memoryPlugin } from "./memory/plugin";
+import { memorySettings } from "./memory/settings";
 import { captainNotificationsOf } from "./notifications/notifications";
 import { notificationsPlugin } from "./notifications/plugin";
 import { MachinePlaces, wireFailure } from "./places/on-machine";
@@ -166,7 +171,7 @@ import { WebhookTriggerProvider } from "./routines/webhook-triggers";
 import { SearchService } from "./search/service";
 import { loadSecretKey } from "./secret";
 import { combineSessionHooks } from "./session-hooks";
-import { conversationOf, ownerOf, sessionKeyOf } from "./session-owner";
+import { conversationOf, heldIn, ownerOf, sessionKeyOf } from "./session-owner";
 import { SettingStore } from "./settings/store";
 import { skillFilesPlugin } from "./skills/plugin";
 import { SkillFileService } from "./skills/service";
@@ -182,8 +187,17 @@ import { TaskSteps } from "./tasks/steps";
 import { executorOf, TaskStore } from "./tasks/store";
 import { taskSessionTools } from "./tasks/tools";
 import { TaskUsageStore } from "./tasks/usage";
+import { hostGithubToken } from "./tasks/watch-adapters";
+import {
+  checkEventWatch,
+  eventWatchOf,
+  groupRepliesReader,
+} from "./tasks/watch-event";
+import { WatchScheduler } from "./tasks/watch-scheduler";
+import { TaskWatchStore } from "./tasks/watch-store";
+import { adapterProbe } from "./tasks/watch-tree";
 import { workspaceChooser } from "./tasks/workspace";
-import { busyAgents } from "./upgrade/database";
+import { busyAgents, savedToken } from "./upgrade/database";
 import { upgradePlugin, upgradeRoutes, upstreamOf } from "./upgrade/plugin";
 import { usagePlugin } from "./usage/plugin";
 import { catalogPrice, entryOf, transcriptEntries } from "./usage/recorder";
@@ -191,7 +205,7 @@ import { UsageStore } from "./usage/store";
 import { Subscriptions } from "./usage/subscriptions";
 import { VERSION, VERSION_LINE } from "./version";
 import { Web } from "./web/service";
-import { webSessionTools } from "./web/tools";
+import { syncWebSearchSession, webSessionTools } from "./web/tools";
 import { widgetSessionTools } from "./widget/tools";
 
 /** What a test sets to move time by hand; a real host leaves all of it alone. */
@@ -316,6 +330,8 @@ export interface Product {
   /** What puts quiet finished tasks away; `sweep()` for a test whose timer is off. */
   readonly archiver: TaskArchiver;
   readonly draftExpirer: TaskDraftExpirer;
+  /** Tasks' external waits (`wait_external`): their rows, and what checks them. */
+  readonly watches: { store: TaskWatchStore; scheduler: WatchScheduler };
   /** Sends the log and the runs' timings to the user's collector. */
   readonly exporter: Exporter;
   /** The links to other machines. */
@@ -340,6 +356,14 @@ export interface Product {
   readonly sessionHooks: Required<SessionHooks>;
   /** Whether long-term/project memory is enabled for a session. */
   readonly memoryEnabledFor: (meta: SessionMeta) => boolean;
+  /** Layered memory metadata per session (agent-private path, author name, session kind, auto-consolidate). */
+  readonly memoryContextFor: (meta: SessionMeta) => {
+    agentMemoryPath?: string | undefined;
+    author?: string | undefined;
+    sessionKind: "conversation" | "task" | "routine" | "captain";
+    autoConsolidate: () => boolean;
+    trashDays: () => number;
+  };
   /** The versioned base system prompt Captain can manage. */
   readonly baseSystemPromptFor: () => string;
   /** Count a model request that ended; the server tells it for every session it holds. */
@@ -359,10 +383,14 @@ export interface Product {
   /** The product's own WebSocket routes: the link daemons dial. */
   readonly endpoints: readonly WebSocketEndpoint[];
   /**
-   * What `web_fetch` may reach in private networks, from the config's `web.privateNetwork`
-   * (undefined: nothing). Applied to the next fetch; a host without the web tools ignores it.
+   * What IM channels and routine triggers may reach in private networks, from the config's
+   * `web.privateNetwork` (undefined: nothing).
    */
   setPrivateNetwork: (privateNetwork: PrivateNetworkConfig | undefined) => void;
+  /**
+   * Update `web_search` configuration from `web.search` in `config.json`.
+   */
+  setWebSearch: (webSearch: WebSearchSecretConfig | undefined) => void;
   /** Cut the links to other machines (the host is stopping). */
   close: () => Promise<void>;
 }
@@ -414,8 +442,8 @@ export function createProduct(options: {
   /** Tests only: override cloud VM detection for direct endpoint discovery. */
   onCloudVm?: boolean | undefined;
   /**
-   * `web_fetch` and `web_search`, run in this process. Absent means neither tool; `{}` is both,
-   * searching with the SearXNG the host runs itself where a prebuilt one exists.
+   * `web_search`, run in this process. Absent means no tool; `{}` enables `web_search` when
+   * configured in `config.json` (or `--searxng-url`).
    */
   web?: Omit<WebOptions, "warn"> | undefined;
   /** The external runtimes the primary machine has, with their models, for the agent editor. */
@@ -641,8 +669,10 @@ export function createProduct(options: {
       (taskId) => taskRows.get(taskId)?.originConversationId,
     ),
   });
+  let closed = false;
   // A model request ended, for a session of this host or of a daemon: count it.
   const generated = (meta: SessionMeta, message: AssistantMessage): void => {
+    if (closed) return;
     try {
       const run = runRows.bySession(meta.id);
       usage.record({
@@ -675,6 +705,7 @@ export function createProduct(options: {
       ),
   );
   const runUsage: RunUsageSink = (owner, reported) => {
+    if (closed) return;
     const meta = {
       id: owner.sessionId,
       createdAt: 0,
@@ -898,6 +929,7 @@ export function createProduct(options: {
   });
   const later: {
     taskRunner?: TaskRunner;
+    watchScheduler?: WatchScheduler;
     captainSupervisor?: CaptainSupervisor;
     hooks?: Required<SessionHooks>;
     inbox?: Inbox;
@@ -1051,7 +1083,12 @@ export function createProduct(options: {
     warn,
   });
 
-  const targets = new ConversationTargets({ conversations, timeline });
+  const memberPending = new MemberPending();
+  const targets = new ConversationTargets({
+    conversations,
+    timeline,
+    pending: memberPending,
+  });
   const created = (id: string): void => targets.add(id);
 
   // The task board, and the artifacts its cards list.
@@ -1235,6 +1272,10 @@ export function createProduct(options: {
   // sent it back. Other rows (cards, Captain's, reviews) are not. A held message gets here when a
   // lane takes it, not when it is written.
   const userSaid = async (message: MessageView): Promise<void> => {
+    later.watchScheduler?.ingestEvent({
+      kind: "group_message",
+      conversationId: message.conversationId,
+    });
     const channels = made.channels;
     const target = channelTargetOf(message.conversationId);
     if (channels === undefined || target === undefined) return;
@@ -1297,6 +1338,10 @@ export function createProduct(options: {
         typing.get(run.replyId)?.();
         typing.delete(run.replyId);
         if (run.status !== "done") return;
+        later.watchScheduler?.ingestEvent({
+          kind: "group_message",
+          conversationId: run.conversationId,
+        });
         made.captain?.replyEnded(run.replyId);
         return sayToChannels(run);
       },
@@ -1323,7 +1368,7 @@ export function createProduct(options: {
     sessionStamp: (conversationId) =>
       `${made.captain?.memoryEnabled({ conversationId }) === false ? ":memory-paused" : ""}:base:${
         captainStore.latestPrompt("global", "base")?.version ?? 0
-      }`,
+      }:web:${web?.searchable === true ? 1 : 0}`,
     runHooks,
     channelFile,
     messaged: userSaid,
@@ -1347,7 +1392,78 @@ export function createProduct(options: {
     transport,
   });
   const taskSettings = new SettingStore(db);
+  const memoryGovernanceSettings = new SettingStore(db);
+  // External waits (#1285): the host checks them, with the read-only adapters, from the machine a
+  // watch was made on (its `gh` when the host has no GitHub token), and wakes the task when one ends.
+  const watchStore = new TaskWatchStore(db);
+  const watchProbe = (
+    spec: Parameters<ReturnType<typeof adapterProbe>>[0],
+    machineId: string | null,
+    options: { signal: AbortSignal },
+  ) => {
+    const machine = machineId === null ? undefined : machines.get(machineId);
+    return adapterProbe({
+      githubToken: () => {
+        let saved: ReturnType<typeof savedToken>;
+        try {
+          saved = savedToken(dataDir);
+        } catch {
+          saved = undefined;
+        }
+        return hostGithubToken(process.env, saved);
+      },
+      transport: machine === undefined ? undefined : () => transport(machine),
+    })(spec, options);
+  };
+  // Waits on eta's own events (#1285 H) read the board, and are told when it moves.
+  const taskOf = (id: string) => {
+    const task = taskRows.get(id);
+    return task === undefined
+      ? undefined
+      : {
+          id: task.id,
+          number: task.number,
+          title: task.title,
+          status: task.status,
+        };
+  };
+  const agentName = (id: string) => agents.get(id)?.name;
+  const watchEvents = {
+    task: taskOf,
+    subtasks: (id: string) =>
+      board
+        .graph()
+        .childrenOf(id)
+        .map((child) => ({
+          id: child.id,
+          number: child.number,
+          title: child.title,
+          status: child.status,
+        })),
+    activity: (id: string) => board.activity(id),
+    agentName,
+    executor: (id: string) => {
+      const task = taskRows.get(id);
+      return task === undefined ? null : executorOf(task);
+    },
+    groupReplies: groupRepliesReader(db, agentName),
+  };
+  const watchScheduler = new WatchScheduler({
+    store: watchStore,
+    probe: watchProbe,
+    checkEvent: (watch) =>
+      checkEventWatch(eventWatchOf(watch.spec), watch, watchEvents),
+    ended: (ending) => later.taskRunner?.wakeFromWatch(ending),
+    warn,
+  });
+  later.watchScheduler = watchScheduler;
   const taskRunner = new TaskRunner({
+    watches: {
+      store: watchStore,
+      probe: watchProbe,
+      poke: () => watchScheduler.poke(),
+      events: watchEvents,
+    },
     board,
     tasks: taskRows,
     runs: runRows,
@@ -1437,7 +1553,6 @@ export function createProduct(options: {
     board,
     runs: runRows,
     machines,
-    runner: taskRunner,
     inbox,
     timer: options.routines?.timer ?? true,
     warn,
@@ -1563,7 +1678,14 @@ export function createProduct(options: {
     captainSupervisor.requestTick();
     triggerHub.captainChanged();
   };
-  board.onChange(() => {
+  board.onChange((change) => {
+    // A task some wait was on is gone: that wait is checked now, and ends.
+    if (change.kind === "removed")
+      watchScheduler.ingestEvent({
+        kind: "task",
+        taskId: change.taskId,
+        parentId: null,
+      });
     captain.refreshAssignments();
     captainSupervisor.requestTick();
     wire?.pushNow("captain");
@@ -1588,6 +1710,11 @@ export function createProduct(options: {
     };
   };
   board.onStatusChange((change) => {
+    watchScheduler.ingestEvent({
+      kind: "task",
+      taskId: change.task.id,
+      parentId: change.task.parentId,
+    });
     const assigneeId = executorOf(change.task);
     const assigneeName =
       assigneeId === null ? null : (agents.get(assigneeId)?.name ?? null);
@@ -1696,10 +1823,13 @@ export function createProduct(options: {
 
   const taskAsks = new TaskAsks({
     tasks: taskRows,
+    timeline,
     runs: runRows,
     agents,
     board,
     runner: taskRunner,
+    conversations,
+    engine,
     inbox,
     answer: async (interactionId, response) =>
       await answerCaptainInbox(interactionId, response),
@@ -1861,6 +1991,8 @@ export function createProduct(options: {
         },
         isCaptain: (agentId) => captain.identity()?.agentId === agentId,
         agentName: (agentId) => agents.get(agentId)?.name,
+        conversationArtifactPublished: (conversationId, agentId, artifact) =>
+          engine.artifactPublished(conversationId, agentId, artifact),
       }),
     },
     {
@@ -1879,7 +2011,21 @@ export function createProduct(options: {
     {
       askObserve: (meta: SessionMeta) => inbox.askObserve(originOf(meta)),
     },
-    ...(web === undefined ? [] : [{ sessionTools: webSessionTools(web) }]),
+    ...(web === undefined
+      ? []
+      : [
+          {
+            sessionTools: webSessionTools(web),
+            sessionAttach: ({ meta, session }) => {
+              if (syncWebSearchSession(session, web)) {
+                warn(
+                  `[eta] session ${meta.id}: took disabled web_search off its pin`,
+                );
+              }
+              return Promise.resolve();
+            },
+          } satisfies SessionHooks,
+        ]),
     { sessionTools: widgetSessionTools() },
     runTracer(diagnostics),
   ];
@@ -1893,6 +2039,7 @@ export function createProduct(options: {
     board,
     archiver,
     draftExpirer,
+    watches: { store: watchStore, scheduler: watchScheduler },
     exporter,
     hub,
     remoteAccess,
@@ -1908,6 +2055,38 @@ export function createProduct(options: {
     },
     sessionHooks,
     memoryEnabledFor: (meta) => captain.memoryEnabled(meta),
+    memoryContextFor: (meta) => {
+      const owner = heldIn(meta.conversationId);
+      const isCaptain =
+        meta.agentId !== undefined &&
+        captain.identity()?.agentId === meta.agentId;
+      const sessionKind =
+        owner === "routine"
+          ? "routine"
+          : owner === "task"
+            ? "task"
+            : isCaptain
+              ? "captain"
+              : "conversation";
+      const agent =
+        meta.agentId === undefined ? undefined : agents.get(meta.agentId);
+      return {
+        ...(meta.agentId === undefined
+          ? {}
+          : {
+              agentMemoryPath: join(
+                agentHome(options.dataDir, meta.agentId),
+                ".eta",
+                "MEMORY.md",
+              ),
+            }),
+        ...(agent === undefined ? {} : { author: agent.name }),
+        sessionKind,
+        autoConsolidate: () =>
+          memorySettings(memoryGovernanceSettings).autoConsolidate,
+        trashDays: () => memorySettings(memoryGovernanceSettings).trashDays,
+      };
+    },
     baseSystemPromptFor: () => captain.basePrompt(),
     generated,
     skillDirsFor: (meta) => plugins.skillDirsFor(meta),
@@ -1944,12 +2123,19 @@ export function createProduct(options: {
     remote: router,
     endpoints: [hub.endpoint],
     setPrivateNetwork: (privateNetwork) => {
-      web?.setPrivateNetwork(privateNetwork);
       rssTriggers.setPrivateNetwork(privateNetwork);
       webMonitorTriggers.setPrivateNetwork(privateNetwork);
       channels.setPrivateNetwork(privateNetwork);
     },
+    setWebSearch: (webSearch) => {
+      if (web === undefined) return;
+      web.setSearchConfig(webSearch);
+      for (const managed of running?.sessions.openSessions() ?? []) {
+        syncWebSearchSession(managed.session, web);
+      }
+    },
     close: async () => {
+      closed = true;
       // Before anything closes: a startup reconcile still running must not publish a route now.
       remoteAccess.close();
       await exporter.close();
@@ -1961,6 +2147,7 @@ export function createProduct(options: {
       await channels.stop();
       await triggerHub.stop();
       taskSteps.stop();
+      await watchScheduler.stop();
       await taskRunner.detach();
       hub.close();
       mirrors.detach();
@@ -2300,6 +2487,7 @@ export function createProduct(options: {
             engine,
             attachments,
             targets,
+            pending: memberPending,
             search,
             changed,
             created,
@@ -2334,6 +2522,18 @@ export function createProduct(options: {
       server.mount(
         "channels",
         channelsPlugin({ service: channels }, applied("channels")),
+      );
+      server.mount(
+        "memory",
+        memoryPlugin(
+          {
+            dataDir,
+            agents,
+            projects,
+            settings: memoryGovernanceSettings,
+          },
+          applied("memory"),
+        ),
       );
       server.mount(
         "tasks",
@@ -2502,7 +2702,11 @@ export function createProduct(options: {
         clearTimeout(timer);
       }
       // Everything the runs need is in place: the queue is looked at now.
-      if (options.tasks?.runs !== false) taskRunner.attach();
+      if (options.tasks?.runs !== false) {
+        taskRunner.attach();
+        // After the runner: a watch that ended while the host was down wakes its task now.
+        watchScheduler.start();
+      }
       if (captainOn) captainSupervisor.start();
     },
   };

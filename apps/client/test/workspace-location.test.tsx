@@ -18,7 +18,7 @@ test("leaving an update link keeps the destination on reload", async () => {
     },
   });
   await app.waitFor("label:Check for updates");
-  await app.press("label:Close");
+  await app.press("label:Back");
   expect(new URL(destination).searchParams.has("settings")).toBe(false);
   await app.press("text:Tasks");
 

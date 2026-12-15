@@ -333,6 +333,41 @@ export interface SubagentEvents {
   };
 }
 
+/**
+ * One piece of work an external runtime runs in the background for the agent (a backgrounded
+ * build, a subagent): what keeps a session pending after its turn ended. The runtime's own
+ * housekeeping is not one.
+ */
+export interface RuntimeBackgroundTask {
+  /** The runtime's id for the task. */
+  id: string;
+  /** What the runtime called it when it started (its description), else its kind. */
+  name: string;
+  /** Epoch milliseconds. */
+  startedAt: number;
+  /** Its latest state as the runtime reports it. */
+  status: "pending" | "running" | "paused";
+  /** The runtime's latest word on it (a progress description), when it gave one after the start. */
+  detail?: string | undefined;
+}
+
+/**
+ * What came of asking the runtime to stop one of its tasks (`stopTask`). `stopped` is only the
+ * runtime's acknowledgement: the task's end is told by the runtime as it happens
+ * (`runtime:background`), not by this answer.
+ */
+export type RuntimeTaskStop =
+  | { stopped: true }
+  | { stopped: false; reason: string };
+
+export interface BackgroundEvents {
+  /**
+   * The background work of the session's runtime changed: a task started, moved, said something
+   * new or ended. `tasks` is all of it now; empty means the session is not pending on any.
+   */
+  "runtime:background": { tasks: RuntimeBackgroundTask[]; at: number };
+}
+
 export interface InjectEvents {
   /** A message entered the kernel through `inject()`. */
   "inject:received": { message: AgentMessage };
@@ -340,6 +375,7 @@ export interface InjectEvents {
 
 export interface KernelEvents
   extends BtwEvents,
+    BackgroundEvents,
     CompactionEvents,
     EntryEvents,
     GoalEvents,

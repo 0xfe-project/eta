@@ -35,6 +35,7 @@ import { uiText } from "../../i18n";
 import { useAgentMentions } from "../../services/agent-mentions";
 import { follow, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { registerBackLayer } from "../../shared/back-layer";
 import { DeleteRoutine } from "./delete-routine";
 import { RoutineEditor } from "./editor";
 import { PhoneRoutineRow } from "./history";
@@ -56,6 +57,8 @@ const briefDialogHeight = 460;
 export function Routines(props: {
   layout: Layout;
   initialId?: string;
+  /** The run of `initialId` to open the report of on arrival. */
+  initialRun?: string;
   onCaptain: () => void;
   onPlugins?: () => void;
   onPluginSettings?: () => void;
@@ -100,7 +103,7 @@ export function Routines(props: {
   const info = () =>
     gone() ? undefined : host.section<RoutineInfo>(target() ?? "", "info");
   const detailSettled = settled(() => !selected() || !!info() || gone());
-  const report = signal("");
+  const report = signal(props.initialRun ?? "");
   const reportIndex = () =>
     gone() ? -1 : runs().findIndex((run) => run.id === report());
   const current = () => runs()[reportIndex()];
@@ -146,6 +149,21 @@ export function Routines(props: {
     report.set(id);
     feedback.set("");
   }
+  registerBackLayer({
+    enabled: () =>
+      Boolean(
+        (!phone() && editing()) ||
+          current() ||
+          (phone() && selected()) ||
+          props.onBack,
+      ),
+    onBack: () => {
+      if (!phone() && editing()) editing.set(null);
+      else if (current()) openReport("");
+      else if (phone() && selected()) select("");
+      else props.onBack?.();
+    },
+  });
 
   async function retry(routineId: string) {
     if (!canRun() || starting()) return;
@@ -185,7 +203,7 @@ export function Routines(props: {
               : uiText("routines2")
       }
       layout={props.layout}
-      inset={tablet() ? space[12] : undefined}
+      spacer={!tablet()}
       onBack={
         phone() && current()
           ? () => openReport("")
@@ -406,10 +424,7 @@ export function Routines(props: {
                 count={list().length || undefined}
                 layout="tablet"
                 background="none"
-                inset={space[16]}
-                end={space[12]}
               >
-                <View style={{ flex: 1 }} />
                 <Button
                   icon="plus"
                   label={uiText("newRoutine")}

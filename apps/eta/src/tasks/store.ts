@@ -80,6 +80,8 @@ export interface TaskChanges {
    * change has to recognize (`dependency_cancelled`).
    */
   statusReason?: string | undefined;
+  /** More about that reason, kept beside it on the entry (a failed run's `runId` and `error`). */
+  statusData?: Record<string, unknown> | undefined;
 }
 
 /** One edge of the graph as stored: `taskId` waits for `dependsOnId`. */
@@ -336,6 +338,7 @@ export class TaskStore {
           ...(changes.statusReason === undefined
             ? {}
             : { reason: changes.statusReason }),
+          ...changes.statusData,
         },
       ]);
     if (next.conversationId !== before.conversationId) {

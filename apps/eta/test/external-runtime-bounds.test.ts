@@ -719,6 +719,7 @@ describe("external runtime rule 2: single-machine only, no cross-machine use", (
     await r.client.call("tasks", "update", {
       taskId: seededTask.id,
       status: "todo",
+      start: true,
     });
     await until(
       () =>
@@ -731,5 +732,10 @@ describe("external runtime rule 2: single-machine only, no cross-machine use", (
     expect(failedRun.error).toContain("laptop");
     expect(failedRun.error).toContain("desk");
     expect(failedRun.sessionId).toBeNull();
+    // A configuration failure is not tried again: the task is blocked, naming it.
+    await until(
+      () => r.host.product.board.detail(seededTask.id)?.status === "blocked",
+    );
+    expect(r.host.product.board.detail(seededTask.id)!.runs).toHaveLength(1);
   });
 });

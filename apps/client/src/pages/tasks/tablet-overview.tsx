@@ -17,6 +17,7 @@ import { TaskActivity } from "./activity";
 import { actorLabel, CreatorChip } from "./creator";
 import { NeighbourStrip, Prerequisites, Subtasks } from "./dependencies";
 import { taskMoment } from "./facts";
+import { confirmRerun } from "./run-confirm";
 import { activeTaskRun, latestExecutorRun } from "./run-log";
 import { Segmented } from "./segmented";
 import { statusName, TaskGlyph, tones } from "./status";
@@ -28,7 +29,9 @@ import {
   RunLine,
   TitleInPlace,
 } from "./task-overview";
+import { taskScrollTracking } from "./task-scroll";
 import { TaskUsageSection } from "./usage-section";
+import { TaskWatchPanel } from "./watch-panel";
 
 /** A task's page on tablet: its properties under the title, the run line and the reply box pinned below. */
 export function TabletOverview(props: {
@@ -52,10 +55,12 @@ export function TabletOverview(props: {
   const item = () => props.item;
   const parent = () => !!item().children?.length;
   const creator = () => actorLabel(item().createdBy, host.agent);
+  const track = taskScrollTracking(() => item().id);
   return (
     <View style={grow}>
-      <SmoothScroll style={grow} scrollbar={false}>
+      <SmoothScroll {...track.scroll} style={grow} scrollbar={false}>
         <View
+          {...track.content}
           style={{
             paddingHorizontal: space[20],
             paddingTop: space[16],
@@ -134,6 +139,7 @@ export function TabletOverview(props: {
             onTask={props.onTask}
           />
           <Properties item={item()} state={props.state} />
+          <TaskWatchPanel item={item()} state={props.state} compact />
           <If
             when={parent()}
             else={<NeighbourStrip item={item()} tablet onTask={props.onTask} />}
@@ -342,13 +348,15 @@ function Properties(props: { item: BoardTaskDetail; state: TaskDetailState }) {
                         role="button"
                         accessibilityLabel={uiText("rerun")}
                         accessibilityDescription={uiText("startOverHint")}
-                        onPress={() =>
+                        onPress={async () => {
+                          // It forgets the old session: asked first (#790).
+                          if (!(await confirmRerun(host, item().id))) return;
                           void props.state.mutate(async () => {
                             await host.call("tasks", "rerun", {
                               taskId: item().id,
                             });
-                          })
-                        }
+                          });
+                        }}
                         hoverStyle={{ backgroundColor: c().selected }}
                         style={{
                           ...row,

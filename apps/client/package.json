@@ -19,11 +19,15 @@
   "dependencies": {
     "@botiverse/oar": "0.136.0",
     "@eta/client-contracts": "*",
+    "@trpc/client": "11.36.15",
+    "@trpc/server": "11.36.15",
     "blobatar": "2.7.0",
     "es-module-lexer": "2.3.2",
     "html2canvas-pro": "2.6.4",
     "jsqr": "^1.4.0",
-    "qrcode-generator": "^2.0.4"
+    "kubai-icons": "0.23.1",
+    "qrcode-generator": "^2.0.4",
+    "tanstack-query-nsh": "0.1.1-alpha.0"
   },
   "devDependencies": {
     "@ast-grep/cli": "0.51.3"

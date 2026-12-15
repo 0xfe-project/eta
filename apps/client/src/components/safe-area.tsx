@@ -1,37 +1,9 @@
 import type { Edges, JSX, ViewStyle } from "nsh";
-import { keyboardFrame, safeAreaInsets, View } from "nsh";
+import { View } from "nsh";
+import { screenInsets } from "../shared/safe-area";
 import { grow } from "./theme";
 
-/**
- * The edges of the screen nothing interactive may sit under: the system UI
- * (status bar, notch or Dynamic Island, home indicator, and the sides in
- * landscape) and, while it is up, the on-screen keyboard.
- *
- * NSH reports both: `safeAreaInsets()` where this is called (the surface's
- * safe area at the app's root), `keyboardFrame()` the keyboard's height over
- * the surface, measured from its bottom edge, so it already covers the home
- * indicator under it. Neither iOS (UIKit and WKWebView keep the layout
- * viewport under the keyboard) nor Android (NSH draws edge to edge, so
- * `adjustResize` resizes nothing) shrinks the app for the keyboard: the
- * bottom inset is the larger of the two.
- *
- * Call it in the component body, outside any `Overlay` it pads.
- */
-export function screenInsets(): () => Edges {
-  const safe = safeAreaInsets();
-  return () => {
-    const { top, right, bottom, left } = safe();
-    return {
-      top,
-      right,
-      left,
-      bottom: Math.max(bottom, keyboardFrame().height),
-    };
-  };
-}
-
-/** Whether the on-screen keyboard is up. */
-export const keyboardShown = () => keyboardFrame().height > 0;
+export { keyboardShown, screenInsets } from "../shared/safe-area";
 
 /**
  * The one place the app keeps clear of the screen's unsafe edges: a view

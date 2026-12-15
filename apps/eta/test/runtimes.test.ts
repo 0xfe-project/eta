@@ -960,7 +960,17 @@ describe("a turn Claude Code opens itself, on a background task's notification",
     expect(said()).toMatchObject({
       agentId: agent.id,
       text: "The report is published.",
-      data: expect.objectContaining({ unprompted: true }),
+      data: expect.objectContaining({
+        unprompted: true,
+        artifacts: [
+          {
+            id: expect.any(String),
+            artifactId: expect.any(String),
+            title: "Audit",
+            version: 1,
+          },
+        ],
+      }),
     });
     expect(results).toHaveLength(1);
     expect(results[0]).toMatchObject({ isError: false });

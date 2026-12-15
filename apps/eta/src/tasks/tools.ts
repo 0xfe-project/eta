@@ -2,6 +2,7 @@ import type {
   BoardTaskView,
   TaskActivityView,
   TaskActor,
+  TaskCommentRoute,
   TaskDependencyView,
   TaskRefView,
   TaskWorkspaceMode,
@@ -30,7 +31,7 @@ import type { AgentStore } from "../agents/store";
 import type { SessionHooks } from "../session-hooks";
 import type { TaskAsks } from "./asks";
 import type { TaskBoard } from "./board";
-import type { TaskRunner } from "./runner";
+import type { ParkOutcome, TaskRunner } from "./runner";
 import type { RunRecord } from "./runs";
 import type { TaskRecord } from "./store";
 import {
@@ -38,14 +39,17 @@ import {
   dependencyEntry,
   parentEntry,
   subtaskEntry,
+  TASK_AGENT_WAKES,
   TASK_DRAFT_STATUSES,
   TASK_WORKSPACE_MODES,
   unarchivedEntry,
 } from "@eta/client-contracts";
 import { defineTool, text, toKernelTool, toolError } from "@eta/harness";
 import { Type } from "typebox";
+import { resolveNamed } from "../conversations/routing";
 import { taskOf } from "../session-owner";
 import { ARCHIVED_RULE, archivedNote, archivedSaid } from "./archived";
+import { GROUP_WAKE_BUDGET } from "./group-wake";
 import { executorOf } from "./store";
 
 /** A failure the model can act on, from anything the board refused. */
@@ -56,6 +60,103 @@ function failure(error: unknown): ToolResult {
 function normalizeAssignee(assignee: string | undefined): string | undefined {
   const trimmed = assignee?.trim() ?? "";
   return trimmed === "" ? undefined : trimmed;
+}
+
+/**
+ * How a comment is routed, for every agent that can comment: the rule, and when to wake nobody.
+ * It is the board's `routeComment` in words.
+ */
+const COMMENT_ROUTING =
+  "Who a comment wakes: without an @mention it goes to the task's executor; with @mentions " +
+  "(write @Name in the body, or list the names in `mentions`) it goes only to the agents named, " +
+  "each woken in a run of its own on the task, and not to the executor unless it is one of them. " +
+  "Your own comment never wakes you. Pass `wake: false` to record it without waking anyone: do " +
+  "that when you only approve, acknowledge or thank (or say it in the group instead). When you " +
+  "want rework, comment normally so the executor is woken to do it.";
+
+const commentParameters = {
+  mentions: Type.Optional(
+    Type.Array(Type.String(), {
+      description:
+        "Agents to call in, by name: the comment goes only to them (as @Name in the body does)",
+    }),
+  ),
+  wake: Type.Optional(
+    Type.Boolean({
+      description:
+        "false records the comment without waking anyone (an approval, an acknowledgement). " +
+        "Absent: it wakes whom the routing says",
+    }),
+  ),
+};
+
+/**
+ * The agents a comment by `self` mentions, by id: the names it lists and the @Names in its body,
+ * among the agents a comment on the task can mention. A listed name that is nobody's is refused,
+ * so the agent can say it again; an @word in the body that is nobody's name is only a word.
+ */
+function mentionsOf(
+  deps: Pick<TaskToolDeps, "board" | "agents">,
+  taskId: string,
+  self: string,
+  body: string,
+  names: readonly string[] | undefined,
+): string[] {
+  const allowed = deps.board.mentionable(taskId);
+  const members = deps.agents
+    .list()
+    .filter((agent) => allowed === undefined || allowed.includes(agent.id))
+    .map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+      systemRole: agent.systemRole,
+    }));
+  const listed = resolveNamed(names ?? [], members, self);
+  if (listed.unknown.length > 0) {
+    const others = members.filter((m) => m.id !== self).map((m) => m.name);
+    throw new Error(
+      `nobody here is called ${listed.unknown.join(", ")}; the agents you can mention on this task are: ${others.join(", ") || "(none)"}`,
+    );
+  }
+  const lower = body.toLowerCase();
+  const inBody = members
+    .filter((member) => {
+      const at = `@${member.name.toLowerCase()}`;
+      for (let i = lower.indexOf(at); i !== -1; i = lower.indexOf(at, i + 1)) {
+        const before = i === 0 ? "" : lower[i - 1]!;
+        const after = lower[i + at.length] ?? "";
+        if (!/[\w@]/.test(before) && !/[\w-]/.test(after)) return true;
+      }
+      return false;
+    })
+    .map((member) => member.id)
+    .filter((id) => id !== self);
+  return [...new Set([...listed.ids, ...inBody])];
+}
+
+/** What a comment did, for the agent that wrote it. */
+function routeSaid(
+  route: TaskCommentRoute,
+  nameOf: (agentId: string) => string,
+  executor: string | null,
+): string {
+  if (route.recipients.length === 0) {
+    const why: Record<NonNullable<TaskCommentRoute["quiet"]>, string> = {
+      wake_off: "you passed wake: false",
+      own_comment: "you are the only one it would go to",
+      no_executor: "no agent executes the task",
+      not_worked:
+        "the task is not being worked on (backlog, done, cancelled, or it has subtasks)",
+      budget: `agents' comments have woken agents ${TASK_AGENT_WAKES} times since the user last commented; the user's next comment starts again`,
+    };
+    return ` It wakes nobody: ${why[route.quiet ?? "wake_off"]}.`;
+  }
+  const names = route.recipients.map(({ agentId }) =>
+    agentId === executor
+      ? `${nameOf(agentId)} (the executor)`
+      : nameOf(agentId),
+  );
+  return ` It goes to ${names.join(", ")}.`;
 }
 
 /** What the tools need to know about the places tasks run in. */
@@ -408,11 +509,11 @@ function conversationTools(
   const archivedNotice = note();
 
   // The debt this comment used to record is paid on the prompt side. The session's own list is
-  // now "steps" (`create_step` / `update_step` / `list_steps` / `get_step`), the base prompt says
-  // a step stays in this session, and the platform block tells a model that work which changes
-  // files, runs a build or tests, or needs the user to accept a result is proposed here instead of
-  // being kept as a step. The kernel type is still `Task`: those names are what the journal writes
-  // to disk, so they are not ours to rename.
+  // now "steps" (`create_step` / `update_step` / `delete_step` / `list_steps` / `get_step`), the
+  // base prompt says a step stays in this session, and the platform block tells a model that work
+  // which changes files, runs a build or tests, or needs the user to accept a result is proposed
+  // here instead of being kept as a step. The kernel type is still `Task`: those names are what the
+  // journal writes to disk, so they are not ours to rename.
   const draft = defineTool({
     name: "draft_task",
     label: "draft_task",
@@ -596,7 +697,9 @@ function conversationTools(
     description:
       `Change a task's title, description or status, or what it waits for. Only the fields you ` +
       `give change. This cannot change a task's assignee (ownership is set at creation). ` +
-      `Moving a task to done or cancelled stops its runs. ${ARCHIVED_RULE}`,
+      `Moving a task to done or cancelled stops its runs; any other move changes only the ` +
+      `status: say start to start its executor's run (or carry it on), or stopRun to stop a run ` +
+      `that is going or queued. ${ARCHIVED_RULE}`,
     parameters: Type.Object(
       {
         task: Type.String({
@@ -623,6 +726,17 @@ function conversationTools(
               "Tasks this one should no longer wait for: numbers (12 or #12) or ids",
           }),
         ),
+        start: Type.Optional(
+          Type.Boolean({
+            description:
+              "Start the executor's run, or carry it on in its session when the task ran before. A run already going or queued is left as it is",
+          }),
+        ),
+        stopRun: Type.Optional(
+          Type.Boolean({
+            description: "Stop the task's runs that are going or queued",
+          }),
+        ),
       },
       { additionalProperties: false },
     ),
@@ -633,6 +747,8 @@ function conversationTools(
           parent,
           addDependencies,
           removeDependencies,
+          start,
+          stopRun,
           ...fields
         } = args;
         const id = taskOf(which).id;
@@ -648,7 +764,7 @@ function conversationTools(
             { requireDone: edge.requireDone },
             actor,
           );
-        const task = board.update(id, fields, actor);
+        const task = board.update(id, fields, actor, { start, stopRun });
         return text(
           `#${task.number} is now [${task.status}] "${task.title}".${archived?.after() ?? ""}`,
           { id: task.id, status: task.status },
@@ -663,22 +779,34 @@ function conversationTools(
     name: "comment_task",
     label: "comment_task",
     description:
-      `Comment on a task. The comment is on its timeline and in its card, and if a run is ` +
-      `working on the task it reads the comment and carries on with it. ${
+      `Comment on a task. The comment is on its timeline and in its card, and if a run of its ` +
+      `executor is working it reads the comment and carries on with it. ${COMMENT_ROUTING} ${
         ARCHIVED_RULE
       }`,
     parameters: Type.Object({
       task: Type.String({ description: "The task's number (12 or #12) or id" }),
       body: Type.String({ description: "What to say" }),
+      ...commentParameters,
     }),
     execute(args) {
       try {
         const task = taskOf(args.task);
+        const mentions = mentionsOf(
+          deps,
+          task.id,
+          who.agentId,
+          args.body,
+          args.mentions,
+        );
         const archived = archivedNotice.before(task.id);
-        board.comment(task.id, args.body, actor);
-        return text(`Commented on #${task.number}.${archived?.after() ?? ""}`, {
-          id: task.id,
+        const { route } = board.comment(task.id, args.body, actor, {
+          mentions,
+          wake: args.wake,
         });
+        return text(
+          `Commented on #${task.number}.${routeSaid(route!, nameOf, executorOf(task))}${archived?.after() ?? ""}`,
+          { id: task.id },
+        );
       } catch (error) {
         return failure(error);
       }
@@ -694,48 +822,29 @@ function conversationTools(
     toKernelTool(create, none),
     toKernelTool(update, none),
     toKernelTool(comment, none),
+    ...(deps.asks === undefined
+      ? []
+      : taskQuestionTools(deps.asks, who.agentId)),
   ] as KernelTool[];
 }
 
-/** A mentioned agent's tools: read the board, and answer in the task's thread. */
-function mentionedTools(
-  deps: TaskToolDeps,
-  who: { agentId: string; taskId: string; maker: boolean },
+/**
+ * Tools for a task maker to answer or escalate a held executor `ask_user` question.
+ * Shared by group conversation sessions (primary path when the task is linked to a group)
+ * and isolated task consult sessions (fallback for unlinked/non-group tasks).
+ */
+function taskQuestionTools(
+  asks: Pick<TaskAsks, "answer" | "escalate">,
+  agentId: string,
+  onSettled?: () => void,
 ): KernelTool[] {
-  const { runner, asks } = deps;
-  const { list, get, note } = reading(deps);
-  const archivedNotice = note();
-
-  const answer = defineTool({
-    name: "comment_task",
-    label: "comment_task",
-    description:
-      `Answer in this task's thread, in your name: what you were asked for, said once and in ` +
-      `full. The user and the executor read it there. After it, stop: you are woken again when ` +
-      `you are mentioned again. ${ARCHIVED_RULE}`,
-    parameters: Type.Object({
-      body: Type.String({ description: "Your answer" }),
-    }),
-    execute(args) {
-      try {
-        const archived = archivedNotice.before(who.taskId);
-        return text(
-          `${runner.answer(who.taskId, who.agentId, args.body)}${archived?.after() ?? ""}`,
-          { id: who.taskId },
-        );
-      } catch (error) {
-        return failure(error);
-      }
-    },
-  });
-
   const answerQuestion = defineTool({
     name: "answer_task_question",
     label: "answer_task_question",
     description:
-      "Answer, for the user, a question the executor of a task you made asked. Only when the task's " +
-      "description, the project's memory or an earlier decision settles it; the question, your " +
-      "answer and your basis are written on the task's timeline for the user to check.",
+      "Answer, for the user, a question the executor of a task you made asked. Only when the " +
+      "group's history, the task's description, or the project's memory settles it; the question, " +
+      "your answer and your basis are written on the task's timeline for the user to check.",
     parameters: Type.Object({
       interactionId: Type.String({ description: "The question's id" }),
       text: Type.Optional(
@@ -748,13 +857,13 @@ function mentionedTools(
       ),
       basis: Type.String({
         description:
-          "One sentence: what in the task, the memory or a decision settles it",
+          "One sentence: what in the group, the task, or the memory settles it",
       }),
     }),
     async execute(args) {
       try {
-        const reply = await asks!.answer(who.agentId, args);
-        runner.markReported(who.taskId, who.agentId);
+        const reply = await asks.answer(agentId, args);
+        onSettled?.();
         return text(reply);
       } catch (error) {
         return failure(error);
@@ -777,13 +886,61 @@ function mentionedTools(
     }),
     execute(args) {
       try {
-        const reply = asks!.escalate(
-          who.agentId,
-          args.interactionId,
-          args.reason,
-        );
-        runner.markReported(who.taskId, who.agentId);
+        const reply = asks.escalate(agentId, args.interactionId, args.reason);
+        onSettled?.();
         return text(reply);
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  });
+
+  const none = (): undefined => undefined;
+  return [
+    toKernelTool(answerQuestion, none),
+    toKernelTool(escalateQuestion, none),
+  ] as KernelTool[];
+}
+
+/** A mentioned agent's tools: read the board, and answer in the task's thread. */
+function mentionedTools(
+  deps: TaskToolDeps,
+  who: { agentId: string; taskId: string; maker: boolean },
+): KernelTool[] {
+  const { runner, asks } = deps;
+  const { list, get, note, nameOf } = reading(deps);
+  const archivedNotice = note();
+
+  const answer = defineTool({
+    name: "comment_task",
+    label: "comment_task",
+    description:
+      `Answer in this task's thread, in your name: what you were asked for, said once and in ` +
+      `full. The user and the executor read it there. After it, stop: you are woken again when ` +
+      `you are mentioned again. ${COMMENT_ROUTING} ${ARCHIVED_RULE}`,
+    parameters: Type.Object({
+      body: Type.String({ description: "Your answer" }),
+      ...commentParameters,
+    }),
+    execute(args) {
+      try {
+        const mentions = mentionsOf(
+          deps,
+          who.taskId,
+          who.agentId,
+          args.body,
+          args.mentions,
+        );
+        const archived = archivedNotice.before(who.taskId);
+        const route = runner.answer(who.taskId, who.agentId, args.body, {
+          mentions,
+          wake: args.wake,
+        });
+        const task = deps.board.find(who.taskId);
+        return text(
+          `Your answer is in the thread of #${task?.number ?? who.taskId}.${routeSaid(route, nameOf, task === undefined ? null : executorOf(task))}${archived?.after() ?? ""}`,
+          { id: who.taskId },
+        );
       } catch (error) {
         return failure(error);
       }
@@ -796,10 +953,9 @@ function mentionedTools(
     toKernelTool(get, none),
     toKernelTool(answer, none),
     ...(who.maker && asks !== undefined
-      ? [
-          toKernelTool(answerQuestion, none),
-          toKernelTool(escalateQuestion, none),
-        ]
+      ? taskQuestionTools(asks, who.agentId, () =>
+          runner.markReported(who.taskId, who.agentId),
+        )
       : []),
   ] as KernelTool[];
 }
@@ -833,8 +989,9 @@ function runTools(
   const groupInfo = defineTool({
     name: "conversation_info",
     description:
-      "Who is in the group currently linked to this task, what has been decided, and the " +
-      "project directory it works in. This does not include the conversation transcript.",
+      "Who is in the group currently linked to this task and the " +
+      "project directory it works in. This does not include the conversation transcript. " +
+      "For settled project decisions, use memory_read or memory_search.",
     parameters: Type.Object({}, { additionalProperties: false }),
     execute() {
       try {
@@ -978,20 +1135,32 @@ function runTools(
     label: "comment_task",
     description:
       `Post a comment on this task: a progress note or a question for the user. It is on the ` +
-      `task's timeline. It does not end your run; finish_task does. ${
-        ARCHIVED_RULE
-      }`,
+      `task's timeline. It does not end your run; finish_task does. ${COMMENT_ROUTING} You are ` +
+      `the executor, so a comment without @ wakes nobody; @mention another agent to ask it ` +
+      `something in the task's thread. Do not write a bare @Name here expecting to reach the ` +
+      `linked group — use ask_group for that. ${ARCHIVED_RULE}`,
     parameters: Type.Object({
       body: Type.String({ description: "What to say" }),
+      ...commentParameters,
     }),
     execute(args) {
       try {
         workingRun();
+        const mentions = mentionsOf(
+          deps,
+          who.taskId,
+          who.agentId,
+          args.body,
+          args.mentions,
+        );
         const archived = archivedNotice.before(who.taskId);
-        // Your own comment is not sent back to you, and does not wake the task either.
-        board.comment(task().id, args.body, actor, { deliver: false });
+        // Your own comment is not sent back to you, and does not wake you either.
+        const { route } = board.comment(task().id, args.body, actor, {
+          mentions,
+          wake: args.wake,
+        });
         return text(
-          `Commented on #${taskOf(who.taskId).number}.${archived?.after() ?? ""}`,
+          `Commented on #${taskOf(who.taskId).number}.${mentions.length === 0 && args.wake !== false ? "" : routeSaid(route!, nameOf, who.agentId)}${archived?.after() ?? ""}`,
           { id: who.taskId },
         );
       } catch (error) {
@@ -1006,9 +1175,17 @@ function runTools(
     description:
       "Say that you are done with this task, or that you cannot go on without the user. The " +
       "summary becomes a comment on the task and is posted in the conversation the task came " +
-      "from, in your name, and the task moves to review for the user to accept. Say what you " +
-      "did, the result (the branch, files, anything to look at) and what the user should check. " +
-      "Call it when you are done: a run that stops without it is reminded once, then fails.",
+      "from, in your name, and the task moves to review for the user to accept. Deliver first: " +
+      "code as a pushed branch with a pull request (in the user's own checkout, commits or " +
+      "changes listed in the summary), anything else as an artifact on the task, a short answer " +
+      "in the summary itself; uncommitted or unpushed work is not delivered. The summary links " +
+      "the delivery, says what the user should check, and states any decision they have to make. " +
+      "With blocked, say what you need instead. Call it when you are done: a run that stops " +
+      "without it is reminded once, then fails. When the task is linked to a group, the result " +
+      "is posted there; notify @-mentions other members of that group in it, who wake in the " +
+      "group with its whole history to look at the result (conversation_info lists them). A task " +
+      `wakes its group at most ${GROUP_WAKE_BUDGET} times until the user writes again; past that ` +
+      "the result is posted but wakes nobody.",
     parameters: Type.Object({
       summary: Type.String({
         description: "What you did, the result, and what to check",
@@ -1019,13 +1196,107 @@ function runTools(
             "in_review (the default) when the work is done; blocked when you cannot go on without the user",
         }),
       ),
+      notify: Type.Optional(
+        Type.Array(Type.String(), {
+          description:
+            "Members of the task's linked group to @-mention in the result and wake there, by name: only current members, not you",
+        }),
+      ),
+    }),
+    async execute(args) {
+      try {
+        const run = workingRun();
+        const status = args.status ?? "in_review";
+        const said = runner.submit(run.id, {
+          summary: args.summary,
+          status,
+          notify: args.notify,
+        });
+        // A soft check: the task is in review either way; the agent hears what is not out yet.
+        const note =
+          status === "in_review" ? await runner.undelivered(run.id) : undefined;
+        return text(note === undefined ? said : `${said}\n\n${note}`);
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  });
+
+  const wait = defineTool({
+    name: "wait_external",
+    label: "wait_external",
+    description: waitExternalDescription(),
+    parameters: Type.Object({
+      summary: Type.String({
+        description:
+          'In a line, what you wait for ("CI of PR #12", "the staging deploy")',
+      }),
+      watch: Type.Record(Type.String(), Type.Unknown(), {
+        description:
+          'The watch: { mode: "declarative", probe, initial, states, handoff, timeoutMs, onTimeout, maxProbeFailures }, { mode: "esm", script, initial, states, vars?, handoff, timeoutMs, onTimeout, maxProbeFailures }, or { mode: "event", condition, handoff, timeoutMs, onTimeout }',
+      }),
+    }),
+    prepareArguments: (args) => {
+      // A model sends the machine as a JSON string now and then.
+      if (
+        typeof args === "object" &&
+        args !== null &&
+        typeof (args as { watch?: unknown }).watch === "string"
+      ) {
+        try {
+          return {
+            ...args,
+            watch: JSON.parse((args as { watch: string }).watch) as unknown,
+          };
+        } catch {
+          return args;
+        }
+      }
+      return args;
+    },
+    async execute(args, { call }) {
+      try {
+        const outcome = await runner.park(
+          workingRun().id,
+          { watch: args.watch, summary: args.summary },
+          call.signal,
+        );
+        return waitResult(outcome);
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  });
+
+  const askGroup = defineTool({
+    name: "ask_group",
+    label: "ask_group",
+    description:
+      "Ask the task's currently linked group a question mid-task (for decisions or questions that " +
+      "need the group's history; execution details stay on the task). Posts in the linked group " +
+      "quoting this task's number, @-mentions only current members of that group (never you), and " +
+      "wakes them there (conversation_info lists them). Refused when the task has no linked group. " +
+      `A task wakes its group at most ${GROUP_WAKE_BUDGET} times until the user writes again; past ` +
+      "that the question is posted but wakes nobody. After asking, you can keep working or call " +
+      'wait_external with { mode: "event", condition: { kind: "reply" }, ... } to release your ' +
+      "slot and wake when someone replies in the group or comments on the task.",
+    parameters: Type.Object({
+      question: Type.String({
+        description: "What you want to ask the linked group",
+      }),
+      mention: Type.Optional(
+        Type.Array(Type.String(), {
+          description:
+            "Members of the task's linked group to @-mention and wake there, by name: only current members, not you",
+        }),
+      ),
     }),
     execute(args) {
       try {
         return text(
-          runner.submit(workingRun().id, {
-            summary: args.summary,
-            status: args.status ?? "in_review",
+          runner.askGroup(workingRun().id, {
+            question: args.question,
+            mention: args.mention,
           }),
         );
       } catch (error) {
@@ -1042,6 +1313,141 @@ function runTools(
     toKernelTool(update, none),
     toKernelTool(subtask, none),
     toKernelTool(comment, none),
+    toKernelTool(askGroup, none),
     toKernelTool(finish, none),
+    ...(runner.waits() ? [toKernelTool(wait, none)] : []),
   ] as KernelTool[];
+}
+
+/** What a model reads of `wait_external`: when to use it, and how a watch is written. */
+function waitExternalDescription(): string {
+  return (
+    "Wait for something outside the task (a pull request's CI, a deploy, another system's state) " +
+    "without holding a slot: the host checks it for you and wakes you in this same session and " +
+    "workspace when it gets somewhere. Do not sleep, poll or `gh run watch` in a shell for that.\n\n" +
+    "Not for work you started yourself in the background (a build, a test run): end your turn and " +
+    "the runtime wakes you when it ends.\n\n" +
+    "The watch is a small state machine. `probe` is one read-only check, " +
+    '`{ "adapter": "github_pr", "repo": "owner/name", "number": 12 }` (data: state, draft, mergeable, mergeableState, headSha, ' +
+    "summary {pass, fail, pending, skipping, cancel, total}, checks [{name, bucket, state}]) or " +
+    '`{ "adapter": "http", "url": "https://…" }` (data: status, contentType, body). Each state has ' +
+    "`label`, `intervalMs` (at least 15000; default 60000), `wake` (true ends the wait) and `on`, " +
+    'transitions tried in order: `{ "when": condition, "to": "state", "label"? }`. A condition uses only ' +
+    "eq ne gt lt in contains (two operands), some every (a list and a condition on `{ item: path }`), " +
+    'and or (lists) and not; an operand is a literal, `{ "path": "data.summary.fail" }` or ' +
+    '`{ "count": [list, condition?] }`. Also: `initial`, `handoff` (what you tell yourself to do when ' +
+    "woken), `timeoutMs` (at most 24 h), `onTimeout` (`wake` or `block`), `maxProbeFailures`.\n\n" +
+    "Example, a PR's CI:\n" +
+    '{ "mode": "declarative", "probe": { "adapter": "github_pr", "repo": "o/r", "number": 12 }, ' +
+    '"initial": "ci", "states": { "ci": { "label": "CI running", "intervalMs": 60000, "on": [ ' +
+    '{ "when": { "ne": [{ "path": "data.state" }, "open"] }, "to": "closed" }, ' +
+    '{ "when": { "or": [{ "eq": [{ "path": "data.mergeable" }, false] }, { "eq": [{ "path": "data.mergeableState" }, "dirty"] }] }, "to": "conflict" }, ' +
+    '{ "when": { "gt": [{ "path": "data.summary.fail" }, 0] }, "to": "red" }, ' +
+    '{ "when": { "and": [{ "gt": [{ "path": "data.summary.total" }, 0] }, { "eq": [{ "path": "data.summary.pending" }, 0] }] }, "to": "green" } ] }, ' +
+    '"conflict": { "label": "Merge conflict", "wake": true }, "closed": { "label": "PR closed or merged", "wake": true }, ' +
+    '"red": { "label": "CI failed", "wake": true }, "green": { "label": "CI passed", "wake": true } }, ' +
+    '"handoff": "Resolve conflicts, fix what failed, or report for review.", "timeoutMs": 7200000, "onTimeout": "wake" }\n\n' +
+    "To wait on eta itself, nothing to probe, use an event watch: " +
+    '{ "mode": "event", "condition": …, "handoff", "timeoutMs", "onTimeout" } with condition one of ' +
+    '`{ "kind": "reply", "from"?: "user" | "<agent name>" }` (a new comment on this task — or, right after ask_group, a reply in the linked group or a comment on this task; from anyone ' +
+    'but you when `from` is left out), `{ "kind": "task_status", "task": 12, "status": "done" | ' +
+    '"in_review" | "blocked" | "ended" }` (another task gets there; a cancelled one always wakes you) ' +
+    'or `{ "kind": "subtasks_done" }` (every subtask of this task is done or cancelled). These wake ' +
+    "the moment it happens.\n\n" +
+    'For multi-step or custom logic, use `mode: "esm"` with `script` (ESM source exporting ' +
+    "`default async function check({ state, vars, now })` returning `{ to, label?, vars?, extract? }`) " +
+    "and `states` (`label`, `intervalMs`, `wake`; at least one `wake: true`). Only `eta:watch` " +
+    "(`github.pr(repo, number)`, `http.get(url)`) is mounted; at most 5 adapter calls per tick; " +
+    "`vars` up to 16 KiB persist in SQLite across ticks and restarts.\n\n" +
+    "The watch is checked and probed once now: a mistake comes back for you to fix, and a first " +
+    "answer that already wakes comes back as the result. Otherwise the wait is kept: end your turn " +
+    "right after (no finish_task). The task stays in progress. A comment on the task ends the wait " +
+    "and wakes you with what it had seen."
+  );
+}
+
+/** What `wait_external` tells the model. */
+function waitResult(outcome: ParkOutcome): ToolResult {
+  switch (outcome.kind) {
+    case "background":
+      return text(
+        `Not waiting: ${outcome.pending} task(s) you started still run in the background. That is not an external wait. End your turn now; the runtime wakes you in this session when that work ends.`,
+        { waiting: false, background: outcome.pending },
+      );
+    case "invalid":
+      return toolError(
+        [
+          "The watch was not kept. Fix it and call wait_external again:",
+          ...outcome.dryRun.errors.map(
+            (issue) => `- ${issue.path || "(the watch)"}: ${issue.message}`,
+          ),
+        ].join("\n"),
+      );
+    case "ready": {
+      const { dryRun } = outcome;
+      const { decision, warnings } = dryRun;
+      const seen =
+        "result" in dryRun
+          ? dryRun.result.data
+          : Object.hasOwn(dryRun, "extract")
+            ? dryRun.extract
+            : dryRun.vars;
+      return text(
+        [
+          `Nothing to wait for: the first check already reached "${decision.state}"${decision.phaseLabel === null ? "" : ` (${decision.phaseLabel})`}, a state that wakes. Carry on with it.`,
+          decision.moves.length === 0
+            ? undefined
+            : `Moves: ${decision.moves.map((move) => `${move.from} → ${move.to}`).join(", ")}`,
+          `What it saw:\n${JSON.stringify(seen, null, 2)}`,
+          warnings.length === 0
+            ? undefined
+            : `Warnings: ${warnings.join("; ")}`,
+        ]
+          .filter((part) => part !== undefined)
+          .join("\n\n"),
+        { waiting: false, state: decision.state },
+      );
+    }
+    case "event_invalid":
+      return toolError(
+        [
+          "The watch was not kept. Fix it and call wait_external again:",
+          ...outcome.errors.map(
+            (issue) => `- ${issue.path || "(the watch)"}: ${issue.message}`,
+          ),
+        ].join("\n"),
+      );
+    case "event_ready":
+      return text(
+        [
+          `Nothing to wait for: it already happened (${outcome.check.label}). Carry on with it.`,
+          `What it saw:\n${JSON.stringify(outcome.check.seen, null, 2)}`,
+        ].join("\n\n"),
+        { waiting: false, met: true },
+      );
+    case "blocked":
+      return text(
+        `Not waiting again: ${outcome.timeouts} waits in a row ran out of time with nothing seen and nothing committed in between. The task is now [blocked] for the user, and that is posted. End your turn now.`,
+        { waiting: false, blocked: true },
+      );
+    case "parked": {
+      const { watch, warnings } = outcome;
+      const where =
+        watch.mode === "event"
+          ? `${watch.phaseLabel ?? "waiting"}; you are woken the moment it happens, at the latest at ${new Date(watch.expiresAt).toISOString()}.`
+          : `now in "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}; next check ${new Date(watch.nextCheckAt).toISOString()}, at the latest until ${new Date(watch.expiresAt).toISOString()}.`;
+      return text(
+        [
+          `Waiting on "${watch.summary}": ${where}`,
+          "End your turn now, with no more tool calls and without finish_task. This run ends with it and frees its slot; the task stays in progress. You are woken in this session when the wait ends.",
+          warnings.length === 0
+            ? undefined
+            : `Warnings: ${warnings.join("; ")}`,
+        ]
+          .filter((part) => part !== undefined)
+          .join("\n\n"),
+        { waiting: true, watchId: watch.id, state: watch.currentState },
+      );
+    }
+  }
 }

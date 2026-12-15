@@ -2,13 +2,11 @@ import type {
   EtaModelConfig,
   ProviderCheck,
   ProviderCheckResult,
-  ProviderHeaders,
-  ProviderInput,
   ProviderRefreshResult,
-  ProviderSummary,
   ProvidersView,
 } from "@eta/client-contracts";
 import type { TextStyle } from "nsh";
+import type { ProviderSavePatch } from "../../../shared/settings-builders";
 import type { HeaderDraft, HeaderValidationError } from "./provider-connection";
 import { providerLabel } from "@eta/client-contracts";
 import { signal, View } from "nsh";
@@ -40,7 +38,9 @@ import {
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import { buildProviderSavePayload } from "../../../shared/settings-builders";
 import { Tabs } from "../../../ui";
+import { createDismissable } from "../../../ui/behaviors";
 import { LetterBox, PaneBack, SectionHeader, WarningLine } from "../section";
 import { saveErrorText } from "./add-source-model";
 import { logoKey, useSourceLogos } from "./logos";
@@ -57,31 +57,7 @@ const nameWidth = 200;
 const phoneNameWidth = 160;
 const searchWidth = 240;
 
-interface ProviderSavePatch {
-  name?: string;
-  baseUrl?: string;
-  apiKey?: string | null;
-  headers?: ProviderHeaders | null;
-  models?: EtaModelConfig[];
-}
-
-function buildSavePayload(
-  current: ProviderSummary,
-  patch: ProviderSavePatch,
-): ProviderInput {
-  const headers = "headers" in patch ? patch.headers : current.headers;
-  return {
-    id: current.id,
-    name: "name" in patch ? patch.name : current.name,
-    baseUrl: patch.baseUrl ?? current.baseUrl,
-    kind: current.kind,
-    ...(headers === undefined ? {} : { headers }),
-    ...("apiKey" in patch && patch.apiKey !== undefined
-      ? { apiKey: patch.apiKey }
-      : {}),
-    models: patch.models ?? current.models,
-  };
-}
+const buildSavePayload = buildProviderSavePayload;
 
 let nextHeaderId = 1;
 const allocHeaderId = () => nextHeaderId++;
@@ -92,6 +68,7 @@ export function ProviderDetail(props: {
   onClose: () => void;
 }) {
   const host = useHost();
+  createDismissable({ onDismiss: props.onClose });
   const logo = useSourceLogos();
   const c = colors();
   const fonts = Fonts();

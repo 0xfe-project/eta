@@ -202,10 +202,6 @@ jobs:
             exit 1
           fi
 
-          # A web page read through the extraction worker the file carries: run from source it
-          # always works, and 0.5.0 shipped without it.
-          bun run --cwd "$GITHUB_WORKSPACE/apps/eta" check:web-fetch "$RUNNER_TEMP/try/$ASSET"
-
           # A project terminal, opened, typed into and closed through the file: on Windows the
           # shell runs through the node-pty the file carries and unpacks, which nothing run from
           # source (with node_modules beside it) can miss.

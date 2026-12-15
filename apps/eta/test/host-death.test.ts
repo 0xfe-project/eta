@@ -142,12 +142,27 @@ describe.skipIf(process.platform === "win32")("the next start", () => {
     expect(notStopped(logged(join(home, ".eta")))).toEqual([]);
   }, 120_000);
 
-  it("says nothing of a host that is still running", async () => {
+  it("says nothing of a host that is still running, and rejects the second start", async () => {
     const home = await tempDir("eta-death-");
     const first = await startMain(home);
-    await end(await startMain(home), "SIGTERM");
+    const second = spawn(
+      process.execPath,
+      [fixture("../src/main.ts"), "--port", "0", "--no-llm", "--no-web"],
+      {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          ...process.env,
+          HOME: home,
+          ETA_RELEASES_URL: "http://127.0.0.1:9/releases",
+          ETA_TOKEN: "",
+        },
+      },
+    );
+    children.push(second);
+    const [code] = (await once(second, "exit")) as [number | null];
+    expect(code).not.toBe(0);
     expect(notStopped(logged(join(home, ".eta")))).toEqual([]);
-    // Nor does the second's stop pass for the first's.
+    // Nor does the rejected second start clear the first's live state when first is killed.
     await end(first, "SIGKILL");
     await end(await startMain(home), "SIGTERM");
     expect(notStopped(logged(join(home, ".eta")))).toHaveLength(1);
@@ -163,7 +178,7 @@ describe.skipIf(process.platform === "win32")("the next start", () => {
     store.runStarted({
       traceId: "0af7651916cd43dd8448eb211c80319c",
       startedAt: Date.UTC(2026, 10, 29, 11, 21),
-      attributes: { agent: "a1", session: "s1" },
+      attributes: { "gen_ai.agent.id": "a1", "session.id": "s1" },
     });
     store.close();
     await end(await startMain(home), "SIGTERM");
@@ -176,7 +191,7 @@ describe.skipIf(process.platform === "win32")("the next start", () => {
         level: "warn",
         source: "run",
         traceId: "0af7651916cd43dd8448eb211c80319c",
-        attributes: { agent: "a1", session: "s1" },
+        attributes: { "gen_ai.agent.id": "a1", "session.id": "s1" },
       },
     ]);
     expect(left[0]!.message).toContain("2026-11-29T11:21:00.000Z");

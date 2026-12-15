@@ -4,7 +4,7 @@ import type {
   PluginView,
 } from "@eta/client-contracts";
 import { CURSOR_AUTH_HEADER } from "@eta/client-contracts";
-import { cleanup, openUrl, signal, View } from "nsh";
+import { cleanup, signal, View } from "nsh";
 import {
   Button,
   colors,
@@ -20,6 +20,7 @@ import { control, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
+import { openExternalLink } from "../../shared/browsers";
 import { EnvEditor } from "./env-editor";
 import { HeadersEditor } from "./headers-editor";
 import { pluginText as text } from "./labels";
@@ -91,7 +92,7 @@ function createTest(props: { item: PluginView; server: string }) {
       if (disposed) return;
       cursorId.set(started.id);
       // The page opens on its own; the wait below does not depend on it.
-      void openUrl(started.url).catch(() => undefined);
+      void openExternalLink(started.url).catch(() => undefined);
       const poll = async () => {
         if (disposed || cursorId() !== started.id) return;
         const status: {
@@ -253,7 +254,7 @@ function LoginButton(props: {
               : {}),
           },
         );
-        if (out?.authorizationUrl) await openUrl(out.authorizationUrl);
+        if (out?.authorizationUrl) await openExternalLink(out.authorizationUrl);
       } finally {
         busy.set(false);
       }

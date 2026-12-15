@@ -73,7 +73,10 @@ export default antfu(
     // A vertical scroll area is a SmoothScroll: it glides on the mouse wheel on
     // Windows and is a plain Scroll elsewhere. Only a horizontal one stays a Scroll.
     files: ["apps/client/src/**/*.tsx"],
-    ignores: ["apps/client/src/components/smooth-scroll.tsx"],
+    ignores: [
+      "apps/client/src/components/smooth-scroll.tsx",
+      "apps/client/src/next/ui/scroll.tsx",
+    ],
     rules: {
       "no-restricted-syntax": [
         "error",
@@ -81,7 +84,7 @@ export default antfu(
           selector:
             "JSXOpeningElement[name.name='Scroll']:not(:has(JSXAttribute[name.name='horizontal']))",
           message:
-            "Use SmoothScroll from components for a vertical scroll area; only a horizontal Scroll stays a Scroll.",
+            "Use SmoothScroll from components (or NextScroll in src/next/ui) for a vertical scroll area; only a horizontal Scroll stays a Scroll.",
         },
       ],
     },
@@ -90,6 +93,144 @@ export default antfu(
     // Native dialogs must go through NativeDialog / Modal so NotificationHost stays above
     // every dialog backdrop.
     files: ["apps/client/src/**/*.tsx"],
+    ignores: [
+      "apps/client/src/ui/dialog.tsx",
+      "apps/client/src/next/ui/modal.tsx",
+    ],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "nsh/base",
+              importNames: ["Dialog"],
+              message:
+                "Use NativeDialog (or Modal) from ui/dialog (or next/ui/modal) so global notifications stay above dialog backdrops.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // Boundary rule: src/next/ root files must never import legacy UI layers.
+    files: ["apps/client/src/next/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "nsh/base",
+              importNames: ["Dialog"],
+              message:
+                "Use Modal from src/next/ui/modal instead of nsh/base Dialog directly.",
+            },
+          ],
+          patterns: [
+            {
+              regex: "^\\.\\./(?:ui|navigation|pages|components)(?:/.*)?$",
+              message:
+                "src/next/ must not import legacy UI (ui/, navigation/, pages/, components/). Extract pure logic to src/shared/ instead.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // Boundary rule: src/next/<dir>/* must never import legacy UI layers (../../ui, etc.) or ../components.
+    files: ["apps/client/src/next/*/*.{ts,tsx}"],
+    ignores: ["apps/client/src/next/ui/modal.tsx"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "nsh/base",
+              importNames: ["Dialog"],
+              message:
+                "Use Modal from src/next/ui/modal instead of nsh/base Dialog directly.",
+            },
+          ],
+          patterns: [
+            {
+              regex:
+                "^(?:\\.\\./){2,}(?:ui|navigation|pages|components)(?:/.*)?$",
+              message:
+                "src/next/ must not import legacy UI (ui/, navigation/, pages/, components/). Extract pure logic to src/shared/ instead.",
+            },
+            {
+              regex: "^\\.\\./components(?:/.*)?$",
+              message:
+                "src/next/ must not import legacy components/. Extract pure logic to src/shared/ instead.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // Boundary rule: src/next/<dir>/<sub?>/* deeper files must never import legacy UI layers.
+    files: ["apps/client/src/next/*/*/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "nsh/base",
+              importNames: ["Dialog"],
+              message:
+                "Use Modal from src/next/ui/modal instead of nsh/base Dialog directly.",
+            },
+          ],
+          patterns: [
+            {
+              regex:
+                "^(?:\\.\\./){3,}(?:ui|navigation|pages|components)(?:/.*)?$",
+              message:
+                "src/next/ must not import legacy UI (ui/, navigation/, pages/, components/). Extract pure logic to src/shared/ instead.",
+            },
+            {
+              regex: "^(?:\\.\\./)+components(?:/.*)?$",
+              message:
+                "src/next/ must not import legacy components/. Extract pure logic to src/shared/ instead.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // Allow src/next/ui/modal.tsx to wrap nsh/base Dialog while still blocking legacy UI imports.
+    files: ["apps/client/src/next/ui/modal.tsx"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              regex:
+                "^(?:\\.\\./){2,}(?:ui|navigation|pages|components)(?:/.*)?$",
+              message:
+                "src/next/ must not import legacy UI (ui/, navigation/, pages/, components/). Extract pure logic to src/shared/ instead.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // Boundary rule: legacy UI layers must never import from src/next/.
+    files: [
+      "apps/client/src/ui/**/*.{ts,tsx}",
+      "apps/client/src/navigation/**/*.{ts,tsx}",
+      "apps/client/src/pages/**/*.{ts,tsx}",
+      "apps/client/src/components/**/*.{ts,tsx}",
+    ],
     ignores: ["apps/client/src/ui/dialog.tsx"],
     rules: {
       "no-restricted-imports": [
@@ -103,6 +244,64 @@ export default antfu(
                 "Use NativeDialog (or Modal) from ui/dialog so global notifications stay above dialog backdrops.",
             },
           ],
+          patterns: [
+            {
+              regex: "(?:^|/)next(?:/.*)?$",
+              message:
+                "Legacy UI (ui/, navigation/, pages/, components/) must not import from src/next/.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // Boundary rule: src/ui/dialog.tsx also must not import from src/next/.
+    files: ["apps/client/src/ui/dialog.tsx"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              regex: "(?:^|/)next(?:/.*)?$",
+              message:
+                "Legacy UI (ui/, navigation/, pages/, components/) must not import from src/next/.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // Boundary rule: src/shared/ must be pure non-UI TypeScript with no UI layer imports.
+    files: ["apps/client/src/shared/**/*.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              regex:
+                "^(?:\\.\\./)+(?:ui|navigation|pages|components|next)(?:/.*)?$",
+              message:
+                "src/shared/ must not import any UI layer (ui/, navigation/, pages/, components/, next/).",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // Boundary rule: src/shared/ must not contain .tsx files.
+    files: ["apps/client/src/shared/**/*.tsx"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "Program",
+          message:
+            "src/shared/ must contain only pure .ts modules and must not contain .tsx files.",
         },
       ],
     },

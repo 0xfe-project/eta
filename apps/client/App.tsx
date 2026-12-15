@@ -1,5 +1,10 @@
 import type { Layout } from "./src/components";
+import type {
+  OnboardingFlow,
+  OnboardingStep,
+} from "./src/pages/onboarding/record";
 import type { HostAddress } from "./src/services/host";
+import type { Theme, UiVersion } from "./src/shared/appearance-types";
 import { parseConnectLink } from "@eta/client-contracts/connect-link";
 import { desktopTooOld, MIN_DESKTOP } from "@eta/client-contracts/desktop";
 import {
@@ -16,6 +21,7 @@ import {
   View,
   windowSize,
 } from "nsh";
+import { EtaQueryProvider } from "./src/api/eta-query";
 import { createAppearancePreferences } from "./src/app/appearance-preferences";
 import { ClientUpdateNotice } from "./src/app/client-update-notice";
 import { ClientUpdateScreen } from "./src/app/client-update-screen";
@@ -47,10 +53,22 @@ import {
   completeAppFonts,
   loadAppFonts,
 } from "./src/components/fonts/app-fonts";
+import { useModels } from "./src/components/model-select";
 import { NotificationHost } from "./src/components/notifications";
 import { settled } from "./src/components/pending";
 import { control, icon, space } from "./src/components/tokens";
 import { createLanguagePreference, LanguageSettings, uiText } from "./src/i18n";
+import {
+  NextClientUpdateNotice,
+  NextDesktopCompatibilityNotice,
+} from "./src/next/navigation/client-update-notice";
+import {
+  NextClientUpdateScreen,
+  NextHostRestartScreen,
+} from "./src/next/navigation/update-screens";
+import { NextWorkspaceSkeleton } from "./src/next/navigation/workspace-skeleton";
+import { NextLocalFileViewer, NextNotificationHost } from "./src/next/ui";
+import { NextWorkspace } from "./src/next/workspace";
 import { resumeComposerOutbox } from "./src/pages/chat/composer-draft";
 import { LocalFileViewer } from "./src/pages/chat/files/local-viewer";
 import { Connection, WorkspaceSkeleton } from "./src/pages/connection";
@@ -60,6 +78,13 @@ import {
   isDesktopPlatform,
   startLocalHost,
 } from "./src/pages/connection/local-host";
+import { Onboard } from "./src/pages/onboarding";
+import {
+  fullOnboarding,
+  onboardingSteps,
+  readOnboarded,
+  saveOnboarded,
+} from "./src/pages/onboarding/record";
 import {
   requestedTemplate,
   takeTemplateFromPage,
@@ -75,6 +100,7 @@ import {
   createHost,
   defaultAddress,
   Host,
+  useHost,
 } from "./src/services/host";
 import { createLocalFiles, LocalFiles } from "./src/services/local-files";
 import { createPictureMode, PictureModes } from "./src/services/picture-mode";
@@ -83,6 +109,8 @@ import {
   ProcessDetails,
 } from "./src/services/process-detail";
 import { createNotificationPreference } from "./src/services/system-notifications";
+import { isNextUiActive } from "./src/shared/appearance-types";
+import { link, workspaceLocation } from "./src/shared/routes";
 
 function pairingAddress(
   url: string | null | undefined,
@@ -95,6 +123,94 @@ function pairingAddress(
   } catch {
     return undefined;
   }
+}
+
+function AppOnboarding(props: {
+  layout: Layout;
+  theme: Theme;
+  onTheme: (mode: Theme) => void;
+  uiVersion: UiVersion;
+  onUiVersion: (version: UiVersion) => void;
+}) {
+  const host = useHost();
+  const models = useModels();
+  const start = workspaceLocation();
+  const phone = () => props.layout === "phone";
+  const availableSteps = () =>
+    onboardingSteps.filter((step) => step !== "appearance" || !phone());
+  const setup = signal<OnboardingFlow | undefined>(
+    start.page === "onboard"
+      ? { ...fullOnboarding, steps: availableSteps() }
+      : undefined,
+  );
+  const onboarded = signal<OnboardingStep[] | undefined | null>(null);
+  void readOnboarded().then(onboarded.set);
+  let checkedSetup = false;
+  function leaveSetup() {
+    saveOnboarded();
+    setup.set(undefined);
+    link("chat");
+  }
+  if (platform.os === "web") {
+    cleanup(
+      UrlScheme.on("change", () => {
+        const next = workspaceLocation();
+        setup.set(
+          next.page === "onboard"
+            ? { ...fullOnboarding, steps: availableSteps() }
+            : undefined,
+        );
+      }),
+    );
+  }
+  effect(() => {
+    const record = onboarded();
+    const providers = host.section("providers", "config");
+    if (
+      !checkedSetup &&
+      record !== null &&
+      providers &&
+      host.state().targets.agents &&
+      (!host.can("llm.refresh") || host.state().targets.llm) &&
+      host.state().status === "open"
+    ) {
+      checkedSetup = true;
+      const agentsSetUp =
+        host.people().length > 0 ||
+        host.conversations().some((item) => item.kind === "group");
+      const steps = availableSteps();
+      const missing: Record<OnboardingStep, boolean> = {
+        appearance: !phone(),
+        model: !models().length,
+        agents: !agentsSetUp,
+      };
+      const handled = record ?? (agentsSetUp ? onboardingSteps : []);
+      const pending = steps.filter(
+        (step) => !handled.includes(step) && missing[step],
+      );
+      if (start.page === "chat" && !phone() && pending.length)
+        setup.set({
+          steps: pending,
+          welcome: pending.length === steps.length,
+        });
+    }
+  });
+  return (
+    <If when={setup()}>
+      {(flow) => (
+        <Onboard
+          phone={phone()}
+          steps={flow().steps}
+          welcome={flow().welcome}
+          uiVersion={props.uiVersion}
+          onUiVersion={props.onUiVersion}
+          theme={props.theme}
+          onTheme={props.onTheme}
+          onClose={leaveSetup}
+        />
+      )}
+    </If>
+  );
 }
 
 function App() {
@@ -116,12 +232,16 @@ function App() {
     chatRail,
     paletteId,
     flavor,
+    uiVersion,
+    iconVariant,
     changeTheme,
     changePalette,
     changeFlavor,
     changeFonts,
     changeChatWidth,
     changeChatRail,
+    changeUiVersion,
+    changeIconVariant,
   } = createAppearancePreferences();
   const layout = (): Layout =>
     windowSize().width < 600
@@ -346,143 +466,260 @@ function App() {
     settled: workspaceSettled(),
   });
   const c = () => palette(colorScheme(), paletteId(), flavor());
+  const nextDesktopUi = () =>
+    isNextUiActive({
+      layout: layout(),
+      os: platform.os,
+      uiVersion: uiVersion(),
+    });
   return (
     <LanguageSettings.Provider value={language}>
       <ElementPicking.Provider value={elementPicker}>
         <Host.Provider value={host}>
-          <SavedHosts.Provider value={savedHosts}>
-            <PictureModes.Provider value={pictureMode}>
-              <ProcessDetails.Provider value={processDetail}>
-                <AttachmentFiles.Provider value={attachmentFiles}>
-                  <LocalFiles.Provider value={localFiles}>
-                    <Palette.Provider value={c}>
-                      <Fonts.Provider value={fonts}>
-                        <Screen.Provider value={layout}>
-                          <SafeArea
-                            testID="app-safe-area"
-                            style={{ backgroundColor: c().canvas }}
-                          >
-                            <If
-                              when={showsWorkspace(gate())}
-                              else={
+          <EtaQueryProvider host={host}>
+            <SavedHosts.Provider value={savedHosts}>
+              <PictureModes.Provider value={pictureMode}>
+                <ProcessDetails.Provider value={processDetail}>
+                  <AttachmentFiles.Provider value={attachmentFiles}>
+                    <LocalFiles.Provider value={localFiles}>
+                      <Palette.Provider value={c}>
+                        <Fonts.Provider value={fonts}>
+                          <Screen.Provider value={layout}>
+                            <SafeArea
+                              testID="app-safe-area"
+                              style={{ backgroundColor: c().canvas }}
+                            >
+                              <If
+                                when={showsWorkspace(gate())}
+                                else={
+                                  <If
+                                    when={
+                                      loadingWebWorkspace() ||
+                                      !workspaceSettled()
+                                    }
+                                    else={
+                                      <Connection
+                                        initial={
+                                          offeredAddress() ??
+                                          (canReturnToWorkspace(gate())
+                                            ? null
+                                            : host.address())
+                                        }
+                                        layout={layout()}
+                                        resuming={startingLocal()}
+                                        openingWeb={openingWeb()}
+                                        choosingHost={forcedConnect()}
+                                        activeOrigin={host.address()?.origin}
+                                        activeConnected={
+                                          host.hasConnected() &&
+                                          host.state().status === "open"
+                                        }
+                                        backdrop={
+                                          nextDesktopUi() ? (
+                                            <NextWorkspaceSkeleton backdrop />
+                                          ) : undefined
+                                        }
+                                        onCancel={
+                                          canReturnToWorkspace(gate())
+                                            ? cancelConnection
+                                            : undefined
+                                        }
+                                        onConnect={connect}
+                                      />
+                                    }
+                                  >
+                                    <Revealed>
+                                      <If
+                                        when={nextDesktopUi()}
+                                        else={
+                                          <WorkspaceSkeleton
+                                            layout={layout()}
+                                          />
+                                        }
+                                      >
+                                        <NextWorkspaceSkeleton />
+                                      </If>
+                                    </Revealed>
+                                  </If>
+                                }
+                              >
                                 <If
-                                  when={
-                                    loadingWebWorkspace() || !workspaceSettled()
-                                  }
+                                  when={nextDesktopUi()}
                                   else={
-                                    <Connection
-                                      initial={
-                                        offeredAddress() ??
-                                        (canReturnToWorkspace(gate())
-                                          ? null
-                                          : host.address())
-                                      }
+                                    <Workspace
                                       layout={layout()}
-                                      resuming={startingLocal()}
-                                      openingWeb={openingWeb()}
-                                      choosingHost={forcedConnect()}
-                                      activeOrigin={host.address()?.origin}
-                                      activeConnected={
-                                        host.hasConnected() &&
-                                        host.state().status === "open"
+                                      theme={theme()}
+                                      onTheme={changeTheme}
+                                      paletteId={paletteId()}
+                                      onPalette={changePalette}
+                                      flavor={flavor()}
+                                      onFlavor={changeFlavor}
+                                      chatWidth={chatWidth()}
+                                      onChatWidth={changeChatWidth}
+                                      chatRail={chatRail()}
+                                      onChatRail={changeChatRail}
+                                      onFonts={changeFonts}
+                                      uiVersion={uiVersion()}
+                                      onUiVersion={changeUiVersion}
+                                      notifications={{
+                                        enabled: () => notifications.enabled(),
+                                        changeEnabled:
+                                          notifications.changeEnabled,
+                                      }}
+                                      onConnect={openConnection}
+                                      onSwitchHost={switchHost}
+                                      phoneSetupDismissedFor={dismissedPhoneSetup()}
+                                      onDismissPhoneSetup={(origin) =>
+                                        dismissedPhoneSetup.set(origin)
                                       }
-                                      onCancel={
-                                        canReturnToWorkspace(gate())
-                                          ? cancelConnection
-                                          : undefined
-                                      }
-                                      onConnect={connect}
+                                      onboardingManaged
                                     />
                                   }
                                 >
-                                  <Revealed>
-                                    <WorkspaceSkeleton layout={layout()} />
-                                  </Revealed>
+                                  <NextWorkspace
+                                    layout={layout()}
+                                    theme={theme()}
+                                    onTheme={changeTheme}
+                                    paletteId={paletteId()}
+                                    onPalette={changePalette}
+                                    flavor={flavor()}
+                                    onFlavor={changeFlavor}
+                                    chatWidth={chatWidth()}
+                                    onChatWidth={changeChatWidth}
+                                    chatRail={chatRail()}
+                                    onChatRail={changeChatRail}
+                                    onFonts={changeFonts}
+                                    uiVersion={uiVersion()}
+                                    onUiVersion={changeUiVersion}
+                                    iconVariant={iconVariant()}
+                                    onIconVariant={changeIconVariant}
+                                    notifications={{
+                                      enabled: () => notifications.enabled(),
+                                      changeEnabled:
+                                        notifications.changeEnabled,
+                                    }}
+                                    onConnect={openConnection}
+                                    onSwitchHost={switchHost}
+                                    phoneSetupDismissedFor={dismissedPhoneSetup()}
+                                    onDismissPhoneSetup={(origin) =>
+                                      dismissedPhoneSetup.set(origin)
+                                    }
+                                    updateNoticeManaged
+                                  />
                                 </If>
-                              }
-                            >
-                              <Workspace
-                                layout={layout()}
-                                theme={theme()}
-                                onTheme={changeTheme}
-                                paletteId={paletteId()}
-                                onPalette={changePalette}
-                                flavor={flavor()}
-                                onFlavor={changeFlavor}
-                                chatWidth={chatWidth()}
-                                onChatWidth={changeChatWidth}
-                                chatRail={chatRail()}
-                                onChatRail={changeChatRail}
-                                onFonts={changeFonts}
-                                notifications={{
-                                  enabled: () => notifications.enabled(),
-                                  changeEnabled: notifications.changeEnabled,
-                                }}
-                                onConnect={openConnection}
-                                onSwitchHost={switchHost}
-                                phoneSetupDismissedFor={dismissedPhoneSetup()}
-                                onDismissPhoneSetup={(origin) =>
-                                  dismissedPhoneSetup.set(origin)
-                                }
-                              />
-                            </If>
-                            <If when={!forcedConnect()}>
-                              <HostRestartScreen onConnect={openConnection} />
-                            </If>
-                            <ClientUpdateScreen />
-                            <If
-                              when={
-                                isDesktopPlatform &&
-                                host.hasConnected() &&
-                                !dismissCompatibility() &&
-                                desktopTooOld(applicationVersion)
-                              }
-                            >
-                              <View
-                                role="alert"
-                                style={{
-                                  ...row,
-                                  flexShrink: 0,
-                                  minHeight: space[40],
-                                  paddingLeft: space[16],
-                                  paddingRight: space[4],
-                                  borderTopWidth: 1,
-                                  borderColor: c().border,
-                                  backgroundColor: c().canvas,
-                                  gap: space[8],
-                                }}
-                              >
-                                <Label style={{ flex: 1 }}>
-                                  {uiText("thisHostNeedsTheEtaDesktop", {
-                                    MIN_DESKTOP,
-                                    applicationVersion,
-                                  })}
-                                </Label>
-                                <Button
-                                  label={uiText("dismissCompatibilityWarning")}
-                                  icon="close"
-                                  iconOnly
-                                  size={control.lg}
-                                  iconSize={icon.md}
-                                  tone="ghost"
-                                  onPress={() => dismissCompatibility.set(true)}
+                                <AppOnboarding
+                                  layout={layout()}
+                                  theme={theme()}
+                                  onTheme={changeTheme}
+                                  uiVersion={uiVersion()}
+                                  onUiVersion={changeUiVersion}
                                 />
-                              </View>
+                              </If>
+                              <If when={!forcedConnect()}>
+                                <If
+                                  when={nextDesktopUi()}
+                                  else={
+                                    <HostRestartScreen
+                                      onConnect={openConnection}
+                                    />
+                                  }
+                                >
+                                  <NextHostRestartScreen
+                                    onConnect={openConnection}
+                                  />
+                                </If>
+                              </If>
+                              <If
+                                when={nextDesktopUi()}
+                                else={<ClientUpdateScreen />}
+                              >
+                                <NextClientUpdateScreen />
+                              </If>
+                              <If
+                                when={
+                                  isDesktopPlatform &&
+                                  host.hasConnected() &&
+                                  !dismissCompatibility() &&
+                                  desktopTooOld(applicationVersion)
+                                }
+                              >
+                                <If
+                                  when={nextDesktopUi()}
+                                  else={
+                                    <View
+                                      role="alert"
+                                      style={{
+                                        ...row,
+                                        flexShrink: 0,
+                                        minHeight: space[40],
+                                        paddingLeft: space[16],
+                                        paddingRight: space[4],
+                                        borderTopWidth: 1,
+                                        borderColor: c().border,
+                                        backgroundColor: c().canvas,
+                                        gap: space[8],
+                                      }}
+                                    >
+                                      <Label style={{ flex: 1 }}>
+                                        {uiText("thisHostNeedsTheEtaDesktop", {
+                                          MIN_DESKTOP,
+                                          applicationVersion,
+                                        })}
+                                      </Label>
+                                      <Button
+                                        label={uiText(
+                                          "dismissCompatibilityWarning",
+                                        )}
+                                        icon="close"
+                                        iconOnly
+                                        size={control.lg}
+                                        iconSize={icon.md}
+                                        tone="ghost"
+                                        onPress={() =>
+                                          dismissCompatibility.set(true)
+                                        }
+                                      />
+                                    </View>
+                                  }
+                                >
+                                  <NextDesktopCompatibilityNotice
+                                    applicationVersion={applicationVersion}
+                                    onDismiss={() =>
+                                      dismissCompatibility.set(true)
+                                    }
+                                  />
+                                </If>
+                              </If>
+                              <If
+                                when={nextDesktopUi()}
+                                else={<ClientUpdateNotice />}
+                              >
+                                <NextClientUpdateNotice />
+                              </If>
+                            </SafeArea>
+                            <If
+                              when={nextDesktopUi()}
+                              else={<NotificationHost />}
+                            >
+                              <NextNotificationHost />
                             </If>
-                            <ClientUpdateNotice />
-                          </SafeArea>
-                          <NotificationHost />
-                          <ElementPickerOverlay />
-                          {attachmentFiles.writer()}
-                          <LocalFileViewer layout={layout()} />
-                        </Screen.Provider>
-                      </Fonts.Provider>
-                    </Palette.Provider>
-                  </LocalFiles.Provider>
-                </AttachmentFiles.Provider>
-              </ProcessDetails.Provider>
-            </PictureModes.Provider>
-          </SavedHosts.Provider>
+                            <ElementPickerOverlay />
+                            {attachmentFiles.writer()}
+                            <If
+                              when={nextDesktopUi()}
+                              else={<LocalFileViewer layout={layout()} />}
+                            >
+                              <NextLocalFileViewer />
+                            </If>
+                          </Screen.Provider>
+                        </Fonts.Provider>
+                      </Palette.Provider>
+                    </LocalFiles.Provider>
+                  </AttachmentFiles.Provider>
+                </ProcessDetails.Provider>
+              </PictureModes.Provider>
+            </SavedHosts.Provider>
+          </EtaQueryProvider>
         </Host.Provider>
       </ElementPicking.Provider>
     </LanguageSettings.Provider>

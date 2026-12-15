@@ -31,6 +31,9 @@ export function Tooltip(props: {
   align?: "start" | "center" | "end";
   offset?: number;
   margin?: number;
+  /** Set to open it yourself, as a touch screen needs (it never watches the pointer there). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   style?: ViewStyle;
   children?: JSX.Element;
 }) {
@@ -42,6 +45,8 @@ export function Tooltip(props: {
       align={props.align ?? "center"}
       offset={props.offset ?? space[4]}
       margin={props.margin ?? space[8]}
+      open={props.open}
+      onOpenChange={(event) => props.onOpenChange?.(event.open)}
       style={{
         padding: space[8],
         borderWidth: 1,

@@ -43,7 +43,13 @@ describe("what a session installs", () => {
       models: fakeModels([]) as never,
     });
     expect(registered(session).sort()).toEqual(
-      ["create_step", "get_step", "list_steps", "update_step"].sort(),
+      [
+        "create_step",
+        "delete_step",
+        "get_step",
+        "list_steps",
+        "update_step",
+      ].sort(),
     );
     expect(session.tools).toEqual(registered(session));
     // What the model may call is exactly what was installed.
@@ -243,6 +249,37 @@ describe("the journal and the toolset", () => {
     expect(again.config.activeToolNames).toEqual(["list_steps"]);
     expect(warnings.join(" ")).toContain("removed tools dropped");
     expect(warnings.join(" ")).not.toContain("not installed");
+    await again.kernel.dispose();
+    again.stop();
+  });
+
+  it("drops a pin to web_fetch so legacy journals survive its removal", async () => {
+    const storage = new MemoryStorage();
+    const first = await openSession({
+      storage,
+      models: fakeModels([]) as never,
+    });
+    first.kernel.config.update({
+      activeToolNames: ["list_steps", "web_fetch"],
+    });
+    await first.journaling.flush();
+    await first.kernel.dispose();
+    first.stop();
+
+    const warnings: string[] = [];
+    const again = await openSession({
+      storage,
+      models: fakeModels([stopTurn("ok")]) as never,
+      kernel: { warn: (message) => warnings.push(message) },
+    });
+    expect(again.config.activeToolNames).toEqual(["list_steps"]);
+    expect(warnings.join(" ")).toContain("removed tools dropped");
+    expect(warnings.join(" ")).toContain("web_fetch");
+    expect(warnings.join(" ")).not.toContain("not installed");
+
+    again.kernel.inject(userMsg("go"));
+    const outcome = await again.runner.run();
+    expect(outcome).toMatchObject({ status: "completed", turns: 1 });
     await again.kernel.dispose();
     again.stop();
   });

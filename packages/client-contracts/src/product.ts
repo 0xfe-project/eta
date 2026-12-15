@@ -13,6 +13,7 @@
  * section and not every conversation.
  */
 import type { CallFrame } from "@eta/client-wire-proto";
+import type { PendingView } from "./background";
 import type { ThinkingLevel } from "./data";
 import type { DaemonInstall } from "./link";
 import type { SearchArgs, SearchResult } from "./search";
@@ -159,6 +160,11 @@ export interface MemberView {
   status: MemberStatus;
   /** The one reply currently running in this conversation, when it can be stopped individually. */
   activeReplyId?: string;
+  /**
+   * The work its session's runtime runs in the background, when there is any. It does not make the
+   * member busy: with no reply in flight it is `idle` and takes messages. Absent from older hosts.
+   */
+  pending?: PendingView;
 }
 
 /** One row of the conversation list. */
@@ -192,7 +198,6 @@ export interface ConversationInfo {
   projectId: string;
   kind: ConversationKind;
   name: string;
-  decided: string;
   archived: boolean;
   /** A member, or null for none (see `ConversationSummary.stewardId`). */
   stewardId: string | null;
@@ -1140,6 +1145,7 @@ export const CONVERSATION_ACTIONS = [
   "attach",
   "unattach",
   "attachment",
+  "resetContext",
   "search",
 ] as const;
 export type ConversationAction = (typeof CONVERSATION_ACTIONS)[number];
@@ -1163,7 +1169,6 @@ export interface ConversationArgs {
   update: {
     conversationId: string;
     name?: string;
-    decided?: string;
     archived?: boolean;
   };
   /** One agent, or several at once (all join or none do); never both fields. */
@@ -1228,6 +1233,8 @@ export interface ConversationArgs {
   unattach: { conversationId: string; attachmentId: string };
   /** Reads a sent image attachment of the conversation, to show it in the transcript. */
   attachment: { conversationId: string; attachmentId: string };
+  /** Drops the conversation's active model context so the next turn starts fresh. */
+  resetContext: { conversationId: string };
   /** One reply (`messageId`), or every reply in flight in the conversation. */
   stop: { conversationId: string; messageId?: string };
   /** Moves the user's read mark forward to `seq` (never back, never past the newest row). */
@@ -1317,6 +1324,7 @@ export interface ConversationResults {
   attach: { attachment: AttachmentView | null };
   unattach: { removed: boolean };
   attachment: { contentType: string; data: string };
+  resetContext: { cleared: number };
 }
 export type ConversationCall = {
   [A in ConversationAction]: Omit<CallFrame, "target" | "action" | "args"> & {

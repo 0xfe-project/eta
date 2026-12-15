@@ -5,7 +5,7 @@
  * only call in that group's members. Every test is a real host with scripted models.
  */
 import type { BoardTaskDetail } from "@eta/client-contracts";
-import type { Request } from "./support/models";
+import type { Answer, Request } from "./support/models";
 import type { World } from "./support/world";
 import { describe, expect, it } from "vitest";
 import { until } from "./support/client";
@@ -44,16 +44,34 @@ const comments = (w: World, taskId: string) =>
 
 /**
  * Ada executes and reports at once; Bea, mentioned, answers with `comment_task` (or, with
- * `silent`, only says it). Cy is an agent outside the group.
+ * `silent`, only says it). By default her answer is for the user and wakes nobody (`wake: false`);
+ * `answer` changes what she passes. Dan is a third member of the group; Cy is an agent outside it.
+ * `ada` scripts the executor's turns before the default ones.
  */
-async function room(options: { silent?: boolean } = {}) {
+async function room(
+  options: {
+    silent?: boolean;
+    answer?: Record<string, unknown>;
+    ada?: (request: Request) => Answer | undefined;
+  } = {},
+) {
   const { models, requests } = scriptedModels((request) => {
     if (!onTask(request)) return say("ok");
     if (request.agent === "Bea") {
       if (options.silent === true || request.lastRole === "toolResult")
         return say("Use the border variable.");
-      return call("comment_task", { body: "Use the border variable." });
+      return call("comment_task", {
+        body: "Use the border variable.",
+        wake: false,
+        ...options.answer,
+      });
     }
+    if (request.agent === "Dan")
+      return request.lastRole === "toolResult"
+        ? say("checked")
+        : call("comment_task", { body: "Checked it.", wake: false });
+    const scripted = options.ada?.(request);
+    if (scripted !== undefined) return scripted;
     return request.lastRole === "toolResult"
       ? say("finished")
       : call("finish_task", { summary: "Done." });
@@ -62,8 +80,9 @@ async function room(options: { silent?: boolean } = {}) {
   const ada = await w.agent("Ada");
   const bea = await w.agent("Bea");
   const cy = await w.agent("Cy");
+  const dan = await w.agent("Dan");
   const project = await w.project();
-  const group = await w.group(project.id, [ada.id, bea.id], "ui");
+  const group = await w.group(project.id, [ada.id, bea.id, dan.id], "ui");
   await w.watch(group.id);
   const task: BoardTaskDetail = w.host.product.board.create(
     {
@@ -81,8 +100,16 @@ async function room(options: { silent?: boolean } = {}) {
       ended(w, task.id) &&
       w.host.product.board.detail(task.id)?.status === "in_review",
   );
-  return { w, ada, bea, cy, task, requests };
+  return { w, ada, bea, cy, dan, task, requests };
 }
+
+/** The comment with this body, as the board keeps it. */
+const entry = (w: World, taskId: string, body: string) =>
+  w.host.product.board
+    .activity(taskId)
+    .find((item) => item.kind === "comment" && item.body === body);
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
 describe("a mention on a task", () => {
   it("wakes the mentioned agent in a run of its own, which answers in the thread and leaves the task alone", async () => {
@@ -200,5 +227,132 @@ describe("a mention on a task", () => {
       expect.objectContaining({ body: "@Cy have a look" }),
     );
     expect(runsOf(r.w, r.task.id)).toHaveLength(1);
+  });
+});
+
+describe("comments as speech", () => {
+  it("an agent's @ wakes the mentioned agent, and not the executor", async () => {
+    // Bea, called in by the user, asks Dan with an @ in her answer.
+    const r = await room({
+      answer: { body: "@Dan can you check the contrast?", wake: undefined },
+    });
+    await r.w.client.call("tasks", "comment", {
+      taskId: r.task.id,
+      body: "@Bea how should dark mode look?",
+      mentions: [r.bea.id],
+    });
+    await until(
+      () => runsOf(r.w, r.task.id).length === 3 && ended(r.w, r.task.id),
+    );
+    await settle();
+    expect(runsOf(r.w, r.task.id).map((run) => run.agent_id)).toEqual([
+      null,
+      r.bea.id,
+      r.dan.id,
+    ]);
+    expect(
+      entry(r.w, r.task.id, "@Dan can you check the contrast?")?.data,
+    ).toMatchObject({ mentions: [r.dan.id], wakes: [r.dan.id] });
+    const asked = r.requests.find((request) => request.agent === "Dan")!;
+    expect(asked.transcript[0]).toContain("A comment from Bea on task #1");
+    // Dan's answer is said with wake: false: the executor is woken by none of it.
+    expect(comments(r.w, r.task.id)).toContainEqual({
+      by: r.dan.id,
+      body: "Checked it.",
+    });
+  });
+
+  it("the executor's @ calls an agent in, and its own comment wakes nobody", async () => {
+    const r = await room({
+      ada: (request) => {
+        if (request.lastRole === "user" && request.last.includes("ask Bea"))
+          return call("comment_task", { body: "@Bea is the border right?" });
+        if (request.lastRole === "toolResult" && request.last.includes("Bea"))
+          return call("comment_task", { body: "Still on it." });
+        if (
+          request.lastRole === "toolResult" &&
+          request.last.startsWith("Commented on #1.")
+        )
+          return call("finish_task", { summary: "Asked Bea." });
+        return undefined;
+      },
+    });
+    await r.w.client.call("tasks", "comment", {
+      taskId: r.task.id,
+      body: "ask Bea about the border",
+    });
+    await until(
+      () => runsOf(r.w, r.task.id).length === 3 && ended(r.w, r.task.id),
+    );
+    await settle();
+    const told = r.requests
+      .filter((request) => request.agent === "Ada")
+      .map((request) => request.last);
+    expect(told).toContain("Commented on #1. It goes to Bea.");
+    expect(told).toContain("Commented on #1.");
+    // The user's comment woke Ada; hers woke Bea; "Still on it." woke nobody, Ada included.
+    expect(runsOf(r.w, r.task.id).map((run) => run.agent_id)).toEqual([
+      null,
+      null,
+      r.bea.id,
+    ]);
+    expect(entry(r.w, r.task.id, "Still on it.")?.data.wakes).toBeUndefined();
+    expect(
+      entry(r.w, r.task.id, "@Bea is the border right?")?.data,
+    ).toMatchObject({ mentions: [r.bea.id], wakes: [r.bea.id] });
+  });
+
+  it("an answer without @ goes to the executor: rework wakes it", async () => {
+    const r = await room({
+      answer: { body: "Redo the border.", wake: undefined },
+    });
+    await r.w.client.call("tasks", "comment", {
+      taskId: r.task.id,
+      body: "@Bea review this",
+      mentions: [r.bea.id],
+    });
+    await until(
+      () => runsOf(r.w, r.task.id).length === 3 && ended(r.w, r.task.id),
+    );
+    expect(runsOf(r.w, r.task.id).map((run) => run.agent_id)).toEqual([
+      null,
+      r.bea.id,
+      null,
+    ]);
+    expect(entry(r.w, r.task.id, "Redo the border.")?.data.wakes).toEqual([
+      r.ada.id,
+    ]);
+    expect(
+      r.requests.some(
+        (request) =>
+          request.agent === "Ada" &&
+          request.transcript.some((line) =>
+            line.includes("A comment from Bea on task #1:\n\nRedo the border."),
+          ),
+      ),
+    ).toBe(true);
+  });
+
+  it("wake: false records the comment and wakes nobody", async () => {
+    const r = await room();
+    await r.w.client.call("tasks", "comment", {
+      taskId: r.task.id,
+      body: "@Bea looks fine?",
+      mentions: [r.bea.id],
+    });
+    await until(
+      () => runsOf(r.w, r.task.id).length === 2 && ended(r.w, r.task.id),
+    );
+    await settle();
+    expect(runsOf(r.w, r.task.id)).toHaveLength(2);
+    const answer = entry(r.w, r.task.id, "Use the border variable.")!;
+    expect(answer.actor.agentId).toBe(r.bea.id);
+    expect(answer.data.wakes).toBeUndefined();
+    const result = r.requests.find(
+      (request) => request.agent === "Bea" && request.lastRole === "toolResult",
+    )!;
+    expect(result.last).toBe(
+      "Your answer is in the thread of #1. It wakes nobody: you passed wake: false.",
+    );
   });
 });

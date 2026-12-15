@@ -1,4 +1,5 @@
 import type {
+  BoardTaskDetail,
   BoardTaskView,
   TaskActor,
   TaskArchivedFilter,
@@ -150,7 +151,27 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
     return task.id;
   };
   // The board's tasks with their usage in brief, read in one pass for the whole list.
-  const listed = (tasks: BoardTaskView[]): BoardTaskView[] => {
+  /** A task with what its parked run waits on (background work or an external watch). */
+  const withRuntimeState = <T extends BoardTaskView>(task: T): T => {
+    const pending = runner.pendingOf(task.id);
+    const activeWatch = runner.activeWatchOf(task.id);
+    if (pending === undefined && activeWatch === undefined) return task;
+    return {
+      ...task,
+      ...(pending === undefined ? {} : { pending }),
+      ...(activeWatch === undefined ? {} : { activeWatch }),
+    };
+  };
+  const detailOf = (id: string): BoardTaskDetail | undefined => {
+    const detail = board.detail(id);
+    if (detail === undefined) return undefined;
+    const watchDetail = runner.watchDetailOf(id);
+    return withRuntimeState(
+      watchDetail === undefined ? detail : { ...detail, watchDetail },
+    );
+  };
+  const listed = (all: BoardTaskView[]): BoardTaskView[] => {
+    const tasks = all.map(withRuntimeState);
     if (usage === undefined) return tasks;
     const { own, withSubtasks } = usage.briefs();
     return tasks.map((task) => ({
@@ -172,7 +193,7 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
         targets.set(
           id,
           publish(wire, `tasks.${id}`, {
-            task: () => board.detail(id)!,
+            task: () => detailOf(id)!,
             activity: () => board.activity(id),
             ...(usage === undefined
               ? {}
@@ -193,6 +214,7 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
           {
             list: () => listed(board.list()),
             archived: () => listed(board.list({ archived: "only" })),
+            drafts: () => board.pendingDrafts(),
             settings: () => boardSettings(settings),
           },
           { eager: true },
@@ -269,6 +291,22 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
           return { result: { settings: saved } };
         }),
 
+        // A run parked on background work, or that work moving: the card and the page say so.
+        runner.onPending((taskId) => {
+          wire.pushNow("tasks");
+          if (targets.has(taskId)) wire.pushNow(`tasks.${taskId}`);
+        }),
+
+        // An external wait created, updated, or ended: the card and the page say so.
+        runner.onWatch((taskId) => {
+          wire.pushNow("tasks");
+          if (targets.has(taskId)) wire.pushNow(`tasks.${taskId}`);
+        }),
+
+        board.onDraftsChange(() => {
+          wire.pushNow("tasks");
+        }),
+
         board.onChange(({ taskId, kind }) => {
           if (kind === "created") add(taskId);
           if (kind === "removed") {
@@ -285,8 +323,24 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
             args.string("taskId"),
             fieldsOf(args),
             USER,
+            {
+              start: args.optionalBoolean("start"),
+              stopRun: args.optionalBoolean("stopRun"),
+            },
           );
           return { result: { task } };
+        }),
+
+        wire.handle("tasks", "moveAnswer", (call) => {
+          const args = new Args(call);
+          return {
+            result: {
+              answer: board.moveAnswer(
+                args.string("taskId"),
+                args.string("status"),
+              ),
+            },
+          };
         }),
 
         wire.handle("tasks", "comment", (call) => {
@@ -300,8 +354,22 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
                 clientId: args.optionalString("clientId"),
                 mentions: args.strings("mentions"),
                 attachments: args.strings("attachments"),
+                wake: args.optionalBoolean("wake"),
               },
             ),
+          };
+        }),
+
+        // Whom a draft comment of the user would wake, for the composer to say before it is sent.
+        wire.handle("tasks", "commentRoute", (call) => {
+          const args = new Args(call);
+          return {
+            result: {
+              route: board.routeComment(args.string("taskId"), USER, {
+                mentions: args.strings("mentions"),
+                wake: args.optionalBoolean("wake"),
+              }),
+            },
           };
         }),
 
@@ -369,6 +437,12 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
               ),
             },
           };
+        }),
+
+        wire.handle("tasks", "cancelWatch", (call) => {
+          const taskId = new Args(call).string("taskId");
+          runner.cancelWatch(taskId);
+          return { result: { task: detailOf(taskId)! } };
         }),
 
         wire.handle("tasks", "rerun", (call) => {

@@ -51,3 +51,27 @@ test("the task page's rail is held to 240–480, 280 by default, and widens as i
   expect(draggedPaneWidth("task", 280, 500)).toBe(240);
   expect(draggedPaneWidth("task", 280, -500)).toBe(480);
 });
+
+test("nextPanel is held to 260–720, 292 by default, widens on left drag, narrows on right drag, and parses stored widths", () => {
+  expect(paneLimits.nextPanel).toEqual({
+    min: 260,
+    max: 720,
+    fallback: 292,
+  });
+  expect(clampPaneWidth("nextPanel", 100)).toBe(260);
+  expect(clampPaneWidth("nextPanel", 276.4)).toBe(276);
+  expect(clampPaneWidth("nextPanel", 9999)).toBe(720);
+  expect(clampPaneWidth("nextPanel", Number.NaN)).toBe(292);
+  expect(clampPaneWidth("nextPanel", Number.POSITIVE_INFINITY)).toBe(292);
+  expect(parsePaneWidth("nextPanel", "268")).toBe(268);
+  expect(parsePaneWidth("nextPanel", "180")).toBe(260);
+  expect(parsePaneWidth("nextPanel", "900")).toBe(720);
+  expect(parsePaneWidth("nextPanel", "wide")).toBeUndefined();
+  expect(parsePaneWidth("nextPanel", "")).toBeUndefined();
+  expect(parsePaneWidth("nextPanel", null)).toBeUndefined();
+  expect(parsePaneWidth("nextPanel", undefined)).toBeUndefined();
+  expect(draggedPaneWidth("nextPanel", 292, -80)).toBe(372);
+  expect(draggedPaneWidth("nextPanel", 292, 20)).toBe(272);
+  expect(draggedPaneWidth("nextPanel", 292, 200)).toBe(260);
+  expect(draggedPaneWidth("nextPanel", 292, -600)).toBe(720);
+});
