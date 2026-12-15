@@ -312,7 +312,7 @@ export function NextTaskTimeline(props: {
                 }),
               )
             }
-            hoverStyle={{ backgroundColor: c().selectedSoft }}
+            hoverStyle={nextElevation(c()).cardStyle}
             focusVisibleStyle={focusRing(c())}
             style={{
               ...row,
@@ -368,15 +368,16 @@ export function NextTaskTimeline(props: {
           accessibilityLabel={label()}
           accessibilityState={{ expanded: open() }}
           onPress={() => open.set(!open())}
-          hoverStyle={{ backgroundColor: c().selectedSoft }}
+          hoverStyle={{ backgroundColor: c().selected }}
           focusVisibleStyle={focusRing(c())}
           style={{
             ...row,
             gap: space[4],
             alignSelf: "flex-start",
             paddingVertical: space[2],
-            paddingHorizontal: space[4],
-            borderRadius: radius.sm,
+            paddingHorizontal: space[8],
+            borderRadius: radius.pill,
+            ...nextElevation(c()).surfaceStyle,
             cursor: "pointer",
           }}
         >

@@ -56,6 +56,7 @@ function formatBgElapsed(ms: number): string {
 export function NextTaskLiveRunStrip(props: {
   task: BoardTaskDetail;
   executorName: string;
+  compact?: boolean;
 }) {
   const host = useHost();
   const c = colors();
@@ -102,10 +103,12 @@ export function NextTaskLiveRunStrip(props: {
                 testID={`next-task-live-run-${line().run.id}`}
                 style={{
                   ...row,
-                  minHeight: control.sm,
-                  gap: space[8],
+                  minHeight: props.compact ? undefined : control.sm,
+                  gap: props.compact ? space[4] : space[8],
                   paddingVertical: space[4],
-                  paddingHorizontal: space[12],
+                  paddingHorizontal: props.compact ? space[8] : space[12],
+                  borderRadius: props.compact ? radius.md : 0,
+                  backgroundColor: props.compact ? c().blueFill : "transparent",
                   flexShrink: 0,
                 }}
               >
@@ -113,13 +116,14 @@ export function NextTaskLiveRunStrip(props: {
                   style={{
                     width: liveDotSize,
                     height: liveDotSize,
-                    borderRadius: radius.sm,
+                    borderRadius: radius.pill,
                     backgroundColor: c().blue,
                     flexShrink: 0,
                   }}
                 />
                 <NextText
                   variant="caption"
+                  tone={props.compact ? "blue" : "ink"}
                   weight={weight.strong}
                   lines={1}
                   style={{ flexShrink: 1, minWidth: 0 }}
@@ -133,7 +137,7 @@ export function NextTaskLiveRunStrip(props: {
                 </NextText>
                 <NextText
                   variant="caption"
-                  tone="muted"
+                  tone={props.compact ? "blue" : "muted"}
                   mono
                   lines={1}
                   style={{ flex: 1, minWidth: 0 }}
@@ -145,7 +149,11 @@ export function NextTaskLiveRunStrip(props: {
                   role="button"
                   accessibilityLabel={`${uiText("executionLog")} · ${runAgentName(line().run)}`}
                   onPress={() => inspecting.set(line().run)}
-                  hoverStyle={{ backgroundColor: c().selectedSoft }}
+                  hoverStyle={{
+                    backgroundColor: props.compact
+                      ? c().selected
+                      : c().selectedSoft,
+                  }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
                     paddingVertical: space[2],
@@ -155,7 +163,11 @@ export function NextTaskLiveRunStrip(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="caption" tone="mutedInk">
+                  <NextText
+                    variant="caption"
+                    tone={props.compact ? "blue" : "mutedInk"}
+                    weight={props.compact ? weight.medium : weight.regular}
+                  >
                     {uiText("executionLog")}
                   </NextText>
                 </View>
