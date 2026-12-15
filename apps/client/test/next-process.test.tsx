@@ -66,6 +66,19 @@ test("NextProcessWindow renders live steps, collapse/expand, brief vs detailed m
   expect(app.texts()).toContain("read_file");
   expect(app.texts()).toContain("bash");
 
+  // Trajectory steps render in a single continuous hairline-divided container with zero vertical gap
+  expect(app.shows("id:next-process-steps")).toBe(true);
+  const stepThinking = app.layout("id:next-modal-step-thinking")!;
+  const stepTool1 = app.layout("id:next-modal-step-done-tool-1")!;
+  const stepTool2 = app.layout("id:next-modal-step-done-tool-2")!;
+  const stepAnswer = app.layout("id:next-modal-step-answer")!;
+  expect(stepTool1.y - (stepThinking.y + stepThinking.height)).toBe(0);
+  expect(stepTool2.y - (stepTool1.y + stepTool1.height)).toBe(0);
+  expect(stepAnswer.y - (stepTool2.y + stepTool2.height)).toBe(0);
+  const tool1Header = app.layout("id:next-modal-tool-done-tool-1")!;
+  const tool2Header = app.layout("id:next-modal-tool-done-tool-2")!;
+  expect(tool2Header.y - (tool1Header.y + tool1Header.height)).toBe(1);
+
   // Expand tool args + output in modal
   await app.press("id:next-modal-tool-done-tool-1");
   await app.waitFor("text:export function NextMessageStream() {}");
@@ -73,6 +86,16 @@ test("NextProcessWindow renders live steps, collapse/expand, brief vs detailed m
   // Expand thinking in modal
   await app.press("id:next-modal-thinking-thinking");
   await app.waitFor("text:Looked at config.json.");
+
+  const expandedThinking = app.layout("id:next-modal-step-thinking")!;
+  const expandedTool1 = app.layout("id:next-modal-step-done-tool-1")!;
+  const expandedTool2 = app.layout("id:next-modal-step-done-tool-2")!;
+  const expandedAnswer = app.layout("id:next-modal-step-answer")!;
+  expect(expandedTool1.y - (expandedThinking.y + expandedThinking.height)).toBe(
+    0,
+  );
+  expect(expandedTool2.y - (expandedTool1.y + expandedTool1.height)).toBe(0);
+  expect(expandedAnswer.y - (expandedTool2.y + expandedTool2.height)).toBe(0);
 
   const expandedBox = app.layout("id:next-process-modal")!;
   expect(expandedBox.width).toBe(956);
@@ -113,6 +136,9 @@ test("NextProcessModal maintains fixed desktop RunPanel dimensions across 1-step
   const longBox = app.layout("id:next-process-modal")!;
   expect(longBox.width).toBe(960);
   expect(longBox.height).toBe(700);
+  const longStep1 = app.layout("id:next-modal-step-long-tool-1")!;
+  const longStep2 = app.layout("id:next-modal-step-long-tool-2")!;
+  expect(longStep2.y - (longStep1.y + longStep1.height)).toBe(0);
 
   await app.press("id:next-modal-tool-long-tool-1");
   await app.waitFor("text:export const step1 = 1;");
