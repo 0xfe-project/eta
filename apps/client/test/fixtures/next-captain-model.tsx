@@ -1,11 +1,20 @@
 import type { AgentView, LlmModel } from "@eta/client-contracts";
-import { mount, signal, Text, UrlScheme, View } from "nsh";
+import { colorScheme, mount, signal, Text, UrlScheme, View } from "nsh";
 import {
   NextRightSidebar,
   type NextRightTab,
 } from "../../src/next/pages/chat/right-sidebar";
+import {
+  defaultFilters,
+  type ArtifactFilters,
+} from "../../src/pages/chat/artifacts/filter";
+import {
+  ConversationPanel,
+  type PanelTab,
+} from "../../src/pages/chat/conversation-panel";
 import { createHost, Host } from "../../src/services/host";
 import { palette, Palette } from "../../src/shared/theme";
+import { sizes } from "../../src/shared/tokens";
 
 const at = new Date(2026, 0, 2, 9, 0).getTime();
 
@@ -52,8 +61,12 @@ const models: LlmModel[] = [
 ];
 
 function Fixture() {
-  const captainChat = !UrlScheme.url()?.includes("group");
+  const url = UrlScheme.url() ?? "";
+  const legacy = url.includes("legacy");
+  const captainChat = legacy || !url.includes("group");
   const tab = signal<NextRightTab>("members");
+  const panelTab = signal<PanelTab>("Context");
+  const artifactFilters = signal<ArtifactFilters>(defaultFilters);
   const saved = signal("");
   const host = createHost();
   host.state.update((state) => ({
@@ -85,27 +98,59 @@ function Fixture() {
 
   return (
     <Host.Provider value={host}>
-      <Palette.Provider value={() => palette("light")}>
+      <Palette.Provider
+        value={() => palette(colorScheme() === "dark" ? "dark" : "light")}
+      >
         <View style={{ width: 1280, height: 800, flexDirection: "row" }}>
           <Text testID="captain-set-model">{saved()}</Text>
           <View style={{ flex: 1 }} />
-          <NextRightSidebar
-            tab={tab()}
-            onTabChange={tab.set}
-            captain={captainChat}
-            conversationId={captainChat ? "captain" : "group"}
-            conversationName={captainChat ? "Captain" : "Website redesign"}
-            isGroup={!captainChat}
-            archived={false}
-            members={[]}
-            tasks={[]}
-            artifacts={[]}
-            dockedTaskId=""
-            onSelectTask={() => {}}
-            onCreateTask={() => {}}
-            onOpenArtifact={() => {}}
-            onOpenCaptain={() => {}}
-          />
+          {legacy ? (
+            <View
+              testID="legacy-captain-panel"
+              style={{ width: sizes.panel, height: 800 }}
+            >
+              <ConversationPanel
+                id="captain"
+                layout="desktop"
+                captain
+                drawer={false}
+                tab={panelTab}
+                artifactFilters={artifactFilters}
+                members={[]}
+                group={false}
+                memberSteps=""
+                onToggleSteps={() => {}}
+                onInspect={() => {}}
+                onInvite={() => {}}
+                onRemove={() => {}}
+                onTask={() => {}}
+                onRelatedTask={() => {}}
+                onCloseTask={() => {}}
+                onCloseDrawer={() => {}}
+                onRoutines={() => {}}
+                onArtifact={() => {}}
+                reloadArtifacts={() => {}}
+              />
+            </View>
+          ) : (
+            <NextRightSidebar
+              tab={tab()}
+              onTabChange={tab.set}
+              captain={captainChat}
+              conversationId={captainChat ? "captain" : "group"}
+              conversationName={captainChat ? "Captain" : "Website redesign"}
+              isGroup={!captainChat}
+              archived={false}
+              members={[]}
+              tasks={[]}
+              artifacts={[]}
+              dockedTaskId=""
+              onSelectTask={() => {}}
+              onCreateTask={() => {}}
+              onOpenArtifact={() => {}}
+              onOpenCaptain={() => {}}
+            />
+          )}
         </View>
       </Palette.Provider>
     </Host.Provider>

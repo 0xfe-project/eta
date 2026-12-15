@@ -10,7 +10,11 @@ import {
   Label,
   row,
 } from "../components";
-import { ModelSelect, useModels } from "../components/model-select";
+import {
+  ModelSelect,
+  selectTriggerStyles,
+  useModels,
+} from "../components/model-select";
 import { border, space } from "../components/tokens";
 import { uiText } from "../i18n";
 import { useHost } from "../services/host";
@@ -136,6 +140,10 @@ export function CaptainModelControls() {
       <ActionMenu
         label={uiText("thinkingLevel")}
         value={shownThinking() ?? uiText("modelDefault")}
+        truncateValue
+        caretTone="muted"
+        triggerStyle={selectTriggerStyles(c()).style}
+        triggerHoverStyle={selectTriggerStyles(c()).hoverStyle}
       >
         <ActionItem
           label={uiText("modelDefault")}
