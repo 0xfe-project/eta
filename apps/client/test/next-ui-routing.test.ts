@@ -14,20 +14,26 @@ test("Next UI activates only on desktop layout with non-mobile OS and uiVersion 
   expect(
     isNextUiActive({ layout: "desktop", os: "windows", uiVersion: "next" }),
   ).toBe(true);
-});
-
-test("Legacy UI stays active when uiVersion is 'legacy' or on phone/tablet/mobile OS", () => {
-  expect(
-    isNextUiActive({ layout: "desktop", os: "web", uiVersion: "legacy" }),
-  ).toBe(false);
   expect(
     isNextUiActive({ layout: "tablet", os: "web", uiVersion: "next" }),
+  ).toBe(true);
+  expect(
+    isNextUiActive({ layout: "tablet", os: "macos", uiVersion: "next" }),
+  ).toBe(true);
+});
+
+test("Legacy UI stays active when uiVersion is 'legacy' or on phone or mobile OS", () => {
+  expect(
+    isNextUiActive({ layout: "desktop", os: "web", uiVersion: "legacy" }),
   ).toBe(false);
   expect(
     isNextUiActive({ layout: "phone", os: "web", uiVersion: "next" }),
   ).toBe(false);
   expect(
     isNextUiActive({ layout: "desktop", os: "ios", uiVersion: "next" }),
+  ).toBe(false);
+  expect(
+    isNextUiActive({ layout: "tablet", os: "ios", uiVersion: "next" }),
   ).toBe(false);
   expect(
     isNextUiActive({ layout: "desktop", os: "android", uiVersion: "next" }),

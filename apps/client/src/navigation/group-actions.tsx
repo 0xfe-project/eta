@@ -10,11 +10,14 @@ import { ActionItem, Button, Label, Modal, row } from "../components";
 import { FieldDialog } from "../components/field-dialog";
 import { MenuFrame } from "../components/menu";
 import { colors } from "../components/theme";
-import { showToast } from "../components/toast";
 import { control, shadow, space, weight } from "../components/tokens";
 import { uiText } from "../i18n";
 import { useHost } from "../services/host";
 import { problemText } from "../services/problem-text";
+import {
+  archiveGroupAhead,
+  runningReplies,
+} from "../shared/conversation-actions";
 
 const menuWidth = 188;
 /** The group's name atop the phone's action sheet. */
@@ -156,16 +159,6 @@ export function RenameGroup(props: {
       onClose={props.onClose}
     />
   );
-}
-
-/** Replies that have not ended yet: archiving only marks the group, so they go on. */
-function runningReplies(group: ConversationSummary) {
-  return group.participants.filter(
-    (member) =>
-      member.status === "queued" ||
-      member.status === "working" ||
-      member.status === "waiting_for_input",
-  ).length;
 }
 
 export function ArchiveGroup(props: {
@@ -372,31 +365,4 @@ export function ResetGroupContext(props: {
       </View>
     </Modal>
   );
-}
-
-/** Archives a group ahead of the host: it leaves the sidebar at once, and a toast can bring it back. */
-function archiveGroupAhead(host: ReturnType<typeof useHost>, id: string) {
-  const update = (archived: boolean) =>
-    host.optimistic(id, { archived }, () =>
-      host.call("conversations", "update", { conversationId: id, archived }),
-    );
-  const archived = update(true);
-  archived.catch((problem: unknown) =>
-    showToast({
-      title: uiText("groupArchiveFailed"),
-      body: problem instanceof Error ? problem.message : String(problem),
-      tone: "red",
-      action: {
-        label: uiText("retry"),
-        onPress: () => archiveGroupAhead(host, id),
-      },
-    }),
-  );
-  showToast({
-    title: uiText("groupArchivedToast"),
-    action: {
-      label: uiText("undo"),
-      onPress: () => void archived.then(() => update(false)).catch(() => {}),
-    },
-  });
 }

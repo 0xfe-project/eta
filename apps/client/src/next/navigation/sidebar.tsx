@@ -69,6 +69,11 @@ import {
   WinkfoldAvatar,
   WinkfoldAvatarStack,
 } from "../ui";
+import {
+  NextArchiveGroupModal,
+  NextRenameGroupModal,
+  NextResetGroupContextModal,
+} from "./group-actions";
 import { NextHostSwitcher } from "./host-switcher";
 
 // design-value: collapsed desktop rail width for NextSidebar
@@ -112,10 +117,17 @@ interface SidebarDragState {
 }
 
 interface WebContextMenuState {
+  testID: string;
   at: Point;
+  note?: string;
   items: ReadonlyArray<
     | { type: "separator" }
-    | { label: string; disabled?: boolean; onSelect: () => void }
+    | {
+        label: string;
+        disabled?: boolean;
+        tone?: "red";
+        onSelect: () => void;
+      }
   >;
 }
 
@@ -506,6 +518,7 @@ function GroupChatRow(props: {
   group: ConversationSummary;
   active: boolean;
   onPress: () => void;
+  onContextMenu?: (e: ContextMenuEvent) => void;
 }) {
   const c = colors();
   const host = useHost();
@@ -527,6 +540,7 @@ function GroupChatRow(props: {
       accessibilityLabel={props.group.name}
       accessibilityState={{ selected: props.active }}
       onPress={props.onPress}
+      onContextMenu={props.onContextMenu}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
       hoverStyle={
@@ -583,6 +597,7 @@ function CollapsedGroupRow(props: {
   group: ConversationSummary;
   active: boolean;
   onPress: () => void;
+  onContextMenu?: (e: ContextMenuEvent) => void;
 }) {
   const c = colors();
   const host = useHost();
@@ -601,6 +616,7 @@ function CollapsedGroupRow(props: {
       accessibilityLabel={props.group.name}
       accessibilityState={{ selected: props.active }}
       onPress={props.onPress}
+      onContextMenu={props.onContextMenu}
       hoverStyle={
         props.active ? undefined : { backgroundColor: el().cardHover }
       }
@@ -642,6 +658,7 @@ export function NextSidebar(props: {
   onToggleCollapse: () => void;
   onNavigate: (page: Page) => void;
   onSelectConversation: (id: string) => void;
+  onArchived?: (id: string) => void;
   onCreateGroup?: () => void;
   onSearch?: () => void;
   onSwitchHost?: (address: HostAddress) => void;
@@ -657,6 +674,9 @@ export function NextSidebar(props: {
   );
   const dragState = signal<SidebarDragState | null>(null);
   const webMenu = signal<WebContextMenuState | null>(null);
+  const renamingGroup = signal<ConversationSummary | undefined>(undefined);
+  const resettingGroup = signal<ConversationSummary | undefined>(undefined);
+  const archivingGroup = signal<ConversationSummary | undefined>(undefined);
   const el = () => nextElevation(c());
 
   const pinnedFrames = new Map<SidebarUtilityNavId, Bounds>();
@@ -822,14 +842,25 @@ export function NextSidebar(props: {
   }
 
   function openContextMenu(
+    testID: string,
     items: WebContextMenuState["items"],
     at: Point,
+    note?: string,
   ): void {
     if (desktopAvailable) {
-      void Menu.popup(items as readonly MenuItem[], at);
+      const desktopItems: MenuItem[] = items.map((entry) =>
+        "type" in entry
+          ? entry
+          : {
+              label: entry.label,
+              disabled: entry.disabled,
+              onSelect: entry.onSelect,
+            },
+      );
+      void Menu.popup(desktopItems, at);
       return;
     }
-    webMenu.set({ at, items });
+    webMenu.set({ testID, at, items, note });
   }
 
   function handleNavItemContextMenu(
@@ -864,7 +895,7 @@ export function NextSidebar(props: {
         },
       },
     ];
-    openContextMenu(items, e.pagePosition);
+    openContextMenu("next-nav-context-menu", items, e.pagePosition);
   }
 
   function handleMoreContextMenu(e: ContextMenuEvent) {
@@ -877,7 +908,45 @@ export function NextSidebar(props: {
         },
       },
     ];
-    openContextMenu(items, e.pagePosition);
+    openContextMenu("next-nav-context-menu", items, e.pagePosition);
+  }
+
+  function handleGroupContextMenu(
+    group: ConversationSummary,
+    e: ContextMenuEvent,
+  ) {
+    const editable = host.can("conversations.update");
+    const items: WebContextMenuState["items"] = [
+      {
+        label: uiText("renameGroupMenu"),
+        disabled: !editable,
+        onSelect: () => {
+          renamingGroup.set(group);
+        },
+      },
+      {
+        label: uiText("resetContextMenu"),
+        disabled: !editable,
+        onSelect: () => {
+          resettingGroup.set(group);
+        },
+      },
+      { type: "separator" },
+      {
+        label: uiText("archiveGroupMenu"),
+        disabled: !editable,
+        tone: "red",
+        onSelect: () => {
+          archivingGroup.set(group);
+        },
+      },
+    ];
+    openContextMenu(
+      "next-conv-context-menu",
+      items,
+      e.pagePosition,
+      editable ? undefined : uiText("groupsReadOnly"),
+    );
   }
 
   return (
@@ -1141,6 +1210,7 @@ export function NextSidebar(props: {
                         props.selectedConversation === group().id
                       }
                       onPress={() => props.onSelectConversation(group().id)}
+                      onContextMenu={(e) => handleGroupContextMenu(group(), e)}
                     />
                   )}
                 </Each>
@@ -1231,6 +1301,7 @@ export function NextSidebar(props: {
                       props.selectedConversation === group().id
                     }
                     onPress={() => props.onSelectConversation(group().id)}
+                    onContextMenu={(e) => handleGroupContextMenu(group(), e)}
                   />
                 )}
               </Each>
@@ -1310,7 +1381,7 @@ export function NextSidebar(props: {
             onCancel={() => webMenu.set(null)}
           >
             <View
-              testID="next-nav-context-menu"
+              testID={menu().testID}
               style={{
                 padding: space[4],
                 borderRadius: radius.md,
@@ -1356,7 +1427,13 @@ export function NextSidebar(props: {
                     >
                       <NextText
                         variant="small"
-                        tone={item.disabled ? "muted" : "ink"}
+                        tone={
+                          item.disabled
+                            ? "muted"
+                            : item.tone === "red"
+                              ? "red"
+                              : "ink"
+                        }
                       >
                         {item.label}
                       </NextText>
@@ -1364,8 +1441,48 @@ export function NextSidebar(props: {
                   );
                 }}
               </Each>
+              <If when={menu().note}>
+                {(note) => (
+                  <NextText
+                    variant="caption"
+                    tone="muted"
+                    style={{
+                      paddingVertical: space[4],
+                      paddingHorizontal: space[8],
+                    }}
+                  >
+                    {note()}
+                  </NextText>
+                )}
+              </If>
             </View>
           </Overlay>
+        )}
+      </If>
+
+      <If when={renamingGroup()}>
+        {(group) => (
+          <NextRenameGroupModal
+            group={group()}
+            onClose={() => renamingGroup.set(undefined)}
+          />
+        )}
+      </If>
+      <If when={resettingGroup()}>
+        {(group) => (
+          <NextResetGroupContextModal
+            group={group()}
+            onClose={() => resettingGroup.set(undefined)}
+          />
+        )}
+      </If>
+      <If when={archivingGroup()}>
+        {(group) => (
+          <NextArchiveGroupModal
+            group={group()}
+            onArchived={(id) => props.onArchived?.(id)}
+            onClose={() => archivingGroup.set(undefined)}
+          />
         )}
       </If>
     </View>

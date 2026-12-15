@@ -1,11 +1,11 @@
-// Writes src/pages/templates/catalog.ts, the agent templates the client offers, from the role
+// Writes src/shared/templates/catalog.ts, the agent templates the client offers, from the role
 // cards of unicodef1wn/grokbot-field-notes (MIT) at one pinned commit. Run it again with a new
 // commit to take their changes: `bun run templates [--from <checkout>]`. What a card
-// holds and what is kept of it: `parseRoleCard` (src/pages/templates/role-card.ts).
+// holds and what is kept of it: `parseRoleCard` (src/shared/templates/role-card.ts).
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import process from "node:process";
-import { parseRoleCard } from "../src/pages/templates/role-card";
+import { parseRoleCard } from "../src/shared/templates/role-card";
 
 const repo = "unicodef1wn/grokbot-field-notes";
 const commit = "02780c04ef5f412b28573bce6f82afd15d195d1f";
@@ -14,7 +14,7 @@ const out = resolve(
   import.meta.dir,
   "..",
   "src",
-  "pages",
+  "shared",
   "templates",
   "catalog.ts",
 );

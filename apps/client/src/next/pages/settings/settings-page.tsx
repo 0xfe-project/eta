@@ -77,6 +77,7 @@ export interface NextSettingsPageProps {
   onConnect: () => void;
   onSwitchHost?: (address: HostAddress) => void;
   onNavigatePlugins?: () => void;
+  onTemplates?: () => void;
   updatesOverride?: Omit<UpdatesSectionProps, "onConnect">;
   onBack: () => void;
 }
@@ -293,7 +294,7 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
               />
             </If>
             <If when={activeSection() === "agents"}>
-              <AgentsSection />
+              <AgentsSection onTemplates={props.onTemplates} />
             </If>
             <If when={activeSection() === "models"}>
               <ModelServicesSection />

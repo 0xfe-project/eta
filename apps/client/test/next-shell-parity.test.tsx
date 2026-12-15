@@ -56,6 +56,7 @@ test("NextWorkspace fixes duplicate Captain card, supports Cmd+K quick switcher,
   await app.waitFor("id:next-search-row-task:task-42");
   await app.press("id:next-search-row-task:task-42");
   await app.waitFor("id:next-tasks-page");
+  await app.waitFor("id:next-search-palette", { state: "gone" });
 
   // Open via Cmd/Ctrl+K shortcut and dismiss via Escape
   await app.keyboard.press("mod+k");

@@ -24,6 +24,7 @@ export { NextSpinner } from "./spinner";
 export { TaskGlyph } from "./task-glyph";
 export { NextText } from "./text";
 export { TonalCard } from "./tonal-card";
+export { nextHintTooltip } from "./tooltip";
 export {
   CaptainBloomAvatar,
   WinkfoldAvatar,

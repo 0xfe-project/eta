@@ -1,0 +1,47 @@
+import type { JSX } from "nsh";
+import { Tooltip as BaseTooltip } from "nsh/base";
+import { colors, nextElevation } from "../../shared/theme";
+import { border, radius, space, weight } from "../../shared/tokens";
+import { NextText } from "./text";
+
+// design-value: subtle 250ms hover delay before showing icon tooltips
+const tooltipDelay = 250;
+
+/**
+ * Compact hover tooltip for Next UI icon-only controls and collapsed tab buttons.
+ * Returns `undefined` when `text` is empty so callers can pass `tooltip={nextHintTooltip(...)}`.
+ */
+export function nextHintTooltip(
+  text: string | undefined,
+  options?: {
+    placement?: "top" | "bottom" | "left" | "right";
+    align?: "start" | "center" | "end";
+    delay?: number;
+  },
+): JSX.Element | undefined {
+  if (!text) return undefined;
+  const c = colors();
+  const el = () => nextElevation(c());
+  return (
+    <BaseTooltip
+      delay={options?.delay ?? tooltipDelay}
+      placement={options?.placement ?? "bottom"}
+      align={options?.align ?? "center"}
+      offset={space[4]}
+      margin={space[8]}
+      style={{
+        ...el().popoverStyle,
+        borderRadius: radius.md,
+        borderWidth: border.hair,
+        borderColor: el().isDark ? el().popoverBorder : c().border,
+        paddingHorizontal: space[8],
+        paddingVertical: space[4],
+        pointerEvents: "none",
+      }}
+    >
+      <NextText variant="caption" tone="ink" weight={weight.medium} lines={1}>
+        {text}
+      </NextText>
+    </BaseTooltip>
+  );
+}

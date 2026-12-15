@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { avatarSeedFor } from "../src/pages/templates/gallery";
+import { avatarSeedFor } from "../src/shared/templates/gallery-helpers";
 
 // The template gallery: search and categories narrow the list, a template opens to what it does and
 // the instructions it gives, and Import makes the agent with its name in place of {NAME}, the

@@ -4,15 +4,13 @@ import type {
   PluginBundledAgentView,
   PluginView,
 } from "@eta/client-contracts";
-import type { ImportedBotDraft } from "../../src/pages/templates/local-import";
+import type { ImportedBotDraft } from "../../src/shared/templates/local-import";
 import { mount, signal, Storage, Text, View } from "nsh";
 import { Button } from "../../src/components";
 import { NotificationHost } from "../../src/components/notifications";
-import { openAgentChat } from "../../src/pages/templates/agent-chat";
-import {
-  pluginBundledAgentDraft,
-  TemplateGallery,
-} from "../../src/pages/templates/gallery";
+import { TemplateGallery } from "../../src/pages/templates/gallery";
+import { openAgentChat } from "../../src/shared/templates/agent-chat";
+import { pluginBundledAgentDraft } from "../../src/shared/templates/gallery-helpers";
 import { createHost, Host } from "../../src/services/host";
 
 const slackBundledAgent: PluginBundledAgentView = {

@@ -23,6 +23,7 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   expect(processBox.width).toBe(960);
   expect(processBox.height).toBe(700);
   await app.press("label:Close");
+  await app.waitFor("id:next-process-modal", { state: "gone" });
 
   // 3. Recipient selector bar works (no Everyone toggle)
   expect(app.texts()).not.toContain("所有人");
@@ -38,6 +39,7 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   expect(inspectBox.width).toBe(960);
   expect(inspectBox.height).toBe(700);
   await app.press("label:Close");
+  await app.waitFor("id:next-member-inspect-modal", { state: "gone" });
   await app.press("id:next-member-menu-neon");
   await app.waitFor("id:next-member-popover-neon");
   expect(app.texts()).toContain("停止");
@@ -46,6 +48,7 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   await app.waitFor("id:next-invite-agents-modal");
   await app.press("id:next-invite-candidate-fable");
   await app.press("label:Close");
+  await app.waitFor("id:next-invite-agents-modal", { state: "gone" });
 
   // 5. Tasks tab + Docked Detail
   await app.press("id:next-rtab-tasks");
@@ -87,6 +90,7 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   expect(frameBox.y + frameBox.height).toBe(previewBox.y + previewBox.height);
   expect(frameBox.height).toBeGreaterThan(680);
   await app.press("label:Close");
+  await app.waitFor("id:next-artifact-preview-modal", { state: "gone" });
 
   // 7. Files tab IDE tree + Unified NextFilePreviewModal
   await app.press("id:next-rtab-files");
@@ -98,6 +102,7 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   await app.waitFor("id:next-file-source-viewer");
   expect(app.texts()).toContain("export function NextChatPage() {");
   await app.press("label:Close");
+  await app.waitFor("id:next-local-file-viewer", { state: "gone" });
 
   // 8. Terminal tab
   await app.press("id:next-rtab-terminal");

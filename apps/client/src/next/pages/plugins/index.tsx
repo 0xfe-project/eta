@@ -1,4 +1,8 @@
-import type { MarketCatalog, PluginView } from "@eta/client-contracts";
+import type {
+  MarketCatalog,
+  PluginBundledAgentView,
+  PluginView,
+} from "@eta/client-contracts";
 import { cleanup, effect, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { formatLocale, uiText, useText } from "../../../i18n";
@@ -42,7 +46,12 @@ const headerHeight = 44;
 const marketSearchWidth = 220;
 const marketSearchHeight = 26; // design-value: concept v73 .ln-search is 26px tall
 
-export function PluginsPage(props: { onSettings: () => void }) {
+export function PluginsPage(props: {
+  onSettings: () => void;
+  initialScene?: PluginScene;
+  initialPlugin?: string;
+  onImportAgent?: (pluginName: string, agent: PluginBundledAgentView) => void;
+}) {
   const host = useHost();
   const c = colors();
   const text = useText();
@@ -51,8 +60,26 @@ export function PluginsPage(props: { onSettings: () => void }) {
 
   follow(() => "plugins");
 
-  const scene = signal<PluginScene>("local");
-  const selectedPlugin = signal("");
+  const scene = signal<PluginScene>(props.initialScene ?? "local");
+  const selectedPlugin = signal(props.initialPlugin ?? "");
+  let lastInitialScene = props.initialScene;
+  let lastInitialPlugin = props.initialPlugin;
+  effect(() => {
+    if (
+      props.initialScene !== undefined &&
+      props.initialScene !== lastInitialScene
+    ) {
+      lastInitialScene = props.initialScene;
+      scene.set(props.initialScene);
+    }
+    if (
+      props.initialPlugin !== undefined &&
+      props.initialPlugin !== lastInitialPlugin
+    ) {
+      lastInitialPlugin = props.initialPlugin;
+      selectedPlugin.set(props.initialPlugin);
+    }
+  });
   const marketQuery = signal("");
   const catalog = signal<MarketCatalog | undefined>(
     getCachedMarketCatalog(host),
@@ -342,6 +369,7 @@ export function PluginsPage(props: { onSettings: () => void }) {
           onSelect={selectedPlugin.set}
           onOpenMarket={() => scene.set("market")}
           onAddGit={() => addOpen.set(true)}
+          onImportAgent={props.onImportAgent}
         />
       </If>
 
