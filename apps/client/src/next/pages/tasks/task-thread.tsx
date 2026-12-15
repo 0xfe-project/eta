@@ -11,6 +11,7 @@ import { signal, Text, View } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
 import { isBrowserPickerModifier } from "../../../shared/browsers";
+import { resolveAgentAvatarSeed } from "../../../shared/etavatar";
 import { openArtifactInBrowser } from "../../../shared/preview-url";
 import {
   activityTarget,
@@ -82,7 +83,7 @@ export function NextTaskTimeline(props: {
 
   const actorSeed = (actor: TaskActor) =>
     actor.kind === "agent" && actor.agentId
-      ? actor.agentId
+      ? resolveAgentAvatarSeed(host, actor.agentId)
       : (props.fallbackSeed ?? "agent");
 
   const runOf = (entry: TaskActivityView) =>

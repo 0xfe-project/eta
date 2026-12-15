@@ -22,6 +22,7 @@ import {
 import { localizedText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import { drawDistinctAvatarSeed } from "../../../shared/etavatar";
 import { EditorRow } from "./editor-row";
 
 /** The avatar row's picker beside its label. */
@@ -32,9 +33,6 @@ const HISTORY = 8;
 /** Faces the large avatar passes over before it lands. */
 const FLICKS = 3;
 const settleEasing: Easing = [0.2, 0, 0, 1];
-
-/** The one source of faces: passing and landed alike. */
-const drawSeed = () => crypto.randomUUID().slice(0, 8);
 
 /** The seeds worn with `seed` worn now: first, once, the oldest past the last few gone. */
 const wearing = (seeds: readonly string[], seed: string): string[] =>
@@ -129,14 +127,14 @@ export function createAvatarDraw(agentId: string) {
   }
 
   function flick() {
-    passing.set(drawSeed());
+    passing.set(drawDistinctAvatarSeed(passing() ?? worn()));
     enter("flick");
   }
 
   function roll() {
     if (rolling()) return;
     if (reduceMotion()) {
-      wear(drawSeed(), "settle");
+      wear(drawDistinctAvatarSeed(worn()), "settle");
       return;
     }
     rolling.set(true);
@@ -147,7 +145,7 @@ export function createAvatarDraw(agentId: string) {
       at(frame * appMotion.avatarFlick, flick);
     at(FLICKS * appMotion.avatarFlick, () => {
       passing.set(null);
-      wear(drawSeed(), "settle");
+      wear(drawDistinctAvatarSeed(worn()), "settle");
     });
     at(FLICKS * appMotion.avatarFlick + appMotion.avatarSettle, () => {
       timers.length = 0;
@@ -216,6 +214,8 @@ export function AvatarRow(props: {
             id={draw.agentId}
             seed={draw.shown()}
             size={props.phone ? avatar.xl : avatar.lg}
+            frozen={false}
+            compact={false}
           />
         </View>
         <Button

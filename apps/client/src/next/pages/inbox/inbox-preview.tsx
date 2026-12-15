@@ -229,7 +229,7 @@ function InboxAvatar(props: { item: NextInboxItem; size: number }) {
   }
   return (
     <WinkfoldAvatar
-      seed={props.item.agentId}
+      id={props.item.agentId}
       size={props.size}
       shape={props.size <= avatar.sm ? "circle" : "rounded"}
     />

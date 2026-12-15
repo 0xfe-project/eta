@@ -212,7 +212,7 @@ export function NextTasksHeader(props: {
                     }}
                   >
                     <WinkfoldAvatar
-                      seed={aid()}
+                      id={aid()}
                       size={avatarBtnImgSize}
                       shape="circle"
                     />

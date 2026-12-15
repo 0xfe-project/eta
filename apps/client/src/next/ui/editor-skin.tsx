@@ -464,7 +464,7 @@ function NextSuggestionList(props: EditorSuggestionListProps) {
                     }
                   >
                     <WinkfoldAvatar
-                      seed={
+                      id={
                         (entry() as Extract<MenuItem, { kind: "member" }>)
                           .memberId
                       }

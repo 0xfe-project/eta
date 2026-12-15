@@ -261,7 +261,7 @@ function NextComposerBody(
                     }}
                   >
                     <WinkfoldAvatar
-                      seed={member().agentId}
+                      id={member().agentId}
                       size={recipientAvatarSize}
                       shape="circle"
                     />

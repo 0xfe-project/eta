@@ -356,7 +356,7 @@ export function CreateTaskModal(props: {
                       <If when={executorId()}>
                         {(aid) => (
                           <WinkfoldAvatar
-                            seed={aid()}
+                            id={aid()}
                             size={avatar.sm}
                             shape="circle"
                           />
@@ -401,7 +401,7 @@ export function CreateTaskModal(props: {
                         >
                           <View style={{ ...row, gap: space[8] }}>
                             <WinkfoldAvatar
-                              seed={ag().id}
+                              id={ag().id}
                               size={avatar.sm}
                               shape="circle"
                             />

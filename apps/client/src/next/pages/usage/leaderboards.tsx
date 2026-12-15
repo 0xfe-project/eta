@@ -111,7 +111,14 @@ export function UsageLeaderboards(props: {
                     }}
                   >
                     <WinkfoldAvatar
-                      seed={item().seed ?? item().label}
+                      id={
+                        item().key !== "__unassigned__" ? item().key : undefined
+                      }
+                      seed={
+                        item().key === "__unassigned__"
+                          ? "unassigned"
+                          : undefined
+                      }
                       size={avatar.sm}
                     />
                     <NextText

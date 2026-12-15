@@ -2,6 +2,14 @@
   "version": 2,
   "packages": [
     {
+      "name": "etavatar",
+      "version": "0.1.0",
+      "source": "git+https://github.com/0xfe-project/etavatar",
+      "commit": "c7861561eb85d8b14127a0ca3efd4aa466174c68",
+      "dir": "github.com/0xfe-project/etavatar/0.1.0",
+      "module": "etavatar"
+    },
+    {
       "name": "nsh-browsers",
       "version": "0.1.1",
       "source": "git+https://github.com/AkaraChen/nsh-browsers?tag=v0.1.1",

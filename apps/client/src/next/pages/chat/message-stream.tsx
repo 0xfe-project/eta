@@ -70,6 +70,10 @@ import {
   isSystemNotice,
   systemNoticeText,
 } from "../../../shared/chat-timeline";
+import {
+  resolveAgentAvatarSeed,
+  resolveCaptainAvatarSeed,
+} from "../../../shared/etavatar";
 import { indexInserts } from "../../../shared/insert-message";
 import { activeReply } from "../../../shared/member-status";
 import { messageTime } from "../../../shared/message-time";
@@ -657,8 +661,8 @@ function AgentMessageRow(props: {
     (props.message.author === "captain" ? "Captain" : text("nextAgent"));
   const avatarSeed = () =>
     props.message.author === "captain"
-      ? "captain"
-      : (props.message.agentId ?? senderName());
+      ? resolveCaptainAvatarSeed(host)
+      : resolveAgentAvatarSeed(host, props.message.agentId);
 
   const brief = () => processDetail.detail() === "brief";
   const active = () =>

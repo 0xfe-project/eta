@@ -91,9 +91,10 @@ test("with reduced motion a draw lands at once, no faces passing", async () => {
 test("a save that fails puts the old face back and says so", async () => {
   const app = await editing({ seeds: ["s2", "s1", "a1"], save: "fail" });
   await app.press("label:Draw another face");
-  expect(sent(app)).toBe("Sent: agents.update face0004");
+  // `face0004` hashes to the same (shape, color) as `s2`, so collision avoidance lands on `face0005`.
+  expect(sent(app)).toBe("Sent: agents.update face0005");
   expect(shows(app, "s2")).toBe(true);
-  expect(place(app, "face0004")).toBe(-1);
+  expect(place(app, "face0005")).toBe(-1);
   expect(recent(app, ["s2", "s1", "a1"])).toEqual(["s2", "s1", "a1"]);
   expect(marked(app, "s2")).toBe(true);
   expect(kept(app)).toBe("Kept: s2 s1 a1");

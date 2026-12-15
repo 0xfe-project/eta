@@ -1,7 +1,8 @@
-import { blobatar } from "blobatar";
-import { computed, Image, View } from "nsh";
+import type { LifecycleStateId } from "../shared/etavatar";
+import { View } from "nsh";
+import { EtavatarFace } from "../app/etavatar-face";
 import { Host } from "../services/host";
-import { faceFrame } from "./face-frame";
+import { resolveAgentAvatarSeed } from "../shared/etavatar";
 import { densityDefaults } from "./theme";
 
 /**
@@ -13,28 +14,23 @@ export function AgentFace(props: {
   id?: string | null;
   seed?: string;
   size?: number;
+  frozen?: boolean;
+  compact?: boolean;
+  state?: LifecycleStateId;
+  testID?: string;
 }) {
   const host = Host();
   const density = densityDefaults();
   const size = () => props.size ?? density().avatar;
-  const seed = () =>
-    props.seed ?? host?.agent(props.id)?.avatarSeed ?? props.id ?? "agent";
-  // Blobatar draws somewhere inside a 100x100 box; show the square around this
-  // face so it fills the avatar like the design's solid circle, whole.
-  const src = computed(() => {
-    const frame = faceFrame(seed());
-    return `data:image/svg+xml;utf8,${encodeURIComponent(
-      blobatar(seed()).replace(
-        'viewBox="0 0 100 100"',
-        `viewBox="${frame.x} ${frame.y} ${frame.size} ${frame.size}"`,
-      ),
-    )}`;
-  });
+  const seed = () => resolveAgentAvatarSeed(host, props.id, props.seed);
   return (
-    <Image
-      src={src()}
-      fadeDuration={0}
-      style={{ width: size(), height: size(), flexShrink: 0 }}
+    <EtavatarFace
+      testID={props.testID}
+      seed={seed()}
+      size={size()}
+      frozen={props.frozen ?? true}
+      compact={props.compact}
+      state={props.state}
     />
   );
 }

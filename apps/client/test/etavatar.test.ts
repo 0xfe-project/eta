@@ -1,0 +1,131 @@
+import type { AvatarHostLookup } from "../src/shared/etavatar";
+import { expect, test } from "nsh/test";
+import {
+  COLORS,
+  decodeAvatarSeed,
+  drawDistinctAvatarSeed,
+  encodeAvatarSeed,
+  RANDOM_COLORS,
+  resolveAgentAvatarSeed,
+  resolveCaptainAvatarSeed,
+  SHAPES,
+} from "../src/shared/etavatar";
+
+test("exposes all 16 silhouettes and 9 colors with obsidian excluded from random draws", () => {
+  expect(SHAPES).toHaveLength(16);
+  expect(COLORS).toHaveLength(9);
+  expect(RANDOM_COLORS).toHaveLength(8);
+  expect(RANDOM_COLORS.some((color) => color.id === "obsidian")).toBe(false);
+});
+
+test("decodeAvatarSeed handles empty, v3, v1, v2, and invalid seeds", () => {
+  expect(decodeAvatarSeed()).toEqual({ shape: "claude", color: "coral" });
+  expect(decodeAvatarSeed(null)).toEqual({ shape: "claude", color: "coral" });
+  expect(decodeAvatarSeed("")).toEqual({ shape: "claude", color: "coral" });
+
+  expect(decodeAvatarSeed(encodeAvatarSeed("onigiri", "obsidian"))).toEqual({
+    shape: "onigiri",
+    color: "obsidian",
+  });
+  expect(decodeAvatarSeed("etavatar:v1:bear:mint")).toEqual({
+    shape: "bear",
+    color: "mint",
+  });
+  expect(decodeAvatarSeed("etavatar:v3:unknown:nope")).toEqual({
+    shape: "claude",
+    color: "coral",
+  });
+
+  const v2Expected = [
+    ["sunee", "claude"],
+    ["strobi", "circle"],
+    ["cloudee", "cloud"],
+    ["cubee", "squircle"],
+    ["citrus", "droplet"],
+    ["nova", "capsule"],
+    ["freddy", "bear"],
+    ["kirby", "pebble"],
+    ["onee", "onigiri"],
+  ] as const;
+  for (const [preset, shape] of v2Expected) {
+    expect(decodeAvatarSeed(`etavatar:v2:${preset}:sky`)).toEqual({
+      shape,
+      color: "sky",
+    });
+  }
+});
+
+test("decodeAvatarSeed hashes arbitrary strings deterministically and excludes obsidian", () => {
+  for (let i = 0; i < 240; i++) {
+    const seed = `agent-${i}-${i.toString(36)}`;
+    const first = decodeAvatarSeed(seed);
+    const second = decodeAvatarSeed(seed);
+    expect(first).toEqual(second);
+    expect(SHAPES.some((s) => s.id === first.shape)).toBe(true);
+    expect(RANDOM_COLORS.some((c) => c.id === first.color)).toBe(true);
+    expect(first.color).not.toBe("obsidian");
+  }
+});
+
+test("resolveAgentAvatarSeed and resolveCaptainAvatarSeed unify both UIs and ignore renames", () => {
+  let agentName = "Neon";
+  let agentSeed: string | null = "custom_seed-1";
+  let captainSeed: string | null = null;
+  let captainObj: { id: string; avatarSeed?: string | null } | undefined = {
+    id: "cap-01",
+    get avatarSeed() {
+      return captainSeed;
+    },
+  };
+
+  const host: AvatarHostLookup = {
+    agent: (id) =>
+      id === "agent-1"
+        ? {
+            id: "agent-1",
+            get name() {
+              return agentName;
+            },
+            get avatarSeed() {
+              return agentSeed;
+            },
+          }
+        : undefined,
+    captain: () => captainObj,
+  };
+
+  // Uses avatarSeed when set, unaffected by renaming the agent.
+  const initial = resolveAgentAvatarSeed(host, "agent-1");
+  expect(initial).toBe("custom_seed-1");
+  agentName = "Gold";
+  expect(resolveAgentAvatarSeed(host, "agent-1")).toBe("custom_seed-1");
+
+  // Explicit seed override bypasses host lookup (preserves history chips matching agent id).
+  expect(resolveAgentAvatarSeed(host, "agent-1", "agent-1")).toBe("agent-1");
+
+  // Falls back to id when avatarSeed is null, then to "agent".
+  agentSeed = null;
+  expect(resolveAgentAvatarSeed(host, "agent-1")).toBe("agent-1");
+  expect(resolveAgentAvatarSeed(host, "missing-id")).toBe("missing-id");
+  expect(resolveAgentAvatarSeed(host, null)).toBe("agent");
+  expect(resolveAgentAvatarSeed(undefined, "agent-2")).toBe("agent-2");
+
+  // Captain resolution across Minimalist and Colorful UIs.
+  expect(resolveCaptainAvatarSeed(host)).toBe("cap-01");
+  captainSeed = "captain-draw-9";
+  expect(resolveCaptainAvatarSeed(host)).toBe("captain-draw-9");
+  captainObj = undefined;
+  expect(resolveCaptainAvatarSeed(host)).toBe("captain");
+});
+
+test("drawDistinctAvatarSeed avoids visual (shape, color) collisions and keeps host-valid format", () => {
+  // Both `s2` and `face0004` decode to `claude:strawberry`, so the draw must skip to `face0005`.
+  const seq = ["face0004", "face0005"];
+  let idx = 0;
+  expect(drawDistinctAvatarSeed("s2", () => seq[idx++]!)).toBe("face0005");
+
+  const generated = drawDistinctAvatarSeed("a1");
+  expect(generated).toMatch(/^[\w-]{1,64}$/);
+  expect(generated).not.toBe("a1");
+  expect(decodeAvatarSeed(generated)).not.toEqual(decodeAvatarSeed("a1"));
+});

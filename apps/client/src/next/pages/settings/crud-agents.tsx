@@ -30,12 +30,14 @@ import {
   runtimeListFor,
   runtimeReasonOf,
 } from "../../../shared/agent-runtimes";
+import { drawDistinctAvatarSeed } from "../../../shared/etavatar";
 import {
   acpMachines,
   buildAgentPatch,
 } from "../../../shared/settings-builders";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
+  avatar,
   border,
   control,
   opacity,
@@ -274,11 +276,7 @@ export function AgentsSection() {
   }
 
   function drawNewAvatar() {
-    const next =
-      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-        ? crypto.randomUUID().slice(0, 8)
-        : Math.random().toString(36).slice(2, 10);
-    void wearAvatarSeed(next);
+    void wearAvatarSeed(drawDistinctAvatarSeed(wornAvatarSeed()));
   }
 
   function togglePlugin(pluginName: string) {
@@ -404,12 +402,7 @@ export function AgentsSection() {
                 <SetRow
                   testID={`next-agent-row-${ag().id}`}
                   divider={idx() > 0}
-                  leading={
-                    <WinkfoldAvatar
-                      seed={ag().avatarSeed || ag().id}
-                      size={avatarSize}
-                    />
-                  }
+                  leading={<WinkfoldAvatar id={ag().id} size={avatarSize} />}
                   title={ag().name}
                   description={`${machineNameOf(ag().machineId)} · ${ag().model || ag().runtime} · ${ag().plugins.length} ${lang() === "zh" ? "个插件" : "plugins"}`}
                   descriptionMono
@@ -828,46 +821,65 @@ export function AgentsSection() {
                     />
                   }
                 >
-                  <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
-                    <Each of={avatarHistory()} key={(seed) => seed}>
-                      {(seed) => {
-                        const active = () => wornAvatarSeed() === seed();
-                        return (
-                          <View
-                            role="button"
-                            accessibilityLabel={seed()}
-                            accessibilityState={{ selected: active() }}
-                            onPress={() => void wearAvatarSeed(seed())}
-                            focusVisibleStyle={focusRing(c())}
-                            style={{
-                              ...row,
-                              gap: space[8],
-                              paddingVertical: space[4],
-                              paddingHorizontal: space[8],
-                              borderRadius: radius.md,
-                              borderWidth: border.hair,
-                              borderColor: active() ? c().strong : c().border,
-                              backgroundColor: active()
-                                ? nextElevation(c()).cardActive
-                                : nextElevation(c()).card,
-                              cursor: "pointer",
-                            }}
-                          >
-                            <WinkfoldAvatar
-                              seed={seed()}
-                              size={avatarChipSize}
-                            />
-                            <NextText
-                              variant="caption"
-                              mono
-                              weight={weight.medium}
-                            >
-                              {seed().slice(0, 8)}
-                            </NextText>
-                          </View>
-                        );
+                  <View
+                    style={{ ...row, gap: space[12], alignItems: "center" }}
+                  >
+                    <WinkfoldAvatar
+                      testID={`next-agent-avatar-preview:${wornAvatarSeed()}`}
+                      seed={wornAvatarSeed()}
+                      size={avatar.xl}
+                      frozen={false}
+                      compact={false}
+                    />
+                    <View
+                      style={{
+                        ...row,
+                        flex: 1,
+                        minWidth: 0,
+                        gap: space[8],
+                        flexWrap: "wrap",
                       }}
-                    </Each>
+                    >
+                      <Each of={avatarHistory()} key={(seed) => seed}>
+                        {(seed) => {
+                          const active = () => wornAvatarSeed() === seed();
+                          return (
+                            <View
+                              role="button"
+                              accessibilityLabel={seed()}
+                              accessibilityState={{ selected: active() }}
+                              onPress={() => void wearAvatarSeed(seed())}
+                              focusVisibleStyle={focusRing(c())}
+                              style={{
+                                ...row,
+                                gap: space[8],
+                                paddingVertical: space[4],
+                                paddingHorizontal: space[8],
+                                borderRadius: radius.md,
+                                borderWidth: border.hair,
+                                borderColor: active() ? c().strong : c().border,
+                                backgroundColor: active()
+                                  ? nextElevation(c()).cardActive
+                                  : nextElevation(c()).card,
+                                cursor: "pointer",
+                              }}
+                            >
+                              <WinkfoldAvatar
+                                seed={seed()}
+                                size={avatarChipSize}
+                              />
+                              <NextText
+                                variant="caption"
+                                mono
+                                weight={weight.medium}
+                              >
+                                {seed().slice(0, 8)}
+                              </NextText>
+                            </View>
+                          );
+                        }}
+                      </Each>
+                    </View>
                   </View>
                 </SetFormField>
               </If>

@@ -8,6 +8,7 @@ import { useSubscription } from "../../../api/use-subscription";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
+import { resolveAgentAvatarSeed } from "../../../shared/etavatar";
 import {
   activeExternalWait,
   ALL_TASK_STATUSES,
@@ -501,7 +502,7 @@ export function NextTaskDetailPane(props: {
                 <If when={execId()}>
                   {(aid) => (
                     <WinkfoldAvatar
-                      seed={aid()}
+                      id={aid()}
                       size={avatar.sm}
                       shape="circle"
                     />
@@ -740,7 +741,7 @@ export function NextTaskDetailPane(props: {
                   entries={activity()}
                   runs={detail()?.runs ?? []}
                   createdBy={item().createdBy}
-                  fallbackSeed={execId() ?? "agent"}
+                  fallbackSeed={resolveAgentAvatarSeed(host, execId())}
                   onSelectTask={props.onSelectTask}
                   onPreviewArtifact={(art) => previewArtifact.set(art)}
                   onInspectRun={(run) => inspectingRun.set(run)}
@@ -805,7 +806,7 @@ export function NextTaskDetailPane(props: {
                     nextRunAt={nextAt()}
                     session={liveRun().sessionId}
                     senderName={senderName()}
-                    avatarSeed={aid()}
+                    avatarSeed={resolveAgentAvatarSeed(host, aid())}
                     onClose={() => inspectingRun.set(undefined)}
                   />
                 );

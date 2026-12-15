@@ -21,7 +21,6 @@
     "@eta/client-contracts": "*",
     "@trpc/client": "11.36.15",
     "@trpc/server": "11.36.15",
-    "blobatar": "2.7.0",
     "es-module-lexer": "2.3.2",
     "html2canvas-pro": "2.6.4",
     "jsqr": "^1.4.0",

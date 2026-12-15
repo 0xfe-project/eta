@@ -58,6 +58,7 @@ import { PictureModes } from "../../services/picture-mode";
 import { problemReason } from "../../services/problem-text";
 import { ProcessDetails } from "../../services/process-detail";
 import { reviewItemsOf } from "../../shared/captain-review";
+import { resolveCaptainAvatarSeed } from "../../shared/etavatar";
 import {
   processStepCount,
   shownProcessSteps,
@@ -617,7 +618,8 @@ export function Message(props: {
             }}
           >
             <AgentFace
-              id={item().agentId ?? host.captain()?.id ?? "Captain"}
+              id={item().agentId}
+              seed={item().agentId ? undefined : resolveCaptainAvatarSeed(host)}
               size={avatar.sm}
             />
             <Label variant="small" weight={weight.strong}>

@@ -90,7 +90,7 @@ function BoardCard(props: {
         </NextText>
         <If when={execId()}>
           {(aid) => (
-            <WinkfoldAvatar seed={aid()} size={avatar.sm} shape="circle" />
+            <WinkfoldAvatar id={aid()} size={avatar.sm} shape="circle" />
           )}
         </If>
       </View>
