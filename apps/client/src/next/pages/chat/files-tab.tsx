@@ -14,7 +14,7 @@ import {
 import { useTransport } from "../../../api/transport";
 import { useText } from "../../../i18n";
 import { problemText } from "../../../services/problem-text";
-import { fileIconUrl, formatFileSize } from "../../../shared/file-format";
+import { fileIconUrl } from "../../../shared/file-format";
 import {
   colors,
   focusRing,
@@ -27,26 +27,20 @@ import {
 import { control, radius, space, weight } from "../../../shared/tokens";
 import {
   KubaiIcon,
-  Modal,
-  NextDetailSkeleton,
   NextEmptyState,
+  NextFilePreviewModal,
   NextListSkeleton,
-  NextScroll,
   NextText,
 } from "../../ui";
 
-// design-value: concept v73 IDE file tree row height 26px, indent 14px, chevron 14px, icon 15px, modal 780px
+// design-value: concept v73 IDE file tree row height 26px, indent 14px, chevron 14px, icon 15px
 const treeRowHeight = 26;
 const indentStep = 14;
 // design-value: concept v73 .ft-guide left offset is 10px
 const guideOffset = 10;
 const chevronSize = 14;
 const fileIconSize = 15;
-const codeModalWidth = 780;
-const lineNumWidth = 36;
 const searchFontSize = 12;
-// design-value: concept v73 code preview modal height is 72vh
-const codeModalHeight = "72%";
 
 interface VisibleFileNode {
   path: string;
@@ -54,124 +48,6 @@ interface VisibleFileNode {
   dir: boolean;
   depth: number;
   size?: number;
-}
-
-function CodePreviewModal(props: {
-  projectId: string;
-  path: string;
-  size?: number;
-  onClose: () => void;
-}) {
-  const transport = useTransport();
-  const c = colors();
-  const text = useText();
-  const fileQuery = useQuery(() =>
-    projectsApi.queries.readFile(transport, props.projectId, props.path),
-  );
-  const content = () => fileQuery.data();
-  const loading = () => fileQuery.isPending();
-  const error = () => {
-    const err = fileQuery.error();
-    return err ? (err instanceof Error ? err.message : String(err)) : "";
-  };
-
-  const lines = (): string[] => {
-    const file = content();
-    const body = file && file.kind === "text" ? file.text : "";
-    return body.split("\n");
-  };
-
-  const sizeLabel = () => {
-    const bytes = content()?.size ?? props.size;
-    return bytes !== undefined ? formatFileSize(bytes) : "";
-  };
-
-  return (
-    <Modal
-      testID="next-code-preview-modal"
-      title={props.path}
-      subtitle={sizeLabel() || undefined}
-      width={codeModalWidth}
-      panelStyle={{ height: codeModalHeight }}
-      headerActions={
-        <Image
-          src={fileIconUrl({ name: props.path, dir: false })}
-          fadeDuration={0}
-          accessibilityElementsHidden
-          style={{
-            width: fileIconSize,
-            height: fileIconSize,
-            alignSelf: "center",
-          }}
-        />
-      }
-      onClose={props.onClose}
-    >
-      <If
-        when={!loading()}
-        else={<NextDetailSkeleton label={text("nextLoading")} />}
-      >
-        <If
-          when={!error()}
-          else={
-            <NextEmptyState
-              testID="next-code-preview-error"
-              size="card"
-              status="error"
-              loading={null}
-              error={{
-                title: text("nextFilesLoadFailed"),
-                description: error(),
-              }}
-              empty={{ title: "" }}
-            />
-          }
-        >
-          <View
-            testID="next-code-viewer"
-            style={{
-              ...nextElevation(c()).surfaceStyle,
-              borderRadius: radius.lg,
-              paddingVertical: space[12],
-            }}
-          >
-            <NextScroll horizontal scrollbar={false}>
-              <View style={{ minWidth: "100%" }}>
-                <Each of={lines()}>
-                  {(line, idx) => (
-                    <View
-                      hoverStyle={{ backgroundColor: c().selectedSoft }}
-                      style={{
-                        ...row,
-                        alignItems: "flex-start",
-                        paddingHorizontal: space[16],
-                      }}
-                    >
-                      <View
-                        style={{
-                          width: lineNumWidth,
-                          paddingRight: space[12],
-                          alignItems: "flex-end",
-                          flexShrink: 0,
-                        }}
-                      >
-                        <NextText variant="caption" tone="faint" mono tabular>
-                          {idx() + 1}
-                        </NextText>
-                      </View>
-                      <NextText variant="caption" tone="ink" mono>
-                        {line() || " "}
-                      </NextText>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </NextScroll>
-          </View>
-        </If>
-      </If>
-    </Modal>
-  );
 }
 
 function sortEntries(entries?: ProjectDirectoryListing["entries"]) {
@@ -186,9 +62,12 @@ function sortEntries(entries?: ProjectDirectoryListing["entries"]) {
  * - Modern IDE expandable file tree with 1px indent guides, chevrons, and `vscode-material-icon-theme` icons
  * - NO redundant uppercase extension labels on the right
  * - Collapse-all button and path-flattening search
- * - Line-numbered Code Preview Modal (`780px × 72vh`)
+ * - Unified `NextFilePreviewModal` supporting code, Markdown preview, images, copy path, and `@mention`
  */
-export function NextFilesTab(props: { project?: ProjectView }) {
+export function NextFilesTab(props: {
+  project?: ProjectView;
+  onMention?: (path: string) => void;
+}) {
   const transport = useTransport();
   const getClient = useEtaQueryClientAccessor();
   const c = colors();
@@ -539,10 +418,11 @@ export function NextFilesTab(props: { project?: ProjectView }) {
 
             <If when={previewFile()}>
               {(file) => (
-                <CodePreviewModal
+                <NextFilePreviewModal
                   projectId={projectId()}
                   path={file().path}
-                  size={file().size}
+                  machine={false}
+                  onMention={props.onMention}
                   onClose={() => previewFile.set(undefined)}
                 />
               )}

@@ -7,10 +7,44 @@ export interface PreviewHostLike {
   call: <T>(target: string, action: string, args?: unknown) => Promise<T>;
 }
 
+/** Validates a host-relative artifact URL against the connected host's origin and expected path prefix. */
+export function hostArtifactUrl(
+  host: Pick<PreviewHostLike, "address">,
+  value: string,
+  prefix: string,
+): URL {
+  const address = host.address();
+  if (!address) throw new Error("Connect to an Eta host first.");
+  const link = new URL(value, address.origin);
+  if (
+    link.origin !== new URL(address.origin).origin ||
+    !link.pathname.startsWith(prefix) ||
+    link.username ||
+    link.password
+  )
+    throw new Error("The host returned an invalid artifact address.");
+  return link;
+}
+
+/** Validates a version's public share link against the connected host origin. */
+export function validateArtifactShareUrl(
+  shareUrl: string,
+  origin: string,
+): URL {
+  const link = new URL(shareUrl, origin);
+  if (
+    !["http:", "https:"].includes(link.protocol) ||
+    link.username ||
+    link.password
+  )
+    throw new Error("The host returned an invalid share link.");
+  return link;
+}
+
 /**
  * Resolves the full preview URL for an artifact version from the host.
  */
-export async function resolveArtifactPreviewUrl(
+async function resolveArtifactPreviewUrl(
   host: PreviewHostLike,
   artifactId: string,
   version?: number,

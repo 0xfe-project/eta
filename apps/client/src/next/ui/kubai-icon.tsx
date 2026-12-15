@@ -12,6 +12,7 @@ import externalLinkIcon from "kubai-icons/duotone/icons/external-link";
 import fileTextIcon from "kubai-icons/duotone/icons/file-text";
 import filterIcon from "kubai-icons/duotone/icons/filter";
 import folderIcon from "kubai-icons/duotone/icons/folder";
+import globeIcon from "kubai-icons/duotone/icons/globe";
 import infoIcon from "kubai-icons/duotone/icons/info";
 import linkIcon from "kubai-icons/duotone/icons/link";
 import listChecksIcon from "kubai-icons/duotone/icons/list-checks";
@@ -21,6 +22,7 @@ import moreHorizontalIcon from "kubai-icons/duotone/icons/more-horizontal";
 import panelRightIcon from "kubai-icons/duotone/icons/panel-right";
 import pencilIcon from "kubai-icons/duotone/icons/pencil";
 import playIcon from "kubai-icons/duotone/icons/play";
+import printerIcon from "kubai-icons/duotone/icons/printer";
 import puzzleIcon from "kubai-icons/duotone/icons/puzzle";
 import rotateCwIcon from "kubai-icons/duotone/icons/rotate-cw";
 import searchIcon from "kubai-icons/duotone/icons/search";
@@ -52,6 +54,7 @@ import externalLinkLineIcon from "kubai-icons/line/icons/external-link";
 import fileTextLineIcon from "kubai-icons/line/icons/file-text";
 import filterLineIcon from "kubai-icons/line/icons/filter";
 import folderLineIcon from "kubai-icons/line/icons/folder";
+import globeLineIcon from "kubai-icons/line/icons/globe";
 import infoLineIcon from "kubai-icons/line/icons/info";
 import linkLineIcon from "kubai-icons/line/icons/link";
 import listChecksLineIcon from "kubai-icons/line/icons/list-checks";
@@ -64,6 +67,7 @@ import paperclipIcon from "kubai-icons/line/icons/paperclip";
 import pencilLineIcon from "kubai-icons/line/icons/pencil";
 import playLineIcon from "kubai-icons/line/icons/play";
 import plusIcon from "kubai-icons/line/icons/plus";
+import printerLineIcon from "kubai-icons/line/icons/printer";
 import puzzleLineIcon from "kubai-icons/line/icons/puzzle";
 import rotateCwLineIcon from "kubai-icons/line/icons/rotate-cw";
 import searchLineIcon from "kubai-icons/line/icons/search";
@@ -376,6 +380,18 @@ const KUBAI_SPECS = {
     kind: "duo",
     data: zoomOutIcon as KubaiIconData,
     lineData: zoomOutLineIcon as KubaiIconData,
+    hue: { token: "mutedInk" },
+  },
+  globe: {
+    kind: "duo",
+    data: globeIcon as KubaiIconData,
+    lineData: globeLineIcon as KubaiIconData,
+    hue: { token: "blue" },
+  },
+  printer: {
+    kind: "duo",
+    data: printerIcon as KubaiIconData,
+    lineData: printerLineIcon as KubaiIconData,
     hue: { token: "mutedInk" },
   },
 } satisfies Record<string, KubaiSpec>;

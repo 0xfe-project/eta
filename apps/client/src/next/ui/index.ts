@@ -1,7 +1,11 @@
 export { ArtifactPreviewModal } from "./artifact-preview-modal";
 export { KubaiIcon } from "./kubai-icon";
 export { NextEmptyState } from "./load-state";
-export { NextLightbox, NextLocalFileViewer } from "./local-file-viewer";
+export {
+  NextFilePreviewModal,
+  NextLightbox,
+  NextLocalFileViewer,
+} from "./local-file-viewer";
 export { MarkdownSelectionTestHook, NextMarkdown } from "./markdown";
 export { Modal, NextFullscreenOverlay } from "./modal";
 export { NextNotificationHost } from "./notifications";

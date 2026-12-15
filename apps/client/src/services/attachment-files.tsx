@@ -2,48 +2,16 @@ import type { AttachmentView } from "@eta/client-contracts";
 import type { useHost } from "./host";
 import { attachmentPicturePath } from "@eta/client-contracts";
 import { Clipboard, context, signal } from "nsh";
+import { createFileSaver } from "../app/artifact-file-saver";
 import { startProgress } from "../components/progress-notification";
 import { showToast } from "../components/toast";
 import { uiText } from "../i18n";
-import { createFileSaver, savedNotice } from "../pages/chat/artifacts/file";
+import { readResponseBytes, savedNotice } from "../shared/artifact-preview";
 import { problemText } from "./problem-text";
 
 // A file a message carried, saved on a press: the host's copy (`GET /attachments/<id>`, served as
 // bytes to save), on a desktop into the Downloads folder, elsewhere through the share sheet where
 // there is one, else into the app's storage; a browser downloads it. One at a time; the app mounts `writer` once.
-
-/** Reads a fetch response body into bytes, reporting determinate 0..1 progress when Content-Length is known. */
-export async function readResponseBytes(
-  response: Response,
-  onProgress?: (fraction: number) => void,
-): Promise<Uint8Array> {
-  const lengthHeader = response.headers.get("content-length");
-  const total = lengthHeader ? Number(lengthHeader) : 0;
-  const reader =
-    total > 0 && Number.isFinite(total) && response.body?.getReader
-      ? response.body.getReader()
-      : undefined;
-  if (!reader) return new Uint8Array(await response.arrayBuffer());
-  const chunks: Uint8Array[] = [];
-  let received = 0;
-  onProgress?.(0);
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      chunks.push(value);
-      received += value.byteLength;
-      onProgress?.(Math.min(1, received / total));
-    }
-  }
-  const bytes = new Uint8Array(received);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
-}
 
 /** A file's name as it can be saved: no path separators or control characters. */
 function savedName(name: string) {

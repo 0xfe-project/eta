@@ -41,6 +41,7 @@ export interface NextComposerProps {
   onResolveBlock?: () => void;
   held?: MessageView[];
   sending?: Delivery[];
+  widgetDraft?: { conversationId: string; text: string } | undefined;
   quote?: { conversationId: string; text: string } | undefined;
   disabled?: boolean;
 }
@@ -99,6 +100,7 @@ function NextComposerBody(
     blocked: isBlocked,
     offline: () => false,
     held: () => props.held ?? [],
+    widgetDraft: () => props.widgetDraft,
     quote: () => props.quote,
   });
 

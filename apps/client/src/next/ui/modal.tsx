@@ -36,6 +36,8 @@ export function Modal(props: {
   footer?: JSX.Element;
   testID?: string;
   scroll?: boolean;
+  hideHeader?: boolean;
+  flush?: boolean;
   panelStyle?: ViewStyle;
   children?: JSX.Element;
   onClose: () => void;
@@ -113,60 +115,64 @@ export function Modal(props: {
                 pointerEvents: leaving() ? "none" : "auto",
               }}
             >
-              <View
-                style={{
-                  ...row,
-                  justifyContent: "space-between",
-                  gap: space[12],
-                  paddingTop: space[16],
-                  paddingHorizontal: space[20],
-                  paddingBottom: space[12],
-                  flexShrink: 0,
-                }}
-              >
-                <View style={{ ...row, flex: 1, minWidth: 0, gap: space[12] }}>
-                  {props.headerLeading}
-                  <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                    <NextText variant="body" weight={weight.strong} lines={1}>
-                      {props.title}
-                    </NextText>
-                    <If when={props.subtitle}>
-                      {(sub) => (
-                        <NextText
-                          variant={props.subtitleMono ? "caption" : "small"}
-                          tone="muted"
-                          mono={props.subtitleMono}
-                          lines={1}
-                        >
-                          {sub()}
-                        </NextText>
-                      )}
+              <If when={!props.hideHeader}>
+                <View
+                  style={{
+                    ...row,
+                    justifyContent: "space-between",
+                    gap: space[12],
+                    paddingTop: space[16],
+                    paddingHorizontal: space[20],
+                    paddingBottom: space[12],
+                    flexShrink: 0,
+                  }}
+                >
+                  <View
+                    style={{ ...row, flex: 1, minWidth: 0, gap: space[12] }}
+                  >
+                    {props.headerLeading}
+                    <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                      <NextText variant="body" weight={weight.strong} lines={1}>
+                        {props.title}
+                      </NextText>
+                      <If when={props.subtitle}>
+                        {(sub) => (
+                          <NextText
+                            variant={props.subtitleMono ? "caption" : "small"}
+                            tone="muted"
+                            mono={props.subtitleMono}
+                            lines={1}
+                          >
+                            {sub()}
+                          </NextText>
+                        )}
+                      </If>
+                    </View>
+                  </View>
+                  <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+                    {props.headerActions}
+                    <If when={props.dismissible !== false}>
+                      <View
+                        role="button"
+                        accessibilityLabel="Close"
+                        onPress={close}
+                        hoverStyle={{ backgroundColor: el().cardHover }}
+                        focusVisibleStyle={focusRing(c())}
+                        style={{
+                          width: control.sm,
+                          height: control.sm,
+                          borderRadius: radius.md,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <KubaiIcon name="close" sm />
+                      </View>
                     </If>
                   </View>
                 </View>
-                <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-                  {props.headerActions}
-                  <If when={props.dismissible !== false}>
-                    <View
-                      role="button"
-                      accessibilityLabel="Close"
-                      onPress={close}
-                      hoverStyle={{ backgroundColor: el().cardHover }}
-                      focusVisibleStyle={focusRing(c())}
-                      style={{
-                        width: control.sm,
-                        height: control.sm,
-                        borderRadius: radius.md,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <KubaiIcon name="close" sm />
-                    </View>
-                  </If>
-                </View>
-              </View>
+              </If>
               <If
                 when={props.scroll !== false}
                 else={
@@ -174,8 +180,12 @@ export function Modal(props: {
                     style={{
                       flex: 1,
                       minHeight: 0,
-                      paddingHorizontal: space[20],
-                      paddingBottom: space[16],
+                      ...(props.flush
+                        ? {}
+                        : {
+                            paddingHorizontal: space[20],
+                            paddingBottom: space[16],
+                          }),
                     }}
                   >
                     {props.children}
@@ -187,8 +197,12 @@ export function Modal(props: {
                     flexGrow: props.panelStyle?.height ? 1 : 0,
                     flexShrink: 1,
                     minHeight: 0,
-                    paddingHorizontal: space[20],
-                    paddingBottom: space[16],
+                    ...(props.flush
+                      ? {}
+                      : {
+                          paddingHorizontal: space[20],
+                          paddingBottom: space[16],
+                        }),
                   }}
                   scrollbar={false}
                 >

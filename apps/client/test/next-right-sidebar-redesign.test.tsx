@@ -121,7 +121,10 @@ test("Files tab aligns to 12px rail, expands tree, and opens code preview", asyn
   await app.waitFor("id:next-file-node-src/next");
 
   await app.press("id:next-file-node-README.md");
-  await app.waitFor("id:next-code-preview-modal");
+  await app.waitFor("id:next-local-file-viewer");
+  await app.waitFor("id:next-file-source-viewer");
+  await app.press("label:预览");
+  await app.waitFor("id:next-file-markdown-preview");
 });
 
 test("Artifacts and Files rows use calm selectedSoft hover without lift or layout jitter in Light and Dark", async () => {

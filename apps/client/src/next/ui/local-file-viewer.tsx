@@ -771,10 +771,12 @@ function NextMarkdownPreview(props: {
   );
 }
 
-function NextFilePreviewModal(props: {
+export function NextFilePreviewModal(props: {
   path: string;
   projectId?: string;
   line?: number;
+  machine?: boolean;
+  onMention?: (path: string) => void;
   onClose: () => void;
 }) {
   const transport = useTransport();
@@ -796,8 +798,11 @@ function NextFilePreviewModal(props: {
     mode.set(untracked(landPreview) ? "preview" : "source");
   });
 
-  const support = computed(() => pathPreviewSupport(host));
-  const unsupported = () => support() === "unsupported";
+  const onMachine = () => props.machine !== false;
+  const support = computed(() =>
+    onMachine() ? pathPreviewSupport(host) : "supported",
+  );
+  const unsupported = () => onMachine() && support() === "unsupported";
   const openLinked = (path: string) => {
     landPreview.set(isMarkdownPath(path));
     activePath.set(path);
@@ -805,31 +810,43 @@ function NextFilePreviewModal(props: {
 
   const pathQuery = useQuery(() =>
     projectsApi.queries.readPath(transport, activePath(), projectId(), {
-      enabled: !unsupported(),
+      enabled: onMachine() && !unsupported(),
+    }),
+  );
+  const fileQuery = useQuery(() =>
+    projectsApi.queries.readFile(transport, projectId() ?? "", activePath(), {
+      enabled: !onMachine(),
     }),
   );
 
   const where = (): { machine: string; path: string } | undefined => {
-    const res = pathQuery.data();
+    const res = onMachine() ? pathQuery.data() : undefined;
     return res ? { machine: res.machine.name, path: res.path } : undefined;
   };
   const listing = ():
     | Omit<Extract<MachinePathContent, { kind: "directory" }>, "machine">
     | undefined => {
-    const res = pathQuery.data();
+    const res = onMachine() ? pathQuery.data() : undefined;
     if (!res || res.kind !== "directory") return undefined;
     const { machine: _machine, ...found } = res;
     return found;
   };
   const content = (): ProjectFileContent | undefined => {
-    const res = pathQuery.data();
-    if (!res || res.kind === "directory") return undefined;
-    const { machine: _machine, ...found } = res;
-    return found;
+    if (onMachine()) {
+      const res = pathQuery.data();
+      if (!res || res.kind === "directory") return undefined;
+      const { machine: _machine, ...found } = res;
+      return found;
+    }
+    return fileQuery.data();
   };
-  const loading = () => !unsupported() && pathQuery.isPending();
+  const loading = () =>
+    !unsupported() &&
+    (onMachine() ? pathQuery.isPending() : fileQuery.isPending());
   const error = () =>
-    unsupported() ? undefined : (pathQuery.error() ?? undefined);
+    unsupported()
+      ? undefined
+      : ((onMachine() ? pathQuery.error() : fileQuery.error()) ?? undefined);
 
   const shownPath = () => where()?.path ?? activePath();
   const fileName = () => baseName(shownPath()) || shownPath();
@@ -839,7 +856,8 @@ function NextFilePreviewModal(props: {
       activePath: activePath(),
       size: content()?.size,
     });
-  const line = () => (activePath() === filePath() ? props.line : undefined);
+  const line = () =>
+    activePath() === filePath() && onMachine() ? props.line : undefined;
 
   return (
     <Modal
@@ -872,6 +890,7 @@ function NextFilePreviewModal(props: {
             }
           >
             <SegControl
+              testID="next-file-mode-seg"
               value={mode()}
               options={[
                 { value: "source", label: uiText("fileSourceView") },
@@ -904,6 +923,7 @@ function NextFilePreviewModal(props: {
             )}
           </If>
           <View
+            testID="next-file-copy-path-btn"
             role="button"
             accessibilityLabel={uiText("filesCopyPath")}
             onPress={() =>
@@ -924,6 +944,33 @@ function NextFilePreviewModal(props: {
           >
             <KubaiIcon name="copy" sm />
           </View>
+          <If when={props.onMention}>
+            <View
+              testID="next-file-mention-btn"
+              role="button"
+              accessibilityLabel={uiText("filesMention")}
+              onPress={() => {
+                props.onMention?.(activePath());
+                props.onClose();
+              }}
+              hoverStyle={{ backgroundColor: el().cardHover }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                ...row,
+                gap: space[4],
+                height: control.sm,
+                paddingHorizontal: space[8],
+                borderRadius: radius.md,
+                ...el().cardStyle,
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon name="chat" sm />
+              <NextText variant="caption" weight={weight.medium}>
+                {uiText("filesMention")}
+              </NextText>
+            </View>
+          </If>
         </View>
       }
       onClose={props.onClose}
@@ -938,7 +985,8 @@ function NextFilePreviewModal(props: {
             error={{
               title: uiText("fileLoadError"),
               description: error() ? problemText(error()) : undefined,
-              retry: () => void pathQuery.refetch(),
+              retry: () =>
+                void (onMachine() ? pathQuery.refetch() : fileQuery.refetch()),
             }}
             empty={{ title: uiText("filePreviewNeedsHostUpdate") }}
             style={{ padding: space[16] }}
@@ -1012,7 +1060,7 @@ function NextFilePreviewModal(props: {
                                   {() => (
                                     <NextMarkdownPreview
                                       projectId={projectId()}
-                                      machine
+                                      machine={onMachine()}
                                       path={shownPath()}
                                       text={textFile().text}
                                       onOpenPath={openLinked}
