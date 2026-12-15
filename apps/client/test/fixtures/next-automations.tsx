@@ -1,10 +1,12 @@
 import type {
   BriefView,
   ConversationSummary,
+  FeedbackView,
   RoutineArgs,
   RoutineSummary,
   RunView,
   TriggerCatalogItem,
+  WebhookTriggerInfo,
 } from "@eta/client-contracts";
 import { mount } from "nsh";
 import { AutomationsPage } from "../../src/next/pages/automations";
@@ -93,6 +95,34 @@ const initialRoutines: RoutineSummary[] = [
     updatedAt: now - 5 * day,
     runs: [],
   },
+  {
+    id: "r4",
+    name: "Webhook 构建通知",
+    schedule: null,
+    trigger: {
+      provider: "webhook",
+      source: "github",
+      trigger: "build_finished",
+      accountId: null,
+      config: { authMode: "header", headerName: "X-Eta-Signature" },
+      instanceId: "ti-webhook-4",
+      mode: "webhook",
+      pollingIntervalMinutes: null,
+      fallbackReason: null,
+      status: "active",
+      lastError: null,
+      lastEventAt: null,
+    },
+    timezone: "Europe/Berlin",
+    enabled: false,
+    nextRunAt: null,
+    revising: false,
+    unseenReports: 0,
+    unseenFailures: 0,
+    createdAt: now - 3 * day,
+    updatedAt: now - 2 * hour,
+    runs: [],
+  },
 ];
 
 const detailedRuns: Record<string, RunView[]> = {
@@ -144,6 +174,7 @@ const detailedRuns: Record<string, RunView[]> = {
     },
   ],
   r3: [],
+  r4: [],
 };
 
 const briefsById: Record<string, BriefView[]> = {
@@ -171,6 +202,14 @@ const briefsById: Record<string, BriefView[]> = {
       feedback: null,
     },
   ],
+  r4: [
+    {
+      version: 1,
+      text: "接收构建完成 webhook 后汇总状态。",
+      createdAt: now - 3 * day,
+      feedback: null,
+    },
+  ],
 };
 
 const catalogTriggers: TriggerCatalogItem[] = [
@@ -191,6 +230,23 @@ const catalogTriggers: TriggerCatalogItem[] = [
 function Fixture() {
   const host = createHost();
   let routinesList = [...initialRoutines];
+  const runsMap: Record<string, RunView[]> = Object.fromEntries(
+    Object.entries(detailedRuns).map(([k, list]) => [
+      k,
+      list.map((item) => ({ ...item, feedback: [...item.feedback] })),
+    ]),
+  );
+  const webhookByRoutine: Record<string, WebhookTriggerInfo> = {
+    r4: {
+      routineId: "r4",
+      path: "/hooks/wh_tok_initial_4",
+      publicUrl: null,
+      authMode: "header",
+      headerName: "X-Eta-Signature",
+      hasSecret: true,
+      secret: "whsec_initial_4444",
+    },
+  };
 
   const syncTargets = () => {
     const routineTargets: Record<
@@ -206,7 +262,7 @@ function Fixture() {
         sections: {
           info: r,
           briefs: briefsById[r.id] ?? [],
-          runs: detailedRuns[r.id] ?? [],
+          runs: runsMap[r.id] ?? [],
         },
         revisions: {},
         version: 0,
@@ -223,6 +279,10 @@ function Fixture() {
         "routines.run",
         "routines.seen",
         "routines.triggers",
+        "routines.feedback",
+        "routines.webhookInfo",
+        "routines.webhookRotate",
+        "routines.webhookSetSecret",
       ],
       targets: {
         ...s.targets,
@@ -338,7 +398,7 @@ function Fixture() {
           feedback: null,
         },
       ];
-      detailedRuns[created.id] = [];
+      runsMap[created.id] = [];
       syncTargets();
       return { routine: created } as T;
     }
@@ -364,7 +424,7 @@ function Fixture() {
         seenAt: null,
         feedback: [],
       };
-      detailedRuns[routineId] = [newRun, ...(detailedRuns[routineId] ?? [])];
+      runsMap[routineId] = [newRun, ...(runsMap[routineId] ?? [])];
       routinesList = routinesList.map((r) =>
         r.id === routineId ? { ...r, runs: [newRun, ...r.runs] } : r,
       );
@@ -376,6 +436,55 @@ function Fixture() {
     }
     if (action === "triggers") {
       return { triggers: catalogTriggers, providers: [] } as T;
+    }
+    if (action === "feedback") {
+      const { routineId, runId, text } = args as RoutineArgs["feedback"];
+      const entry: FeedbackView = {
+        id: `fb-${Date.now()}`,
+        runId,
+        text,
+        createdAt: Date.now(),
+        briefVersion: 2,
+        revisionFailed: false,
+      };
+      runsMap[routineId] = (runsMap[routineId] ?? []).map((run) =>
+        run.id === runId ? { ...run, feedback: [...run.feedback, entry] } : run,
+      );
+      syncTargets();
+      return { feedback: entry } as T;
+    }
+    if (action === "webhookInfo") {
+      const { routineId } = args as RoutineArgs["webhookInfo"];
+      const found = webhookByRoutine[routineId];
+      if (!found) throw new Error(`No webhook info for ${routineId}`);
+      return { ...found } as T;
+    }
+    if (action === "webhookSetSecret") {
+      const { routineId, secret } = args as RoutineArgs["webhookSetSecret"];
+      const prev = webhookByRoutine[routineId];
+      if (!prev) throw new Error(`No webhook info for ${routineId}`);
+      const next: WebhookTriggerInfo = {
+        ...prev,
+        hasSecret: secret.trim().length > 0,
+        secret: secret.trim() || null,
+      };
+      webhookByRoutine[routineId] = next;
+      return { ...next } as T;
+    }
+    if (action === "webhookRotate") {
+      const { routineId, rotateToken, rotateSecret } =
+        args as RoutineArgs["webhookRotate"];
+      const prev = webhookByRoutine[routineId];
+      if (!prev) throw new Error(`No webhook info for ${routineId}`);
+      const next: WebhookTriggerInfo = {
+        ...prev,
+        ...(rotateToken !== false ? { path: "/hooks/wh_tok_rotated_4" } : {}),
+        ...(rotateSecret !== false
+          ? { hasSecret: true, secret: "whsec_rotated_9999" }
+          : {}),
+      };
+      webhookByRoutine[routineId] = next;
+      return { ...next } as T;
     }
     return undefined as T;
   };

@@ -1,5 +1,4 @@
 import type { RoutinesStatus, RoutineSummary } from "@eta/client-contracts";
-import type { JSX } from "nsh";
 import type { RoutineDeepLink } from "../../../shared/inbox-items";
 import { effect, signal, View } from "nsh";
 import { uiText } from "../../../i18n";
@@ -290,7 +289,6 @@ function DutyRow(props: {
 }
 
 export function AutomationsPage(props: {
-  headerTrailing?: JSX.Element;
   initialTarget?: RoutineDeepLink;
   onConsumeTarget?: () => void;
 }) {
@@ -462,7 +460,6 @@ export function AutomationsPage(props: {
             disabled={!canCreate()}
             onPress={() => openEditor(null)}
           />
-          {props.headerTrailing}
         </View>
       </View>
 
@@ -772,6 +769,12 @@ export function AutomationsPage(props: {
             }
             retrying={Boolean(runningIds()[routine().id])}
             onRetry={() => void runNow(routine())}
+            onEdit={() => {
+              const current = routine();
+              reportRoutineId.set(null);
+              reportRunId.set(undefined);
+              openEditor(current);
+            }}
             onClose={() => {
               reportRoutineId.set(null);
               reportRunId.set(undefined);

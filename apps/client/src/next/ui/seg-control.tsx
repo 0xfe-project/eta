@@ -9,6 +9,7 @@ export interface SegOption<T extends string | number = string> {
   label: string;
   meta?: string | number;
   dotColor?: string;
+  disabled?: boolean;
 }
 
 // design-value: concept v73 .seg-item is 26px tall, 10px horizontal padding, 6px status dot
@@ -49,19 +50,20 @@ export function SegControl<T extends string | number = string>(props: {
       <Each of={props.options} key={(opt) => String(opt.value)}>
         {(opt) => {
           const active = () => props.value === opt().value;
+          const itemDisabled = () => Boolean(props.disabled || opt().disabled);
           return (
             <View
               role="tab"
               accessibilityLabel={opt().label}
               accessibilityState={{
                 selected: active(),
-                ...(props.disabled ? { disabled: true } : {}),
+                ...(itemDisabled() ? { disabled: true } : {}),
               }}
               onPress={() => {
-                if (!props.disabled) props.onChange(opt().value);
+                if (!itemDisabled()) props.onChange(opt().value);
               }}
               hoverStyle={
-                props.disabled || active()
+                itemDisabled() || active()
                   ? undefined
                   : { backgroundColor: el().cardHover }
               }
@@ -73,7 +75,9 @@ export function SegControl<T extends string | number = string>(props: {
                 borderRadius: radius.md,
                 gap: space[4],
                 ...(active() ? el().cardStyle : el().cardGhostStyle),
-                cursor: props.disabled ? "default" : "pointer",
+                opacity:
+                  !props.disabled && opt().disabled ? opacity.disabled : 1,
+                cursor: itemDisabled() ? "default" : "pointer",
               }}
             >
               <If when={opt().dotColor}>

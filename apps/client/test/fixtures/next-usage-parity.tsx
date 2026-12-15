@@ -84,6 +84,7 @@ function makeSubscriptions(usedPct: number): UsageSubscriptionsResult {
 function makeUsageResult(
   window: UsageWindow,
   freeOnly: boolean,
+  provider: string | null = null,
 ): UsageQueryResult {
   const mult =
     window === "5h"
@@ -95,120 +96,194 @@ function makeUsageResult(
           : 1;
   const costOf = (base: number) =>
     freeOnly ? 0 : Number((base * mult).toFixed(2));
+  const isAnthropic = provider === "anthropic" || provider === "claude";
+  const isOpenAi = provider === "openai" || provider === "codex";
+  const scale = isAnthropic ? 0.675 : isOpenAi ? 0.325 : 1;
+
+  const allModels = [
+    {
+      provider: "anthropic",
+      model: "claude-sonnet-4-6",
+      requests: 80,
+      failed: 1,
+      input: 2_600_000,
+      output: 460_000,
+      cacheRead: 5_800_000,
+      cacheWrite: 280_000,
+      reasoning: 0,
+      total: 9_140_000,
+      cost: costOf(15.2),
+    },
+    {
+      provider: "openai",
+      model: "gpt-5.4",
+      requests: 40,
+      failed: 1,
+      input: 1_400_000,
+      output: 240_000,
+      cacheRead: 2_700_000,
+      cacheWrite: 140_000,
+      reasoning: 0,
+      total: 4_480_000,
+      cost: costOf(7.3),
+    },
+  ];
+  const models = isAnthropic
+    ? allModels.filter((m) => m.provider === "anthropic")
+    : isOpenAi
+      ? allModels.filter((m) => m.provider === "openai")
+      : allModels;
+
+  const allProviders = [
+    {
+      provider: "anthropic",
+      requests: 80,
+      failed: 1,
+      input: 2_600_000,
+      output: 460_000,
+      cacheRead: 5_800_000,
+      cacheWrite: 280_000,
+      reasoning: 0,
+      total: 9_140_000,
+      cost: costOf(15.2),
+    },
+    {
+      provider: "openai",
+      requests: 40,
+      failed: 1,
+      input: 1_400_000,
+      output: 240_000,
+      cacheRead: 2_700_000,
+      cacheWrite: 140_000,
+      reasoning: 0,
+      total: 4_480_000,
+      cost: costOf(7.3),
+    },
+  ];
+  const providers = isAnthropic
+    ? allProviders.filter((p) => p.provider === "anthropic")
+    : isOpenAi
+      ? allProviders.filter((p) => p.provider === "openai")
+      : allProviders;
+
   return {
     window,
-    provider: null,
+    provider,
     asOf: now,
-    totals: {
-      requests: Math.max(1, Math.round(120 * mult)),
-      failed: 2,
-      input: Math.round(4_000_000 * mult),
-      output: Math.round(700_000 * mult),
-      cacheRead: Math.round(8_500_000 * mult),
-      cacheWrite: Math.round(420_000 * mult),
-      reasoning: 0,
-      total: Math.round(13_620_000 * mult),
-      cost: costOf(22.5),
-    },
+    totals: isAnthropic
+      ? {
+          requests: Math.max(1, Math.round(80 * mult)),
+          failed: 1,
+          input: Math.round(2_600_000 * mult),
+          output: Math.round(460_000 * mult),
+          cacheRead: Math.round(5_800_000 * mult),
+          cacheWrite: Math.round(280_000 * mult),
+          reasoning: 0,
+          total: Math.round(9_140_000 * mult),
+          cost: costOf(15.2),
+        }
+      : isOpenAi
+        ? {
+            requests: Math.max(1, Math.round(40 * mult)),
+            failed: 1,
+            input: Math.round(1_400_000 * mult),
+            output: Math.round(240_000 * mult),
+            cacheRead: Math.round(2_700_000 * mult),
+            cacheWrite: Math.round(140_000 * mult),
+            reasoning: 0,
+            total: Math.round(4_480_000 * mult),
+            cost: costOf(7.3),
+          }
+        : {
+            requests: Math.max(1, Math.round(120 * mult)),
+            failed: 2,
+            input: Math.round(4_000_000 * mult),
+            output: Math.round(700_000 * mult),
+            cacheRead: Math.round(8_500_000 * mult),
+            cacheWrite: Math.round(420_000 * mult),
+            reasoning: 0,
+            total: Math.round(13_620_000 * mult),
+            cost: costOf(22.5),
+          },
     priorTotals:
       window === "24h" || window === "7d"
         ? {
-            requests: 100,
+            requests: Math.round(100 * scale),
             failed: 1,
-            input: 3_200_000,
-            output: 600_000,
-            cacheRead: 7_000_000,
-            cacheWrite: 300_000,
+            input: Math.round(3_200_000 * scale),
+            output: Math.round(600_000 * scale),
+            cacheRead: Math.round(7_000_000 * scale),
+            cacheWrite: Math.round(300_000 * scale),
             reasoning: 0,
-            total: 11_100_000,
-            cost: costOf(18.0),
+            total: Math.round(11_100_000 * scale),
+            cost: costOf(18.0 * scale),
           }
         : null,
     days: Array.from({ length: 7 }, (_, i) => {
       const iso = new Date(now - (6 - i) * DAY_MS).toISOString().slice(0, 10);
       return {
         day: iso,
-        requests: 15 + i * 2,
+        requests: Math.max(1, Math.round((15 + i * 2) * scale)),
         failed: 0,
-        input: 500_000 + i * 30_000,
-        output: 90_000 + i * 10_000,
-        cacheRead: 1_100_000,
-        cacheWrite: 55_000,
+        input: Math.round((500_000 + i * 30_000) * scale),
+        output: Math.round((90_000 + i * 10_000) * scale),
+        cacheRead: Math.round(1_100_000 * scale),
+        cacheWrite: Math.round(55_000 * scale),
         reasoning: 0,
-        total: 1_745_000 + i * 40_000,
-        cost: costOf(2.4 + i * 0.3),
+        total: Math.round((1_745_000 + i * 40_000) * scale),
+        cost: costOf((2.4 + i * 0.3) * scale),
         costByProvider: (freeOnly
           ? {}
-          : { anthropic: costOf(2.4 + i * 0.3) }) as Record<string, number>,
+          : isAnthropic
+            ? { anthropic: costOf((2.4 + i * 0.3) * scale) }
+            : isOpenAi
+              ? { openai: costOf((2.4 + i * 0.3) * scale) }
+              : {
+                  anthropic: costOf((2.4 + i * 0.3) * 0.675),
+                  openai: costOf((2.4 + i * 0.3) * 0.325),
+                }) as Record<string, number>,
       };
     }),
-    models: [
-      {
-        provider: "anthropic",
-        model: "claude-sonnet-4-6",
-        requests: 80,
-        failed: 1,
-        input: 2_600_000,
-        output: 460_000,
-        cacheRead: 5_800_000,
-        cacheWrite: 280_000,
-        reasoning: 0,
-        total: 9_140_000,
-        cost: costOf(15.2),
-      },
-      {
-        provider: "openai",
-        model: "gpt-5.4",
-        requests: 40,
-        failed: 1,
-        input: 1_400_000,
-        output: 240_000,
-        cacheRead: 2_700_000,
-        cacheWrite: 140_000,
-        reasoning: 0,
-        total: 4_480_000,
-        cost: costOf(7.3),
-      },
-    ],
-    providers: [],
+    models,
+    providers,
     agents: [
       {
         agentId: "neon",
-        requests: 78,
+        requests: Math.round(78 * scale),
         failed: 1,
-        input: 2_500_000,
-        output: 440_000,
-        cacheRead: 5_500_000,
-        cacheWrite: 260_000,
+        input: Math.round(2_500_000 * scale),
+        output: Math.round(440_000 * scale),
+        cacheRead: Math.round(5_500_000 * scale),
+        cacheWrite: Math.round(260_000 * scale),
         reasoning: 0,
-        total: 8_700_000,
-        cost: costOf(14.1),
+        total: Math.round(8_700_000 * scale),
+        cost: costOf(14.1 * scale),
       },
       {
         agentId: null,
-        requests: 42,
+        requests: Math.round(42 * scale),
         failed: 1,
-        input: 1_500_000,
-        output: 260_000,
-        cacheRead: 3_000_000,
-        cacheWrite: 160_000,
+        input: Math.round(1_500_000 * scale),
+        output: Math.round(260_000 * scale),
+        cacheRead: Math.round(3_000_000 * scale),
+        cacheWrite: Math.round(160_000 * scale),
         reasoning: 0,
-        total: 4_920_000,
-        cost: costOf(8.4),
+        total: Math.round(4_920_000 * scale),
+        cost: costOf(8.4 * scale),
       },
     ],
     routines: [
       {
         routineId: "rt-1",
-        requests: 20,
+        requests: Math.max(1, Math.round(20 * scale)),
         failed: 0,
-        input: 600_000,
-        output: 110_000,
-        cacheRead: 1_000_000,
-        cacheWrite: 45_000,
+        input: Math.round(600_000 * scale),
+        output: Math.round(110_000 * scale),
+        cacheRead: Math.round(1_000_000 * scale),
+        cacheWrite: Math.round(45_000 * scale),
         reasoning: 0,
-        total: 1_755_000,
-        cost: costOf(3.8),
+        total: Math.round(1_755_000 * scale),
+        cost: costOf(3.8 * scale),
       },
     ],
   };
@@ -307,7 +382,8 @@ function Fixture() {
         throw new Error("Simulated usage query timeout");
       }
       const w = (args as { window?: UsageWindow })?.window ?? "7d";
-      return makeUsageResult(w, freeOnly) as T;
+      const p = (args as { provider?: string | null })?.provider ?? null;
+      return makeUsageResult(w, freeOnly, p) as T;
     }
     if (target === "llm" && method === "refresh") {
       return undefined as T;

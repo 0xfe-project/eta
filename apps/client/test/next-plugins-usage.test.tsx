@@ -80,7 +80,7 @@ test("Next Plugins page switches Installed and Market, filters sources, and open
   await app.press("label:关闭");
 });
 
-test("Next Usage page renders subscriptions, KPI strip, Daily Trend Cost/Token toggle, and Leaderboards without provider dropdown", async () => {
+test("Next Usage page renders subscriptions, provider filter, KPI strip, Daily Trend Cost/Token toggle, and 4-dim Leaderboards", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 800,
@@ -93,21 +93,22 @@ test("Next Usage page renders subscriptions, KPI strip, Daily Trend Cost/Token t
   await app.press("label:用量");
   await app.waitFor("id:next-usage-page");
 
-  // Subscriptions tray + KPI strip
+  // Subscriptions tray + KPI strip + provider selector
   await app.waitFor("text:Claude Code");
   expect(app.texts()).toContain("Codex");
   expect(app.texts()).toContain("总费用");
   expect(app.texts()).toContain("$18.42");
   expect(app.texts()).toContain("USD / day");
-
-  // No provider selector dropdown
-  expect(app.texts()).not.toContain("全部提供商");
+  await app.waitFor("id:next-usage-provider-select");
+  expect(app.texts()).toContain("全部渠道");
 
   // Toggle Daily Trend metric Cost -> Token
   await app.press("label:Token");
   await app.waitFor("text:Tokens / day");
 
-  // Switch Leaderboard tab Models -> Routines
+  // Switch Leaderboard tab Models -> Providers -> Routines
+  await app.press("id:next-usage-page >> label:渠道");
+  await app.waitFor("id:next-usage-provider-row-anthropic");
   await app.press("id:next-usage-page >> label:自动化");
   await app.waitFor("text:Nightly Audit");
 

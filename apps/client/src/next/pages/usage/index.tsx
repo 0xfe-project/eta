@@ -1,7 +1,8 @@
 import type { UsageChartMetric } from "../../../shared/usage-model";
 import { USAGE_WINDOWS } from "@eta/client-contracts";
-import { signal, View } from "nsh";
+import { cleanup, createMotion, effect, reduceMotion, signal, View } from "nsh";
 import { uiText, useText } from "../../../i18n";
+import { motion } from "../../../shared/motion";
 import { colors, focusRing, grow, row } from "../../../shared/theme";
 import {
   control,
@@ -20,6 +21,7 @@ import {
   NextCardSkeleton,
   NextEmptyState,
   NextScroll,
+  NextSelect,
   NextText,
   SegControl,
 } from "../../ui";
@@ -31,6 +33,7 @@ import { SubscriptionsTray } from "./subscriptions-tray";
 // design-value: concept v73 .ln-header height is 44px, .usage-col max-width is 960px
 const headerHeight = 44;
 const usageMaxWidth = 960;
+const providerSelectWidth = 148;
 
 export function UsagePage(props: { onOpenModelServices: () => void }) {
   const c = colors();
@@ -38,6 +41,7 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
 
   const {
     activeWindow,
+    providerFilter,
     report,
     activeReport,
     loading,
@@ -50,7 +54,6 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
     retry,
   } = useUsageController({
     defaultWindow: "7d",
-    ignoreProviderFilter: true,
   });
 
   const chosenMetric = signal<UsageChartMetric>("cost");
@@ -66,11 +69,39 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
     chosenMetric.set(next);
   };
 
+  const toggleProvider = (providerId: string) => {
+    providerFilter.set(providerFilter() === providerId ? "all" : providerId);
+  };
+
+  const refreshSpin = createMotion();
+  effect(() => {
+    if (!refreshing() || reduceMotion()) {
+      refreshSpin.stop();
+      refreshSpin.reset();
+      return;
+    }
+    void refreshSpin.play({
+      keyframes: { rotate: [0, 360] },
+      duration: motion.spin,
+      easing: "linear",
+      iterations: "infinite",
+    });
+  });
+  cleanup(() => refreshSpin.stop());
+
   const rangeOptions = () =>
     USAGE_WINDOWS.map((win) => ({
       value: win,
       label: formatWindowLabel(win),
     }));
+
+  const providerOptions = () => [
+    { value: "all", label: uiText("usageAllProviders") },
+    ...knownProviders().map((id) => ({
+      value: id,
+      label: providerName(id),
+    })),
+  ];
 
   const isInitialLoading = () => loading() && report() === null;
 
@@ -79,7 +110,7 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
       testID="next-usage-page"
       style={{ ...grow, backgroundColor: c().canvas }}
     >
-      {/* Unified 44px Header — NO provider selector dropdown */}
+      {/* Unified 44px Header */}
       <View
         style={{
           ...row,
@@ -95,13 +126,54 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
           <NextText variant="body" weight={weight.strong} tracking="tight">
             {text("usage")}
           </NextText>
+          <If when={providerFilter() !== "all"}>
+            <View
+              testID="next-usage-active-provider-pill"
+              role="button"
+              focusable
+              accessibilityLabel={providerName(providerFilter())}
+              onPress={() => providerFilter.set("all")}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                ...row,
+                gap: space[4],
+                paddingVertical: space[2],
+                paddingHorizontal: space[8],
+                borderRadius: radius.pill,
+                backgroundColor: c().blueFill,
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon name="funnel" sm tone="blue" />
+              <NextText
+                variant="caption"
+                tone="blue"
+                weight={weight.medium}
+                lines={1}
+              >
+                {providerName(providerFilter())}
+              </NextText>
+              <KubaiIcon name="close" sm tone="blue" />
+            </View>
+          </If>
           <If when={loading() && report() !== null}>
             <NextText variant="caption" tone="faint">
               {uiText("usageLoading")}
             </NextText>
           </If>
         </View>
-        <View style={{ ...row, gap: space[8] }}>
+        <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+          <NextSelect
+            testID="next-usage-provider-select"
+            popupTestID="next-usage-provider-popup"
+            label={uiText("usageFilterProvider")}
+            value={providerFilter()}
+            options={providerOptions()}
+            align="end"
+            minWidth={providerSelectWidth}
+            onChange={(next) => providerFilter.set(next || "all")}
+          />
           <SegControl
             testID="next-usage-range-seg"
             value={activeWindow()}
@@ -127,7 +199,9 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
               cursor: "pointer",
             }}
           >
-            <KubaiIcon name="refresh" sm />
+            <View style={reduceMotion() ? undefined : refreshSpin.style}>
+              <KubaiIcon name="refresh" sm />
+            </View>
           </View>
         </View>
       </View>
@@ -148,6 +222,8 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
           <SubscriptionsTray
             subscriptions={subscriptions()}
             knownProviders={knownProviders()}
+            providerFilter={providerFilter()}
+            onToggleProvider={toggleProvider}
             onOpenModelServices={props.onOpenModelServices}
           />
 
@@ -182,9 +258,13 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
 
           <DailyTrendCard
             window={activeWindow()}
+            totals={activeReport().totals}
             days={activeReport().days}
             asOf={activeReport().asOf}
             metric={effectiveMetric()}
+            providerFilter={providerFilter()}
+            providersOrder={knownProviders()}
+            providerName={providerName}
             loading={isInitialLoading()}
             onMetric={onMetricChange}
           />
@@ -193,7 +273,9 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
             report={activeReport()}
             metric={effectiveMetric()}
             loading={isInitialLoading()}
+            providerFilter={providerFilter()}
             providerName={providerName}
+            onToggleProvider={toggleProvider}
           />
         </View>
       </NextScroll>

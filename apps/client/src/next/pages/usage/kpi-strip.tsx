@@ -34,33 +34,41 @@ export function UsageKpiStrip(props: {
     return uiText("usageKpiAvgPerReq", { cost: metrics().avgCostText });
   };
 
-  const inputSub = () => {
-    const delta = metrics().inputDelta;
+  const totalTokensSub = () => {
+    const delta = metrics().totalDelta;
     if (delta !== null) return formatDeltaText(delta, "%");
-    return uiText("usageTokensCount", {
-      count: formatReportedTokens(props.totals.total, props.totals),
+    return uiText("usageKpiTokenSplit", {
+      input: formatReportedTokens(props.totals.input, props.totals),
+      output: formatReportedTokens(props.totals.output, props.totals),
+      cache: formatReportedTokens(
+        props.totals.cacheRead + props.totals.cacheWrite,
+        props.totals,
+      ),
     });
   };
 
-  const outputSub = () => {
-    const delta = metrics().outputDelta;
-    if (delta !== null) return formatDeltaText(delta, "%");
+  const cacheSub = () => {
+    const delta = metrics().hitDelta;
+    if (delta !== null) return formatDeltaText(delta, "pp");
+    return uiText("usageKpiCacheSplit", {
+      read: formatReportedTokens(props.totals.cacheRead, props.totals),
+      write: formatReportedTokens(props.totals.cacheWrite, props.totals),
+    });
+  };
+
+  const requestsSub = () => {
     if (props.totals.failed > 0) {
       return uiText("usageKpiReqSplit", {
         failed: formatInt(props.totals.failed),
         rate: formatPct(metrics().successRate),
       });
     }
+    const delta = metrics().reqDelta;
+    if (delta !== null) return formatDeltaText(delta, "%");
     return uiText("usageReqCount", {
       count: formatInt(props.totals.requests),
     });
   };
-
-  const cacheSub = () =>
-    uiText("usageKpiCacheSplit", {
-      read: formatReportedTokens(props.totals.cacheRead, props.totals),
-      write: formatReportedTokens(props.totals.cacheWrite, props.totals),
-    });
 
   const cards = () => [
     {
@@ -68,24 +76,28 @@ export function UsageKpiStrip(props: {
       label: uiText("usageTotalCost"),
       value: formatUsd(props.totals.cost),
       sub: costSub(),
+      subTone: "faint" as const,
     },
     {
-      key: "input",
-      label: uiText("usageInputTokens"),
-      value: formatReportedTokens(props.totals.input, props.totals),
-      sub: inputSub(),
-    },
-    {
-      key: "output",
-      label: uiText("usageOutputTokens"),
-      value: formatReportedTokens(props.totals.output, props.totals),
-      sub: outputSub(),
+      key: "tokens",
+      label: uiText("usageKpiTotalTokens"),
+      value: formatReportedTokens(props.totals.total, props.totals),
+      sub: totalTokensSub(),
+      subTone: "faint" as const,
     },
     {
       key: "cache",
       label: uiText("usageCacheHitShort"),
       value: formatPct(metrics().hitRate),
       sub: cacheSub(),
+      subTone: "faint" as const,
+    },
+    {
+      key: "requests",
+      label: uiText("usageKpiRequests"),
+      value: formatInt(props.totals.requests),
+      sub: requestsSub(),
+      subTone: props.totals.failed > 0 ? ("red" as const) : ("faint" as const),
     },
   ];
 
@@ -121,7 +133,13 @@ export function UsageKpiStrip(props: {
             >
               {card().value}
             </NextText>
-            <NextText variant="caption" tone="faint" mono tabular lines={1}>
+            <NextText
+              variant="caption"
+              tone={card().subTone}
+              mono
+              tabular
+              lines={1}
+            >
               {card().sub}
             </NextText>
           </View>

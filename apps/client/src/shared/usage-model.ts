@@ -6,11 +6,13 @@ import type {
   UsageTotals,
   UsageWindow,
 } from "@eta/client-contracts";
+import type { PaletteColorKey, TrendBucket } from "./usage-format";
 import { LLM_PROVIDER_ID } from "@eta/client-contracts";
 import { uiText } from "../i18n";
 import {
   cacheHitRate,
   elapsedTickPercent,
+  formatInt,
   formatReportedTokens,
   formatResetCountdown,
   formatUsd,
@@ -24,8 +26,10 @@ import {
   subscriptionWindowLabel,
 } from "./usage-format";
 
-export type UsageChartMetric = "cost" | "tokens";
-export type NextLeaderboardTab = "agents" | "models" | "routines";
+export type UsageChartMetric = "cost" | "tokens" | "requests";
+export type UsageTrendGranularity = "daily" | "weekly" | "heatmap";
+export type NextLeaderboardTab = "models" | "providers" | "agents" | "routines";
+export type UsageSortKey = "total" | "requests" | "cost";
 
 export interface QuotaRowModel {
   key: string;
@@ -47,6 +51,7 @@ export interface QuotaCardModel {
   /** The machines it was read on, when there is more than one machine to tell apart. */
   machines?: string | undefined;
   filterTarget: string;
+  logoTarget: string;
   windows: QuotaRowModel[];
 }
 
@@ -69,6 +74,7 @@ export function buildQuotaCards(options: {
     plan: planLabel(sub.plan),
     machines: manyMachines ? subscriptionMachines(sub) : undefined,
     filterTarget: sub.runtime,
+    logoTarget: sub.runtime,
     windows: sub.windows.map((window) => ({
       key: window.id,
       label: subscriptionWindowLabel(window),
@@ -118,6 +124,7 @@ export function buildQuotaCards(options: {
         title,
         plan: quota.plan ?? connection?.plan,
         filterTarget,
+        logoTarget: connectorId ?? quota.connectionId,
         windows: quota.windows.map((window, index) => ({
           key: `${window.kind}:${index}`,
           label: quotaWindowLabel(window.kind),
@@ -221,6 +228,13 @@ export interface NextLeaderboardRow {
   label: string;
   sub?: string | undefined;
   seed?: string | undefined;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  failed: number;
+  cost: number;
+  sharePct: number;
   value: number;
   total: number;
   requests: number;
@@ -233,8 +247,13 @@ export function buildNextLeaderboardRows(options: {
   tab: NextLeaderboardTab;
   metric: UsageChartMetric;
   agentName: (id: string) => string | undefined;
+  agentModel?: (id: string) => string | null | undefined;
   routineName: (id: string) => string | undefined;
   providerName: (id: string) => string;
+  providerFilter?: string;
+  query?: string;
+  sortKey?: UsageSortKey;
+  sortDir?: "desc" | "asc";
   maxRows?: number;
 }): NextLeaderboardRow[] {
   const {
@@ -242,23 +261,38 @@ export function buildNextLeaderboardRows(options: {
     tab,
     metric,
     agentName,
+    agentModel,
     routineName,
     providerName,
-    maxRows = 8,
+    providerFilter = "all",
+    query = "",
+    sortKey,
+    sortDir = "desc",
+    maxRows,
   } = options;
 
-  const formatMetric = (item: UsageTotals) =>
-    metric === "cost"
-      ? formatUsd(item.cost)
-      : formatReportedTokens(item.total, item);
-  const pickValue = (cost: number, total: number) =>
-    metric === "cost" ? cost : total;
+  const formatMetric = (item: UsageTotals) => {
+    if (metric === "cost") return formatUsd(item.cost);
+    if (metric === "requests") return formatInt(item.requests);
+    return formatReportedTokens(item.total, item);
+  };
+  const pickValue = (item: UsageTotals) => {
+    if (metric === "cost") return item.cost;
+    if (metric === "requests") return item.requests;
+    return item.total;
+  };
 
   interface RawRow {
     key: string;
     label: string;
     sub?: string | undefined;
     seed?: string | undefined;
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    failed: number;
+    cost: number;
     value: number;
     total: number;
     requests: number;
@@ -275,8 +309,39 @@ export function buildNextLeaderboardRows(options: {
       return {
         key: item.agentId ?? "__unassigned__",
         label,
+        sub:
+          (item.agentId ? agentModel?.(item.agentId) : undefined) ?? undefined,
         seed: item.agentId ?? "unassigned",
-        value: pickValue(item.cost, item.total),
+        input: item.input,
+        output: item.output,
+        cacheRead: item.cacheRead,
+        cacheWrite: item.cacheWrite,
+        failed: item.failed,
+        cost: item.cost,
+        value: pickValue(item),
+        total: item.total,
+        requests: item.requests,
+        formatted: formatMetric(item),
+      };
+    });
+  } else if (tab === "providers") {
+    const list =
+      providerFilter === "all"
+        ? report.providers
+        : report.providers.filter((item) => item.provider === providerFilter);
+    raw = list.map((item) => {
+      const display = providerName(item.provider);
+      return {
+        key: item.provider,
+        label: display,
+        sub: display !== item.provider ? item.provider : undefined,
+        input: item.input,
+        output: item.output,
+        cacheRead: item.cacheRead,
+        cacheWrite: item.cacheWrite,
+        failed: item.failed,
+        cost: item.cost,
+        value: pickValue(item),
         total: item.total,
         requests: item.requests,
         formatted: formatMetric(item),
@@ -287,7 +352,13 @@ export function buildNextLeaderboardRows(options: {
       key: `${item.provider}:${item.model}`,
       label: item.model,
       sub: providerName(item.provider),
-      value: pickValue(item.cost, item.total),
+      input: item.input,
+      output: item.output,
+      cacheRead: item.cacheRead,
+      cacheWrite: item.cacheWrite,
+      failed: item.failed,
+      cost: item.cost,
+      value: pickValue(item),
       total: item.total,
       requests: item.requests,
       formatted: formatMetric(item),
@@ -296,31 +367,130 @@ export function buildNextLeaderboardRows(options: {
     raw = report.routines.map((item) => ({
       key: item.routineId,
       label: routineName(item.routineId) ?? item.routineId,
-      value: pickValue(item.cost, item.total),
+      input: item.input,
+      output: item.output,
+      cacheRead: item.cacheRead,
+      cacheWrite: item.cacheWrite,
+      failed: item.failed,
+      cost: item.cost,
+      value: pickValue(item),
       total: item.total,
       requests: item.requests,
       formatted: formatMetric(item),
     }));
   }
 
-  const sorted = raw
-    .slice()
-    .sort(
-      (a, b) =>
-        b.value - a.value || b.total - a.total || b.requests - a.requests,
-    )
-    .slice(0, maxRows);
+  const shareDenom = raw.reduce((acc, item) => acc + item.total, 0);
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? raw.filter(
+        (item) =>
+          item.label.toLowerCase().includes(q) ||
+          Boolean(item.sub && item.sub.toLowerCase().includes(q)),
+      )
+    : raw;
 
-  const maxPrimary = sorted.reduce((acc, r) => Math.max(acc, r.value), 0);
-  const maxTokens = sorted.reduce((acc, r) => Math.max(acc, r.total), 0);
+  const showCost = report.totals.cost > 0;
+  const effectiveSortKey = sortKey === "cost" && !showCost ? "total" : sortKey;
+
+  const sortedList = filtered.slice().sort((a, b) => {
+    if (effectiveSortKey) {
+      const diff =
+        sortDir === "desc"
+          ? b[effectiveSortKey] - a[effectiveSortKey]
+          : a[effectiveSortKey] - b[effectiveSortKey];
+      if (diff !== 0) return diff;
+    } else {
+      if (b.value !== a.value) return b.value - a.value;
+    }
+    return b.total - a.total || b.requests - a.requests;
+  });
+
+  const sliced =
+    maxRows !== undefined ? sortedList.slice(0, maxRows) : sortedList;
+
+  const maxPrimary = sliced.reduce((acc, r) => Math.max(acc, r.value), 0);
+  const maxTokens = sliced.reduce((acc, r) => Math.max(acc, r.total), 0);
   const useTokenBar = maxPrimary <= 0 && maxTokens > 0;
 
-  return sorted.map((row) => ({
+  return sliced.map((row) => ({
     ...row,
+    sharePct:
+      shareDenom > 0 ? Math.min(100, (row.total / shareDenom) * 100) : 0,
     barPct: useTokenBar
       ? (row.total / maxTokens) * 100
       : maxPrimary > 0
         ? (row.value / maxPrimary) * 100
         : 0,
   }));
+}
+
+export interface TrendStackSegment {
+  key: string;
+  value: number;
+  colorKey: PaletteColorKey;
+}
+
+export interface TrendSegmentHeight extends TrendStackSegment {
+  height: number;
+}
+
+/** Pick the primary numeric metric for a trend bucket or heatmap cell. */
+export function trendMetricValue(
+  bucket: Pick<TrendBucket, "cost" | "requests" | "total">,
+  metric: UsageChartMetric,
+): number {
+  if (metric === "cost") return bucket.cost;
+  if (metric === "requests") return bucket.requests;
+  return bucket.total;
+}
+
+/**
+ * Compute pixel heights for stacked segments inside a trend column while keeping positive
+ * segments at least 1px tall and capping the stacked column to `plotHeight`.
+ */
+export function computeTrendSegmentHeights(
+  segments: readonly TrendStackSegment[],
+  totalValue: number,
+  maxVal: number,
+  plotHeight: number,
+): TrendSegmentHeight[] {
+  const positive = segments.filter((seg) => seg.value > 0);
+  if (!positive.length || totalValue <= 0 || maxVal <= 0) return [];
+  const targetTotal = Math.min(
+    plotHeight,
+    Math.max(positive.length, Math.round((totalValue / maxVal) * plotHeight)),
+  );
+  const raw = positive.map((seg) => ({
+    ...seg,
+    height: Math.max(1, Math.round((seg.value / totalValue) * targetTotal)),
+  }));
+  let sum = raw.reduce((acc, item) => acc + item.height, 0);
+  while (sum > plotHeight) {
+    let widestIndex = -1;
+    let widestHeight = 1;
+    for (let i = 0; i < raw.length; i++) {
+      if (raw[i]!.height > widestHeight) {
+        widestHeight = raw[i]!.height;
+        widestIndex = i;
+      }
+    }
+    if (widestIndex === -1) break;
+    raw[widestIndex]!.height -= 1;
+    sum -= 1;
+  }
+  return raw;
+}
+
+/** Map an activity value to a 5-step heatmap intensity bucket (0–4). */
+export function heatIntensityLevel(
+  value: number,
+  maxVal: number,
+): 0 | 1 | 2 | 3 | 4 {
+  if (value <= 0 || maxVal <= 0) return 0;
+  const ratio = value / maxVal;
+  if (ratio < 0.25) return 1;
+  if (ratio < 0.5) return 2;
+  if (ratio < 0.78) return 3;
+  return 4;
 }

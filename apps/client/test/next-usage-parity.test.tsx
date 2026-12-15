@@ -19,7 +19,7 @@ async function openNextUsage(url = "https://eta.example/usage") {
   return app;
 }
 
-test("Next Usage filters unreadable subscriptions & errored quotas, refreshes live, and supports all 4 windows", async () => {
+test("Next Usage filters unreadable subscriptions & errored quotas, filters by provider live, refreshes live, and supports all 4 windows", async () => {
   const app = await openNextUsage();
 
   await app.waitFor("text:Claude Code");
@@ -29,8 +29,14 @@ test("Next Usage filters unreadable subscriptions & errored quotas, refreshes li
   expect(joined).not.toMatch(
     /Codex Expired|Grok Build|secret-laptop|Expired Key|凭证已过期/,
   );
-  // No provider selector dropdown
-  expect(joined).not.toContain("全部渠道");
+  // Provider selector dropdown & live provider filtering via subscription card
+  await app.waitFor("id:next-usage-provider-select");
+  expect(joined).toContain("全部渠道");
+  await app.press("id:next-usage-sub-card-claude");
+  await app.waitFor("id:next-usage-active-provider-pill");
+  await app.waitFor("text:$15.20");
+  await app.press("id:next-usage-active-provider-pill");
+  await app.waitFor("text:$22.50");
 
   // Refresh calls usage.subscriptions(fresh: true) and updates the live quota percentage
   await app.press("id:next-usage-refresh-btn");
@@ -44,8 +50,9 @@ test("Next Usage filters unreadable subscriptions & errored quotas, refreshes li
   await app.press("label:近 30 天");
   await app.waitFor("text:$72.00");
 
-  // Unassigned session appears in agent leaderboard
-  expect(app.texts()).toContain("未归属会话");
+  // Switch to Agents tab -> Unassigned session appears in agent leaderboard
+  await app.press("label:智能体");
+  await app.waitFor("text:未归属会话");
 });
 
 test("Next Usage surfaces query error state and recovers on retry", async () => {
@@ -64,7 +71,7 @@ test("Next Usage auto-falls back to Token metric when usage has no reported cost
   const app = await openNextUsage("https://eta.example/usage?free=1");
 
   await app.waitFor("text:Tokens / day");
-  expect(app.texts()).toContain("TOKENS");
+  expect(app.texts()).toContain("总 Tokens");
   expect(app.texts()).toContain("9.1M");
 
   // User can still explicitly toggle to Cost

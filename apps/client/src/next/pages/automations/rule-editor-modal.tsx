@@ -67,6 +67,7 @@ import {
   SegControl,
 } from "../../ui";
 import { AutoButton, TogglePill } from "./automations-controls";
+import { NextWebhookPanel } from "./webhook-panel";
 
 // design-value: concept v73 Rule Create/Edit Modal width is 600px
 const ruleModalWidth = 600;
@@ -1417,6 +1418,18 @@ export function RuleEditorModal(props: {
                 </View>
               </If>
             </View>
+          </If>
+
+          {/* Inbound Webhook URL & Secret Management */}
+          <If
+            when={Boolean(
+              editing &&
+                editing.trigger?.provider === "webhook" &&
+                usesTrigger() &&
+                triggerProvider() === "webhook",
+            )}
+          >
+            <NextWebhookPanel routine={editing!} />
           </If>
         </View>
 
