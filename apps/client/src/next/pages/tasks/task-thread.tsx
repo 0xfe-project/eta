@@ -6,6 +6,8 @@ import type {
   TaskActor,
   TaskRunView,
 } from "@eta/client-contracts";
+import type { PressEvent } from "nsh";
+import type { BrowserModifiers } from "../../../shared/browsers";
 import type { ActivityTarget } from "../../../shared/task-activity";
 import { signal, Text, View } from "nsh";
 import { uiText, useText } from "../../../i18n";
@@ -109,10 +111,26 @@ export function NextTaskTimeline(props: {
         ? !!props.onPreviewArtifact
         : !!props.onSelectTask;
     };
-    const open = () => {
+    const testID = () =>
+      sentence.target.kind === "artifact"
+        ? `next-task-artifact-${sentence.target.artifactId}`
+        : undefined;
+    const openInBrowser = (modifiers?: BrowserModifiers | null) => {
+      const r = resolved();
+      if (!r || r === "gone" || r.kind !== "artifact") return;
+      void host.action(() =>
+        openArtifactInBrowser(host, r.artifact.id, r.version, { modifiers }),
+      );
+    };
+    const open = (event?: PressEvent) => {
       const r = resolved();
       if (!r || r === "gone") return;
       if (r.kind === "artifact") {
+        // Option/Alt+click opens the artifact in a browser instead of the preview.
+        if (isBrowserPickerModifier(event?.modifiers)) {
+          openInBrowser(event?.modifiers);
+          return;
+        }
         props.onPreviewArtifact?.({
           id: r.artifact.id,
           title: r.artifact.title,
@@ -144,13 +162,21 @@ export function NextTaskTimeline(props: {
         }
       >
         <Text
+          testID={testID()}
           role="link"
           accessibilityLabel={label()}
           onPress={open}
+          onContextMenu={
+            sentence.target.kind === "artifact"
+              ? (event) => openInBrowser(event.modifiers)
+              : undefined
+          }
           onFocus={() => focused.set(true)}
           onBlur={() => focused.set(false)}
+          hoverStyle={{ backgroundColor: c().selectedSoft }}
           focusVisibleStyle={focusRing(c())}
           style={{
+            borderRadius: radius.sm,
             fontFamily: fontFamily(fonts().interface, nextSansFont),
             ...textStyle(type("caption")),
             fontWeight: weight.regular,
@@ -193,164 +219,96 @@ export function NextTaskTimeline(props: {
       return t?.kind === "artifact" && resolve(t) === "gone";
     };
     const run = () => runOf(line.entry);
-    const artifactCard = () => {
+    // The version an artifact line was written for, read like its time: faint mono.
+    const version = () => {
       const t = target();
-      if (line.entry.kind !== "artifact" || t?.kind !== "artifact")
-        return undefined;
-      const r = resolve(t);
-      if (r === "gone" || !props.onPreviewArtifact) return undefined;
-      return t;
+      return t?.kind === "artifact" && t.version !== undefined
+        ? `v${t.version}`
+        : undefined;
     };
 
     return (
-      <If
-        when={artifactCard()}
-        else={
-          <View
-            testID={`next-task-event-${line.entry.id}`}
-            style={{ ...row, alignItems: "flex-start", gap: space[4] }}
-          >
-            <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+      <View
+        testID={`next-task-event-${line.entry.id}`}
+        style={{ ...row, alignItems: "flex-start", gap: space[4] }}
+      >
+        <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+          <NextText variant="caption" tone="mutedInk" weight={weight.medium}>
+            {actorName(actor())}
+          </NextText>
+          <If when={mark()}>
+            {(glyph) => (
+              <KubaiIcon
+                name={glyph().name === "artifact" ? "artifact" : "tasks"}
+                sm
+                tone={glyph().tone === "red" ? "red" : "muted"}
+              />
+            )}
+          </If>
+        </View>
+        <View
+          style={{
+            ...row,
+            gap: space[4],
+            flexWrap: "wrap",
+            flex: 1,
+            minWidth: 0,
+          }}
+        >
+          <If
+            when={parts()}
+            else={
               <NextText
                 variant="caption"
-                tone="mutedInk"
-                weight={weight.medium}
+                tone={line.entry.kind === "run_failed" ? "red" : "muted"}
+                style={{ flexShrink: 1, minWidth: 0 }}
               >
-                {actorName(actor())}
+                {taskActivitySentence(line.entry)}
               </NextText>
-              <If when={mark()}>
-                {(glyph) => (
-                  <KubaiIcon
-                    name={glyph().name === "artifact" ? "artifact" : "tasks"}
-                    sm
-                    tone={glyph().tone === "red" ? "red" : "muted"}
-                  />
-                )}
-              </If>
-            </View>
-            <View
-              style={{
-                ...row,
-                gap: space[4],
-                flexWrap: "wrap",
-                flex: 1,
-                minWidth: 0,
-              }}
-            >
-              <If
-                when={parts()}
-                else={
-                  <NextText
-                    variant="caption"
-                    tone={line.entry.kind === "run_failed" ? "red" : "muted"}
-                    style={{ flexShrink: 1, minWidth: 0 }}
-                  >
-                    {taskActivitySentence(line.entry)}
-                  </NextText>
-                }
-              >
-                {(part) => <TargetSentence target={target()!} parts={part()} />}
-              </If>
-              <If when={gone()}>
-                <View testID={`next-task-artifact-deleted-${line.entry.id}`}>
-                  <NextText variant="caption" tone="faint">
-                    {uiText("activityArtifactDeleted")}
-                  </NextText>
-                </View>
-              </If>
-              <NextText variant="caption" tone="faint" mono>
-                {relativeTime(line.entry.createdAt)}
-              </NextText>
-              <If when={props.onInspectRun && run()}>
-                {(item) => (
-                  <View
-                    testID={`next-task-event-log-${line.entry.id}`}
-                    role="button"
-                    accessibilityLabel={uiText("executionLog")}
-                    onPress={() => props.onInspectRun?.(item())}
-                    hoverStyle={{ backgroundColor: c().selectedSoft }}
-                    focusVisibleStyle={focusRing(c())}
-                    style={{
-                      paddingHorizontal: space[4],
-                      borderRadius: radius.sm,
-                      cursor: "pointer",
-                    }}
-                  >
-                    <NextText variant="caption" tone="mutedInk">
-                      {uiText("executionLog")}
-                    </NextText>
-                  </View>
-                )}
-              </If>
-            </View>
-          </View>
-        }
-      >
-        {(art) => (
-          <View
-            testID={`next-task-artifact-${art().artifactId}`}
-            role="button"
-            onPress={(event) => {
-              if (isBrowserPickerModifier(event?.modifiers)) {
-                void host.action(() =>
-                  openArtifactInBrowser(host, art().artifactId, art().version, {
-                    modifiers: event.modifiers,
-                  }),
-                );
-                return;
-              }
-              props.onPreviewArtifact?.({
-                id: art().artifactId,
-                title: art().title,
-                version: art().version,
-              });
-            }}
-            onContextMenu={(event) =>
-              void host.action(() =>
-                openArtifactInBrowser(host, art().artifactId, art().version, {
-                  modifiers: event.modifiers,
-                }),
-              )
             }
-            hoverStyle={{ backgroundColor: c().selectedSoft }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              ...row,
-              justifyContent: "space-between",
-              gap: space[8],
-              paddingVertical: space[8],
-              paddingHorizontal: space[12],
-              borderRadius: radius.lg,
-              ...nextElevation(c()).surfaceStyle,
-              cursor: "pointer",
-            }}
           >
-            <View
-              style={{
-                ...row,
-                gap: space[8],
-                flex: 1,
-                minWidth: 0,
-              }}
-            >
-              <KubaiIcon name="artifact" sm tone="muted" />
-              <NextText
-                variant="small"
-                weight={weight.medium}
-                lines={1}
-                style={{ flex: 1 }}
-              >
-                {art().title}
+            {(part) => <TargetSentence target={target()!} parts={part()} />}
+          </If>
+          <If when={version()}>
+            {(label) => (
+              <NextText variant="caption" tone="faint" mono>
+                {label()}
+              </NextText>
+            )}
+          </If>
+          <If when={gone()}>
+            <View testID={`next-task-artifact-deleted-${line.entry.id}`}>
+              <NextText variant="caption" tone="faint">
+                {uiText("activityArtifactDeleted")}
               </NextText>
             </View>
-            <If when={art().version !== undefined}>
-              <NextText variant="caption" tone="muted" mono>
-                {`v${art().version}`}
-              </NextText>
-            </If>
-          </View>
-        )}
-      </If>
+          </If>
+          <NextText variant="caption" tone="faint" mono>
+            {relativeTime(line.entry.createdAt)}
+          </NextText>
+          <If when={props.onInspectRun && run()}>
+            {(item) => (
+              <View
+                testID={`next-task-event-log-${line.entry.id}`}
+                role="button"
+                accessibilityLabel={uiText("executionLog")}
+                onPress={() => props.onInspectRun?.(item())}
+                hoverStyle={{ backgroundColor: c().selectedSoft }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  paddingHorizontal: space[4],
+                  borderRadius: radius.sm,
+                  cursor: "pointer",
+                }}
+              >
+                <NextText variant="caption" tone="mutedInk">
+                  {uiText("executionLog")}
+                </NextText>
+              </View>
+            )}
+          </If>
+        </View>
+      </View>
     );
   };
 
@@ -368,16 +326,16 @@ export function NextTaskTimeline(props: {
           accessibilityLabel={label()}
           accessibilityState={{ expanded: open() }}
           onPress={() => open.set(!open())}
-          hoverStyle={{ backgroundColor: c().selected }}
+          hoverStyle={{ backgroundColor: c().selectedSoft }}
           focusVisibleStyle={focusRing(c())}
           style={{
             ...row,
             gap: space[4],
             alignSelf: "flex-start",
-            paddingVertical: space[2],
-            paddingHorizontal: space[8],
-            borderRadius: radius.pill,
-            ...nextElevation(c()).surfaceStyle,
+            // A quiet caption toggle: its hover fill reaches past the chevron, which stays on the rail.
+            paddingHorizontal: space[4],
+            marginLeft: -space[4],
+            borderRadius: radius.sm,
             cursor: "pointer",
           }}
         >
@@ -445,16 +403,8 @@ export function NextTaskTimeline(props: {
                     {actorName(message.entry.actor)}
                   </NextText>
                   <If when={isQuiet()}>
-                    <View
-                      testID={`next-task-quiet-${message.entry.id}`}
-                      style={{
-                        paddingVertical: space[1],
-                        paddingHorizontal: space[4],
-                        borderRadius: radius.sm,
-                        ...nextElevation(c()).surfaceStyle,
-                      }}
-                    >
-                      <NextText variant="caption" tone="muted">
+                    <View testID={`next-task-quiet-${message.entry.id}`}>
+                      <NextText variant="caption" tone="faint">
                         {text("nextNoteOnlyShort")}
                       </NextText>
                     </View>

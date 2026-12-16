@@ -337,7 +337,7 @@ test("aligns NextTasksTab and DockedTaskDetail outer edges to a unified 12px rai
 });
 
 for (const scheme of ["light", "dark"] as const) {
-  test(`Tasks list, docked rows, and compact artifacts use calm selectedSoft hover without lift or jitter (${scheme})`, async () => {
+  test(`Tasks list, docked rows, and inline artifact links use calm selectedSoft hover without lift or jitter (${scheme})`, async () => {
     const pal = palette(scheme);
     const el = nextElevation(pal);
     const app = await open(fixture, {
@@ -383,7 +383,7 @@ for (const scheme of ["light", "dark"] as const) {
     );
     assertNoHoverJitter(listBefore, listAfter);
 
-    // Docked task detail: parent, subtask, dependency, and compact artifact rows
+    // Docked task detail: parent, subtask, dependency rows, and the inline artifact link
     await app.press("id:test-open-task-hover-rich");
     await app.waitFor("id:next-docked-task-detail");
     const dockedRows = [
@@ -396,7 +396,7 @@ for (const scheme of ["light", "dark"] as const) {
       await app.waitFor(sel);
     }
 
-    // Resting fills: transparent for parent/subtask/edge; surfaceStyle for compact artifact
+    // Resting fills: all transparent; the artifact event is a plain activity line, not a card
     expect(
       app.viewStyle("id:next-docked-parent-task-1")?.backgroundColor ?? null,
     ).toBeNull();
@@ -407,8 +407,12 @@ for (const scheme of ["light", "dark"] as const) {
       app.viewStyle("id:next-docked-edge-task-3")?.backgroundColor ?? null,
     ).toBeNull();
     expect(
-      app.viewStyle("id:next-task-artifact-art-task-1")?.backgroundColor,
-    ).toBe(rgbaHex(el.recessed));
+      app.viewStyle("id:next-task-artifact-art-task-1")?.backgroundColor ??
+        null,
+    ).toBeNull();
+    expect(
+      app.viewStyle("id:next-task-event-ev-art-1")?.backgroundColor ?? null,
+    ).toBeNull();
 
     for (const target of dockedRows) {
       const before = Object.fromEntries(
