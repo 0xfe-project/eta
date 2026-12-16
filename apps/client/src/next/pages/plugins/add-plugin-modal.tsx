@@ -21,7 +21,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { Modal, NextText } from "../../ui";
+import { Modal, NextStatusBanner, NextText } from "../../ui";
 
 // design-value: add-from-git modal matches compact Next dialog width
 const addModalWidth = 480;
@@ -181,18 +181,12 @@ export function AddPluginModal(props: { onClose: () => void }) {
           "plugins/my-plugin",
         )}
         <If when={errorText()}>
-          <View
-            style={{
-              paddingVertical: space[8],
-              paddingHorizontal: space[12],
-              borderRadius: radius.md,
-              backgroundColor: c().redFill,
-            }}
-          >
-            <NextText variant="small" tone="red">
-              {errorText()}
-            </NextText>
-          </View>
+          <NextStatusBanner
+            tone="danger"
+            role="alert"
+            compact
+            message={errorText()}
+          />
         </If>
       </View>
     </Modal>

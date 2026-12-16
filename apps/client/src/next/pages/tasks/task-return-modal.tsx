@@ -22,7 +22,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { Modal, NextText } from "../../ui";
+import { Modal, NextStatusBanner, NextText } from "../../ui";
 
 const returnModalWidth = 480;
 const returnInputHeight = 112;
@@ -198,19 +198,7 @@ function ReturnModalBody(props: {
         </NextText>
 
         <If when={errorMsg()}>
-          {(err) => (
-            <View
-              style={{
-                padding: space[8],
-                borderRadius: radius.md,
-                backgroundColor: c().redFill,
-              }}
-            >
-              <NextText variant="caption" tone="red">
-                {err()}
-              </NextText>
-            </View>
-          )}
+          {(err) => <NextStatusBanner tone="danger" compact message={err()} />}
         </If>
       </View>
     </Modal>

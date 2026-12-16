@@ -63,6 +63,7 @@ import {
   CaptainBloomAvatar,
   Modal,
   NextSelect,
+  NextStatusBanner,
   NextText,
   SegControl,
 } from "../../ui";
@@ -605,18 +606,7 @@ export function RuleEditorModal(props: {
     >
       <View style={{ gap: space[16], paddingTop: space[4] }}>
         <If when={submitError()}>
-          <View
-            style={{
-              paddingVertical: space[8],
-              paddingHorizontal: space[12],
-              borderRadius: radius.lg,
-              backgroundColor: c().redFill,
-            }}
-          >
-            <NextText variant="small" tone="red">
-              {submitError()}
-            </NextText>
-          </View>
+          <NextStatusBanner tone="danger" message={submitError()} />
         </If>
 
         {/* Name */}

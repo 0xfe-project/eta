@@ -598,7 +598,9 @@ function NextHostErrorAlert(props: {
             flexShrink: 0,
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: c().redFill,
+            backgroundColor: el().recessed,
+            borderWidth: border.hair,
+            borderColor: el().isDark ? el().surfaceBorder : c().border,
           }}
         >
           <KubaiIcon name="warning" sm tone="red" />

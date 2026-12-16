@@ -23,7 +23,13 @@ import {
   space,
   weight,
 } from "../../shared/tokens";
-import { KubaiIcon, Modal, NextSpinner, NextText } from "../ui";
+import {
+  KubaiIcon,
+  Modal,
+  NextSpinner,
+  NextStatusBanner,
+  NextText,
+} from "../ui";
 
 const inlineProgressWidth = 128;
 const inlineSweepWidth = 40;
@@ -354,52 +360,45 @@ export function NextDesktopCompatibilityNotice(props: {
   const el = () => nextElevation(c());
 
   return (
-    <View
+    <NextStatusBanner
       role="alert"
       testID="next-desktop-compatibility-notice"
       accessibilityLiveRegion="polite"
+      tone="warning"
+      flush="top"
+      message={uiText("thisHostNeedsTheEtaDesktop", {
+        MIN_DESKTOP,
+        applicationVersion: props.applicationVersion,
+      })}
       style={{
-        ...row,
         flexShrink: 0,
         minHeight: space[40],
+        paddingVertical: space[4],
         paddingLeft: space[16],
         paddingRight: space[8],
-        borderTopWidth: border.hair,
-        borderColor: c().warningLine,
-        backgroundColor: c().warningFill,
-        gap: space[8],
+        justifyContent: "center",
       }}
-    >
-      <KubaiIcon name="warning" sm tone="warning" />
-      <NextText
-        variant="small"
-        tone="warningInk"
-        style={{ flex: 1, minWidth: 0, paddingVertical: space[8] }}
-      >
-        {uiText("thisHostNeedsTheEtaDesktop", {
-          MIN_DESKTOP,
-          applicationVersion: props.applicationVersion,
-        })}
-      </NextText>
-      <View
-        testID="next-desktop-compatibility-dismiss-btn"
-        role="button"
-        accessibilityLabel={uiText("dismissCompatibilityWarning")}
-        onPress={props.onDismiss}
-        hoverStyle={{ backgroundColor: el().cardHover }}
-        focusVisibleStyle={focusRing(c())}
-        style={{
-          width: control.sm,
-          height: control.sm,
-          borderRadius: radius.md,
-          alignItems: "center",
-          justifyContent: "center",
-          flexShrink: 0,
-          cursor: "pointer",
-        }}
-      >
-        <KubaiIcon name="close" sm />
-      </View>
-    </View>
+      trailing={
+        <View
+          testID="next-desktop-compatibility-dismiss-btn"
+          role="button"
+          accessibilityLabel={uiText("dismissCompatibilityWarning")}
+          onPress={props.onDismiss}
+          hoverStyle={{ backgroundColor: el().cardHover }}
+          focusVisibleStyle={focusRing(c())}
+          style={{
+            width: control.sm,
+            height: control.sm,
+            borderRadius: radius.md,
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+            cursor: "pointer",
+          }}
+        >
+          <KubaiIcon name="close" sm />
+        </View>
+      }
+    />
   );
 }

@@ -76,6 +76,7 @@ import {
   NextMarkdown,
   NextQuoteSkeleton,
   NextScroll,
+  NextStatusBanner,
   NextText,
   WinkfoldAvatar,
 } from "../../ui";
@@ -431,19 +432,13 @@ function InboxTaskPreviewBody(props: {
         {/* Blocked reason banner */}
         <If when={props.item.variant === "blocked" && blockedError()}>
           {(err) => (
-            <View
+            <NextStatusBanner
               testID="next-inbox-blocked-reason"
-              style={{
-                paddingVertical: space[8],
-                paddingHorizontal: space[12],
-                borderRadius: radius.lg,
-                backgroundColor: c().redFill,
-              }}
-            >
-              <NextText variant="small" tone="red">
-                {`${text("nextBlockReason")} · ${err()}`}
-              </NextText>
-            </View>
+              tone="danger"
+              role="alert"
+              lead={text("nextBlockReason")}
+              message={String(err())}
+            />
           )}
         </If>
 
@@ -1850,18 +1845,11 @@ export function NextInboxPreview(props: {
 
                   <If when={data().autoFailure}>
                     {(err) => (
-                      <View
-                        style={{
-                          paddingVertical: space[8],
-                          paddingHorizontal: space[12],
-                          borderRadius: radius.lg,
-                          backgroundColor: c().warningFill,
-                        }}
-                      >
-                        <NextText variant="small" tone="warningInk">
-                          {err()}
-                        </NextText>
-                      </View>
+                      <NextStatusBanner
+                        tone="warning"
+                        role="alert"
+                        message={err()}
+                      />
                     )}
                   </If>
 

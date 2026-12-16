@@ -49,6 +49,7 @@ import {
   KubaiIcon,
   Modal,
   NextScroll,
+  NextStatusBanner,
   NextText,
   WinkfoldAvatar,
 } from "../../ui";
@@ -1338,9 +1339,12 @@ export function NextNewConversation(props: {
 
         <If when={picker.error()}>
           {(failure) => (
-            <NextText variant="small" tone="red">
-              {failureText(failure())}
-            </NextText>
+            <NextStatusBanner
+              tone="danger"
+              role="alert"
+              compact
+              message={failureText(failure())}
+            />
           )}
         </If>
       </View>

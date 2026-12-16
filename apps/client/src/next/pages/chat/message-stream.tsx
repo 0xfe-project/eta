@@ -122,6 +122,7 @@ import {
   NextMarkdown,
   NextMessagesSkeleton,
   NextScroll,
+  NextStatusBanner,
   NextText,
   WinkfoldAvatar,
 } from "../../ui";
@@ -1380,101 +1381,96 @@ function AgentMessageRow(props: {
       </If>
 
       <If when={props.message.status === "failed"}>
-        <View
+        <NextStatusBanner
           testID={`next-failed-reply-${props.message.id}`}
-          style={{
-            paddingVertical: space[8],
-            paddingHorizontal: space[12],
-            borderRadius: radius.md,
-            backgroundColor: c().redFill,
-            gap: space[8],
-          }}
+          tone="danger"
+          surface="canvas"
+          role="alert"
+          message={failedDetails().summary}
         >
-          <View style={{ ...row, gap: space[8], alignItems: "flex-start" }}>
-            <KubaiIcon name="warning" sm tone="red" />
-            <NextText
-              variant="small"
-              tone="red"
-              style={{ flex: 1, minWidth: 0 }}
-            >
-              {failedDetails().summary}
-            </NextText>
-          </View>
-          <If when={failedDetails().rawDetail}>
-            {(rawDetail) => (
-              <View style={{ gap: space[4] }}>
-                <View
-                  testID={`next-failed-raw-toggle-${props.message.id}`}
-                  role="button"
-                  accessibilityLabel={uiText("reviewRawDetails")}
-                  accessibilityState={{ expanded: rawFailureOpen() }}
-                  onPress={() => rawFailureOpen.update((v) => !v)}
-                  hoverStyle={{ opacity: opacity.muted }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    ...row,
-                    gap: space[4],
-                    alignSelf: "flex-start",
-                    cursor: "pointer",
-                  }}
-                >
-                  <KubaiIcon
-                    name={rawFailureOpen() ? "down" : "right"}
-                    sm
-                    tone="muted"
-                  />
-                  <NextText
-                    variant="caption"
-                    tone="muted"
-                    weight={weight.medium}
-                  >
-                    {uiText("reviewRawDetails")}
-                  </NextText>
-                </View>
-                <If when={rawFailureOpen()}>
+          <If when={failedDetails().rawDetail || props.onRetryReply}>
+            <View style={{ gap: space[8], paddingTop: space[4] }}>
+              <If when={failedDetails().rawDetail}>
+                {(rawDetail) => (
+                  <View style={{ gap: space[4] }}>
+                    <View
+                      testID={`next-failed-raw-toggle-${props.message.id}`}
+                      role="button"
+                      accessibilityLabel={uiText("reviewRawDetails")}
+                      accessibilityState={{ expanded: rawFailureOpen() }}
+                      onPress={() => rawFailureOpen.update((v) => !v)}
+                      hoverStyle={{ opacity: opacity.muted }}
+                      focusVisibleStyle={focusRing(c())}
+                      style={{
+                        ...row,
+                        gap: space[4],
+                        alignSelf: "flex-start",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <KubaiIcon
+                        name={rawFailureOpen() ? "down" : "right"}
+                        sm
+                        tone="muted"
+                      />
+                      <NextText
+                        variant="caption"
+                        tone="muted"
+                        weight={weight.medium}
+                      >
+                        {uiText("reviewRawDetails")}
+                      </NextText>
+                    </View>
+                    <If when={rawFailureOpen()}>
+                      <View
+                        testID={`next-failed-raw-${props.message.id}`}
+                        style={{
+                          padding: space[8],
+                          borderRadius: radius.sm,
+                          ...nextElevation(c()).surfaceStyle,
+                        }}
+                      >
+                        <NextText variant="caption" tone="mutedInk" mono>
+                          {rawDetail()}
+                        </NextText>
+                      </View>
+                    </If>
+                  </View>
+                )}
+              </If>
+              <If when={props.onRetryReply}>
+                <View style={{ ...row, gap: space[8] }}>
                   <View
-                    testID={`next-failed-raw-${props.message.id}`}
+                    testID={`next-retry-btn-${props.message.id}`}
+                    role="button"
+                    accessibilityLabel={uiText("retry")}
+                    onPress={() => props.onRetryReply?.(props.message)}
+                    hoverStyle={{ backgroundColor: c().selected }}
+                    focusVisibleStyle={focusRing(c())}
                     style={{
-                      padding: space[8],
+                      height: control.sm,
+                      paddingHorizontal: space[8],
                       borderRadius: radius.sm,
-                      ...nextElevation(c()).surfaceStyle,
+                      ...nextElevation(c()).cardStyle,
+                      ...row,
+                      gap: space[4],
+                      cursor: "pointer",
                     }}
                   >
-                    <NextText variant="caption" tone="mutedInk" mono>
-                      {rawDetail()}
+                    <KubaiIcon name="refresh" sm tone="blue" />
+                    <NextText
+                      variant="caption"
+                      tone="ink"
+                      weight={weight.medium}
+                    >
+                      {uiText("retry")}
                     </NextText>
                   </View>
-                </If>
-              </View>
-            )}
-          </If>
-          <If when={props.onRetryReply}>
-            <View style={{ ...row, gap: space[8] }}>
-              <View
-                testID={`next-retry-btn-${props.message.id}`}
-                role="button"
-                accessibilityLabel={uiText("retry")}
-                onPress={() => props.onRetryReply?.(props.message)}
-                hoverStyle={{ backgroundColor: c().selected }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  height: control.sm,
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.sm,
-                  ...nextElevation(c()).cardStyle,
-                  ...row,
-                  gap: space[4],
-                  cursor: "pointer",
-                }}
-              >
-                <KubaiIcon name="refresh" sm tone="blue" />
-                <NextText variant="caption" tone="ink" weight={weight.medium}>
-                  {uiText("retry")}
-                </NextText>
-              </View>
+                </View>
+              </If>
             </View>
           </If>
-        </View>
+        </NextStatusBanner>
       </If>
 
       <If when={showAnswer()}>

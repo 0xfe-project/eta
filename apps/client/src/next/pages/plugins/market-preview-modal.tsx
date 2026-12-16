@@ -30,7 +30,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, Modal, NextText } from "../../ui";
+import { KubaiIcon, Modal, NextStatusBanner, NextText } from "../../ui";
 
 // design-value: concept v73 MarketPreview modal is 600px wide with 38px logo
 const previewModalWidth = 600;
@@ -428,18 +428,11 @@ export function MarketPreviewModal(props: {
         </View>
 
         <If when={props.actionError}>
-          <View
-            style={{
-              paddingVertical: space[8],
-              paddingHorizontal: space[12],
-              borderRadius: radius.lg,
-              backgroundColor: c().redFill,
-            }}
-          >
-            <NextText variant="small" tone="red">
-              {props.actionError}
-            </NextText>
-          </View>
+          <NextStatusBanner
+            tone="danger"
+            role="alert"
+            message={props.actionError}
+          />
         </If>
 
         {/* Composio Toolkit Detail */}
@@ -528,18 +521,10 @@ export function MarketPreviewModal(props: {
                 </If>
 
                 <If when={composioNeedsOwnConfig(tk())}>
-                  <View
-                    style={{
-                      paddingVertical: space[8],
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.lg,
-                      backgroundColor: c().warningFill,
-                    }}
-                  >
-                    <NextText variant="small" tone="warningInk">
-                      {uiText("composioNoManagedLogin")}
-                    </NextText>
-                  </View>
+                  <NextStatusBanner
+                    tone="warning"
+                    message={uiText("composioNoManagedLogin")}
+                  />
                 </If>
 
                 <If when={tk().auth !== "none"}>
@@ -562,18 +547,11 @@ export function MarketPreviewModal(props: {
             return (
               <View style={{ gap: space[16] }}>
                 <If when={entry().unsupported !== null}>
-                  <View
-                    style={{
-                      paddingVertical: space[8],
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.lg,
-                      backgroundColor: c().redFill,
-                    }}
-                  >
-                    <NextText variant="small" tone="red">
-                      {`${uiText("marketUnsupported")} · ${entry().unsupported}`}
-                    </NextText>
-                  </View>
+                  <NextStatusBanner
+                    tone="danger"
+                    lead={uiText("marketUnsupported")}
+                    message={entry().unsupported ?? undefined}
+                  />
                 </If>
 
                 <If when={props.previewLoading}>
@@ -583,18 +561,11 @@ export function MarketPreviewModal(props: {
                 </If>
 
                 <If when={props.previewError}>
-                  <View
-                    style={{
-                      paddingVertical: space[8],
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.lg,
-                      backgroundColor: c().redFill,
-                    }}
-                  >
-                    <NextText variant="small" tone="red">
-                      {props.previewError}
-                    </NextText>
-                  </View>
+                  <NextStatusBanner
+                    tone="danger"
+                    role="alert"
+                    message={props.previewError}
+                  />
                 </If>
 
                 <View

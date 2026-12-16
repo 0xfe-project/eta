@@ -28,7 +28,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextScroll, NextText } from "../../ui";
+import { KubaiIcon, NextScroll, NextStatusBanner, NextText } from "../../ui";
 
 const MAX_NAMES = 3;
 const expandedListMaxHeight = 280;
@@ -90,9 +90,8 @@ export function heldActionButtonStyles(
         textWeight: weight.medium,
       };
     case "destructiveOnTint":
-      // Failed outbox cards already use `backgroundColor: c.redFill`, so
-      // Discard lifts onto the secondary tonal surface with red ink to keep
-      // unmistakable button chrome instead of blending into the redFill card.
+      // Discard lifts onto the secondary tonal surface with red ink and hairline
+      // border so failed outbox rows stay calm while keeping clear action chrome.
       return {
         style: {
           ...base,
@@ -403,18 +402,29 @@ function OutboxDeliveryCard(props: {
         paddingHorizontal: space[12],
         paddingVertical: space[12],
         gap: space[4],
-        backgroundColor: props.delivery.failure ? c().redFill : "transparent",
+        backgroundColor: "transparent",
         borderTopWidth: props.divider ? border.hair : 0,
         borderColor: dividerColor(c()),
       }}
     >
-      <NextText
-        variant="caption"
-        tone={props.delivery.failure ? "red" : "muted"}
-        lines={1}
-      >
-        {head()}
-      </NextText>
+      <View style={{ ...row, gap: space[4], alignItems: "center" }}>
+        <If when={props.delivery.failure}>
+          <View
+            testID={`next-outbox-fail-icon-${id}`}
+            style={{ flexShrink: 0 }}
+          >
+            <KubaiIcon name="warning" sm tone="red" />
+          </View>
+        </If>
+        <NextText
+          variant="caption"
+          tone={props.delivery.failure ? "red" : "muted"}
+          lines={1}
+          style={{ flex: 1, minWidth: 0 }}
+        >
+          {head()}
+        </NextText>
+      </View>
       <View
         style={{
           gap: space[4],
@@ -659,24 +669,17 @@ export function NextHeldMessages(props: {
         }}
       >
         <If when={notice()}>
-          <View
+          <NextStatusBanner
             testID="next-held-notice"
+            tone="warning"
+            flush="bottom"
             role="alert"
+            message={notice()}
             style={{
-              ...row,
-              gap: space[8],
-              paddingHorizontal: space[12],
-              paddingVertical: space[8],
-              backgroundColor: c().warningFill,
               borderBottomWidth: hasFollowingItems() ? border.hair : 0,
               borderColor: dividerColor(c()),
             }}
-          >
-            <KubaiIcon name="warning" sm tone="warningInk" />
-            <NextText variant="small" tone="warningInk" style={{ flex: 1 }}>
-              {notice()}
-            </NextText>
-          </View>
+          />
         </If>
 
         <If when={partition().queuedCount > 0}>

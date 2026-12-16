@@ -46,6 +46,7 @@ import {
   NextCardSkeleton,
   NextEmptyState,
   NextScroll,
+  NextStatusBanner,
   NextText,
 } from "../../ui";
 import { MarketPreviewModal } from "./market-preview-modal";
@@ -448,52 +449,43 @@ export function MarketScene(props: {
           {/* Market Source Diagnostics: Failed / Stale / Composio Key Notes */}
           <Each of={diagnostics().failed} key={(s) => s.source.url}>
             {(src) => (
-              <View
+              <NextStatusBanner
                 testID="next-market-source-error"
-                style={{
-                  ...row,
-                  justifyContent: "space-between",
-                  gap: space[12],
-                  paddingVertical: space[8],
-                  paddingHorizontal: space[12],
-                  borderRadius: radius.lg,
-                  backgroundColor: c().redFill,
-                }}
-              >
-                <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                  <NextText variant="small" tone="red" weight={weight.strong}>
-                    {uiText("marketSourceDidNotLoad", {
-                      name: src().source.name || src().source.url,
-                    })}
-                  </NextText>
-                  <If when={src().error}>
-                    <NextText variant="caption" tone="red">
-                      {problemText(src().error ?? "")}
+                tone="danger"
+                surface="canvas"
+                role="alert"
+                title={uiText("marketSourceDidNotLoad", {
+                  name: src().source.name || src().source.url,
+                })}
+                detail={
+                  src().error ? problemText(src().error ?? "") : undefined
+                }
+                trailing={
+                  <View
+                    role="button"
+                    focusable
+                    accessibilityLabel={uiText("retry")}
+                    onPress={() => void props.onReload()}
+                    hoverStyle={{
+                      backgroundColor: nextElevation(c()).cardHover,
+                    }}
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      paddingVertical: space[4],
+                      paddingHorizontal: space[12],
+                      borderRadius: radius.md,
+                      backgroundColor: c().canvas,
+                      boxShadow: [...shadowSet().btn],
+                      flexShrink: 0,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <NextText variant="caption" weight={weight.medium}>
+                      {uiText("retry")}
                     </NextText>
-                  </If>
-                </View>
-                <View
-                  role="button"
-                  focusable
-                  accessibilityLabel={uiText("retry")}
-                  onPress={() => void props.onReload()}
-                  hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    paddingVertical: space[4],
-                    paddingHorizontal: space[12],
-                    borderRadius: radius.md,
-                    backgroundColor: c().canvas,
-                    boxShadow: [...shadowSet().btn],
-                    flexShrink: 0,
-                    cursor: "pointer",
-                  }}
-                >
-                  <NextText variant="caption" weight={weight.medium}>
-                    {uiText("retry")}
-                  </NextText>
-                </View>
-              </View>
+                  </View>
+                }
+              />
             )}
           </Each>
 

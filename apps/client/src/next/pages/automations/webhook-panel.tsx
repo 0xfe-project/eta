@@ -37,7 +37,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextSpinner, NextText } from "../../ui";
+import { KubaiIcon, NextSpinner, NextStatusBanner, NextText } from "../../ui";
 import { AutoButton, AutoIconButton, StatusPill } from "./automations-controls";
 
 type CopiedWebhookField = "url" | "curl" | "secret";
@@ -271,21 +271,12 @@ export function NextWebhookPanel(props: { routine: RoutineSummary }) {
 
         {/* Load error */}
         <If when={loadError()}>
-          <View
-            style={{
-              padding: space[12],
-              borderRadius: radius.md,
-              backgroundColor: c().redFill,
-              gap: space[8],
-            }}
+          <NextStatusBanner
+            tone="danger"
+            title={uiText("webhookLoadError")}
+            detail={loadError()}
           >
-            <NextText variant="small" tone="red" weight={weight.strong}>
-              {uiText("webhookLoadError")}
-            </NextText>
-            <NextText variant="caption" tone="red">
-              {loadError()}
-            </NextText>
-            <View style={row}>
+            <View style={{ ...row, paddingTop: space[4] }}>
               <AutoButton
                 label={uiText("retry")}
                 variant="secondary"
@@ -293,51 +284,41 @@ export function NextWebhookPanel(props: { routine: RoutineSummary }) {
                 onPress={() => void fetchInfo(props.routine.id)}
               />
             </View>
-          </View>
+          </NextStatusBanner>
         </If>
 
         {/* Action error */}
         <If when={actionError()}>
-          <View
-            style={{
-              ...row,
-              justifyContent: "space-between",
-              gap: space[8],
-              paddingVertical: space[8],
-              paddingHorizontal: space[12],
-              borderRadius: radius.md,
-              backgroundColor: c().redFill,
-            }}
-          >
-            <NextText variant="caption" tone="red" style={{ flex: 1 }}>
-              {actionError()}
-            </NextText>
-            <AutoIconButton
-              icon="close"
-              label={uiText("close")}
-              onPress={() => actionError.set("")}
-            />
-          </View>
+          <NextStatusBanner
+            tone="danger"
+            compact
+            message={actionError()}
+            trailing={
+              <AutoIconButton
+                icon="close"
+                label={uiText("close")}
+                onPress={() => actionError.set("")}
+              />
+            }
+          />
         </If>
 
         {/* Rotate confirmation */}
         <If when={confirmRotate()}>
-          <View
+          <NextStatusBanner
             testID="next-auto-webhook-rotate-confirm-box"
-            style={{
-              padding: space[12],
-              borderRadius: radius.md,
-              backgroundColor: c().redFill,
-              gap: space[8],
-            }}
+            tone="danger"
+            title={uiText("webhookRotateTitle")}
+            detail={uiText("webhookRotateBody")}
           >
-            <NextText variant="small" tone="red" weight={weight.strong}>
-              {uiText("webhookRotateTitle")}
-            </NextText>
-            <NextText variant="caption" tone="mutedInk">
-              {uiText("webhookRotateBody")}
-            </NextText>
-            <View style={{ ...row, gap: space[8], justifyContent: "flex-end" }}>
+            <View
+              style={{
+                ...row,
+                gap: space[8],
+                justifyContent: "flex-end",
+                paddingTop: space[4],
+              }}
+            >
               <AutoButton
                 testID="next-auto-webhook-rotate-cancel"
                 label={uiText("cancel")}
@@ -354,7 +335,7 @@ export function NextWebhookPanel(props: { routine: RoutineSummary }) {
                 onPress={() => void rotateCredentials()}
               />
             </View>
-          </View>
+          </NextStatusBanner>
         </If>
 
         {/* Webhook details */}
@@ -410,18 +391,12 @@ export function NextWebhookPanel(props: { routine: RoutineSummary }) {
               </View>
 
               <If when={isLoopbackWebhookUrl(fullUrl())}>
-                <View
+                <NextStatusBanner
                   testID="next-auto-webhook-loopback"
-                  style={{
-                    padding: space[8],
-                    borderRadius: radius.md,
-                    backgroundColor: c().warningFill,
-                  }}
-                >
-                  <NextText variant="caption" tone="warningInk">
-                    {uiText("webhookLoopbackHint")}
-                  </NextText>
-                </View>
+                  tone="warning"
+                  compact
+                  message={uiText("webhookLoopbackHint")}
+                />
               </If>
 
               <If when={current().authMode !== "none"}>

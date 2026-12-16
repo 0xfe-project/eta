@@ -91,6 +91,7 @@ import {
   NextScroll,
   NextSelect,
   NextSpinner,
+  NextStatusBanner,
   NextText,
   TonalCard,
   WinkfoldAvatar,
@@ -1457,50 +1458,43 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                           </If>
                         }
                       >
-                        <View
-                          style={{
-                            ...row,
-                            justifyContent: "space-between",
-                            gap: space[8],
-                            padding: space[12],
-                            borderRadius: radius.md,
-                            backgroundColor: c().warningFill,
-                          }}
-                        >
-                          <NextText variant="small" tone="warningInk">
-                            {localizedText(
-                              "Add a model service first.",
-                              "请先添加模型服务。",
-                            )}
-                          </NextText>
-                          <View
-                            testID="next-template-model-services-btn"
-                            role="button"
-                            accessibilityLabel={localizedText(
-                              "Model services",
-                              "模型服务",
-                            )}
-                            onPress={props.onModelServices}
-                            hoverStyle={{ opacity: opacity.hover }}
-                            focusVisibleStyle={focusRing(c())}
-                            style={{
-                              ...row,
-                              height: control.sm,
-                              paddingHorizontal: space[12],
-                              borderRadius: radius.md,
-                              backgroundColor: c().button,
-                              cursor: "pointer",
-                            }}
-                          >
-                            <NextText
-                              variant="caption"
-                              tone="buttonInk"
-                              weight={weight.strong}
+                        <NextStatusBanner
+                          tone="warning"
+                          compact
+                          message={localizedText(
+                            "Add a model service first.",
+                            "请先添加模型服务。",
+                          )}
+                          trailing={
+                            <View
+                              testID="next-template-model-services-btn"
+                              role="button"
+                              accessibilityLabel={localizedText(
+                                "Model services",
+                                "模型服务",
+                              )}
+                              onPress={props.onModelServices}
+                              hoverStyle={{ opacity: opacity.hover }}
+                              focusVisibleStyle={focusRing(c())}
+                              style={{
+                                ...row,
+                                height: control.sm,
+                                paddingHorizontal: space[12],
+                                borderRadius: radius.md,
+                                backgroundColor: c().button,
+                                cursor: "pointer",
+                              }}
                             >
-                              {localizedText("Model services", "模型服务")}
-                            </NextText>
-                          </View>
-                        </View>
+                              <NextText
+                                variant="caption"
+                                tone="buttonInk"
+                                weight={weight.strong}
+                              >
+                                {localizedText("Model services", "模型服务")}
+                              </NextText>
+                            </View>
+                          }
+                        />
                       </If>
 
                       <If when={thinkingSpec().levels.length > 0}>

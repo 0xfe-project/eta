@@ -28,7 +28,13 @@ import {
   space,
   weight,
 } from "../../shared/tokens";
-import { KubaiIcon, NextFullscreenOverlay, NextSpinner, NextText } from "../ui";
+import {
+  KubaiIcon,
+  NextFullscreenOverlay,
+  NextSpinner,
+  NextStatusBanner,
+  NextText,
+} from "../ui";
 
 const restartCardWidth = 480;
 const todoDotSize = 8;
@@ -323,31 +329,11 @@ export function NextHostRestartScreen(props: { onConnect: () => void }) {
                   }
                 >
                   <View testID="next-update-slow" style={{ gap: space[12] }}>
-                    <View
-                      style={{
-                        ...row,
-                        alignItems: "flex-start",
-                        gap: space[8],
-                        paddingVertical: space[12],
-                        paddingHorizontal: space[12],
-                        borderRadius: radius.md,
-                        backgroundColor: c().warningFill,
-                      }}
-                    >
-                      <KubaiIcon name="warning" sm tone="warning" />
-                      <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                        <NextText
-                          variant="small"
-                          tone="warningInk"
-                          weight={weight.medium}
-                        >
-                          {uiText("updateSlowTitle")}
-                        </NextText>
-                        <NextText variant="small" tone="mutedInk">
-                          {uiText("updateSlowBody")}
-                        </NextText>
-                      </View>
-                    </View>
+                    <NextStatusBanner
+                      tone="warning"
+                      title={uiText("updateSlowTitle")}
+                      detail={uiText("updateSlowBody")}
+                    />
                     <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
                       <OverlayButton
                         label={uiText("changeHost")}
@@ -433,25 +419,11 @@ export function NextHostRestartScreen(props: { onConnect: () => void }) {
                 </View>
                 <If when={current().error}>
                   {(error) => (
-                    <View
-                      style={{
-                        ...row,
-                        alignItems: "flex-start",
-                        gap: space[8],
-                        padding: space[12],
-                        borderRadius: radius.md,
-                        backgroundColor: c().warningFill,
-                      }}
-                    >
-                      <KubaiIcon name="warning" sm tone="warning" />
-                      <NextText
-                        variant="small"
-                        tone="warningInk"
-                        style={{ flex: 1 }}
-                      >
-                        {error()}
-                      </NextText>
-                    </View>
+                    <NextStatusBanner
+                      tone="warning"
+                      role="alert"
+                      message={error()}
+                    />
                   )}
                 </If>
                 <View style={row}>
@@ -494,21 +466,11 @@ export function NextHostRestartScreen(props: { onConnect: () => void }) {
                 </View>
                 <If when={current().error}>
                   {(error) => (
-                    <View
-                      style={{
-                        ...row,
-                        alignItems: "flex-start",
-                        gap: space[8],
-                        padding: space[12],
-                        borderRadius: radius.md,
-                        backgroundColor: c().redFill,
-                      }}
-                    >
-                      <KubaiIcon name="warning" sm tone="red" />
-                      <NextText variant="small" tone="red" style={{ flex: 1 }}>
-                        {error()}
-                      </NextText>
-                    </View>
+                    <NextStatusBanner
+                      tone="danger"
+                      role="alert"
+                      message={error()}
+                    />
                   )}
                 </If>
                 <View

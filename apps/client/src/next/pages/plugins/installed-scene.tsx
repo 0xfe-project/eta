@@ -10,6 +10,7 @@ import type {
   PluginView,
 } from "@eta/client-contracts";
 import type { InstalledComposioItem } from "../../../shared/plugins-logic";
+import type { NextStatusBannerTone } from "../../ui";
 import { Clipboard, effect, openUrl, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { formatLocale, localizedText, uiText } from "../../../i18n";
@@ -59,6 +60,7 @@ import {
   NextEmptyState,
   NextListSkeleton,
   NextScroll,
+  NextStatusBanner,
   NextText,
   TonalCard,
   WinkfoldAvatar,
@@ -84,6 +86,21 @@ const pillPalette = {
   green: { bg: "greenFill", fg: "green" },
   muted: { bg: "selected", fg: "mutedInk" },
 } as const;
+
+function pluginBannerTone(
+  tone: keyof typeof pillPalette,
+): NextStatusBannerTone {
+  switch (tone) {
+    case "green":
+      return "success";
+    case "warning":
+      return "warning";
+    case "red":
+      return "danger";
+    default:
+      return "neutral";
+  }
+}
 
 export function InstalledScene(props: {
   selectedName: string;
@@ -911,7 +928,6 @@ export function InstalledScene(props: {
                 const meta = () => installedPluginStateMeta(pl());
                 const warnings = () => pluginWarnings(pl());
                 const sourceInfo = () => pluginSourceExcerpt(pl().source);
-                const bannerColors = () => pillPalette[meta().tone];
                 const reads = () => auditReadsFor(pl().name);
                 const canSave = () =>
                   !configSaving() &&
@@ -1077,60 +1093,52 @@ export function InstalledScene(props: {
                     </View>
 
                     {/* Status Banner */}
-                    <View
-                      style={{
-                        ...row,
-                        justifyContent: "space-between",
-                        gap: space[12],
-                        paddingVertical: space[8],
-                        paddingHorizontal: space[12],
-                        borderRadius: radius.lg,
-                        backgroundColor: c()[bannerColors().bg],
-                      }}
-                    >
-                      <NextText
-                        variant="small"
-                        tone={bannerColors().fg}
-                        style={{ flex: 1, minWidth: 0 }}
-                      >
-                        {`${meta().label} · ${meta().reason}`}
-                      </NextText>
-                      <If when={warnings().length > 0}>
-                        <View
-                          role="button"
-                          focusable
-                          accessibilityLabel={
-                            isZh() ? "查看警告详情" : "View warnings"
-                          }
-                          onPress={() =>
-                            warningsExpanded.set(!warningsExpanded())
-                          }
-                          hoverStyle={{
-                            backgroundColor: nextElevation(c()).cardHover,
-                          }}
-                          focusVisibleStyle={focusRing(c())}
-                          style={{
-                            paddingVertical: space[2],
-                            paddingHorizontal: space[8],
-                            borderRadius: radius.md,
-                            backgroundColor: c().canvas,
-                            boxShadow: [...shadowSet().btn],
-                            flexShrink: 0,
-                            cursor: "pointer",
-                          }}
-                        >
-                          <NextText variant="caption" weight={weight.medium}>
-                            {warningsExpanded()
-                              ? isZh()
-                                ? "收起日志"
-                                : "Hide"
-                              : isZh()
-                                ? "查看错误日志"
-                                : "Details"}
-                          </NextText>
-                        </View>
-                      </If>
-                    </View>
+                    <NextStatusBanner
+                      testID={`next-plugin-status-banner:${pl().name}`}
+                      tone={pluginBannerTone(meta().tone)}
+                      indicator="dot"
+                      lead={meta().label}
+                      leadNeutral={
+                        meta().tone === "green" || meta().tone === "muted"
+                      }
+                      message={meta().reason}
+                      trailing={
+                        warnings().length > 0 ? (
+                          <View
+                            role="button"
+                            focusable
+                            accessibilityLabel={
+                              isZh() ? "查看警告详情" : "View warnings"
+                            }
+                            onPress={() =>
+                              warningsExpanded.set(!warningsExpanded())
+                            }
+                            hoverStyle={{
+                              backgroundColor: nextElevation(c()).cardHover,
+                            }}
+                            focusVisibleStyle={focusRing(c())}
+                            style={{
+                              paddingVertical: space[2],
+                              paddingHorizontal: space[8],
+                              borderRadius: radius.md,
+                              ...nextElevation(c()).cardStyle,
+                              flexShrink: 0,
+                              cursor: "pointer",
+                            }}
+                          >
+                            <NextText variant="caption" weight={weight.medium}>
+                              {warningsExpanded()
+                                ? isZh()
+                                  ? "收起日志"
+                                  : "Hide"
+                                : isZh()
+                                  ? "查看错误日志"
+                                  : "Details"}
+                            </NextText>
+                          </View>
+                        ) : undefined
+                      }
+                    />
 
                     <If when={warningsExpanded() && warnings().length > 0}>
                       <TonalCard
@@ -1959,8 +1967,6 @@ export function InstalledScene(props: {
           {(comp) => {
             const view = () => composioViewOf(comp().slug);
             const failed = () => view()?.state === "error";
-            const bannerTone = () =>
-              failed() ? pillPalette.red : pillPalette.green;
             return (
               <View
                 testID={`next-composio-detail:${comp().slug}`}
@@ -2002,23 +2008,19 @@ export function InstalledScene(props: {
                   </If>
                 </View>
 
-                <View
-                  style={{
-                    ...row,
-                    paddingVertical: space[8],
-                    paddingHorizontal: space[12],
-                    borderRadius: radius.lg,
-                    backgroundColor: c()[bannerTone().bg],
-                  }}
-                >
-                  <NextText variant="small" tone={bannerTone().fg}>
-                    {failed()
-                      ? `${uiText("composioUnavailable")} · ${uiText("composioPluginError")}`
+                <NextStatusBanner
+                  testID={`next-composio-status-banner:${comp().slug}`}
+                  tone={failed() ? "danger" : "success"}
+                  indicator="dot"
+                  lead={failed() ? uiText("composioUnavailable") : undefined}
+                  message={
+                    failed()
+                      ? uiText("composioPluginError")
                       : comp().added === true
                         ? uiText("composioAdded")
-                        : uiText("composioConnected")}
-                  </NextText>
-                </View>
+                        : uiText("composioConnected")
+                  }
+                />
 
                 <If when={comp().description}>
                   <NextText variant="small" tone="mutedInk">
@@ -2027,18 +2029,7 @@ export function InstalledScene(props: {
                 </If>
 
                 <If when={composioError()}>
-                  <View
-                    style={{
-                      paddingVertical: space[8],
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.lg,
-                      backgroundColor: c().redFill,
-                    }}
-                  >
-                    <NextText variant="small" tone="red">
-                      {composioError()}
-                    </NextText>
-                  </View>
+                  <NextStatusBanner tone="danger" message={composioError()} />
                 </If>
 
                 <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>

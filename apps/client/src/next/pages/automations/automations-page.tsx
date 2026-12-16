@@ -31,6 +31,7 @@ import {
   NextCardSkeleton,
   NextEmptyState,
   NextScroll,
+  NextStatusBanner,
   NextText,
 } from "../../ui";
 import {
@@ -481,66 +482,44 @@ export function AutomationsPage(props: {
           >
             {/* Action error banner */}
             <If when={actionError()}>
-              <View
+              <NextStatusBanner
                 testID="next-auto-error-banner"
-                style={{
-                  ...row,
-                  justifyContent: "space-between",
-                  gap: space[12],
-                  paddingVertical: space[8],
-                  paddingHorizontal: space[12],
-                  borderRadius: radius.lg,
-                  backgroundColor: c().redFill,
-                }}
-              >
-                <NextText variant="small" tone="red" style={{ flex: 1 }}>
-                  {actionError()}
-                </NextText>
-                <AutoIconButton
-                  icon="close"
-                  label={uiText("close")}
-                  onPress={() => actionError.set("")}
-                />
-              </View>
+                tone="danger"
+                message={actionError()}
+                trailing={
+                  <AutoIconButton
+                    icon="close"
+                    label={uiText("close")}
+                    onPress={() => actionError.set("")}
+                  />
+                }
+              />
             </If>
 
             {/* Captain Off Notice */}
             <If when={captainPaused()}>
-              <View
+              <NextStatusBanner
                 testID="next-auto-captain-off-banner"
+                tone="warning"
+                title={uiText("captainIsOffSoRoutinesAre")}
+                detail={captainOffReasonText(status())}
+                trailing={
+                  canTurnCaptainOn() ? (
+                    <AutoButton
+                      testID="next-auto-turn-captain-on"
+                      label={uiText("turnCaptainOn")}
+                      variant="secondary"
+                      compact
+                      disabled={turningCaptainOn()}
+                      onPress={() => void enableCaptain()}
+                    />
+                  ) : undefined
+                }
                 style={{
-                  ...row,
-                  justifyContent: "space-between",
-                  gap: space[12],
                   paddingVertical: space[12],
                   paddingHorizontal: space[16],
-                  borderRadius: radius.lg,
-                  backgroundColor: c().warningFill,
                 }}
-              >
-                <View style={{ flex: 1, gap: space[2] }}>
-                  <NextText
-                    variant="small"
-                    tone="warningInk"
-                    weight={weight.strong}
-                  >
-                    {uiText("captainIsOffSoRoutinesAre")}
-                  </NextText>
-                  <NextText variant="caption" tone="warningInk">
-                    {captainOffReasonText(status())}
-                  </NextText>
-                </View>
-                <If when={canTurnCaptainOn()}>
-                  <AutoButton
-                    testID="next-auto-turn-captain-on"
-                    label={uiText("turnCaptainOn")}
-                    variant="secondary"
-                    compact
-                    disabled={turningCaptainOn()}
-                    onPress={() => void enableCaptain()}
-                  />
-                </If>
-              </View>
+              />
             </If>
 
             {/* Initial loading or load error */}
