@@ -83,7 +83,7 @@ test("Sidebar utility nav supports drag into collapsed/expanded More, drag out t
   await app.waitFor("id:next-nav-drag-ghost", { state: "gone" });
   expect(storedSidebarNav(app)).toEqual({
     pinned: ["pending"],
-    more: ["tasks", "routines", "plugins", "usage"],
+    more: ["tasks", "routines", "plugins", "market", "usage"],
   });
   // Dropping on collapsed More header keeps it collapsed afterwards
   expect(app.shows("id:next-nav-tasks")).toBe(false);
@@ -99,7 +99,7 @@ test("Sidebar utility nav supports drag into collapsed/expanded More, drag out t
 
   expect(storedSidebarNav(app)).toEqual({
     pinned: ["plugins", "pending"],
-    more: ["tasks", "routines", "usage"],
+    more: ["tasks", "routines", "market", "usage"],
   });
   expect(sortedByY(app, ["plugins", "pending"])).toEqual([
     "plugins",
@@ -126,11 +126,17 @@ test("Sidebar utility nav supports drag into collapsed/expanded More, drag out t
     x: 0,
     y: tasksInMoreBox.y + 4 - centerY(usageBox),
   });
-  expect(storedSidebarNav(app).more).toEqual(["usage", "tasks", "routines"]);
-  expect(sortedByY(app, ["usage", "tasks", "routines"])).toEqual([
+  expect(storedSidebarNav(app).more).toEqual([
     "usage",
     "tasks",
     "routines",
+    "market",
+  ]);
+  expect(sortedByY(app, ["usage", "tasks", "routines", "market"])).toEqual([
+    "usage",
+    "tasks",
+    "routines",
+    "market",
   ]);
 
   // 5. Drag pinned item (plugins) into already-expanded More between tasks & routines
@@ -142,7 +148,7 @@ test("Sidebar utility nav supports drag into collapsed/expanded More, drag out t
   });
   expect(storedSidebarNav(app)).toEqual({
     pinned: ["pending"],
-    more: ["usage", "tasks", "plugins", "routines"],
+    more: ["usage", "tasks", "plugins", "routines", "market"],
   });
   expect(app.shows("id:next-nav-plugins")).toBe(true);
 
@@ -166,8 +172,8 @@ test("Sidebar utility nav supports drag into collapsed/expanded More, drag out t
   await reopened.waitFor("id:next-nav-plugins");
   await reopened.waitFor("id:next-nav-usage");
   expect(
-    sortedByY(reopened, ["usage", "tasks", "plugins", "routines"]),
-  ).toEqual(["usage", "tasks", "plugins", "routines"]);
+    sortedByY(reopened, ["usage", "tasks", "plugins", "routines", "market"]),
+  ).toEqual(["usage", "tasks", "plugins", "routines", "market"]);
 });
 
 test("Sidebar surfaces unread badge when pending is inside collapsed More, syncs collapsed rail, handles empty buckets, and offers context menu actions", async () => {
@@ -184,7 +190,7 @@ test("Sidebar surfaces unread badge when pending is inside collapsed More, syncs
 
   expect(storedSidebarNav(app)).toEqual({
     pinned: ["tasks"],
-    more: ["pending", "routines", "plugins", "usage"],
+    more: ["pending", "routines", "plugins", "market", "usage"],
   });
   await app.waitFor("id:next-nav-more-badge");
   expect(app.texts()).toContain("2");
@@ -225,7 +231,13 @@ test("Sidebar surfaces unread badge when pending is inside collapsed More, syncs
   expect(storedSidebarNav(app).pinned).toEqual(["routines"]);
 
   // Move all items out of More via context menu to verify empty More drop target hint
-  for (const id of ["tasks", "pending", "plugins", "usage"] as const) {
+  for (const id of [
+    "tasks",
+    "pending",
+    "plugins",
+    "market",
+    "usage",
+  ] as const) {
     await app.rightClick(`id:next-nav-${id}`);
     await app.waitUntil(() => app.menu() !== null);
     await app.chooseMenuItem("Move out of More");
@@ -248,7 +260,7 @@ test("Sidebar surfaces unread badge when pending is inside collapsed More, syncs
   await app.chooseMenuItem("Restore default order");
   expect(storedSidebarNav(app)).toEqual({
     pinned: ["pending", "tasks"],
-    more: ["routines", "plugins", "usage"],
+    more: ["routines", "plugins", "market", "usage"],
   });
 });
 
@@ -386,7 +398,7 @@ test("Web platform supports tab drag persistence and Chinese context menus for s
   await app.waitFor("id:next-nav-context-menu", { state: "gone" });
   expect(storedSidebarNav(app)).toEqual({
     pinned: ["pending"],
-    more: ["tasks", "routines", "plugins", "usage"],
+    more: ["tasks", "routines", "plugins", "market", "usage"],
   });
 
   const saved = app.storage();

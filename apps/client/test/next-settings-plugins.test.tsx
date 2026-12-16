@@ -20,7 +20,8 @@ test("loading state before marketSettings resolves shows skeleton and never flas
   await app.press("label:resolve settings composio");
   await app.waitFor("text:Composio");
   expect(app.shows("No plugin sources yet")).toBe(false);
-  expect(app.count("id:next-plugins-proxy-input")).toBe(1);
+  expect(app.count("id:next-plugins-proxy-toggle")).toBe(1);
+  expect(app.count("id:next-plugins-proxy-input")).toBe(0);
 });
 
 test("marketSettings failure shows error state with working Retry button", async () => {
@@ -59,19 +60,19 @@ test("empty sources state shows inline Add source CTA that opens Add Source moda
 test("Composio key loading state hides key-missing warnings until composioStatus resolves", async () => {
   const app = await open(STATES_FIXTURE, OPEN);
   await app.press("label:resolve settings composio");
-  await app.waitFor("label:Use Composio");
+  await app.waitFor("id:next-plugins-composio-setup-btn");
 
-  expect(app.count("id:next-plugins-composio-key-loading")).toBe(1);
+  expect(app.count("id:next-plugins-composio-row-spinner")).toBe(1);
   expect(app.shows("No key is set")).toBe(false);
   expect(app.shows("A key is set")).toBe(false);
-  expect(app.shows("Enter an API key first.")).toBe(false);
-  expect(app.enabled("label:Use Composio")).toBe(true);
+  expect(app.enabled("id:next-plugins-composio-setup-btn")).toBe(false);
+  expect(app.count("label:Use Composio")).toBe(0);
 
   await app.press("label:resolve key false");
   await app.waitFor("text:No key is set");
-  expect(app.shows("Enter an API key first.")).toBe(true);
-  expect(app.enabled("label:Use Composio")).toBe(false);
-  expect(app.shows("id:next-plugins-composio-row-key-btn")).toBe(true);
+  expect(app.count("id:next-plugins-composio-row-spinner")).toBe(0);
+  expect(app.enabled("id:next-plugins-composio-setup-btn")).toBe(true);
+  expect(app.count("label:Use Composio")).toBe(0);
 });
 
 test("Add Source modal validates invalid and duplicate URLs, adds source, and clears market cache", async () => {
@@ -147,10 +148,10 @@ test("toggling sources and removing custom source via confirmation modal works c
 test("Composio key modal sets, replaces, and clears key and invalidates market cache", async () => {
   const app = await open(POPULATED_FIXTURE, OPEN);
   await app.waitFor("text:No key is set");
-  expect(app.enabled("label:Use Composio")).toBe(false);
-  expect(app.shows("Enter an API key first.")).toBe(true);
+  expect(app.count("label:Use Composio")).toBe(0);
+  expect(app.enabled("id:next-plugins-composio-setup-btn")).toBe(true);
 
-  await app.press("id:next-plugins-composio-row-key-btn");
+  await app.press("id:next-plugins-composio-setup-btn");
   await app.waitFor("id:next-plugins-composio-key-modal");
 
   await app.press("id:next-plugins-composio-key-submit-btn");
@@ -158,10 +159,10 @@ test("Composio key modal sets, replaces, and clears key and invalidates market c
 
   await app.type("id:next-plugins-composio-key-input", "ak_secret_test");
   await app.press("id:next-plugins-composio-key-submit-btn");
-  await app.waitFor("text:A key is set");
+  await app.waitFor("id:next-plugins-composio-change-btn");
   expect(app.count("id:next-plugins-composio-key-modal")).toBe(0);
   expect(app.shows("ak_secret_test")).toBe(false);
-  expect(app.shows("Enter an API key first.")).toBe(false);
+  expect(app.shows("No key is set")).toBe(false);
   expect(app.enabled("label:Use Composio")).toBe(true);
   expect(app.shows("text:cache-clears:1")).toBe(true);
 
@@ -176,19 +177,28 @@ test("Composio key modal sets, replaces, and clears key and invalidates market c
   await app.press("label:seed market cache");
   await app.press("id:next-plugins-composio-clear-btn");
   await app.waitFor("text:No key is set");
-  expect(app.enabled("label:Use Composio")).toBe(false);
-  expect(app.shows("Enter an API key first.")).toBe(true);
+  expect(app.count("label:Use Composio")).toBe(0);
+  expect(app.enabled("id:next-plugins-composio-setup-btn")).toBe(true);
   expect(app.shows("text:cache-present:false")).toBe(true);
   expect(app.shows("text:cache-clears:2")).toBe(true);
 });
 
-test("GitHub proxy validates URL, tracks dirty state, saves/clears, and Clear Cache respects host capability", async () => {
+test("GitHub proxy validates URL, tracks dirty state, saves/clears via progressive disclosure, and Clear Cache respects host capability", async () => {
   const app = await open(POPULATED_FIXTURE, OPEN);
-  await app.waitFor("id:next-plugins-proxy-input");
+  await app.waitFor("id:next-plugins-proxy-toggle");
 
-  expect(app.shows("Not set")).toBe(true);
+  // Collapsed cleanly behind toggle when no proxy is configured
+  expect(app.accessibility("id:next-plugins-proxy-toggle")?.checked).toBe(
+    "false",
+  );
+  expect(app.count("id:next-plugins-proxy-input")).toBe(0);
+
+  await app.press("id:next-plugins-proxy-toggle");
+  await app.waitFor("id:next-plugins-proxy-input");
+  expect(app.accessibility("id:next-plugins-proxy-toggle")?.checked).toBe(
+    "true",
+  );
   expect(app.enabled("id:next-plugins-proxy-save")).toBe(false);
-  expect(app.count("id:next-plugins-proxy-clear")).toBe(0);
 
   await app.type("id:next-plugins-proxy-input", "not-a-url");
   expect(app.enabled("id:next-plugins-proxy-save")).toBe(true);
@@ -202,18 +212,16 @@ test("GitHub proxy validates URL, tracks dirty state, saves/clears, and Clear Ca
   await app.waitUntil(
     () => app.value("id:next-plugins-proxy-input") === "https://proxy.test/",
   );
-  expect(app.shows("Enabled")).toBe(true);
   expect(app.shows("Proxy saved")).toBe(true);
   expect(app.enabled("id:next-plugins-proxy-save")).toBe(false);
-  expect(app.count("id:next-plugins-proxy-clear")).toBe(1);
   expect(app.shows("text:cache-clears:1")).toBe(true);
 
   await app.press("label:seed market cache");
-  await app.press("id:next-plugins-proxy-clear");
-  await app.waitUntil(() => app.value("id:next-plugins-proxy-input") === "");
-  expect(app.shows("Not set")).toBe(true);
-  expect(app.shows("Proxy cleared")).toBe(true);
-  expect(app.count("id:next-plugins-proxy-clear")).toBe(0);
+  await app.press("id:next-plugins-proxy-toggle");
+  await app.waitUntil(() => app.count("id:next-plugins-proxy-input") === 0);
+  expect(app.accessibility("id:next-plugins-proxy-toggle")?.checked).toBe(
+    "false",
+  );
   expect(app.shows("text:cache-present:false")).toBe(true);
   expect(app.shows("text:cache-clears:2")).toBe(true);
 
@@ -235,6 +243,8 @@ test("GitHub proxy validates URL, tracks dirty state, saves/clears, and Clear Ca
 
 test("errors stay scoped per section without wiping unrelated section errors", async () => {
   const app = await open(POPULATED_FIXTURE, OPEN);
+  await app.waitFor("id:next-plugins-proxy-toggle");
+  await app.press("id:next-plugins-proxy-toggle");
   await app.waitFor("id:next-plugins-proxy-input");
 
   await app.type("id:next-plugins-proxy-input", "bad-proxy");

@@ -102,7 +102,7 @@ function Fixture() {
         sha: "a1b2c3d4",
         path: ".",
       },
-      enabled: true,
+      enabled: false,
       state: "ready",
       problem: null,
       reports: [],
