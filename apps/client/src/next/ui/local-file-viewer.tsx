@@ -286,7 +286,19 @@ function NextLightboxOverlay(props: {
             ...el().popoverStyle,
           }}
         >
-          <View style={{ flex: 1, minWidth: 0 }}>
+          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+            <If when={picture().description}>
+              {(desc) => (
+                <NextText
+                  variant="small"
+                  tone="ink"
+                  weight={weight.medium}
+                  lines={2}
+                >
+                  {desc()}
+                </NextText>
+              )}
+            </If>
             <NextText variant="caption" tone="mutedInk" mono lines={1}>
               {`${count() > 1 ? `${props.index() + 1} / ${count()} · ` : ""}${picture().caption}`}
             </NextText>

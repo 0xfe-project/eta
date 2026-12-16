@@ -1,6 +1,5 @@
 import type {
   ArtifactView,
-  AttachmentView,
   BoardTaskView,
   CaptainOperationView,
   ChannelMessageMark,
@@ -21,6 +20,7 @@ import type {
 import type { LoadState } from "../../../services/load-status";
 import type { ChatWidth } from "../../../shared/appearance-types";
 import type { FoldedTimelineMessage } from "../../../shared/chat-timeline";
+import type { ShownPicture } from "../../../shared/picture-viewer-state";
 import type { light } from "../../../shared/theme";
 import {
   draftStatus,
@@ -51,6 +51,11 @@ import {
 import { createQuoteSelection } from "../../../app/quote-selection";
 import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
+import { PictureModes } from "../../../services/picture-mode";
+import {
+  resolveMediaPictures,
+  useAttachmentPictures,
+} from "../../../services/pictures";
 import { ProcessDetails } from "../../../services/process-detail";
 import { chatMaxWidth } from "../../../shared/appearance-types";
 import { isBrowserPickerModifier } from "../../../shared/browsers";
@@ -85,6 +90,7 @@ import {
   shouldAutoLoadOlder,
 } from "../../../shared/chat-scroll";
 import {
+  attachedFilesOf,
   channelMarkOf,
   filterTimelineMessages,
   foldConsecutiveAgentCards,
@@ -126,6 +132,11 @@ import {
   NextText,
   WinkfoldAvatar,
 } from "../../ui";
+import {
+  NextPictureCards,
+  NextPictureChip,
+  NextPictureLightbox,
+} from "../../ui/markdown-pictures";
 import { NextCaptainReview } from "./captain-review";
 import { NextProposalCard, NextQuestionCard } from "./decision-cards";
 import { NextInsertedAdditions, NextInsertTrigger } from "./insert-message";
@@ -156,12 +167,6 @@ const noticeMaxWidth = 560;
 const autoLoadScrollThreshold = 120;
 // design-value: subtle 150ms fade for hover-revealed message action bars
 const actionRevealDurationMs = 150;
-
-function attachedFiles(message: MessageView): AttachmentView[] {
-  return Array.isArray(message.data?.attachments)
-    ? (message.data.attachments as AttachmentView[])
-    : [];
-}
 
 /** Test-only hook observing `AttachmentTile` view mount/unmount and node reference identity. */
 export const AttachmentTileRefProbe = context<
@@ -827,14 +832,14 @@ function UserMessageRow(props: {
               props.message.text ?? "",
             ),
             mentions: props.mentionRefs,
-            files: attachedFiles(props.message),
+            files: attachedFilesOf(props.message),
           }}
         />
         <NextInsertedAdditions
           inline
           additions={props.additions}
           mentionRefs={props.mentionRefs}
-          attachedFiles={attachedFiles}
+          attachedFiles={attachedFilesOf}
         />
       </View>
       <If when={canCopy() || props.hasInsertAction}>
@@ -968,7 +973,7 @@ function NextChannelMessageRow(props: {
         <NextMarkdown
           text={{
             text: parts().body,
-            files: attachedFiles(props.message),
+            files: attachedFilesOf(props.message),
           }}
         />
       </If>
@@ -995,6 +1000,7 @@ function AgentMessageRow(props: {
   sameFailureAsNext?: boolean;
   mentionRefs: MentionRef[];
   attachments: ResolvedAttachment[];
+  mediaMessages?: readonly MessageView[];
   questions: InteractionView[];
   isCardHighlighted?: (cardKey: string) => boolean;
   highlightedMessage?: boolean;
@@ -1015,12 +1021,16 @@ function AgentMessageRow(props: {
   const c = colors();
   const text = useText();
   const processDetail = ProcessDetails();
+  const pictureModes = PictureModes();
+  const ofFile = useAttachmentPictures();
   const processOpen = signal(false);
   const processCollapsed = signal(false);
   const stopping = signal(false);
   const rawFailureOpen = signal(false);
   const hovered = signal(false);
   const focusWithin = signal(false);
+  const openedMedia = signal<number | undefined>(undefined);
+  const mediaCache = new Map<string, ShownPicture>();
   let replyRef: ViewRef | undefined;
 
   let previousId: string | undefined;
@@ -1033,6 +1043,8 @@ function AgentMessageRow(props: {
       rawFailureOpen.set(false);
       hovered.set(false);
       focusWithin.set(false);
+      openedMedia.set(undefined);
+      mediaCache.clear();
     }
     previousId = id;
   });
@@ -1089,6 +1101,13 @@ function AgentMessageRow(props: {
           const widget = widgetFrom(step);
           return widget ? [widget] : [];
         });
+  const mediaPictures = computed(() =>
+    resolveMediaPictures(props.mediaMessages ?? [], ofFile, mediaCache),
+  );
+  const openMediaPicture = (key: string) => {
+    const at = mediaPictures().findIndex((p) => p.key === key);
+    if (at >= 0) openedMedia.set(at);
+  };
   const failedDetails = () =>
     failedReplyDetails(props.message, Boolean(props.sameFailureAsNext));
   const showAnswer = () =>
@@ -1096,7 +1115,7 @@ function AgentMessageRow(props: {
     !active() &&
     props.message.status !== "failed" &&
     ((props.message.text ?? "").trim() !== "" ||
-      attachedFiles(props.message).length > 0);
+      attachedFilesOf(props.message).length > 0);
   const actionsRevealed = () => hovered() || focusWithin();
   const canCopyAnswer = () =>
     !props.hideBody &&
@@ -1488,7 +1507,7 @@ function AgentMessageRow(props: {
                 props.message.text ?? "",
               ),
               mentions: props.mentionRefs,
-              files: attachedFiles(props.message),
+              files: attachedFilesOf(props.message),
             }}
             onSelectionChange={
               props.onSelectionChange
@@ -1506,6 +1525,41 @@ function AgentMessageRow(props: {
               <NextWidgetCard value={widget()} onDraft={props.onWidgetDraft} />
             )}
           </Each>
+        </View>
+      </If>
+
+      <If when={mediaPictures().length > 0}>
+        <View testID="next-media-gallery">
+          <If
+            when={pictureModes.mode() === "expanded"}
+            else={
+              <View
+                testID="next-media-compact-row"
+                style={{ ...row, flexWrap: "wrap", gap: space[8] }}
+              >
+                <Each of={mediaPictures()} key={(pic) => pic.key}>
+                  {(pic) => (
+                    <NextPictureChip
+                      picture={pic()}
+                      detail={pic().description}
+                      onOpen={() => openMediaPicture(pic().key)}
+                    />
+                  )}
+                </Each>
+              </View>
+            }
+          >
+            <NextPictureCards
+              pictures={mediaPictures()}
+              onOpen={openMediaPicture}
+              flush
+            />
+          </If>
+          <NextPictureLightbox
+            pictures={mediaPictures}
+            index={openedMedia}
+            onIndex={openedMedia.set}
+          />
         </View>
       </If>
 
@@ -1563,7 +1617,10 @@ function AgentMessageRow(props: {
           style={{
             ...messageActionBarStyle(actionsRevealed()),
             justifyContent: "flex-start",
-            marginTop: props.attachments.length > 0 ? 0 : -space[4],
+            marginTop:
+              props.attachments.length > 0 || mediaPictures().length > 0
+                ? 0
+                : -space[4],
           }}
         >
           <If when={canCopyAnswer()}>
@@ -1603,7 +1660,7 @@ function AgentMessageRow(props: {
       <NextInsertedAdditions
         additions={props.additions ?? []}
         mentionRefs={props.mentionRefs}
-        attachedFiles={attachedFiles}
+        attachedFiles={attachedFilesOf}
       />
 
       <If when={processOpen()}>
@@ -1829,7 +1886,10 @@ export function NextMessageStream(props: {
         prev.primary === entry.primary &&
         prev.cardOnly === entry.cardOnly &&
         prev.cardMessages.length === entry.cardMessages.length &&
-        prev.cardMessages.every((msg, i) => msg === entry.cardMessages[i]);
+        prev.cardMessages.every((msg, i) => msg === entry.cardMessages[i]) &&
+        prev.mediaOnly === entry.mediaOnly &&
+        prev.mediaMessages.length === entry.mediaMessages.length &&
+        prev.mediaMessages.every((msg, i) => msg === entry.mediaMessages[i]);
       const chosen = same ? prev : entry;
       nextById.set(chosen.primary.id, chosen);
       return chosen;
@@ -1849,6 +1909,21 @@ export function NextMessageStream(props: {
     indexed().recipients.get(messageId) ?? EMPTY_RECIPIENTS;
   const additionsOf = (messageId: string) =>
     indexed().additions.get(messageId) ?? EMPTY_ADDITIONS;
+  const groupAdditionsOf = (entry: FoldedTimelineMessage): MessageView[] => {
+    const base = additionsOf(entry.primary.id);
+    if (entry.mediaMessages.length === 0) return base;
+    const out = [...base];
+    const seen = new Set(out.map((m) => m.id));
+    for (const mediaMsg of entry.mediaMessages) {
+      if (mediaMsg.id === entry.primary.id) continue;
+      for (const add of additionsOf(mediaMsg.id)) {
+        if (seen.has(add.id)) continue;
+        seen.add(add.id);
+        out.push(add);
+      }
+    }
+    return out;
+  };
 
   const questionsByReplyId = computed(() => {
     const byId = new Map<string, InteractionView>();
@@ -1924,6 +1999,8 @@ export function NextMessageStream(props: {
         primary: synthetic,
         cardMessages: [synthetic],
         cardOnly: true,
+        mediaMessages: [],
+        mediaOnly: false,
       });
     }
 
@@ -1952,6 +2029,8 @@ export function NextMessageStream(props: {
         primary: synthetic,
         cardMessages: [synthetic],
         cardOnly: true,
+        mediaMessages: [],
+        mediaOnly: false,
       });
     }
 
@@ -2424,6 +2503,9 @@ export function NextMessageStream(props: {
             for (const cardMsg of token.item.cardMessages) {
               ids.add(cardMsg.id);
             }
+            for (const mediaMsg of token.item.mediaMessages) {
+              ids.add(mediaMsg.id);
+            }
           }
           emitVisibleMessageIds(ids);
         }}
@@ -2512,7 +2594,9 @@ export function NextMessageStream(props: {
                                       <AgentMessageRow
                                         message={msg()}
                                         members={props.members ?? []}
-                                        hideBody={entry().cardOnly}
+                                        hideBody={
+                                          entry().cardOnly || entry().mediaOnly
+                                        }
                                         sameFailureAsNext={sameFailures().has(
                                           msg().id,
                                         )}
@@ -2520,6 +2604,7 @@ export function NextMessageStream(props: {
                                         attachments={resolveGroupAttachments(
                                           entry().cardMessages,
                                         )}
+                                        mediaMessages={entry().mediaMessages}
                                         questions={
                                           questionsByReplyId().get(msg().id) ??
                                           []
@@ -2532,7 +2617,7 @@ export function NextMessageStream(props: {
                                         insertAction={renderInsertTrigger(
                                           "end",
                                         )}
-                                        additions={additionsOf(msg().id)}
+                                        additions={groupAdditionsOf(entry())}
                                         onOpenArtifact={props.onOpenArtifact}
                                         onOpenTask={props.onOpenTask}
                                         onEditDraft={props.onEditDraft}
@@ -2594,7 +2679,7 @@ export function NextMessageStream(props: {
                           <NextInsertedAdditions
                             additions={additionsOf(msg().id)}
                             mentionRefs={mentionRefs()}
-                            attachedFiles={attachedFiles}
+                            attachedFiles={attachedFilesOf}
                           />
                         </View>
                       </If>
@@ -2625,7 +2710,7 @@ export function NextMessageStream(props: {
                           <NextInsertedAdditions
                             additions={additionsOf(msg().id)}
                             mentionRefs={mentionRefs()}
-                            attachedFiles={attachedFiles}
+                            attachedFiles={attachedFilesOf}
                           />
                         </If>
                       </View>

@@ -4,6 +4,10 @@ import { Button } from "../../src/components";
 import { Message } from "../../src/pages/chat/message";
 import { TranscriptLine } from "../../src/pages/chat/run/transcript-line";
 import { createHost, Host } from "../../src/services/host";
+import {
+  createPictureMode,
+  PictureModes,
+} from "../../src/services/picture-mode";
 
 /** A 4 × 3 PNG. */
 const PNG =
@@ -42,42 +46,45 @@ function Fixture() {
     createdAt: Date.UTC(2026, 10, 21, 9, 30),
     updatedAt: Date.UTC(2026, 10, 21, 9, 30),
   };
+  const pictures = createPictureMode();
   return (
     <Host.Provider value={host}>
-      <View style={{ flex: 1, justifyContent: "center", gap: 12 }}>
-        <Button label="Elsewhere" onPress={() => {}} />
-        <Message
-          item={item}
-          additions={[]}
-          canInsert={false}
-          onInsert={() => {}}
-          phone={windowSize().width < 600}
-          members={[]}
-          onArtifact={() => {}}
-          onWidgetDraft={() => {}}
-          onTask={() => {}}
-          onReadDraft={() => {}}
-          registerAction={() => () => {}}
-        />
-        <TranscriptLine
-          session="s-ada"
-          block={{
-            type: "user",
-            id: "u1",
-            text: "Two screenshots",
-            images: [
-              { mimeType: "image/png", data: PNG, entryId: "u1", index: 0 },
-              { mimeType: "image/png", data: PNG, entryId: "u1", index: 1 },
-            ],
-          }}
-          firstTool={false}
-          afterTool={false}
-          phone={windowSize().width < 600}
-          selected={false}
-          opened={false}
-          onToggle={() => {}}
-        />
-      </View>
+      <PictureModes.Provider value={pictures}>
+        <View style={{ flex: 1, justifyContent: "center", gap: 12 }}>
+          <Button label="Elsewhere" onPress={() => {}} />
+          <Message
+            item={item}
+            additions={[]}
+            canInsert={false}
+            onInsert={() => {}}
+            phone={windowSize().width < 600}
+            members={[]}
+            onArtifact={() => {}}
+            onWidgetDraft={() => {}}
+            onTask={() => {}}
+            onReadDraft={() => {}}
+            registerAction={() => () => {}}
+          />
+          <TranscriptLine
+            session="s-ada"
+            block={{
+              type: "user",
+              id: "u1",
+              text: "Two screenshots",
+              images: [
+                { mimeType: "image/png", data: PNG, entryId: "u1", index: 0 },
+                { mimeType: "image/png", data: PNG, entryId: "u1", index: 1 },
+              ],
+            }}
+            firstTool={false}
+            afterTool={false}
+            phone={windowSize().width < 600}
+            selected={false}
+            opened={false}
+            onToggle={() => {}}
+          />
+        </View>
+      </PictureModes.Provider>
     </Host.Provider>
   );
 }

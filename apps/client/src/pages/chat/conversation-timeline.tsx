@@ -4,6 +4,7 @@ import type {
   MessageView,
 } from "@eta/client-contracts";
 import type { JSX, ListRef, ViewRef } from "nsh";
+import type { GroupedTimelineRow } from "../../shared/chat-timeline";
 import type { DeliveryActions } from "./composer-delivery";
 import type { Focus } from "./history-window";
 import { cleanup, computed, effect, List, signal, View } from "nsh";
@@ -28,11 +29,11 @@ import { useLoadState } from "../../services/load-status";
 import { sameFailureAsNext } from "../../shared/chat-message-helpers";
 import {
   filterTimelineMessages,
+  groupConsecutiveAgentImages,
   isSystemNotice,
 } from "../../shared/chat-timeline";
 import { channelMarkOf, ChannelMessage } from "./channel-message";
 import { Message } from "./message";
-import { questionRowIndex } from "./question-row";
 import { createQuoteSelection, QuoteSelectionOverlay } from "./quote-selection";
 import { SystemNotice } from "./system-notice";
 import { TaskDraftDetail } from "./task-draft-detail";
@@ -115,8 +116,37 @@ export function ConversationTimeline(props: {
   const phone = () => props.phone;
   // Captain's proposal outcome is context for Captain's next turn; the proposal card
   // already shows how it ended, so the timeline skips it (matching apps/web/src/lib/timeline.ts).
-  const rows = computed(() => filterTimelineMessages(props.rows));
-  const sameFailures = computed(() => sameFailureAsNext(rows()));
+  const rawRows = computed(() => filterTimelineMessages(props.rows));
+  let prevGroupedById = new Map<string, GroupedTimelineRow>();
+  let prevGroupedList: GroupedTimelineRow[] = [];
+  const rows = computed<GroupedTimelineRow[]>(() => {
+    const raw = groupConsecutiveAgentImages(rawRows());
+    const nextById = new Map<string, GroupedTimelineRow>();
+    const kept = raw.map((entry) => {
+      const prev = prevGroupedById.get(entry.primary.id);
+      const same =
+        prev !== undefined &&
+        prev.primary === entry.primary &&
+        prev.mediaOnly === entry.mediaOnly &&
+        prev.mediaMessages.length === entry.mediaMessages.length &&
+        prev.mediaMessages.every((msg, i) => msg === entry.mediaMessages[i]);
+      const chosen = same ? prev : entry;
+      nextById.set(chosen.primary.id, chosen);
+      return chosen;
+    });
+    prevGroupedById = nextById;
+    if (
+      kept.length === prevGroupedList.length &&
+      kept.every((item, i) => item === prevGroupedList[i])
+    ) {
+      return prevGroupedList;
+    }
+    prevGroupedList = kept;
+    return kept;
+  });
+  const entryMatches = (entry: GroupedTimelineRow, id: string) =>
+    entry.primary.id === id || entry.mediaMessages.some((m) => m.id === id);
+  const sameFailures = computed(() => sameFailureAsNext(rawRows()));
   // The owning conversation is keyed by id. Always read the current row. Once it is a task card
   // (confirmed here, whose row update may come before the reply, or in another window) the form
   // has nothing left to confirm and closes; the card itself is the way to the task.
@@ -124,7 +154,7 @@ export function ConversationTimeline(props: {
   const selected = () => {
     const id = reading();
     return id && props.accessible
-      ? rows().find((row) => row.id === id && row.kind === "task_draft")
+      ? rawRows().find((row) => row.id === id && row.kind === "task_draft")
       : undefined;
   };
   const actions = new Map<string, () => void>();
@@ -140,8 +170,11 @@ export function ConversationTimeline(props: {
     transcriptList?.scrollToOffset({ offset, animated }),
   );
   props.revealer?.((replyId) => {
-    const index = questionRowIndex(rows(), replyId);
-    if (index !== undefined)
+    const index =
+      replyId === null
+        ? -1
+        : rows().findIndex((entry) => entryMatches(entry, replyId));
+    if (index >= 0)
       transcriptList?.scrollToIndex({
         index,
         viewPosition: 0.5,
@@ -182,8 +215,8 @@ export function ConversationTimeline(props: {
   function applyFocus() {
     const request = props.focus;
     if (!request || request.token === focusApplied || !transcriptList) return;
-    const index = rows().findIndex(
-      (message) => message.id === request.messageId,
+    const index = rows().findIndex((entry) =>
+      entryMatches(entry, request.messageId),
     );
     if (index < 0) return;
     focusApplied = request.token;
@@ -220,7 +253,7 @@ export function ConversationTimeline(props: {
     top = undefined;
     const currentRows = rows();
     void transcriptList?.measureScrollPosition().then((position) => {
-      const id = position && currentRows[position.index]?.id;
+      const id = position && currentRows[position.index]?.primary.id;
       if (id && reading() === message.id) top = { id, offset: position.offset };
     });
     props.onReadDraft?.();
@@ -230,11 +263,11 @@ export function ConversationTimeline(props: {
     const draft = reading();
     if (!draft) return;
     // The row, whether still a draft or by now the task's card: focus goes back to its action.
-    const current = rows().find((row) => row.id === draft);
+    const current = rawRows().find((row) => row.id === draft);
     reading.set(undefined);
     if (top) {
       const { id, offset } = top;
-      const index = rows().findIndex((row) => row.id === id);
+      const index = rows().findIndex((entry) => entryMatches(entry, id));
       if (index >= 0)
         transcriptList?.scrollToIndex({
           index,
@@ -252,7 +285,9 @@ export function ConversationTimeline(props: {
         focus();
         return;
       }
-      const index = rows().findIndex((row) => row.id === current.id);
+      const index = rows().findIndex((entry) =>
+        entryMatches(entry, current.id),
+      );
       if (index < 0) {
         timelineFocus?.focus();
         return;
@@ -347,7 +382,7 @@ export function ConversationTimeline(props: {
             if (node) setTimeout(applyFocus, 0);
           }}
           each={rows()}
-          keyExtractor={(message) => message.id}
+          keyExtractor={(entry) => entry.primary.id}
           initialScrollAtEnd
           // Keep following a reply as it grows only while the reader is at the end of the latest
           // rows. Away from them the end of the list is "Load later": a page loaded there goes
@@ -364,10 +399,15 @@ export function ConversationTimeline(props: {
             if (onWindows) glide.onScroll(event);
           }}
           onViewableItemsChange={({ viewableItems }) => {
-            firstVisibleId.set(viewableItems[0]?.item.id);
-            props.onVisibleRows?.(
-              new Set(viewableItems.map((token) => token.item.id)),
-            );
+            firstVisibleId.set(viewableItems[0]?.item.primary.id);
+            const ids = new Set<string>();
+            for (const token of viewableItems) {
+              ids.add(token.item.primary.id);
+              for (const mediaMsg of token.item.mediaMessages) {
+                ids.add(mediaMsg.id);
+              }
+            }
+            props.onVisibleRows?.(ids);
           }}
           contentStyle={{
             paddingLeft: space[16],
@@ -461,7 +501,26 @@ export function ConversationTimeline(props: {
             />
           )}
         >
-          {(message) => {
+          {(entry) => {
+            const message = () => entry().primary;
+            const groupAdditions = () => {
+              const base = props.additions.get(message().id) ?? [];
+              if (entry().mediaMessages.length === 0) return base;
+              const out = [...base];
+              const seen = new Set(out.map((m) => m.id));
+              for (const mediaMsg of entry().mediaMessages) {
+                if (mediaMsg.id === message().id) continue;
+                for (const add of props.additions.get(mediaMsg.id) ?? []) {
+                  if (seen.has(add.id)) continue;
+                  seen.add(add.id);
+                  out.push(add);
+                }
+              }
+              return out;
+            };
+            const isFlashed = () =>
+              flashed().id === message().id ||
+              entry().mediaMessages.some((m) => m.id === flashed().id);
             const row = (
               <If
                 when={channelMarkOf(message())}
@@ -472,9 +531,11 @@ export function ConversationTimeline(props: {
                   >
                     <Message
                       item={message()}
+                      mediaMessages={entry().mediaMessages}
+                      mediaOnly={entry().mediaOnly}
                       onReadDraft={readDraft}
                       registerAction={registerAction}
-                      additions={props.additions.get(message().id) ?? []}
+                      additions={groupAdditions()}
                       canInsert={
                         host.state().status === "open" &&
                         props.recipients.has(message().id)
@@ -523,14 +584,12 @@ export function ConversationTimeline(props: {
                 testID={`message-${message().id}`}
                 style={{
                   backgroundColor:
-                    flashed().id === message().id && !flashed().fading
+                    isFlashed() && !flashed().fading
                       ? c().warningFill
                       : "transparent",
                   transitionProperty: "backgroundColor",
                   transitionDuration:
-                    flashed().id === message().id && flashed().fading
-                      ? litFade
-                      : 0,
+                    isFlashed() && flashed().fading ? litFade : 0,
                 }}
               >
                 {onWindows ? <View onWheel={glide.onWheel}>{row}</View> : row}
@@ -590,7 +649,7 @@ export function ConversationTimeline(props: {
               {(author) => {
                 const entries = () =>
                   rows()
-                    .map((message, index) => ({ message, index }))
+                    .map((entry, index) => ({ message: entry.primary, index }))
                     .filter((entry) => entry.message.author === author())
                     .slice(-12);
                 return (

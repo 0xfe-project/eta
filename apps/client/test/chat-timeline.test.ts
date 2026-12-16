@@ -1,12 +1,15 @@
 import type { MessageView } from "@eta/client-contracts";
 import { expect, test } from "nsh/test";
+import { findStreamEntryIndex } from "../src/shared/chat-decisions";
 import {
   channelMarkOf,
   filterHeldMessages,
   filterTimelineMessages,
   foldConsecutiveAgentCards,
+  groupConsecutiveAgentImages,
   isCardOnlyMessage,
   isHiddenTimelineMessage,
+  isImageSendFileMessage,
   isSystemNotice,
   systemNoticeText,
   visibleQueueMessages,
@@ -712,4 +715,271 @@ test("foldConsecutiveAgentCards does not fold legacy cards onto conflicting or u
     "d-legacy-conflict",
     "d-legacy-unlinked",
   ]);
+});
+
+test("isImageSendFileMessage identifies image-only send_file rows and excludes non-image or rich replies", () => {
+  const imageFile = (id: string, contentType = "image/png") => ({
+    id,
+    name: `${id}.png`,
+    contentType,
+    size: 1024,
+  });
+
+  expect(
+    isImageSendFileMessage(
+      msg({
+        author: "agent",
+        agentId: "ada",
+        text: "Chart caption",
+        data: { attachments: [imageFile("img-1")] },
+      }),
+    ),
+  ).toBe(true);
+
+  expect(
+    isImageSendFileMessage(
+      msg({
+        author: "agent",
+        agentId: "ada",
+        text: "",
+        data: { attachments: [imageFile("notes", "text/plain")] },
+      }),
+    ),
+  ).toBe(false);
+
+  expect(
+    isImageSendFileMessage(
+      msg({
+        author: "user",
+        text: "user upload",
+        data: { attachments: [imageFile("img-u")] },
+      }),
+    ),
+  ).toBe(false);
+
+  expect(
+    isImageSendFileMessage(
+      msg({
+        author: "agent",
+        agentId: "ada",
+        text: "with steps",
+        data: {
+          attachments: [imageFile("img-s")],
+          activity: [{ id: "t1", name: "bash", status: "completed" }],
+        },
+      }),
+    ),
+  ).toBe(false);
+});
+
+test("foldConsecutiveAgentCards and groupConsecutiveAgentImages group send_file images onto owning reply, standalone turns, and concurrent agents", () => {
+  const shot = (
+    id: string,
+    seq: number,
+    agentId: string,
+    rootMessageId: string | null,
+    caption = "",
+  ) =>
+    msg({
+      id,
+      seq,
+      author: "agent",
+      agentId,
+      rootMessageId,
+      text: caption,
+      data: {
+        attachments: [
+          {
+            id: `att-${id}`,
+            name: `${id}.png`,
+            contentType: "image/png",
+            size: 2048,
+          },
+        ],
+      },
+    });
+
+  // 1. Reply then 4 send_file images ([U1, R1, F1..F4]).
+  const afterReply = [
+    msg({ id: "u1", seq: 1, author: "user", text: "Show 4" }),
+    msg({
+      id: "r1",
+      seq: 2,
+      author: "agent",
+      agentId: "ada",
+      rootMessageId: "u1",
+      text: "Here are the 4 views:",
+    }),
+    shot("f1", 3, "ada", "u1", "First"),
+    shot("f2", 4, "ada", "u1", "Second"),
+    shot("f3", 5, "ada", "u1", ""),
+    shot("f4", 6, "ada", "u1", "Fourth"),
+  ];
+  const foldedAfter = foldConsecutiveAgentCards(afterReply);
+  expect(foldedAfter.map((g) => g.primary.id)).toEqual(["u1", "r1"]);
+  expect(foldedAfter[1]?.mediaOnly).toBe(false);
+  expect(foldedAfter[1]?.mediaMessages.map((m) => m.id)).toEqual([
+    "f1",
+    "f2",
+    "f3",
+    "f4",
+  ]);
+  expect(findStreamEntryIndex(foldedAfter, { messageId: "f3" })).toBe(1);
+  expect(findStreamEntryIndex(foldedAfter, { seq: 6 })).toBe(1);
+
+  const legacyAfter = groupConsecutiveAgentImages(afterReply);
+  expect(legacyAfter.map((g) => g.primary.id)).toEqual(["u1", "r1"]);
+  expect(legacyAfter[1]?.mediaOnly).toBe(false);
+  expect(legacyAfter[1]?.mediaMessages.map((m) => m.id)).toEqual([
+    "f1",
+    "f2",
+    "f3",
+    "f4",
+  ]);
+
+  // 2. 4 send_file images BEFORE text reply ([U1, F1..F4, R1]).
+  const beforeReply = [
+    msg({ id: "u1", seq: 1, author: "user", text: "Show 4" }),
+    shot("f1", 2, "ada", "u1", "First"),
+    shot("f2", 3, "ada", "u1", "Second"),
+    shot("f3", 4, "ada", "u1", "Third"),
+    shot("f4", 5, "ada", "u1", "Fourth"),
+    msg({
+      id: "r1",
+      seq: 6,
+      author: "agent",
+      agentId: "ada",
+      rootMessageId: "u1",
+      text: "Summary reply",
+    }),
+  ];
+  const foldedBefore = foldConsecutiveAgentCards(beforeReply);
+  expect(foldedBefore.map((g) => g.primary.id)).toEqual(["u1", "r1"]);
+  expect(foldedBefore[1]?.mediaMessages.map((m) => m.id)).toEqual([
+    "f1",
+    "f2",
+    "f3",
+    "f4",
+  ]);
+  const legacyBefore = groupConsecutiveAgentImages(beforeReply);
+  expect(legacyBefore.map((g) => g.primary.id)).toEqual(["u1", "r1"]);
+  expect(legacyBefore[1]?.mediaMessages.map((m) => m.id)).toEqual([
+    "f1",
+    "f2",
+    "f3",
+    "f4",
+  ]);
+
+  // 3. Standalone 4 send_file images with no text reply.
+  const standalone = [
+    msg({ id: "u1", seq: 1, author: "user", text: "Screenshots?" }),
+    shot("f1", 2, "ada", "u1", "Cap 1"),
+    shot("f2", 3, "ada", "u1", "Cap 2"),
+    shot("f3", 4, "ada", "u1", "Cap 3"),
+    shot("f4", 5, "ada", "u1", "Cap 4"),
+  ];
+  const foldedStandalone = foldConsecutiveAgentCards(standalone);
+  expect(foldedStandalone.map((g) => g.primary.id)).toEqual(["u1", "f1"]);
+  expect(foldedStandalone[1]?.mediaOnly).toBe(true);
+  expect(foldedStandalone[1]?.mediaMessages.map((m) => m.id)).toEqual([
+    "f1",
+    "f2",
+    "f3",
+    "f4",
+  ]);
+  const legacyStandalone = groupConsecutiveAgentImages(standalone);
+  expect(legacyStandalone.map((g) => g.primary.id)).toEqual(["u1", "f1"]);
+  expect(legacyStandalone[1]?.mediaOnly).toBe(true);
+  expect(legacyStandalone[1]?.mediaMessages.map((m) => m.id)).toEqual([
+    "f1",
+    "f2",
+    "f3",
+    "f4",
+  ]);
+
+  // 4. Concurrent multi-agent replies under same rootMessageId, plus non-image file isolation.
+  const mixed = [
+    msg({ id: "u1", seq: 1, author: "user", text: "Both check" }),
+    msg({
+      id: "r-ada",
+      seq: 2,
+      author: "agent",
+      agentId: "ada",
+      rootMessageId: "u1",
+      text: "Ada reply",
+    }),
+    msg({
+      id: "r-bob",
+      seq: 3,
+      author: "agent",
+      agentId: "bob",
+      rootMessageId: "u1",
+      text: "Bob reply",
+    }),
+    shot("ada-1", 4, "ada", "u1", "Ada 1"),
+    shot("bob-1", 5, "bob", "u1", "Bob 1"),
+    shot("ada-2", 6, "ada", "u1", "Ada 2"),
+    msg({
+      id: "ada-txt",
+      seq: 7,
+      author: "agent",
+      agentId: "ada",
+      rootMessageId: "u1",
+      text: "",
+      data: {
+        attachments: [
+          {
+            id: "notes",
+            name: "notes.txt",
+            contentType: "text/plain",
+            size: 512,
+          },
+        ],
+      },
+    }),
+    msg({
+      id: "ada-draft",
+      seq: 8,
+      author: "agent",
+      agentId: "ada",
+      rootMessageId: "u1",
+      kind: "task_draft",
+      text: "",
+      data: { title: "Follow up", turnMessageId: "r-ada" },
+    }),
+    shot("ada-turn2", 9, "ada", "u2", "Other turn"),
+  ];
+  const foldedMixed = foldConsecutiveAgentCards(mixed);
+  expect(foldedMixed.map((g) => g.primary.id)).toEqual([
+    "u1",
+    "r-ada",
+    "r-bob",
+    "ada-txt",
+    "ada-turn2",
+  ]);
+  expect(foldedMixed[1]?.mediaMessages.map((m) => m.id)).toEqual([
+    "ada-1",
+    "ada-2",
+  ]);
+  expect(foldedMixed[1]?.cardMessages.map((m) => m.id)).toEqual([
+    "r-ada",
+    "ada-draft",
+  ]);
+  expect(foldedMixed[2]?.mediaMessages.map((m) => m.id)).toEqual(["bob-1"]);
+
+  // Legacy keeps task_draft unfolded while still grouping Ada's and Bob's images separately.
+  const legacyMixed = groupConsecutiveAgentImages(mixed);
+  expect(legacyMixed.map((g) => g.primary.id)).toEqual([
+    "u1",
+    "r-ada",
+    "r-bob",
+    "ada-txt",
+    "ada-draft",
+    "ada-turn2",
+  ]);
+  expect(legacyMixed[1]?.mediaMessages.map((m) => m.id)).toEqual([
+    "ada-1",
+    "ada-2",
+  ]);
+  expect(legacyMixed[2]?.mediaMessages.map((m) => m.id)).toEqual(["bob-1"]);
 });

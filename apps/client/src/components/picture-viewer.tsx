@@ -128,6 +128,13 @@ export function picturePreview(
       }}
     >
       <PictureImage picture={picture} maxWidth={width()} maxHeight={height()} />
+      <If when={picture.description}>
+        {(desc) => (
+          <Label variant="small" tone="ink" lines={2}>
+            {desc()}
+          </Label>
+        )}
+      </If>
       <PictureCaption>{picture.caption}</PictureCaption>
     </Tooltip>
   );
@@ -271,7 +278,14 @@ function LightboxDialog(props: {
           backgroundColor: c().canvas,
         }}
       >
-        <View style={{ flex: 1, minWidth: 0 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+          <If when={picture().description}>
+            {(desc) => (
+              <Label variant="small" tone="ink" lines={2}>
+                {desc()}
+              </Label>
+            )}
+          </If>
           <PictureCaption>
             {`${count() > 1 ? `${props.index() + 1} / ${count()} · ` : ""}${picture().caption}`}
           </PictureCaption>
