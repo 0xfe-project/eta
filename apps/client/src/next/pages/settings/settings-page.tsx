@@ -423,6 +423,7 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
                   <AgentsSection
                     onTemplates={props.onTemplates}
                     onOpenMarket={props.onOpenMarketFromAgent}
+                    onOpenModels={() => activeSection.set("models")}
                     newAgentIntent={props.newAgentIntent}
                   />
                 </If>

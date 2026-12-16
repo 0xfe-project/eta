@@ -126,6 +126,9 @@ test("Next Create: resolved external runtime shows model dropdown and saves runt
   await app.press("id:next-agent-model-select");
   await app.waitFor("label:Opus");
   await app.press("label:Opus");
+  // The create wizard: name and model (step 1) → instructions (2) → plugins (3, Create).
+  await app.press("id:next-agent-modal-next");
+  await app.press("id:next-agent-modal-next");
   await app.press("id:next-agent-modal-save");
   await app.waitFor("text:SAVED");
   const calls = app.texts().join("\n");

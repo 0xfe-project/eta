@@ -27,13 +27,13 @@ test("NextSettingsPage renders 17 sections, live search, UI version toggle, all 
   expect(app.texts()).toContain("工作流与设备");
   expect(app.texts()).toContain("应用与系统");
 
-  // 2. CRUD Flow 1: Agents (3-tab modal)
+  // 2. CRUD Flow 1: Agents (create opens the 3-step wizard; tabs only on edit)
   await app.press("id:next-settings-nav-agents");
   await app.waitFor("id:next-settings-agents");
   expect(app.texts()).toContain("Neon");
   await app.press("id:next-agents-new-btn");
   await app.waitFor("id:next-agent-modal");
-  await app.waitFor("id:next-agent-modal-tabs");
+  await app.waitFor("id:next-agent-wizard-steps");
   await app.press("label:取消");
 
   // 3. CRUD Flow 2: Model Services

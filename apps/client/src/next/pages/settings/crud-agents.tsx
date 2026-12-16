@@ -52,6 +52,7 @@ import {
   SegControl,
   WinkfoldAvatar,
 } from "../../ui";
+import { NextAgentPluginSetup } from "./agent-plugin-setup";
 import {
   SetButton,
   SetFormField,
@@ -79,6 +80,8 @@ export function AgentsSection(props: {
   onTemplates?: () => void;
   /** The plugins tab's "browse market"; absent when the shell has no market to open. */
   onOpenMarket?: () => void;
+  /** The basic tab's "go to model services" for a built-in runtime with nothing to pick. */
+  onOpenModels?: () => void;
   /** Bumped when the market's "back to new agent" lands: the create form opens on its own. */
   newAgentIntent?: () => number;
 }) {
@@ -114,6 +117,9 @@ export function AgentsSection(props: {
   const modalOpen = signal(false);
   const editingId = signal<string | undefined>(undefined);
   const tab = signal<AgentTab>("basic");
+  /** The create wizard's step (1 name and model, 2 instructions, 3 plugins); an edit has tabs. */
+  const step = signal(1);
+  const setupPlugin = signal("");
   const name = signal("");
   const runtime = signal<AgentRuntime>("eta");
   const machineId = signal<string>("");
@@ -278,6 +284,8 @@ export function AgentsSection(props: {
 
   function openModal(ag?: AgentView) {
     tab.set("basic");
+    step.set(1);
+    setupPlugin.set("");
     error.set("");
     probeError.set(undefined);
     probing.set(false);
@@ -398,6 +406,29 @@ export function AgentsSection(props: {
     return machines().find((m) => m.id === id)?.name ?? id;
   };
 
+  /** The plugin being set up, by name from the live list. */
+  const setupItem = () =>
+    installedPlugins().find((pl) => pl.name === setupPlugin());
+  /** A listed plugin that is enabled but no longer ready: its row gets a Configure button. */
+  const needsSetup = (name: string) => {
+    const item = installedPlugins().find((pl) => pl.name === name);
+    return Boolean(item && item.enabled && item.state === "needs_config");
+  };
+  function openSetup(name: string) {
+    const item = installedPlugins().find((pl) => pl.name === name);
+    if (item) setupPlugin.set(item.name);
+  }
+
+  /** What the body shows: an edit follows the tabs; the create wizard follows its step. */
+  const activeTab = (): AgentTab =>
+    editingId()
+      ? tab()
+      : step() === 1
+        ? "basic"
+        : step() === 2
+          ? "prompt"
+          : "plugins";
+
   return (
     <View testID="next-settings-agents" style={{ gap: space[20] }}>
       <SetSectionIntro
@@ -509,71 +540,175 @@ export function AgentsSection(props: {
             <WinkfoldAvatar seed={wornAvatarSeed()} size={avatarSize} />
           }
           headerActions={
-            <SegControl
-              testID="next-agent-modal-tabs"
-              value={tab()}
-              options={[
-                { value: "basic", label: lang() === "zh" ? "基本" : "Basic" },
-                {
-                  value: "prompt",
-                  label: lang() === "zh" ? "系统指令" : "Instructions",
-                },
-                {
-                  value: "plugins",
-                  label: lang() === "zh" ? "插件" : "Plugins",
-                },
-              ]}
-              onChange={tab.set}
-            />
+            <If
+              when={editingId()}
+              else={
+                <View
+                  testID="next-agent-wizard-steps"
+                  style={{
+                    ...row,
+                    gap: space[8],
+                    alignItems: "center",
+                    minWidth: 0,
+                    flexShrink: 1,
+                  }}
+                >
+                  <NextText variant="caption" tone="muted" mono>
+                    {`${step()}/3`}
+                  </NextText>
+                  <NextText variant="small" weight={weight.strong} lines={1}>
+                    {step() === 1
+                      ? localizedText("Name and model", "名称与模型")
+                      : step() === 2
+                        ? uiText("instructions")
+                        : uiText("plugins")}
+                  </NextText>
+                  <NextText variant="caption" tone="muted" lines={1}>
+                    {step() === 1
+                      ? localizedText("Next: Instructions", "下一步：指令")
+                      : step() === 2
+                        ? localizedText("Next: Plugins", "下一步：插件")
+                        : uiText("lastStep")}
+                  </NextText>
+                  <View style={{ ...row, gap: space[4] }}>
+                    <Each of={[1, 2, 3] as const} key={(n) => n}>
+                      {(n) => (
+                        <View
+                          style={{
+                            width: space[8],
+                            height: space[8],
+                            borderRadius: radius.sm,
+                            borderWidth: step() >= n() ? 0 : 1,
+                            borderColor: c().strong,
+                            backgroundColor:
+                              step() === n()
+                                ? c().ink
+                                : step() > n()
+                                  ? c().faint
+                                  : undefined,
+                          }}
+                        />
+                      )}
+                    </Each>
+                  </View>
+                </View>
+              }
+            >
+              <SegControl
+                testID="next-agent-modal-tabs"
+                value={tab()}
+                options={[
+                  { value: "basic", label: lang() === "zh" ? "基本" : "Basic" },
+                  {
+                    value: "prompt",
+                    label: lang() === "zh" ? "系统指令" : "Instructions",
+                  },
+                  {
+                    value: "plugins",
+                    label: lang() === "zh" ? "插件" : "Plugins",
+                  },
+                ]}
+                onChange={tab.set}
+              />
+            </If>
           }
           onClose={() => modalOpen.set(false)}
           footer={
-            <View
-              style={{
-                ...row,
-                justifyContent: "space-between",
-                flex: 1,
-                gap: space[8],
-              }}
-            >
-              <If
-                when={
-                  editingId() &&
-                  editingAgent()?.systemRole !== "captain" &&
-                  host.can("agents.delete")
-                }
-                else={<View />}
-              >
-                <SetButton
-                  testID="next-agent-modal-delete"
-                  label={uiText("delete")}
-                  tone="danger"
-                  disabled={busy()}
-                  onPress={() => {
-                    const current = editingAgent();
-                    if (current) deletingAgent.set(current);
+            <If
+              when={editingId()}
+              else={
+                <View
+                  style={{
+                    ...row,
+                    justifyContent: "flex-end",
+                    flex: 1,
+                    gap: space[8],
                   }}
-                />
-              </If>
-              <View style={{ ...row, gap: space[8] }}>
-                <SetButton
-                  label={uiText("cancel")}
-                  disabled={busy()}
-                  onPress={() => modalOpen.set(false)}
-                />
-                <SetButton
-                  testID="next-agent-modal-save"
-                  label={uiText("save")}
-                  tone="primary"
-                  disabled={!canSave()}
-                  onPress={() => void saveAgent()}
-                />
+                >
+                  <SetButton
+                    label={uiText("cancel")}
+                    disabled={busy()}
+                    onPress={() => modalOpen.set(false)}
+                  />
+                  <If when={step() > 1}>
+                    <SetButton
+                      testID="next-agent-modal-back"
+                      label={localizedText("Previous", "上一步")}
+                      disabled={busy()}
+                      onPress={() => step.set(step() === 3 ? 2 : 1)}
+                    />
+                  </If>
+                  <If
+                    when={step() < 3}
+                    else={
+                      <SetButton
+                        testID="next-agent-modal-save"
+                        label={localizedText("Create", "创建")}
+                        tone="primary"
+                        disabled={!canSave()}
+                        busy={busy()}
+                        onPress={() => void saveAgent()}
+                      />
+                    }
+                  >
+                    <SetButton
+                      testID="next-agent-modal-next"
+                      label={uiText("next")}
+                      tone="primary"
+                      disabled={busy() || (step() === 1 && !name().trim())}
+                      onPress={() => step.set(step() === 1 ? 2 : 3)}
+                    />
+                  </If>
+                </View>
+              }
+            >
+              <View
+                style={{
+                  ...row,
+                  justifyContent: "space-between",
+                  flex: 1,
+                  gap: space[8],
+                }}
+              >
+                <If
+                  when={
+                    editingId() &&
+                    editingAgent()?.systemRole !== "captain" &&
+                    host.can("agents.delete")
+                  }
+                  else={<View />}
+                >
+                  <SetButton
+                    testID="next-agent-modal-delete"
+                    label={uiText("delete")}
+                    tone="danger"
+                    disabled={busy()}
+                    onPress={() => {
+                      const current = editingAgent();
+                      if (current) deletingAgent.set(current);
+                    }}
+                  />
+                </If>
+                <View style={{ ...row, gap: space[8] }}>
+                  <SetButton
+                    label={uiText("cancel")}
+                    disabled={busy()}
+                    onPress={() => modalOpen.set(false)}
+                  />
+                  <SetButton
+                    testID="next-agent-modal-save"
+                    label={uiText("save")}
+                    tone="primary"
+                    disabled={!canSave()}
+                    onPress={() => void saveAgent()}
+                  />
+                </View>
               </View>
-            </View>
+            </If>
           }
         >
           <View style={{ gap: space[16] }}>
-            <If when={tab() === "basic"}>
+            <If when={activeTab() === "basic"}>
               <View
                 style={{ ...row, gap: space[12], alignItems: "flex-start" }}
               >
@@ -737,6 +872,34 @@ export function AgentsSection(props: {
                         </If>
                       }
                     >
+                      <If
+                        when={
+                          runtime() === "eta" &&
+                          configuredModels().length === 0 &&
+                          props.onOpenModels
+                        }
+                      >
+                        <View
+                          role="link"
+                          accessibilityLabel={localizedText(
+                            "Go to model services",
+                            "前往模型服务",
+                          )}
+                          onPress={props.onOpenModels}
+                          style={{ cursor: "pointer", alignSelf: "flex-start" }}
+                        >
+                          <NextText
+                            variant="caption"
+                            tone="mutedInk"
+                            style={{ textDecorationLine: "underline" }}
+                          >
+                            {localizedText(
+                              "Go to model services",
+                              "前往模型服务",
+                            )}
+                          </NextText>
+                        </View>
+                      </If>
                       <If
                         when={configuredModels().length > 0}
                         else={
@@ -919,7 +1082,7 @@ export function AgentsSection(props: {
               </If>
             </If>
 
-            <If when={tab() === "prompt"}>
+            <If when={activeTab() === "prompt"}>
               <SetFormField
                 label={
                   lang() === "zh"
@@ -943,7 +1106,7 @@ export function AgentsSection(props: {
               </SetFormField>
             </If>
 
-            <If when={tab() === "plugins"}>
+            <If when={activeTab() === "plugins"}>
               <SetFormField
                 label={lang() === "zh" ? "允许使用的插件" : "Allowed Plugins"}
                 trailing={
@@ -992,32 +1155,50 @@ export function AgentsSection(props: {
                       {(pl) => {
                         const active = () =>
                           selectedPlugins().includes(pl().name);
+                        const needs = () => needsSetup(pl().name);
                         return (
                           <View
-                            role="button"
-                            accessibilityLabel={pl().name}
-                            accessibilityState={{ selected: active() }}
-                            onPress={() => togglePlugin(pl().name)}
-                            focusVisibleStyle={focusRing(c())}
                             style={{
-                              paddingVertical: space[4],
-                              paddingHorizontal: space[12],
-                              borderRadius: radius.md,
-                              borderWidth: border.hair,
-                              borderColor: active() ? c().button : c().border,
-                              backgroundColor: active()
-                                ? c().button
-                                : nextElevation(c()).recessed,
-                              cursor: "pointer",
+                              ...row,
+                              gap: space[4],
+                              alignItems: "center",
                             }}
                           >
-                            <NextText
-                              variant="small"
-                              tone={active() ? "buttonInk" : "ink"}
-                              weight={weight.medium}
+                            <View
+                              role="button"
+                              accessibilityLabel={pl().name}
+                              accessibilityState={{ selected: active() }}
+                              onPress={() => togglePlugin(pl().name)}
+                              focusVisibleStyle={focusRing(c())}
+                              style={{
+                                paddingVertical: space[4],
+                                paddingHorizontal: space[12],
+                                borderRadius: radius.md,
+                                borderWidth: border.hair,
+                                borderColor: active() ? c().button : c().border,
+                                backgroundColor: active()
+                                  ? c().button
+                                  : nextElevation(c()).recessed,
+                                cursor: "pointer",
+                              }}
                             >
-                              {pl().name}
-                            </NextText>
+                              <NextText
+                                variant="small"
+                                tone={active() ? "buttonInk" : "ink"}
+                                weight={weight.medium}
+                              >
+                                {pl().name}
+                              </NextText>
+                            </View>
+                            <If when={needs()}>
+                              <SetButton
+                                testID={`next-agent-plugin-configure:${pl().name}`}
+                                label={uiText("configure")}
+                                tone="quiet"
+                                size="sm"
+                                onPress={() => openSetup(pl().name)}
+                              />
+                            </If>
                           </View>
                         );
                       }}
@@ -1032,6 +1213,14 @@ export function AgentsSection(props: {
             </If>
           </View>
         </Modal>
+      </If>
+      <If when={setupItem()}>
+        {(item) => (
+          <NextAgentPluginSetup
+            item={item()}
+            onClose={() => setupPlugin.set("")}
+          />
+        )}
       </If>
       <If when={deletingAgent()}>
         {(ag) => (
