@@ -75,6 +75,8 @@ const toggleHeight = 17; // design-value: concept v73 .toggle is 30x17
 const toggleKnobSize = 13; // design-value: concept v73 .toggle-knob is 13px
 // design-value: confirmation dialog width
 const confirmModalWidth = 432;
+// design-value: editorial plugin detail hero icon size
+const heroLogoSize = 56;
 
 const COMPOSIO_PREFIX = "composio:";
 const composioKey = (slug: string) => `${COMPOSIO_PREFIX}${slug}`;
@@ -985,55 +987,126 @@ export function InstalledScene(props: {
                   <View
                     testID={`next-plugin-detail:${pl().name}`}
                     style={{
-                      paddingVertical: space[24],
+                      alignSelf: "center",
+                      paddingVertical: space[32],
                       paddingHorizontal: space[32],
                       maxWidth: detailMaxWidth,
                       width: "100%",
-                      gap: space[16],
+                      gap: space[24],
                     }}
                   >
-                    {/* Hero Header: Logo + Title + Version + Source + Description + Action Group + Switch */}
-                    <View style={{ gap: space[12] }}>
-                      <View
-                        style={{
-                          ...row,
-                          justifyContent: "space-between",
-                          alignItems: "flex-start",
-                          gap: space[16],
-                        }}
-                      >
+                    {/* Editorial Canvas Hero — no card wrapper, no pill-box soup */}
+                    <View
+                      style={{
+                        ...row,
+                        alignItems: "flex-start",
+                        gap: space[16],
+                      }}
+                    >
+                      <NextPluginLogo
+                        name={pl().name}
+                        installed
+                        size={heroLogoSize}
+                      />
+
+                      <View style={{ flex: 1, minWidth: 0, gap: space[8] }}>
                         <View
                           style={{
                             ...row,
-                            gap: space[12],
-                            flex: 1,
-                            minWidth: 0,
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            gap: space[16],
                           }}
                         >
-                          <NextPluginLogo
-                            name={pl().name}
-                            installed
-                            size={control.touch}
-                          />
-                          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                            <View style={{ ...row, gap: space[8] }}>
-                              <NextText
-                                variant="title"
-                                weight={weight.bold}
-                                lines={1}
-                              >
-                                {pl().name}
-                              </NextText>
-                              <If when={pl().version}>
-                                {(ver) => (
-                                  <NextText variant="caption" tone="faint" mono>
-                                    {`v${ver()}`}
-                                  </NextText>
-                                )}
-                              </If>
-                            </View>
+                          <NextText
+                            variant="title"
+                            weight={weight.bold}
+                            tracking="tight"
+                            lines={1}
+                            style={{ flex: 1, minWidth: 0 }}
+                          >
+                            {pl().name}
+                          </NextText>
+
+                          <If when={!pl().problem}>
+                            {renderToggle({
+                              testID: `next-plugin-toggle:${pl().name}`,
+                              label: uiText("pluginSwitchFor", {
+                                name: pl().name,
+                              }),
+                              checked: pl().enabled,
+                              disabled: togglePending() === pl().name,
+                              onPress: () => void toggleEnabled(pl()),
+                            })}
+                          </If>
+                        </View>
+
+                        <If when={pl().description}>
+                          <NextText variant="body" tone="mutedInk">
+                            {pl().description}
+                          </NextText>
+                        </If>
+
+                        <View
+                          style={{
+                            ...row,
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            gap: space[12],
+                            flexWrap: "wrap",
+                            paddingTop: space[2],
+                          }}
+                        >
+                          <View
+                            style={{
+                              ...row,
+                              gap: space[8],
+                              flex: 1,
+                              minWidth: 0,
+                            }}
+                          >
+                            <If when={pl().version}>
+                              {(ver) => (
+                                <NextText
+                                  variant="caption"
+                                  tone="faint"
+                                  mono
+                                  style={{ flexShrink: 0 }}
+                                >
+                                  {`v${ver()}`}
+                                </NextText>
+                              )}
+                            </If>
                             <View
-                              style={{ ...row, gap: space[4], minWidth: 0 }}
+                              testID={`next-plugin-copy-source:${pl().name}`}
+                              role="button"
+                              focusable
+                              accessibilityLabel={
+                                copiedSource() === sourceInfo().clipboard
+                                  ? isZh()
+                                    ? "已复制来源"
+                                    : "Source copied"
+                                  : isZh()
+                                    ? "复制来源"
+                                    : "Copy source"
+                              }
+                              onPress={() => {
+                                const value = sourceInfo().clipboard;
+                                void host.action(async () => {
+                                  await Clipboard.writeText(value);
+                                  copiedSource.set(value);
+                                });
+                              }}
+                              hoverStyle={{ opacity: 1 }}
+                              focusVisibleStyle={focusRing(c())}
+                              style={{
+                                ...row,
+                                gap: space[4],
+                                flexShrink: 1,
+                                minWidth: 0,
+                                borderRadius: radius.sm,
+                                cursor: "pointer",
+                              }}
                             >
                               <NextText
                                 variant="caption"
@@ -1044,63 +1117,21 @@ export function InstalledScene(props: {
                               >
                                 {sourceInfo().label}
                               </NextText>
-                              <View
-                                testID={`next-plugin-copy-source:${pl().name}`}
-                                role="button"
-                                focusable
-                                accessibilityLabel={
+                              <KubaiIcon
+                                name={
                                   copiedSource() === sourceInfo().clipboard
-                                    ? isZh()
-                                      ? "已复制来源"
-                                      : "Source copied"
-                                    : isZh()
-                                      ? "复制来源"
-                                      : "Copy source"
+                                    ? "check"
+                                    : "link"
                                 }
-                                onPress={() => {
-                                  const value = sourceInfo().clipboard;
-                                  void host.action(async () => {
-                                    await Clipboard.writeText(value);
-                                    copiedSource.set(value);
-                                  });
-                                }}
-                                hoverStyle={{
-                                  backgroundColor: c().selectedSoft,
-                                }}
-                                focusVisibleStyle={focusRing(c())}
-                                style={{
-                                  padding: space[2],
-                                  borderRadius: radius.sm,
-                                  cursor: "pointer",
-                                  flexShrink: 0,
-                                }}
-                              >
-                                <KubaiIcon
-                                  name={
-                                    copiedSource() === sourceInfo().clipboard
-                                      ? "check"
-                                      : "link"
-                                  }
-                                  sm
-                                  tone="muted"
-                                />
-                              </View>
+                                sm
+                                tone="muted"
+                              />
                             </View>
                           </View>
-                        </View>
 
-                        <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
                           <If when={pl().source.kind === "git"}>
                             <View
-                              style={{
-                                ...row,
-                                padding: space[2],
-                                gap: space[2],
-                                borderRadius: radius.lg,
-                                backgroundColor: nextElevation(c()).isDark
-                                  ? nextElevation(c()).canvas
-                                  : c().selectedSoft,
-                              }}
+                              style={{ ...row, gap: space[4], flexShrink: 0 }}
                             >
                               <View
                                 testID={`next-plugin-update:${pl().name}`}
@@ -1109,14 +1140,11 @@ export function InstalledScene(props: {
                                 accessibilityLabel={uiText("update")}
                                 onPress={() => void updateGitPlugin(pl().name)}
                                 hoverStyle={{
-                                  backgroundColor: nextElevation(c()).isDark
-                                    ? nextElevation(c()).cardHover
-                                    : c().selected,
+                                  backgroundColor: c().selectedSoft,
                                 }}
-                                focusVisibleStyle={focusRing(c(), "inset")}
+                                focusVisibleStyle={focusRing(c())}
                                 style={{
-                                  ...row,
-                                  height: control.sm,
+                                  paddingVertical: space[2],
                                   paddingHorizontal: space[8],
                                   borderRadius: radius.md,
                                   opacity: updating() ? opacity.disabled : 1,
@@ -1125,7 +1153,7 @@ export function InstalledScene(props: {
                               >
                                 <NextText
                                   variant="caption"
-                                  tone="mutedInk"
+                                  tone="muted"
                                   weight={weight.medium}
                                 >
                                   {updating()
@@ -1140,10 +1168,9 @@ export function InstalledScene(props: {
                                 accessibilityLabel={uiText("remove2")}
                                 onPress={() => removeTarget.set(pl().name)}
                                 hoverStyle={{ backgroundColor: c().redFill }}
-                                focusVisibleStyle={focusRing(c(), "inset")}
+                                focusVisibleStyle={focusRing(c())}
                                 style={{
-                                  ...row,
-                                  height: control.sm,
+                                  paddingVertical: space[2],
                                   paddingHorizontal: space[8],
                                   borderRadius: radius.md,
                                   opacity: removing() ? opacity.disabled : 1,
@@ -1160,26 +1187,8 @@ export function InstalledScene(props: {
                               </View>
                             </View>
                           </If>
-
-                          <If when={!pl().problem}>
-                            {renderToggle({
-                              testID: `next-plugin-toggle:${pl().name}`,
-                              label: uiText("pluginSwitchFor", {
-                                name: pl().name,
-                              }),
-                              checked: pl().enabled,
-                              disabled: togglePending() === pl().name,
-                              onPress: () => void toggleEnabled(pl()),
-                            })}
-                          </If>
                         </View>
                       </View>
-
-                      <If when={pl().description}>
-                        <NextText variant="small" tone="mutedInk">
-                          {pl().description}
-                        </NextText>
-                      </If>
                     </View>
 
                     {/* Status Banner — only shown when disabled, error, or warnings exist */}
@@ -1794,7 +1803,7 @@ export function InstalledScene(props: {
                         <View
                           style={{
                             ...row,
-                            justifyContent: "space-between",
+                            gap: space[8],
                             paddingHorizontal: space[2],
                           }}
                         >

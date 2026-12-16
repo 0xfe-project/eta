@@ -161,9 +161,8 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
       testID={`next-plugin-server:${props.server.name}`}
       variant="elevated"
       style={{
-        paddingVertical: space[12],
-        paddingHorizontal: space[16],
-        gap: space[8],
+        padding: space[16],
+        gap: space[12],
       }}
     >
       {/* Top row: name + transport + badge + actions */}
@@ -220,7 +219,7 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
-                height: control.md,
+                height: control.sm,
                 paddingHorizontal: space[12],
                 borderRadius: radius.md,
                 backgroundColor: c().button,
@@ -238,87 +237,74 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
             </View>
           </If>
 
-          <View
-            style={{
-              ...row,
-              padding: space[2],
-              gap: space[2],
-              borderRadius: radius.lg,
-              backgroundColor: nextElevation(c()).isDark
-                ? nextElevation(c()).canvas
-                : c().selectedSoft,
-              flexShrink: 0,
-            }}
-          >
-            <If when={props.item.enabled && props.server.login === "signed_in"}>
-              <View
-                testID={`next-plugin-server-logout:${props.server.name}`}
-                role="button"
-                focusable
-                accessibilityLabel={uiText("logoutButton")}
-                onPress={() => void callAuth("logoutServer")}
-                hoverStyle={{
-                  backgroundColor: nextElevation(c()).isDark
-                    ? nextElevation(c()).cardHover
-                    : c().selected,
-                }}
-                focusVisibleStyle={focusRing(c(), "inset")}
-                style={{
-                  ...row,
-                  height: control.sm,
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
-                  opacity: authBusy() ? opacity.disabled : 1,
-                  cursor: "pointer",
-                }}
-              >
-                <NextText
-                  variant="caption"
-                  tone="mutedInk"
-                  weight={weight.medium}
-                >
-                  {uiText("logoutButton")}
-                </NextText>
-              </View>
-            </If>
-
+          <If when={props.item.enabled && props.server.login === "signed_in"}>
             <View
-              testID={`next-plugin-server-test:${props.server.name}`}
+              testID={`next-plugin-server-logout:${props.server.name}`}
               role="button"
               focusable
-              accessibilityLabel={uiText("testConnection")}
-              onPress={() => void runTest()}
-              hoverStyle={{
-                backgroundColor: nextElevation(c()).isDark
-                  ? nextElevation(c()).cardHover
-                  : c().selected,
-              }}
-              focusVisibleStyle={focusRing(c(), "inset")}
+              accessibilityLabel={uiText("logoutButton")}
+              onPress={() => void callAuth("logoutServer")}
+              hoverStyle={{ backgroundColor: c().selectedSoft }}
+              focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
                 height: control.sm,
                 paddingHorizontal: space[8],
                 borderRadius: radius.md,
-                opacity: testing() ? opacity.disabled : 1,
+                opacity: authBusy() ? opacity.disabled : 1,
                 cursor: "pointer",
               }}
             >
-              <NextText variant="caption" tone="ink" weight={weight.medium}>
-                {testing()
-                  ? isZh()
-                    ? "测试中…"
-                    : "Testing…"
-                  : uiText("testConnection")}
+              <NextText variant="caption" tone="muted" weight={weight.medium}>
+                {uiText("logoutButton")}
               </NextText>
             </View>
+          </If>
+
+          <View
+            testID={`next-plugin-server-test:${props.server.name}`}
+            role="button"
+            focusable
+            accessibilityLabel={uiText("testConnection")}
+            onPress={() => void runTest()}
+            hoverStyle={{ backgroundColor: c().selected }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              ...row,
+              height: control.sm,
+              paddingHorizontal: space[12],
+              borderRadius: radius.md,
+              ...nextElevation(c()).surfaceStyle,
+              opacity: testing() ? opacity.disabled : 1,
+              cursor: "pointer",
+            }}
+          >
+            <NextText variant="caption" tone="ink" weight={weight.medium}>
+              {testing()
+                ? isZh()
+                  ? "测试中…"
+                  : "Testing…"
+                : uiText("testConnection")}
+            </NextText>
           </View>
         </View>
       </View>
 
       <If when={endpoint()}>
-        <NextText variant="caption" tone="muted" mono lines={2}>
-          {endpoint()}
-        </NextText>
+        <View
+          style={{
+            paddingVertical: space[8],
+            paddingHorizontal: space[12],
+            borderRadius: radius.md,
+            backgroundColor: nextElevation(c()).isDark
+              ? nextElevation(c()).canvas
+              : c().selectedSoft,
+          }}
+        >
+          <NextText variant="caption" tone="mutedInk" mono lines={2}>
+            {endpoint()}
+          </NextText>
+        </View>
       </If>
 
       <If when={props.server.problem}>
@@ -539,7 +525,7 @@ export function PluginServersCard(props: { item: PluginView }) {
         <View
           style={{
             ...row,
-            justifyContent: "space-between",
+            gap: space[8],
             paddingHorizontal: space[2],
           }}
         >
