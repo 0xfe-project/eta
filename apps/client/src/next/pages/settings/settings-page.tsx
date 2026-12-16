@@ -353,7 +353,7 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
               }}
             >
               <View testID="next-settings-title">
-                <NextText variant="display" weight={weight.bold}>
+                <NextText variant="title" weight={weight.bold} tracking="tight">
                   {text(currentMeta().message)}
                 </NextText>
               </View>
