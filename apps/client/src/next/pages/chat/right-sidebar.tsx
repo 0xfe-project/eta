@@ -263,26 +263,28 @@ function DraggableRightTab(props: {
         props.onSelect();
       }}
       onContextMenu={props.onContextMenu}
-      hoverStyle={
-        props.active ? undefined : { backgroundColor: el().cardHover }
-      }
+      hoverStyle={props.active ? undefined : { backgroundColor: c().selected }}
       focusVisibleStyle={focusRing(c(), "inset")}
       style={{
         ...row,
         justifyContent: "center",
         flexShrink: 0,
+        width: props.active ? undefined : control.md,
         height: control.md,
         gap: space[4],
-        paddingHorizontal: props.active ? space[12] : space[8],
-        borderRadius: radius.lg,
-        ...(props.active ? el().cardStyle : el().cardGhostStyle),
+        paddingHorizontal: props.active ? space[12] : 0,
+        borderRadius: props.active ? radius.lg : radius.md,
+        ...(props.active
+          ? el().cardStyle
+          : {
+              ...el().cardGhostStyle,
+              backgroundColor: c().selectedSoft,
+            }),
         opacity: props.dragDimmed ? opacity.disabled : undefined,
         cursor: "pointer",
       }}
     >
-      <View style={{ opacity: props.active || hovered() ? 1 : opacity.muted }}>
-        <KubaiIcon name={props.icon} sm hovered={hovered()} />
-      </View>
+      <KubaiIcon name={props.icon} sm hovered={hovered()} />
       <If when={props.active}>
         <NextText variant="small" tone="ink" weight={weight.strong} lines={1}>
           {props.label}
@@ -454,8 +456,8 @@ export function NextRightSidebar(props: {
               ...row,
               flex: 1,
               minWidth: 0,
-              justifyContent: "space-between",
-              gap: space[2],
+              justifyContent: "flex-start",
+              gap: space[4],
             }}
           >
             <Each of={tabs()} key={(t) => t.id}>

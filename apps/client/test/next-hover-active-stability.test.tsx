@@ -116,12 +116,13 @@ for (const scheme of ["light", "dark"] as const) {
       "id:next-rtab-tasks",
       "id:next-rtab-artifacts",
       "id:next-rtab-files",
+      "id:next-rtab-terminal",
       "id:next-rtab-members",
     ]) {
       await checkTransition(
         app,
         `${scheme}: hover ${target}`,
-        rtabSelectors,
+        ["role:tablist", ...rtabSelectors],
         () => app.hover(target),
       );
       const beforeList = app.layout("role:tablist")!;
@@ -133,6 +134,9 @@ for (const scheme of ["light", "dark"] as const) {
       expect(Math.abs(afterList.height - beforeList.height)).toBeLessThan(
         TOLERANCE_PX,
       );
+      expect(
+        Math.abs(afterTabs[rtabSelectors[0]!]!.x - afterList.x),
+      ).toBeLessThan(TOLERANCE_PX);
       for (const sel of rtabSelectors) {
         expect(Math.abs(afterTabs[sel]!.y - beforeTabs[sel]!.y)).toBeLessThan(
           TOLERANCE_PX,
@@ -140,7 +144,26 @@ for (const scheme of ["light", "dark"] as const) {
         expect(
           Math.abs(afterTabs[sel]!.height - beforeTabs[sel]!.height),
         ).toBeLessThan(TOLERANCE_PX);
+        if (sel !== target) {
+          expect(Math.abs(afterTabs[sel]!.width - 28)).toBeLessThan(
+            TOLERANCE_PX,
+          );
+          expect(Math.abs(afterTabs[sel]!.height - 28)).toBeLessThan(
+            TOLERANCE_PX,
+          );
+        }
       }
+      for (let i = 1; i < rtabSelectors.length; i += 1) {
+        const prev = afterTabs[rtabSelectors[i - 1]!]!;
+        const curr = afterTabs[rtabSelectors[i]!]!;
+        expect(Math.abs(curr.x - (prev.x + prev.width) - 4)).toBeLessThan(
+          TOLERANCE_PX,
+        );
+      }
+      const lastTab = afterTabs[rtabSelectors[rtabSelectors.length - 1]!]!;
+      expect(lastTab.x + lastTab.width).toBeLessThan(
+        afterList.x + afterList.width - 12,
+      );
       const other = rtabSelectors.find((s) => s !== target)!;
       expect(afterTabs[target]!.width).toBeGreaterThan(
         afterTabs[other]!.width + 12,
