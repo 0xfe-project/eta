@@ -3,14 +3,15 @@ import type {
   PluginTestResult,
   PluginView,
 } from "@eta/client-contracts";
-import { openUrl, signal, View } from "nsh";
-import { Input } from "nsh/base";
+import { CURSOR_AUTH_HEADER } from "@eta/client-contracts";
+import { cleanup, openUrl, signal, View } from "nsh";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { problemText } from "../../../services/problem-text";
+import { openExternalLink } from "../../../shared/browsers";
 import {
   formatServerCount,
   formatServerIdentity,
-  looksSecret,
   serverNeedsLogin,
   serverStatusBadge,
   testResultHasTiming,
@@ -21,13 +22,9 @@ import {
   focusRing,
   isDarkCanvas,
   nextElevation,
-  nextMonoFont,
   row,
-  textFaces,
-  textStyle,
 } from "../../../shared/theme";
 import {
-  control,
   nextShadow,
   opacity,
   radius,
@@ -35,6 +32,7 @@ import {
   weight,
 } from "../../../shared/tokens";
 import { NextText, TonalCard } from "../../ui";
+import { NextPluginEnvEditor } from "./env-editor";
 import { NextPluginHeadersEditor } from "./headers-editor";
 
 const COLLAPSED_TOOLS = 5;
@@ -42,7 +40,6 @@ const COLLAPSED_TOOLS = 5;
 function ServerRow(props: { item: PluginView; server: PluginServerView }) {
   const host = useHost();
   const c = colors();
-  const type = textFaces();
   const isZh = () => formatLocale().startsWith("zh");
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
@@ -52,14 +49,88 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
   const testedAt = signal<number | undefined>(undefined);
   const authBusy = signal(false);
   const showAllTools = signal(false);
-  const envDrafts = signal<Record<string, string>>({});
-  const envSaving = signal(false);
-  const envNote = signal("");
+
+  // Cursor account sign-in: the host starts it, the browser comes back, the host saves the
+  // credential; a poll follows the session until it is done, failed or cancelled.
+  const cursorId = signal<string | undefined>(undefined);
+  const cursorNote = signal<string | undefined>(undefined);
+  let disposed = false;
+  let cursorTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => {
+    disposed = true;
+    clearTimeout(cursorTimer);
+  });
+  async function cursorLogin(header: string) {
+    await host.action(async () => {
+      cursorNote.set(undefined);
+      const started = await host.call<{ id: string; url: string }>(
+        "plugins",
+        "cursorLoginStart",
+        { name: props.item.name, server: props.server.name, header },
+      );
+      if (disposed) return;
+      cursorId.set(started.id);
+      // The page opens on its own; the wait below does not depend on it.
+      void openExternalLink(started.url).catch(() => undefined);
+      const poll = async () => {
+        if (disposed || cursorId() !== started.id) return;
+        const status: {
+          state: string;
+          reason?: string;
+          validForSeconds?: number;
+        } = await host
+          .call<{
+            state: string;
+            reason?: string;
+            validForSeconds?: number;
+          }>("plugins", "cursorLoginStatus", { id: started.id })
+          .catch((error: unknown) => ({
+            state: "failed",
+            reason: problemText(error),
+          }));
+        if (disposed || cursorId() !== started.id) return;
+        if (status.state !== "waiting") {
+          cursorId.set(undefined);
+          if (status.state === "done") {
+            cursorNote.set(
+              status.validForSeconds === undefined
+                ? uiText("cursorLoginDone")
+                : `${uiText("cursorLoginDone")} · ${uiText("cursorLoginValid", { days: String(Math.round(status.validForSeconds / 86400)) })}`,
+            );
+            void runTest();
+          } else if (status.state === "failed" || status.state === "expired")
+            cursorNote.set(
+              uiText("cursorLoginFailed", { reason: status.reason ?? "" }),
+            );
+          return;
+        }
+        cursorTimer = setTimeout(() => void poll(), 1000);
+      };
+      void poll();
+    });
+  }
+  function cursorCancel() {
+    const id = cursorId();
+    cursorId.set(undefined);
+    if (id !== undefined)
+      void host.action(async () => {
+        await host.call("plugins", "cursorLoginCancel", { id });
+      });
+  }
+  const isCursor = () =>
+    props.server.cursorServer === true || testResult()?.cursorServer === true;
+  const cursorSignedIn = () => props.server.cursorSignedIn === true;
+  const cursorRejected = () =>
+    testResult()?.status === "needs_login" || testResult()?.status === "failed";
+  const cursorOffered = () =>
+    props.item.enabled &&
+    isCursor() &&
+    cursorId() === undefined &&
+    (!cursorSignedIn() || cursorRejected());
 
   const badge = () =>
     serverStatusBadge(props.item, props.server, testResult(), testedAt());
   const needsLogin = () => serverNeedsLogin(props.server, testResult());
-  const missingEnv = () => props.server.missingEnv ?? [];
 
   async function runTest() {
     if (testing()) return;
@@ -100,50 +171,6 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
       });
     } finally {
       authBusy.set(false);
-    }
-  }
-
-  async function saveMissingEnv() {
-    if (envSaving()) return;
-    const entries = missingEnv()
-      .map((name) => [name, (envDrafts()[name] ?? "").trim()] as const)
-      .filter(([, val]) => val !== "");
-    if (entries.length === 0) return;
-    envSaving.set(true);
-    envNote.set("");
-    try {
-      const existing = (props.item.env ?? []).filter(
-        (one) => one.server === props.server.name,
-      );
-      const merged = new Map<
-        string,
-        { name: string; value: string | null; secret: boolean }
-      >();
-      for (const one of existing) {
-        merged.set(one.name, {
-          name: one.name,
-          value: one.secret ? null : (one.value ?? null),
-          secret: one.secret,
-        });
-      }
-      for (const [envName, val] of entries) {
-        merged.set(envName, {
-          name: envName,
-          value: val,
-          secret: looksSecret(envName),
-        });
-      }
-      await host.action(() =>
-        host.call("plugins", "setEnv", {
-          name: props.item.name,
-          server: props.server.name,
-          env: [...merged.values()],
-        }),
-      );
-      envDrafts.set({});
-      envNote.set(isZh() ? "环境变量已保存" : "Environment saved");
-    } finally {
-      envSaving.set(false);
     }
   }
 
@@ -314,96 +341,96 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
         </NextText>
       </If>
 
-      {/* Missing stdio env quick-fill */}
-      <If when={missingEnv().length > 0}>
+      {/* Cursor account sign-in, offered from the host's evidence or the last test */}
+      <If when={cursorOffered()}>
         <View
-          testID={`next-plugin-server-missing-env:${props.server.name}`}
-          style={{
-            gap: space[8],
-            padding: space[8],
-            borderRadius: radius.md,
-            ...nextElevation(c()).surfaceStyle,
-          }}
+          testID={`next-plugin-cursor-login:${props.server.name}`}
+          style={{ gap: space[8] }}
         >
-          <NextText variant="caption" tone="warningInk" weight={weight.strong}>
-            {`${uiText("envRequired")}: ${missingEnv().join(", ")}`}
+          <NextText variant="caption" tone="muted" lines={2}>
+            {cursorSignedIn()
+              ? uiText("cursorReloginNote")
+              : uiText("cursorLoginNote")}
           </NextText>
-          <Each of={missingEnv()} key={(envName) => envName}>
-            {(envName) => (
-              <View style={{ gap: space[2] }}>
-                <NextText variant="caption" tone="mutedInk" mono>
-                  {envName()}
-                </NextText>
-                <View
-                  style={{
-                    height: control.sm,
-                    paddingHorizontal: space[8],
-                    borderRadius: radius.md,
-                    backgroundColor: c().canvas,
-                    boxShadow: [...shadowSet().btn],
-                    justifyContent: "center",
-                  }}
-                >
-                  <Input
-                    testID={`next-plugin-env-input:${props.server.name}:${envName()}`}
-                    accessibilityLabel={envName()}
-                    placeholder={envName()}
-                    masked={looksSecret(envName())}
-                    value={envDrafts()[envName()] ?? ""}
-                    onChange={({ value }) =>
-                      envDrafts.update((prev) => ({
-                        ...prev,
-                        [envName()]: value,
-                      }))
-                    }
-                    style={{
-                      ...textStyle(type("caption")),
-                      fontFamily: nextMonoFont,
-                      color: c().ink,
-                      placeholderColor: c().faint,
-                    }}
-                  />
-                </View>
-              </View>
-            )}
-          </Each>
-          <View
-            style={{
-              ...row,
-              justifyContent: "space-between",
-              alignItems: "center",
-            }}
-          >
-            <NextText variant="caption" tone="green">
-              {envNote()}
-            </NextText>
+          <View style={{ ...row, gap: space[8] }}>
             <View
-              testID={`next-plugin-env-save:${props.server.name}`}
+              testID={`next-plugin-cursor-login-btn:${props.server.name}`}
               role="button"
               focusable
-              accessibilityLabel={uiText("envSave")}
-              onPress={() => void saveMissingEnv()}
-              hoverStyle={{ opacity: opacity.muted }}
+              accessibilityLabel={
+                cursorSignedIn()
+                  ? uiText("cursorRelogin")
+                  : uiText("cursorLogin")
+              }
+              onPress={() =>
+                void cursorLogin(
+                  testResult()?.requiredHeader ?? CURSOR_AUTH_HEADER,
+                )
+              }
+              hoverStyle={{ backgroundColor: c().selected }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 paddingVertical: space[2],
                 paddingHorizontal: space[8],
                 borderRadius: radius.md,
-                backgroundColor: c().button,
-                opacity: envSaving() ? opacity.disabled : 1,
+                backgroundColor: c().canvas,
+                boxShadow: [...shadowSet().btn],
+                opacity: testing() ? opacity.disabled : 1,
                 cursor: "pointer",
               }}
             >
-              <NextText
-                variant="caption"
-                tone="buttonInk"
-                weight={weight.strong}
-              >
-                {uiText("envSave")}
+              <NextText variant="caption" weight={weight.medium}>
+                {cursorSignedIn()
+                  ? uiText("cursorRelogin")
+                  : uiText("cursorLogin")}
               </NextText>
             </View>
           </View>
         </View>
+      </If>
+      <If when={cursorId() !== undefined}>
+        <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
+          <NextText variant="caption" tone="muted">
+            {uiText("cursorLoginWaiting")}
+          </NextText>
+          <View
+            testID={`next-plugin-cursor-cancel:${props.server.name}`}
+            role="button"
+            focusable
+            accessibilityLabel={uiText("cursorLoginCancel")}
+            onPress={cursorCancel}
+            hoverStyle={{ backgroundColor: c().selected }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              paddingVertical: space[2],
+              paddingHorizontal: space[8],
+              borderRadius: radius.md,
+              backgroundColor: c().canvas,
+              boxShadow: [...shadowSet().btn],
+              cursor: "pointer",
+            }}
+          >
+            <NextText variant="caption" weight={weight.medium}>
+              {uiText("cursorLoginCancel")}
+            </NextText>
+          </View>
+        </View>
+      </If>
+      <If when={cursorNote()}>
+        {(note) => (
+          <NextText variant="caption" tone="muted">
+            {note()}
+          </NextText>
+        )}
+      </If>
+
+      {/* Full environment editor: saved rows, the missing ones, and any row the user adds */}
+      <If
+        when={
+          props.server.transport === "stdio" && props.item.env !== undefined
+        }
+      >
+        <NextPluginEnvEditor item={props.item} server={props.server.name} />
       </If>
 
       <If

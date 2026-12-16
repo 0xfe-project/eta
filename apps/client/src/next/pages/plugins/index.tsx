@@ -55,6 +55,8 @@ export function PluginsPage(props: {
   onOpenInstalled?: (name: string) => void;
   initialScene?: PluginScene;
   initialPlugin?: string;
+  /** Shown over the market only: the way back to the new-agent form that opened it. */
+  onReturnToNewAgent?: () => void;
   onImportAgent?: (pluginName: string, agent: PluginBundledAgentView) => void;
 }) {
   const host = useHost();
@@ -246,6 +248,31 @@ export function PluginsPage(props: {
             </View>
 
             <View style={{ ...row, gap: isPhone() ? space[4] : space[8] }}>
+              <If when={props.onReturnToNewAgent}>
+                <View
+                  testID="next-market-return-new-agent"
+                  role="button"
+                  focusable
+                  accessibilityLabel={uiText("backToNewAgent")}
+                  onPress={props.onReturnToNewAgent}
+                  hoverStyle={{ backgroundColor: c().selected }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    height: control.sm,
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.md,
+                    gap: space[4],
+                    cursor: "pointer",
+                  }}
+                >
+                  <KubaiIcon name="back" sm />
+                  <NextText variant="caption" weight={weight.medium}>
+                    {uiText("backToNewAgent")}
+                  </NextText>
+                </View>
+              </If>
+
               <If when={!isPhone()}>
                 <View
                   style={{

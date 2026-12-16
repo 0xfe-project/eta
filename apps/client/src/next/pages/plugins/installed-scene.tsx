@@ -41,6 +41,7 @@ import {
   resolveFieldError,
   validateNumericFieldInput,
 } from "../../../shared/plugins-logic";
+import { startProgress } from "../../../shared/progress-store";
 import {
   colors,
   focusRing,
@@ -284,7 +285,9 @@ export function InstalledScene(props: {
   const configError = signal("");
   const warningsExpanded = signal(false);
   const togglePending = signal<string>("");
-  const updating = signal(false);
+  const agentPending = signal<string>("");
+  /** The git plugin an update is running on; empty when none. */
+  const updating = signal("");
   const removeTarget = signal<string>("");
   const removing = signal(false);
   const copiedSource = signal("");
@@ -485,14 +488,50 @@ export function InstalledScene(props: {
     }
   }
 
-  async function updateGitPlugin(name: string) {
-    if (updating()) return;
-    updating.set(true);
+  async function toggleAgentPlugin(agentId: string, pluginName: string) {
+    const agent = host.agent(agentId);
+    if (!agent || agentPending() === agentId) return;
+    agentPending.set(agentId);
     try {
-      await host.action(() => host.call("plugins", "update", { name }));
+      const current = agent.plugins ?? [];
+      const has = current.includes(pluginName);
+      const next = has
+        ? current.filter((p) => p !== pluginName)
+        : [...current, pluginName];
+      await host.action(() =>
+        host.call("agents", "update", { agentId, plugins: next }),
+      );
     } finally {
-      updating.set(false);
+      if (agentPending() === agentId) agentPending.set("");
     }
+  }
+
+  /** One git update: a progress card while it runs, a failed card with Retry when it does not. */
+  function updateGitPlugin(name: string) {
+    if (updating()) return;
+    updating.set(name);
+    const progress = startProgress({
+      id: `plugin-update-${name}`,
+      icon: "plugins",
+      title: uiText("updating"),
+      detail: name,
+    });
+    void (async () => {
+      try {
+        await host.call("plugins", "update", { name });
+        progress.complete({ title: name, detail: uiText("completed") });
+      } catch (cause) {
+        const message = messageOfError(cause);
+        host.error.set(message);
+        progress.fail({
+          title: name,
+          detail: message,
+          onRetry: () => updateGitPlugin(name),
+        });
+      } finally {
+        if (updating() === name) updating.set("");
+      }
+    })();
   }
 
   async function confirmRemovePlugin() {
@@ -1220,9 +1259,7 @@ export function InstalledScene(props: {
                                     role="button"
                                     focusable
                                     accessibilityLabel={uiText("update")}
-                                    onPress={() =>
-                                      void updateGitPlugin(pl().name)
-                                    }
+                                    onPress={() => updateGitPlugin(pl().name)}
                                     hoverStyle={{
                                       backgroundColor: c().selectedSoft,
                                     }}
@@ -1231,9 +1268,10 @@ export function InstalledScene(props: {
                                       paddingVertical: space[2],
                                       paddingHorizontal: space[8],
                                       borderRadius: radius.md,
-                                      opacity: updating()
-                                        ? opacity.disabled
-                                        : 1,
+                                      opacity:
+                                        updating() === pl().name
+                                          ? opacity.disabled
+                                          : 1,
                                       cursor: "pointer",
                                     }}
                                   >
@@ -1242,7 +1280,7 @@ export function InstalledScene(props: {
                                       tone="muted"
                                       weight={weight.medium}
                                     >
-                                      {updating()
+                                      {updating() === pl().name
                                         ? uiText("updating")
                                         : uiText("update")}
                                     </NextText>

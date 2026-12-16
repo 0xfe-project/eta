@@ -97,6 +97,10 @@ export interface NextSettingsPageProps {
   onSwitchHost?: (address: HostAddress) => void;
   onNavigatePlugins?: () => void;
   onTemplates?: () => void;
+  /** The agents editor's "browse market": the plugins page opens on the market, and comes back. */
+  onOpenMarketFromAgent?: () => void;
+  /** Bumped when the market's "back to new agent" lands; the agents section then opens its form. */
+  newAgentIntent?: () => number;
   updatesOverride?: Omit<UpdatesSectionProps, "onConnect">;
   onBack: () => void;
 }
@@ -415,89 +419,13 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
                   </NextText>
                 </View>
 
-                <If when={activeSection() === "appearance"}>
-                  <AppearanceSection
-                    theme={props.theme}
-                    onTheme={props.onTheme}
-                    paletteId={props.paletteId}
-                    onPalette={props.onPalette}
-                    flavor={props.flavor}
-                    onFlavor={props.onFlavor}
-                    chatWidth={props.chatWidth}
-                    onChatWidth={props.onChatWidth}
-                    chatRail={props.chatRail}
-                    onChatRail={props.onChatRail}
-                    onFonts={props.onFonts}
-                    uiVersion={props.uiVersion}
-                    onUiVersion={props.onUiVersion}
-                    iconVariant={props.iconVariant}
-                    onIconVariant={props.onIconVariant}
-                  />
-                </If>
                 <If when={activeSection() === "agents"}>
-                  <AgentsSection onTemplates={props.onTemplates} />
-                </If>
-                <If when={activeSection() === "models"}>
-                  <ModelServicesSection />
-                </If>
-                <If when={activeSection() === "external"}>
-                  <ExternalAgentsSection />
-                </If>
-                <If when={activeSection() === "mcp"}>
-                  <McpServersSection />
-                </If>
-                <If when={activeSection() === "plugins"}>
-                  <PluginsSettingsSection
-                    onNavigatePlugins={props.onNavigatePlugins}
+                  <AgentsSection
+                    onTemplates={props.onTemplates}
+                    onOpenMarket={props.onOpenMarketFromAgent}
+                    newAgentIntent={props.newAgentIntent}
                   />
                 </If>
-                <If when={activeSection() === "channels"}>
-                  <ChannelsSection />
-                </If>
-                <If when={activeSection() === "tasks"}>
-                  <TasksSection />
-                </If>
-                <If when={activeSection() === "memory"}>
-                  <MemorySection />
-                </If>
-                <If when={activeSection() === "machines"}>
-                  <MachinesSection />
-                </If>
-                <If when={activeSection() === "runtimes"}>
-                  <RuntimesSection />
-                </If>
-                <If when={activeSection() === "network"}>
-                  <NetworkSection />
-                </If>
-                <If when={activeSection() === "archived"}>
-                  <ArchivedSection />
-                </If>
-                <If when={activeSection() === "notifications"}>
-                  <NotificationsSection notifications={props.notifications} />
-                </If>
-                <If when={activeSection() === "hosts"}>
-                  <HostsSection
-                    onConnect={props.onConnect}
-                    onSwitchHost={props.onSwitchHost}
-                  />
-                </If>
-                <If when={activeSection() === "diagnostics"}>
-                  <DiagnosticsSection
-                    activeTab={diagnosticsTab()}
-                    onTabChange={diagnosticsTab.set}
-                  />
-                </If>
-                <If when={activeSection() === "updates"}>
-                  <UpdatesSection
-                    onConnect={props.onConnect}
-                    {...props.updatesOverride}
-                  />
-                </If>
-              </View>
-            </NextScroll>
-          </View>
-        </SettingsHighlightContext.Provider>
-      </If>
     </View>
   );
 }

@@ -14,7 +14,7 @@ import {
   isExternalRuntime,
   keptLevel,
 } from "@eta/client-contracts";
-import { cleanup, effect, signal, View } from "nsh";
+import { cleanup, effect, signal, untracked, View } from "nsh";
 import { formatLocale, localizedText, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -75,7 +75,13 @@ const controlLine = { height: control.md };
 
 type AgentTab = "basic" | "prompt" | "plugins";
 
-export function AgentsSection(props: { onTemplates?: () => void }) {
+export function AgentsSection(props: {
+  onTemplates?: () => void;
+  /** The plugins tab's "browse market"; absent when the shell has no market to open. */
+  onOpenMarket?: () => void;
+  /** Bumped when the market's "back to new agent" lands: the create form opens on its own. */
+  newAgentIntent?: () => number;
+}) {
   const host = useHost();
   const c = colors();
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
@@ -124,6 +130,16 @@ export function AgentsSection(props: { onTemplates?: () => void }) {
   const installed = signal<AgentRuntimeInfo[] | null | undefined>(undefined);
   const probing = signal(false);
   const probeError = signal<string | undefined>(undefined);
+
+  // The market's "back to new agent" lands here: each bump past the one seen at mount
+  // reopens the create form, the way the classic tree's showSettings("Agents", "new") did.
+  let seenAgentIntent = props.newAgentIntent?.() ?? 0;
+  effect(() => {
+    const intent = props.newAgentIntent?.() ?? 0;
+    if (intent === seenAgentIntent) return;
+    seenAgentIntent = intent;
+    if (intent > 0) untracked(() => openModal());
+  });
 
   effect(() => {
     if (!modalOpen()) return;
@@ -930,15 +946,45 @@ export function AgentsSection(props: { onTemplates?: () => void }) {
             <If when={tab() === "plugins"}>
               <SetFormField
                 label={lang() === "zh" ? "允许使用的插件" : "Allowed Plugins"}
+                trailing={
+                  props.onOpenMarket ? (
+                    <SetButton
+                      testID="next-agent-plugins-market-btn"
+                      label={uiText("browseMarket")}
+                      tone="quiet"
+                      size="sm"
+                      onPress={props.onOpenMarket}
+                    />
+                  ) : undefined
+                }
               >
                 <If
                   when={installedPlugins().length}
                   else={
-                    <NextText variant="small" tone="muted">
-                      {lang() === "zh"
-                        ? "当前暂无已安装插件"
-                        : "No installed plugins yet"}
-                    </NextText>
+                    <View style={{ gap: space[8] }}>
+                      <NextText variant="small" tone="muted">
+                        {lang() === "zh"
+                          ? "当前暂无已安装插件"
+                          : "No installed plugins yet"}
+                      </NextText>
+                      <If when={props.onOpenMarket}>
+                        <View
+                          testID="next-agent-plugins-market-empty"
+                          role="link"
+                          accessibilityLabel={uiText("browseMarket")}
+                          onPress={props.onOpenMarket}
+                          style={{ cursor: "pointer", alignSelf: "flex-start" }}
+                        >
+                          <NextText
+                            variant="small"
+                            tone="mutedInk"
+                            style={{ textDecorationLine: "underline" }}
+                          >
+                            {uiText("browseMarket")}
+                          </NextText>
+                        </View>
+                      </If>
+                    </View>
                   }
                 >
                   <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
