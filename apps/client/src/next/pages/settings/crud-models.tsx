@@ -29,7 +29,6 @@ import {
   percentText,
 } from "../../../shared/model-quota";
 import {
-  connectorHint,
   discoveryErrorText,
   formatContext,
   llmProblemText,
@@ -114,12 +113,6 @@ export function ModelServicesSection() {
           : ("disabled" as const),
       };
     });
-  };
-
-  // Available connectors without any active connection yet
-  const unconnectedConnectors = () => {
-    const connectedIds = new Set(llmAccounts().map((a) => a.connector));
-    return connectors().filter((cItem) => !connectedIds.has(cItem.id));
   };
 
   const wizardOpen = signal(false);
@@ -472,9 +465,7 @@ export function ModelServicesSection() {
     return { label: uiText("sourceWorking"), tone: "green" as const };
   };
 
-  const showSubscriptionsSection = () =>
-    llmAccounts().length > 0 ||
-    (connectors().length > 0 && host.can("llm.loginStart"));
+  const showSubscriptionsSection = () => llmAccounts().length > 0;
 
   return (
     <View testID="next-settings-models" style={{ gap: space[20] }}>
@@ -622,50 +613,6 @@ export function ModelServicesSection() {
               );
             }}
           </Each>
-
-          <If when={host.can("llm.loginStart")}>
-            <Each of={unconnectedConnectors()} key={(cItem) => cItem.id}>
-              {(conn, idx) => (
-                <SetRow
-                  testID={`next-model-connector-${conn().id}`}
-                  divider={llmAccounts().length > 0 || idx() > 0}
-                  leading={
-                    <SourceLogoTile
-                      name={conn().name}
-                      svg={logo(logoKey.connector(conn().id))}
-                    />
-                  }
-                  title={conn().name}
-                  titleBadge={
-                    <SetPill
-                      label={
-                        conn().flow === "oauth_device"
-                          ? lang() === "zh"
-                            ? "设备码 OAuth"
-                            : "Device OAuth"
-                          : "API Key"
-                      }
-                      tone="muted"
-                    />
-                  }
-                  description={
-                    connectorHint(conn().id) ??
-                    (lang() === "zh"
-                      ? "尚未连接此订阅源，点击登录以启用其模型"
-                      : "Not connected yet — sign in to enable its models")
-                  }
-                  trailing={
-                    <SetButton
-                      testID={`next-model-connector-signin-${conn().id}`}
-                      label={uiText("signIn")}
-                      tone="secondary"
-                      onPress={() => openAddWizard(conn().id)}
-                    />
-                  }
-                />
-              )}
-            </Each>
-          </If>
         </SetSection>
       </If>
 

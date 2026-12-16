@@ -29,6 +29,7 @@ const messages = {
   memory: ["Memory", "记忆治理"],
   routines: ["Automations", "自动化"],
   plugins: ["Plugins", "插件"],
+  market: ["Market", "商城"],
   usage: ["Usage", "用量"],
   pending: ["Pending", "待处理"],
   captain: ["Captain", "Captain"],
@@ -124,8 +125,8 @@ const messages = {
   ],
   uiVersion: ["Interface style", "界面风格"],
   uiVersionHint: [
-    "Switch between the Colorful and Minimalist desktop interfaces. Desktop only.",
-    "在多彩与简约桌面界面之间切换，仅桌面端生效。",
+    "Switch between the Colorful and Minimalist interfaces (available on desktop and web).",
+    "在多彩与简约界面之间切换，支持桌面端与 Web 端。",
   ],
   uiVersionNext: ["Colorful", "多彩"],
   uiVersionLegacy: ["Minimalist", "简约"],

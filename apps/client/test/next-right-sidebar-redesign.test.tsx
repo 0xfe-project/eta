@@ -21,7 +21,7 @@ function assertNoHoverJitter(
   }
 }
 
-test("Top 5-Tab Direction A header aligns to 12px rail, shows pill only for active tab, and fits ZH/EN within 268px", async () => {
+test("Top 5-Tab Segmented Control aligns to 12px rail, shows pill thumb for active tab, and fits ZH/EN within 268px", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 800,
@@ -35,9 +35,9 @@ test("Top 5-Tab Direction A header aligns to 12px rail, shows pill only for acti
 
   const tablist = app.layout("role:tablist")!;
   expect(tablist).toBeDefined();
-  expect(tablist.height).toBe(28);
+  expect(tablist.height).toBe(32);
   expect(Math.abs(tablist.x - (sidebar.x + 12))).toBeLessThanOrEqual(1);
-  expect(Math.abs(tablist.width - 268)).toBeLessThanOrEqual(1);
+  expect(tablist.width).toBeLessThanOrEqual(268);
 
   const tabIds = [
     "next-rtab-members",
@@ -49,7 +49,11 @@ test("Top 5-Tab Direction A header aligns to 12px rail, shows pill only for acti
 
   const assertDirectionAFits = (activeId: string) => {
     const boxes = tabIds.map((id) => app.layout(`id:${id}`)!);
-    expect(Math.abs(boxes[0]!.x - tablist.x)).toBeLessThanOrEqual(0.5);
+    const currentTablist = app.layout("role:tablist")!;
+    expect(currentTablist.width).toBeLessThanOrEqual(268);
+    expect(Math.abs(boxes[0]!.x - (currentTablist.x + 2))).toBeLessThanOrEqual(
+      0.5,
+    );
     for (let i = 0; i < boxes.length; i++) {
       const t = boxes[i]!;
       expect(t).toBeDefined();
@@ -59,25 +63,34 @@ test("Top 5-Tab Direction A header aligns to 12px rail, shows pill only for acti
       } else {
         expect(Math.abs(t.width - 28)).toBeLessThan(0.5);
       }
-      expect(t.x).toBeGreaterThanOrEqual(tablist.x - 1);
-      expect(t.x + t.width).toBeLessThanOrEqual(tablist.x + tablist.width + 1);
+      expect(t.x).toBeGreaterThanOrEqual(currentTablist.x + 1.5);
+      expect(t.x + t.width).toBeLessThanOrEqual(
+        currentTablist.x + currentTablist.width - 1.5,
+      );
       if (i > 0) {
         expect(
-          Math.abs(t.x - (boxes[i - 1]!.x + boxes[i - 1]!.width) - 4),
+          Math.abs(t.x - (boxes[i - 1]!.x + boxes[i - 1]!.width) - 2),
         ).toBeLessThan(0.5);
       }
     }
     const last = boxes[boxes.length - 1]!;
-    expect(last.x + last.width).toBeLessThan(tablist.x + tablist.width - 12);
+    expect(
+      Math.abs(
+        last.x + last.width - (currentTablist.x + currentTablist.width - 2),
+      ),
+    ).toBeLessThan(0.5);
+    expect(currentTablist.x + currentTablist.width).toBeLessThanOrEqual(
+      sidebar.x + sidebar.width - 12 + 1,
+    );
   };
 
-  // ZH: fixture opens on Artifacts; active tab expands with label while inactive tabs stay uniform 28x28 chips
+  // ZH: fixture opens on Artifacts; active tab expands with label while inactive tabs stay uniform 28x28 segments
   assertDirectionAFits("next-rtab-artifacts");
   const zhActive = app.layout("id:next-rtab-artifacts")!;
   const zhInactive = app.layout("id:next-rtab-tasks")!;
   expect(zhActive.width).toBeGreaterThan(zhInactive.width + 12);
 
-  // Switch to EN and switch active tab to Tasks; verify Direction A expands newly selected label within 268px
+  // Switch to EN and switch active tab to Tasks; verify Segmented Control expands newly selected label within 268px
   await app.press("id:fixture-lang-en");
   await app.press("id:next-rtab-tasks");
   await app.waitFor("id:next-task-row-task-1009");
@@ -87,7 +100,7 @@ test("Top 5-Tab Direction A header aligns to 12px rail, shows pill only for acti
   expect(enActive.width).toBeGreaterThan(enInactive.width + 12);
 });
 
-test("Top 5-Tab bar renders 28x28 selectedSoft icon chips at full opacity and hovers to selected without layout jitter in Light and Dark", async () => {
+test("Top 5-Tab Segmented Control renders sliding card thumb and hovers inactive segments without layout jitter in Light and Dark", async () => {
   const app = await open(fixture, {
     platform: "macos",
     width: 1280,
@@ -116,9 +129,16 @@ test("Top 5-Tab bar renders 28x28 selectedSoft icon chips at full opacity and ho
     );
     await app.press("id:next-rtab-artifacts");
     await app.waitFor("id:next-tab-artifacts");
+    await app.waitFor("id:next-rtab-thumb");
+
+    expect(app.viewStyle("role:tablist")?.backgroundColor).toBe(
+      rgbaHex(el.isDark ? el.canvas : pal.selectedSoft),
+    );
+    const thumbStyle = app.viewStyle("id:next-rtab-thumb");
+    expect(thumbStyle?.backgroundColor).toBe(rgbaHex(el.card));
 
     const activeStyle = app.viewStyle("id:next-rtab-artifacts");
-    expect(activeStyle?.backgroundColor).toBe(rgbaHex(el.card));
+    expect(activeStyle?.backgroundColor ?? "#00000000").toBe("#00000000");
     expect(activeStyle?.opacity).toBe(1);
     expect(activeStyle?.effectiveOpacity).toBe(1);
 
@@ -128,15 +148,16 @@ test("Top 5-Tab bar renders 28x28 selectedSoft icon chips at full opacity and ho
       expect(Math.abs(box.width - 28)).toBeLessThan(0.5);
       expect(Math.abs(box.height - 28)).toBeLessThan(0.5);
       const style = app.viewStyle(`id:${id}`);
-      expect(style?.backgroundColor).toBe(rgbaHex(pal.selectedSoft));
+      expect(style?.backgroundColor ?? "#00000000").toBe("#00000000");
       expect(style?.opacity).toBe(1);
       expect(style?.effectiveOpacity).toBe(1);
     }
 
     const before = Object.fromEntries(tracked.map((s) => [s, app.layout(s)!]));
+    const hoverColor = rgbaHex(el.isDark ? el.cardHover : pal.selected);
     await app.hover("id:next-rtab-tasks");
     expect(app.viewStyle("id:next-rtab-tasks")?.backgroundColor).toBe(
-      rgbaHex(pal.selected),
+      hoverColor,
     );
     const afterHoverTasks = Object.fromEntries(
       tracked.map((s) => [s, app.layout(s)!]),
@@ -144,11 +165,11 @@ test("Top 5-Tab bar renders 28x28 selectedSoft icon chips at full opacity and ho
     assertNoHoverJitter(before, afterHoverTasks);
 
     await app.hover("id:next-rtab-files");
-    expect(app.viewStyle("id:next-rtab-tasks")?.backgroundColor).toBe(
-      rgbaHex(pal.selectedSoft),
-    );
+    expect(
+      app.viewStyle("id:next-rtab-tasks")?.backgroundColor ?? "#00000000",
+    ).toBe("#00000000");
     expect(app.viewStyle("id:next-rtab-files")?.backgroundColor).toBe(
-      rgbaHex(pal.selected),
+      hoverColor,
     );
     const afterHoverFiles = Object.fromEntries(
       tracked.map((s) => [s, app.layout(s)!]),

@@ -545,7 +545,7 @@ export function Settings(
                   <Appearance
                     phone={phone()}
                     showUiVersion={
-                      props.layout === "desktop" &&
+                      props.layout !== "phone" &&
                       platform.os !== "ios" &&
                       platform.os !== "android"
                     }

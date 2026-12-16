@@ -51,7 +51,6 @@ import { showToast } from "../../shared/toast-store";
 import {
   border,
   control,
-  icon,
   opacity,
   radius,
   space,
@@ -77,11 +76,13 @@ function ToolbarButton(props: {
   iconTone?: Parameters<typeof KubaiIcon>[0]["tone"];
   active?: boolean;
   disabled?: boolean;
+  grouped?: boolean;
   testID?: string;
   onPress: (event: PressEvent) => void;
 }) {
   const c = colors();
   const el = () => nextElevation(c());
+  const grouped = () => Boolean(props.grouped);
   return (
     <View
       testID={props.testID}
@@ -92,23 +93,28 @@ function ToolbarButton(props: {
       hoverStyle={
         props.disabled
           ? undefined
-          : { backgroundColor: props.active ? c().greenFill : el().cardHover }
+          : {
+              backgroundColor: grouped()
+                ? props.active
+                  ? el().card
+                  : el().isDark
+                    ? el().cardHover
+                    : c().selected
+                : el().cardHover,
+            }
       }
-      focusVisibleStyle={focusRing(c())}
+      focusVisibleStyle={focusRing(c(), grouped() ? "inset" : "ring")}
       style={{
         ...row,
         gap: space[4],
-        height: control.md,
+        height: grouped() ? control.sm : control.md,
         paddingHorizontal: space[8],
         borderRadius: radius.md,
         flexShrink: 0,
-        ...(props.active
-          ? {
-              backgroundColor: c().greenFill,
-              ...(el().isDark
-                ? { borderWidth: border.hair, borderColor: c().green }
-                : {}),
-            }
+        ...(grouped()
+          ? props.active
+            ? el().cardStyle
+            : { backgroundColor: "transparent" }
           : el().cardStyle),
         opacity: props.disabled ? opacity.disabled : 1,
         cursor: props.disabled ? "default" : "pointer",
@@ -121,7 +127,7 @@ function ToolbarButton(props: {
       />
       <NextText
         variant="small"
-        tone={props.active ? "green" : "ink"}
+        tone={props.active ? "green" : grouped() ? "mutedInk" : "ink"}
         weight={weight.medium}
       >
         {props.label}
@@ -592,7 +598,7 @@ export function ArtifactPreviewModal(props: {
           </NextText>
         </View>
 
-        <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+        <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
           <If when={versions().length > 0}>
             <NextSelect
               testID="next-artifact-version-select"
@@ -606,57 +612,66 @@ export function ArtifactPreviewModal(props: {
             />
           </If>
 
-          <ToolbarButton
-            testID="next-artifact-share-btn"
-            label={
-              item()?.shareUrl ? uiText("unshare") : uiText("sharePublicly")
-            }
-            icon="globe"
-            active={Boolean(item()?.shareUrl)}
-            disabled={busy() || !item()}
-            onPress={() =>
-              item()?.shareUrl ? void unshare() : confirmingShare.set(true)
-            }
-          />
-
-          <If when={hasViewer()}>
-            <ToolbarButton
-              testID="next-artifact-export-pdf-btn"
-              label={uiText("exportPdf")}
-              icon="printer"
-              disabled={exportDisabled()}
-              onPress={() => void exportPdf()}
-            />
-          </If>
-
-          <If when={hasViewer()}>
-            <ToolbarButton
-              testID="next-artifact-open-browser-btn"
-              label={text("nextOpen")}
-              accessibilityLabel={text("nextOpenInBrowser")}
-              icon="external"
-              disabled={!url()}
-              onPress={(event) => openPreview(event)}
-            />
-          </If>
-
-          <ToolbarButton
-            testID="next-artifact-download-btn"
-            label={uiText(downloading() ? "downloading" : "download")}
-            icon="download"
-            disabled={downloadDisabled()}
-            onPress={() => void download()}
-          />
-
           <View
+            testID="next-artifact-action-group"
+            role="group"
             style={{
-              width: space[1],
-              height: icon.md,
-              backgroundColor: hairlineColor(),
-              marginHorizontal: space[4],
+              ...row,
+              padding: space[2],
+              gap: space[2],
+              borderRadius: radius.lg,
+              backgroundColor: el().isDark ? el().canvas : c().selectedSoft,
+              borderWidth: el().isDark ? border.hair : 0,
+              borderColor: el().isDark ? el().surfaceBorder : undefined,
               flexShrink: 0,
             }}
-          />
+          >
+            <ToolbarButton
+              grouped
+              testID="next-artifact-share-btn"
+              label={
+                item()?.shareUrl ? uiText("unshare") : uiText("sharePublicly")
+              }
+              icon="globe"
+              active={Boolean(item()?.shareUrl)}
+              disabled={busy() || !item()}
+              onPress={() =>
+                item()?.shareUrl ? void unshare() : confirmingShare.set(true)
+              }
+            />
+
+            <If when={hasViewer()}>
+              <ToolbarButton
+                grouped
+                testID="next-artifact-export-pdf-btn"
+                label={uiText("exportPdf")}
+                icon="printer"
+                disabled={exportDisabled()}
+                onPress={() => void exportPdf()}
+              />
+            </If>
+
+            <If when={hasViewer()}>
+              <ToolbarButton
+                grouped
+                testID="next-artifact-open-browser-btn"
+                label={text("nextOpen")}
+                accessibilityLabel={text("nextOpenInBrowser")}
+                icon="external"
+                disabled={!url()}
+                onPress={(event) => openPreview(event)}
+              />
+            </If>
+
+            <ToolbarButton
+              grouped
+              testID="next-artifact-download-btn"
+              label={uiText(downloading() ? "downloading" : "download")}
+              icon="download"
+              disabled={downloadDisabled()}
+              onPress={() => void download()}
+            />
+          </View>
 
           <View
             testID="next-artifact-close-btn"

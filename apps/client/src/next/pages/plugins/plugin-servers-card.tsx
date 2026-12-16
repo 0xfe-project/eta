@@ -160,7 +160,10 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
     <TonalCard
       testID={`next-plugin-server:${props.server.name}`}
       variant="elevated"
-      style={{ padding: space[12], gap: space[8] }}
+      style={{
+        padding: space[16],
+        gap: space[12],
+      }}
     >
       {/* Top row: name + transport + badge + actions */}
       <View
@@ -198,35 +201,7 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
           </NextText>
         </View>
 
-        <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-          <If when={props.item.enabled && props.server.login === "signed_in"}>
-            <View
-              testID={`next-plugin-server-logout:${props.server.name}`}
-              role="button"
-              focusable
-              accessibilityLabel={uiText("logoutButton")}
-              onPress={() => void callAuth("logoutServer")}
-              hoverStyle={{ backgroundColor: c().selectedSoft }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                paddingVertical: space[2],
-                paddingHorizontal: space[8],
-                borderRadius: radius.md,
-                ...nextElevation(c()).cardStyle,
-                opacity: authBusy() ? opacity.disabled : 1,
-                cursor: "pointer",
-              }}
-            >
-              <NextText
-                variant="caption"
-                tone="mutedInk"
-                weight={weight.medium}
-              >
-                {uiText("logoutButton")}
-              </NextText>
-            </View>
-          </If>
-
+        <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
           <If
             when={
               props.item.enabled &&
@@ -243,8 +218,9 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
               hoverStyle={{ opacity: opacity.muted }}
               focusVisibleStyle={focusRing(c())}
               style={{
-                paddingVertical: space[2],
-                paddingHorizontal: space[8],
+                ...row,
+                height: control.sm,
+                paddingHorizontal: space[12],
                 borderRadius: radius.md,
                 backgroundColor: c().button,
                 opacity: authBusy() ? opacity.disabled : 1,
@@ -261,6 +237,30 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
             </View>
           </If>
 
+          <If when={props.item.enabled && props.server.login === "signed_in"}>
+            <View
+              testID={`next-plugin-server-logout:${props.server.name}`}
+              role="button"
+              focusable
+              accessibilityLabel={uiText("logoutButton")}
+              onPress={() => void callAuth("logoutServer")}
+              hoverStyle={{ backgroundColor: c().selectedSoft }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                ...row,
+                height: control.sm,
+                paddingHorizontal: space[8],
+                borderRadius: radius.md,
+                opacity: authBusy() ? opacity.disabled : 1,
+                cursor: "pointer",
+              }}
+            >
+              <NextText variant="caption" tone="muted" weight={weight.medium}>
+                {uiText("logoutButton")}
+              </NextText>
+            </View>
+          </If>
+
           <View
             testID={`next-plugin-server-test:${props.server.name}`}
             role="button"
@@ -270,16 +270,16 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
             hoverStyle={{ backgroundColor: c().selected }}
             focusVisibleStyle={focusRing(c())}
             style={{
-              paddingVertical: space[2],
-              paddingHorizontal: space[8],
+              ...row,
+              height: control.sm,
+              paddingHorizontal: space[12],
               borderRadius: radius.md,
-              backgroundColor: c().canvas,
-              boxShadow: [...shadowSet().btn],
+              ...nextElevation(c()).surfaceStyle,
               opacity: testing() ? opacity.disabled : 1,
               cursor: "pointer",
             }}
           >
-            <NextText variant="caption" weight={weight.medium}>
+            <NextText variant="caption" tone="ink" weight={weight.medium}>
               {testing()
                 ? isZh()
                   ? "测试中…"
@@ -291,9 +291,20 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
       </View>
 
       <If when={endpoint()}>
-        <NextText variant="caption" tone="muted" mono lines={2}>
-          {endpoint()}
-        </NextText>
+        <View
+          style={{
+            paddingVertical: space[8],
+            paddingHorizontal: space[12],
+            borderRadius: radius.md,
+            backgroundColor: nextElevation(c()).isDark
+              ? nextElevation(c()).canvas
+              : c().selectedSoft,
+          }}
+        >
+          <NextText variant="caption" tone="mutedInk" mono lines={2}>
+            {endpoint()}
+          </NextText>
+        </View>
       </If>
 
       <If when={props.server.problem}>
@@ -514,7 +525,7 @@ export function PluginServersCard(props: { item: PluginView }) {
         <View
           style={{
             ...row,
-            justifyContent: "space-between",
+            gap: space[8],
             paddingHorizontal: space[2],
           }}
         >
@@ -525,17 +536,14 @@ export function PluginServersCard(props: { item: PluginView }) {
             {props.item.servers.length}
           </NextText>
         </View>
-        <TonalCard
-          variant="surface"
-          style={{ padding: space[8], gap: space[8] }}
-        >
+        <View style={{ gap: space[8] }}>
           <Each
             of={props.item.servers}
             key={(srv) => `${props.item.name}\n${srv.name}`}
           >
             {(srv) => <ServerRow item={props.item} server={srv()} />}
           </Each>
-        </TonalCard>
+        </View>
       </View>
     </If>
   );

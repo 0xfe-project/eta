@@ -9,11 +9,11 @@ test("NextWorkspace fixes duplicate Captain card, supports Cmd+K quick switcher,
     locale: "en-US",
   });
 
-  // 1. Duplicate Captain card regression: nshvm includes ["neon", "gold", "captain"]
-  // Regular member cards render neon & gold ONLY; Captain renders once in dedicated card.
+  // 1. Captain exclusion in Members grid: nshvm includes ["neon", "gold", "captain"]
+  // Regular member cards render neon & gold ONLY; Captain does not appear in Members tab.
   await app.waitFor("id:next-member-card-neon");
   await app.waitFor("id:next-member-card-gold");
-  await app.waitFor("id:next-member-captain-card");
+  expect(app.count("id:next-member-captain-card")).toBe(0);
   expect(app.count("id:next-member-card-captain")).toBe(0);
   expect(app.texts()).toContain("2 members");
 
