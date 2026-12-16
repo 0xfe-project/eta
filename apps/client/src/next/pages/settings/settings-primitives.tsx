@@ -450,12 +450,14 @@ export function SetPill(props: {
 }
 
 /**
- * Swiss tonal button: `primary` | `secondary` | `danger` | `quiet`.
+ * Swiss tonal button: `primary` | `secondary` | `danger` | `quiet`. `size="sm"` is the compact
+ * `control.sm` one a `SetFormField` header holds without growing.
  */
 export function SetButton(props: {
   label: string;
   accessibilityLabel?: string;
   tone?: "primary" | "secondary" | "danger" | "quiet";
+  size?: "md" | "sm";
   icon?: KubaiIconName;
   disabled?: boolean;
   busy?: boolean;
@@ -526,8 +528,8 @@ export function SetButton(props: {
       style={{
         ...row,
         gap: space[4],
-        height: control.md,
-        paddingHorizontal: space[12],
+        height: props.size === "sm" ? control.sm : control.md,
+        paddingHorizontal: props.size === "sm" ? space[8] : space[12],
         borderRadius: radius.md,
         backgroundColor: bg(),
         ...(tone() === "secondary" && el().isDark
@@ -693,7 +695,9 @@ export function SetSelect<T extends string>(props: {
     disabled?: boolean;
   }[];
   onChange: (value: T) => void;
+  placeholder?: string;
   disabled?: boolean;
+  busy?: boolean;
   fullWidth?: boolean;
   testID?: string;
 }) {
@@ -702,6 +706,10 @@ export function SetSelect<T extends string>(props: {
 
 /**
  * Form field wrapper for CRUD modals: label + control + optional hint/error.
+ *
+ * The header (label + `trailing`) is at least `control.sm` tall, so fields side by side keep their
+ * controls on one line whether or not one has a compact (`size="sm"`) trailing button, and that
+ * button coming or going moves nothing.
  */
 export function SetFormField(props: {
   label: string;
@@ -713,8 +721,20 @@ export function SetFormField(props: {
 }) {
   return (
     <View style={{ gap: space[4], ...props.style }}>
-      <View style={{ ...row, justifyContent: "space-between", gap: space[8] }}>
-        <NextText variant="small" tone="mutedInk" weight={weight.strong}>
+      <View
+        style={{
+          ...row,
+          justifyContent: "space-between",
+          gap: space[8],
+          minHeight: control.sm,
+        }}
+      >
+        <NextText
+          variant="small"
+          tone="mutedInk"
+          weight={weight.strong}
+          style={{ flexShrink: 1, minWidth: 0 }}
+        >
           {props.label}
         </NextText>
         {props.trailing}
@@ -731,6 +751,33 @@ export function SetFormField(props: {
         {(hint) => (
           <NextText variant="caption" tone="muted">
             {hint()}
+          </NextText>
+        )}
+      </If>
+    </View>
+  );
+}
+
+/**
+ * A caption line under a row of form fields that keeps its height whether it shows a hint, an
+ * error or nothing: one caption line, the text cut to it. A message appearing or going away never
+ * moves the fields around it, and fields side by side keep one control line.
+ */
+export function SetFormMessage(props: {
+  text?: string;
+  tone?: "muted" | "red";
+  testID?: string;
+}) {
+  const type = textFaces();
+  return (
+    <View
+      testID={props.testID}
+      style={{ height: type("caption").line, justifyContent: "center" }}
+    >
+      <If when={props.text}>
+        {(text) => (
+          <NextText variant="caption" tone={props.tone ?? "muted"} lines={1}>
+            {text()}
           </NextText>
         )}
       </If>
