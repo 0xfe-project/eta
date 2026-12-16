@@ -142,6 +142,29 @@ export function buildCaptainThinkingSelectOptions(
 }
 
 /**
+ * Resolves the compact summary label for Captain's saved model ID, falling back
+ * to the raw ID when unlisted or `Select model` when empty.
+ */
+export function resolveCaptainModelLabel(
+  models: readonly EtaModelOption[],
+  modelId: string,
+): string {
+  const trimmed = modelId.trim();
+  if (!trimmed) return uiText("selectModel");
+  const found = models.find((entry) => entry.id === trimmed);
+  return found ? found.name : trimmed;
+}
+
+/**
+ * Resolves the compact summary badge label for Captain's saved thinking level.
+ */
+export function resolveCaptainEffortLabel(
+  thinkingLevel: ThinkingLevel | null,
+): string {
+  return thinkingLevel ?? uiText("modelDefault");
+}
+
+/**
  * Reactive Captain model & thinking-level state controller shared across UIs.
  * Saving calls `captain.setModel` with both `model` and `thinkingLevel`.
  */
@@ -189,7 +212,13 @@ export function useCaptainModelControls() {
     thinking.set(next);
   }
 
-  function save() {
+  function reset() {
+    model.set("");
+    thinking.set(undefined);
+    thinkingCleared.set(undefined);
+  }
+
+  function save(onSaved?: () => void) {
     if (saving() || !canSave()) return;
     saving.set(true);
     void host
@@ -198,15 +227,16 @@ export function useCaptainModelControls() {
           model: draftModel(),
           thinkingLevel: shownThinking(),
         });
-        model.set("");
-        thinking.set(undefined);
-        thinkingCleared.set(undefined);
+        reset();
+        onSaved?.();
       })
       .finally(() => saving.set(false));
   }
 
   return {
     models,
+    savedModel,
+    savedThinking,
     draftModel,
     shownThinking,
     levels,
@@ -215,6 +245,7 @@ export function useCaptainModelControls() {
     canSave,
     chooseModel,
     chooseThinking,
+    reset,
     save,
   };
 }

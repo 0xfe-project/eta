@@ -60,7 +60,7 @@ export function CaptainModelControls() {
           tone="primary"
           disabled={!ctrl.canSave()}
           busy={ctrl.saving()}
-          onPress={ctrl.save}
+          onPress={() => ctrl.save()}
         />
       </View>
       <Caption text={uiText("thinkingLevel")} />

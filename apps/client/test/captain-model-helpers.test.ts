@@ -7,6 +7,8 @@ import {
   captainModelThinking,
   captainThinkingHint,
   listAvailableEtaModels,
+  resolveCaptainEffortLabel,
+  resolveCaptainModelLabel,
 } from "../src/shared/captain-model";
 
 const sonnet: LlmModel = {
@@ -182,4 +184,19 @@ test("buildCaptainThinkingSelectOptions leads with modelDefault followed by decl
     { value: "", label: uiText("modelDefault") },
     { value: "off", label: "off" },
   ]);
+});
+
+test("resolveCaptainModelLabel and resolveCaptainEffortLabel format compact summary text", () => {
+  const models = listAvailableEtaModels([sonnet, tiny], providersConfig);
+
+  expect(resolveCaptainModelLabel(models, "llm:claude-sonnet")).toBe(
+    "Claude Sonnet",
+  );
+  expect(resolveCaptainModelLabel(models, " custom:unknown ")).toBe(
+    "custom:unknown",
+  );
+  expect(resolveCaptainModelLabel(models, "")).toBe(uiText("selectModel"));
+
+  expect(resolveCaptainEffortLabel("high")).toBe("high");
+  expect(resolveCaptainEffortLabel(null)).toBe(uiText("modelDefault"));
 });
