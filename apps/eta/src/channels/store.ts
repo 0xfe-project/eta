@@ -20,6 +20,7 @@ export type StoredTarget = ChannelTargetInput;
 export interface ChannelRecord {
   id: string;
   platform: ChannelPlatform;
+  accountId?: string;
   name: string;
   target: StoredTarget;
   language: ChannelLanguage;
@@ -44,6 +45,7 @@ export interface ChannelRecord {
 interface Row {
   id: string;
   platform: string;
+  account_id: string | null;
   name: string;
   target_kind: string;
   target_group_id: string | null;
@@ -64,12 +66,13 @@ interface Row {
 /** The `credential` rows of the senders' `context_token`s of a channel: `key` is the channel, `kind` the sender. */
 const CONTEXT_TOKEN = "weixin";
 
-const COLUMNS = `id, platform, name, target_kind, target_group_id, language, allowed_senders, sender_names, base_url, mirror, guilds, enabled, cursor,
+const COLUMNS = `id, platform, account_id, name, target_kind, target_group_id, language, allowed_senders, sender_names, base_url, mirror, guilds, enabled, cursor,
   last_message_at, dropped_count, created_at, updated_at`;
 
 const recordOf = (row: Row): ChannelRecord => ({
   id: row.id,
   platform: row.platform as ChannelPlatform,
+  ...(row.account_id === null ? {} : { accountId: row.account_id }),
   name: row.name,
   target:
     row.target_kind === "group"
@@ -119,6 +122,7 @@ export class ChannelStore {
 
   create(input: {
     platform: ChannelPlatform;
+    accountId?: string | undefined;
     name: string;
     token: string;
     allowedSenders: readonly string[];
@@ -134,12 +138,13 @@ export class ChannelStore {
     const now = this.#now();
     this.#db
       .query(
-        `INSERT INTO channel (id, platform, name, target_kind, target_group_id, language, allowed_senders, sender_names, base_url, mirror, guilds, enabled, secret, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO channel (id, platform, account_id, name, target_kind, target_group_id, language, allowed_senders, sender_names, base_url, mirror, guilds, enabled, secret, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
         input.platform,
+        input.accountId ?? null,
         input.name,
         input.target.kind,
         input.target.kind === "group" ? input.target.id : null,

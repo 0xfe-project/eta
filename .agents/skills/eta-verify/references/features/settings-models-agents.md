@@ -7,7 +7,7 @@ Settings search, model services/CPA connectors, agents, external ACP agents, run
 - `settings-search`: live sidebar filtering (`next-settings-search-input`) across all 17 sections and individual rows.
 - `model-services`: `ModelServicesSection` + `NextAddSourceModal` (API-key providers, `providers.discover`, checks, Codex/Grok/Gemini CPA connectors, enable toggles).
 - `agents-crud`: `AgentsSection` (3-tab Basic/Prompt/Plugins modal, `eta` vs ACP runtime, machine pin, model/thinking, templates) and `ExternalAgentsSection`.
-- `runtimes-plugins-channels`: `RuntimesSection`, `PluginsPage`/`PluginsSettingsSection`, and `ChannelsSection` (Telegram/Discord/Weixin).
+- `runtimes-plugins-channels`: `RuntimesSection`, `PluginsPage`/`PluginsSettingsSection`, and `ChannelsSection` (Telegram/Discord/Weixin/Feishu/KOOK).
 
 ## How to get to it (user POV)
 
@@ -24,7 +24,12 @@ bun run --cwd apps/client test test/next-agent-modal-layout.test.tsx
 - Create/edit/delete an agent, verify `agent` in `eta.sqlite` across reload, test invalid field validation, and add/test/remove an external ACP agent.
 - Jump from New Agent to Plugins Market and confirm returning preserves the unsaved draft.
 
+- In Minimalist and Colorful, open Chat channels → Add channel. Check the five platforms above, switch platforms and verify that credentials and sender IDs clear. Feishu uses an App ID (`cli_…`), App Secret and sender Open IDs (`ou_…`). KOOK uses a numeric Bot ID, Bot Token and numeric sender IDs. Select Captain or a group. Check invalid IDs, save, edit with an empty secret, toggle and restart. Verify `channel.account_id` and `enabled` survive. Editing keeps the account fixed.
+- Run `bun run --cwd apps/eta test test/channels test/migrations-channel` for native readers, migrations, and real adapters using local HTTP and WebSocket fixtures. Distinguish these from live account tests.
+
 ## Gotchas
+
+- For Feishu enable bot capabilities, subscribe to `im.message.receive_v1` over a long connection, grant private message read and bot send permissions, and publish the app to its intended users. For KOOK use WebSocket mode with private messaging enabled. Neither requires an inbound webhook. Both support direct text and typed commands such as `/help`. Group events, attachments and interactive buttons are unsupported. Only use authorized accounts.
 
 - Model providers live in `$HOME/.eta/config.json`, while agents, channels, and plugins live in `eta.sqlite`; never leak raw keys in evidence.
 - External ACP model lists load asynchronously per runtime and must keep the agent modal's model picker aligned and still.

@@ -85,6 +85,7 @@ import { CaptainStore } from "./captain/store";
 import { CaptainSupervisor } from "./captain/supervisor";
 import { captainSessionTools } from "./captain/tools";
 import { createDecisions } from "./channels/decisions";
+import { directAdapters } from "./channels/direct";
 import { createDiscordAdapter } from "./channels/discord";
 import { channelsPlugin } from "./channels/plugin";
 import { ChannelService } from "./channels/service";
@@ -1604,6 +1605,7 @@ export function createProduct(options: {
       }),
       createWeixinAdapter(options.channels?.weixin),
       createDiscordAdapter(options.channels?.discord),
+      ...directAdapters,
     ],
     group: (id) => {
       const conversation = conversations.get(id);

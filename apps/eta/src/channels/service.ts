@@ -299,6 +299,9 @@ export class ChannelService {
     return {
       id: record.id,
       platform: record.platform,
+      ...(record.accountId === undefined
+        ? {}
+        : { accountId: record.accountId }),
       name: record.name,
       target:
         record.target.kind === "group"
@@ -349,6 +352,7 @@ export class ChannelService {
 
   async add(input: {
     platform: string;
+    accountId?: string | undefined;
     name: string;
     token: string;
     allowedSenders: readonly string[];
@@ -367,6 +371,17 @@ export class ChannelService {
       throw new Error("Add at least one sender before enabling the channel");
     const name = this.#name(input.name);
     const token = adapter.parseToken(input.token);
+    const accountId = adapter.parseAccount?.(input.accountId ?? "");
+    if (
+      accountId &&
+      this.#store
+        .list()
+        .some(
+          (row) =>
+            row.platform === adapter.platform && row.accountId === accountId,
+        )
+    )
+      throw new Error(`${adapter.name} account already added`);
     const baseUrl = this.#baseUrl(adapter, input.baseUrl);
     const guilds = this.#guilds(adapter, input.guilds);
     const given =
@@ -382,6 +397,7 @@ export class ChannelService {
     };
     const record = this.#store.create({
       platform: adapter.platform as ChannelPlatform,
+      accountId,
       name,
       token,
       allowedSenders,
@@ -901,6 +917,16 @@ export class ChannelService {
           cursor: record.cursor,
           contextTokens: this.#contextTokens(reader.id, token),
           http: this.#httpFor(reader),
+          signal: reader.abort.signal,
+          accountId: record.accountId,
+          privateNetwork:
+            this.#options.allowPrivateNetwork === true
+              ? true
+              : this.#privateNetwork,
+          allowed: (sender) =>
+            !reader.abort.signal.aborted &&
+            this.#store.get(reader.id)?.allowedSenders.includes(sender) ===
+              true,
           warn: (message) =>
             this.#options.warn(
               `[eta] channel ${reader.id}: ${scrub(message, token)}`,

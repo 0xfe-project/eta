@@ -5,6 +5,7 @@ import type {
   ChannelView,
 } from "@eta/client-contracts";
 import type { TargetChoice } from "./model";
+import { directPlatform } from "@eta/client-contracts/channels";
 import { signal, View } from "nsh";
 import {
   ActionItem,
@@ -70,6 +71,8 @@ export function ChannelForm(props: {
       .find((item) => item.id === channel?.id) ?? channel;
   const name = signal(channel?.name ?? "");
   const platform = signal<ChannelPlatform>(channel?.platform ?? "telegram");
+  const accountId = signal("");
+  const spec = () => directPlatform(platform());
   const token = signal("");
   const baseUrl = signal(channel?.baseUrl ?? "");
   const senders = signal<string[]>([...(channel?.allowedSenders ?? [])]);
@@ -106,6 +109,7 @@ export function ChannelForm(props: {
     if (next === platform()) return;
     platform.set(next);
     token.set("");
+    accountId.set("");
     baseUrl.set("");
     senders.set([]);
     names.set({});
@@ -140,6 +144,7 @@ export function ChannelForm(props: {
 
   const edit = () => ({
     platform: platform(),
+    accountId: accountId(),
     baseUrl: baseUrl(),
     name: name(),
     token: token(),
@@ -266,8 +271,28 @@ export function ChannelForm(props: {
               onSubmit={() => void save()}
             />
           </FormField>
+          <If when={spec()}>
+            {(item) => (
+              <FormField label={item().accountLabel}>
+                <If
+                  when={channel?.accountId}
+                  else={
+                    <Field
+                      label={item().accountLabel}
+                      value={accountId()}
+                      compact
+                      style={fieldStyle()}
+                      onChange={accountId.set}
+                    />
+                  }
+                >
+                  {(id) => <Label>{id()}</Label>}
+                </If>
+              </FormField>
+            )}
+          </If>
           <FormField
-            label={uiText("channelToken")}
+            label={spec()?.secretLabel ?? uiText("channelToken")}
             hint={
               channel?.tokenSet
                 ? uiText("channelTokenSaved")
@@ -282,7 +307,7 @@ export function ChannelForm(props: {
               />
             </If>
             <Field
-              label={uiText("channelToken")}
+              label={spec()?.secretLabel ?? uiText("channelToken")}
               value={token()}
               masked
               compact

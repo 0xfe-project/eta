@@ -58,6 +58,7 @@ export function channelsPlugin(deps: ChannelsDeps, applied: () => void) {
               channel: await service.add({
                 platform: args.string("platform") as ChannelPlatform,
                 name: args.string("name"),
+                accountId: args.optionalString("accountId"),
                 token: args.string("token"),
                 allowedSenders: args.strings("allowedSenders"),
                 senderNames: args.optionalStringMap("senderNames"),

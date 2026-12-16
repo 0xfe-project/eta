@@ -84,6 +84,29 @@ const group = (
     ...patch,
   }) as ConversationSummary;
 
+test("direct channels require the platform account and sender formats", () => {
+  for (const [platform, accountId, sender, invalid] of [
+    ["feishu", "cli_app", "ou_ann", "123"],
+    ["kook", "41", "123", "ou_ann"],
+  ] as const) {
+    const form = {
+      platform,
+      accountId,
+      senders: [sender],
+      token: "example",
+      name: "Bot",
+      target: { kind: "captain" },
+      language: "en",
+      enabled: true,
+    } as const;
+    expect(addReady(form)).toBe(true);
+    expect(addReady({ ...form, accountId: "" })).toBe(false);
+    expect(addArgs(form).accountId).toBe(accountId);
+    expect(addSenders([], sender, platform).senders).toEqual([sender]);
+    expect(addSenders([], invalid, platform).problem).toBeDefined();
+  }
+});
+
 test("every status has a label in both languages", () => {
   for (const status of statuses) {
     const [en, zh] = clientMessages[statusLabel[status]];
@@ -372,7 +395,13 @@ const weixin = (patch: Partial<ChannelView> = {}) =>
   });
 
 test("every platform is offered, each with words in both languages", () => {
-  expect(platforms).toEqual(["telegram", "weixin", "discord"]);
+  expect(platforms).toEqual([
+    "telegram",
+    "weixin",
+    "discord",
+    "feishu",
+    "kook",
+  ]);
   for (const key of [
     ...Object.values(platformLabel),
     ...Object.values(platformText).flatMap((texts) => Object.values(texts)),

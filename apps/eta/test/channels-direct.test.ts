@@ -1,0 +1,305 @@
+import type { ChannelView } from "@eta/client-contracts";
+import type { ServerWebSocket } from "bun";
+import { Buffer } from "node:buffer";
+import { expect, it, vi } from "vitest";
+import * as network from "../src/channels/direct-network";
+import { world } from "./support/world";
+import { until } from "./support/client";
+
+// Independent wire fixture for a single-part Feishu protobuf event.
+function frame(body: unknown) {
+  const field = (tag: number, value: string | number[]) => {
+    const bytes = typeof value === "string" ? [...Buffer.from(value)] : value;
+    const n = bytes.length;
+    return [tag, ...(n < 128 ? [n] : [(n % 128) + 128, n >> 7]), ...bytes];
+  };
+  const header = (key: string, value: string) =>
+    field(42, [...field(10, key), ...field(18, value)]);
+  return new Uint8Array([
+    8,
+    1,
+    16,
+    1,
+    24,
+    1,
+    32,
+    1,
+    ...header("type", "event"),
+    ...header("sum", "1"),
+    ...header("seq", "0"),
+    ...field(66, JSON.stringify(body)),
+  ]);
+}
+
+it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolated per channel", async ({
+  onTestFinished,
+}) => {
+  const sockets = new Map<string, ServerWebSocket<string>>();
+  const sent: {
+    path: string;
+    body: Record<string, string>;
+    authorization: string;
+  }[] = [];
+  const requests: string[] = [];
+  let acks = 0;
+  const server = Bun.serve<string>({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req, s) {
+      const url = new URL(req.url);
+      const path = url.pathname;
+      if (s.upgrade(req, { data: path.slice(1) })) return;
+      requests.push(path);
+      const authorization = req.headers.get("authorization") ?? "";
+      const ok = (data: unknown) => Response.json({ code: 0, data });
+      if (path === "/callback/ws/endpoint")
+        return ok({
+          URL: "wss://open.feishu.cn/cli_test",
+          ClientConfig: { PingInterval: 30 },
+        });
+      if (path.endsWith("/internal"))
+        return Response.json({ code: 0, tenant_access_token: "tenant" });
+      if (path.endsWith("/bot/v3/info"))
+        return Response.json({ code: 0, bot: { open_id: "ou_self" } });
+      const account = authorization.split("-").at(-1);
+      if (path.endsWith("/gateway/index"))
+        return ok({ url: "wss://www.kookapp.cn/" + account });
+      if (path.endsWith("/user/me"))
+        return ok({ id: account, username: "bot" });
+      if (
+        path.endsWith("/im/v1/messages") ||
+        path.endsWith("/direct-message/create")
+      ) {
+        sent.push({
+          path: url.pathname + url.search,
+          body: (await req.json()) as Record<string, string>,
+          authorization,
+        });
+        return ok({ message_id: "sent" });
+      }
+      return new Response(null, { status: 404 });
+    },
+    websocket: {
+      open(ws) {
+        sockets.set(ws.data, ws);
+        if (ws.data !== "cli_test")
+          ws.send(JSON.stringify({ s: 1, d: { code: 0 } }));
+      },
+      message() {
+        acks++;
+      },
+      close(ws) {
+        sockets.delete(ws.data);
+      },
+    },
+  });
+  const base = "127.0.0.1:" + server.port;
+  const spy = vi
+    .spyOn(network, "connectDirect")
+    .mockImplementation(
+      async (_platform, url, headers) =>
+        new WebSocket("ws://" + base + new URL(url).pathname, { headers }),
+    );
+  onTestFinished(() => {
+    spy.mockRestore();
+    server.stop(true);
+  });
+  let now = 100000;
+  const w = await world({
+    captain: true,
+    tasks: { runs: false },
+    channels: {
+      timer: false,
+      now: () => now,
+      backoffBaseMs: 1,
+      fetch: async (url, init) => {
+        const parsed = new URL(url);
+        return fetch("http://" + base + parsed.pathname + parsed.search, {
+          ...init,
+          body: init.body ?? null,
+        });
+      },
+    },
+  });
+  const channels = w.host.product.channels;
+  const target = { kind: "captain" } as const;
+  const { conversationId } = (await w.client.call("captain", "direct", {})) as {
+    conversationId: string;
+  };
+  await w.watch(conversationId);
+  const add = async (accountId: string) => {
+    const feishu = accountId.startsWith("cli_");
+    const { channel } = (await w.client.call("channels", "add", {
+      platform: feishu ? "feishu" : "kook",
+      accountId,
+      name: accountId,
+      token: "fixture-" + accountId,
+      allowedSenders: feishu ? ["ou_ann"] : ["123"],
+      target,
+      enabled: false,
+    })) as { channel: ChannelView };
+    return channel.id;
+  };
+  const f = await add("cli_test"),
+    k = await add("41"),
+    other = await add("42");
+  await expect(add("42")).rejects.toThrow(/already added/);
+  await channels.tick();
+  expect(requests).toEqual([]);
+  for (const id of [f, k, other]) await channels.setEnabled(id, true);
+  await channels.tick();
+  expect(channels.list().map((row) => row.lastError)).toEqual([
+    null,
+    null,
+    null,
+  ]);
+  expect(sockets.size).toBe(3);
+  function feishu(
+    id: string,
+    text: string,
+    sender = "ou_ann",
+    chat_type = "p2p",
+  ) {
+    sockets.get("cli_test")!.send(
+      frame({
+        header: { event_type: "im.message.receive_v1", app_id: "cli_test" },
+        event: {
+          sender: { sender_type: "user", sender_id: { open_id: sender } },
+          message: {
+            message_type: "text",
+            message_id: id,
+            chat_type,
+            chat_id: "oc_chat",
+            content: JSON.stringify({ text }),
+          },
+        },
+      }),
+    );
+  }
+  function kook(
+    account: string,
+    id: string,
+    text: string,
+    sender = "123",
+    channel_type = "PERSON",
+  ) {
+    sockets.get(account)!.send(
+      JSON.stringify({
+        s: 0,
+        sn: 1,
+        d: {
+          channel_type,
+          target_id: account,
+          author_id: sender,
+          type: 1,
+          msg_id: id,
+          content: text,
+          extra: {
+            code: "dm" + account,
+            author: { id: sender, username: "Ann" },
+          },
+        },
+      }),
+    );
+  }
+  for (const account of ["41", "42"]) {
+    kook(account, "self", "ignore", account);
+    kook(account, "group", "ignore", "123", "GROUP");
+    kook(account, "blocked", "/help", "321");
+    kook(account, "same", "hello " + account);
+    kook(account, "same", "duplicate");
+    kook(account, "cmd", "/help");
+  }
+  feishu("self", "ignore", "ou_self");
+  feishu("group", "ignore", "ou_ann", "group");
+  feishu("blocked", "/help", "ou_other");
+  feishu("same", "hello <x>");
+  feishu("same", "duplicate");
+  feishu("cmd", "/help");
+  await until(() => acks >= 6, 3000);
+  await channels.tick();
+  expect(channels.list().map((row) => row.droppedCount)).toEqual([1, 1, 1]);
+  await until(
+    () => w.rows(conversationId).filter((row) => row.data.channel).length >= 3,
+    3000,
+  );
+  const rows = w.rows(conversationId).filter((row) => row.data.channel);
+  expect(rows).toHaveLength(3);
+  expect(rows.map((row) => row.text)).toEqual(
+    expect.arrayContaining(
+      ["hello 41", "hello 42", "hello <x>"].map((text) =>
+        expect.stringContaining(text),
+      ),
+    ),
+  );
+  const commands = () =>
+    sent.filter((entry) => entry.body.content?.includes("/pending"));
+  expect(commands()).toHaveLength(3);
+  for (const [channelId, senderId] of [
+    [f, "ou_ann"],
+    [k, "123"],
+    [other, "123"],
+  ] as const)
+    await channels.reply(target, { channelId, senderId }, "plain <text>");
+  const replies = sent.filter((entry) =>
+    entry.body.content?.includes("plain <text>"),
+  );
+  expect(replies.map((entry) => [entry.authorization, entry.body])).toEqual([
+    [
+      "Bearer tenant",
+      {
+        receive_id: "oc_chat",
+        msg_type: "text",
+        content: JSON.stringify({ text: "plain <text>" }),
+      },
+    ],
+    ["Bot fixture-41", { chat_code: "dm41", type: 1, content: "plain <text>" }],
+    ["Bot fixture-42", { chat_code: "dm42", type: 1, content: "plain <text>" }],
+  ]);
+  expect(replies[0]?.path).toContain("receive_id_type=chat_id");
+  sockets.get("41")!.close();
+  await until(() => !sockets.has("41"), 3000);
+  await until(async () => {
+    await channels.tick();
+    return channels.list().find((row) => row.id === k)?.status === "error";
+  }, 3000);
+  now += 1000;
+  await channels.tick();
+  expect(sockets.has("41")).toBe(true);
+  kook("41", "cmd", "/help");
+  kook("41", "blocked2", "ignore", "321");
+  await until(async () => {
+    await channels.tick();
+    return channels.list().find((row) => row.id === k)?.droppedCount === 2;
+  }, 3000);
+  await channels.update(k, { allowedSenders: ["321"] });
+  await channels.reply(target, { channelId: k, senderId: "123" }, "denied");
+  expect(commands()).toHaveLength(3);
+  expect(sent.some((entry) => entry.body.content?.includes("denied"))).toBe(
+    false,
+  );
+  expect(JSON.stringify(channels.list())).not.toContain("fixture-");
+  for (const row of w.host.db
+    .query<{ secret: Uint8Array }, []>("SELECT secret FROM channel")
+    .all())
+    expect(Buffer.from(row.secret).toString("latin1")).not.toContain(
+      "fixture-",
+    );
+  await channels.setEnabled(k, false);
+  await until(() => !sockets.has("41"), 3000);
+  await channels.stop();
+  await until(() => sockets.size === 0, 3000);
+});
+
+it("rejects non-platform or insecure event addresses before dialing", async () => {
+  const input = { token: "test", http: vi.fn(), warn: vi.fn() };
+  for (const url of [
+    "ws://open.feishu.cn/",
+    "wss://127.0.0.1/",
+    "wss://open.feishu.cn.example.org/",
+    "wss://www.kookapp.cn/",
+  ])
+    await expect(
+      network.connectDirect("feishu", url, {}, input),
+    ).rejects.toThrow("Unexpected");
+});

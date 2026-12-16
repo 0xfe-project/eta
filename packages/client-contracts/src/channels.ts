@@ -20,7 +20,40 @@ import type { CallFrame } from "@eta/client-wire-proto";
 
 /* ------------------------------------------------------------------ views */
 
-export const CHANNEL_PLATFORMS = ["telegram", "weixin", "discord"] as const;
+/** Built-in direct text channels with a public account id and one sealed credential. */
+export const DIRECT_PLATFORMS = {
+  feishu: {
+    name: "Feishu",
+    accountLabel: "App ID",
+    secretLabel: "App Secret",
+    account: /^cli_[a-zA-Z0-9_-]+$/,
+    sender: /^ou_[a-zA-Z0-9_-]+$/,
+    maxText: 3000,
+  },
+  kook: {
+    name: "KOOK",
+    accountLabel: "Bot ID",
+    secretLabel: "Bot Token",
+    account: /^\d{1,32}$/,
+    sender: /^\d{1,32}$/,
+    maxText: 1500,
+  },
+} as const;
+export type DirectPlatform = keyof typeof DIRECT_PLATFORMS;
+export const directPlatforms = Object.keys(
+  DIRECT_PLATFORMS,
+) as DirectPlatform[];
+export const CHANNEL_PLATFORMS = [
+  "telegram",
+  "weixin",
+  "discord",
+  ...directPlatforms,
+] as const;
+export function directPlatform(platform: ChannelPlatform) {
+  return Object.hasOwn(DIRECT_PLATFORMS, platform)
+    ? DIRECT_PLATFORMS[platform as DirectPlatform]
+    : undefined;
+}
 export type ChannelPlatform = (typeof CHANNEL_PLATFORMS)[number];
 
 /**
@@ -78,6 +111,8 @@ export type ChannelTargetInput =
 export interface ChannelView {
   id: string;
   platform: ChannelPlatform;
+  /** Public, immutable bot identity on platforms with an account id. */
+  accountId?: string;
   name: string;
   target: ChannelTarget;
   /** What eta's own words to this channel's senders are in; the words of people and agents are as written. */
@@ -173,6 +208,8 @@ export interface ChannelArgs {
    */
   add: {
     platform: ChannelPlatform;
+    /** Public, immutable bot identity on platforms with an account id. */
+    accountId?: string;
     name: string;
     token: string;
     allowedSenders: string[];

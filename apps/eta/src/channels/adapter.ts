@@ -221,6 +221,7 @@ export interface ChannelAdapter {
   readonly guilds?: boolean | undefined;
   /** The token as the platform wants it; throws saying what is wrong, never repeating the token. */
   parseToken: (raw: string) => string;
+  parseAccount?: (raw: string) => string;
   /** A sender id as the platform writes it; throws saying what is wrong. */
   parseSender: (raw: string) => string;
   /**
@@ -249,6 +250,10 @@ export interface ChannelAdapter {
     | undefined;
   /** Connects and verifies the token; throws `ChannelAuthError` when the platform refuses it. */
   open: (input: {
+    accountId?: string | undefined;
+    signal?: AbortSignal;
+    privateNetwork?: import("@searxng-js/sex-egress").PrivateNetworkAccess;
+    allowed?: (sender: string) => boolean;
     token: string;
     /** The channel's gateway address, for a platform that has one. */
     baseUrl?: string | undefined;

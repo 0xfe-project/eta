@@ -1,7 +1,7 @@
 export const channelsMessages = {
   channelsHint: [
-    "Direct messages to a Telegram, WeChat or Discord bot, written into a group or Captain's conversation",
-    "给 Telegram、微信或 Discord bot 的私聊，写进一个群或 Captain 主对话",
+    "Direct messages to a Telegram, WeChat, Discord, Feishu or KOOK bot, written into a group or Captain's conversation",
+    "给 Telegram、微信、Discord、飞书或 KOOK bot 的私聊，写进一个群或 Captain 主对话",
   ],
   channelsAdd: ["Add channel", "添加渠道"],
   channelsLoading: ["Loading chat channels", "正在读取即时通讯渠道"],
@@ -11,8 +11,8 @@ export const channelsMessages = {
   ],
   channelsEmptyTitle: ["No chat channels", "还没有即时通讯渠道"],
   channelsEmptyHint: [
-    "A channel lets the people on its allow list message a Telegram, WeChat or Discord bot and have the message written into a group or Captain's conversation.",
-    "渠道让白名单里的人给 Telegram、微信或 Discord bot 发私聊，消息会写进一个群或 Captain 主对话。",
+    "A channel lets the people on its allow list message a Telegram, WeChat, Discord, Feishu or KOOK bot and have the message written into a group or Captain's conversation.",
+    "渠道让白名单里的人给 Telegram、微信、Discord、飞书或 KOOK bot 发私聊，消息会写进一个群或 Captain 主对话。",
   ],
   channelTargetCaptain: ["Captain's conversation", "Captain 主对话"],
   channelRowTarget: ["Writes to {{target}}", "写入 {{target}}"],
@@ -68,8 +68,8 @@ export const channelsMessages = {
     "在 @BotFather 创建 bot 后获得。它在 host 上加密保存，之后不再显示。",
   ],
   channelTokenSaved: [
-    "A token is saved. Leave this empty to keep it.",
-    "已设置 token。留空表示不变。",
+    "Credentials saved. Leave blank to keep them.",
+    "凭据已保存。留空表示不变。",
   ],
   channelTokenReauth: [
     "{{platform}} refused the saved token. Enter a new one to reconnect.",
@@ -143,6 +143,44 @@ export const channelsMessages = {
   channelSenderInvalidWeixin: [
     "A WeChat user id ends in @im.wechat.",
     "微信用户 id 以 @im.wechat 结尾。",
+  ],
+  channelPlatformFeishu: ["Feishu", "飞书"],
+  channelPlatformKook: ["KOOK", "KOOK"],
+  channelInvalidAccount: [
+    "Enter a valid bot ID or App ID.",
+    "请填写有效的机器人 ID 或 App ID。",
+  ],
+  channelNamePlaceholderFeishu: ["My Feishu bot", "我的飞书机器人"],
+  channelNamePlaceholderKook: ["My KOOK bot", "我的 KOOK 机器人"],
+  channelTokenHintFeishu: [
+    "Enable the bot and subscribe to im.message.receive_v1 over a long connection. Grant direct message read and bot send permissions.",
+    "开启机器人能力，以长连接订阅 im.message.receive_v1，授予读取单聊和以机器人身份发消息权限。",
+  ],
+  channelTokenHintKook: [
+    "Use the bot token and numeric bot ID from the KOOK developer center. Select WebSocket mode and allow direct messages.",
+    "在 KOOK 开发者中心获取机器人令牌和数字 ID，选择 WebSocket 模式并允许私信。",
+  ],
+  channelSendersHintFeishu: [
+    "Use the sender’s Open ID for this app. Only direct text and typed commands such as /help are supported.",
+    "填写发送者在本应用的 Open ID。仅支持私聊纯文本和手输命令，例如 /help。",
+  ],
+  channelSendersHintKook: [
+    "Use the numeric KOOK user ID. Only direct text and typed commands such as /help are supported.",
+    "填写 KOOK 数字用户 ID。仅支持私聊纯文本和手输命令，例如 /help。",
+  ],
+  channelSenderPlaceholderFeishu: ["Open ID (ou_…)", "Open ID（ou_…）"],
+  channelSenderPlaceholderKook: ["KOOK user ID", "KOOK 用户 ID"],
+  channelSenderInvalidFeishu: [
+    "A Feishu Open ID starts with ou_.",
+    "飞书 Open ID 以 ou_ 开头。",
+  ],
+  channelSenderInvalidKook: [
+    "A KOOK user ID contains only digits.",
+    "KOOK 用户 ID 只能包含数字。",
+  ],
+  channelMissingFields: [
+    "Enter a channel name and bot credentials.",
+    "请填写渠道名称和机器人凭据。",
   ],
   channelPlatformDiscord: ["Discord", "Discord"],
   channelNamePlaceholderDiscord: [

@@ -11,19 +11,26 @@ import type {
   WeixinLoginView,
 } from "@eta/client-contracts";
 import type { uiText } from "../i18n";
+import {
+  CHANNEL_PLATFORMS,
+  DIRECT_PLATFORMS,
+  directPlatform,
+} from "@eta/client-contracts/channels";
 import { WireError } from "@eta/client-contracts/wire";
 import { problemText } from "../services/problem-text";
 
 type MessageKey = Parameters<typeof uiText>[0];
 
 /** The platforms a channel can be on, in the order the form offers them. */
-export const platforms: ChannelPlatform[] = ["telegram", "weixin", "discord"];
+export const platforms: ChannelPlatform[] = [...CHANNEL_PLATFORMS];
 
 /** What each platform is called. */
 export const platformLabel = {
   telegram: "channelPlatformTelegram",
   weixin: "channelPlatformWeixin",
   discord: "channelPlatformDiscord",
+  feishu: "channelPlatformFeishu",
+  kook: "channelPlatformKook",
 } as const satisfies Record<ChannelPlatform, MessageKey>;
 
 /** The words of the form that depend on the platform. */
@@ -32,21 +39,29 @@ export const platformText = {
     telegram: "channelNamePlaceholder",
     weixin: "channelNamePlaceholderWeixin",
     discord: "channelNamePlaceholderDiscord",
+    feishu: "channelNamePlaceholderFeishu",
+    kook: "channelNamePlaceholderKook",
   },
   tokenHint: {
     telegram: "channelTokenHint",
     weixin: "channelTokenHintWeixin",
     discord: "channelTokenHintDiscord",
+    feishu: "channelTokenHintFeishu",
+    kook: "channelTokenHintKook",
   },
   sendersHint: {
     telegram: "channelSendersHint",
     weixin: "channelSendersHintWeixin",
     discord: "channelSendersHintDiscord",
+    feishu: "channelSendersHintFeishu",
+    kook: "channelSendersHintKook",
   },
   senderPlaceholder: {
     telegram: "channelSenderPlaceholder",
     weixin: "channelSenderPlaceholderWeixin",
     discord: "channelSenderPlaceholderDiscord",
+    feishu: "channelSenderPlaceholderFeishu",
+    kook: "channelSenderPlaceholderKook",
   },
 } as const satisfies Record<string, Record<ChannelPlatform, MessageKey>>;
 
@@ -55,6 +70,8 @@ export const groupPrefix = {
   telegram: "Telegram",
   weixin: "WeChat",
   discord: "Discord",
+  feishu: DIRECT_PLATFORMS.feishu.name,
+  kook: DIRECT_PLATFORMS.kook.name,
 } as const satisfies Record<ChannelPlatform, string>;
 
 /** The gateway a WeChat channel starts with: where the QR login hands out tokens. */
@@ -206,6 +223,14 @@ export function groupOptions(
 
 /** What a sender id looks like on each platform, and what is said when it does not. */
 const senderFormat = {
+  feishu: {
+    format: DIRECT_PLATFORMS.feishu.sender,
+    problem: "channelSenderInvalidFeishu",
+  },
+  kook: {
+    format: DIRECT_PLATFORMS.kook.sender,
+    problem: "channelSenderInvalidKook",
+  },
   telegram: { format: /^\d{1,20}$/, problem: "channelSenderInvalid" },
   weixin: {
     format: /^[\w.=-]+@im\.wechat$/,
@@ -276,6 +301,7 @@ function sameNames(
 }
 
 export interface AddForm {
+  accountId?: string;
   /** Absent is Telegram. */
   platform?: ChannelPlatform | undefined;
   /** The gateway address, for WeChat only; empty is the default. */
@@ -295,6 +321,9 @@ export interface AddForm {
 }
 
 export function addProblem(form: AddForm): MessageKey | undefined {
+  const spec = directPlatform(form.platform ?? "telegram");
+  if (spec && !spec.account.test(form.accountId?.trim() ?? ""))
+    return "channelInvalidAccount";
   return targetProblem(form.target);
 }
 
@@ -314,6 +343,7 @@ export function addArgs(form: AddForm): ChannelArgs["add"] {
   const senderNames = namesOf(form.senders, form.senderNames ?? {});
   return {
     platform,
+    ...(directPlatform(platform) ? { accountId: form.accountId!.trim() } : {}),
     name: form.name.trim(),
     token: form.token.trim(),
     allowedSenders: [...form.senders],

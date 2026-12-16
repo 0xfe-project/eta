@@ -5,6 +5,7 @@ import type {
   ChannelView,
 } from "@eta/client-contracts";
 import type { TargetChoice } from "../../../shared/channel-model";
+import { directPlatform } from "@eta/client-contracts/channels";
 import { signal, View } from "nsh";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
@@ -23,6 +24,7 @@ import {
   languageLabel,
   platformLabel,
   platforms,
+  platformText,
   startLanguage,
   statusLabel,
   statusTone,
@@ -62,6 +64,8 @@ export function ChannelsSection() {
   const name = signal("");
   const platform = signal<ChannelPlatform>("telegram");
   const language = signal<ChannelLanguage>(startLanguage(formatLocale()));
+  const accountId = signal("");
+  const spec = () => directPlatform(platform());
   const token = signal("");
   const baseUrl = signal("");
   const mirror = signal(false);
@@ -77,6 +81,7 @@ export function ChannelsSection() {
 
   function openModal(ch?: ChannelView) {
     error.set("");
+    accountId.set(ch?.accountId ?? "");
     if (ch) {
       editingId.set(ch.id);
       name.set(ch.name);
@@ -157,6 +162,7 @@ export function ChannelsSection() {
     } else {
       const form = {
         platform: platform(),
+        accountId: accountId(),
         name: name(),
         token: token(),
         baseUrl: baseUrl(),
@@ -173,11 +179,7 @@ export function ChannelsSection() {
         return;
       }
       if (!addReady(form)) {
-        error.set(
-          lang() === "zh"
-            ? "请填写渠道名称与 Bot Token"
-            : "Channel name and Bot Token are required",
-        );
+        error.set(uiText("channelMissingFields"));
         return;
       }
       busy.set(true);
@@ -248,11 +250,7 @@ export function ChannelsSection() {
   return (
     <View testID="next-settings-channels" style={{ gap: space[20] }}>
       <SetSectionIntro
-        description={
-          lang() === "zh"
-            ? "把群聊与待处理消息桥接到外部 IM 平台（Telegram / 微信 / Discord）"
-            : uiText("channelsHint")
-        }
+        description={uiText("channelsHint")}
         action={
           <SetButton
             testID="next-channels-add-btn"
@@ -319,6 +317,7 @@ export function ChannelsSection() {
                       : "No allowlist";
                   return [
                     uiText(platformLabel[ch().platform]),
+                    ch().accountId,
                     targetName,
                     allowText,
                     ch().lastError ? `⚠ ${ch().lastError}` : undefined,
@@ -436,23 +435,49 @@ export function ChannelsSection() {
                     value: p,
                     label: uiText(platformLabel[p]),
                   }))}
-                  onChange={(v) => platform.set(v as ChannelPlatform)}
+                  onChange={(v) => {
+                    if (platform() === v) return;
+                    platform.set(v as ChannelPlatform);
+                    accountId.set("");
+                    token.set("");
+                    sendersText.set("");
+                    baseUrl.set("");
+                    guilds.set(false);
+                    error.set("");
+                  }}
                 />
               </SetFormField>
             </View>
 
+            <If when={spec()}>
+              {(item) => (
+                <SetFormField label={item().accountLabel}>
+                  <SetInput
+                    testID="next-channel-account-input"
+                    label={item().accountLabel}
+                    value={accountId()}
+                    mono
+                    readonly={Boolean(editingId())}
+                    onChange={accountId.set}
+                  />
+                </SetFormField>
+              )}
+            </If>
             <SetFormField
-              label={
-                lang() === "zh"
-                  ? "Bot Token（编辑时留空不覆盖）"
-                  : "Bot Token (leave empty to keep existing)"
+              label={spec()?.secretLabel ?? "Bot Token"}
+              hint={
+                editingId()
+                  ? uiText("channelTokenSaved")
+                  : spec()
+                    ? uiText(platformText.tokenHint[platform()])
+                    : ""
               }
             >
               <SetInput
                 testID="next-channel-token-input"
-                label="Bot Token"
+                label={spec()?.secretLabel ?? "Bot Token"}
                 value={token()}
-                placeholder="123456:ABC-…"
+                placeholder={platform() === "telegram" ? "123456:ABC-…" : ""}
                 mono
                 masked
                 onChange={token.set}
@@ -495,12 +520,13 @@ export function ChannelsSection() {
                   ? "发送者白名单（ID，逗号分隔）"
                   : "Sender Allowlist (comma-separated IDs)"
               }
+              hint={spec() ? uiText(platformText.sendersHint[platform()]) : ""}
             >
               <SetInput
                 testID="next-channel-senders-input"
                 label="Sender Allowlist"
                 value={sendersText()}
-                placeholder="123456789"
+                placeholder={uiText(platformText.senderPlaceholder[platform()])}
                 mono
                 onChange={sendersText.set}
               />

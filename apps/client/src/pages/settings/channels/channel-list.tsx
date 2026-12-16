@@ -114,6 +114,7 @@ export function ChannelSettings(props: {
   const meta = (item: ChannelView) =>
     [
       uiText(platformLabel[item.platform]),
+      item.accountId,
       uiText("channelRowTarget", {
         target:
           item.target.kind === "group"
