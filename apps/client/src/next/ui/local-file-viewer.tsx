@@ -53,6 +53,7 @@ import {
   grow,
   monoFontFamily,
   nextElevation,
+  nextMonoFont,
   nextSansFont,
   row,
   textFaces,
@@ -682,7 +683,7 @@ function NextMarkdownPreview(props: {
     buildNextMarkdownStyles(
       c(),
       fontFamily(fonts().interface, nextSansFont),
-      monoFontFamily(fonts()),
+      monoFontFamily(fonts(), nextMonoFont),
       face,
       "small",
     ),

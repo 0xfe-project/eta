@@ -11,15 +11,16 @@ const wholeFiles = ["Regular", "Bold"].map(
 );
 
 /**
- * Registers the shipped face, AKR DWG SC NFM, before the app mounts. A native app reads its whole
- * files from the package. The web app downloads them, and the whole CJK face is about 7 MB a
- * weight, so it starts with the common-character cut (GB2312 level 1, Latin, punctuation, the
- * icons and every character of the app's own text: about 1.4 MB a weight); `completeAppFonts`
- * then brings the whole face. Each is a chunk of its own, whose fonts the web runtime downloads
- * with it, and which a native build already holds.
+ * Registers the shipped faces before the app mounts: AKR DWG SC NFM (for Legacy UI and fallback)
+ * plus the Next UI (Colorful) typography stack (`Plus Jakarta Sans`, `MiSans VF` common-character
+ * subset, `Commit Mono` via `./next`). On web, AKR DWG SC NFM starts with its common-character
+ * cut and `completeAppFonts` loads the whole files after the first frame.
  */
 export function loadAppFonts(): Promise<unknown> {
-  return platform.os === "web" ? import("./common") : import("./whole");
+  return Promise.all([
+    platform.os === "web" ? import("./common") : import("./whole"),
+    import("./next"),
+  ]);
 }
 
 /** How long after the first frame the web app waits to download the whole face, leaving the

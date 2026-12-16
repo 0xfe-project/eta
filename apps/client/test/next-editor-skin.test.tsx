@@ -99,7 +99,7 @@ test("NextComposer, NextTaskCommentBox, and NextInsertTrigger render Next UI ski
   await app.press("id:test-theme-light");
   await app.waitFor("text:MODE:next-chat SCHEME:light");
 
-  // Picking mention inserts NextMentionChip with Geist font stack.
+  // Picking mention inserts NextMentionChip with Plus Jakarta Sans font stack.
   await app.press("label:Mention Ada");
   await app.waitFor("id:next-mention-chip");
   expect(app.viewStyle("id:next-mention-chip")?.backgroundColor).toBe(
@@ -107,7 +107,7 @@ test("NextComposer, NextTaskCommentBox, and NextInsertTrigger render Next UI ski
   );
   expect(
     app.spanStyle("id:next-mention-chip >> text:/@Ada/").fontFamily,
-  ).toContain("Geist");
+  ).toContain("Plus Jakarta Sans");
 
   // #task popover also renders via NextSuggestionList.
   await app.type("id:next-composer-input", " #");
@@ -116,7 +116,7 @@ test("NextComposer, NextTaskCommentBox, and NextInsertTrigger render Next UI ski
   await app.keyboard.press("enter");
   await app.waitUntil(() => !app.shows("id:next-suggestion-popover"));
 
-  // Code block inside NextComposer uses Next recessed chrome + Geist font.
+  // Code block inside NextComposer uses Next recessed chrome + Plus Jakarta Sans header font.
   await app.keyboard.press("shift+enter");
   await app.type("id:next-composer-input", "```ts");
   await app.keyboard.press("enter");
@@ -127,7 +127,7 @@ test("NextComposer, NextTaskCommentBox, and NextInsertTrigger render Next UI ski
   );
   expect(
     app.spanStyle("id:eta-code-block-header >> text:ts").fontFamily,
-  ).toContain("Geist");
+  ).toContain("Plus Jakarta Sans");
 
   await app.press("id:test-theme-dark");
   await app.waitFor("text:MODE:next-chat SCHEME:dark");

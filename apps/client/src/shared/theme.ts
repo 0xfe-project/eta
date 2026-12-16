@@ -329,9 +329,11 @@ const defaultFont = `${dwg}, ${inter}, system-ui, sans-serif`;
 /** The fallback of every monospace surface: the shipped face, then the system's monospace. */
 const defaultMonoFont = `${dwg}, ui-monospace, monospace`;
 
-/** Swiss redesign typography stacks (Geist Sans / Geist Mono with shipped font fallbacks). */
-export const nextSansFont = `"Geist", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", ${inter}, system-ui, sans-serif`;
-export const nextMonoFont = `"Geist Mono", ui-monospace, SFMono-Regular, Menlo, ${dwg}, monospace`;
+/** Next UI (Colorful) typography stacks (Plus Jakarta Sans + MiSans VF + Commit Mono). */
+export const nextSansFont =
+  '"Plus Jakarta Sans", "MiSans VF", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif';
+export const nextMonoFont =
+  '"Commit Mono", "MiSans VF", ui-monospace, SFMono-Regular, Menlo, monospace';
 
 export const Fonts = context<() => { interface: string; mono: string }>(() => ({
   interface: "",
@@ -345,9 +347,12 @@ export function fontFamily(family: string, fallback = defaultFont) {
 
 /** A monospace surface's stack: the monospace font chosen in Appearance, then the interface font
  * (an empty monospace setting follows it, as Settings says and as the web app does), then
- * `defaultMonoFont`. */
-export function monoFontFamily(fonts: { interface: string; mono: string }) {
-  return fontFamily(fonts.mono, fontFamily(fonts.interface, defaultMonoFont));
+ * `fallback` (defaults to `defaultMonoFont`). */
+export function monoFontFamily(
+  fonts: { interface: string; mono: string },
+  fallback = defaultMonoFont,
+) {
+  return fontFamily(fonts.mono, fontFamily(fonts.interface, fallback));
 }
 
 export type Layout = "desktop" | "tablet" | "phone";

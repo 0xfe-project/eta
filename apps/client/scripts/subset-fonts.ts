@@ -24,6 +24,8 @@ import { brotliDecompressSync } from "node:zlib";
 const root = resolve(import.meta.dir, "..");
 const assets = join(root, "assets");
 const listFile = join(assets, "AKRDWGSCNFM-Common.txt");
+const misansListFile = join(assets, "MiSansVF-Common.txt");
+const misansCut = join(assets, "MiSansVF-Common.woff2");
 const weights = ["Regular", "Bold"] as const;
 const whole = (weight: string) => join(assets, `AKRDWGSCNFM-${weight}.woff2`);
 const cut = (weight: string) =>
@@ -152,6 +154,44 @@ function woff2Tables(data: Buffer): Map<string, Buffer> {
   return tables;
 }
 
+function sfntTables(data: Buffer): Map<string, Buffer> {
+  if (data.toString("latin1", 0, 4) === "wOF2") return woff2Tables(data);
+  const count = data.readUInt16BE(4);
+  const tables = new Map<string, Buffer>();
+  for (let i = 0; i < count; i++) {
+    const at = 12 + i * 16;
+    const tag = data.toString("latin1", at, at + 4);
+    const offset = data.readUInt32BE(at + 8);
+    const length = data.readUInt32BE(at + 12);
+    tables.set(tag, data.subarray(offset, offset + length));
+  }
+  return tables;
+}
+
+function fvarAxes(
+  fvar: Buffer,
+): { tag: string; min: number; defaultValue: number; max: number }[] {
+  const axesArrayOffset = fvar.readUInt16BE(4);
+  const axisCount = fvar.readUInt16BE(8);
+  const axisSize = fvar.readUInt16BE(10);
+  const axes: {
+    tag: string;
+    min: number;
+    defaultValue: number;
+    max: number;
+  }[] = [];
+  for (let i = 0; i < axisCount; i++) {
+    const at = axesArrayOffset + i * axisSize;
+    axes.push({
+      tag: fvar.toString("latin1", at, at + 4),
+      min: fvar.readInt32BE(at + 4) / 65_536,
+      defaultValue: fvar.readInt32BE(at + 8) / 65_536,
+      max: fvar.readInt32BE(at + 12) / 65_536,
+    });
+  }
+  return axes;
+}
+
 /** The characters a font maps to a glyph, from its Unicode `cmap` subtables. */
 function characters(cmap: Buffer): Set<number> {
   const result = new Set<number>();
@@ -260,12 +300,11 @@ function ranges(codes: Set<number>): string[] {
   return lines;
 }
 
-function parseRanges(lines: string[]): Set<number> {
+function parseRanges(lines: string[], file = listFile): Set<number> {
   const result = new Set<number>();
   for (const line of lines) {
     const match = /^U\+([0-9A-F]+)(?:-([0-9A-F]+))?$/.exec(line);
-    if (!match)
-      throw new Error(`${relative(root, listFile)}: bad line ${line}`);
+    if (!match) throw new Error(`${relative(root, file)}: bad line ${line}`);
     const start = Number.parseInt(match[1]!, 16);
     const end = match[2] ? Number.parseInt(match[2], 16) : start;
     for (let code = start; code <= end; code++) result.add(code);
@@ -302,20 +341,82 @@ function header(digests: Record<string, string>) {
   ];
 }
 
-function readList() {
-  const lines = readFileSync(listFile, "utf8").split("\n").filter(Boolean);
+function readList(file = listFile) {
+  const lines = readFileSync(file, "utf8").split("\n").filter(Boolean);
   const digests = Object.fromEntries(
     lines
       .filter((line) => line.startsWith("# sha256 "))
       .map((line) => {
-        const [, , file, digest] = line.split(" ");
-        return [file!, digest!];
+        const [, , entry, digest] = line.split(" ");
+        return [entry!, digest!];
       }),
   );
   return {
     digests,
-    codes: parseRanges(lines.filter((line) => !line.startsWith("#"))),
+    codes: parseRanges(
+      lines.filter((line) => !line.startsWith("#")),
+      file,
+    ),
   };
+}
+
+function misansHeader(digests: Record<string, string>) {
+  return [
+    "# The characters of the common-character cut of MiSans VF (MiSansVF-Common.woff2, Version 4.009):",
+    "# non-ideographs (Latin, punctuation, CJK symbols & fullwidth forms) plus GB2312 level 1",
+    "# and every ideograph used across src/ (including src/i18n/) and App.tsx, preserving wght 150-700.",
+    "# Written by `bun scripts/subset-fonts.ts --misans <MiSansVF.ttf>`, checked by `--check`.",
+    `# Cut with ${FONTTOOLS}, ${BROTLI}: pyftsubset ${PYFTSUBSET_OPTIONS.join(" ")}`,
+    ...Object.entries(digests).map(
+      ([file, digest]) => `# sha256 ${file} ${digest}`,
+    ),
+  ];
+}
+
+function checkMisans(): string[] {
+  const problems: string[] = [];
+  if (!existsSync(misansListFile)) {
+    problems.push(`${relative(root, misansListFile)} is missing`);
+    return problems;
+  }
+  if (!existsSync(misansCut)) {
+    problems.push(`${relative(root, misansCut)} is missing`);
+    return problems;
+  }
+  const list = readList(misansListFile);
+  const cutName = relative(root, misansCut);
+  if (list.digests[cutName] !== sha256(misansCut))
+    problems.push(`${cutName} is not the file the list was cut with`);
+  const required = [...gb2312Level1(), ...appIdeographs()];
+  const missingFromList = required.filter((code) => !list.codes.has(code));
+  if (missingFromList.length)
+    problems.push(
+      `${relative(root, misansListFile)} is missing required characters: ${missingFromList
+        .slice(0, 20)
+        .map((c) => String.fromCodePoint(c))
+        .join("")}`,
+    );
+  const tables = woff2Tables(readFileSync(misansCut));
+  const has = characters(tables.get("cmap")!);
+  if (
+    has.size !== list.codes.size ||
+    [...list.codes].some((code) => !has.has(code))
+  )
+    problems.push(
+      `${cutName} does not hold exactly ${relative(root, misansListFile)}'s characters`,
+    );
+  const id = identity(tables);
+  if (!id.names.includes("1/409=MiSans VF") || id.weight !== 400)
+    problems.push(`${cutName} lost its MiSans VF family name or weight 400`);
+  const fvar = tables.get("fvar");
+  const wght = fvar
+    ? fvarAxes(fvar).find((axis) => axis.tag === "wght")
+    : undefined;
+  if (!wght || wght.min !== 150 || wght.max !== 700)
+    problems.push(
+      `${cutName} must preserve variable axis wght 150..700 (got ${wght ? `${wght.min}..${wght.max}` : "none"})`,
+    );
+  return problems;
 }
 
 function check(): string[] {
@@ -343,10 +444,9 @@ function check(): string[] {
     const source = woff2Tables(readFileSync(whole(weight)));
     const subset = woff2Tables(readFileSync(cut(weight)));
     const has = characters(subset.get("cmap")!);
+    const sourceCharacters = characters(source.get("cmap")!);
     const want = new Set(
-      [...list.codes].filter((code) =>
-        characters(source.get("cmap")!).has(code),
-      ),
+      [...list.codes].filter((code) => sourceCharacters.has(code)),
     );
     if (has.size !== want.size || [...want].some((code) => !has.has(code)))
       problems.push(
@@ -357,7 +457,50 @@ function check(): string[] {
         `${relative(root, cut(weight))} is not named and weighted as its whole face`,
       );
   }
+  problems.push(...checkMisans());
   return problems;
+}
+
+function generateMisans(sourcePath: string) {
+  const resolvedSource = resolve(sourcePath);
+  if (!existsSync(resolvedSource))
+    throw new Error(`MiSans source not found: ${resolvedSource}`);
+  const all = characters(sfntTables(readFileSync(resolvedSource)).get("cmap")!);
+  const codes = new Set<number>();
+  for (const code of all) if (!ideograph(code)) codes.add(code);
+  for (const code of [...gb2312Level1(), ...appIdeographs()])
+    if (all.has(code)) codes.add(code);
+  writeFileSync(misansListFile, `${ranges(codes).join("\n")}\n`);
+  const result = spawnSync(
+    "uvx",
+    [
+      "--isolated",
+      "--with",
+      BROTLI,
+      "--from",
+      FONTTOOLS,
+      "pyftsubset",
+      resolvedSource,
+      `--unicodes-file=${misansListFile}`,
+      ...PYFTSUBSET_OPTIONS,
+      `--output-file=${misansCut}`,
+    ],
+    { stdio: "inherit", env: { ...process.env, SOURCE_DATE_EPOCH: "0" } },
+  );
+  if (result.error) throw result.error;
+  if (result.status !== 0)
+    throw new Error(`pyftsubset exited with status ${result.status}`);
+  const digests: Record<string, string> = {
+    "upstream/MiSansVF.ttf": sha256(resolvedSource),
+    [relative(root, misansCut)]: sha256(misansCut),
+  };
+  writeFileSync(
+    misansListFile,
+    `${[...misansHeader(digests), ...ranges(codes)].join("\n")}\n`,
+  );
+  console.log(
+    `MiSans VF: ${codes.size} characters -> ${relative(root, misansCut)}`,
+  );
 }
 
 function generate() {
@@ -395,6 +538,23 @@ function generate() {
   console.log(`${codes.size} characters; cut ${weights.join(", ")}`);
 }
 
+function misansArg(argv: string[]): string | undefined {
+  const idx = argv.findIndex(
+    (arg) => arg === "--misans" || arg.startsWith("--misans="),
+  );
+  if (idx === -1) return undefined;
+  const arg = argv[idx]!;
+  const value = arg.startsWith("--misans=")
+    ? arg.slice("--misans=".length)
+    : argv[idx + 1];
+  if (!value)
+    throw new Error(
+      "Usage: bun scripts/subset-fonts.ts --misans <MiSansVF.ttf>",
+    );
+  return value;
+}
+
+const misansSource = misansArg(process.argv.slice(2));
 if (process.argv.includes("--check")) {
   const problems = check();
   if (problems.length) {
@@ -404,6 +564,8 @@ if (process.argv.includes("--check")) {
     );
     process.exit(1);
   }
+} else if (misansSource) {
+  generateMisans(misansSource);
 } else {
   generate();
 }

@@ -15,6 +15,7 @@ import {
   Fonts,
   monoFontFamily,
   nextElevation,
+  nextMonoFont,
   row,
   textFaces,
   textStyle,
@@ -641,7 +642,8 @@ export function SetInput(props: {
   const c = colors();
   const type = textFaces();
   const fonts = Fonts();
-  const font = () => (props.mono ? monoFontFamily(fonts()) : undefined);
+  const font = () =>
+    props.mono ? monoFontFamily(fonts(), nextMonoFont) : undefined;
 
   return (
     <Input
