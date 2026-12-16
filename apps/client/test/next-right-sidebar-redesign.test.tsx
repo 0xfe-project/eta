@@ -105,6 +105,9 @@ test("Artifacts tab aligns to 12px rail and toggles dismissible active filter su
   await app.waitFor("id:next-artifacts-filter-dot");
   await app.waitFor("id:next-artifacts-active-filters");
 
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("id:next-artifacts-task-only-toggle"));
+
   await app.press("id:next-artifacts-reset-btn");
   await app.waitFor("id:next-artifact-row-art-3");
 });

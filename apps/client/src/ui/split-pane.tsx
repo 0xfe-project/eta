@@ -80,6 +80,8 @@ export function PaneHandle(props: { pane: Pane }) {
       },
       repeat: false,
       defaultPrevented: false,
+      timestamp: 0,
+      cancelled: false,
     });
   };
   effect(() => {

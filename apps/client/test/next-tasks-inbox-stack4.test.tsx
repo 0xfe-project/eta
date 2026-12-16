@@ -18,6 +18,7 @@ test("NextTasksPage supports Plan DAG view, Board drag-and-drop -> TaskRunConfir
     width: 1280,
     height: 800,
     locale: "en-US",
+    platform: "macos",
   });
 
   await app.press("id:next-nav-tasks");

@@ -340,7 +340,7 @@ jobs:
             ~/.cargo/git/db
             apps/client/.nsh/platforms/harmonyos/target
             apps/client/.nsh/harmonyos/runner/target
-          key: harmonyos-client-rust-${{ hashFiles('apps/client/harmonyos.nsh.lock') }}
+          key: harmonyos-client-rust-${{ hashFiles('.nsh_version', 'apps/client/harmonyos.nsh.lock', 'apps/client/harmonyos-runner.Cargo.lock') }}
           restore-keys: |
             harmonyos-client-rust-
 

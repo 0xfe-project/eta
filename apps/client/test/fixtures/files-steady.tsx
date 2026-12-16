@@ -5,7 +5,7 @@ import type {
   ProjectView,
 } from "@eta/client-contracts";
 import type { Layout } from "../../src/components";
-import { mount, signal, Text, View, windowSize } from "nsh";
+import { host as nshHost, mount, signal, Text, View, windowSize } from "nsh";
 import { Conversation } from "../../src/pages/chat/conversation";
 import { createHost, Host } from "../../src/services/host";
 
@@ -104,6 +104,7 @@ function mountSteady() {
         },
       }));
     }
+    nshHost.on("push-state", push);
     host.state.update((state) => ({
       ...state,
       status: "open",

@@ -155,9 +155,11 @@ describe("nsh-client argument resolution", () => {
     };
 
     expect(turbo.tasks.test.passThroughEnv).toContain("CI");
+    expect(turbo.tasks.typecheck.inputs).toContain("$TURBO_ROOT$/.nsh_version");
     expect(turbo.tasks.typecheck.inputs).toContain(
       "$TURBO_ROOT$/scripts/nsh-client-args.ts",
     );
+    expect(turbo.tasks.test.inputs).toContain("$TURBO_ROOT$/.nsh_version");
     expect(turbo.tasks.test.inputs).toContain(
       "$TURBO_ROOT$/scripts/nsh-client-args.ts",
     );
@@ -170,13 +172,13 @@ describe("nsh-client HarmonyOS Cargo.lock seeding and guard", () => {
     expect(existsSync(lockPath)).toBe(true);
     const lockText = readFileSync(lockPath, "utf8");
     expect(cargoLockVersionsOf(lockText, "nsh-platform-harmonyos")).toEqual([
-      "0.8.1",
+      "0.9.0",
     ]);
     expect(cargoLockVersionsOf(lockText, "ohos-arkui-binding")).toEqual([
-      "0.6.7",
+      "0.6.8",
     ]);
     expect(cargoLockVersionsOf(lockText, "ohos-xcomponent-binding")).toEqual([
-      "0.6.3",
+      "0.7.0",
     ]);
     expect(() => assertUniqueHarmonyosCargoCrates(lockText)).not.toThrow();
   });

@@ -41,6 +41,7 @@ export function EtavatarFace(props: EtavatarFaceProps) {
 
   const renderNative = (frozen: boolean) => (
     <NativeAvatar
+      mode="2d"
       preset={decoded().shape}
       color={decoded().color}
       state={props.state ?? "idle"}

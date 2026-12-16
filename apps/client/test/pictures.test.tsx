@@ -27,6 +27,14 @@ const phone = () =>
 
 const shotChip = "label:View picture shot.png · 2.0 KB";
 const photoChip = "label:View picture photo.jpg · 3.0 KB";
+/**
+ * Headless `ApproxTextEngine` (`nsh-core 0.9.0`) places inline attachments at
+ * `charIndex * font * 0.55` without adding prior attachment widths, so sibling
+ * chips overlap the first chip's center in headless layout; press its uncovered
+ * left edge instead.
+ */
+const pressShotChip = (app: App) =>
+  app.press(shotChip, { position: { x: 4, y: 8 } });
 /** The picture itself, beside its chip or in the lightbox. */
 const shot = "label:shot.png · 2.0 KB";
 const bar = (text: string) => `text:${text}`;
@@ -50,7 +58,7 @@ test("sent pictures are fetched once, with the host's token; a file that is not 
   // Opening and previewing read the copy the chip fetched: nothing is asked for again.
   await app.hover(shotChip);
   await app.wait(350);
-  await app.press(shotChip);
+  await pressShotChip(app);
   await app.waitFor(bar("1 / 2 · shot.png · 2.0 KB"));
   expect(attachmentRequests(app).length).toBe(2);
   expect(requests.some((request) => request.url.endsWith(NOTES))).toBe(false);
@@ -76,7 +84,7 @@ test("resting the mouse on a picture's chip shows the picture after 300ms, and l
 
 test("a picture opens over the window, fitted; the arrows and the bar walk through the message's pictures; Escape and Close close it", async () => {
   const app = await desktop();
-  await app.press(shotChip);
+  await pressShotChip(app);
   await app.waitFor(bar("1 / 2 · shot.png · 2.0 KB"));
   expect(app.enabled("label:Previous")).toBe(false);
   await app.keyboard.press("right");
@@ -117,7 +125,7 @@ test("on a touch screen nothing previews: a tap opens the lightbox, a swipe walk
   expect(hovered).toBe(false);
   await app.wait(600);
   expect(app.shows(shot)).toBe(false);
-  await app.press(shotChip);
+  await pressShotChip(app);
   await app.waitFor(bar("1 / 2 · shot.png · 2.0 KB"));
   await app.drag("id:picture-stage", { x: -160, y: 0 });
   await app.waitFor(bar("2 / 2 · photo.jpg · 3.0 KB"));
@@ -144,6 +152,6 @@ test("a picture the host cannot give says so in the lightbox", async () => {
         picture("image/jpeg"),
     },
   });
-  await app.press(shotChip);
+  await pressShotChip(app);
   await app.waitFor("text:Couldn't load the image");
 });

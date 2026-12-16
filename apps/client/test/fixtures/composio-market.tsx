@@ -3,7 +3,7 @@ import type {
   MarketCatalog,
   MarketSourceCatalog,
 } from "@eta/client-contracts";
-import { mount, signal, View } from "nsh";
+import { host as nshHost, mount, signal, View } from "nsh";
 import { Button, Label } from "../../src/components";
 import { Market } from "../../src/pages/plugins/market";
 import { createHost, Host } from "../../src/services/host";
@@ -73,6 +73,7 @@ export function openMarket(
     const log = signal<string[]>([]);
     const polls = signal(0);
     const shown = signal(true);
+    if (options.leavable) nshHost.on("leave", () => shown.set(false));
     let linked = false;
     let since = 0;
     let gone = false;

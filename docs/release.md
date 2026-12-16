@@ -74,7 +74,7 @@ The host is a single file containing the page, database migrations and CLIProxyA
 
 `bun apps/eta/scripts/build-host.ts` on its own builds a host no release knows: it builds the daemons too and lays them out in `daemon/` beside the executable, where that host serves them from.
 
-Build the same file locally with `bun run --cwd apps/client package:web && bun apps/eta/scripts/build-host.ts`; the artifact is in `apps/eta/out/host/`. The web build compiles the nshms' wasm glue with the `wasm-bindgen` CLI of the version `nsh package` names (0.2.129 for the pinned v0.8.0): `cargo install wasm-bindgen-cli --version <version> --locked` installs it, and `NSH_WASM_BINDGEN` points at one elsewhere than on `PATH`. CI installs nothing by hand: the release, nightly and host-upgrade-e2e jobs pass that version to `./.github/actions/setup-nsh` as its `wasm-bindgen` input, which downloads the prebuilt archive for the runner's platform, checks its `.sha256sum`, and exports `NSH_WASM_BINDGEN`.
+Build the same file locally with `bun run --cwd apps/client package:web && bun apps/eta/scripts/build-host.ts`; the artifact is in `apps/eta/out/host/`. The web build compiles the nshms' wasm glue with the `wasm-bindgen` CLI of the version `nsh package` names (0.2.129 for the pinned `0.9.0`): `cargo install wasm-bindgen-cli --version <version> --locked` installs it, and `NSH_WASM_BINDGEN` points at one elsewhere than on `PATH`. CI installs nothing by hand: the release, nightly and host-upgrade-e2e jobs pass that version to `./.github/actions/setup-nsh` as its `wasm-bindgen` input, which downloads the prebuilt archive for the runner's platform, checks its `.sha256sum`, and exports `NSH_WASM_BINDGEN`.
 
 The CLIProxyAPI bundled in the host depends on the machine that builds it, so each platform must be built on its own runner. Adding a platform means adding a row to the `build` matrix; verify that the platform compiles first. There is no `darwin-x64` and no Windows daemon (it is not in the platform table in `apps/daemon/scripts/build.ts`).
 
@@ -85,7 +85,7 @@ git tag desktop-v0.2.0 origin/main
 git push origin desktop-v0.2.0
 ```
 
-The `desktop-v*` workflow packages `apps/client` with the Native Shell release pinned in `.github/actions/setup-nsh/action.yml` (`v0.8.0`). It strips `desktop-v` from the tag and passes the result as the app version. A suffix marks a prerelease. The host release keeps GitHub's Latest label.
+The `desktop-v*` workflow packages `apps/client` with the Native Shell release pinned in `.nsh_version` (`0.9.0`, installed by `.github/actions/setup-nsh/action.yml`). It strips `desktop-v` from the tag and passes the result as the app version. A suffix marks a prerelease. The host release keeps GitHub's Latest label.
 
 The workflow opens a draft, runs CI and builds on each target's own runner. It checks that every desktop package includes the local host launcher, then publishes the draft with `SHA256SUMS`.
 
@@ -160,7 +160,7 @@ macOS checks the new app's code signature before swapping it in (`codesign --ver
 
 ### Local packages and store uploads
 
-Install the Native Shell release that CI pins (`v0.8.0`, or point `ETA_NSH` at that binary — `scripts/nsh-client.ts` runs `ETA_NSH ?? "nsh"`), then package for your desktop from the repository root.
+Install the Native Shell release pinned in `.nsh_version` (`0.9.0`, e.g. via `nshvm use` or by pointing `ETA_NSH` at that binary — `scripts/nsh-client.ts` runs `ETA_NSH ?? "nsh"`), then package for your desktop from the repository root.
 
 ```sh
 bun run client:package --target macos --out dist/macos

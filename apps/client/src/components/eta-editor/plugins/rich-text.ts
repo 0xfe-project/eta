@@ -134,7 +134,8 @@ function proseEditor(theme: TextTheme) {
     classes: {
       taskCheckbox: `checked:bg-[${theme.colors.ink}] checked:border-[${theme.colors.ink}]`,
     },
-    listMarker: { color: theme.colors.muted },
+    bulletMarker: { color: theme.colors.muted },
+    orderedMarker: { color: theme.colors.muted },
     taskCheckbox: {
       width: icon.md,
       height: icon.md,

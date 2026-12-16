@@ -3,7 +3,11 @@ import { expect, open, test } from "nsh/test";
 const fixture = "./fixtures/next-popover-select.tsx";
 
 test("NextPopover opens out of flow, does not shift sibling, toggles on trigger, and dismisses on Escape", async () => {
-  const app = await open(fixture, { width: 640, height: 520 });
+  const app = await open(fixture, {
+    width: 640,
+    height: 520,
+    platform: "macos",
+  });
 
   const siblingBefore = app.layout("id:popover-sibling");
   expect(siblingBefore).not.toBeNull();

@@ -8,7 +8,7 @@ import type {
   ViewCore,
   ViewMessageRow,
 } from "@eta/client-contracts";
-import { mount, signal, Text, View } from "nsh";
+import { host as nshHost, mount, signal, Text, View } from "nsh";
 import { EtaQueryProvider } from "../../src/api/eta-query";
 import { NextTasksTab } from "../../src/next/pages/chat/tasks-tab";
 import { NextTaskDetailPane } from "../../src/next/pages/tasks/task-detail-pane";
@@ -516,6 +516,10 @@ function Fixture() {
       };
     });
   }
+
+  nshHost.on("finish-loading", finishLoadingTranscript);
+  nshHost.on("append-stream", appendStream);
+  nshHost.on("promote-queued", promoteQueuedRun);
 
   return (
     <Host.Provider value={host}>

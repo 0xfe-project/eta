@@ -1,5 +1,5 @@
 import type { AgentView, MemberView, MessageView } from "@eta/client-contracts";
-import { mount, signal, Text, View } from "nsh";
+import { host as nshHost, mount, signal, Text, View } from "nsh";
 import { NextMessageStream } from "../../src/next/pages/chat/message-stream";
 import { createHost, Host } from "../../src/services/host";
 import { grow, palette, Palette } from "../../src/shared/theme";
@@ -9,6 +9,7 @@ const now = Date.now();
 function Fixture() {
   const host = createHost();
   const failNext = signal(false);
+  nshHost.on("fail-next", () => failNext.set(true));
   const sentCalls = signal<
     {
       conversationId: string;

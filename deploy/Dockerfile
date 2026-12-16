@@ -18,20 +18,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
 RUN curl -fsSL --retry 3 https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path \
     --target wasm32-unknown-unknown
-# nsh 0.8 names the wasm-bindgen CLI its web runtime links (0.2.129): the nshms' glue is built with it.
+# nsh 0.9 names the wasm-bindgen CLI its web runtime links (0.2.129): the nshms' glue is built with it.
 # That must be the wasm-bindgen crate the pinned nsh-extra resolves, or nsh refuses the build. The CI
 # jobs take the same version from the prebuilt archive in .github/actions/setup-nsh: move both together.
 RUN cargo install wasm-bindgen-cli --version 0.2.129 --locked
-# The nsh .github/actions/setup-nsh pins.
+# The nsh version pinned in .nsh_version (also read by .github/actions/setup-nsh).
+COPY .nsh_version /tmp/.nsh_version
 RUN case "${TARGETARCH:-amd64}" in amd64) arch=x86_64 ;; arm64) arch=arm64 ;; *) exit 1 ;; esac \
+  && nsh_version="$(tr -d '[:space:]' < /tmp/.nsh_version)" \
+  && nsh_version="${nsh_version#v}" \
   && archive="nsh-linux-$arch.tar.gz" \
-  && url="https://github.com/longbridge/nsh/releases/download/v0.8.0/$archive" \
+  && url="https://github.com/longbridge/nsh/releases/download/v$nsh_version/$archive" \
   && curl -fsSL --retry 3 "$url" -o "/tmp/$archive" \
   && curl -fsSL --retry 3 "$url.sha256" -o /tmp/nsh-checksum \
   && cd /tmp \
   && printf '%s  %s\n' "$(awk 'NR == 1 { print $1 }' nsh-checksum)" "$archive" | sha256sum -c - \
   && tar -xzf "$archive" \
-  && test -x /tmp/nsh/bin/nsh
+  && test -x /tmp/nsh/bin/nsh \
+  && rm -f /tmp/.nsh_version "/tmp/$archive" /tmp/nsh-checksum
 ENV PATH=/tmp/nsh/bin:$PATH
 COPY . .
 RUN bun install --frozen-lockfile --ignore-scripts
