@@ -13,80 +13,80 @@ const dwg = "AKR DWG SC NFM";
 
 export const light = {
   canvas: "#ffffff",
-  surface: "#fafafa",
-  selected: "#f2f2f2",
+  surface: "#f6f6f7",
+  selected: "#ededef",
   /** The line of a focused or chosen thing: the box being typed in, the selected chip. Never a
    * resting line (that is `border`). */
-  ink: "#111111",
-  muted: "#6e6e6e",
-  mutedInk: "#505050",
-  faint: "#8c8c8c",
+  ink: "#121214",
+  muted: "#5f5f66",
+  mutedInk: "#45454a",
+  faint: "#6e6e76",
   /** The resting line of a container: a box, a row, a chip. One line round the surfaces of a group,
    * so they read as one column and not as unrelated boxes. */
-  border: "#e5e5e5",
+  border: "#e3e3e6",
   /** The line of a hovered container, or of a small control (a checkbox square, an icon button).
    * Never a resting container's line: one step darker at rest makes that box the odd one out of
    * its group. */
-  strong: "#cccccc",
-  button: "#171717",
+  strong: "#c8c8ce",
+  button: "#161618",
   buttonInk: "#ffffff",
-  blue: "#006cb5",
-  blueFill: "#e0eff8",
-  green: "#008035",
-  greenFill: "#e8f2eb",
+  blue: "#0969da",
+  blueFill: "#e8f3ff",
+  green: "#0a7a3e",
+  greenFill: "#e6f6ec",
   /** The design's state-warning: a warning's border, mark or line of text. */
-  warning: "#a46700",
+  warning: "#9a5b00",
   /** The design's state-warning-ink: text on or beside a warning. */
-  warningInk: "#955a00",
+  warningInk: "#824b00",
   /** The ground of a warning (a status chip, a draft that lost its connection). */
-  warningFill: "#f7efdf",
+  warningFill: "#fef4e0",
   /** The border of a warning bar (state-warning at 40%). */
-  warningLine: "#c3700066",
-  red: "#c61623",
-  redFill: "#fce9eb",
+  warningLine: "#b46d0066",
+  red: "#c81e2c",
+  redFill: "#fdecee",
   /** The design's --color-ring: the keyboard focus ring. */
-  ring: "#737373",
+  ring: "#6e6e76",
   /** A row's ground between `canvas` and `selected`: hovered or pressed in a list. */
-  selectedSoft: "#f2f2f280",
+  selectedSoft: "#ededef99",
   /** The design's --color-overlay: the foreground at 3%, a faint wash over a part. */
-  overlay: "#11111108",
+  overlay: "#12121408",
   /** The scrim of a desktop dialog (12%). */
-  scrim: "#0000001e",
+  scrim: "#0c0c0d1f",
   /** The foreground at 16%: the scrim of phone sheets, tablet drawers and
    * tablet dialogs. Desktop dialogs use `scrim`. */
-  sheetScrim: "#11111129",
+  sheetScrim: "#12121429",
   /** The design's --color-highlight: what a search matched, marked. */
-  highlight: "#fae8a2",
+  highlight: "#fce99f",
 };
 
 const dark: typeof light = {
-  canvas: "#0a0a0a",
-  surface: "#090909",
-  selected: "#161616",
-  ink: "#fafafa",
-  muted: "#a3a3a3",
-  mutedInk: "#c5c5c5",
-  faint: "#777777",
-  border: "#292929",
-  strong: "#4a4a4a",
-  button: "#f5f5f5",
-  buttonInk: "#101010",
-  blue: "#65b7f0",
-  blueFill: "#132a3b",
-  green: "#52bb81",
-  greenFill: "#16291e",
-  warning: "#e0aa53",
-  warningInk: "#de9300",
-  warningFill: "#302618",
-  warningLine: "#de930066",
-  red: "#ff6874",
-  redFill: "#3a1d21",
-  ring: "#a1a1a1",
-  selectedSoft: "#16161680",
-  overlay: "#fafafa08",
-  scrim: "#00000048",
-  sheetScrim: "#0a0a0a99",
-  highlight: "#635418",
+  canvas: "#0c0c0d",
+  surface: "#151517",
+  selected: "#222226",
+  ink: "#f5f5f7",
+  muted: "#9e9ea6",
+  mutedInk: "#ccccd1",
+  faint: "#87878f",
+  border: "#2a2a2e",
+  strong: "#52525a",
+  button: "#f5f5f7",
+  buttonInk: "#0e0e10",
+  blue: "#6cb6ff",
+  blueFill: "#132942",
+  green: "#56d388",
+  greenFill: "#132c1f",
+  warning: "#eab354",
+  warningInk: "#f2c16b",
+  warningFill: "#2e2313",
+  warningLine: "#eab35466",
+  red: "#ff7b86",
+  redFill: "#381a21",
+  ring: "#9e9ea6",
+  selectedSoft: "#22222699",
+  overlay: "#f5f5f708",
+  scrim: "#00000052",
+  sheetScrim: "#050506a6",
+  highlight: "#5e4d16",
 };
 
 export const Palette = context<() => typeof light>(() => light);
@@ -230,21 +230,21 @@ export function nextElevation(c: typeof light): NextElevation {
     };
   }
 
-  const isDefaultDark = c.canvas.toLowerCase() === "#0a0a0a";
+  const isDefaultDark = c.canvas.toLowerCase() === "#0c0c0d";
   const shadow = nextShadow.dark;
-  const recessed = isDefaultDark ? "#111114" : mixHex(c.ink, c.canvas, 0.05);
-  const card = isDefaultDark ? "#17171b" : mixHex(c.ink, c.canvas, 0.09);
-  const cardHover = isDefaultDark ? "#1f1f26" : mixHex(c.ink, c.canvas, 0.14);
-  const cardActive = isDefaultDark ? "#25252d" : mixHex(c.ink, c.canvas, 0.18);
-  const popover = isDefaultDark ? "#1c1c22" : mixHex(c.ink, c.canvas, 0.12);
-  const input = isDefaultDark ? "#131317" : mixHex(c.ink, c.canvas, 0.06);
-  const cardBorder = isDefaultDark ? "#2a2a32" : c.border;
-  const cardBorderHover = isDefaultDark ? "#3c3c48" : c.strong;
+  const recessed = isDefaultDark ? "#131315" : mixHex(c.ink, c.canvas, 0.05);
+  const card = isDefaultDark ? "#1b1b1e" : mixHex(c.ink, c.canvas, 0.09);
+  const cardHover = isDefaultDark ? "#252529" : mixHex(c.ink, c.canvas, 0.14);
+  const cardActive = isDefaultDark ? "#2d2d32" : mixHex(c.ink, c.canvas, 0.18);
+  const popover = isDefaultDark ? "#212125" : mixHex(c.ink, c.canvas, 0.12);
+  const input = isDefaultDark ? "#151517" : mixHex(c.ink, c.canvas, 0.06);
+  const cardBorder = isDefaultDark ? "#333338" : c.border;
+  const cardBorderHover = isDefaultDark ? "#47474e" : c.strong;
   const surfaceBorder = isDefaultDark
-    ? "#202027"
+    ? "#252529"
     : mixHex(c.border, c.canvas, 0.65);
-  const popoverBorder = isDefaultDark ? "#32323c" : c.strong;
-  const railBorder = isDefaultDark ? "#1e1e24" : c.border;
+  const popoverBorder = isDefaultDark ? "#3c3c42" : c.strong;
+  const railBorder = isDefaultDark ? "#212124" : c.border;
 
   return {
     isDark: true,
