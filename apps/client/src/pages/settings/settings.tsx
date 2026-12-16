@@ -8,7 +8,7 @@ import type { Layout } from "../../components";
 import type { HostAddress } from "../../services/host";
 import type { AppearanceProps } from "./appearance";
 import type { SettingsSection } from "./overview";
-import { effect, platform, signal, View } from "nsh";
+import { effect, signal, View } from "nsh";
 import { useSavedHosts } from "../../app/saved-hosts";
 import {
   Button,
@@ -544,11 +544,7 @@ export function Settings(
                 <If when={current() === "Appearance"}>
                   <Appearance
                     phone={phone()}
-                    showUiVersion={
-                      props.layout !== "phone" &&
-                      platform.os !== "ios" &&
-                      platform.os !== "android"
-                    }
+                    showUiVersion
                     theme={props.theme}
                     onTheme={props.onTheme}
                     paletteId={props.paletteId}

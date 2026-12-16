@@ -1,7 +1,8 @@
 import type { JSX, ViewStyle } from "nsh";
-import { cleanup, Overlay, signal, View } from "nsh";
+import { cleanup, Overlay, signal, View, windowSize } from "nsh";
 import { createDismissable } from "../../shared/dismissable";
 import { fade, fadeIn, fadeOut, motion, passing } from "../../shared/motion";
+import { NEXT_PHONE_WIDTH } from "../../shared/next-responsive";
 import { NotificationDepth } from "../../shared/notification-depth";
 import {
   colors,
@@ -24,6 +25,9 @@ import { NextScroll } from "./scroll";
 import { NextText } from "./text";
 
 const defaultModalWidth = 560;
+// design-value: phone modal leaves 8% breathing room vertically
+const phoneModalMaxHeight = "92%" as const;
+const desktopModalMaxHeight = "82%" as const;
 
 export function Modal(props: {
   title: string;
@@ -80,6 +84,7 @@ export function Modal(props: {
 
   const parentDepth = NotificationDepth();
   const modalDepth = () => parentDepth() + 1;
+  const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
 
   return (
     <>
@@ -91,7 +96,7 @@ export function Modal(props: {
               zIndex: layer.modal,
               alignItems: "center",
               justifyContent: "center",
-              padding: space[24],
+              padding: isPhone() ? space[8] : space[24],
             }}
           >
             <View
@@ -110,11 +115,15 @@ export function Modal(props: {
               style={{
                 width: props.width ?? defaultModalWidth,
                 maxWidth: "100%",
-                // design-value: concept v73 .modal-dialog max-height is 82vh
                 maxHeight:
-                  props.panelStyle?.height !== undefined ? "100%" : "82%",
+                  props.panelStyle?.height !== undefined
+                    ? "100%"
+                    : isPhone()
+                      ? phoneModalMaxHeight
+                      : desktopModalMaxHeight,
                 ...el().popoverStyle,
                 borderRadius: radius.lg,
+                borderCurve: "continuous",
                 overflow: "hidden",
                 ...props.panelStyle,
                 ...lift.style(),

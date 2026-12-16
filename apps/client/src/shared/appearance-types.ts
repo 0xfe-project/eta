@@ -29,19 +29,13 @@ export type UiVersion = "next" | "legacy";
 export type IconVariant = "colorful" | "duotone" | "mono";
 
 /**
- * Next UI supports non-phone desktop/tablet viewports (`>= 600px`) on non-mobile OS
- * (`os !== "ios" && os !== "android"`) when the user selected `"next"`.
- * Phone (`< 600px`) and mobile OS (`ios` / `android`) unconditionally render legacy `Workspace`.
+ * Next UI (Colorful) is available across desktop, web, tablet, and phone viewports
+ * whenever the user selects `"next"`.
  */
 export function isNextUiActive(params: {
   layout: Layout;
   os: string;
   uiVersion: UiVersion;
 }): boolean {
-  return (
-    params.layout !== "phone" &&
-    params.os !== "ios" &&
-    params.os !== "android" &&
-    params.uiVersion === "next"
-  );
+  return params.uiVersion === "next";
 }

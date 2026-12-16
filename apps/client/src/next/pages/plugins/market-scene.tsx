@@ -7,11 +7,20 @@ import type {
 } from "@eta/client-contracts";
 import type { MarketPreviewTarget } from "./market-preview-modal";
 import type { NextLogoAsk } from "./plugin-logo";
-import { cleanup, effect, lifecycle, signal, untracked, View } from "nsh";
+import {
+  cleanup,
+  effect,
+  lifecycle,
+  signal,
+  untracked,
+  View,
+  windowSize,
+} from "nsh";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { openExternalLink } from "../../../shared/browsers";
+import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import { settled } from "../../../shared/pending";
 import {
   buildMarketShelfItems,
@@ -54,6 +63,9 @@ import { NextPluginLogo, primeNextLogos } from "./plugin-logo";
 // design-value: concept v73 .mkt-col max-width is 1120px, 4-column shelf, 32px monogram logo
 const marketMaxWidth = 1120;
 const shelfColumns = 4;
+const tabletShelfBreakpoint = 960;
+const tabletShelfColumns = 2;
+const phoneShelfColumns = 1;
 const logoSize = 32;
 const initialLimit = 48;
 // design-value: confirmation modal width
@@ -331,11 +343,18 @@ export function MarketScene(props: {
   const updatedAt = () => oldestCatalogUpdate(props.catalog);
   const diagnostics = () => marketCatalogDiagnostics(props.catalog);
 
+  const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
+  const activeColumns = () =>
+    windowSize().width < NEXT_PHONE_WIDTH
+      ? phoneShelfColumns
+      : windowSize().width < tabletShelfBreakpoint
+        ? tabletShelfColumns
+        : shelfColumns;
   const allItems = () => buildMarketShelfItems(props.catalog);
   const filteredItems = () =>
     filterMarketShelfItems(allItems(), sourceFilter(), props.query);
   const visibleItems = () => filteredItems().slice(0, limit());
-  const rows = () => chunkRows(visibleItems(), shelfColumns);
+  const rows = () => chunkRows(visibleItems(), activeColumns());
 
   effect(() => {
     const items = visibleItems();
@@ -371,7 +390,7 @@ export function MarketScene(props: {
             width: "100%",
             maxWidth: marketMaxWidth,
             alignSelf: "center",
-            paddingHorizontal: space[24],
+            paddingHorizontal: isPhone() ? space[12] : space[24],
             paddingTop: space[12],
             paddingBottom: space[40],
             gap: space[16],
@@ -778,6 +797,7 @@ export function MarketScene(props: {
                               minWidth: 0,
                               ...nextElevation(c()).surfaceStyle,
                               borderRadius: radius.lg,
+                              borderCurve: "continuous",
                               padding: space[16],
                               justifyContent: "space-between",
                               gap: space[12],
@@ -963,9 +983,15 @@ export function MarketScene(props: {
                                     backgroundColor: c().selectedSoft,
                                   }}
                                   style={{
-                                    paddingVertical: space[2],
-                                    paddingHorizontal: space[8],
-                                    borderRadius: radius.md,
+                                    paddingVertical: isPhone()
+                                      ? space[4]
+                                      : space[2],
+                                    paddingHorizontal: isPhone()
+                                      ? space[12]
+                                      : space[8],
+                                    borderRadius: isPhone()
+                                      ? radius.pill
+                                      : radius.md,
                                     backgroundColor:
                                       compConnected() ||
                                       compAdded() ||
@@ -1022,7 +1048,10 @@ export function MarketScene(props: {
                     <Each
                       of={Array.from(
                         {
-                          length: Math.max(0, shelfColumns - rowItems().length),
+                          length: Math.max(
+                            0,
+                            activeColumns() - rowItems().length,
+                          ),
                         },
                         (_, i) => i,
                       )}

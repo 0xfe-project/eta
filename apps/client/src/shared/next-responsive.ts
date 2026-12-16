@@ -6,8 +6,10 @@
 
 export const NEXT_RIGHT_RAIL_AUTO_COLLAPSE_WIDTH = 1200;
 export const NEXT_LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH = 1080;
+export const NEXT_PHONE_WIDTH = 600;
 
 export interface NextResponsiveLayout {
+  phone: boolean;
   narrowRightRail: boolean;
   narrowLeftSidebar: boolean;
   sidebarCollapsed: boolean;
@@ -24,16 +26,22 @@ export function resolveNextResponsiveLayout(params: {
   narrowSidebarExpanded: boolean;
   narrowRightDrawerOpen: boolean;
 }): NextResponsiveLayout {
+  const phone = params.width < NEXT_PHONE_WIDTH;
   const narrowRightRail = params.width < NEXT_RIGHT_RAIL_AUTO_COLLAPSE_WIDTH;
   const narrowLeftSidebar =
     params.width < NEXT_LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH;
-  const sidebarCollapsed = narrowLeftSidebar
-    ? !params.narrowSidebarExpanded
-    : params.desktopSidebarCollapsed;
-  const rightSidebarInline = !narrowRightRail && params.desktopRightPanelOpen;
-  const rightSidebarDrawer = narrowRightRail && params.narrowRightDrawerOpen;
+  const sidebarCollapsed = phone
+    ? true
+    : narrowLeftSidebar
+      ? !params.narrowSidebarExpanded
+      : params.desktopSidebarCollapsed;
+  const rightSidebarInline =
+    !phone && !narrowRightRail && params.desktopRightPanelOpen;
+  const rightSidebarDrawer =
+    (phone || narrowRightRail) && params.narrowRightDrawerOpen;
   const rightSidebarVisible = rightSidebarInline || rightSidebarDrawer;
   return {
+    phone,
     narrowRightRail,
     narrowLeftSidebar,
     sidebarCollapsed,

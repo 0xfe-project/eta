@@ -79,6 +79,7 @@ import {
 import {
   ArtifactPreviewModal,
   KubaiIcon,
+  NextBottomSheet,
   NextSpinner,
   NextText,
 } from "../../ui";
@@ -109,6 +110,8 @@ export function NextChatPage(props: {
   chatWidth?: ChatWidth;
   dockedTaskId?: string;
   focusMessage?: ChatFocusTarget;
+  phone?: boolean;
+  onBack?: () => void;
   captainMode?: boolean;
   captainProblem?: unknown;
   onRetryCaptain?: () => void;
@@ -852,6 +855,9 @@ export function NextChatPage(props: {
                   : project()?.display || project()?.path
               }
               isCaptain={isCaptainConversation()}
+              memberIds={members().map((m) => m.agentId)}
+              phone={props.phone ?? responsive().phone}
+              onBack={props.onBack}
               rightSidebarOpen={responsive().rightSidebarVisible}
               onToggleRightSidebar={toggleRightSidebar}
             />
@@ -958,31 +964,45 @@ export function NextChatPage(props: {
         <If when={responsive().rightSidebarInline}>{renderRightSidebar()}</If>
 
         <If when={responsive().rightSidebarDrawer}>
-          <Overlay style={{ ...fill, zIndex: layer.modal }}>
-            <DrawerDismiss onDismiss={() => narrowRightDrawerOpen.set(false)} />
-            <View style={fill}>
-              <View
-                testID="next-right-sidebar-backdrop"
-                style={{ ...fill, backgroundColor: el().scrim }}
-                onPress={() => narrowRightDrawerOpen.set(false)}
-              />
-              <View
-                testID="next-right-sidebar-drawer"
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  right: 0,
-                  bottom: 0,
-                  width: drawerWidth(),
-                  ...el().popoverStyle,
-                  borderRadius: 0,
-                  overflow: "hidden",
-                }}
-              >
-                {renderRightSidebar(true)}
-              </View>
-            </View>
-          </Overlay>
+          <If
+            when={responsive().phone}
+            else={
+              <Overlay style={{ ...fill, zIndex: layer.modal }}>
+                <DrawerDismiss
+                  onDismiss={() => narrowRightDrawerOpen.set(false)}
+                />
+                <View style={fill}>
+                  <View
+                    testID="next-right-sidebar-backdrop"
+                    style={{ ...fill, backgroundColor: el().scrim }}
+                    onPress={() => narrowRightDrawerOpen.set(false)}
+                  />
+                  <View
+                    testID="next-right-sidebar-drawer"
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      right: 0,
+                      bottom: 0,
+                      width: drawerWidth(),
+                      ...el().popoverStyle,
+                      borderRadius: 0,
+                      overflow: "hidden",
+                    }}
+                  >
+                    {renderRightSidebar(true)}
+                  </View>
+                </View>
+              </Overlay>
+            }
+          >
+            <NextBottomSheet
+              testID="next-right-sidebar-sheet"
+              onClose={() => narrowRightDrawerOpen.set(false)}
+            >
+              {renderRightSidebar(true)}
+            </NextBottomSheet>
+          </If>
         </If>
 
         <If when={previewArtifact()}>

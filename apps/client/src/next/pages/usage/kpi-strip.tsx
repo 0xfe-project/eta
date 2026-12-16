@@ -1,6 +1,7 @@
 import type { UsageTotals, UsageWindow } from "@eta/client-contracts";
-import { View } from "nsh";
+import { View, windowSize } from "nsh";
 import { uiText } from "../../../i18n";
+import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import { colors, nextElevation, row } from "../../../shared/theme";
 import { radius, space, weight } from "../../../shared/tokens";
 import {
@@ -25,6 +26,7 @@ export function UsageKpiStrip(props: {
   priorTotals: UsageTotals | null;
 }) {
   const c = colors();
+  const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
   const metrics = () =>
     computeKpiMetrics(props.window, props.totals, props.priorTotals);
 
@@ -101,47 +103,57 @@ export function UsageKpiStrip(props: {
     },
   ];
 
+  const cardRows = () =>
+    isPhone() ? [cards().slice(0, 2), cards().slice(2, 4)] : [cards()];
+
   return (
-    <View
-      testID="next-usage-kpi-strip"
-      style={{ ...row, alignItems: "stretch", gap: space[12] }}
-    >
-      <Each of={cards()} key={(card) => card.key}>
-        {(card) => (
-          <View
-            style={{
-              flex: 1,
-              flexBasis: 0,
-              minWidth: 0,
-              ...nextElevation(c()).surfaceStyle,
-              borderRadius: radius.lg,
-              paddingVertical: space[12],
-              paddingHorizontal: space[16],
-              gap: space[4],
-            }}
-          >
-            <NextText variant="caption" tone="muted" weight={weight.medium}>
-              {card().label}
-            </NextText>
-            <NextText
-              variant="title"
-              weight={weight.strong}
-              mono
-              tabular
-              tracking="tight"
-              lines={1}
-            >
-              {card().value}
-            </NextText>
-            <NextText
-              variant="caption"
-              tone={card().subTone}
-              mono
-              tabular
-              lines={1}
-            >
-              {card().sub}
-            </NextText>
+    <View testID="next-usage-kpi-strip" style={{ gap: space[12] }}>
+      <Each of={cardRows()} key={(group) => group.map((g) => g.key).join("-")}>
+        {(group) => (
+          <View style={{ ...row, alignItems: "stretch", gap: space[12] }}>
+            <Each of={group()} key={(card) => card.key}>
+              {(card) => (
+                <View
+                  style={{
+                    flex: 1,
+                    flexBasis: 0,
+                    minWidth: 0,
+                    ...nextElevation(c()).surfaceStyle,
+                    borderRadius: radius.lg,
+                    paddingVertical: space[12],
+                    paddingHorizontal: isPhone() ? space[12] : space[16],
+                    gap: space[4],
+                  }}
+                >
+                  <NextText
+                    variant="caption"
+                    tone="muted"
+                    weight={weight.medium}
+                  >
+                    {card().label}
+                  </NextText>
+                  <NextText
+                    variant="title"
+                    weight={weight.strong}
+                    mono
+                    tabular
+                    tracking="tight"
+                    lines={1}
+                  >
+                    {card().value}
+                  </NextText>
+                  <NextText
+                    variant="caption"
+                    tone={card().subTone}
+                    mono
+                    tabular
+                    lines={1}
+                  >
+                    {card().sub}
+                  </NextText>
+                </View>
+              )}
+            </Each>
           </View>
         )}
       </Each>

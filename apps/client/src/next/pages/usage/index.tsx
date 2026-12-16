@@ -1,8 +1,17 @@
 import type { UsageChartMetric } from "../../../shared/usage-model";
 import { USAGE_WINDOWS } from "@eta/client-contracts";
-import { cleanup, createMotion, effect, reduceMotion, signal, View } from "nsh";
+import {
+  cleanup,
+  createMotion,
+  effect,
+  reduceMotion,
+  signal,
+  View,
+  windowSize,
+} from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { motion } from "../../../shared/motion";
+import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import { colors, focusRing, grow, row } from "../../../shared/theme";
 import {
   control,
@@ -39,6 +48,7 @@ const providerSelectWidth = 148;
 export function UsagePage(props: { onOpenModelServices: () => void }) {
   const c = colors();
   const text = useText();
+  const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
 
   const {
     activeWindow,
@@ -167,7 +177,7 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
             width: "100%",
             maxWidth: usageMaxWidth,
             alignSelf: "center",
-            paddingHorizontal: space[24],
+            paddingHorizontal: isPhone() ? space[12] : space[24],
             paddingTop: space[12],
             paddingBottom: space[40],
             gap: space[20],
@@ -189,15 +199,26 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
                 <View
                   testID="next-usage-stats-toolbar"
                   style={{
-                    ...row,
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    flexWrap: "wrap",
-                    gap: space[12],
+                    ...(isPhone()
+                      ? { gap: space[8] }
+                      : {
+                          ...row,
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          flexWrap: "wrap",
+                          gap: space[12],
+                        }),
                     paddingTop: space[4],
                   }}
                 >
-                  <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+                  <View
+                    style={{
+                      ...row,
+                      flexWrap: "wrap",
+                      gap: space[8],
+                      minWidth: 0,
+                    }}
+                  >
                     <NextSelect
                       testID="next-usage-provider-select"
                       popupTestID="next-usage-provider-popup"

@@ -40,6 +40,7 @@ export function SettingsNav(props: {
   badgeOf: (section: SettingsSectionId) => SettingsBadge | undefined;
   matches?: readonly SettingsSearchMatch[];
   onJumpRow?: (match: SettingsSearchMatch) => void;
+  phone?: boolean;
 }) {
   const c = colors();
   const text = useText();
@@ -55,13 +56,15 @@ export function SettingsNav(props: {
     <View
       testID="next-settings-nav"
       style={{
-        width: settingsNavWidth,
-        flexShrink: 0,
-        backgroundColor: nextElevation(c()).recessed,
-        borderRightWidth: nextElevation(c()).isDark ? border.hair : 0,
+        width: props.phone ? undefined : settingsNavWidth,
+        flex: props.phone ? 1 : undefined,
+        flexShrink: props.phone ? undefined : 0,
+        backgroundColor: props.phone ? c().canvas : nextElevation(c()).recessed,
+        borderRightWidth:
+          !props.phone && nextElevation(c()).isDark ? border.hair : 0,
         borderColor: nextElevation(c()).railBorder,
         paddingVertical: space[12],
-        paddingHorizontal: space[8],
+        paddingHorizontal: props.phone ? space[16] : space[8],
         gap: space[12],
       }}
     >
