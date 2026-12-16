@@ -38,6 +38,31 @@ are not a release of either source. If you redistribute them, check both sets of
 [Inter](https://github.com/rsms/inter), © The Inter Project Authors, under the SIL Open Font License 1.1
 (`apps/client/assets/Inter-OFL.txt`).
 
+## Plus Jakarta Sans (font)
+
+`apps/client/assets/PlusJakartaSans-Variable.woff2`, the default Latin variable interface face (`wght`
+200–800) for Next UI (Colorful mode):
+[Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans) v2.7.1, Copyright 2020 The Plus Jakarta Sans
+Project Authors, under the SIL Open Font License 1.1 (`apps/client/assets/PlusJakartaSans-OFL.txt`).
+
+## MiSans VF (font)
+
+`apps/client/assets/MiSansVF-Common.woff2`, the default CJK common-character variable face (`wght` 150–700)
+for Next UI (Colorful mode), cut from Xiaomi's [MiSans](https://hyperos.mi.com/font/zh/) (`MiSansVF.ttf`
+Version 4.009) using `apps/client/scripts/subset-fonts.ts` with character manifest
+`apps/client/assets/MiSansVF-Common.txt` (GB2312 Level 1, app i18n/source ideographs, Latin, and punctuation).
+It is **not** covered by eta's MIT License and is governed by Xiaomi Corporation's _MiSans Fonts Intellectual
+Property License Agreement_ (`apps/client/assets/MiSans-License.txt`).
+
+## Commit Mono (font)
+
+`apps/client/assets/CommitMono-Variable.woff2`, the default variable monospace face (`wght` 200–700) for
+Next UI (Colorful mode):
+[Commit Mono](https://github.com/eigilnikolajsen/commit-mono) v1.143, Copyright (c) 2023 Eigil Nikolajsen,
+under the SIL Open Font License 1.1 with no Reserved Font Name (`apps/client/assets/CommitMono-OFL.txt`).
+Derived from `CommitMonoV143-VF.ttf` with `ital=0` pinned, default `wght=400`, and family metadata
+normalized to `"Commit Mono"`.
+
 ## Lobe Icons (runtime marks)
 
 `apps/client/src/pages/settings/runtimes/logos.ts` holds the one-colour marks of the agent runtimes

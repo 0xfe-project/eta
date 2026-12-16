@@ -8,6 +8,7 @@ import type {
 } from "nsh/base";
 import type { TextSelection } from "../../app/quote-selection";
 import type { ShownText } from "../../shared/markdown-view";
+import type { TextFace } from "../../shared/theme";
 import type { NextShownPicture } from "./markdown-pictures";
 import { isPictureType } from "@eta/client-contracts";
 import { DOC_NODES, lineCount } from "@eta/client-contracts/composer-doc";
@@ -42,10 +43,10 @@ import {
   Fonts,
   monoFontFamily,
   nextElevation,
+  nextMonoFont,
   nextSansFont,
   row,
   textFaces,
-  textStyle,
 } from "../../shared/theme";
 import { border, icon, radius, space, weight } from "../../shared/tokens";
 import { NextPastePreview } from "./editor-skin";
@@ -55,7 +56,7 @@ import {
   NextPictureChip,
   NextPictureLightbox,
 } from "./markdown-pictures";
-import { NextText } from "./text";
+import { NEXT_STRONG_WEIGHT, NEXT_TITLE_WEIGHT, NextText } from "./text";
 
 function sameStand(a: Stand, b: Stand): boolean {
   if (a === b) return true;
@@ -120,6 +121,14 @@ const FILE_EXT = standIn(DOC_NODES.file);
 const PASTE_EXT = standIn(DOC_NODES.paste);
 const EXTENSIONS = [lineEnds, MENTION_EXT, FILE_EXT, PASTE_EXT];
 
+/** Extra leading for Next UI prose: 22px -> 24px at 14px body (~1.71x), 18px -> 20px at 12px small. */
+const NEXT_PROSE_LEADING_BUMP = space[2];
+
+/** Relaxed Next UI (Colorful) prose line-height without mutating Legacy `typeScale`. */
+export function nextProseLineHeight(face: TextFace): number {
+  return face.prose + NEXT_PROSE_LEADING_BUMP;
+}
+
 export function buildNextMarkdownStyles(
   c: ReturnType<ReturnType<typeof colors>>,
   sans: string,
@@ -128,6 +137,7 @@ export function buildNextMarkdownStyles(
   variant: "body" | "small",
 ): TextViewStyles {
   const bodyFace = face(variant);
+  const proseLine = nextProseLineHeight(bodyFace);
   const smallFace = face("small");
   const titleFace = face("title");
   const subtitleFace = face("subtitle");
@@ -137,7 +147,8 @@ export function buildNextMarkdownStyles(
     root: {
       color: c.ink,
       fontFamily: sans,
-      ...textStyle(bodyFace, "prose"),
+      fontSize: bodyFace.size,
+      lineHeight: proseLine,
       gap: 0,
     },
     paragraph: {
@@ -147,21 +158,21 @@ export function buildNextMarkdownStyles(
     heading1: {
       fontSize: titleFace.size,
       lineHeight: titleFace.prose,
-      fontWeight: weight.strong,
+      fontWeight: NEXT_TITLE_WEIGHT,
       marginTop: space[4],
       marginBottom: 0,
     },
     heading2: {
       fontSize: subtitleFace.size,
       lineHeight: subtitleFace.prose,
-      fontWeight: weight.strong,
+      fontWeight: NEXT_TITLE_WEIGHT,
       marginTop: space[8],
       marginBottom: 0,
     },
     heading3: {
       fontSize: bodyFace.size,
-      lineHeight: bodyFace.prose,
-      fontWeight: weight.strong,
+      lineHeight: proseLine,
+      fontWeight: NEXT_TITLE_WEIGHT,
       marginTop: space[4],
       marginBottom: 0,
     },
@@ -219,7 +230,7 @@ export function buildNextMarkdownStyles(
       marginVertical: space[8],
     },
     strong: {
-      fontWeight: weight.strong,
+      fontWeight: NEXT_STRONG_WEIGHT,
     },
     emphasis: {
       fontStyle: "italic",
@@ -252,7 +263,7 @@ export function buildNextMarkdownStyles(
     },
     tableHeaderCell: {
       color: c.mutedInk,
-      fontWeight: weight.strong,
+      fontWeight: NEXT_STRONG_WEIGHT,
       borderRightColor: c.border,
       borderBottomColor: c.border,
     },
@@ -447,7 +458,7 @@ export function NextMarkdown(props: {
     buildNextMarkdownStyles(
       c(),
       fontFamily(fonts().interface, nextSansFont),
-      monoFontFamily(fonts()),
+      monoFontFamily(fonts(), nextMonoFont),
       face,
       props.variant ?? "body",
     ),

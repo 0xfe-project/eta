@@ -40,7 +40,7 @@ export function NextFontPicker(props: NextFontPickerProps) {
   const mono = () => props.kind === "mono";
   const title = () => text(mono() ? "monoFont" : "interfaceFont");
   const placeholder = () =>
-    mono() ? text("sameAsInterface") : "Geist Variable / Eta Sans";
+    mono() ? text("sameAsInterface") : "Plus Jakarta Sans / MiSans VF";
   const defaultLabel = () =>
     mono() ? text("sameAsInterface") : text("defaultFonts");
 

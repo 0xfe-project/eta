@@ -11,6 +11,29 @@ import {
 } from "../../shared/theme";
 import { tracking, weight } from "../../shared/tokens";
 
+/** Gentle Colorful strong/bold weight cap for body, labels, and inline emphasis. */
+export const NEXT_STRONG_WEIGHT = 550;
+/** Gentle Colorful title/heading weight cap (no harsh 700 bold jumps). */
+export const NEXT_TITLE_WEIGHT = weight.strong;
+
+const TITLE_VARIANTS = new Set<TextVariant>(["subtitle", "title", "display"]);
+
+/**
+ * Caps Next UI (Colorful) font weights so regular/medium stay intact (`400`/`500`),
+ * body/small/caption emphasis tops out at `550`, and titles/headings (`subtitle`,
+ * `title`, `display`) top out at `600`.
+ */
+export function nextFontWeight(
+  requested: number | undefined,
+  variant: TextVariant = "small",
+): number {
+  const base = requested ?? weight.regular;
+  const cap = TITLE_VARIANTS.has(variant)
+    ? NEXT_TITLE_WEIGHT
+    : NEXT_STRONG_WEIGHT;
+  return Math.min(base, cap);
+}
+
 export function NextText(props: {
   children?: JSX.Element | string | number;
   variant?: TextVariant;
@@ -25,18 +48,25 @@ export function NextText(props: {
   const c = colors();
   const fonts = Fonts();
   const type = textFaces();
-  const face = () => type(props.variant ?? "small");
+  const variant = () => props.variant ?? "small";
+  const face = () => type(variant());
   const family = () =>
     props.mono
       ? fontFamily(fonts().mono, nextMonoFont)
       : fontFamily(fonts().interface, nextSansFont);
+  const resolvedWeight = () =>
+    nextFontWeight(
+      typeof props.style?.fontWeight === "number"
+        ? props.style.fontWeight
+        : props.weight,
+      variant(),
+    );
   return (
     <Text
       style={{
         fontFamily: family(),
         fontSize: face().size,
         lineHeight: face().line,
-        fontWeight: props.weight ?? weight.regular,
         color: c()[props.tone ?? "ink"],
         numberOfLines: props.lines,
         ...(props.tabular ? { fontVariant: ["tabular-nums"] } : {}),
@@ -44,6 +74,7 @@ export function NextText(props: {
           ? { letterSpacing: tracking[props.tracking] * face().size }
           : {}),
         ...props.style,
+        fontWeight: resolvedWeight(),
       }}
     >
       {props.children}

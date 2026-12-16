@@ -68,6 +68,7 @@ import {
   grow,
   monoFontFamily,
   nextElevation,
+  nextMonoFont,
   nextSansFont,
   row,
   textFaces,
@@ -1182,7 +1183,7 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                           focusStyle={{ borderColor: c().strong }}
                           style={{
                             ...textStyle(type("small")),
-                            fontFamily: monoFontFamily(fonts()),
+                            fontFamily: monoFontFamily(fonts(), nextMonoFont),
                             color: c().ink,
                             placeholderColor: c().faint,
                             backgroundColor: el().isDark
@@ -1795,7 +1796,7 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                 }}
                 style={{
                   ...textStyle(type("small")),
-                  fontFamily: monoFontFamily(fonts()),
+                  fontFamily: monoFontFamily(fonts(), nextMonoFont),
                   color: c().ink,
                   placeholderColor: c().faint,
                   backgroundColor: el().isDark ? el().input : c().canvas,
