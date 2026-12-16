@@ -623,6 +623,9 @@ export function NextWorkspace(props: NextWorkspaceProps) {
               }}
               onNewConversation={() => newGroup.set(true)}
               onPending={openPending}
+              onOpenRoutines={(routineId) =>
+                openRoutines(routineId ? { routineId } : undefined)
+              }
             />
           </If>
           <If when={page() === "pending"}>

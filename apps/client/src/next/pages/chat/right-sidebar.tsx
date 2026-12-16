@@ -60,6 +60,7 @@ import { NextArtifactsTab } from "./artifacts-tab";
 import { NextCaptainModelControls } from "./captain-model-controls";
 import { NextFilesTab } from "./files-tab";
 import { NextMembersTab } from "./members-tab";
+import { NextPendingTab } from "./pending-tab";
 import { NextTasksTab } from "./tasks-tab";
 import { NextTerminalTab } from "./terminal-tab";
 
@@ -78,6 +79,8 @@ function tabIcon(id: RightTabId): KubaiIconName {
   switch (id) {
     case "members":
       return "context";
+    case "pending":
+      return "bell";
     case "tasks":
       return "tasks";
     case "artifacts":
@@ -320,9 +323,9 @@ function DraggableRightTab(props: {
 
 /**
  * Full-height desktop right sidebar flush to page top (`292px`, tonal `surface` background)
- * with 5 customizable tabs: 成员, 任务, 产物, 文件, 终端.
+ * with 6 customizable tabs: 成员, 待审, 任务, 产物, 文件, 终端.
  * Captain's own conversation adds the model and thinking-level controls at the top of 成员.
- * A group chat keeps the same five tabs.
+ * A group chat keeps the same six tabs.
  */
 export function NextRightSidebar(props: {
   tab: NextRightTab;
@@ -345,6 +348,7 @@ export function NextRightSidebar(props: {
   onCreateTask: () => void;
   onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
   onOpenCaptain: () => void;
+  onOpenRoutines?: (routineId?: string) => void;
   onMentionFile?: (path: string) => void;
 }) {
   const c = colors();
@@ -376,6 +380,8 @@ export function NextRightSidebar(props: {
     switch (id) {
       case "members":
         return text("nextMembers");
+      case "pending":
+        return text("pending");
       case "tasks":
         return text("tasks");
       case "artifacts":
@@ -638,6 +644,7 @@ export function NextRightSidebar(props: {
             archived={props.archived}
             stewardId={props.stewardId}
             projectMachineId={props.project?.machineId}
+            captain={props.captain}
             members={props.members}
             tasks={props.tasks}
             onOpenTask={props.onSelectTask}
@@ -649,6 +656,13 @@ export function NextRightSidebar(props: {
               dockedTaskId=""
               onSelectTask={props.onSelectTask}
               onCreateTask={props.onCreateTask}
+            />
+          </If>
+          <If when={props.tab === "pending"}>
+            <NextPendingTab
+              conversationId={props.conversationId}
+              onOpenTask={props.onSelectTask}
+              onOpenRoutines={props.onOpenRoutines}
             />
           </If>
           <If when={props.tab === "artifacts"}>

@@ -43,6 +43,7 @@ import {
   WinkfoldAvatar,
 } from "../../ui";
 import { MemberInspectModal } from "./member-inspect-modal";
+import { NextSocialAccounts } from "./social-accounts";
 
 // design-value: horizontal grid card avatar (44×44 context ring wrapping 34px avatar) & 6px status dot
 const faceRingSize = 44;
@@ -506,6 +507,15 @@ function MemberCard(props: {
     return `${Math.round(gen.tokensPerSec)} tok/s`;
   };
 
+  // The session's tool shelf, sized for the member stats line; unknown until it says.
+  const toolCount = () => {
+    const t = sessionTarget();
+    const tools = t ? host.section<unknown[]>(t, "tools") : undefined;
+    return tools ? String(tools.length) : undefined;
+  };
+  // Background work the session runs without a reply in flight, when there is any.
+  const backgroundCount = () => props.member.pending?.background ?? 0;
+
   const steps = () => {
     const t = sessionTarget();
     return t ? host.list<StoredTask>(t, "tasks") : [];
@@ -656,6 +666,31 @@ function MemberCard(props: {
                       ? uiText("steward2")
                       : statusLabel()}
                 </NextText>
+                <If when={backgroundCount() > 0}>
+                  <View
+                    testID={`next-member-background-${props.member.agentId}`}
+                    accessibilityLabel={uiText("memberBackground", {
+                      count: backgroundCount(),
+                    })}
+                    style={{
+                      ...row,
+                      gap: space[4],
+                      paddingVertical: space[1],
+                      paddingHorizontal: space[4],
+                      borderRadius: radius.sm,
+                      backgroundColor: c().blueFill,
+                      flexShrink: 0,
+                    }}
+                  >
+                    <NextText
+                      variant="caption"
+                      tone="blue"
+                      weight={weight.medium}
+                    >
+                      {uiText("memberBackground", { count: backgroundCount() })}
+                    </NextText>
+                  </View>
+                </If>
               </View>
             </View>
 
@@ -691,6 +726,17 @@ function MemberCard(props: {
                   : ctxPct() !== null
                     ? `ctx ${ctxPct()}%`
                     : "ctx —"}
+              </NextText>
+              <NextText
+                testID={`next-member-tools-${props.member.agentId}`}
+                variant="caption"
+                tone="faint"
+                mono
+                tabular
+                lines={1}
+                style={{ flexShrink: 0 }}
+              >
+                {uiText("memberTools", { count: toolCount() ?? "—" })}
               </NextText>
 
               <If
@@ -1237,6 +1283,11 @@ export function NextMembersTab(props: {
           </Each>
         </View>
       </If>
+
+      <NextSocialAccounts
+        conversationId={props.conversationId}
+        captain={props.captain}
+      />
 
       <If when={inspectingMember()}>
         {(member) => (

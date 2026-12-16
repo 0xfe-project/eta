@@ -138,6 +138,7 @@ import {
   NextPictureLightbox,
 } from "../../ui/markdown-pictures";
 import { NextCaptainReview } from "./captain-review";
+import { cardOpen, setCardOpen } from "./card-folds";
 import { NextProposalCard, NextQuestionCard } from "./decision-cards";
 import { NextInsertedAdditions, NextInsertTrigger } from "./insert-message";
 import { NextProcessModal } from "./process-modal";
@@ -175,7 +176,8 @@ export const AttachmentTileRefProbe = context<
 
 interface ResolvedAttachment {
   key: string;
-  kind: "artifact" | "task" | "draft";
+  /** `gone` is an artifact the reply published that the host's list no longer has. */
+  kind: "artifact" | "task" | "draft" | "gone";
   typeLabel: string;
   pillText: string;
   pillTone: "blue" | "green" | "warning" | "red" | "muted";
@@ -403,7 +405,8 @@ function AttachmentTile(props: {
     }
   }
 
-  const clickable = () => props.item.kind !== "draft";
+  const clickable = () =>
+    props.item.kind !== "draft" && props.item.kind !== "gone";
   const pill = () => pillColors(props.item.pillTone, c());
   const tileStyles = () =>
     attachmentTileStyles(c(), {
@@ -499,7 +502,7 @@ function AttachmentTile(props: {
         >
           <View style={{ ...row, gap: space[4], minWidth: 0 }}>
             <KubaiIcon
-              name={props.item.kind === "artifact" ? "artifact" : "tasks"}
+              name={props.item.kind === "task" ? "tasks" : "artifact"}
               sm
             />
             <NextText
@@ -511,19 +514,25 @@ function AttachmentTile(props: {
               {props.item.typeLabel}
             </NextText>
           </View>
-          <View
-            style={{
-              paddingVertical: space[1],
-              paddingHorizontal: space[4],
-              borderRadius: radius.sm,
-              backgroundColor: pill().bg,
-              flexShrink: 0,
-            }}
-          >
-            <NextText variant="caption" tone={pill().fg} weight={weight.medium}>
-              {props.item.pillText}
-            </NextText>
-          </View>
+          <If when={props.item.pillText !== ""}>
+            <View
+              style={{
+                paddingVertical: space[1],
+                paddingHorizontal: space[4],
+                borderRadius: radius.sm,
+                backgroundColor: pill().bg,
+                flexShrink: 0,
+              }}
+            >
+              <NextText
+                variant="caption"
+                tone={pill().fg}
+                weight={weight.medium}
+              >
+                {props.item.pillText}
+              </NextText>
+            </View>
+          </If>
         </View>
 
         <NextText variant="small" weight={weight.strong} lines={2}>
@@ -531,139 +540,141 @@ function AttachmentTile(props: {
         </NextText>
       </View>
 
-      <View
-        testID="next-att-tile-footer"
-        style={{
-          ...row,
-          height: control.sm,
-          justifyContent: "space-between",
-          gap: space[8],
-        }}
-      >
-        <NextText
-          variant="caption"
-          tone="muted"
-          lines={1}
-          style={{ flex: 1, minWidth: 0 }}
+      <If when={props.item.kind !== "gone"}>
+        <View
+          testID="next-att-tile-footer"
+          style={{
+            ...row,
+            height: control.sm,
+            justifyContent: "space-between",
+            gap: space[8],
+          }}
         >
-          {props.item.meta}
-        </NextText>
+          <NextText
+            variant="caption"
+            tone="muted"
+            lines={1}
+            style={{ flex: 1, minWidth: 0 }}
+          >
+            {props.item.meta}
+          </NextText>
 
-        <If
-          when={props.item.kind === "draft" && props.item.draftPending}
-          else={
-            <KubaiIcon
-              name={props.item.kind === "artifact" ? "external" : "right"}
-              sm
-            />
-          }
-        >
-          <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-            <View
-              testID="next-draft-edit-btn"
-              role="button"
-              accessibilityLabel={text("nextEdit")}
-              accessibilityState={{ disabled: isBusy() }}
-              onPress={
-                isBusy()
-                  ? undefined
-                  : () => {
-                      if (props.item.draftMessage) {
-                        props.onEditDraft?.(props.item.draftMessage, "edit");
+          <If
+            when={props.item.kind === "draft" && props.item.draftPending}
+            else={
+              <KubaiIcon
+                name={props.item.kind === "artifact" ? "external" : "right"}
+                sm
+              />
+            }
+          >
+            <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+              <View
+                testID="next-draft-edit-btn"
+                role="button"
+                accessibilityLabel={text("nextEdit")}
+                accessibilityState={{ disabled: isBusy() }}
+                onPress={
+                  isBusy()
+                    ? undefined
+                    : () => {
+                        if (props.item.draftMessage) {
+                          props.onEditDraft?.(props.item.draftMessage, "edit");
+                        }
                       }
-                    }
-              }
-              hoverStyle={
-                isBusy() ? undefined : { backgroundColor: c().selected }
-              }
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                paddingVertical: space[2],
-                paddingHorizontal: space[4],
-                borderRadius: radius.sm,
-                opacity: isBusy() ? opacity.disabled : 1,
-                cursor: isBusy() ? "default" : "pointer",
-              }}
-            >
-              <KubaiIcon name="pencil" sm />
-            </View>
-            <View
-              testID="next-draft-reject-btn"
-              role="button"
-              accessibilityLabel={text("nextDiscard")}
-              accessibilityState={{
-                disabled: isBusy(),
-                busy: busy() === "discard",
-              }}
-              onPress={isBusy() ? undefined : () => void rejectDraft()}
-              hoverStyle={
-                isBusy() ? undefined : { backgroundColor: c().selected }
-              }
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                gap: space[4],
-                paddingVertical: space[2],
-                paddingHorizontal: space[8],
-                borderRadius: radius.sm,
-                opacity:
-                  isBusy() && busy() !== "discard" ? opacity.disabled : 1,
-                cursor: isBusy() ? "default" : "pointer",
-              }}
-            >
-              <If when={busy() === "discard"}>
-                <NextSpinner
-                  size={draftActionSpinnerSize}
-                  tone="muted"
-                  testID="next-draft-reject-spinner"
-                />
-              </If>
-              <NextText variant="caption" tone="muted">
-                {text("nextDiscard")}
-              </NextText>
-            </View>
-            <View
-              testID="next-draft-confirm-btn"
-              role="button"
-              accessibilityLabel={text("nextConfirm")}
-              accessibilityState={{
-                disabled: isBusy(),
-                busy: busy() === "confirm",
-              }}
-              onPress={isBusy() ? undefined : () => void confirmDraft()}
-              hoverStyle={isBusy() ? undefined : { opacity: opacity.hover }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                gap: space[4],
-                paddingVertical: space[2],
-                paddingHorizontal: space[8],
-                borderRadius: radius.sm,
-                backgroundColor: c().button,
-                opacity:
-                  isBusy() && busy() !== "confirm" ? opacity.disabled : 1,
-                cursor: isBusy() ? "default" : "pointer",
-              }}
-            >
-              <If when={busy() === "confirm"}>
-                <NextSpinner
-                  size={draftActionSpinnerSize}
-                  tone="buttonInk"
-                  testID="next-draft-confirm-spinner"
-                />
-              </If>
-              <NextText
-                variant="caption"
-                tone="buttonInk"
-                weight={weight.strong}
+                }
+                hoverStyle={
+                  isBusy() ? undefined : { backgroundColor: c().selected }
+                }
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  paddingVertical: space[2],
+                  paddingHorizontal: space[4],
+                  borderRadius: radius.sm,
+                  opacity: isBusy() ? opacity.disabled : 1,
+                  cursor: isBusy() ? "default" : "pointer",
+                }}
               >
-                {text("nextConfirm")}
-              </NextText>
+                <KubaiIcon name="pencil" sm />
+              </View>
+              <View
+                testID="next-draft-reject-btn"
+                role="button"
+                accessibilityLabel={text("nextDiscard")}
+                accessibilityState={{
+                  disabled: isBusy(),
+                  busy: busy() === "discard",
+                }}
+                onPress={isBusy() ? undefined : () => void rejectDraft()}
+                hoverStyle={
+                  isBusy() ? undefined : { backgroundColor: c().selected }
+                }
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  gap: space[4],
+                  paddingVertical: space[2],
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.sm,
+                  opacity:
+                    isBusy() && busy() !== "discard" ? opacity.disabled : 1,
+                  cursor: isBusy() ? "default" : "pointer",
+                }}
+              >
+                <If when={busy() === "discard"}>
+                  <NextSpinner
+                    size={draftActionSpinnerSize}
+                    tone="muted"
+                    testID="next-draft-reject-spinner"
+                  />
+                </If>
+                <NextText variant="caption" tone="muted">
+                  {text("nextDiscard")}
+                </NextText>
+              </View>
+              <View
+                testID="next-draft-confirm-btn"
+                role="button"
+                accessibilityLabel={text("nextConfirm")}
+                accessibilityState={{
+                  disabled: isBusy(),
+                  busy: busy() === "confirm",
+                }}
+                onPress={isBusy() ? undefined : () => void confirmDraft()}
+                hoverStyle={isBusy() ? undefined : { opacity: opacity.hover }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  gap: space[4],
+                  paddingVertical: space[2],
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.sm,
+                  backgroundColor: c().button,
+                  opacity:
+                    isBusy() && busy() !== "confirm" ? opacity.disabled : 1,
+                  cursor: isBusy() ? "default" : "pointer",
+                }}
+              >
+                <If when={busy() === "confirm"}>
+                  <NextSpinner
+                    size={draftActionSpinnerSize}
+                    tone="buttonInk"
+                    testID="next-draft-confirm-spinner"
+                  />
+                </If>
+                <NextText
+                  variant="caption"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                >
+                  {text("nextConfirm")}
+                </NextText>
+              </View>
             </View>
-          </View>
-        </If>
-      </View>
+          </If>
+        </View>
+      </If>
     </View>
   );
 }
@@ -1012,6 +1023,7 @@ function AgentMessageRow(props: {
   onMessageUpdated?: (message: MessageView) => void;
   onRetryReply?: (message: MessageView) => void;
   onWidgetDraft?: (text: string) => void;
+  onLate?: () => void;
   onSelectionChange?: (
     event: TextSelection,
     reply: ViewRef | undefined,
@@ -1057,6 +1069,37 @@ function AgentMessageRow(props: {
     props.message.author === "captain"
       ? resolveCaptainAvatarSeed(host)
       : resolveAgentAvatarSeed(host, props.message.agentId);
+
+  // A Captain dispatch: Captain's own row that carried a task into the world, whose note
+  // rides along as `captainNote` and whose assignee names the member it went to.
+  const isCaptainDispatch = () => {
+    const data = props.message.data ?? {};
+    return (
+      props.message.kind === "message" &&
+      props.message.author === "captain" &&
+      typeof data.taskId === "string" &&
+      typeof data.captainAssignmentId === "string"
+    );
+  };
+  const dispatchTask = () =>
+    isCaptainDispatch()
+      ? host.tasks().find((t) => t.id === (props.message.data?.taskId ?? ""))
+      : undefined;
+  const dispatchedAssigneeName = () => {
+    const id =
+      dispatchTask()?.assigneeAgentId ?? props.message.mentions[0] ?? null;
+    return id ? (host.agent(id)?.name ?? undefined) : undefined;
+  };
+  const captainNote = () => {
+    const note = props.message.data?.captainNote;
+    return typeof note === "string" ? note.trim() : "";
+  };
+
+  // A card group is the transcript's task cards: the reader's fold stands, through a reload.
+  const cardsOpen = () => cardOpen(props.message.id, true);
+  const toggleCards = () => setCardOpen(props.message.id, !cardsOpen());
+  const cardsFoldable = () =>
+    Boolean(props.hideBody) && props.attachments.length > 0;
 
   const brief = () => processDetail.detail() === "brief";
   const active = () =>
@@ -1171,14 +1214,63 @@ function AgentMessageRow(props: {
               </NextText>
             </View>
           </If>
+          <If when={dispatchedAssigneeName()}>
+            {(name) => (
+              <NextText
+                variant="caption"
+                tone="muted"
+                lines={1}
+                style={{ flexShrink: 1, minWidth: 0 }}
+              >
+                {uiText("captainDispatchedTo", { name: name() })}
+              </NextText>
+            )}
+          </If>
         </View>
         <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
           {props.insertAction}
+          <If when={cardsFoldable()}>
+            <View
+              testID={`next-card-fold-${props.message.id}`}
+              role="button"
+              accessibilityLabel={uiText(
+                cardsOpen() ? "collapseDetails" : "expandDetails",
+              )}
+              accessibilityState={{ expanded: cardsOpen() }}
+              onPress={toggleCards}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                width: control.sm,
+                height: control.sm,
+                borderRadius: radius.sm,
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon name={cardsOpen() ? "down" : "right"} sm />
+            </View>
+          </If>
           <NextText variant="caption" tone="faint" mono tabular>
             {messageTime(props.message.createdAt, false)}
           </NextText>
         </View>
       </View>
+
+      <If when={isCaptainDispatch() && captainNote()}>
+        {(note) => (
+          <View testID={`next-captain-note-${props.message.id}`}>
+            <NextMarkdown
+              text={{
+                text: note(),
+                mentions: props.mentionRefs,
+                files: [],
+              }}
+            />
+          </View>
+        )}
+      </If>
 
       <If
         when={active()}
@@ -1518,6 +1610,14 @@ function AgentMessageRow(props: {
         </View>
       </If>
 
+      <If when={props.message.status === "stopped"}>
+        <View testID={`next-stopped-row-${props.message.id}`}>
+          <NextText variant="caption" tone="muted">
+            {uiText("replyStopped")}
+          </NextText>
+        </View>
+      </If>
+
       <If when={widgets().length > 0}>
         <View style={{ gap: space[8] }}>
           <Each of={widgets()} key={(w) => w.id}>
@@ -1563,7 +1663,9 @@ function AgentMessageRow(props: {
         </View>
       </If>
 
-      <If when={props.attachments.length > 0}>
+      <If
+        when={props.attachments.length > 0 && (!props.hideBody || cardsOpen())}
+      >
         <NextScroll
           testID="next-att-tray"
           horizontal
@@ -1609,6 +1711,104 @@ function AgentMessageRow(props: {
             </Each>
           </View>
         </NextScroll>
+      </If>
+
+      <If when={props.hideBody && props.attachments.length > 0 && !cardsOpen()}>
+        <View
+          testID={`next-cards-folded-${props.message.id}`}
+          style={{ gap: space[1] }}
+        >
+          <Each of={props.attachments} key={(att) => att().key}>
+            {(att) => {
+              const open = (event?: {
+                modifiers?: {
+                  platform?: boolean;
+                  control?: boolean;
+                  shift?: boolean;
+                  alt?: boolean;
+                };
+              }) => {
+                const item = att();
+                if (item.kind === "artifact" && item.artifact) {
+                  if (isBrowserPickerModifier(event?.modifiers)) {
+                    void host.action(() =>
+                      openArtifactInBrowser(
+                        host,
+                        item.artifact.id,
+                        item.artifactVersion,
+                        { modifiers: event?.modifiers },
+                      ),
+                    );
+                    return;
+                  }
+                  props.onOpenArtifact(item.artifact, item.artifactVersion);
+                } else if (item.kind === "task") {
+                  const openId = item.taskId ?? item.task?.id;
+                  if (openId) props.onOpenTask(openId);
+                } else if (item.kind === "draft" && item.draftMessage) {
+                  props.onEditDraft?.(item.draftMessage, "preview");
+                }
+              };
+              return (
+                <View
+                  testID={`next-card-folded-row-${att().key}`}
+                  role={att().kind === "gone" ? undefined : "button"}
+                  accessibilityLabel={att().title}
+                  onPress={att().kind === "gone" ? undefined : open}
+                  hoverStyle={
+                    att().kind === "gone"
+                      ? undefined
+                      : { backgroundColor: c().selectedSoft }
+                  }
+                  focusVisibleStyle={
+                    att().kind === "gone" ? undefined : focusRing(c(), "inset")
+                  }
+                  style={{
+                    ...row,
+                    gap: space[8],
+                    paddingVertical: space[6],
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.md,
+                    ...(att().kind === "gone"
+                      ? nextElevation(c()).surfaceStyle
+                      : nextElevation(c()).cardGhostStyle),
+                    cursor: att().kind === "gone" ? "default" : "pointer",
+                  }}
+                >
+                  <If
+                    when={att().kind === "gone"}
+                    else={
+                      <KubaiIcon
+                        name={att().kind === "task" ? "tasks" : "artifact"}
+                        sm
+                      />
+                    }
+                  >
+                    <KubaiIcon name="artifact" sm tone="muted" />
+                  </If>
+                  <NextText
+                    variant="small"
+                    tone={att().kind === "gone" ? "muted" : "ink"}
+                    weight={weight.medium}
+                    lines={1}
+                    style={{ flex: 1, minWidth: 0 }}
+                  >
+                    {att().title}
+                  </NextText>
+                  <If when={att().pillText !== ""}>
+                    <NextText
+                      variant="caption"
+                      tone="muted"
+                      weight={weight.medium}
+                    >
+                      {att().pillText}
+                    </NextText>
+                  </If>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
       </If>
 
       <If when={showBottomActions()}>
@@ -1805,6 +2005,8 @@ export function NextMessageStream(props: {
   onMessageUpdated?: (message: MessageView) => void;
   onVisibleMessageIds?: (ids: ReadonlySet<string>) => void;
   onQuote?: (conversationId: string, text: string) => void;
+  /** The turn an interjection aimed at had ended: the message went out as a new one. */
+  onLate?: () => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -2249,9 +2451,23 @@ export function NextMessageStream(props: {
     const refs = activeReply(message.status)
       ? []
       : uniqueArtifactRefs([...savedArtifacts(data), ...publishedRefs(steps)]);
+    // The host's list is what says an artifact is gone: before it has loaded, nothing is.
+    const artifactsKnown = Boolean(host.state().targets.artifacts);
     for (const ref of refs) {
       const artifact = host.artifacts().find((a) => a.id === ref.artifactId);
-      if (!artifact) continue;
+      if (!artifact) {
+        if (artifactsKnown)
+          out.push({
+            key: `gone:${ref.artifactId}:${ref.version ?? "latest"}`,
+            kind: "gone",
+            typeLabel: text("nextArtifacts"),
+            pillText: "",
+            pillTone: "muted",
+            title: uiText("artifactDeleted"),
+            meta: "",
+          });
+        continue;
+      }
       const version = ref.version ?? artifact.versions[0]?.number;
       const publisher = artifact.publisherAgentId
         ? (host.agent(artifact.publisherAgentId)?.name ?? "")
@@ -2562,6 +2778,7 @@ export function NextMessageStream(props: {
               onClose={() => {
                 if (insertingId() === msg().id) insertingId.set(undefined);
               }}
+              onLate={props.onLate}
             />
           );
           const rowContent = (

@@ -1,7 +1,11 @@
+import type { MemberView } from "@eta/client-contracts";
 import { signal, View } from "nsh";
 import { uiText } from "../../../i18n";
+import { useHost } from "../../../services/host";
+import { resolveAgentAvatarSeed } from "../../../shared/etavatar";
 import { shortenHomePath } from "../../../shared/path-format";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
+import { showToast } from "../../../shared/toast-store";
 import {
   avatar,
   border,
@@ -14,18 +18,206 @@ import {
   CaptainBloomAvatar,
   KubaiIcon,
   nextHintTooltip,
+  NextPopover,
   NextText,
   WinkfoldAvatar,
+  WinkfoldAvatarStack,
 } from "../../ui";
 
 // design-value: concept v73 .main-head height is 44px
 const headerHeight = 44;
 const pathChipMaxWidth = 280;
+// design-value: concept v73 .recip-chip avatar is 16px
+const recipientAvatarSize = 16;
+const stewardMenuWidth = 220;
+
+/**
+ * The header's steward picker: the current steward's face and name, opening a menu of the
+ * members (and "no steward"). Choosing one moves the steward optimistically — the header
+ * shows the choice at once, and a failed call comes back with a retry.
+ */
+function NextStewardMenu(props: {
+  conversationId: string;
+  members: MemberView[];
+  current?: string | null;
+}) {
+  const host = useHost();
+  const c = colors();
+  const el = () => nextElevation(c());
+  const open = signal(false);
+  const pending = signal<string | null | undefined>(undefined);
+  let turn = 0;
+  const activeSteward = () =>
+    pending() !== undefined ? pending() : (props.current ?? null);
+
+  function choose(agentId: string | null) {
+    if (agentId === activeSteward()) {
+      open.set(false);
+      return;
+    }
+    const currentTurn = ++turn;
+    pending.set(agentId);
+    open.set(false);
+    void host
+      .optimistic(props.conversationId, { stewardId: agentId }, () =>
+        host.call("conversations", "setSteward", {
+          conversationId: props.conversationId,
+          agentId,
+        }),
+      )
+      .then(() => {
+        if (turn !== currentTurn) return;
+        setTimeout(() => {
+          if (turn === currentTurn) pending.set(undefined);
+        }, 1500);
+      })
+      .catch((problem: unknown) => {
+        if (turn !== currentTurn) return;
+        pending.set(undefined);
+        showToast({
+          title: uiText("saveFailed"),
+          body: problem instanceof Error ? problem.message : String(problem),
+          tone: "red",
+          action: {
+            label: uiText("retry"),
+            onPress: () => choose(agentId),
+          },
+        });
+      });
+  }
+
+  const stewardName = () =>
+    activeSteward()
+      ? (host.agent(activeSteward())?.name ?? uiText("steward2"))
+      : uiText("steward2");
+
+  return (
+    <NextPopover
+      open={open()}
+      onOpenChange={open.set}
+      align="start"
+      popupStyle={{
+        width: stewardMenuWidth,
+        borderRadius: radius.lg,
+        padding: space[4],
+        gap: space[2],
+      }}
+      trigger={
+        <View
+          testID="next-header-steward-btn"
+          role="button"
+          accessibilityLabel={uiText("steward2")}
+          accessibilityState={{ expanded: open() }}
+          hoverStyle={{ backgroundColor: el().cardHover }}
+          focusVisibleStyle={focusRing(c())}
+          style={{
+            ...row,
+            height: control.sm,
+            gap: space[4],
+            paddingVertical: space[2],
+            paddingLeft: space[4],
+            paddingRight: space[8],
+            borderRadius: radius.md,
+            ...el().surfaceStyle,
+            flexShrink: 0,
+            cursor: "pointer",
+          }}
+        >
+          <If when={activeSteward()}>
+            <WinkfoldAvatar
+              id={activeSteward()!}
+              size={recipientAvatarSize}
+              shape="circle"
+            />
+          </If>
+          <NextText variant="caption" tone="mutedInk" weight={weight.medium}>
+            {stewardName()}
+          </NextText>
+          <KubaiIcon name="down" sm />
+        </View>
+      }
+    >
+      <View testID="next-header-steward-popover" style={{ gap: space[2] }}>
+        <Each of={props.members} key={(member) => member.agentId}>
+          {(member) => {
+            const active = () => member().agentId === activeSteward();
+            return (
+              <View
+                role="menuitemradio"
+                accessibilityLabel={
+                  host.agent(member().agentId)?.name ?? member().agentId
+                }
+                accessibilityState={{ checked: active() }}
+                onPress={() => choose(member().agentId)}
+                hoverStyle={{ backgroundColor: el().cardHover }}
+                focusVisibleStyle={focusRing(c(), "inset")}
+                style={{
+                  ...row,
+                  gap: space[8],
+                  paddingVertical: space[4],
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.md,
+                  cursor: "pointer",
+                }}
+              >
+                <WinkfoldAvatar
+                  id={member().agentId}
+                  size={recipientAvatarSize}
+                  shape="circle"
+                />
+                <NextText
+                  variant="caption"
+                  tone="ink"
+                  lines={1}
+                  style={{ flex: 1, minWidth: 0 }}
+                >
+                  {host.agent(member().agentId)?.name ?? member().agentId}
+                </NextText>
+                <If when={active()}>
+                  <KubaiIcon name="check" sm />
+                </If>
+              </View>
+            );
+          }}
+        </Each>
+        <View style={{ height: space[1], backgroundColor: c().border }} />
+        <View
+          role="menuitemradio"
+          accessibilityLabel={uiText("noSteward")}
+          accessibilityState={{ checked: !activeSteward() }}
+          onPress={() => choose(null)}
+          hoverStyle={{ backgroundColor: el().cardHover }}
+          focusVisibleStyle={focusRing(c(), "inset")}
+          style={{
+            ...row,
+            gap: space[8],
+            paddingVertical: space[4],
+            paddingHorizontal: space[8],
+            borderRadius: radius.md,
+            cursor: "pointer",
+          }}
+        >
+          <NextText
+            variant="caption"
+            tone="muted"
+            style={{ flex: 1, minWidth: 0 }}
+          >
+            {uiText("noSteward")}
+          </NextText>
+          <If when={!activeSteward()}>
+            <KubaiIcon name="check" sm />
+          </If>
+        </View>
+      </View>
+    </NextPopover>
+  );
+}
 
 /**
  * Single clean desktop chat header: chat title + optional shortened project path chip
  * (hidden in Captain conversations; machine chip removed across all conversations),
- * plus an optional right-sidebar collapse/expand toggle button.
+ * the steward menu and the member avatar row of a group, plus an optional right-sidebar
+ * collapse/expand toggle button.
  */
 export function NextChatHeader(props: {
   title: string;
@@ -34,9 +226,14 @@ export function NextChatHeader(props: {
   memberIds?: readonly string[];
   phone?: boolean;
   onBack?: () => void;
+  conversationId?: string;
+  members?: MemberView[];
+  stewardId?: string | null;
+  isGroup?: boolean;
   rightSidebarOpen?: boolean;
   onToggleRightSidebar?: () => void;
 }) {
+  const host = useHost();
   const c = colors();
   const el = () => nextElevation(c());
   const toggleHovered = signal(false);
@@ -47,6 +244,12 @@ export function NextChatHeader(props: {
     return shortened || undefined;
   };
   const headerMemberIds = () => (props.memberIds ?? []).slice(0, 3);
+
+  const showSteward = () =>
+    Boolean(props.conversationId) &&
+    Boolean(props.isGroup) &&
+    (props.members?.length ?? 0) > 0;
+  const showAvatars = () => (props.members?.length ?? 0) > 1;
 
   const toggleLabel = () =>
     uiText(props.rightSidebarOpen ? "hidePanel" : "showPanel");
@@ -159,6 +362,28 @@ export function NextChatHeader(props: {
               </NextText>
             </View>
           )}
+        </If>
+
+        <If when={showSteward()}>
+          <NextStewardMenu
+            conversationId={props.conversationId!}
+            members={props.members!}
+            current={props.stewardId}
+          />
+        </If>
+
+        <If when={showAvatars()}>
+          <View
+            testID="next-chat-header-avatars"
+            style={{ ...row, flexShrink: 0, overflow: "hidden" }}
+          >
+            <WinkfoldAvatarStack
+              seeds={(props.members ?? []).map((member) =>
+                resolveAgentAvatarSeed(host, member.agentId),
+              )}
+              max={(props.members ?? []).length}
+            />
+          </View>
         </If>
       </View>
 

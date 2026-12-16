@@ -14,7 +14,11 @@ import {
 import { useTransport } from "../../../api/transport";
 import { useText } from "../../../i18n";
 import { problemText } from "../../../services/problem-text";
-import { fileIconUrl } from "../../../shared/file-format";
+import {
+  directoryCrumbs,
+  fileIconUrl,
+  parentDirectory,
+} from "../../../shared/file-format";
 import {
   colors,
   focusRing,
@@ -136,6 +140,49 @@ export function NextFilesTab(props: {
 
   function collapseAll() {
     expanded.set({});
+  }
+
+  // Where the user is looking: the previewed file's folder, else the deepest expanded folder.
+  const currentPath = computed(() => {
+    const file = previewFile();
+    if (file) return parentDirectory(file.path);
+    let deepest = "";
+    let bestDepth = 0;
+    for (const path of Object.keys(untracked(expanded))) {
+      const depth = path.split("/").length;
+      if (depth > bestDepth) {
+        bestDepth = depth;
+        deepest = path;
+      }
+    }
+    return deepest;
+  });
+  const crumbs = computed(() => directoryCrumbs(currentPath()));
+
+  function openDirectory(path: string) {
+    previewFile.set(undefined);
+    if (!path) return;
+    expanded.update((prev) => ({ ...prev, [path]: true }));
+    loadSubdirectory(projectId(), path);
+  }
+
+  // Reloads the root and every folder already in the tree; folders never opened stay unopened.
+  function refresh() {
+    const id = projectId();
+    if (!id) return;
+    void rootQuery.refetch();
+    for (const dirPath of Object.keys(untracked(subDirCache))) {
+      void untracked(getClient)
+        .fetchQuery(projectsApi.queries.directory(transport, id, dirPath))
+        .then((res) => {
+          if (projectId() !== id) return;
+          subDirCache.update((prev) => ({
+            ...prev,
+            [dirPath]: sortEntries(res.entries),
+          }));
+        })
+        .catch(() => {});
+    }
   }
 
   const visibleNodes = computed<VisibleFileNode[]>(() => {
@@ -264,7 +311,93 @@ export function NextFilesTab(props: {
               >
                 <KubaiIcon name="folder" sm />
               </View>
+
+              <View
+                testID="next-files-refresh"
+                role="button"
+                accessibilityLabel={text("filesRefresh")}
+                onPress={refresh}
+                hoverStyle={{ backgroundColor: el().cardHover }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  width: control.md,
+                  height: control.md,
+                  borderRadius: radius.lg,
+                  ...el().cardStyle,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                  cursor: "pointer",
+                }}
+              >
+                <KubaiIcon name="refresh" sm />
+              </View>
             </View>
+
+            <If when={currentPath()}>
+              <View
+                testID="next-files-crumbs"
+                style={{
+                  ...row,
+                  flexWrap: "wrap",
+                  gap: space[4],
+                  paddingHorizontal: space[4],
+                  minWidth: 0,
+                }}
+              >
+                <View
+                  role="button"
+                  accessibilityLabel={props.project.name}
+                  onPress={() => openDirectory("")}
+                  hoverStyle={{ backgroundColor: el().cardHover }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    height: control.sm,
+                    paddingHorizontal: space[4],
+                    borderRadius: radius.md,
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText variant="caption" tone="muted" lines={1}>
+                    {props.project.name}
+                  </NextText>
+                </View>
+                <Each of={crumbs()} key={(crumb) => crumb.path}>
+                  {(crumb) => (
+                    <View style={{ ...row, gap: space[4], minWidth: 0 }}>
+                      <NextText variant="caption" tone="faint">
+                        /
+                      </NextText>
+                      <View
+                        role="button"
+                        accessibilityLabel={crumb().label}
+                        onPress={() => openDirectory(crumb().path)}
+                        hoverStyle={{ backgroundColor: el().cardHover }}
+                        focusVisibleStyle={focusRing(c())}
+                        style={{
+                          ...row,
+                          height: control.sm,
+                          paddingHorizontal: space[4],
+                          borderRadius: radius.md,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <NextText
+                          variant="caption"
+                          tone={
+                            crumb().path === currentPath() ? "ink" : "muted"
+                          }
+                          lines={1}
+                        >
+                          {crumb().label}
+                        </NextText>
+                      </View>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
 
             <If
               when={visibleNodes().length > 0}

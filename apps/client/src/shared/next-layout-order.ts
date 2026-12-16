@@ -18,6 +18,7 @@ export interface SidebarNavLayout {
 
 export type RightTabId =
   | "members"
+  | "pending"
   | "tasks"
   | "artifacts"
   | "files"
@@ -36,6 +37,7 @@ export const DEFAULT_SIDEBAR_NAV_LAYOUT: {
 
 export const DEFAULT_RIGHT_TAB_ORDER: readonly RightTabId[] = [
   "members",
+  "pending",
   "tasks",
   "artifacts",
   "files",
@@ -53,6 +55,7 @@ const SIDEBAR_NAV_IDS: ReadonlySet<string> = new Set<SidebarUtilityNavId>([
 
 const RIGHT_TAB_IDS: ReadonlySet<string> = new Set<RightTabId>([
   "members",
+  "pending",
   "tasks",
   "artifacts",
   "files",

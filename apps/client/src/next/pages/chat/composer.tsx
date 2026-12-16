@@ -1,7 +1,7 @@
 import type { MemberView, MessageView } from "@eta/client-contracts";
 import type { ChatWidth } from "../../../shared/appearance-types";
 import type { Delivery } from "../../../shared/outbox";
-import { computed, View, windowSize } from "nsh";
+import { computed, signal, View, windowSize } from "nsh";
 import {
   ChatInputField,
   createChatInput,
@@ -11,6 +11,7 @@ import {
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { chatMaxWidth } from "../../../shared/appearance-types";
+import { activeReply } from "../../../shared/member-status";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
   control,
@@ -19,13 +20,62 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextText, WinkfoldAvatar } from "../../ui";
+import { KubaiIcon, NextSpinner, NextText, WinkfoldAvatar } from "../../ui";
 import { NextHeldMessages } from "./held-messages";
 
 // design-value: concept v73 .recip-chip avatar is 16px
 const recipientAvatarSize = 16;
 const editorMinHeight = 24;
 const editorPad = { top: space[4], bottom: space[4], left: 0, right: 0 };
+
+/** Stops one member's running reply from the composer's recipient bar, as the minimal composer's does. */
+function NextStopReply(props: {
+  conversationId: string;
+  messageId: string;
+  name: string;
+}) {
+  const host = useHost();
+  const c = colors();
+  const pending = signal(false);
+  // This component is keyed by the reply. A late press belongs to that same row.
+  const target = {
+    conversationId: props.conversationId,
+    messageId: props.messageId,
+  };
+  async function stop() {
+    if (pending()) return;
+    pending.set(true);
+    const result = await host.action(() =>
+      host.call<{ stopped: number }>("conversations", "stop", target),
+    );
+    if (result === undefined) pending.set(false);
+  }
+  return (
+    <View
+      testID={`next-recipient-stop-${props.messageId}`}
+      role="button"
+      accessibilityLabel={uiText("stopMember", { name: props.name })}
+      accessibilityState={{ disabled: pending(), busy: pending() }}
+      onPress={() => void stop()}
+      hoverStyle={{ backgroundColor: c().selected }}
+      focusVisibleStyle={focusRing(c())}
+      style={{
+        ...row,
+        justifyContent: "center",
+        width: control.sm,
+        height: control.sm,
+        borderRadius: radius.md,
+        alignItems: "center",
+        cursor: "pointer",
+        flexShrink: 0,
+      }}
+    >
+      <If when={pending()} else={<KubaiIcon name="stop" sm />}>
+        <NextSpinner size={recipientAvatarSize} />
+      </If>
+    </View>
+  );
+}
 
 export interface NextComposerProps {
   conversationId: string;
@@ -110,6 +160,8 @@ function NextComposerBody(
       .ids.map((id) => host.agent(id)?.name ?? id)
       .join("、"),
   );
+
+  const everyoneActive = () => input.target().kind === "everyone";
 
   const shownSending = () => props.sending ?? input.queuing();
 
@@ -228,6 +280,45 @@ function NextComposerBody(
               {text("nextSendTo")}
             </NextText>
 
+            <View
+              testID="next-recipient-everyone"
+              role="button"
+              accessibilityLabel={text("everyone")}
+              accessibilityState={{ selected: everyoneActive() }}
+              onPress={() => input.setStickyEveryone(!everyoneActive())}
+              hoverStyle={
+                everyoneActive()
+                  ? undefined
+                  : { backgroundColor: nextElevation(c()).cardHover }
+              }
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                ...row,
+                gap: space[4],
+                paddingVertical: space[2],
+                paddingLeft: space[4],
+                paddingRight: space[8],
+                borderRadius: radius.md,
+                ...(everyoneActive()
+                  ? nextElevation(c()).cardStyle
+                  : nextElevation(c()).surfaceStyle),
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon
+                name={everyoneActive() ? "check" : "plus"}
+                sm
+                tone={everyoneActive() ? "blue" : undefined}
+              />
+              <NextText
+                variant="caption"
+                tone={everyoneActive() ? "ink" : "muted"}
+                weight={weight.medium}
+              >
+                {text("everyone")}
+              </NextText>
+            </View>
+
             <Each of={props.members} key={(m) => m.agentId}>
               {(member) => {
                 const active = computed(() =>
@@ -236,7 +327,10 @@ function NextComposerBody(
                 const isSteward = () => member().agentId === props.steward;
                 const name = () =>
                   host.agent(member().agentId)?.name ?? member().agentId;
-                return (
+                const running = () =>
+                  activeReply(member().status) &&
+                  Boolean(member().activeReplyId);
+                const chip = (
                   <View
                     testID={`next-recipient-${member().agentId}`}
                     role="button"
@@ -278,6 +372,18 @@ function NextComposerBody(
                       <NextText variant="caption" tone="faint">
                         {uiText("steward")}
                       </NextText>
+                    </If>
+                  </View>
+                );
+                return (
+                  <View style={{ ...row, gap: space[4] }}>
+                    {chip}
+                    <If when={running()}>
+                      <NextStopReply
+                        conversationId={props.conversationId}
+                        messageId={member().activeReplyId!}
+                        name={name()}
+                      />
                     </If>
                   </View>
                 );

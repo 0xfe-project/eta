@@ -94,6 +94,8 @@ import { NextRightSidebar } from "./right-sidebar";
 const minRightDrawerWidth = 260;
 // design-value: right drawer target width accommodates Direction A tabs and close button
 const drawerTargetWidth = 320;
+// design-value: matching the legacy late-insert toast card width
+const lateInsertWidth = 356;
 
 function DrawerDismiss(props: { onDismiss: () => void }) {
   createDismissable({ onDismiss: props.onDismiss });
@@ -119,6 +121,7 @@ export function NextChatPage(props: {
   onNavigateCaptain: () => void;
   onNewConversation?: () => void;
   onPending?: (focus?: string) => void;
+  onOpenRoutines?: (routineId?: string) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -192,6 +195,13 @@ export function NextChatPage(props: {
   const quote = signal<{ conversationId: string; text: string } | undefined>(
     undefined,
   );
+  // The late-insert toast goes by itself, as a toast does.
+  const lateInsert = signal(false);
+  effect(() => {
+    if (!lateInsert()) return;
+    const timer = setTimeout(() => lateInsert.set(false), 6000);
+    return () => clearTimeout(timer);
+  });
   const settledMessages = signal<Record<string, MessageView>>({});
   const visibleMessageIds = signal<ReadonlySet<string> | undefined>(undefined);
   let jumpToken = 0;
@@ -223,6 +233,7 @@ export function NextChatPage(props: {
       editingDraft.set(undefined);
       composerDraft.set(undefined);
       quote.set(undefined);
+      lateInsert.set(false);
       settledMessages.set({});
       hadTimeline = false;
       visibleMessageIds.set(undefined);
@@ -269,6 +280,37 @@ export function NextChatPage(props: {
       hadTimeline = true;
       visibleMessageIds.set(undefined);
     }
+  });
+
+  // The read mark moves forward as the newest row shows: the host clears the conversation's
+  // unread (`read_seq` is kept there, so every client's badge drops with it). Monotonic, and
+  // only while the connection is open; a failed call frees the mark to try again.
+  let previousRead = 0;
+  effect(() => {
+    const visible = timeline()?.messages.at(-1)?.seq;
+    if (
+      !visible ||
+      visible <= previousRead ||
+      !conversation()?.unread ||
+      host.state().status !== "open"
+    )
+      return;
+    previousRead = visible;
+    void host
+      .call(
+        "conversations",
+        "read",
+        { conversationId: props.conversationId, seq: visible },
+        { silent: true },
+      )
+      .catch(() => {
+        if (previousRead === visible) previousRead = 0;
+      });
+  });
+  effect(() => {
+    // A conversation the reader left owes a fresh mark the next time its newest row shows.
+    void props.conversationId;
+    previousRead = 0;
   });
   effect(() => {
     const tlMessages = timeline()?.messages;
@@ -699,6 +741,7 @@ export function NextChatPage(props: {
         previewArtifact.set({ artifact, version })
       }
       onOpenCaptain={props.onNavigateCaptain}
+      onOpenRoutines={props.onOpenRoutines}
       onMentionFile={(path) =>
         composerDraft.set({
           conversationId: props.conversationId,
@@ -722,6 +765,7 @@ export function NextChatPage(props: {
         <View
           style={{
             ...grow,
+            position: "relative",
             backgroundColor: c().canvas,
           }}
         >
@@ -858,6 +902,10 @@ export function NextChatPage(props: {
               memberIds={members().map((m) => m.agentId)}
               phone={props.phone ?? responsive().phone}
               onBack={props.onBack}
+              conversationId={props.conversationId}
+              members={members()}
+              stewardId={info()?.stewardId ?? conversation()?.stewardId}
+              isGroup={(info()?.kind ?? conversation()?.kind) === "group"}
               rightSidebarOpen={responsive().rightSidebarVisible}
               onToggleRightSidebar={toggleRightSidebar}
             />
@@ -914,7 +962,38 @@ export function NextChatPage(props: {
               onQuote={(conversationId, text) =>
                 quote.set({ conversationId, text })
               }
+              onLate={() => lateInsert.set(true)}
             />
+
+            <If when={lateInsert()}>
+              {/* A toast over the end of the transcript, just above the composer. */}
+              <View style={{ height: 0, zIndex: layer.sticky }}>
+                <View
+                  testID="next-late-insert-toast"
+                  role="button"
+                  accessibilityLabel={uiText("dismiss")}
+                  onPress={() => lateInsert.set(false)}
+                  style={{
+                    ...row,
+                    position: "absolute",
+                    bottom: space[12],
+                    right: space[16],
+                    width: lateInsertWidth,
+                    maxWidth: "100%",
+                    gap: space[8],
+                    paddingVertical: space[12],
+                    paddingHorizontal: space[16],
+                    borderRadius: radius.lg,
+                    ...nextElevation(c()).popoverStyle,
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText variant="small" style={{ flex: 1 }}>
+                    {uiText("insertEnded")}
+                  </NextText>
+                </View>
+              </View>
+            </If>
 
             <NextComposer
               conversationId={props.conversationId}
