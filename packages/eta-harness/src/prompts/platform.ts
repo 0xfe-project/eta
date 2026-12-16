@@ -106,6 +106,9 @@ function platformBoardLines(tools?: readonly string[]): string[] {
       `- ${BOARD_TASK} ${formatToolList(actTools)} ${actTools.length === 1 ? "acts" : "act"} on it.`,
     );
   else lines.push(`- ${BOARD_TASK}`);
+  lines.push(
+    "- When the user explicitly asks for the work to be done here in the conversation, do it here instead of on the board: edit files, run builds and tests without a task.",
+  );
   if (hasDraft)
     lines.push(
       hasCreate
@@ -277,7 +280,7 @@ export function renderRuntimePlatformBlock(
   const board = info.tools.includes("draft_task")
     ? [
         `- ${BOARD_TASK} \`create_task\` puts one there; \`update_task\` and \`comment_task\` act on it.`,
-        `- ${draftRule(false)} The file and shell tools your runtime gives you do not change that: being able to make the edit yourself is no reason to make it in chat. Reading, looking things up, explaining and checking a command or two stay in chat.`,
+        `- ${draftRule(false)} The file and shell tools your runtime gives you do not change that: being able to make the edit yourself is no reason to make it in chat. Reading, looking things up, explaining and checking a command or two stay in chat. When the user explicitly asks for the work to be done here in the conversation, do it here instead of on the board: edit files, run builds and tests without a task.`,
         `- ${TASK_ASSIGNEE_RULE}`,
         "- Group vs. task boundary: discussions, decisions, and acceptance reviews stay in the group; execution logs and work output stay on the task. When commenting on a task via `comment_task`, pass `wake: false` (or say it in the group) for approvals or acknowledgements — leave `wake` unset only when asking the executor for rework.",
         "- These tools are eta's, served to your runtime over MCP. It may list them under a prefix (`mcp__eta__draft_task`) or load them on demand, so look them up before you decide you do not have them.",
