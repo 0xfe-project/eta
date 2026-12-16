@@ -1,6 +1,27 @@
+import type { ViewLayout } from "nsh/test";
 import { expect, open, test } from "nsh/test";
+import { attachmentTileStyles } from "../src/next/pages/chat/message-stream";
+import { nextElevation, palette } from "../src/shared/theme";
 
 const fixture = "./fixtures/next-chat-header-and-tray.tsx";
+const SHIFT_TOLERANCE_PX = 0.5;
+
+const rgbaHex = (hex: string) =>
+  hex.length === 7 ? `${hex.toLowerCase()}ff` : hex.toLowerCase();
+
+function assertNoHoverJitter(
+  before: Record<string, ViewLayout>,
+  after: Record<string, ViewLayout>,
+) {
+  for (const [selector, b] of Object.entries(before)) {
+    const a = after[selector];
+    expect(a).not.toBeNull();
+    expect(Math.abs(a!.x - b.x)).toBeLessThan(SHIFT_TOLERANCE_PX);
+    expect(Math.abs(a!.y - b.y)).toBeLessThan(SHIFT_TOLERANCE_PX);
+    expect(Math.abs(a!.width - b.width)).toBeLessThan(SHIFT_TOLERANCE_PX);
+    expect(Math.abs(a!.height - b.height)).toBeLessThan(SHIFT_TOLERANCE_PX);
+  }
+}
 
 test("NextChatHeader shortens home paths, hides Captain path, and removes machine chip", async () => {
   const app = await open(fixture, {
@@ -77,3 +98,86 @@ test("next-att-tray renders 4 artifact cards in a single non-wrapping horizontal
     }
   }
 });
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`AttachmentTile artifact and task cards keep resting shadow.btn (never shadow.float) with crisp hover feedback and < 0.5px layout shift (${scheme})`, async () => {
+    const pal = palette(scheme);
+    const el = nextElevation(pal);
+
+    // 1. Style assertions across clickable, non-clickable, and highlighted states
+    for (const clickable of [true, false]) {
+      const chrome = attachmentTileStyles(pal, { clickable });
+      expect(chrome.style.boxShadow).toEqual([...el.shadow.btn]);
+      expect(chrome.style.boxShadow).not.toEqual([...el.shadow.float]);
+      for (const layer of (chrome.style.boxShadow ?? []) as Array<{
+        blur?: number;
+      }>) {
+        expect(layer.blur ?? 0).toBeLessThan(30);
+      }
+      expect(chrome.hoverStyle.boxShadow).toBeUndefined();
+      expect(chrome.hoverStyle.backgroundColor).toBe(el.cardHover);
+      expect(chrome.hoverStyle.borderWidth).toBeUndefined();
+      expect(chrome.hoverStyle.borderColor).toBe(
+        el.isDark ? el.cardBorderHover : undefined,
+      );
+    }
+
+    const highlightedChrome = attachmentTileStyles(pal, {
+      highlighted: true,
+      clickable: false,
+    });
+    expect(highlightedChrome.style.boxShadow).toEqual([...el.shadow.btn]);
+    expect(highlightedChrome.hoverStyle.boxShadow).toBeUndefined();
+    expect(highlightedChrome.hoverStyle.borderColor).toBeUndefined();
+
+    // 2. Live rendered hover + < 0.5px layout shift across artifact and task tiles
+    const app = await open(fixture, {
+      platform: "macos",
+      width: 1280,
+      height: 800,
+      locale: "en-US",
+      colorScheme: scheme,
+    });
+
+    await app.host.send("mode-mixed-tray");
+    await app.waitFor("id:next-att-tray");
+    await app.waitFor("id:next-att-tile-artifact");
+    await app.waitFor("id:next-att-tile-task");
+
+    const trackedSelectors = [
+      "id:next-att-tray",
+      "id:next-att-tray-row",
+      "id:next-att-tile-artifact",
+      "id:next-att-tile-task",
+    ] as const;
+
+    expect(app.viewStyle("id:next-att-tile-artifact")?.backgroundColor).toBe(
+      rgbaHex(el.card),
+    );
+    expect(app.viewStyle("id:next-att-tile-task")?.backgroundColor).toBe(
+      rgbaHex(el.card),
+    );
+
+    const restLayouts = Object.fromEntries(
+      trackedSelectors.map((s) => [s, app.layout(s)!]),
+    );
+
+    await app.hover("id:next-att-tile-artifact");
+    expect(app.viewStyle("id:next-att-tile-artifact")?.backgroundColor).toBe(
+      rgbaHex(el.cardHover),
+    );
+    assertNoHoverJitter(
+      restLayouts,
+      Object.fromEntries(trackedSelectors.map((s) => [s, app.layout(s)!])),
+    );
+
+    await app.hover("id:next-att-tile-task");
+    expect(app.viewStyle("id:next-att-tile-task")?.backgroundColor).toBe(
+      rgbaHex(el.cardHover),
+    );
+    assertNoHoverJitter(
+      restLayouts,
+      Object.fromEntries(trackedSelectors.map((s) => [s, app.layout(s)!])),
+    );
+  });
+}

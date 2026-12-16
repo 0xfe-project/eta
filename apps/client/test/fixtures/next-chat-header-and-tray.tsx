@@ -1,6 +1,7 @@
 import type {
   AgentView,
   ArtifactView,
+  BoardTaskView,
   CaptainIdentitySection,
   ConversationSummary,
   MachineView,
@@ -8,7 +9,7 @@ import type {
   MessageView,
   ProjectView,
 } from "@eta/client-contracts";
-import { host as nshHost, mount, signal, View } from "nsh";
+import { colorScheme, host as nshHost, mount, signal, View } from "nsh";
 import { NextChatHeader } from "../../src/next/pages/chat/chat-header";
 import { NextChatPage } from "../../src/next/pages/chat/chat-page";
 import { createHost, Host } from "../../src/services/host";
@@ -20,9 +21,9 @@ const yesterday = now - 26 * 60 * 60_000;
 
 function Fixture() {
   const host = createHost();
-  const mode = signal<"header-cases" | "group-chat" | "captain-chat">(
-    "group-chat",
-  );
+  const mode = signal<
+    "header-cases" | "group-chat" | "captain-chat" | "mixed-tray"
+  >("group-chat");
 
   const list = <T,>(items: T[]) => ({
     sections: { list: items },
@@ -175,6 +176,110 @@ function Fixture() {
     },
   ];
 
+  const mixedConv: ConversationSummary = {
+    id: "conv-mixed",
+    projectId: "proj-linux",
+    kind: "group",
+    name: "eta-mixed",
+    archived: false,
+    stewardId: "neon",
+    participants: [
+      {
+        agentId: "neon",
+        sessionId: "sess-neon",
+        lastSeq: 3,
+        status: "idle",
+      },
+    ],
+    lastSeq: 3,
+    readSeq: 3,
+    unread: 0,
+    preview: "Artifact and task attached",
+    lastMessageAt: twoMinsAgo,
+    createdAt: yesterday,
+    updatedAt: twoMinsAgo,
+  };
+
+  const mixedTask: BoardTaskView = {
+    id: "task-1063",
+    number: 1063,
+    title: "Calm tile hover feedback",
+    status: "in_progress",
+    createdBy: { kind: "agent", agentId: "neon" },
+    assigneeAgentId: "neon",
+    conversationId: "conv-mixed",
+    runStatus: null,
+    comments: 0,
+    createdAt: yesterday,
+    updatedAt: twoMinsAgo,
+  };
+
+  const mixedMessages: MessageView[] = [
+    {
+      id: "m-mix-1",
+      conversationId: "conv-mixed",
+      seq: 1,
+      author: "user",
+      agentId: null,
+      kind: "message",
+      text: "Attach an artifact and a confirmed task.",
+      thinking: "",
+      status: "done",
+      revision: 1,
+      mentions: ["neon"],
+      rootMessageId: null,
+      replyToId: null,
+      data: {},
+      createdAt: twoMinsAgo - 10_000,
+      updatedAt: twoMinsAgo - 10_000,
+    },
+    {
+      id: "m-mix-2",
+      conversationId: "conv-mixed",
+      seq: 2,
+      author: "agent",
+      agentId: "neon",
+      kind: "message",
+      text: "Attached artifact and confirmed task.",
+      thinking: "",
+      status: "done",
+      revision: 1,
+      mentions: [],
+      rootMessageId: "m-mix-1",
+      replyToId: "m-mix-1",
+      data: {
+        artifacts: [
+          {
+            id: "ref-mix-1",
+            artifactId: "art-1",
+            title: "Artifact One",
+            version: 1,
+          },
+        ],
+      },
+      createdAt: twoMinsAgo - 5_000,
+      updatedAt: twoMinsAgo - 5_000,
+    },
+    {
+      id: "m-mix-3",
+      conversationId: "conv-mixed",
+      seq: 3,
+      author: "agent",
+      agentId: "neon",
+      kind: "task_card",
+      text: "Confirmed task",
+      thinking: "",
+      status: "done",
+      revision: 1,
+      mentions: [],
+      rootMessageId: "m-mix-1",
+      replyToId: "m-mix-1",
+      data: { taskId: "task-1063" },
+      createdAt: twoMinsAgo,
+      updatedAt: twoMinsAgo,
+    },
+  ];
+
   const captainMessages: MessageView[] = [
     {
       id: "m-cap-1",
@@ -249,7 +354,7 @@ function Fixture() {
     status: "open",
     targets: {
       ...s.targets,
-      conversations: list([groupConv]),
+      conversations: list([groupConv, mixedConv]),
       "conversations.conv-eta": {
         sections: {
           timeline: { messages: groupMessages, hasMore: false },
@@ -258,6 +363,21 @@ function Fixture() {
             id: "conv-eta",
             kind: "group",
             name: "eta",
+            projectId: "proj-linux",
+            archived: false,
+          },
+        },
+        revisions: {},
+        version: 0,
+      },
+      "conversations.conv-mixed": {
+        sections: {
+          timeline: { messages: mixedMessages, hasMore: false },
+          members: list<MemberView>(mixedConv.participants),
+          info: {
+            id: "conv-mixed",
+            kind: "group",
+            name: "eta-mixed",
             projectId: "proj-linux",
             archived: false,
           },
@@ -286,7 +406,7 @@ function Fixture() {
       ]),
       projects: list(projects),
       machines: list([machine]),
-      tasks: list([]),
+      tasks: list([mixedTask]),
       artifacts: list(artifacts),
       inbox: list([]),
       captain: { ...captainIdentity, revisions: {}, version: 0 },
@@ -296,10 +416,13 @@ function Fixture() {
   nshHost.on("mode-header-cases", () => mode.set("header-cases"));
   nshHost.on("mode-group", () => mode.set("group-chat"));
   nshHost.on("mode-captain", () => mode.set("captain-chat"));
+  nshHost.on("mode-mixed-tray", () => mode.set("mixed-tray"));
+
+  const c = () => palette(colorScheme() === "dark" ? "dark" : "light");
 
   return (
     <Host.Provider value={host}>
-      <Palette.Provider value={() => palette("light")}>
+      <Palette.Provider value={c}>
         <If when={mode() === "header-cases"}>
           <View style={{ flex: 1, padding: 16, gap: 12 }}>
             <View testID="hdr-linux">
@@ -341,6 +464,14 @@ function Fixture() {
         <If when={mode() === "captain-chat"}>
           <NextChatPage
             conversationId="captain-chat"
+            chatWidth="standard"
+            onNavigateCaptain={() => mode.set("captain-chat")}
+          />
+        </If>
+
+        <If when={mode() === "mixed-tray"}>
+          <NextChatPage
+            conversationId="conv-mixed"
             chatWidth="standard"
             onNavigateCaptain={() => mode.set("captain-chat")}
           />

@@ -115,9 +115,8 @@ function BoardCard(props: {
         if (!suppressPress) props.onSelect();
       }}
       hoverStyle={{
-        backgroundColor: el().isDark ? el().cardHover : c().canvas,
-        ...(el().isDark ? { borderColor: el().cardBorderHover } : {}),
-        boxShadow: [...el().shadow.float],
+        backgroundColor: el().cardHover,
+        borderColor: el().isDark ? el().cardBorderHover : c().strong,
       }}
       focusVisibleStyle={focusRing(c())}
       style={{

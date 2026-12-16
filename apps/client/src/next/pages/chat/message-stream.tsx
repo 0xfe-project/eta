@@ -21,6 +21,7 @@ import type {
 import type { LoadState } from "../../../services/load-status";
 import type { ChatWidth } from "../../../shared/appearance-types";
 import type { FoldedTimelineMessage } from "../../../shared/chat-timeline";
+import type { light } from "../../../shared/theme";
 import {
   draftStatus,
   publishedRefs,
@@ -213,6 +214,45 @@ function taskPillTone(status: string): ResolvedAttachment["pillTone"] {
   }
 }
 
+/**
+ * Resting and hover chrome for `AttachmentTile` cards inside `next-att-tray`.
+ * Keeps resting `shadow.btn` (`cardStyle`) with zero `shadow.float` halo and constant border widths.
+ */
+export function attachmentTileStyles(
+  c: typeof light,
+  options?: { highlighted?: boolean; clickable?: boolean },
+): { style: ViewStyle; hoverStyle: ViewStyle } {
+  const el = nextElevation(c);
+  const highlighted = Boolean(options?.highlighted);
+  const clickable = options?.clickable ?? true;
+  return {
+    style: {
+      position: "relative",
+      flexGrow: 0,
+      flexShrink: 0,
+      width: attachmentTileWidth,
+      height: attachmentTileHeight,
+      paddingVertical: space[8],
+      paddingHorizontal: space[12],
+      borderRadius: radius.lg,
+      ...el.cardStyle,
+      ...(highlighted
+        ? {
+            borderWidth: border.thick,
+            borderColor: c.blue,
+          }
+        : {}),
+      justifyContent: "space-between",
+      gap: space[4],
+      cursor: clickable ? "pointer" : "default",
+    },
+    hoverStyle: {
+      backgroundColor: el.cardHover,
+      ...(el.isDark && !highlighted ? { borderColor: el.cardBorderHover } : {}),
+    },
+  };
+}
+
 function AttachmentTile(props: {
   item: ResolvedAttachment;
   highlighted?: boolean;
@@ -224,7 +264,6 @@ function AttachmentTile(props: {
   const host = useHost();
   const c = colors();
   const text = useText();
-  const hovered = signal(false);
   const busy = signal<"" | "confirm" | "discard">("");
   const isBusy = () => busy() !== "";
   const refProbe = AttachmentTileRefProbe();
@@ -360,6 +399,11 @@ function AttachmentTile(props: {
 
   const clickable = () => props.item.kind !== "draft";
   const pill = () => pillColors(props.item.pillTone, c());
+  const tileStyles = () =>
+    attachmentTileStyles(c(), {
+      highlighted: props.highlighted,
+      clickable: clickable(),
+    });
 
   return (
     <View
@@ -390,32 +434,9 @@ function AttachmentTile(props: {
             }
           : undefined
       }
-      onMouseEnter={() => hovered.set(true)}
-      onMouseLeave={() => hovered.set(false)}
+      hoverStyle={tileStyles().hoverStyle}
       focusVisibleStyle={clickable() ? focusRing(c()) : undefined}
-      style={{
-        position: "relative",
-        flexGrow: 0,
-        flexShrink: 0,
-        width: attachmentTileWidth,
-        height: attachmentTileHeight,
-        paddingVertical: space[8],
-        paddingHorizontal: space[12],
-        borderRadius: radius.lg,
-        ...nextElevation(c()).cardStyle,
-        ...(props.highlighted
-          ? {
-              borderWidth: border.thick,
-              borderColor: c().blue,
-            }
-          : {}),
-        boxShadow: hovered()
-          ? [...nextElevation(c()).shadow.float]
-          : [...nextElevation(c()).shadow.btn],
-        justifyContent: "space-between",
-        gap: space[4],
-        cursor: clickable() ? "pointer" : "default",
-      }}
+      style={tileStyles().style}
     >
       <If when={props.highlighted ? props.item.draftMessage : undefined}>
         {(dm) => (

@@ -754,7 +754,12 @@ export function MarketScene(props: {
                               backgroundColor: nextElevation(c()).isDark
                                 ? nextElevation(c()).cardHover
                                 : c().canvas,
-                              boxShadow: [...nextElevation(c()).shadow.float],
+                              ...(nextElevation(c()).isDark
+                                ? {
+                                    borderColor: nextElevation(c())
+                                      .cardBorderHover,
+                                  }
+                                : {}),
                             }}
                             focusVisibleStyle={focusRing(c())}
                             style={{

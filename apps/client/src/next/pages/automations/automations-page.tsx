@@ -76,6 +76,7 @@ function AttentionCard(props: {
   onMarkRead: () => void;
 }) {
   const c = colors();
+  const el = () => nextElevation(c());
   const failed = () => routineHasFailure(props.routine);
   const latest = () => props.routine.runs[0];
   const summary = () =>
@@ -88,10 +89,8 @@ function AttentionCard(props: {
       accessibilityLabel={props.routine.name}
       onPress={props.onOpen}
       hoverStyle={{
-        backgroundColor: nextElevation(c()).isDark
-          ? nextElevation(c()).cardHover
-          : c().canvas,
-        boxShadow: [...nextElevation(c()).shadow.float],
+        backgroundColor: el().cardHover,
+        ...(el().isDark ? { borderColor: el().cardBorderHover } : {}),
       }}
       focusVisibleStyle={focusRing(c())}
       style={{
@@ -101,7 +100,7 @@ function AttentionCard(props: {
         paddingVertical: attnCardPadY,
         paddingHorizontal: attnCardPadX,
         borderRadius: radius.lg,
-        ...nextElevation(c()).cardStyle,
+        ...el().cardStyle,
         cursor: "pointer",
       }}
     >
