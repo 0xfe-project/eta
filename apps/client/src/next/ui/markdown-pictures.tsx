@@ -1,10 +1,20 @@
 import type { JSX } from "nsh";
 import type { EditorPicture } from "../../shared/editor-skin-types";
-import type { ShownPicture } from "../../shared/picture-viewer-state";
+import type {
+  PixelSize,
+  ShownPicture,
+} from "../../shared/picture-viewer-state";
 import { effect, Image, signal, View, windowSize } from "nsh";
 import { Tooltip as BaseTooltip } from "nsh/base";
 import { uiText } from "../../i18n";
 import { editorChipMaxWidth } from "../../shared/editor-skin-types";
+import {
+  mediaGridColumns,
+  mediaGridImageHeight,
+  mediaGridPreferredCellWidth,
+  mediaGridRows,
+  singlePictureBox,
+} from "../../shared/media-grid";
 import {
   fitPictureBox,
   getKnownPictureSize,
@@ -13,20 +23,16 @@ import {
 import {
   colors,
   focusRing,
-  isDarkCanvas,
   nextElevation,
   row,
   textFaces,
 } from "../../shared/theme";
-import { border, nextShadow, radius, space } from "../../shared/tokens";
+import { border, radius, space, weight } from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
 import { NextLightbox } from "./local-file-viewer";
 import { NextText } from "./text";
 
-/** Card dimensions matching `src/components/picture-cards.tsx` on the 4px grid. */
-const cardWidth = 180;
 const cardPictureHeight = 96;
-const minCardWidth = 96;
 const fallbackWidth = 240;
 const fallbackHeight = 160;
 const placeholderMinWidth = 160;
@@ -36,107 +42,274 @@ export type NextShownPicture = ShownPicture;
 const openLabel = (picture: NextShownPicture) =>
   uiText("openPictureNamed", { name: picture.caption });
 
-/** Responsive image cards rendered below `NextMarkdown` for image file attachments. */
-export function NextPictureCards(props: {
-  pictures: readonly NextShownPicture[];
+function NextPictureCardImage(props: {
+  picture: NextShownPicture;
+  height: number;
+  onNaturalSize?: (size: PixelSize) => void;
+}) {
+  const c = colors();
+  const el = () => nextElevation(c());
+
+  return (
+    <View
+      style={{
+        width: "100%",
+        height: props.height,
+        backgroundColor: el().recessed,
+        overflow: "hidden",
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <If
+        when={props.picture.src()}
+        else={
+          <View
+            style={{
+              width: "100%",
+              height: props.height,
+              paddingHorizontal: space[8],
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <NextText variant="caption" tone="muted" lines={2}>
+              {props.picture.failed()
+                ? uiText("pictureFailed")
+                : uiText("pictureLoading", { name: props.picture.name })}
+            </NextText>
+          </View>
+        }
+      >
+        {(src) => (
+          <Image
+            src={src()}
+            fadeDuration={0}
+            accessibilityLabel={props.picture.name}
+            style={{
+              width: "100%",
+              height: props.height,
+              objectFit: "cover",
+            }}
+            onLoad={(event) => {
+              if (event.size.width <= 0 || event.size.height <= 0) return;
+              setKnownPictureSize(props.picture.key, event.size);
+              props.onNaturalSize?.(event.size);
+            }}
+          />
+        )}
+      </If>
+    </View>
+  );
+}
+
+function NextPictureCardCaption(props: {
+  picture: NextShownPicture;
+  single?: boolean;
+}) {
+  return (
+    <View
+      style={{
+        paddingVertical: space[8],
+        paddingHorizontal: space[12],
+        gap: space[2],
+      }}
+    >
+      <If when={props.picture.description}>
+        {(desc) => (
+          <NextText
+            variant="small"
+            tone="ink"
+            weight={weight.medium}
+            lines={props.single ? 2 : 1}
+          >
+            {desc()}
+          </NextText>
+        )}
+      </If>
+      <NextText
+        variant="caption"
+        tone={props.picture.description ? "muted" : "mutedInk"}
+        mono
+        lines={1}
+      >
+        {props.picture.caption}
+      </NextText>
+    </View>
+  );
+}
+
+function NextSinglePictureCard(props: {
+  picture: NextShownPicture;
+  room: () => number;
   onOpen: (key: string) => void;
 }) {
   const c = colors();
+  const el = () => nextElevation(c());
+  const naturalSize = signal<PixelSize | undefined>(
+    getKnownPictureSize(props.picture.key),
+  );
+  let previousKey: string | undefined;
+  effect(() => {
+    const pic = props.picture;
+    if (pic.key !== previousKey) {
+      previousKey = pic.key;
+      naturalSize.set(getKnownPictureSize(pic.key));
+    }
+    pic.load();
+  });
+  const box = () => singlePictureBox(naturalSize(), props.room());
+
+  return (
+    <View
+      role="button"
+      testID="picture-card"
+      accessibilityLabel={openLabel(props.picture)}
+      onPress={() => props.onOpen(props.picture.key)}
+      focusVisibleStyle={focusRing(c())}
+      hoverStyle={{
+        backgroundColor: el().cardHover,
+        borderColor: el().isDark ? el().cardBorderHover : c().strong,
+      }}
+      style={{
+        width: box().width,
+        maxWidth: "100%",
+        borderRadius: radius.lg,
+        borderWidth: border.hair,
+        borderColor: el().isDark ? el().cardBorder : c().border,
+        backgroundColor: el().card,
+        boxShadow: [...el().shadow.btn],
+        overflow: "hidden",
+        cursor: "zoom-in",
+      }}
+    >
+      <NextPictureCardImage
+        picture={props.picture}
+        height={box().height}
+        onNaturalSize={(size) => naturalSize.set(size)}
+      />
+      <NextPictureCardCaption picture={props.picture} single />
+    </View>
+  );
+}
+
+/**
+ * Responsive image cards rendered below `NextMarkdown` or in grouped `send_file` media trays:
+ * single images preserve natural aspect ratio; 2+ images render in equal-width balanced rows.
+ */
+export function NextPictureCards(props: {
+  pictures: readonly NextShownPicture[];
+  onOpen: (key: string) => void;
+  flush?: boolean;
+}) {
+  const c = colors();
+  const el = () => nextElevation(c());
   const room = signal(0);
-  const width = () =>
-    room() && room() < cardWidth * 2 + space[8]
-      ? Math.max(minCardWidth, Math.floor((room() - space[8]) / 2))
-      : cardWidth;
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const single = () =>
+    props.pictures.length === 1 ? props.pictures[0] : undefined;
+  const cols = () => mediaGridColumns(props.pictures.length, room());
+  const rows = () => mediaGridRows(props.pictures, cols());
+  const imgHeight = () => mediaGridImageHeight(cols(), room(), space[8]);
+  const cellBasis = () => mediaGridPreferredCellWidth(cols());
 
   return (
     <View
       onLayout={({ bounds }) => room.set(bounds.size.width)}
-      style={{ ...row, flexWrap: "wrap", gap: space[8], paddingTop: space[8] }}
+      style={{
+        width: "100%",
+        ...(props.flush ? {} : { paddingTop: space[8] }),
+      }}
     >
-      <Each of={props.pictures} key={(picture) => picture.key}>
-        {(picture) => {
-          effect(() => picture().load());
-          return (
-            <View
-              role="button"
-              testID="picture-card"
-              accessibilityLabel={openLabel(picture())}
-              onPress={() => props.onOpen(picture().key)}
-              focusVisibleStyle={focusRing(c())}
-              hoverStyle={{ borderColor: c().strong }}
-              style={{
-                width: width(),
-                flexShrink: 0,
-                borderWidth: border.hair,
-                borderColor: c().border,
-                borderRadius: radius.md,
-                overflow: "hidden",
-                backgroundColor: c().canvas,
-                boxShadow: [...shadowSet().btn],
-                cursor: "zoom-in",
+      <If
+        when={single()}
+        else={
+          <View
+            testID="next-picture-grid"
+            style={{ width: "100%", gap: space[8] }}
+          >
+            <Each of={rows()} key={(r) => r.map((p) => p.key).join("\0")}>
+              {(rowItems) => {
+                const spacers = () =>
+                  Array.from(
+                    { length: Math.max(0, cols() - rowItems().length) },
+                    (_, i) => i,
+                  );
+                return (
+                  <View
+                    style={{
+                      ...row,
+                      alignItems: "stretch",
+                      gap: space[8],
+                    }}
+                  >
+                    <Each of={rowItems()} key={(picture) => picture.key}>
+                      {(picture) => {
+                        effect(() => picture().load());
+                        return (
+                          <View
+                            role="button"
+                            testID="picture-card"
+                            accessibilityLabel={openLabel(picture())}
+                            onPress={() => props.onOpen(picture().key)}
+                            focusVisibleStyle={focusRing(c())}
+                            hoverStyle={{
+                              backgroundColor: el().cardHover,
+                              borderColor: el().isDark
+                                ? el().cardBorderHover
+                                : c().strong,
+                            }}
+                            style={{
+                              flexGrow: 1,
+                              flexShrink: 1,
+                              flexBasis: cellBasis(),
+                              minWidth: 0,
+                              borderRadius: radius.lg,
+                              borderWidth: border.hair,
+                              borderColor: el().isDark
+                                ? el().cardBorder
+                                : c().border,
+                              backgroundColor: el().card,
+                              boxShadow: [...el().shadow.btn],
+                              overflow: "hidden",
+                              cursor: "zoom-in",
+                            }}
+                          >
+                            <NextPictureCardImage
+                              picture={picture()}
+                              height={imgHeight()}
+                            />
+                            <NextPictureCardCaption picture={picture()} />
+                          </View>
+                        );
+                      }}
+                    </Each>
+                    <Each of={spacers()} key={(i) => `spacer-${i}`}>
+                      {() => (
+                        <View
+                          style={{
+                            flexGrow: 1,
+                            flexShrink: 1,
+                            flexBasis: cellBasis(),
+                            minWidth: 0,
+                          }}
+                        />
+                      )}
+                    </Each>
+                  </View>
+                );
               }}
-            >
-              <View
-                style={{
-                  height: cardPictureHeight,
-                  backgroundColor: c().selected,
-                  overflow: "hidden",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <If
-                  when={picture().src()}
-                  else={
-                    <View
-                      style={{
-                        width: "100%",
-                        height: cardPictureHeight,
-                        paddingHorizontal: space[8],
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                    >
-                      <NextText variant="caption" tone="muted" lines={2}>
-                        {picture().failed()
-                          ? uiText("pictureFailed")
-                          : uiText("pictureLoading", { name: picture().name })}
-                      </NextText>
-                    </View>
-                  }
-                >
-                  {(src) => (
-                    <Image
-                      src={src()}
-                      fadeDuration={0}
-                      accessibilityLabel={picture().name}
-                      style={{
-                        width: "100%",
-                        height: cardPictureHeight,
-                        objectFit: "cover",
-                      }}
-                    />
-                  )}
-                </If>
-              </View>
-              <View
-                style={{
-                  borderTopWidth: border.hair,
-                  borderColor: c().border,
-                  paddingVertical: space[4],
-                  paddingHorizontal: space[8],
-                }}
-              >
-                <NextText variant="caption" tone="muted" mono lines={1}>
-                  {picture().caption}
-                </NextText>
-              </View>
-            </View>
-          );
-        }}
-      </Each>
+            </Each>
+          </View>
+        }
+      >
+        {(pic) => (
+          <NextSinglePictureCard
+            picture={pic()}
+            room={room}
+            onOpen={props.onOpen}
+          />
+        )}
+      </If>
     </View>
   );
 }
@@ -280,6 +453,19 @@ function NextPicturePreviewTooltip(props: {
           maxHeight={height()}
         />
       </View>
+      <If when={props.picture.description}>
+        {(desc) => (
+          <NextText
+            variant="small"
+            tone="ink"
+            weight={weight.medium}
+            lines={2}
+            style={{ minWidth: 0, flexShrink: 1 }}
+          >
+            {desc()}
+          </NextText>
+        )}
+      </If>
       <NextText
         variant="caption"
         tone="muted"
@@ -369,7 +555,12 @@ export function NextPictureChip(props: {
         {props.picture.name}
       </NextText>
       <If when={props.detail}>
-        <NextText variant="small" tone="faint" lines={1}>
+        <NextText
+          variant="small"
+          tone="faint"
+          lines={1}
+          style={{ flexShrink: 1, minWidth: 0 }}
+        >
           {props.detail!}
         </NextText>
       </If>

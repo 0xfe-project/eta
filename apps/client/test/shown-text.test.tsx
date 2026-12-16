@@ -24,21 +24,22 @@ const start = (storage?: Record<string, string>) =>
   open(fixture, {
     platform: "macos",
     width: 1400,
-    height: 900,
+    height: 1200,
     locale: "en-US",
     network,
     ...(storage ? { storage } : {}),
   });
 
-test("a sent message shows its mention, its folded paste and its files as they were written", async () => {
+test("a sent message shows its mention, its folded paste and its files, with pictures expanded as cards by default", async () => {
   const app = await start();
-  await app.waitFor(before);
+  await app.waitUntil(() => cards(app) === 3);
   expect(app.shows("text:@Reviewer")).toBe(true);
   expect(app.shows("text:42 lines")).toBe(true);
   expect(app.texts().join("\n")).not.toContain("line 7");
+  expect(app.shows(before)).toBe(true);
+  expect(app.shows("text:before.png · 2.0 KB")).toBe(true);
   expect(app.shows(after)).toBe(true);
   expect(app.shows(pdf)).toBe(true);
-  expect(cards(app)).toBe(0);
   // Nothing to take out: a shown block has no ×.
   expect(app.shows("label:Remove pasted text")).toBe(false);
   // A file that is not a picture saves on a press.
@@ -58,7 +59,7 @@ test("a mention opens its member, and a reply's Markdown picture opens over the 
   await app.waitFor("label:Open Opus");
   await app.press("label:Open Opus");
   await app.waitFor("text:Opened member agent-opus");
-  // The reply's Markdown picture is a chip where it was written; it opens over the window.
+  // The reply's Markdown picture opens over the window from its expanded card.
   expect(app.shows(shot)).toBe(true);
   await app.press(shot);
   await app.waitFor("id:picture-stage");
@@ -69,33 +70,31 @@ test("a mention opens its member, and a reply's Markdown picture opens over the 
   expect(app.shows("label:Copy code")).toBe(true);
 });
 
-test("switching Images in messages to Expanded takes the pictures' names out and shows cards under the text", async () => {
+test("switching Images in messages to Compact puts the pictures' names back in the text, and switching back to Expanded restores cards", async () => {
   const app = await start();
-  await app.waitFor(before);
-  await app.press("label:Images in messages");
-  await app.press("text:Expanded");
   await app.waitUntil(() => cards(app) === 3);
-  expect(app.shows(before)).toBe(true);
-  expect(app.shows("text:before.png · 2.0 KB")).toBe(true);
-  // No picture is a chip in the text any more; the PDF still is.
-  expect(app.count("label:View picture before.png · 2.0 KB")).toBe(1);
-  expect(app.shows(pdf)).toBe(true);
-  expect(app.shows("text:42 lines")).toBe(true);
-  // A card opens the picture, and the lightbox walks through the message's pictures.
-  await app.press(after);
-  await app.waitFor("text:2 / 2 · after.png · 3.0 KB");
-  await app.press("label:Close");
-  // Back to Compact: the names are in the text again.
   await app.press("label:Images in messages");
   await app.press("text:Compact");
   await app.waitUntil(() => cards(app) === 0);
   expect(app.shows(before)).toBe(true);
+  expect(app.shows(pdf)).toBe(true);
+  expect(app.shows("text:42 lines")).toBe(true);
+  // Back to Expanded: cards appear under the text again.
+  await app.press("label:Images in messages");
+  await app.press("text:Expanded");
+  await app.waitUntil(() => cards(app) === 3);
+  expect(app.count("label:View picture before.png · 2.0 KB")).toBe(1);
+  // A card opens the picture, and the lightbox walks through the message's pictures.
+  await app.press(after);
+  await app.waitFor("text:2 / 2 · after.png · 3.0 KB");
+  await app.press("label:Close");
 });
 
 test("the choice is kept on the device", async () => {
-  const app = await start({ "eta.messages.pictures": "expanded" });
-  await app.waitUntil(() => cards(app) === 3);
-  expect(app.shows("text:Expanded")).toBe(true);
+  const app = await start({ "eta.messages.pictures": "compact" });
+  await app.waitFor(before);
+  expect(cards(app)).toBe(0);
+  expect(app.shows("text:Compact")).toBe(true);
 });
 
 test("a reply being written shows each chunk as it comes, then the whole of it", async () => {

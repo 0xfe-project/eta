@@ -464,147 +464,155 @@ export function NextMarkdown(props: {
     ),
   );
 
+  const hasTextBody = () => direct() || (document()?.blocks.length ?? 0) > 0;
+
   return (
     <View
       testID="next-markdown"
       accessibilityLabel={props.label}
       style={props.style}
     >
-      <TextView
-        markdown={direct() ? source().markdown : undefined}
-        document={document() ?? (direct() ? undefined : EMPTY)}
-        extensions={
-          direct() ? neededExtensions(EXTENSIONS, source().stands) : undefined
-        }
-        options={{ html: false, streaming: props.streaming }}
-        selectable={props.selectable ?? true}
-        onSelectionChange={handleSelectionChange}
-        links="report"
-        onLinkPress={local.onLinkPress}
-        renderImage={(image) => (
-          <MarkdownPicture image={image} picture={local.pictureOf(image)} />
-        )}
-        onImagePress={({ image }) => local.openImage(image)}
-        styles={styles()}
-        codeBlockActions={[{ id: "copy", label: uiText("copyCode") }]}
-        renderCustom={(read) => {
-          const node = direct()
-            ? standNode(read, untracked(source).stands)
-            : read;
-          if (node.name === DOC_NODES.mention) {
-            const label = node.attributes?.label ?? "";
-            const id = node.attributes?.id ?? "";
-            const clickable = Boolean(props.onMentionPress && id);
-            return (
-              <View
-                role={clickable ? "button" : undefined}
-                accessibilityLabel={`@${label}`}
-                onPress={
-                  clickable ? () => props.onMentionPress?.(id) : undefined
-                }
-                focusVisibleStyle={clickable ? focusRing(c()) : undefined}
-                style={{
-                  ...row,
-                  paddingHorizontal: space[4],
-                  paddingVertical: space[1],
-                  borderRadius: radius.sm,
-                  backgroundColor: c().blueFill,
-                  cursor: clickable ? "pointer" : "default",
-                }}
-              >
-                <NextText
-                  variant={props.variant === "small" ? "caption" : "small"}
-                  tone="blue"
-                  weight={weight.medium}
+      <If when={hasTextBody()}>
+        <TextView
+          markdown={direct() ? source().markdown : undefined}
+          document={document() ?? (direct() ? undefined : EMPTY)}
+          extensions={
+            direct() ? neededExtensions(EXTENSIONS, source().stands) : undefined
+          }
+          options={{ html: false, streaming: props.streaming }}
+          selectable={props.selectable ?? true}
+          onSelectionChange={handleSelectionChange}
+          links="report"
+          onLinkPress={local.onLinkPress}
+          renderImage={(image) => (
+            <MarkdownPicture image={image} picture={local.pictureOf(image)} />
+          )}
+          onImagePress={({ image }) => local.openImage(image)}
+          styles={styles()}
+          codeBlockActions={[{ id: "copy", label: uiText("copyCode") }]}
+          renderCustom={(read) => {
+            const node = direct()
+              ? standNode(read, untracked(source).stands)
+              : read;
+            if (node.name === DOC_NODES.mention) {
+              const label = node.attributes?.label ?? "";
+              const id = node.attributes?.id ?? "";
+              const clickable = Boolean(props.onMentionPress && id);
+              return (
+                <View
+                  role={clickable ? "button" : undefined}
+                  accessibilityLabel={`@${label}`}
+                  onPress={
+                    clickable ? () => props.onMentionPress?.(id) : undefined
+                  }
+                  focusVisibleStyle={clickable ? focusRing(c()) : undefined}
+                  style={{
+                    ...row,
+                    paddingHorizontal: space[4],
+                    paddingVertical: space[1],
+                    borderRadius: radius.sm,
+                    backgroundColor: c().blueFill,
+                    cursor: clickable ? "pointer" : "default",
+                  }}
                 >
-                  {`@${label}`}
-                </NextText>
-              </View>
-            );
-          }
-          if (node.name === NEXT_PICTURE) {
-            const picture = knownPictures.get(node.attributes?.key ?? "");
-            return picture ? (
-              <NextPictureChip
-                picture={picture}
-                onOpen={() => openPicture(picture.key)}
-              />
-            ) : (
-              <Text style={{ color: c().ink }}>{node.text ?? ""}</Text>
-            );
-          }
-          if (node.name === DOC_NODES.file) {
-            const fileName = node.attributes?.name ?? node.text ?? "";
-            return (
-              <View
-                style={{
-                  ...row,
-                  gap: space[4],
-                  paddingHorizontal: space[8],
-                  paddingVertical: space[2],
-                  borderRadius: radius.sm,
-                  backgroundColor: c().selected,
-                }}
-              >
-                <KubaiIcon name="file" sm />
-                <NextText variant="caption" tone="ink" mono>
-                  {fileName}
-                </NextText>
-              </View>
-            );
-          }
-          if (node.name === DOC_NODES.paste) {
-            const text = node.text ?? "";
-            const count = lineCount(text);
-            const id = node.attributes?.id ?? "";
-            return (
-              <View
-                testID="next-paste-chip"
-                role="button"
-                tooltip={<NextPastePreview text={text} />}
-                accessibilityLabel={uiText("unfoldPaste", { count })}
-                onPress={() =>
-                  openedPastes.set(new Set([...openedPastes(), id]))
-                }
-                hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-                focusVisibleStyle={focusRing(c(), "inset")}
-                style={{
-                  ...row,
-                  gap: space[4],
-                  maxWidth: pasteChipMaxWidth,
-                  paddingHorizontal: space[8],
-                  paddingVertical: space[2],
-                  borderRadius: radius.sm,
-                  borderWidth: border.hair,
-                  borderColor: c().border,
-                  backgroundColor: c().selected,
-                  cursor: "pointer",
-                }}
-              >
-                <KubaiIcon name="file" sm tone="muted" />
-                <NextText variant="caption" tone="muted">
-                  {uiText("pastedKind")}
-                </NextText>
-                <NextText variant="caption" tone="faint">
-                  ·
-                </NextText>
-                <NextText
-                  variant="caption"
-                  tone="ink"
-                  weight={weight.strong}
-                  lines={1}
+                  <NextText
+                    variant={props.variant === "small" ? "caption" : "small"}
+                    tone="blue"
+                    weight={weight.medium}
+                  >
+                    {`@${label}`}
+                  </NextText>
+                </View>
+              );
+            }
+            if (node.name === NEXT_PICTURE) {
+              const picture = knownPictures.get(node.attributes?.key ?? "");
+              return picture ? (
+                <NextPictureChip
+                  picture={picture}
+                  onOpen={() => openPicture(picture.key)}
+                />
+              ) : (
+                <Text style={{ color: c().ink }}>{node.text ?? ""}</Text>
+              );
+            }
+            if (node.name === DOC_NODES.file) {
+              const fileName = node.attributes?.name ?? node.text ?? "";
+              return (
+                <View
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    paddingHorizontal: space[8],
+                    paddingVertical: space[2],
+                    borderRadius: radius.sm,
+                    backgroundColor: c().selected,
+                  }}
                 >
-                  {uiText("pastedLines", { count })}
-                </NextText>
-              </View>
-            );
-          }
-          return <Text style={{ color: c().ink }}>{node.text ?? ""}</Text>;
-        }}
-      />
+                  <KubaiIcon name="file" sm />
+                  <NextText variant="caption" tone="ink" mono>
+                    {fileName}
+                  </NextText>
+                </View>
+              );
+            }
+            if (node.name === DOC_NODES.paste) {
+              const text = node.text ?? "";
+              const count = lineCount(text);
+              const id = node.attributes?.id ?? "";
+              return (
+                <View
+                  testID="next-paste-chip"
+                  role="button"
+                  tooltip={<NextPastePreview text={text} />}
+                  accessibilityLabel={uiText("unfoldPaste", { count })}
+                  onPress={() =>
+                    openedPastes.set(new Set([...openedPastes(), id]))
+                  }
+                  hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+                  focusVisibleStyle={focusRing(c(), "inset")}
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    maxWidth: pasteChipMaxWidth,
+                    paddingHorizontal: space[8],
+                    paddingVertical: space[2],
+                    borderRadius: radius.sm,
+                    borderWidth: border.hair,
+                    borderColor: c().border,
+                    backgroundColor: c().selected,
+                    cursor: "pointer",
+                  }}
+                >
+                  <KubaiIcon name="file" sm tone="muted" />
+                  <NextText variant="caption" tone="muted">
+                    {uiText("pastedKind")}
+                  </NextText>
+                  <NextText variant="caption" tone="faint">
+                    ·
+                  </NextText>
+                  <NextText
+                    variant="caption"
+                    tone="ink"
+                    weight={weight.strong}
+                    lines={1}
+                  >
+                    {uiText("pastedLines", { count })}
+                  </NextText>
+                </View>
+              );
+            }
+            return <Text style={{ color: c().ink }}>{node.text ?? ""}</Text>;
+          }}
+        />
+      </If>
       <If when={pictures().length > 0}>
         <If when={expandedPictures()}>
-          <NextPictureCards pictures={pictures()} onOpen={openPicture} />
+          <NextPictureCards
+            pictures={pictures()}
+            onOpen={openPicture}
+            flush={!hasTextBody()}
+          />
         </If>
         <NextPictureLightbox
           pictures={pictures}

@@ -9,6 +9,7 @@ import type {
 } from "@eta/client-contracts";
 import type { JSX, ViewRef } from "nsh";
 import type { TextSelection } from "../../components/eta-editor";
+import type { ShownPicture } from "../../shared/picture-viewer-state";
 import type { DeliveryActions } from "./composer-delivery";
 import {
   captainProposalOf,
@@ -22,7 +23,7 @@ import {
 } from "@eta/client-contracts";
 import { pasteBlocksOf } from "@eta/client-contracts/composer-draft";
 import { mentionLabel } from "@eta/client-contracts/composer-target";
-import { Clipboard, effect, signal, View } from "nsh";
+import { Clipboard, computed, effect, signal, View } from "nsh";
 import {
   Button,
   Caption,
@@ -43,6 +44,8 @@ import {
   shownFiles,
   shownMentions,
 } from "../../components/eta-editor";
+import { PictureCards, PictureChip } from "../../components/picture-cards";
+import { Lightbox } from "../../components/picture-viewer";
 import { showToast } from "../../components/toast";
 import {
   avatar,
@@ -55,6 +58,10 @@ import {
 import { uiText } from "../../i18n";
 import { clock, follow, useHost } from "../../services/host";
 import { PictureModes } from "../../services/picture-mode";
+import {
+  resolveMediaPictures,
+  useAttachmentPictures,
+} from "../../services/pictures";
 import { problemReason } from "../../services/problem-text";
 import { ProcessDetails } from "../../services/process-detail";
 import { reviewItemsOf } from "../../shared/captain-review";
@@ -234,6 +241,8 @@ function InsertedBlock(props: {
 
 export function Message(props: {
   item: MessageView;
+  mediaMessages?: readonly MessageView[];
+  mediaOnly?: boolean;
   additions: MessageView[];
   canInsert: boolean;
   onInsert: () => void;
@@ -277,6 +286,9 @@ export function Message(props: {
   const process = signal(false);
   /** The live process window can be collapsed by the reader. */
   const processCollapsed = signal(false);
+  const openedMedia = signal<number | undefined>(undefined);
+  const mediaCache = new Map<string, ShownPicture>();
+  const ofFile = useAttachmentPictures();
   /** Brief: the live process window is its count row and the words written so far, with nothing to open. */
   const processDetail = ProcessDetails();
   const brief = () => processDetail.detail() === "brief";
@@ -307,6 +319,8 @@ export function Message(props: {
     if (id !== previousId) {
       process.set(false);
       processCollapsed.set(false);
+      openedMedia.set(undefined);
+      mediaCache.clear();
     }
     previousId = id;
   });
@@ -357,7 +371,9 @@ export function Message(props: {
     )}`;
   /** The answer: the reply's text once it is over, nothing while it works (it is in the window). */
   const answer = () => {
-    if (active() || item().status === "failed") return undefined;
+    if (props.mediaOnly || active() || item().status === "failed") {
+      return undefined;
+    }
     return item().text || undefined;
   };
   const attached = () =>
@@ -366,7 +382,9 @@ export function Message(props: {
       : [];
   /** What a finished reply shows: its words, or only its files (a `send_file` with no caption). */
   const shownAnswer = () => {
-    if (active() || item().status === "failed") return undefined;
+    if (props.mediaOnly || active() || item().status === "failed") {
+      return undefined;
+    }
     return item().text || attached().length > 0
       ? { text: item().text }
       : undefined;
@@ -460,6 +478,13 @@ export function Message(props: {
   const lineRoom = () =>
     measured() ? Math.max(0, rowWidth() * share() - bubbleBorderAndPadding) : 0;
   const pictureModes = PictureModes();
+  const mediaPictures = computed(() =>
+    resolveMediaPictures(props.mediaMessages ?? [], ofFile, mediaCache),
+  );
+  const openMediaPicture = (key: string) => {
+    const at = mediaPictures().findIndex((p) => p.key === key);
+    if (at >= 0) openedMedia.set(at);
+  };
   /** A chip is laid in the text's line and adds nothing to the bubble's own width, so a
    * bubble that holds one is never narrower than the chip's longest. */
   const holdsChip = () => {
@@ -1171,6 +1196,40 @@ export function Message(props: {
           <Label variant="small" tone="muted">
             {uiText("replyStopped")}
           </Label>
+        </If>
+        <If when={mediaPictures().length > 0}>
+          <View testID="legacy-media-gallery">
+            <If
+              when={pictureModes.mode() === "expanded"}
+              else={
+                <View
+                  testID="legacy-media-compact-row"
+                  style={{ ...row, flexWrap: "wrap", gap: space[4] }}
+                >
+                  <Each of={mediaPictures()} key={(pic) => pic.key}>
+                    {(pic) => (
+                      <PictureChip
+                        picture={pic()}
+                        detail={pic().description}
+                        onOpen={() => openMediaPicture(pic().key)}
+                      />
+                    )}
+                  </Each>
+                </View>
+              }
+            >
+              <PictureCards
+                pictures={mediaPictures()}
+                onOpen={openMediaPicture}
+                flush
+              />
+            </If>
+            <Lightbox
+              pictures={mediaPictures}
+              index={openedMedia}
+              onIndex={openedMedia.set}
+            />
+          </View>
         </If>
         <Each of={widgets()} key={(widget) => widget.id}>
           {(widget) => (
