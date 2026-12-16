@@ -6,6 +6,7 @@ import type {
   PluginResults,
 } from "@eta/client-contracts";
 import type { MarketPreviewTarget } from "./market-preview-modal";
+import type { NextLogoAsk } from "./plugin-logo";
 import { cleanup, effect, lifecycle, signal, untracked, View } from "nsh";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
@@ -13,8 +14,6 @@ import { problemText } from "../../../services/problem-text";
 import { openExternalLink } from "../../../shared/browsers";
 import { settled } from "../../../shared/pending";
 import {
-  avatarFill,
-  avatarInitial,
   buildMarketShelfItems,
   collectMarketSourceNames,
   composioAddErrorText,
@@ -50,6 +49,7 @@ import {
   NextText,
 } from "../../ui";
 import { MarketPreviewModal } from "./market-preview-modal";
+import { NextPluginLogo, primeNextLogos } from "./plugin-logo";
 
 // design-value: concept v73 .mkt-col max-width is 1120px, 4-column shelf, 32px monogram logo
 const marketMaxWidth = 1120;
@@ -336,6 +336,24 @@ export function MarketScene(props: {
     filterMarketShelfItems(allItems(), sourceFilter(), props.query);
   const visibleItems = () => filteredItems().slice(0, limit());
   const rows = () => chunkRows(visibleItems(), shelfColumns);
+
+  effect(() => {
+    const items = visibleItems();
+    const asks: NextLogoAsk[] = [];
+    for (const cur of items) {
+      if (cur.kind === "composio") {
+        asks.push({ composio: cur.toolkit.slug });
+      } else if (cur.entry.repo !== "" && cur.entry.unsupported === null) {
+        asks.push({
+          repo: cur.entry.repo,
+          ref: cur.entry.rev ?? "HEAD",
+          path: cur.entry.path,
+          homepage: cur.entry.homepage ?? null,
+        });
+      }
+    }
+    if (asks.length > 0) untracked(() => void primeNextLogos(host, asks));
+  });
 
   const filterTabs = () => [
     { value: "__all__", label: isZh() ? "全部" : "All" },
@@ -783,26 +801,67 @@ export function MarketScene(props: {
                                     minWidth: 0,
                                   }}
                                 >
-                                  <View
-                                    style={{
-                                      width: logoSize,
-                                      height: logoSize,
-                                      borderRadius: radius.lg,
-                                      ...nextElevation(c()).cardStyle,
-                                      alignItems: "center",
-                                      justifyContent: "center",
-                                      flexShrink: 0,
-                                    }}
-                                  >
-                                    <NextText
-                                      variant="small"
-                                      weight={weight.bold}
-                                      mono
-                                      style={{ color: avatarFill(name()) }}
-                                    >
-                                      {avatarInitial(name())}
-                                    </NextText>
-                                  </View>
+                                  <NextPluginLogo
+                                    name={name()}
+                                    size={logoSize}
+                                    composio={
+                                      item().kind === "composio"
+                                        ? (
+                                            item() as {
+                                              kind: "composio";
+                                              toolkit: ComposioToolkit;
+                                            }
+                                          ).toolkit.slug
+                                        : null
+                                    }
+                                    homepage={
+                                      item().kind === "git"
+                                        ? (
+                                            item() as {
+                                              kind: "git";
+                                              entry: MarketEntry;
+                                            }
+                                          ).entry.homepage
+                                        : null
+                                    }
+                                    repo={
+                                      item().kind === "git" &&
+                                      (
+                                        item() as {
+                                          kind: "git";
+                                          entry: MarketEntry;
+                                        }
+                                      ).entry.repo !== "" &&
+                                      (
+                                        item() as {
+                                          kind: "git";
+                                          entry: MarketEntry;
+                                        }
+                                      ).entry.unsupported === null
+                                        ? {
+                                            repo: (
+                                              item() as {
+                                                kind: "git";
+                                                entry: MarketEntry;
+                                              }
+                                            ).entry.repo,
+                                            ref:
+                                              (
+                                                item() as {
+                                                  kind: "git";
+                                                  entry: MarketEntry;
+                                                }
+                                              ).entry.rev ?? "HEAD",
+                                            path: (
+                                              item() as {
+                                                kind: "git";
+                                                entry: MarketEntry;
+                                              }
+                                            ).entry.path,
+                                          }
+                                        : null
+                                    }
+                                  />
                                   <View style={{ flex: 1, minWidth: 0 }}>
                                     <NextText
                                       variant="small"

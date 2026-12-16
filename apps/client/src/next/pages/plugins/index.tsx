@@ -1,7 +1,6 @@
 import type {
   MarketCatalog,
   PluginBundledAgentView,
-  PluginView,
 } from "@eta/client-contracts";
 import { cleanup, effect, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
@@ -34,10 +33,11 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextText, SegControl } from "../../ui";
+import { KubaiIcon, NextText } from "../../ui";
 import { AddPluginModal } from "./add-plugin-modal";
 import { InstalledScene } from "./installed-scene";
 import { MarketScene } from "./market-scene";
+import { clearNextLogoCache } from "./plugin-logo";
 
 type PluginScene = "local" | "market";
 
@@ -47,7 +47,10 @@ const marketSearchWidth = 220;
 const marketSearchHeight = 26; // design-value: concept v73 .ln-search is 26px tall
 
 export function PluginsPage(props: {
+  mode?: PluginScene;
   onSettings: () => void;
+  onOpenMarket?: () => void;
+  onOpenInstalled?: (name: string) => void;
   initialScene?: PluginScene;
   initialPlugin?: string;
   onImportAgent?: (pluginName: string, agent: PluginBundledAgentView) => void;
@@ -60,17 +63,21 @@ export function PluginsPage(props: {
 
   follow(() => "plugins");
 
-  const scene = signal<PluginScene>(props.initialScene ?? "local");
+  const internalScene = signal<PluginScene>(
+    props.mode ?? props.initialScene ?? "local",
+  );
+  const scene = () => props.mode ?? internalScene();
   const selectedPlugin = signal(props.initialPlugin ?? "");
   let lastInitialScene = props.initialScene;
   let lastInitialPlugin = props.initialPlugin;
   effect(() => {
     if (
+      !props.mode &&
       props.initialScene !== undefined &&
       props.initialScene !== lastInitialScene
     ) {
       lastInitialScene = props.initialScene;
-      scene.set(props.initialScene);
+      internalScene.set(props.initialScene);
     }
     if (
       props.initialPlugin !== undefined &&
@@ -100,7 +107,6 @@ export function PluginsPage(props: {
     }),
   );
 
-  const installedCount = () => host.list<PluginView>("plugins").length;
   const marketCount = () =>
     (catalog()?.sources ?? []).reduce(
       (sum, s) => sum + (s.entries?.length ?? 0) + (s.toolkits?.length ?? 0),
@@ -159,12 +165,14 @@ export function PluginsPage(props: {
   async function clearMarketCache() {
     await host.action(() => host.call("plugins", "marketClearCache", {}));
     clearClientMarketCache(host);
+    clearNextLogoCache(host);
     catalog.set(undefined);
     await loadCatalog({ preserveBefore: false });
   }
 
   effect(() => {
     host.subscriptionWire();
+    if (scene() !== "market") return;
     untracked(() => void loadCatalog());
   });
 
@@ -178,76 +186,36 @@ export function PluginsPage(props: {
     }
   }
 
-  const sceneOptions = () =>
-    [
-      {
-        value: "local" as const,
-        label: isZh() ? "已安装" : "Installed",
-        meta: String(installedCount()),
-      },
-      {
-        value: "market" as const,
-        label: isZh() ? "商城" : "Market",
-        meta: String(marketCount()),
-      },
-    ] as const;
-
   return (
     <View
-      testID="next-plugins-page"
+      testID={scene() === "market" ? "next-market-page" : "next-plugins-page"}
       style={{ ...grow, backgroundColor: c().canvas }}
     >
-      {/* Unified 44px Header with SegControl Scene Switcher */}
-      <View
-        style={{
-          ...row,
-          height: headerHeight,
-          paddingHorizontal: space[16],
-          justifyContent: "space-between",
-          gap: space[12],
-          flexShrink: 0,
-          backgroundColor: c().canvas,
-        }}
-      >
-        <View style={{ ...row, gap: space[12], minWidth: 0 }}>
-          <NextText variant="body" weight={weight.strong} tracking="tight">
-            {text("plugins")}
-          </NextText>
-          <SegControl
-            testID="next-plugins-scene-seg"
-            value={scene()}
-            options={sceneOptions()}
-            onChange={scene.set}
-          />
-        </View>
-
-        <View style={{ ...row, gap: space[8] }}>
-          <If when={scene() === "local"}>
-            <View
-              testID="next-plugins-add-git-btn"
-              role="button"
-              focusable
-              accessibilityLabel={uiText("addFromGit")}
-              onPress={() => addOpen.set(true)}
-              hoverStyle={{ backgroundColor: c().selected }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                height: control.sm,
-                paddingHorizontal: space[8],
-                borderRadius: radius.md,
-                gap: space[4],
-                cursor: "pointer",
-              }}
-            >
-              <KubaiIcon name="plus" sm />
-              <NextText variant="caption" weight={weight.medium}>
-                {uiText("addFromGit")}
+      {/* Full-width 44px Header — Market page only (Local Plugins puts its header in the left rail) */}
+      <If when={scene() === "market"}>
+        <View
+          style={{
+            ...row,
+            height: headerHeight,
+            paddingHorizontal: space[16],
+            justifyContent: "space-between",
+            gap: space[12],
+            flexShrink: 0,
+            backgroundColor: c().canvas,
+          }}
+        >
+          <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+            <NextText variant="body" weight={weight.strong} tracking="tight">
+              {text("market")}
+            </NextText>
+            <If when={marketCount() > 0}>
+              <NextText variant="caption" tone="faint" mono tabular>
+                {String(marketCount())}
               </NextText>
-            </View>
-          </If>
+            </If>
+          </View>
 
-          <If when={scene() === "market"}>
+          <View style={{ ...row, gap: space[8] }}>
             <View
               style={{
                 ...row,
@@ -284,67 +252,77 @@ export function PluginsPage(props: {
                 }}
               />
             </View>
-          </If>
 
-          <View
-            testID="next-plugins-settings-btn"
-            role="button"
-            focusable
-            accessibilityLabel={
-              isZh() ? "插件来源与 Composio 设置" : uiText("openPluginSettings")
-            }
-            onPress={props.onSettings}
-            hoverStyle={{ backgroundColor: c().selected }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              width: control.sm,
-              height: control.sm,
-              borderRadius: radius.md,
-              alignItems: "center",
-              justifyContent: "center",
-              cursor: "pointer",
-            }}
-          >
-            <KubaiIcon name="settings" sm />
-          </View>
+            <View
+              testID="next-plugins-add-git-btn"
+              role="button"
+              focusable
+              accessibilityLabel={uiText("addFromGit")}
+              onPress={() => addOpen.set(true)}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                ...row,
+                height: control.sm,
+                paddingHorizontal: space[8],
+                borderRadius: radius.md,
+                gap: space[4],
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon name="plus" sm />
+              <NextText variant="caption" weight={weight.medium}>
+                {uiText("addFromGit")}
+              </NextText>
+            </View>
 
-          <View
-            testID="next-plugins-refresh-btn"
-            role="button"
-            focusable
-            accessibilityLabel={
-              scene() === "market"
-                ? isZh()
-                  ? "刷新目录"
-                  : "Refresh catalog"
-                : uiText("refreshPlugins")
-            }
-            onPress={() => {
-              if (scene() === "market") void loadCatalog();
-              else void refreshInstalled();
-            }}
-            hoverStyle={{ backgroundColor: c().selected }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              width: control.sm,
-              height: control.sm,
-              borderRadius: radius.md,
-              alignItems: "center",
-              justifyContent: "center",
-              opacity: (
-                scene() === "market"
-                  ? marketLoading()
-                  : installedRefreshing()
-              )
-                ? opacity.disabled
-                : 1,
-              cursor: "pointer",
-            }}
-          >
-            <KubaiIcon name="refresh" sm />
+            <View
+              testID="next-plugins-settings-btn"
+              role="button"
+              focusable
+              accessibilityLabel={
+                isZh()
+                  ? "插件来源与 Composio 设置"
+                  : uiText("openPluginSettings")
+              }
+              onPress={props.onSettings}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                width: control.sm,
+                height: control.sm,
+                borderRadius: radius.md,
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon name="settings" sm />
+            </View>
+
+            <View
+              testID="next-plugins-refresh-btn"
+              role="button"
+              focusable
+              accessibilityLabel={isZh() ? "刷新目录" : "Refresh catalog"}
+              onPress={() => void loadCatalog()}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                width: control.sm,
+                height: control.sm,
+                borderRadius: radius.md,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: marketLoading() ? opacity.disabled : 1,
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon name="refresh" sm />
+            </View>
           </View>
         </View>
-      </View>
+      </If>
 
       <If
         when={scene() === "local"}
@@ -358,7 +336,8 @@ export function PluginsPage(props: {
             onClearCache={clearMarketCache}
             onOpenInstalled={(name) => {
               selectedPlugin.set(name);
-              scene.set("local");
+              if (props.onOpenInstalled) props.onOpenInstalled(name);
+              else internalScene.set("local");
             }}
             onSettings={props.onSettings}
           />
@@ -367,8 +346,13 @@ export function PluginsPage(props: {
         <InstalledScene
           selectedName={selectedPlugin()}
           onSelect={selectedPlugin.set}
-          onOpenMarket={() => scene.set("market")}
+          onOpenMarket={() => {
+            if (props.onOpenMarket) props.onOpenMarket();
+            else internalScene.set("market");
+          }}
           onAddGit={() => addOpen.set(true)}
+          onRefresh={() => void refreshInstalled()}
+          refreshing={installedRefreshing()}
           onImportAgent={props.onImportAgent}
         />
       </If>

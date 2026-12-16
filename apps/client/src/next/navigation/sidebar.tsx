@@ -104,6 +104,11 @@ const UTILITY_NAV_ITEMS: Record<SidebarUtilityNavId, UtilityNavItemMeta> = {
     labelKey: "plugins",
     testID: "next-nav-plugins",
   },
+  market: {
+    icon: "globe",
+    labelKey: "market",
+    testID: "next-nav-market",
+  },
   usage: { icon: "usage", labelKey: "usage", testID: "next-nav-usage" },
 };
 

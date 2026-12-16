@@ -19,6 +19,7 @@ import {
 import {
   KubaiIcon,
   NextCardSkeleton,
+  NextDetailSkeleton,
   NextEmptyState,
   NextScroll,
   NextSelect,
@@ -45,6 +46,7 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
     report,
     activeReport,
     loading,
+    subscriptionsLoading,
     error,
     subscriptions,
     refreshing,
@@ -103,14 +105,18 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
     })),
   ];
 
-  const isInitialLoading = () => loading() && report() === null;
+  const isInitialLoading = () =>
+    (loading() && report() === null) ||
+    (subscriptionsLoading() &&
+      (subscriptions()?.length ?? 0) === 0 &&
+      report() === null);
 
   return (
     <View
       testID="next-usage-page"
       style={{ ...grow, backgroundColor: c().canvas }}
     >
-      {/* Unified 44px Header */}
+      {/* Clean 44px Header — Title & Refresh only (time range belongs below subscriptions) */}
       <View
         style={{
           ...row,
@@ -126,60 +132,8 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
           <NextText variant="body" weight={weight.strong} tracking="tight">
             {text("usage")}
           </NextText>
-          <If when={providerFilter() !== "all"}>
-            <View
-              testID="next-usage-active-provider-pill"
-              role="button"
-              focusable
-              accessibilityLabel={providerName(providerFilter())}
-              onPress={() => providerFilter.set("all")}
-              hoverStyle={{ backgroundColor: c().selected }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                gap: space[4],
-                paddingVertical: space[2],
-                paddingHorizontal: space[8],
-                borderRadius: radius.pill,
-                backgroundColor: c().blueFill,
-                cursor: "pointer",
-              }}
-            >
-              <KubaiIcon name="funnel" sm tone="blue" />
-              <NextText
-                variant="caption"
-                tone="blue"
-                weight={weight.medium}
-                lines={1}
-              >
-                {providerName(providerFilter())}
-              </NextText>
-              <KubaiIcon name="close" sm tone="blue" />
-            </View>
-          </If>
-          <If when={loading() && report() !== null}>
-            <NextText variant="caption" tone="faint">
-              {uiText("usageLoading")}
-            </NextText>
-          </If>
         </View>
         <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
-          <NextSelect
-            testID="next-usage-provider-select"
-            popupTestID="next-usage-provider-popup"
-            label={uiText("usageFilterProvider")}
-            value={providerFilter()}
-            options={providerOptions()}
-            align="end"
-            minWidth={providerSelectWidth}
-            onChange={(next) => providerFilter.set(next || "all")}
-          />
-          <SegControl
-            testID="next-usage-range-seg"
-            value={activeWindow()}
-            options={rangeOptions()}
-            onChange={activeWindow.set}
-          />
           <View
             testID="next-usage-refresh-btn"
             role="button"
@@ -219,64 +173,141 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
             gap: space[20],
           }}
         >
-          <SubscriptionsTray
-            subscriptions={subscriptions()}
-            knownProviders={knownProviders()}
-            providerFilter={providerFilter()}
-            onToggleProvider={toggleProvider}
-            onOpenModelServices={props.onOpenModelServices}
-          />
+          <If
+            when={isInitialLoading() && error() === null}
+            else={
+              <>
+                <SubscriptionsTray
+                  subscriptions={subscriptions()}
+                  knownProviders={knownProviders()}
+                  providerFilter={providerFilter()}
+                  onToggleProvider={toggleProvider}
+                  onOpenModelServices={props.onOpenModelServices}
+                />
 
-          <If when={error() !== null}>
-            <NextEmptyState
-              testID="next-usage-error"
-              size="card"
-              status="error"
-              loading={null}
-              error={{
-                title: uiText("usageLoadError"),
-                description: error() ?? undefined,
-                retry: () => void retry(),
-                retryTestID: "next-usage-retry-btn",
-                retrying: refreshing(),
-              }}
-              empty={{ title: "" }}
-            />
-          </If>
+                {/* Statistics Filter Bar — placed directly above time-scoped metrics */}
+                <View
+                  testID="next-usage-stats-toolbar"
+                  style={{
+                    ...row,
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: space[12],
+                    paddingTop: space[4],
+                  }}
+                >
+                  <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+                    <If when={providerFilter() !== "all"}>
+                      <View
+                        testID="next-usage-active-provider-pill"
+                        role="button"
+                        focusable
+                        accessibilityLabel={providerName(providerFilter())}
+                        onPress={() => providerFilter.set("all")}
+                        hoverStyle={{ backgroundColor: c().selected }}
+                        focusVisibleStyle={focusRing(c())}
+                        style={{
+                          ...row,
+                          gap: space[4],
+                          paddingVertical: space[2],
+                          paddingHorizontal: space[8],
+                          borderRadius: radius.pill,
+                          backgroundColor: c().blueFill,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <KubaiIcon name="funnel" sm tone="blue" />
+                        <NextText
+                          variant="caption"
+                          tone="blue"
+                          weight={weight.medium}
+                          lines={1}
+                        >
+                          {providerName(providerFilter())}
+                        </NextText>
+                        <KubaiIcon name="close" sm tone="blue" />
+                      </View>
+                    </If>
+                    <If when={loading() && report() !== null}>
+                      <NextText variant="caption" tone="faint">
+                        {uiText("usageLoading")}
+                      </NextText>
+                    </If>
+                  </View>
 
-          <If when={isInitialLoading()}>
-            <View testID="next-usage-loading">
+                  <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+                    <NextSelect
+                      testID="next-usage-provider-select"
+                      popupTestID="next-usage-provider-popup"
+                      label={uiText("usageFilterProvider")}
+                      value={providerFilter()}
+                      options={providerOptions()}
+                      align="end"
+                      minWidth={providerSelectWidth}
+                      onChange={(next) => providerFilter.set(next || "all")}
+                    />
+                    <SegControl
+                      testID="next-usage-range-seg"
+                      value={activeWindow()}
+                      options={rangeOptions()}
+                      onChange={activeWindow.set}
+                    />
+                  </View>
+                </View>
+
+                <If when={error() !== null}>
+                  <NextEmptyState
+                    testID="next-usage-error"
+                    size="card"
+                    status="error"
+                    loading={null}
+                    error={{
+                      title: uiText("usageLoadError"),
+                      description: error() ?? undefined,
+                      retry: () => void retry(),
+                      retryTestID: "next-usage-retry-btn",
+                      retrying: refreshing(),
+                    }}
+                    empty={{ title: "" }}
+                  />
+                </If>
+
+                <UsageKpiStrip
+                  window={activeWindow()}
+                  totals={activeReport().totals}
+                  priorTotals={activeReport().priorTotals}
+                />
+
+                <DailyTrendCard
+                  window={activeWindow()}
+                  totals={activeReport().totals}
+                  days={activeReport().days}
+                  asOf={activeReport().asOf}
+                  metric={effectiveMetric()}
+                  providerFilter={providerFilter()}
+                  providersOrder={knownProviders()}
+                  providerName={providerName}
+                  loading={loading()}
+                  onMetric={onMetricChange}
+                />
+
+                <UsageLeaderboards
+                  report={activeReport()}
+                  metric={effectiveMetric()}
+                  loading={loading()}
+                  providerFilter={providerFilter()}
+                  providerName={providerName}
+                  onToggleProvider={toggleProvider}
+                />
+              </>
+            }
+          >
+            <View testID="next-usage-loading" style={{ gap: space[20] }}>
               <NextCardSkeleton label={uiText("usageLoading")} count={3} />
+              <NextDetailSkeleton label={uiText("usageLoading")} />
             </View>
           </If>
-
-          <UsageKpiStrip
-            window={activeWindow()}
-            totals={activeReport().totals}
-            priorTotals={activeReport().priorTotals}
-          />
-
-          <DailyTrendCard
-            window={activeWindow()}
-            totals={activeReport().totals}
-            days={activeReport().days}
-            asOf={activeReport().asOf}
-            metric={effectiveMetric()}
-            providerFilter={providerFilter()}
-            providersOrder={knownProviders()}
-            providerName={providerName}
-            loading={isInitialLoading()}
-            onMetric={onMetricChange}
-          />
-
-          <UsageLeaderboards
-            report={activeReport()}
-            metric={effectiveMetric()}
-            loading={isInitialLoading()}
-            providerFilter={providerFilter()}
-            providerName={providerName}
-            onToggleProvider={toggleProvider}
-          />
         </View>
       </NextScroll>
     </View>
