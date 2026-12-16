@@ -1,0 +1,30 @@
+# Settings Machines, MCP & Web Search
+
+Machines/daemons, saved hosts, MCP server configuration & OAuth, and Network Web Search / private-network allowlist.
+
+## Sub-features
+
+- `machines-and-hosts`: `MachinesSection` (primary/daemons, enrollment/install script, rename/`maxActiveRuns`/upgrade/remove, phone pairing QR, Tailscale Serve HTTPS) and `HostsSection` (`eta.hosts.v1`).
+- `mcp-servers`: `McpServersSection` for user (`~/.eta/mcp.json`) and project (`.mcp.json`) CRUD via tRPC, connect/reconnect, and OAuth login/logout.
+- `web-search-and-network`: `NetworkSection` for `web_search` mode (`off`/`searxng`/`provider` + API key) and private-network allowlist + loopback toggle.
+
+## How to get to it (user POV)
+
+Open Settings and select Machines, Hosts, MCP servers, or Network (or search `machines`, `mcp`, `web_search`, or `tailscale`).
+
+## How to verify
+
+```sh
+bun run --cwd apps/eta test test/web.test.ts
+bun run --cwd apps/client test test/mcp-servers.test.tsx
+```
+
+- Add/edit/delete an MCP server, verify exact JSON in `$HOME/.eta/mcp.json` (or `<project>/.mcp.json`), and reload to confirm read-back.
+- Switch `web_search` modes and edit private-network allowlist entries; verify `config.json` writes plus invalid-entry error banners.
+- Rename a machine or update `maxActiveRuns`, then verify the `machine` row in `eta.sqlite`.
+
+## Gotchas
+
+- `web_fetch` was removed; only `web_search` (`@searxng-js/searxng` + `@searxng-js/searchkit`) remains, and private-network rules allow `198.18.0.0/15`.
+- `mcp.json` writes reject files mixing top-level settings with server entries; `/mcp/oauth/callback` is exempt from the host token gate.
+- Enabling Tailscale Serve enables the token gate; report live daemon, Tailscale, or external OAuth flows as skips with blockers when unavailable locally.

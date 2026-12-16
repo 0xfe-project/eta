@@ -1,0 +1,30 @@
+# Right Sidebar Tasks & Detail
+
+Conversation-scoped task list (`NextTasksTab`), 3-zone `DockedTaskDetail`, comments, and status transitions.
+
+## Sub-features
+
+- `tasks-tab`: conversation/project task list with sort menu, collapsible parent/subtask tree, needing-you highlights, and create button.
+- `docked-detail`: 3-zone `DockedTaskDetail` (header with back/expand-modal, timeline/goal/dependencies/live-run strip/questions, bottom `NextTaskCommentBox` + `NextTaskStatusPicker`).
+- `detail-modal-and-prompts`: `NextTaskDetailModal`, `NextTaskRunConfirm` (status/rerun confirmation), and `NextTaskReturnModal`.
+
+## How to get to it (user POV)
+
+Open the Tasks tab in the chat right sidebar, click a task row for `DockedTaskDetail`, click the expand-modal icon for `NextTaskDetailModal`, or click `+` to create a task.
+
+## How to verify
+
+```sh
+bun run --cwd apps/client test test/next-tasks-tab.test.tsx
+bun run --cwd apps/client test test/next-task-detail-parity.test.tsx
+```
+
+- Create a task, transition status via `NextTaskStatusPicker` (confirming `NextTaskRunConfirm` if shown), and post a comment with an attachment.
+- Inspect `task`, `task_activity`, and attachment records in `eta.sqlite` to confirm persistence.
+- Follow a dependency chip (`next-docked-edge-*`), go back, verify per-task scroll restoration, and reload to confirm read-back.
+
+## Gotchas
+
+- Commenting on `backlog`, `done`, or `cancelled` tasks logs the comment without starting an executor run.
+- `DockedTaskDetail` intentionally omits a Mark Done button above the reply box; initial load must show a skeleton until `tasks.<id>` settles.
+- Scroll position restores per task ID; moving or rerunning tasks with active runs or worktrees prompts for confirmation first.

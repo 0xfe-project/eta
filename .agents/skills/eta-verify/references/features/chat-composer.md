@@ -1,0 +1,32 @@
+# Chat Composer
+
+`EtaEditor`-backed message input (`next-chat-composer`): Markdown, mentions, attachments, queued deliveries, and drafts.
+
+## Sub-features
+
+- `rich-editor`: `EtaEditor` Markdown lists, code fences, paste blocks, and quote selection from stream text.
+- `recipients-mentions`: sticky recipient bar plus `@` member/agent and `#` file/context mentions.
+- `attachments`: `+` file/image picker and clipboard image paste (`MAX_ATTACHMENTS`).
+- `held-outbox`: `NextHeldMessages` live queued-messages card and failed-outbox retry/discard controls.
+- `blocked-and-drafts`: archived/empty blocked banner (`next-composer-blocked`) and per-conversation `Storage` drafts (`eta.composer.v2.*`).
+
+## How to get to it (user POV)
+
+Click the composer at the bottom of a conversation. Type `@` to mention, click `+` or paste an image to attach, select stream text to quote, or send while an agent is replying to queue.
+
+## How to verify
+
+```sh
+bun run --cwd apps/client test test/next-composer-parity.test.tsx
+bun run --cwd apps/client test test/composer.test.tsx
+```
+
+- Type a draft, switch conversations, and reload; confirm restore from `eta.composer.v2.<origin>:<convId>` in `Storage`.
+- Attach a file, send, and verify both the `attachment` row in `eta.sqlite` and the file under `$HOME/.eta/attachments/<convId>/`.
+- Send a follow-up while streaming to observe `NextHeldMessages` queuing/coalescing, and test failed-outbox retry/discard plus archived restore.
+
+## Gotchas
+
+- Consecutive held messages coalesce on lane delivery (`apps/eta/src/conversations/`) inside an in-flow single-layer card.
+- `Enter` inside a code block adds a newline and exits only after two trailing blank lines; unsent attachments expire after 24 hours.
+- Archived conversations block input with `next-composer-blocked`; native OS file drag-and-drop stays manual outside `agent-browser`.

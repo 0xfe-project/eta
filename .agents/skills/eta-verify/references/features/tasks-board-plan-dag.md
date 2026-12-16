@@ -1,0 +1,31 @@
+# Tasks Board & Plan DAG
+
+Workspace task management (`NextTasksPage`): List, Kanban Board drag-and-drop, Plan DAG dependencies, and detail pane/modals.
+
+## Sub-features
+
+- `view-modes`: List view, Kanban Board (`next-tasks-board`) with `PanResponder` drag-and-drop, and Plan DAG (`NextTasksPlanBoard`) with SVG dependency edges.
+- `header-filters`: status tabs, agent avatar filter, text search, and Display Options (grouping, Show Done, Show Archived, card props).
+- `plan-dependencies`: drag-connect handles and `NextAddDependencyModal` (`tasks.addDependency` / `removeDependency`).
+- `detail-and-create`: side `NextTaskDetailPane`, `NextTaskDetailModal`, and `CreateTaskModal`.
+
+## How to get to it (user POV)
+
+Click Tasks (`next-nav-tasks`) in the sidebar or "Go to Tasks" via `Cmd/Ctrl+K`. Switch List / Board / Plan in the header, drag cards across Board columns, or connect Plan DAG nodes.
+
+## How to verify
+
+```sh
+bun run --cwd apps/client test test/next-tasks-inbox-stack4.test.tsx
+bun run --cwd apps/eta test test/task-graph.test.ts
+```
+
+- Create a parent task, subtask, and dependency edge; confirm `task` rows in `eta.sqlite` and SVG edge rendering in Plan view.
+- Drag a card across Board columns (confirming `NextTaskRunConfirm` if prompted), reload, and verify updated `status` in `eta.sqlite`.
+- Attempt a cyclic dependency and verify host `graph.ts` rejects cleanly with no corrupt edge persisted.
+
+## Gotchas
+
+- Board view hides header status tabs and excludes `done` unless Show Done is enabled; Plan view always keeps `done` prerequisites visible.
+- Dropping a card onto its own lane or cancelling drag must issue zero `tasks.update` calls.
+- Moving a task to a workable status (`todo`/`in_progress`) may trigger run/workspace confirmation and queue a `task_run`.

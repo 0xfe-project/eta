@@ -1,0 +1,30 @@
+# Right Sidebar Artifacts & Preview
+
+Conversation artifacts tab, full-bleed `ArtifactPreviewModal`, versioning, sandboxed previews, and public shares.
+
+## Sub-features
+
+- `artifacts-tab`: search box, funnel filter popover (sort, task-linked-only, publisher with active dot + 1-click reset), and day groups (Today/Yesterday/Earlier).
+- `preview-modal`: full-bleed `ArtifactPreviewModal` with version switcher, sandboxed iframe or PDF viewer, and ZIP download.
+- `sharing-and-browsers`: public `/share/<token>/` create/copy/revoke plus Option/Alt+Click browser picker.
+
+## How to get to it (user POV)
+
+Open the Artifacts tab in the chat right sidebar (or click an artifact card under a message/task) to launch `ArtifactPreviewModal`. Use the funnel button to filter, or Option/Alt+Click to pick a browser.
+
+## How to verify
+
+```sh
+bun run --cwd apps/client test test/next-previewers-parity.test.tsx
+bun run --cwd apps/client test test/next-artifact-browser-picker.test.tsx
+```
+
+- Publish or seed a multi-version artifact, switch versions in `ArtifactPreviewModal`, and confirm the rendered entry updates to match.
+- Create a share link and `curl -i` `/share/<token>/` and `/preview/<cap>/files/<entry>` to confirm `200`, `Content-Security-Policy: sandbox ...` (without `allow-same-origin`), `Referrer-Policy: no-referrer`, and no `Set-Cookie`.
+- Revoke the share link and verify `404` (not SPA fallback), then inspect `artifact` and `artifact_share` rows in `eta.sqlite`.
+
+## Gotchas
+
+- `/preview/` and `/share/` HTML runs in an opaque origin (`Access-Control-Allow-Origin: *`); missing or revoked shares must return `404`, never `index.html`.
+- Switching directly to another artifact while `ArtifactPreviewModal` stays open must reset `selectedVersion` to the new artifact.
+- Task artifact events in task timelines render as activity lines rather than standalone artifact cards.

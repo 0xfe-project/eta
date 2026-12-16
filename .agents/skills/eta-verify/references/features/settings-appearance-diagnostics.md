@@ -1,0 +1,30 @@
+# Settings Appearance & Diagnostics
+
+Appearance preferences (`uiVersion`, theme, fonts, widths), Diagnostics tabs, SQLite backups/restore, Updates, Memory, Notifications, Tasks, Archived.
+
+## Sub-features
+
+- `appearance`: theme, Colorful (`next`) vs Minimalist (`legacy`) `uiVersion`, `iconVariant`, palette/flavor, `chatWidth`, virtualized `NextFontPicker`, language, picture/process detail, browser/element picker.
+- `diagnostics`: 6 tabs (Overview, Runs, Logs, Data, Tools, Telemetry), diagnostics bundle export, DB check, manual/daily backups, copyable `eta-host restore`/`reset`.
+- `workflow-and-app`: `Updates`, `Memory`, `Notifications`, `Tasks`, and `Archived` restore sections.
+
+## How to get to it (user POV)
+
+Open Settings → Appearance (default), Diagnostics, Updates, Memory, Notifications, Tasks, or Archived, or jump via settings row search.
+
+## How to verify
+
+```sh
+bun run --cwd apps/client test test/next-font-picker.test.tsx
+bun run --cwd apps/client test test/diagnostics-settings.test.tsx
+```
+
+- Toggle theme, `chatWidth`, `iconVariant`, and `uiVersion` (Colorful ↔ Minimalist), reload, and confirm `Storage` keys and active shell persist.
+- Exercise `NextFontPicker` list/manual fallback; in Diagnostics → Data, run DB check + manual backup and verify `.sqlite`/`.json`/`.config.json` files under `$HOME/.eta/backups/`.
+- Export a diagnostics bundle and verify `config.json` values are scrubbed.
+
+## Gotchas
+
+- `eta.appearance.uiVersion` defaults to `"legacy"`, and Next UI never activates on `< 600px` viewports or iOS/Android.
+- `NextFontPicker` switches to manual input if native or browser Local Font Access enumeration is denied or unsupported.
+- `eta-host restore` and `eta-host reset` require the host stopped; diagnostics bundles omit `eta.sqlite` and `config.json` values.
