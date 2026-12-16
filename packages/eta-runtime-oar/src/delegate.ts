@@ -83,7 +83,7 @@ import {
   NO_RUN,
 } from "@eta/runtime-kit";
 import { HostCalls } from "./host-calls";
-import { effortFor, listedEfforts } from "./models";
+import { effortFor, effortsFor } from "./models";
 import { runtimeCompaction, Translator } from "./translate";
 
 export interface OarDelegateOptions {
@@ -191,13 +191,15 @@ interface Input {
 /**
  * The runtimes that keep a conversation's appended prompt across a resume, through compaction
  * too, and refuse it given again (Grok Build 1.0.89: "Omit appendSystemPrompt to retain the saved
- * append"; Factory Droid: `droid.load_session` takes no system prompt). oar says so only when the
- * session opens, not in `resumedSessionOptions`, so they are named here. A resumed conversation
- * keeps the words it started with.
+ * append"; Factory Droid: `droid.load_session` takes no system prompt; fx keeps instructions from
+ * `session/new` and refuses `appendSystemPrompt` on resume). oar says so only when the session
+ * opens, not in `resumedSessionOptions`, so they are named here. A resumed conversation keeps the
+ * words it started with.
  */
 const KEEPS_APPEND_ON_RESUME: ReadonlySet<RuntimeId> = new Set([
   "grok",
   "factory",
+  "fx",
 ]);
 
 /** Whether an MCP server carries a credential, as oar reads one: a stdio env, http headers. */
@@ -839,7 +841,7 @@ export class OarDelegate implements RunDelegate {
       ?.models.find((entry) => entry.id === model);
     return {
       model,
-      effort: effortFor(config.thinkingLevel, listedEfforts(listed)),
+      effort: effortFor(config.thinkingLevel, effortsFor(runtime, listed)),
     };
   }
 
@@ -892,9 +894,9 @@ export class OarDelegate implements RunDelegate {
 
   /** The agent's words as a system prompt, on a runtime that takes one. */
   #systemPrompt(refused: RefusedSessionOptions): string | undefined {
-    return refused.appendSystemPrompt === undefined
-      ? this.#options.agentPrompt()
-      : undefined;
+    if (refused.appendSystemPrompt !== undefined) return undefined;
+    const prompt = this.#options.agentPrompt();
+    return prompt !== undefined && prompt.trim() !== "" ? prompt : undefined;
   }
 
   /**

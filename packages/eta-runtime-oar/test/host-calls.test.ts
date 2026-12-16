@@ -157,6 +157,14 @@ describe("the name of a host tool's call", () => {
     ["dsh", "mcp__eta__publish_artifact"],
     ["factory", "eta___publish_artifact"],
     ["kimi", "mcp__eta__publish_artifact"],
+    ["muse", "mcp__eta__publish_artifact"],
+    ["minimax-code", "mcp__eta__publish_artifact"],
+    ["minimax-code", "eta__publish_artifact"],
+    ["bub", "mcp__eta__publish_artifact"],
+    ["dim", "mcp__eta__publish_artifact"],
+    ["fx", "mcp__eta__publish_artifact"],
+    ["oi", "mcp__eta__publish_artifact"],
+    ["vibe", "mcp__eta__publish_artifact"],
   ])("is the host's on %s, which says %s", (runtime, tool) => {
     const { see, end, resultOf, callNames, ended } = setup(runtime);
     see({ kind: "tool_call_started", callId: "c1", tool, input: "{}" });

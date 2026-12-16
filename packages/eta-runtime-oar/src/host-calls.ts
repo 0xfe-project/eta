@@ -7,7 +7,9 @@
  *   CodeBuddy Code, DeepSeek Harness, and Kimi Code say `mcp__eta__x`, OpenCode says `eta_x`,
  *   Antigravity says `mcp_eta_x` (and adds `toolSummary` to arguments) or invokes lazy MCP tools
  *   through its `call_mcp_tool` gateway (`{ ServerName, ToolName, Arguments }`), Factory Droid says
- *   `eta___x`, and Codex says `mcpToolCall` for every MCP tool and names
+ *   `eta___x`, Muse Code and ACP-based community runtimes (MiniMax Code, Bub, Dim, fx, oi, Mistral
+ *   Vibe) report `mcp__eta__x` / `mcp_eta_x` / `eta__x` / `eta_x`, and Codex says `mcpToolCall` for
+ *   every MCP tool and names
  *   the server and the tool only in its native frame. Grok Build calls every MCP tool through its
  *   own `use_tool`, naming it `eta__x` beside the tool's own arguments (`tool_input`), and wraps
  *   the answer (`gateway`). The transcript holds the name the host gave the tool, whoever called
@@ -29,8 +31,15 @@ import type { RawEvent, ToolOutputPart } from "@botiverse/oar";
 import type { RuntimeId } from "./catalog";
 import { HOST_SERVER } from "@eta/runtime-kit";
 
+const MCP_FALLBACK_PREFIXES: readonly string[] = [
+  `mcp__${HOST_SERVER}__`,
+  `mcp_${HOST_SERVER}_`,
+  `${HOST_SERVER}__`,
+  `${HOST_SERVER}_`,
+];
+
 /** How a runtime spells a host tool in its events. Codex's events do not: see `see`. */
-const PREFIXES: Partial<Record<RuntimeId, string>> = {
+const PREFIXES: Partial<Record<RuntimeId, string | readonly string[]>> = {
   claude: `mcp__${HOST_SERVER}__`,
   pi: `mcp__${HOST_SERVER}__`,
   opencode: `${HOST_SERVER}_`,
@@ -40,6 +49,13 @@ const PREFIXES: Partial<Record<RuntimeId, string>> = {
   dsh: `mcp__${HOST_SERVER}__`,
   factory: `${HOST_SERVER}___`,
   kimi: `mcp__${HOST_SERVER}__`,
+  muse: MCP_FALLBACK_PREFIXES,
+  "minimax-code": MCP_FALLBACK_PREFIXES,
+  bub: MCP_FALLBACK_PREFIXES,
+  dim: MCP_FALLBACK_PREFIXES,
+  fx: MCP_FALLBACK_PREFIXES,
+  oi: MCP_FALLBACK_PREFIXES,
+  vibe: MCP_FALLBACK_PREFIXES,
 };
 
 /** Runtime-injected extra parameter keys on host tool calls that the host tool did not declare. */
@@ -143,10 +159,14 @@ export class HostCalls {
   hostTool(callId: string, tool: string): string | undefined {
     const named = this.#named.get(callId);
     if (named !== undefined) return named;
-    const prefix = PREFIXES[this.#runtime];
-    if (prefix === undefined || !tool.startsWith(prefix)) return undefined;
-    const name = tool.slice(prefix.length);
-    return this.#tools.has(name) ? name : undefined;
+    const prefixes = PREFIXES[this.#runtime];
+    if (prefixes === undefined) return undefined;
+    for (const prefix of typeof prefixes === "string" ? [prefixes] : prefixes) {
+      if (!tool.startsWith(prefix)) continue;
+      const name = tool.slice(prefix.length);
+      if (this.#tools.has(name)) return name;
+    }
+    return undefined;
   }
 
   /**

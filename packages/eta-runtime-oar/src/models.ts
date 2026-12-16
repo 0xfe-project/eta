@@ -20,6 +20,12 @@ import { THINKING_LEVELS } from "@eta/core";
 const OPEN_NAMES: ReadonlySet<RuntimeId> = new Set(["claude", "codex", "grok"]);
 
 /**
+ * Runtimes that refuse `SessionOptions.effort` unconditionally (`oi` adapts effort internally and
+ * does not report applied effort back over ACP, so OAR rejects any explicit `effort`).
+ */
+const NO_EFFORT: ReadonlySet<RuntimeId> = new Set(["oi"]);
+
+/**
  * The levels a listed model takes, as `effortFor` reads them: undefined when they are not known
  * (not listed, or the runtime could not say them), so a level is passed on as asked.
  */
@@ -29,6 +35,14 @@ export function listedEfforts(
   return model === undefined || model.effortsUnknown === true
     ? undefined
     : model.efforts;
+}
+
+/** The effort levels accepted by `runtime` for `listed`, returning `[]` when effort is suppressed. */
+export function effortsFor(
+  runtime: RuntimeId,
+  model: RuntimeModel | undefined,
+): readonly string[] | undefined {
+  return NO_EFFORT.has(runtime) ? [] : listedEfforts(model);
 }
 
 /**
@@ -55,7 +69,7 @@ function modelOf(
   id: string,
   listed: RuntimeModel | undefined,
 ): Model<Api> {
-  const efforts = listedEfforts(listed);
+  const efforts = effortsFor(runtime, listed);
   return {
     id,
     name: listed?.name ?? id,

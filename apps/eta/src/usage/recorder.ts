@@ -124,6 +124,8 @@ const PRICED_BY: Record<string, readonly string[]> = {
   gemini: ["google"],
   kimi: ["moonshotai", "kimi-coding"],
   grok: ["xai"],
+  "minimax-code": ["minimax", "minimax-cn"],
+  vibe: ["mistral"],
 };
 
 /**
