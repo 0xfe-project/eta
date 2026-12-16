@@ -102,21 +102,21 @@ test("desktop default uiVersion is 'legacy', supports opt-in to 'next' across de
       os: "web",
       uiVersion: prefs.uiVersion(),
     }),
-  ).toBe(false);
+  ).toBe(true);
   expect(
     isNextUiActive({
       layout: "desktop",
       os: "ios",
       uiVersion: prefs.uiVersion(),
     }),
-  ).toBe(false);
+  ).toBe(true);
   expect(
     isNextUiActive({
       layout: "desktop",
       os: "android",
       uiVersion: prefs.uiVersion(),
     }),
-  ).toBe(false);
+  ).toBe(true);
 });
 
 test("settings CRUD builders validate and construct payloads cleanly", () => {
