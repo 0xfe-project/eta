@@ -3,10 +3,10 @@
   "packages": [
     {
       "name": "etavatar",
-      "version": "0.1.1",
-      "source": "git+https://github.com/0xfe-project/etavatar?tag=v0.1.1",
-      "commit": "fe7da3b1e8966b50f1eb1f59d624d49f70e93718",
-      "dir": "github.com/0xfe-project/etavatar/0.1.1",
+      "version": "0.1.2",
+      "source": "git+https://github.com/0xfe-project/etavatar?tag=v0.1.2",
+      "commit": "64842fce93e42ddf38efa9473e7c1fb79f1ef0ba",
+      "dir": "github.com/0xfe-project/etavatar/0.1.2",
       "module": "etavatar"
     },
     {
