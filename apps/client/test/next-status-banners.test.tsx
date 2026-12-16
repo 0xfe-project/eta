@@ -32,6 +32,19 @@ function assertNoPastelFill(
   });
 }
 
+function assertAlignedWithBanner(
+  app: Awaited<ReturnType<typeof open>>,
+  baselineSelector: string,
+  targetSelector: string,
+) {
+  const base = app.layout(baselineSelector);
+  const target = app.layout(targetSelector);
+  expect(base).not.toBeNull();
+  expect(target).not.toBeNull();
+  expect(Math.abs(target!.x - base!.x)).toBeLessThan(0.5);
+  expect(Math.abs(target!.width - base!.width)).toBeLessThan(0.5);
+}
+
 for (const scheme of ["light", "dark"] as const)
   test(`NextStatusBanner, SetStatusBanner, live run strips, plugins, automations, and notices render neutral surfaces in ${scheme}`, async () => {
     const pal = palette(scheme);
@@ -58,12 +71,16 @@ for (const scheme of ["light", "dark"] as const)
       const bg = app.viewStyle(`id:${id}`)?.backgroundColor;
       assertNoPastelFill(bg, scheme, id);
       expect(bg).toBe(rgbaHex(el.recessed));
+      assertAlignedWithBanner(app, "id:set-banner-muted", `id:${id}`);
     }
 
     const canvasBannerBg = app.viewStyle("id:banner-canvas")?.backgroundColor;
     assertNoPastelFill(canvasBannerBg, scheme, "banner-canvas");
     expect(canvasBannerBg).toBe(rgbaHex(el.isDark ? el.card : pal.canvas));
     expect(app.texts()).toContain("Blocked · Missing API credentials");
+    assertAlignedWithBanner(app, "id:banner-info", "id:banner-warning");
+    assertAlignedWithBanner(app, "id:banner-info", "id:banner-danger");
+    assertAlignedWithBanner(app, "id:banner-info", "id:banner-canvas");
 
     // 2. Settings SetStatusBanner delegates to neutral surfaces across all tones
     for (const id of [
@@ -75,6 +92,7 @@ for (const scheme of ["light", "dark"] as const)
       const bg = app.viewStyle(`id:${id}`)?.backgroundColor;
       assertNoPastelFill(bg, scheme, id);
       expect(bg).toBe(rgbaHex(el.recessed));
+      assertAlignedWithBanner(app, "id:set-banner-muted", `id:${id}`);
     }
 
     // 3. NextTaskLiveRunStrip renders neutral card/transparent surface with zero blueFill
@@ -143,6 +161,11 @@ for (const scheme of ["light", "dark"] as const)
     )?.backgroundColor;
     assertNoPastelFill(autoErrBg, scheme, "next-auto-error-banner");
     expect(autoErrBg).toBe(rgbaHex(el.recessed));
+    assertAlignedWithBanner(
+      app,
+      "id:next-auto-captain-off-banner",
+      "id:next-auto-error-banner",
+    );
   });
 
 test("Real docked task blocked and external wait banners render neutral surfaces across Light and Dark", async () => {

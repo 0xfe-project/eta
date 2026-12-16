@@ -22,7 +22,6 @@ interface ToneSpec {
   leadTone: keyof typeof light;
   iconTone: keyof typeof light;
   defaultIcon: KubaiIconName;
-  defaultAccentBar: boolean;
   defaultIndicator: "dot" | "icon";
 }
 
@@ -33,7 +32,6 @@ interface NextStatusBannerStyle {
   leadTone: keyof typeof light;
   iconTone: keyof typeof light;
   defaultIcon: KubaiIconName;
-  defaultAccentBar: boolean;
   defaultIndicator: "dot" | "icon";
 }
 
@@ -45,7 +43,6 @@ function toneSpec(c: typeof light, tone: NextStatusBannerTone): ToneSpec {
         leadTone: "green",
         iconTone: "green",
         defaultIcon: "check",
-        defaultAccentBar: false,
         defaultIndicator: "dot",
       };
     case "info":
@@ -54,7 +51,6 @@ function toneSpec(c: typeof light, tone: NextStatusBannerTone): ToneSpec {
         leadTone: "blue",
         iconTone: "blue",
         defaultIcon: "info",
-        defaultAccentBar: false,
         defaultIndicator: "dot",
       };
     case "warning":
@@ -63,7 +59,6 @@ function toneSpec(c: typeof light, tone: NextStatusBannerTone): ToneSpec {
         leadTone: "warningInk",
         iconTone: "warning",
         defaultIcon: "warning",
-        defaultAccentBar: true,
         defaultIndicator: "icon",
       };
     case "danger":
@@ -72,7 +67,6 @@ function toneSpec(c: typeof light, tone: NextStatusBannerTone): ToneSpec {
         leadTone: "red",
         iconTone: "red",
         defaultIcon: "warning",
-        defaultAccentBar: true,
         defaultIndicator: "icon",
       };
     case "neutral":
@@ -81,7 +75,6 @@ function toneSpec(c: typeof light, tone: NextStatusBannerTone): ToneSpec {
         leadTone: "mutedInk",
         iconTone: "muted",
         defaultIcon: "info",
-        defaultAccentBar: false,
         defaultIndicator: "dot",
       };
   }
@@ -134,8 +127,8 @@ function nextStatusBannerStyle(
 
 /**
  * Restrained neutral-surface status callout banner for Next UI (`src/next/`).
- * Uses `recessed` or `canvas` neutral surface with a 1px hairline border, an
- * optional 2px semantic left accent bar, and localized 6px dot / icon / short lead.
+ * Uses `recessed` or `canvas` neutral surface with a uniform 1px hairline border
+ * and localized 6px dot / icon / short semantic lead.
  */
 export function NextStatusBanner(props: {
   tone: NextStatusBannerTone;
@@ -144,7 +137,6 @@ export function NextStatusBanner(props: {
   compact?: boolean;
   indicator?: "dot" | "icon" | "none";
   icon?: KubaiIconName;
-  accentBar?: boolean;
   lead?: string;
   leadNeutral?: boolean;
   title?: string;
@@ -167,7 +159,6 @@ export function NextStatusBanner(props: {
     });
   const flush = () => props.flush ?? "none";
   const indicator = () => props.indicator ?? spec().defaultIndicator;
-  const showAccent = () => props.accentBar ?? spec().defaultAccentBar;
   const textVariant = () => (props.compact ? "caption" : "small");
   const isStacked = () =>
     Boolean(
@@ -181,8 +172,6 @@ export function NextStatusBanner(props: {
       role={props.role}
       accessibilityLiveRegion={props.accessibilityLiveRegion}
       style={{
-        position: "relative",
-        overflow: "hidden",
         backgroundColor: spec().backgroundColor,
         borderColor: spec().borderColor,
         ...(flush() === "none"
@@ -202,19 +191,6 @@ export function NextStatusBanner(props: {
         ...props.style,
       }}
     >
-      <If when={showAccent()}>
-        <View
-          style={{
-            position: "absolute",
-            left: 0,
-            top: 0,
-            bottom: 0,
-            width: border.thick,
-            backgroundColor: spec().accentColor,
-          }}
-        />
-      </If>
-
       <View
         style={{
           ...row,

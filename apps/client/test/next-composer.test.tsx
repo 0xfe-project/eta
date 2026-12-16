@@ -225,9 +225,8 @@ test("NextHeldMessages action buttons render visible surfaces, flush left alignm
     expect(
       app.viewStyle("id:next-outbox-item-fail-1")?.backgroundColor,
     ).not.toBe(rgbaHex(pal.redFill));
-    expect(app.viewStyle("id:next-outbox-accent-fail-1")?.backgroundColor).toBe(
-      rgbaHex(pal.red),
-    );
+    expect(app.shows("id:next-outbox-accent-fail-1")).toBe(false);
+    expect(app.shows("id:next-outbox-fail-icon-fail-1")).toBe(true);
     expect(
       app.viewStyle("id:next-held-item-held-1")?.backgroundColor ?? "#00000000",
     ).toBe("#00000000");

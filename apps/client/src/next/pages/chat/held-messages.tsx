@@ -399,7 +399,6 @@ function OutboxDeliveryCard(props: {
         props.delivery.message.attachments,
       )}
       style={{
-        position: "relative",
         paddingHorizontal: space[12],
         paddingVertical: space[12],
         gap: space[4],
@@ -408,26 +407,24 @@ function OutboxDeliveryCard(props: {
         borderColor: dividerColor(c()),
       }}
     >
-      <If when={props.delivery.failure}>
-        <View
-          testID={`next-outbox-accent-${id}`}
-          style={{
-            position: "absolute",
-            left: 0,
-            top: 0,
-            bottom: 0,
-            width: border.thick,
-            backgroundColor: c().red,
-          }}
-        />
-      </If>
-      <NextText
-        variant="caption"
-        tone={props.delivery.failure ? "red" : "muted"}
-        lines={1}
-      >
-        {head()}
-      </NextText>
+      <View style={{ ...row, gap: space[4], alignItems: "center" }}>
+        <If when={props.delivery.failure}>
+          <View
+            testID={`next-outbox-fail-icon-${id}`}
+            style={{ flexShrink: 0 }}
+          >
+            <KubaiIcon name="warning" sm tone="red" />
+          </View>
+        </If>
+        <NextText
+          variant="caption"
+          tone={props.delivery.failure ? "red" : "muted"}
+          lines={1}
+          style={{ flex: 1, minWidth: 0 }}
+        >
+          {head()}
+        </NextText>
+      </View>
       <View
         style={{
           gap: space[4],

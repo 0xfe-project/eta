@@ -1097,9 +1097,6 @@ export function InstalledScene(props: {
                       testID={`next-plugin-status-banner:${pl().name}`}
                       tone={pluginBannerTone(meta().tone)}
                       indicator="dot"
-                      accentBar={
-                        meta().tone === "red" || meta().tone === "warning"
-                      }
                       lead={meta().label}
                       leadNeutral={
                         meta().tone === "green" || meta().tone === "muted"
@@ -2015,7 +2012,6 @@ export function InstalledScene(props: {
                   testID={`next-composio-status-banner:${comp().slug}`}
                   tone={failed() ? "danger" : "success"}
                   indicator="dot"
-                  accentBar={failed()}
                   lead={failed() ? uiText("composioUnavailable") : undefined}
                   message={
                     failed()
