@@ -14,6 +14,7 @@ import type {
 } from "../../../shared/usage-model";
 import { signal, View, windowSize } from "nsh";
 import { uiText } from "../../../i18n";
+import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { border, opacity, radius, space, weight } from "../../../shared/tokens";
 import {
@@ -72,6 +73,7 @@ export function DailyTrendCard(props: {
   onMetric: (next: UsageChartMetric) => void;
 }) {
   const c = colors();
+  const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
   const granularity = signal<UsageTrendGranularity>("daily");
   const hoveredIndex = signal<number | null>(null);
   const selectedIndex = signal<number | null>(null);
@@ -251,17 +253,22 @@ export function DailyTrendCard(props: {
       style={{
         ...nextElevation(c()).surfaceStyle,
         borderRadius: radius.lg,
+        borderCurve: "continuous",
         paddingVertical: space[16],
-        paddingHorizontal: space[20],
+        paddingHorizontal: isPhone() ? space[12] : space[20],
         gap: space[12],
       }}
     >
       <View
         style={{
-          ...row,
-          justifyContent: "space-between",
-          gap: space[12],
-          flexWrap: "wrap",
+          ...(isPhone()
+            ? { gap: space[8] }
+            : {
+                ...row,
+                justifyContent: "space-between",
+                gap: space[12],
+                flexWrap: "wrap",
+              }),
         }}
       >
         <View

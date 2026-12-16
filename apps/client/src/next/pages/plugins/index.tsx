@@ -2,7 +2,7 @@ import type {
   MarketCatalog,
   PluginBundledAgentView,
 } from "@eta/client-contracts";
-import { cleanup, effect, signal, untracked, View } from "nsh";
+import { cleanup, effect, signal, untracked, View, windowSize } from "nsh";
 import { Input } from "nsh/base";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
@@ -12,6 +12,7 @@ import {
   onClientMarketCacheClear,
   setCachedMarketCatalog,
 } from "../../../shared/market-cache";
+import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import {
   mergeMarketCatalog,
   replaceMarketCatalogSource,
@@ -60,6 +61,7 @@ export function PluginsPage(props: {
   const text = useText();
   const type = textFaces();
   const isZh = () => formatLocale().startsWith("zh");
+  const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
 
   follow(() => "plugins");
 
@@ -191,43 +193,168 @@ export function PluginsPage(props: {
       testID={scene() === "market" ? "next-market-page" : "next-plugins-page"}
       style={{ ...grow, backgroundColor: c().canvas }}
     >
-      {/* Full-width 44px Header — Market page only (Local Plugins puts its header in the left rail) */}
+      {/* Market Header — Apple App Store 2-row header on phone, unified 44px bar on desktop */}
       <If when={scene() === "market"}>
         <View
           style={{
-            ...row,
-            height: headerHeight,
-            paddingHorizontal: space[16],
-            justifyContent: "space-between",
-            gap: space[12],
-            flexShrink: 0,
             backgroundColor: c().canvas,
+            flexShrink: 0,
+            paddingHorizontal: isPhone() ? space[12] : space[16],
+            paddingBottom: isPhone() ? space[8] : 0,
+            gap: isPhone() ? space[8] : 0,
           }}
         >
-          <View style={{ ...row, gap: space[8], minWidth: 0 }}>
-            <NextText variant="body" weight={weight.strong} tracking="tight">
-              {text("market")}
-            </NextText>
-            <If when={marketCount() > 0}>
-              <NextText variant="caption" tone="faint" mono tabular>
-                {String(marketCount())}
+          <View
+            style={{
+              ...row,
+              height: isPhone() ? control.touch : headerHeight,
+              justifyContent: "space-between",
+              gap: space[8],
+            }}
+          >
+            <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+              <NextText
+                variant={isPhone() ? "title" : "body"}
+                weight={isPhone() ? weight.bold : weight.strong}
+                tracking="tight"
+              >
+                {text("market")}
               </NextText>
-            </If>
+              <If when={marketCount() > 0}>
+                <NextText variant="caption" tone="faint" mono tabular>
+                  {String(marketCount())}
+                </NextText>
+              </If>
+            </View>
+
+            <View style={{ ...row, gap: isPhone() ? space[4] : space[8] }}>
+              <If when={!isPhone()}>
+                <View
+                  style={{
+                    ...row,
+                    width: marketSearchWidth,
+                    height: marketSearchHeight,
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.lg,
+                    ...nextElevation(c()).surfaceStyle,
+                    gap: space[4],
+                  }}
+                >
+                  <KubaiIcon name="search" sm />
+                  <Input
+                    testID="next-market-search"
+                    accessibilityLabel={
+                      isZh()
+                        ? "搜索名称、简介、作者或来源"
+                        : "Search name, description, author, or source"
+                    }
+                    placeholder={
+                      isZh()
+                        ? "搜索名称、简介、作者或来源…"
+                        : "Search name, author, source…"
+                    }
+                    value={marketQuery()}
+                    onChange={({ value }) => marketQuery.set(value)}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      ...textStyle(type("small")),
+                      fontFamily: nextSansFont,
+                      color: c().ink,
+                      placeholderColor: c().faint,
+                    }}
+                  />
+                </View>
+              </If>
+
+              <View
+                testID="next-plugins-add-git-btn"
+                role="button"
+                focusable
+                accessibilityLabel={uiText("addFromGit")}
+                onPress={() => addOpen.set(true)}
+                hoverStyle={{ backgroundColor: c().selected }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  width: isPhone() ? control.lg : undefined,
+                  height: isPhone() ? control.lg : control.sm,
+                  paddingHorizontal: isPhone() ? 0 : space[8],
+                  borderRadius: radius.md,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: space[4],
+                  cursor: "pointer",
+                }}
+              >
+                <KubaiIcon name="plus" sm />
+                <If when={!isPhone()}>
+                  <NextText variant="caption" weight={weight.medium}>
+                    {uiText("addFromGit")}
+                  </NextText>
+                </If>
+              </View>
+
+              <View
+                testID="next-plugins-settings-btn"
+                role="button"
+                focusable
+                accessibilityLabel={
+                  isZh()
+                    ? "插件来源与 Composio 设置"
+                    : uiText("openPluginSettings")
+                }
+                onPress={props.onSettings}
+                hoverStyle={{ backgroundColor: c().selected }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  width: isPhone() ? control.lg : control.sm,
+                  height: isPhone() ? control.lg : control.sm,
+                  borderRadius: radius.md,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                }}
+              >
+                <KubaiIcon name="settings" sm />
+              </View>
+
+              <View
+                testID="next-plugins-refresh-btn"
+                role="button"
+                focusable
+                accessibilityLabel={isZh() ? "刷新目录" : "Refresh catalog"}
+                onPress={() => void loadCatalog()}
+                hoverStyle={{ backgroundColor: c().selected }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  width: isPhone() ? control.lg : control.sm,
+                  height: isPhone() ? control.lg : control.sm,
+                  borderRadius: radius.md,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: marketLoading() ? opacity.disabled : 1,
+                  cursor: "pointer",
+                }}
+              >
+                <KubaiIcon name="refresh" sm />
+              </View>
+            </View>
           </View>
 
-          <View style={{ ...row, gap: space[8] }}>
+          <If when={isPhone()}>
             <View
               style={{
                 ...row,
-                width: marketSearchWidth,
-                height: marketSearchHeight,
-                paddingHorizontal: space[8],
+                height: control.touch,
+                paddingHorizontal: space[12],
                 borderRadius: radius.lg,
+                borderCurve: "continuous",
                 ...nextElevation(c()).surfaceStyle,
-                gap: space[4],
+                gap: space[8],
               }}
             >
-              <KubaiIcon name="search" sm />
+              <KubaiIcon name="search" sm tone="muted" />
               <Input
                 testID="next-market-search"
                 accessibilityLabel={
@@ -237,8 +364,8 @@ export function PluginsPage(props: {
                 }
                 placeholder={
                   isZh()
-                    ? "搜索名称、简介、作者或来源…"
-                    : "Search name, author, source…"
+                    ? "搜索插件、作者或来源…"
+                    : "Search plugins, author, source…"
                 }
                 value={marketQuery()}
                 onChange={({ value }) => marketQuery.set(value)}
@@ -252,75 +379,7 @@ export function PluginsPage(props: {
                 }}
               />
             </View>
-
-            <View
-              testID="next-plugins-add-git-btn"
-              role="button"
-              focusable
-              accessibilityLabel={uiText("addFromGit")}
-              onPress={() => addOpen.set(true)}
-              hoverStyle={{ backgroundColor: c().selected }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                height: control.sm,
-                paddingHorizontal: space[8],
-                borderRadius: radius.md,
-                gap: space[4],
-                cursor: "pointer",
-              }}
-            >
-              <KubaiIcon name="plus" sm />
-              <NextText variant="caption" weight={weight.medium}>
-                {uiText("addFromGit")}
-              </NextText>
-            </View>
-
-            <View
-              testID="next-plugins-settings-btn"
-              role="button"
-              focusable
-              accessibilityLabel={
-                isZh()
-                  ? "插件来源与 Composio 设置"
-                  : uiText("openPluginSettings")
-              }
-              onPress={props.onSettings}
-              hoverStyle={{ backgroundColor: c().selected }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                width: control.sm,
-                height: control.sm,
-                borderRadius: radius.md,
-                alignItems: "center",
-                justifyContent: "center",
-                cursor: "pointer",
-              }}
-            >
-              <KubaiIcon name="settings" sm />
-            </View>
-
-            <View
-              testID="next-plugins-refresh-btn"
-              role="button"
-              focusable
-              accessibilityLabel={isZh() ? "刷新目录" : "Refresh catalog"}
-              onPress={() => void loadCatalog()}
-              hoverStyle={{ backgroundColor: c().selected }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                width: control.sm,
-                height: control.sm,
-                borderRadius: radius.md,
-                alignItems: "center",
-                justifyContent: "center",
-                opacity: marketLoading() ? opacity.disabled : 1,
-                cursor: "pointer",
-              }}
-            >
-              <KubaiIcon name="refresh" sm />
-            </View>
-          </View>
+          </If>
         </View>
       </If>
 

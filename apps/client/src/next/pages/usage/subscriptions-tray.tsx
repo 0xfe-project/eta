@@ -4,9 +4,10 @@ import type {
   UsageSubscription,
 } from "@eta/client-contracts";
 import type { QuotaCardModel } from "../../../shared/usage-model";
-import { cleanup, Image, signal, View } from "nsh";
+import { cleanup, Image, signal, View, windowSize } from "nsh";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import {
   resolveSourceLogoSvg,
   tintedLogo,
@@ -20,6 +21,10 @@ import { KubaiIcon, NextText, TonalCard } from "../../ui";
 
 const subTrackHeight = 4;
 const subColumns = 3;
+// design-value: tablet breakpoint for 2-column subscription quota tray
+const subTabletBreakpoint = 960;
+const subTabletColumns = 2;
+const subPhoneColumns = 1;
 const subLogoTileSize = 20;
 const subLogoImgSize = 12;
 
@@ -62,8 +67,14 @@ export function SubscriptionsTray(props: {
       knownProviders: props.knownProviders,
       nowMs: now(),
     });
+  const activeCols = () =>
+    windowSize().width < NEXT_PHONE_WIDTH
+      ? subPhoneColumns
+      : windowSize().width < subTabletBreakpoint
+        ? subTabletColumns
+        : subColumns;
   const cards = () => model().cards;
-  const rows = () => chunkRows(cards(), subColumns);
+  const rows = () => chunkRows(cards(), activeCols());
   const reading = () => model().reading;
 
   return (
@@ -129,17 +140,10 @@ export function SubscriptionsTray(props: {
           </TonalCard>
         }
       >
-        <View
-          style={{
-            ...nextElevation(c()).surfaceStyle,
-            borderRadius: radius.lg,
-            padding: space[8],
-            gap: space[8],
-          }}
-        >
+        <View style={{ gap: space[12] }}>
           <Each of={rows()}>
             {(rowItems) => (
-              <View style={{ ...row, alignItems: "stretch", gap: space[8] }}>
+              <View style={{ ...row, alignItems: "stretch", gap: space[12] }}>
                 <Each of={rowItems()} key={(item) => item.key}>
                   {(card) => (
                     <SubQuotaCard
@@ -154,7 +158,7 @@ export function SubscriptionsTray(props: {
                 </Each>
                 <Each
                   of={Array.from(
-                    { length: Math.max(0, subColumns - rowItems().length) },
+                    { length: Math.max(0, activeCols() - rowItems().length) },
                     (_, index) => index,
                   )}
                   key={(index) => `filler:${index}`}
@@ -198,6 +202,7 @@ function SubQuotaCard(props: {
         flex: 1,
         flexBasis: 0,
         minWidth: 0,
+        borderCurve: "continuous",
         padding: space[12],
         gap: space[8],
         ...(props.active

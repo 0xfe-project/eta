@@ -18,6 +18,8 @@ export function NextChatHeader(props: {
   title: string;
   projectPath?: string;
   isCaptain?: boolean;
+  phone?: boolean;
+  onBack?: () => void;
   rightSidebarOpen?: boolean;
   onToggleRightSidebar?: () => void;
 }) {
@@ -26,7 +28,7 @@ export function NextChatHeader(props: {
   const toggleHovered = signal(false);
 
   const displayPath = () => {
-    if (props.isCaptain || !props.projectPath) return undefined;
+    if (props.phone || props.isCaptain || !props.projectPath) return undefined;
     const shortened = shortenHomePath(props.projectPath.trim());
     return shortened || undefined;
   };
@@ -40,19 +42,42 @@ export function NextChatHeader(props: {
       style={{
         ...row,
         justifyContent: "space-between",
-        height: headerHeight,
-        paddingHorizontal: space[20],
-        gap: space[12],
+        height: props.phone ? control.touch : headerHeight,
+        paddingHorizontal: props.phone ? space[8] : space[20],
+        gap: space[8],
         flexShrink: 0,
         backgroundColor: c().canvas,
       }}
     >
-      <View style={{ ...row, gap: space[8], minWidth: 0, flex: 1 }}>
+      <View style={{ ...row, gap: space[4], minWidth: 0, flex: 1 }}>
+        <If when={props.onBack}>
+          <View
+            testID="next-chat-back-btn"
+            role="button"
+            focusable
+            accessibilityLabel={uiText("back")}
+            onPress={() => props.onBack?.()}
+            hoverStyle={{ backgroundColor: el().cardHover }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              width: control.touch,
+              height: control.touch,
+              borderRadius: radius.md,
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
+              cursor: "pointer",
+            }}
+          >
+            <KubaiIcon name="back" sm />
+          </View>
+        </If>
         <NextText
           variant="body"
           weight={weight.bold}
           tracking="tight"
           lines={1}
+          style={{ flexShrink: 1, minWidth: 0 }}
         >
           {props.title}
         </NextText>
@@ -97,8 +122,8 @@ export function NextChatHeader(props: {
           hoverStyle={{ backgroundColor: el().cardHover }}
           focusVisibleStyle={focusRing(c())}
           style={{
-            width: control.md,
-            height: control.md,
+            width: props.phone ? control.touch : control.md,
+            height: props.phone ? control.touch : control.md,
             borderRadius: radius.md,
             alignItems: "center",
             justifyContent: "center",
