@@ -1285,7 +1285,7 @@ checksum = "f0440157235aa4badd45ea073af8de2ba44ffead74bf8a7833b215533c36f08e"
 
 [[package]]
 name = "etavatar"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "nsh-base",
  "nsh-core",
