@@ -1,6 +1,7 @@
 import type {
   BoardTaskDetail,
   BoardTaskStatus,
+  BoardTaskView,
   TaskRunView,
 } from "@eta/client-contracts";
 import { signal, View } from "nsh";
@@ -24,6 +25,7 @@ import {
   confirmNextTaskMove,
   confirmNextTaskRerun,
 } from "../../../shared/task-run-confirm";
+import { isActiveRunStatus } from "../../../shared/task-runs";
 import {
   colors,
   focusRing,
@@ -34,8 +36,10 @@ import {
   nextSansFont,
   row,
 } from "../../../shared/theme";
+import { showToast } from "../../../shared/toast-store";
 import {
   avatar,
+  border,
   control,
   nextShadow,
   opacity,
@@ -55,7 +59,11 @@ import {
   TaskGlyph,
   WinkfoldAvatar,
 } from "../../ui";
-import { NextTaskDeleteModal } from "./task-action-modals";
+import {
+  NextTaskArchiveModal,
+  NextTaskCancelModal,
+  NextTaskDeleteModal,
+} from "./task-action-modals";
 import { NextTaskReturnModal } from "./task-return-modal";
 import { NextTaskStatusPicker } from "./task-status-picker";
 import { NextTaskUsageSection } from "./task-usage-section";
@@ -75,6 +83,15 @@ function isRunActive(run: TaskRunView): boolean {
     run.status === "starting" ||
     run.status === "queued"
   );
+}
+
+/** Who made a task, as the creator chip says it: me, an agent by name (or as deleted), or Eta. */
+function creatorName(
+  actor: BoardTaskView["createdBy"],
+  agent: (id: string | null | undefined) => { name: string } | undefined,
+): string {
+  if (actor.kind === "user") return uiText("taskMe");
+  return agent(actor.agentId)?.name ?? uiText("taskDeletedAgent");
 }
 
 /**
@@ -109,6 +126,12 @@ export function NextTaskDetailModal(props: {
   const depPickerOpen = signal(false);
   const replacingBlock = signal(false);
   const confirmDelete = signal(false);
+  const confirmArchive = signal(false);
+  const confirmCancel = signal(false);
+  /** Why the last status change failed, said under the status until the menu opens again. */
+  const statusError = signal("");
+  /** The status a failed change was going to; Retry posts it again. */
+  let lastStatusTarget: BoardTaskStatus | undefined;
   const returning = signal(false);
   const previewArtifact = signal<
     { id: string; title: string; version?: number } | undefined
@@ -124,6 +147,11 @@ export function NextTaskDetailModal(props: {
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
+  /**
+   * Moves the status ahead of the host: every place that shows the task shows it at once. If the
+   * host refuses it, the old status comes back and why is said under the status, where a Retry
+   * posts the same move again.
+   */
   async function updateStatus(nextStatus: BoardTaskStatus): Promise<boolean> {
     const currentTask = detail() ?? summary();
     if (!currentTask || currentTask.status === nextStatus) return false;
@@ -139,16 +167,123 @@ export function NextTaskDetailModal(props: {
       executorName,
     });
     if (!res.confirmed) return false;
-    await host.action(() =>
-      host.optimistic(props.taskId, { status: nextStatus }, () =>
-        host.call("tasks", "update", {
-          taskId: props.taskId,
-          status: nextStatus,
-          ...res.choices,
+    lastStatusTarget = nextStatus;
+    statusError.set("");
+    try {
+      await host.action(() =>
+        host.optimistic(props.taskId, { status: nextStatus }, () =>
+          host.call("tasks", "update", {
+            taskId: props.taskId,
+            status: nextStatus,
+            ...res.choices,
+          }),
+        ),
+      );
+      return true;
+    } catch (problem) {
+      statusError.set(
+        uiText("statusChangeFailed", {
+          message: problem instanceof Error ? problem.message : String(problem),
         }),
-      ),
+      );
+      return false;
+    }
+  }
+
+  function retryStatus() {
+    if (lastStatusTarget) void updateStatus(lastStatusTarget);
+  }
+
+  /**
+   * The tasks in this task's subtree whose run is active: archiving with them going stops their
+   * runs, and that much cannot be taken back quietly — the dialog says so and waits for the host.
+   */
+  const activeArchiveTargets = () => {
+    const current = summary();
+    if (!current) return [];
+    const byId = new Map(host.tasks().map((item) => [item.id, item]));
+    const targets: { number: number; status: BoardTaskStatus }[] = [];
+    for (const item of byId.values()) {
+      if (!item.runStatus || !isActiveRunStatus(item.runStatus)) continue;
+      let next: BoardTaskView | undefined = item;
+      while (next) {
+        if (next.id === current.id) {
+          targets.push({ number: item.number, status: item.status });
+          break;
+        }
+        next = next.parentId ? byId.get(next.parentId) : undefined;
+      }
+    }
+    return targets;
+  };
+
+  /**
+   * Archives without stopping runs, ahead of the host: the task leaves every list at once and a
+   * toast offers to take it back. A refused archive comes back and says why, with a Retry.
+   */
+  function archiveAhead() {
+    const archived = host.optimistic(
+      props.taskId,
+      { archivedAt: Date.now() },
+      () =>
+        host.call("tasks", "archive", {
+          taskId: props.taskId,
+          stopRuns: false,
+        }),
     );
-    return true;
+    archived.catch((problem: unknown) =>
+      showToast({
+        title: uiText("taskArchiveFailed"),
+        body: problem instanceof Error ? problem.message : String(problem),
+        tone: "red",
+        action: {
+          label: uiText("retry"),
+          onPress: () => archiveAhead(),
+        },
+      }),
+    );
+    showToast({
+      title: uiText("taskArchivedToast"),
+      action: {
+        label: uiText("undo"),
+        onPress: () =>
+          void archived
+            .then(() =>
+              host.optimistic(props.taskId, { archivedAt: null }, () =>
+                host.call("tasks", "unarchive", { taskId: props.taskId }),
+              ),
+            )
+            .catch(() => {}),
+      },
+    });
+  }
+
+  /** What the archive dialog's confirm does: stop runs through the host, or go ahead undoably. */
+  function archiveConfirmed(stopRuns: boolean) {
+    confirmArchive.set(false);
+    if (stopRuns) {
+      void host.action(() =>
+        host.optimistic(props.taskId, { archivedAt: Date.now() }, () =>
+          host.call("tasks", "archive", { taskId: props.taskId, stopRuns }),
+        ),
+      );
+      props.onClose();
+      return;
+    }
+    archiveAhead();
+    props.onClose();
+  }
+
+  async function toggleArchive(isArchived: boolean) {
+    if (isArchived) {
+      await host.action(() =>
+        host.optimistic(props.taskId, { archivedAt: null }, () =>
+          host.call("tasks", "unarchive", { taskId: props.taskId }),
+        ),
+      );
+      return;
+    }
+    confirmArchive.set(true);
   }
 
   async function saveTitle() {
@@ -257,26 +392,6 @@ export function NextTaskDetailModal(props: {
     await host.action(() =>
       host.call("tasks", "interrupt", { taskId: props.taskId, runId }),
     );
-  }
-
-  async function toggleArchive(isArchived: boolean) {
-    if (isArchived) {
-      await host.action(() =>
-        host.optimistic(props.taskId, { archivedAt: null }, () =>
-          host.call("tasks", "unarchive", { taskId: props.taskId }),
-        ),
-      );
-      return;
-    }
-    await host.action(() =>
-      host.optimistic(props.taskId, { archivedAt: Date.now() }, () =>
-        host.call("tasks", "archive", {
-          taskId: props.taskId,
-          stopRuns: false,
-        }),
-      ),
-    );
-    props.onClose();
   }
 
   function navigateToTask(id: string) {
@@ -617,6 +732,9 @@ export function NextTaskDetailModal(props: {
                         buttonTestID="next-modal-status-btn"
                         optionTestIdPrefix="next-modal-status-"
                         variant="card"
+                        waitingCount={dependents().length}
+                        errorText={statusError() || undefined}
+                        onRetry={retryStatus}
                       />
                     </View>
 
@@ -636,6 +754,38 @@ export function NextTaskDetailModal(props: {
                         </If>
                         <NextText variant="small" weight={weight.strong}>
                           {assigneeName()}
+                        </NextText>
+                      </View>
+                    </View>
+
+                    {/* The maker, as the simple page's creator chip says it */}
+                    <View style={{ flex: 1, gap: space[4] }}>
+                      <NextText variant="caption" tone="muted">
+                        {uiText("taskCreator")}
+                      </NextText>
+                      <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+                        <If
+                          when={
+                            item().createdBy.kind === "agent"
+                              ? item().createdBy.agentId
+                              : null
+                          }
+                        >
+                          {(aid) => (
+                            <WinkfoldAvatar
+                              id={aid()}
+                              size={avatar.sm}
+                              shape="circle"
+                            />
+                          )}
+                        </If>
+                        <NextText
+                          variant="small"
+                          weight={weight.strong}
+                          lines={1}
+                          style={{ minWidth: 0 }}
+                        >
+                          {creatorName(item().createdBy, host.agent)}
                         </NextText>
                       </View>
                     </View>
@@ -1122,7 +1272,67 @@ export function NextTaskDetailModal(props: {
                                 {dep().title}
                               </NextText>
                             </View>
-                            <View style={{ ...row, gap: space[4] }}>
+                            <View
+                              style={{ ...row, gap: space[8], flexShrink: 0 }}
+                            >
+                              {/* 「必须完成才解除」: only `done` resolves the edge, else `in_review` does too */}
+                              <View
+                                testID={`next-modal-dep-require-done-${dep().taskId}`}
+                                role="button"
+                                accessibilityLabel={uiText("mustBeDone")}
+                                accessibilityState={{
+                                  checked: dep().requireDone,
+                                }}
+                                onPress={() =>
+                                  void host.action(() =>
+                                    host.call("tasks", "addDependency", {
+                                      taskId: props.taskId,
+                                      dependsOn: dep().taskId,
+                                      requireDone: !dep().requireDone,
+                                    }),
+                                  )
+                                }
+                                hoverStyle={{
+                                  backgroundColor: c().selectedSoft,
+                                }}
+                                focusVisibleStyle={focusRing(c())}
+                                style={{
+                                  ...row,
+                                  gap: space[4],
+                                  paddingVertical: space[2],
+                                  paddingHorizontal: space[8],
+                                  borderRadius: radius.sm,
+                                  backgroundColor: dep().requireDone
+                                    ? c().selected
+                                    : "transparent",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <View
+                                  style={{
+                                    width: space[8],
+                                    height: space[8],
+                                    borderWidth: 1,
+                                    borderColor: dep().requireDone
+                                      ? c().ink
+                                      : c().faint,
+                                    backgroundColor: dep().requireDone
+                                      ? c().ink
+                                      : "transparent",
+                                  }}
+                                />
+                                <NextText
+                                  variant="caption"
+                                  tone={dep().requireDone ? "ink" : "muted"}
+                                  weight={
+                                    dep().requireDone
+                                      ? weight.medium
+                                      : weight.regular
+                                  }
+                                >
+                                  {uiText("mustBeDone")}
+                                </NextText>
+                              </View>
                               <NextText variant="caption" tone="faint" mono>
                                 {text("nextWaitingOnLabel")}
                               </NextText>
@@ -1333,7 +1543,120 @@ export function NextTaskDetailModal(props: {
                         <NextText variant="caption" tone="faint" mono>
                           {`${text("nextNextCheck")}: ${watchFutureTime(w().nextCheckAt)} · ${text("nextExpires")}: ${watchFutureTime(w().expiresAt, true)}`}
                         </NextText>
+                        {/* What its checks keep hitting: the count, then the error itself */}
+                        <If when={w().consecutiveFailures > 0}>
+                          <NextText variant="caption" tone="red">
+                            {uiText("watchFailures", {
+                              count: w().consecutiveFailures,
+                            })}
+                          </NextText>
+                        </If>
+                        <If when={w().lastError}>
+                          {(err) => (
+                            <NextText
+                              variant="caption"
+                              tone={
+                                w().consecutiveFailures > 0 ? "red" : "muted"
+                              }
+                              lines={2}
+                            >
+                              {err()}
+                            </NextText>
+                          )}
+                        </If>
                       </NextStatusBanner>
+
+                      {/* The full watch's depth: what the latest probe saw, and where it hands off */}
+                      <If
+                        when={(() => {
+                          const detailWatch = detail()?.watchDetail;
+                          return detailWatch &&
+                            (detailWatch.lastProbeSummary ||
+                              detailWatch.lastEffects.length > 0 ||
+                              detailWatch.handoff.trim())
+                            ? detailWatch
+                            : null;
+                        })()}
+                      >
+                        {(full) => (
+                          <View
+                            style={{
+                              gap: space[8],
+                              borderTopWidth: border.hair,
+                              borderTopColor: c().border,
+                              paddingTop: space[8],
+                            }}
+                          >
+                            <If
+                              when={
+                                full().lastProbeSummary ||
+                                full().lastEffects.length > 0
+                              }
+                            >
+                              <View style={{ gap: space[2] }}>
+                                <NextText
+                                  variant="caption"
+                                  tone="muted"
+                                  weight={weight.strong}
+                                >
+                                  {uiText("watchLastProbe")}
+                                </NextText>
+                                <If when={full().lastProbeSummary}>
+                                  {(probe) => (
+                                    <NextText
+                                      variant="caption"
+                                      tone="mutedInk"
+                                      lines={3}
+                                    >
+                                      {probe()}
+                                    </NextText>
+                                  )}
+                                </If>
+                                <Each
+                                  of={full().lastEffects}
+                                  key={(eff) =>
+                                    `${eff.name}:${eff.ms}:${eff.detail}`
+                                  }
+                                >
+                                  {(eff) => (
+                                    <NextText
+                                      variant="caption"
+                                      tone={
+                                        eff().status === "ok"
+                                          ? "muted"
+                                          : "red"
+                                      }
+                                      lines={2}
+                                    >
+                                      {`${eff().name} · ${eff().status} · ${eff().ms}ms${eff().detail ? ` · ${eff().detail}` : ""}`}
+                                    </NextText>
+                                  )}
+                                </Each>
+                              </View>
+                            </If>
+                            <If when={full().handoff.trim()}>
+                              {(handoff) => (
+                                <View style={{ gap: space[2] }}>
+                                  <NextText
+                                    variant="caption"
+                                    tone="muted"
+                                    weight={weight.strong}
+                                  >
+                                    {uiText("watchHandoff")}
+                                  </NextText>
+                                  <NextText
+                                    variant="caption"
+                                    tone="mutedInk"
+                                    lines={3}
+                                  >
+                                    {handoff()}
+                                  </NextText>
+                                </View>
+                              )}
+                            </If>
+                          </View>
+                        )}
+                      </If>
                     </View>
                   )}
                 </If>
@@ -1469,6 +1792,7 @@ export function NextTaskDetailModal(props: {
                           </NextText>
                         </View>
                         <View
+                        <View
                           testID="next-modal-replace-wait"
                           role="button"
                           accessibilityLabel={uiText("waitForAnotherTask")}
@@ -1492,7 +1816,7 @@ export function NextTaskDetailModal(props: {
                           testID="next-modal-cancel-blocked"
                           role="button"
                           accessibilityLabel={uiText("cancelThisTask")}
-                          onPress={() => void updateStatus("cancelled")}
+                          onPress={() => confirmCancel.set(true)}
                           hoverStyle={{ backgroundColor: c().selectedSoft }}
                           style={{
                             ...row,
@@ -1542,6 +1866,32 @@ export function NextTaskDetailModal(props: {
               }}
               testID="next-modal-delete-confirm"
               confirmTestID="next-modal-delete-confirm-btn"
+            />
+
+            <NextTaskArchiveModal
+              task={item()}
+              open={confirmArchive()}
+              activeTargets={activeArchiveTargets()}
+              busy={false}
+              onClose={() => confirmArchive.set(false)}
+              onConfirm={archiveConfirmed}
+              testID="next-modal-archive-confirm"
+              confirmTestID="next-modal-archive-confirm-btn"
+            />
+
+            <NextTaskCancelModal
+              task={item()}
+              open={confirmCancel()}
+              busy={false}
+              onClose={() => confirmCancel.set(false)}
+              onConfirm={() => {
+                confirmCancel.set(false);
+                void updateStatus("cancelled").then((moved) => {
+                  if (moved) props.onClose();
+                });
+              }}
+              testID="next-modal-cancel-confirm"
+              confirmTestID="next-modal-cancel-confirm-btn"
             />
 
             <NextTaskReturnModal

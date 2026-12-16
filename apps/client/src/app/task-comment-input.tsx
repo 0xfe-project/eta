@@ -26,6 +26,7 @@ import {
   commentFilesKey,
   taskMentionMembers,
 } from "../shared/comment-route";
+import { showToast } from "../shared/toast-store";
 import { EditorSurfaceSkin } from "./editor-skin";
 
 export { commentFilesKey, openCommentFiles };
@@ -159,6 +160,18 @@ export function createTaskCommentInput(options: TaskCommentInputOptions) {
       );
       if (result === undefined) {
         hooks.failed?.();
+        // The comment is back in the box, and a toast offers to post the same one again (the
+        // same `clientId`, so a retry cannot double-post).
+        showToast({
+          title: uiText("saveFailed"),
+          body: host.error() || host.errorDetail() || undefined,
+          tone: "red",
+          action: {
+            label: uiText("retry"),
+            onPress: () =>
+              void defaultPost(text, commentMentions, attachments, hooks, wake),
+          },
+        });
         return false;
       }
       attempt = undefined;

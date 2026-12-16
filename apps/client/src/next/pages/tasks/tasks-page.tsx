@@ -277,6 +277,7 @@ export function NextTasksPage(props: {
         <If when={!showPhoneDetail() && view() === "list"}>
           <NextTasksList
             groups={groups()}
+            allTasks={allTasks()}
             foldedGroups={foldedGroups()}
             onToggleFold={toggleFold}
             selectedTaskId={selectedTaskId()}
@@ -284,6 +285,15 @@ export function NextTasksPage(props: {
             showProps={showProps()}
             load={tasksLoad}
             hasAnyTasks={allTasks().length > 0}
+            onClearSearch={query().trim() ? () => query.set("") : undefined}
+            onClearFilters={
+              agentFilter() || filter() !== "all"
+                ? () => {
+                    agentFilter.set("");
+                    filter.set("all");
+                  }
+                : undefined
+            }
             onCreateInGroup={(st) =>
               createModalOpts.set({ status: st ?? "todo" })
             }

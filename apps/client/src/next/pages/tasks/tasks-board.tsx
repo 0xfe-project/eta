@@ -13,10 +13,16 @@ import {
   hitTestDropZone,
 } from "../../../shared/task-drag";
 import {
+  activeExternalWait,
+  boardProgressColor,
   canDragBoardTask,
+  externalWaitPhase,
   formatTaskUsage,
+  stepOf,
   taskCompactTime,
   taskRunTag,
+  taskUsageBrief,
+  taskUsageHintLines,
   taskWaitingLabel,
 } from "../../../shared/task-facts";
 import {
@@ -37,6 +43,7 @@ import {
 } from "../../../shared/tokens";
 import {
   KubaiIcon,
+  nextLinesTooltip,
   NextScroll,
   NextText,
   TaskGlyph,
@@ -53,6 +60,7 @@ const smallIconBtnSize = 22;
 
 function BoardCard(props: {
   task: BoardTaskView;
+  allTasks: BoardTaskView[];
   active: boolean;
   draggable: boolean;
   dragging: boolean;
@@ -91,6 +99,20 @@ function BoardCard(props: {
   const run = () => taskRunTag(props.task);
   const wait = () => taskWaitingLabel(props.task);
   const usage = () => formatTaskUsage(props.task);
+  const parent = () =>
+    props.allTasks.find((entry) => entry.id === props.task.parentId);
+  const step = () => stepOf(props.task, props.allTasks);
+  const children = () =>
+    props.allTasks
+      .filter((entry) => entry.parentId === props.task.id)
+      .sort((a, b) => a.number - b.number);
+  const extWait = () => activeExternalWait(props.task);
+  const blockedReason = () =>
+    props.task.status === "blocked"
+      ? (props.task.waitingOn ?? []).find(
+          (edge) => edge.state === "cancelled" && edge.via === null,
+        )
+      : undefined;
   const subLabel = () =>
     props.task.subtasks?.total
       ? `${text("nextSubtasks")} ${props.task.subtasks.done}/${props.task.subtasks.total}`
@@ -150,6 +172,10 @@ function BoardCard(props: {
             ? el().cardBorderHover
             : c().strong
           : el().cardBorder,
+        // A card that needs a decision carries a red left edge, as the simple board says it.
+        borderLeftWidth:
+          props.task.status === "blocked" ? border.thick : border.hair,
+        borderLeftColor: props.task.status === "blocked" ? c().red : undefined,
         boxShadow: props.active ? [...el().shadow.float] : [...el().shadow.btn],
         opacity: props.dragging ? opacity.disabled : 1,
         cursor: props.draggable
@@ -171,13 +197,118 @@ function BoardCard(props: {
         </If>
       </View>
 
+      {/* Parent breadcrumb: where it hangs, and its step in the parent's plan */}
+      <If when={parent()}>
+        {(entry) => (
+          <View style={{ ...row, gap: space[4], minWidth: 0 }}>
+            <NextText
+              variant="caption"
+              tone="muted"
+              lines={1}
+              style={{ flexShrink: 1 }}
+            >
+              {entry().title}
+            </NextText>
+            <NextText variant="caption" tone="faint" style={{ flexShrink: 0 }}>
+              ›
+            </NextText>
+            <If when={step()}>
+              {(current) => (
+                <NextText
+                  variant="caption"
+                  tone="muted"
+                  style={{ flexShrink: 0 }}
+                >
+                  {uiText("step", { value1: current() })}
+                </NextText>
+              )}
+            </If>
+          </View>
+        )}
+      </If>
+
       {/* Title (2 lines max) */}
       <NextText variant="small" weight={weight.medium} lines={2}>
         {props.task.title}
       </NextText>
 
-      {/* Optional Run tag */}
-      <If when={props.showProps.run ? run() : null}>
+      {/* Run state beside the status: background work, or a run parked on an external wait */}
+      <If when={props.task.pending}>
+        <View style={{ ...row, gap: space[4], minWidth: 0 }}>
+          <View
+            accessibilityElementsHidden
+            style={{
+              width: space[4],
+              height: space[4],
+              borderWidth: 1,
+              borderColor: c().blue,
+              flexShrink: 0,
+            }}
+          />
+          <NextText
+            variant="caption"
+            tone="blue"
+            lines={1}
+            style={{ flexShrink: 1 }}
+          >
+            {uiText("taskRunBackground", {
+              name: props.task.assigneeAgentId
+                ? (host.agent(props.task.assigneeAgentId)?.name ??
+                  props.task.assigneeAgentId)
+                : uiText("agent"),
+              count: props.task.pending?.background ?? 0,
+            })}
+          </NextText>
+        </View>
+      </If>
+      <If when={extWait()}>
+        {(watch) => (
+          <View style={{ ...row, gap: space[4], minWidth: 0 }}>
+            <View
+              accessibilityElementsHidden
+              style={{
+                width: space[4],
+                height: space[4],
+                borderWidth: 1,
+                borderColor: c().blue,
+                flexShrink: 0,
+              }}
+            />
+            <NextText
+              variant="caption"
+              tone="blue"
+              lines={1}
+              style={{ flexShrink: 1 }}
+            >
+              {uiText("taskExternalWait", {
+                phase: externalWaitPhase(watch()),
+              })}
+            </NextText>
+          </View>
+        )}
+      </If>
+
+      {/* Blocked: a card that needs a decision, with what stopped it */}
+      <If when={props.task.status === "blocked"}>
+        <View
+          style={{
+            alignSelf: "flex-start",
+            paddingVertical: space[1],
+            paddingHorizontal: space[8],
+            borderRadius: radius.md,
+            backgroundColor: c().redFill,
+          }}
+        >
+          <NextText variant="caption" tone="red" weight={weight.medium}>
+            {blockedReason()
+              ? uiText("taskBlockedReason", { title: blockedReason()!.title })
+              : uiText("taskNeedsDecision")}
+          </NextText>
+        </View>
+      </If>
+
+      {/* Optional Run tag (an external wait stands in for a live run) */}
+      <If when={props.showProps.run && !extWait() ? run() : null}>
         {(tag) => (
           <View style={{ ...row }}>
             <View
@@ -246,10 +377,24 @@ function BoardCard(props: {
               </NextText>
             </View>
           </If>
-          <If when={!subLabel() && !wait() && props.showProps.usage && usage()}>
-            <NextText variant="caption" tone="faint" mono>
-              {usage()}
-            </NextText>
+          <If
+            when={
+              !subLabel() && !wait() && props.showProps.usage && usage()
+                ? usage()
+                : null
+            }
+          >
+            {(shown) => (
+              <View
+                tooltip={nextLinesTooltip(
+                  taskUsageHintLines(taskUsageBrief(props.task)?.brief),
+                )}
+              >
+                <NextText variant="caption" tone="faint" mono>
+                  {shown()}
+                </NextText>
+              </View>
+            )}
           </If>
         </View>
 
@@ -259,6 +404,23 @@ function BoardCard(props: {
           </NextText>
         </If>
       </View>
+
+      {/* A parent's progress: one segment per subtask, in its status colour */}
+      <If when={props.task.subtasks?.total && children().length}>
+        <View style={{ ...row, gap: space[2], height: space[4] }}>
+          <Each of={children()} key={(child) => child.id}>
+            {(child) => (
+              <View
+                style={{
+                  flex: 1,
+                  height: space[4],
+                  backgroundColor: boardProgressColor(child().status, c()),
+                }}
+              />
+            )}
+          </Each>
+        </View>
+      </If>
 
       <If
         when={
@@ -498,6 +660,7 @@ export function NextTasksBoard(props: {
                       {(t) => (
                         <BoardCard
                           task={t()}
+                          allTasks={props.allTasks}
                           active={props.selectedTaskId === t().id}
                           draggable={canDragBoardTask(t(), props.allTasks)}
                           dragging={draggingTask()?.id === t().id}

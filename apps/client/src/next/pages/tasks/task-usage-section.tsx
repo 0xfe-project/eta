@@ -28,8 +28,12 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { formatTokens, reportedTaskTokens } from "../../../shared/usage-format";
-import { KubaiIcon, NextText } from "../../ui";
+import {
+  formatInt,
+  formatTokens,
+  reportedTaskTokens,
+} from "../../../shared/usage-format";
+import { KubaiIcon, nextLinesTooltip, NextText } from "../../ui";
 
 const metricMinWidth = 88;
 const runColWidth = 96;
@@ -334,7 +338,21 @@ export function NextTaskUsageSection(props: {
                         ...el().cardStyle,
                       }}
                     >
-                      <View style={{ minWidth: metricMinWidth, gap: space[2] }}>
+                      <View
+                        style={{ minWidth: metricMinWidth, gap: space[2] }}
+                        tooltip={nextLinesTooltip([
+                          uiText("usageExact", {
+                            count: formatInt(tok().total),
+                          }),
+                          uiText("usageBreakdown", {
+                            input: formatInt(tok().input),
+                            output: formatInt(tok().output),
+                            cache: formatInt(
+                              tok().cacheRead + tok().cacheWrite,
+                            ),
+                          }),
+                        ])}
+                      >
                         <NextText variant="caption" tone="muted">
                           {uiText("usageTotal")}
                         </NextText>
