@@ -71,6 +71,24 @@ cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:18790
 - Open `https://<slug>.trycloudflare.com/?token=<ACCESS_TOKEN>` once when the upstream Host uses token auth. Because `cloudflared` sets `X-Forwarded-Proto: https`, `preview-proxy.ts` preserves `__Secure-eta_session` and `; Secure` cookies for the HTTPS tunnel origin.
 - Treat the tunnel URL and token as live credentials: stop both `cloudflared` and `preview-proxy.ts` by PID as soon as review finishes.
 
+## Optional: Live Design Tuning with DialKit (`iframe` + `postMessage`)
+
+When tuning color palettes, light/dark modes, typography, or spacing interactively over a live session without rebuilding on every slider tweak, layer a temporary **DialKit** (`dialkit`) shell over the same-origin preview instead of modifying `preview-proxy.ts` core logic:
+
+1. **Attach a preview-only `postMessage` hook in the preview worktree** (`apps/client/App.tsx` and `apps/client/src/shared/theme.ts`, never merged to `main`):
+   - Register a lightweight `window.addEventListener("message", ...)` listener gated to `event.origin === window.location.origin` that handles:
+     - `{ type: "eta-theme-mode", mode: "light" | "dark" | "system" }` — calls `changeTheme(mode)` to switch Light / Dark mode immediately.
+     - `{ type: "eta-palette-override", mode: "light" | "dark", palette: Partial<Palette>, elevation?: Partial<NextElevation> }` — writes into reactive signals that override `Palette.Provider` and `nextElevation` (and optionally live font or spacing tokens during typography/spacing tuning).
+
+2. **Serve a temporary same-origin `/dialkit` shell page**:
+   - Mount a `/dialkit` shell page on the same preview origin containing a full-viewport `<iframe src="/">` underneath (reusing the same-origin session cookie and `/ws` WebSocket) and a floating **DialKit** (`dialkit`) control panel on top supporting:
+     - Direct Light / Dark mode switching (`eta-theme-mode`)
+     - One-click switching across curated Light & Dark palette presets
+     - Live sliders/pickers for neutral hue/saturation, surface elevation ladder, and text & semantic colors, paired with real-time WCAG AA contrast readouts and a one-click copy-tokens button
+
+3. **Merge hygiene**:
+   - Once the design tokens are finalized, copy **only** the chosen token values (for example in `apps/client/src/shared/theme.ts`) into the branch targeting `main`. Never commit the temporary `postMessage` hook or `/dialkit` shell page to `main`.
+
 ## Six Pitfalls to Avoid
 
 1. **`nshvm` / `.nsh_version` and `NSH_HOME` mismatches**
