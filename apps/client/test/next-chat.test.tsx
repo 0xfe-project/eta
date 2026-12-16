@@ -1,6 +1,47 @@
+import type { ViewLayout } from "nsh/test";
 import { expect, open, test } from "nsh/test";
+import { control } from "../src/shared/tokens";
 
 const fixture = "./fixtures/next-chat.tsx";
+const SHIFT_TOLERANCE_PX = 0.5;
+
+type RectMap = Record<string, ViewLayout>;
+
+function captureLayouts(
+  app: Awaited<ReturnType<typeof open>>,
+  selectors: readonly string[],
+): RectMap {
+  const out: RectMap = {};
+  for (const selector of selectors) {
+    const box = app.layout(selector);
+    if (!box) throw new Error(`missing layout for ${selector}`);
+    out[selector] = box;
+  }
+  return out;
+}
+
+function assertZeroLayoutShift(
+  before: RectMap,
+  after: RectMap,
+  stepLabel: string,
+): void {
+  const shifts: string[] = [];
+  for (const selector of Object.keys(before)) {
+    const prev = before[selector]!;
+    const next = after[selector]!;
+    if (
+      Math.abs(next.x - prev.x) >= SHIFT_TOLERANCE_PX ||
+      Math.abs(next.y - prev.y) >= SHIFT_TOLERANCE_PX ||
+      Math.abs(next.width - prev.width) >= SHIFT_TOLERANCE_PX ||
+      Math.abs(next.height - prev.height) >= SHIFT_TOLERANCE_PX
+    ) {
+      shifts.push(
+        `${stepLabel} ${selector}: (${prev.x},${prev.y},${prev.width}x${prev.height}) -> (${next.x},${next.y},${next.width}x${next.height})`,
+      );
+    }
+  }
+  expect(shifts).toEqual([]);
+}
 
 test("NextChatPage renders header, message stream, attachments, recipient bar, and all 5 right-sidebar tabs", async () => {
   const app = await open(fixture, {
@@ -107,4 +148,150 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   // 8. Terminal tab
   await app.press("id:next-rtab-terminal");
   await app.waitFor("id:next-tab-terminal");
+});
+
+test("NextChatPage message Copy & Retry bottom bars reveal on hover and focus with zero layout shift", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "zh-CN",
+    platform: "macos",
+  });
+
+  await app.waitFor("id:next-user-bubble-m1");
+  await app.waitFor("id:next-agent-msg-m2");
+  await app.waitFor("id:next-agent-msg-m2 >> id:next-att-tray");
+
+  // Resting state: no always-visible "复制" / "重试" text; bottom bars start at opacity 0.
+  expect(app.texts()).not.toContain("复制");
+  expect(app.texts()).not.toContain("重试");
+  expect(app.viewStyle("id:next-user-actions-m1")?.opacity).toBe(0);
+  expect(app.viewStyle("id:next-copy-btn-m1")?.effectiveOpacity).toBe(0);
+  expect(app.viewStyle("id:next-agent-actions-m2")?.opacity).toBe(0);
+  expect(app.viewStyle("id:next-copy-btn-m2")?.effectiveOpacity).toBe(0);
+  expect(app.viewStyle("id:next-retry-btn-m2")?.effectiveOpacity).toBe(0);
+
+  // User Copy button sits below the bubble and right-aligned.
+  const userBubble = app.layout("id:next-user-bubble-m1")!;
+  const userCopy = app.layout("id:next-copy-btn-m1")!;
+  expect(userCopy.width).toBe(control.sm);
+  expect(userCopy.height).toBe(control.sm);
+  expect(userCopy.y).toBeGreaterThanOrEqual(userBubble.y + userBubble.height);
+  expect(
+    Math.abs(userCopy.x + userCopy.width - (userBubble.x + userBubble.width)),
+  ).toBeLessThanOrEqual(1);
+
+  // Agent Copy & Retry sit below the attachment tray, left-aligned with the agent header.
+  const agentHeader = app.layout(
+    "id:next-agent-msg-m2 >> id:next-agent-msg-header",
+  )!;
+  const tray = app.layout("id:next-agent-msg-m2 >> id:next-att-tray")!;
+  const agentCopy = app.layout("id:next-copy-btn-m2")!;
+  const agentRetry = app.layout("id:next-retry-btn-m2")!;
+  expect(agentCopy.width).toBe(control.sm);
+  expect(agentCopy.height).toBe(control.sm);
+  expect(agentRetry.width).toBe(control.sm);
+  expect(agentRetry.height).toBe(control.sm);
+  expect(agentCopy.y).toBeGreaterThanOrEqual(tray.y + tray.height);
+  expect(agentRetry.y).toBe(agentCopy.y);
+  expect(agentRetry.x).toBeGreaterThan(agentCopy.x);
+  expect(Math.abs(agentCopy.x - agentHeader.x)).toBeLessThanOrEqual(1);
+
+  const tracked = [
+    "id:next-user-bubble-m1",
+    "id:next-user-actions-m1",
+    "id:next-copy-btn-m1",
+    "id:next-agent-msg-m2",
+    "id:next-agent-msg-m2 >> id:next-att-tray",
+    "id:next-agent-actions-m2",
+    "id:next-copy-btn-m2",
+    "id:next-retry-btn-m2",
+  ] as const;
+  const restLayouts = captureLayouts(app, tracked);
+
+  // Hover user bubble -> reveals Copy bar with zero shift; hover Copy -> tooltip.
+  await app.hover("id:next-user-bubble-m1");
+  expect(app.viewStyle("id:next-user-actions-m1")?.opacity).toBe(1);
+  expect(app.viewStyle("id:next-copy-btn-m1")?.effectiveOpacity).toBe(1);
+  assertZeroLayoutShift(restLayouts, captureLayouts(app, tracked), "hover-m1");
+  await app.hover("id:next-copy-btn-m1");
+  await app.waitFor("text:复制");
+  assertZeroLayoutShift(
+    restLayouts,
+    captureLayouts(app, tracked),
+    "hover-copy-m1",
+  );
+
+  // Hover agent reply -> user bar hides, agent bar reveals with zero shift; hover Retry -> tooltip.
+  await app.hover("id:next-agent-msg-m2");
+  expect(app.viewStyle("id:next-user-actions-m1")?.opacity).toBe(0);
+  expect(app.viewStyle("id:next-agent-actions-m2")?.opacity).toBe(1);
+  expect(app.viewStyle("id:next-copy-btn-m2")?.effectiveOpacity).toBe(1);
+  expect(app.viewStyle("id:next-retry-btn-m2")?.effectiveOpacity).toBe(1);
+  assertZeroLayoutShift(restLayouts, captureLayouts(app, tracked), "hover-m2");
+  await app.hover("id:next-retry-btn-m2");
+  await app.waitFor("text:重试");
+  assertZeroLayoutShift(
+    restLayouts,
+    captureLayouts(app, tracked),
+    "hover-retry-m2",
+  );
+
+  // Keyboard focus-reveal: park pointer away from messages, then Tab until a bottom action button takes focus.
+  await app.hover("id:next-chat-header");
+  expect(app.viewStyle("id:next-user-actions-m1")?.opacity).toBe(0);
+  expect(app.viewStyle("id:next-agent-actions-m2")?.opacity).toBe(0);
+  let focusedTarget: "m1" | "m2" | undefined;
+  for (let i = 0; i < 40; i++) {
+    await app.keyboard.press("tab");
+    if (app.viewStyle("id:next-user-actions-m1")?.opacity === 1) {
+      focusedTarget = "m1";
+      break;
+    }
+    if (app.viewStyle("id:next-agent-actions-m2")?.opacity === 1) {
+      focusedTarget = "m2";
+      break;
+    }
+  }
+  expect(focusedTarget).toBeDefined();
+  const focusedLayouts = captureLayouts(app, tracked);
+  // Tabbing may scroll a partially clipped message into view, but sizes and relative vertical spacing must not shift.
+  for (const selector of tracked) {
+    expect(
+      Math.abs(focusedLayouts[selector]!.width - restLayouts[selector]!.width),
+    ).toBeLessThan(SHIFT_TOLERANCE_PX);
+    expect(
+      Math.abs(
+        focusedLayouts[selector]!.height - restLayouts[selector]!.height,
+      ),
+    ).toBeLessThan(SHIFT_TOLERANCE_PX);
+    expect(
+      Math.abs(focusedLayouts[selector]!.x - restLayouts[selector]!.x),
+    ).toBeLessThan(SHIFT_TOLERANCE_PX);
+  }
+  const restSpan =
+    restLayouts["id:next-agent-actions-m2"]!.y -
+    restLayouts["id:next-user-bubble-m1"]!.y;
+  const focusedSpan =
+    focusedLayouts["id:next-agent-actions-m2"]!.y -
+    focusedLayouts["id:next-user-bubble-m1"]!.y;
+  expect(Math.abs(focusedSpan - restSpan)).toBeLessThan(SHIFT_TOLERANCE_PX);
+
+  // Also verify zero absolute shift when focus leaves the action bar back to rest.
+  for (let i = 0; i < 10; i++) {
+    if (
+      app.viewStyle("id:next-user-actions-m1")?.opacity === 0 &&
+      app.viewStyle("id:next-agent-actions-m2")?.opacity === 0
+    ) {
+      break;
+    }
+    await app.keyboard.press("tab");
+  }
+  expect(app.viewStyle("id:next-user-actions-m1")?.opacity).toBe(0);
+  expect(app.viewStyle("id:next-agent-actions-m2")?.opacity).toBe(0);
+  assertZeroLayoutShift(
+    focusedLayouts,
+    captureLayouts(app, tracked),
+    "blur-after-focus-within",
+  );
 });

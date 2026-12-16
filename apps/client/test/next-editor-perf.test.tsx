@@ -43,7 +43,7 @@ test("typing 20 characters in NextComposer triggers 0 NextChatPage/keptMessages/
   });
 
   await app.waitFor("id:next-composer-input");
-  await app.waitFor("text:User prompt #1");
+  await app.waitFor("text:/Reply #20/");
 
   await app.press("id:perf-reset");
   // First char transitions Send disabled -> enabled; verify transcript counters stay 0 from char 1.
@@ -140,7 +140,7 @@ test("rapid typing within 300ms coalesces Storage.setItem into a single write an
   expect(app.storage()[conv1Key()!]).toContain("rapid-typing-20chars +flushed");
 
   await app.press("id:perf-switch-conv-1");
-  await app.waitFor("text:User prompt #1");
+  await app.waitFor("text:/Reply #20/");
 
   // 3. Send before 300ms flushes clear cleanly and never resurrects stale text.
   await app.press("id:perf-reset");
