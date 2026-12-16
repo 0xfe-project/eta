@@ -26,15 +26,13 @@
 
 import type {
   AgentMessage,
-  GoalState,
+  Kernel,
   KernelConfig,
   StoredTask,
   Usage,
 } from "@eta/core";
 import type { Entry } from "@eta/core/session";
-import type { Context } from "cordis";
 import { askedThinking, kernelOn } from "@eta/core";
-import { Service } from "cordis";
 
 /** The session's own slice: who it is, and whether something is happening right now. */
 export interface ViewCore {
@@ -98,14 +96,11 @@ export interface ViewServiceOptions {
  * The session's view registry. A service like any other, so it lives on the session's
  * context and dies with it.
  */
-export class ViewService extends Service {
-  static readonly provide = "view";
-
+export class ViewService {
   private readonly contributions = new Map<string, ViewContribution>();
   private readonly warn: (message: string) => void;
 
-  constructor(ctx: Context, options: ViewServiceOptions) {
-    super(ctx, "view");
+  constructor(options: ViewServiceOptions) {
     this.warn = options.warn ?? (() => undefined);
     // The session's own identity is a section like any other. It changes on its own (a run
     // starting, a message streaming), so its revision is its own signature, not a counter
@@ -189,7 +184,7 @@ export function signatureOf(value: unknown): string {
  * half-written message has to keep the last frame: that is this box. It is cleared when
  * the message lands, because a committed message belongs to the transcript.
  */
-export function streamingBox(ctx: Context): {
+export function streamingBox(ctx: Kernel["ctx"]): {
   current: () => AgentMessage | undefined;
 } {
   let current: AgentMessage | undefined;
@@ -308,7 +303,6 @@ export function withoutImageData(message: AgentMessage): AgentMessage {
 
 /** The entries a view shows as system rows rather than messages. */
 export const SYSTEM_ROW_KINDS = [
-  "goal",
   "ask",
   "answer",
   "btw",
@@ -363,8 +357,6 @@ export interface ViewSources {
   branch: () => { tipId: string | null; compactionEpoch: number };
   /** The session totals, mirrored by the journaling service. */
   usage: () => Usage;
-  /** The goal, when there is one. */
-  goal: () => GoalState | undefined;
   tasks: () => StoredTask[];
   personaNames: () => string[];
   config: () => KernelConfig;
@@ -375,12 +367,7 @@ export interface ViewSources {
     message: AgentMessage;
   }[];
   tools: () => readonly { name: string; description?: string | undefined }[];
-  /** KV keys the state tools have set. */
-  stateKeys: () => readonly string[];
-  tokensPerSec: () => number;
   ask: () => { pending?: unknown; deadline?: number | undefined } | undefined;
-  sideThread: () => unknown;
-  subagents: () => readonly { id: string; status: string; turns: number }[];
 }
 
 /**
@@ -462,16 +449,6 @@ export function builtinViewContributions(
       revision: () => signatureOf(sources.usage()),
     },
     {
-      name: "state",
-      project: () => ({ keys: [...sources.stateKeys()].sort() }),
-      revision: () => [...sources.stateKeys()].sort().join(","),
-    },
-    {
-      name: "goal",
-      project: () => sources.goal(),
-      revision: () => signatureOf(sources.goal() ?? null),
-    },
-    {
       name: "tasks",
       project: () => sources.tasks(),
       revision: () => signatureOf(sources.tasks()),
@@ -519,13 +496,6 @@ export function builtinViewContributions(
         })),
       revision: () => signatureOf(sources.tools().map((tool) => tool.name)),
     },
-    {
-      name: "metrics",
-      project: () => ({ tokensPerSec: sources.tokensPerSec() }),
-      // A rate is a live number: it "changes" every frame it is read, which is what
-      // makes a run stream frames at all.
-      revision: () => sources.tokensPerSec().toFixed(1),
-    },
   ];
 
   if (sources.ask() !== undefined) {
@@ -540,25 +510,5 @@ export function builtinViewContributions(
       revision: () => signatureOf(sources.ask()?.pending ?? null),
     });
   }
-  contributions.push({
-    name: "sideThread",
-    project: () => sources.sideThread(),
-    revision: () => signatureOf(sources.sideThread()),
-  });
-  contributions.push({
-    name: "subagents",
-    project: () =>
-      sources.subagents().map((record) => ({
-        id: record.id,
-        status: record.status,
-        turns: record.turns,
-      })),
-    revision: () =>
-      signatureOf(
-        sources
-          .subagents()
-          .map((record) => [record.id, record.status, record.turns]),
-      ),
-  });
   return contributions;
 }

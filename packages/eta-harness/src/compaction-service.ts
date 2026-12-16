@@ -42,11 +42,10 @@ import type {
   CompactionSummarizer,
   ConfigService,
   Emit,
+  Kernel,
 } from "@eta/core";
 import type { Entry } from "@eta/core/session";
-import type { Context } from "cordis";
 import { kernelEmit, kernelOn } from "@eta/core";
-import { Service } from "cordis";
 import {
   estimateContextTokens,
   fitCompactionSettings,
@@ -89,10 +88,7 @@ export interface CompactionServiceOptions {
   /** Called when a summarizer throws; the run continues either way. */
   warn?: (message: string) => void;
 }
-
-export class CompactionService extends Service implements CompactionDriver {
-  static readonly provide = "compaction";
-
+export class CompactionService implements CompactionDriver {
   private readonly config: ConfigService;
   private readonly journaling: CompactionEntrySource;
   private readonly summarizer: CompactionSummarizer | undefined;
@@ -102,8 +98,7 @@ export class CompactionService extends Service implements CompactionDriver {
   /** One overflow recovery per run: a second overflow is a real failure. */
   private overflowRecoveryUsed = false;
 
-  constructor(ctx: Context, options: CompactionServiceOptions) {
-    super(ctx, "compaction");
+  constructor(ctx: Kernel["ctx"], options: CompactionServiceOptions) {
     this.config = options.config;
     this.journaling = options.journaling;
     this.summarizer = options.summarizer;

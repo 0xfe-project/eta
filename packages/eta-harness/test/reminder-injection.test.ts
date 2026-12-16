@@ -1,11 +1,5 @@
 /**
  * The reminder cadence, all the way to a request (H11b).
- *
- * When a step review reminder is due, it attaches directly onto the triggering
- * `tool_result` message (append-only, never injecting a disappearing `role: "user"`
- * message). That preserves interleaved CoT continuity, keeps the transcript
- * strictly append-only for provider prefix caches and Anthropic `cache_control`
- * breakpoints, and leaves `systemPrompt` byte-identical.
  */
 import type { KernelTool } from "@eta/core";
 import { kernelOn } from "@eta/core";
@@ -33,13 +27,13 @@ const toolTurn = (name: string) =>
       },
     ],
   });
+const padTurns = (count = 4) =>
+  Array.from({ length: count }, () => toolTurn("read"));
 const stopTurn = () =>
   assistantMessage({ content: [{ type: "text", text: "done" }] });
 
-/** A tool that is not a task tool: it never resets the cadence. */
 const plainTool: KernelTool = { name: "read", execute: () => "read done" };
 
-/** A structured tool returning both text and image blocks. */
 const structuredTool: KernelTool = {
   name: "snapshot",
   execute: () => ({
@@ -69,7 +63,6 @@ const textOfMessage = (message: WireMessage): string => {
   return "";
 };
 
-/** Tool-result messages carrying `<system-reminder>` in a provider request. */
 const reminderToolResults = (call: {
   context: { messages: readonly unknown[] };
 }): WireMessage[] =>
@@ -79,7 +72,6 @@ const reminderToolResults = (call: {
       textOfMessage(message).includes("<system-reminder>"),
   );
 
-/** User messages carrying `<system-reminder>` (should always be empty). */
 const reminderUserMessages = (call: {
   context: { messages: readonly unknown[] };
 }): WireMessage[] =>
@@ -92,38 +84,39 @@ const reminderUserMessages = (call: {
 describe("the reminder reaching a request", () => {
   it("attaches once per cycle onto tool_result in append-only history without injecting a user message", async () => {
     const storage = new MemoryStorage();
-    const models = fakeModels([toolTurn("read"), toolTurn("read"), stopTurn()]);
+    const models = fakeModels([
+      ...padTurns(),
+      toolTurn("read"),
+      toolTurn("read"),
+      stopTurn(),
+    ]);
     const session = await openSession({
       storage,
       models: models as never,
-      // Due after one turn without a task tool: the interval arithmetic is
-      // cadence.test.ts's; what matters here is the wiring.
-      reminderInterval: 1,
     });
     session.kernel.tools.register(plainTool);
     session.kernel.tasks.create("finish the harness");
     session.kernel.inject(userMsg("go"));
     await session.runner.run();
 
-    // Turn 1 runs before any tool finishes.
     expect(reminderToolResults(models.calls[0]!)).toHaveLength(0);
-    // Turn 1's `read` makes the reminder due: it attaches to Turn 1's tool_result.
-    const turn2Reminders = reminderToolResults(models.calls[1]!);
-    expect(turn2Reminders).toHaveLength(1);
-    const reminderText = textOfMessage(turn2Reminders[0]!);
+    expect(reminderToolResults(models.calls[4]!)).toHaveLength(0);
+    const turn6Reminders = reminderToolResults(models.calls[5]!);
+    expect(turn6Reminders).toHaveLength(1);
+    const reminderText = textOfMessage(turn6Reminders[0]!);
     expect(reminderText).toContain("read done");
     expect(reminderText).toContain("<system-reminder>");
     expect(reminderText).toContain(STEP_REVIEW_PROMPT);
     expect(reminderText).toContain("[ ] t1: finish the harness");
 
-    // Once per cycle and strictly append-only: Turn 3 keeps Turn 1's tool_result
-    // intact (no disappearing message) and Turn 2's `read` does not attach another.
-    expect(reminderToolResults(models.calls[2]!)).toHaveLength(1);
-    expect(models.calls[2]!.context.messages.slice(0, 3)).toEqual(
-      models.calls[1]!.context.messages,
-    );
+    expect(reminderToolResults(models.calls[6]!)).toHaveLength(1);
+    expect(
+      models.calls[6]!.context.messages.slice(
+        0,
+        models.calls[5]!.context.messages.length,
+      ),
+    ).toEqual(models.calls[5]!.context.messages);
 
-    // No synthetic `role: "user"` message was ever injected.
     for (const call of models.calls) {
       expect(reminderUserMessages(call)).toHaveLength(0);
     }
@@ -136,18 +129,22 @@ describe("the reminder reaching a request", () => {
   });
 
   it("appends a trailing text block on structured tool results without dropping images", async () => {
-    const models = fakeModels([toolTurn("snapshot"), stopTurn()]);
+    const models = fakeModels([
+      ...padTurns(),
+      toolTurn("snapshot"),
+      stopTurn(),
+    ]);
     const session = await openSession({
       storage: new MemoryStorage(),
       models: models as never,
-      reminderInterval: 1,
     });
+    session.kernel.tools.register(plainTool);
     session.kernel.tools.register(structuredTool);
     session.kernel.tasks.create("verify screenshot");
     session.kernel.inject(userMsg("go"));
     await session.runner.run();
 
-    const [tr] = reminderToolResults(models.calls[1]!);
+    const [tr] = reminderToolResults(models.calls[5]!);
     expect(tr).toBeDefined();
     expect(Array.isArray(tr?.content)).toBe(true);
     const blocks = tr!.content as { type: string; text?: string }[];
@@ -164,11 +161,15 @@ describe("the reminder reaching a request", () => {
   });
 
   it("does not move the cacheable prefix", async () => {
-    const models = fakeModels([toolTurn("read"), toolTurn("read"), stopTurn()]);
+    const models = fakeModels([
+      ...padTurns(),
+      toolTurn("read"),
+      toolTurn("read"),
+      stopTurn(),
+    ]);
     const session = await openSession({
       storage: new MemoryStorage(),
       models: models as never,
-      reminderInterval: 1,
       platform: {
         home: "/home/u",
         cwd: "/work",
@@ -182,10 +183,9 @@ describe("the reminder reaching a request", () => {
     session.kernel.inject(userMsg("go"));
     await session.runner.run();
 
-    const withReminder = models.calls[1]!;
+    const withReminder = models.calls[5]!;
     const without = models.calls[0]!;
     expect(reminderToolResults(withReminder)).toHaveLength(1);
-    // Same system prompt, byte for byte: the reminder rides in tool_result.
     expect(withReminder.context.systemPrompt).toBe(
       without.context.systemPrompt,
     );
@@ -196,14 +196,17 @@ describe("the reminder reaching a request", () => {
   });
 
   it("stays quiet when there is nothing to review", async () => {
-    const models = fakeModels([toolTurn("read"), toolTurn("read"), stopTurn()]);
+    const models = fakeModels([
+      ...padTurns(),
+      toolTurn("read"),
+      toolTurn("read"),
+      stopTurn(),
+    ]);
     const session = await openSession({
       storage: new MemoryStorage(),
       models: models as never,
-      reminderInterval: 1,
     });
     session.kernel.tools.register(plainTool);
-    // No tasks: the cadence is a task cadence.
     session.kernel.inject(userMsg("go"));
     await session.runner.run();
     for (const call of models.calls) {
@@ -217,15 +220,16 @@ describe("the reminder reaching a request", () => {
 
   it("goes quiet again when a task tool is used", async () => {
     const models = fakeModels([
+      ...padTurns(),
       toolTurn("read"),
       toolTurn("update_step"),
+      ...padTurns(),
       toolTurn("read"),
       stopTurn(),
     ]);
     const session = await openSession({
       storage: new MemoryStorage(),
       models: models as never,
-      reminderInterval: 1,
     });
     session.kernel.tools.register(plainTool);
     session.kernel.tools.register({ name: "update_step", execute: () => "ok" });
@@ -233,12 +237,9 @@ describe("the reminder reaching a request", () => {
     session.kernel.inject(userMsg("go"));
     await session.runner.run();
 
-    // Turn 1's `read` attaches reminder #1 (seen on Turn 2).
-    expect(reminderToolResults(models.calls[1]!)).toHaveLength(1);
-    // Turn 2's `update_step` resets the cadence without attaching a reminder.
-    expect(reminderToolResults(models.calls[2]!)).toHaveLength(1);
-    // Turn 3's `read` re-triggers reminder #2 (seen on Turn 4).
-    expect(reminderToolResults(models.calls[3]!)).toHaveLength(2);
+    expect(reminderToolResults(models.calls[5]!)).toHaveLength(1);
+    expect(reminderToolResults(models.calls[6]!)).toHaveLength(1);
+    expect(reminderToolResults(models.calls[11]!)).toHaveLength(2);
 
     await session.kernel.dispose();
     session.stop();
@@ -246,18 +247,17 @@ describe("the reminder reaching a request", () => {
 
   it("outlives a run: a cycle ends at a task tool, not at a run boundary", async () => {
     const models = fakeModels([
-      // Run one: the first tool turn makes the reminder due.
+      ...padTurns(),
       toolTurn("read"),
       toolTurn("read"),
       stopTurn(),
-      // Run two: more tool turns, no task tool anywhere.
+      ...padTurns(),
       toolTurn("read"),
       stopTurn(),
     ]);
     const session = await openSession({
       storage: new MemoryStorage(),
       models: models as never,
-      reminderInterval: 1,
     });
     session.kernel.tools.register(plainTool);
     session.kernel.tasks.create("a task");
@@ -267,22 +267,20 @@ describe("the reminder reaching a request", () => {
     session.kernel.inject(userMsg("second run"));
     await session.runner.run();
 
-    // One reminder in run one, and no second reminder in run two because no task
-    // tool reset the cycle in between.
-    expect(reminderToolResults(models.calls[1]!)).toHaveLength(1);
-    expect(reminderToolResults(models.calls[4]!)).toHaveLength(1);
+    expect(reminderToolResults(models.calls[5]!)).toHaveLength(1);
+    expect(reminderToolResults(models.calls.at(-1)!)).toHaveLength(1);
 
     await session.kernel.dispose();
     session.stop();
   });
 
   it("preserves isError and details when attaching a reminder onto a throwing or structured-error tool result", async () => {
-    const models = fakeModels([toolTurn("boom"), stopTurn()]);
+    const models = fakeModels([...padTurns(), toolTurn("boom"), stopTurn()]);
     const session = await openSession({
       storage: new MemoryStorage(),
       models: models as never,
-      reminderInterval: 1,
     });
+    session.kernel.tools.register(plainTool);
     session.kernel.tools.register({
       name: "boom",
       execute: () => {
@@ -300,8 +298,8 @@ describe("the reminder reaching a request", () => {
     await session.runner.run();
     off();
 
-    expect(toolEnds).toEqual([{ toolName: "boom", isError: true }]);
-    const [tr] = reminderToolResults(models.calls[1]!) as {
+    expect(toolEnds.at(-1)).toEqual({ toolName: "boom", isError: true });
+    const [tr] = reminderToolResults(models.calls[5]!) as {
       isError?: boolean;
       content: { type: string; text?: string }[];
     }[];
@@ -312,13 +310,16 @@ describe("the reminder reaching a request", () => {
     expect(errText).toContain("<system-reminder>");
     expect(errText).toContain("[ ] t1: investigate error");
 
-    // Structured error result with `details` also keeps `isError: true` and `details`.
-    const models2 = fakeModels([toolTurn("structured_err"), stopTurn()]);
+    const models2 = fakeModels([
+      ...padTurns(),
+      toolTurn("structured_err"),
+      stopTurn(),
+    ]);
     const session2 = await openSession({
       storage: new MemoryStorage(),
       models: models2 as never,
-      reminderInterval: 1,
     });
+    session2.kernel.tools.register(plainTool);
     session2.kernel.tools.register({
       name: "structured_err",
       execute: () => ({
@@ -331,7 +332,7 @@ describe("the reminder reaching a request", () => {
     session2.kernel.inject(userMsg("go"));
     await session2.runner.run();
 
-    const [tr2] = reminderToolResults(models2.calls[1]!) as {
+    const [tr2] = reminderToolResults(models2.calls[5]!) as {
       isError?: boolean;
       details?: unknown;
       content: { type: string; text?: string }[];
@@ -350,6 +351,7 @@ describe("the reminder reaching a request", () => {
   it("suppresses reminders for mixed batches containing a step tool in both sequential and parallel modes", async () => {
     for (const toolExecution of ["sequential", "parallel"] as const) {
       const models = fakeModels([
+        ...padTurns(),
         assistantMessage({
           stopReason: "toolUse",
           content: [
@@ -367,7 +369,6 @@ describe("the reminder reaching a request", () => {
       const session = await openSession({
         storage: new MemoryStorage(),
         models: models as never,
-        reminderInterval: 1,
         config: { toolExecution },
       });
       session.kernel.tools.register(plainTool);
@@ -376,10 +377,10 @@ describe("the reminder reaching a request", () => {
       await session.runner.run();
 
       expect(
-        reminderToolResults(models.calls[1]!),
+        reminderToolResults(models.calls[5]!),
         `${toolExecution}: mixed batch must not emit a reminder`,
       ).toHaveLength(0);
-      expect(JSON.stringify(models.calls[1]!.context.messages)).toContain(
+      expect(JSON.stringify(models.calls[5]!.context.messages)).toContain(
         "[~] t1: mixed batch task",
       );
 
@@ -389,23 +390,33 @@ describe("the reminder reaching a request", () => {
   });
 
   it("fires reminders and preserves isError on before-blocked and unknown tool calls", async () => {
-    const models = fakeModels([toolTurn("read"), stopTurn()]);
+    const models = fakeModels([
+      ...padTurns(),
+      toolTurn("blocked_tool"),
+      stopTurn(),
+    ]);
     const session = await openSession({
       storage: new MemoryStorage(),
       models: models as never,
-      reminderInterval: 1,
     });
     session.kernel.tools.register(plainTool);
+    session.kernel.tools.register({
+      name: "blocked_tool",
+      execute: () => "never",
+    });
     session.kernel.tools.use({
       name: "policy",
-      before: () => ({ ok: false, blockReason: "denied" }),
+      before: (name, args) =>
+        name === "blocked_tool"
+          ? { ok: false, blockReason: "denied" }
+          : { ok: true, args },
     });
     session.kernel.tasks.create("handle blocked tool");
 
     session.kernel.inject(userMsg("go"));
     await session.runner.run();
 
-    const [blockedTr] = reminderToolResults(models.calls[1]!) as {
+    const [blockedTr] = reminderToolResults(models.calls[5]!) as {
       isError?: boolean;
       content: { type: string; text?: string }[];
     }[];
@@ -416,18 +427,21 @@ describe("the reminder reaching a request", () => {
     expect(blockedText).toContain("<system-reminder>");
     expect(blockedText).toContain("[ ] t1: handle blocked tool");
 
-    // Unknown tool calls also pass through the post-batch finalizer.
-    const models2 = fakeModels([toolTurn("no_such_tool"), stopTurn()]);
+    const models2 = fakeModels([
+      ...padTurns(),
+      toolTurn("no_such_tool"),
+      stopTurn(),
+    ]);
     const session2 = await openSession({
       storage: new MemoryStorage(),
       models: models2 as never,
-      reminderInterval: 1,
     });
+    session2.kernel.tools.register(plainTool);
     session2.kernel.tasks.create("handle unknown tool");
     session2.kernel.inject(userMsg("go"));
     await session2.runner.run();
 
-    const [unknownTr] = reminderToolResults(models2.calls[1]!) as {
+    const [unknownTr] = reminderToolResults(models2.calls[5]!) as {
       isError?: boolean;
       content: { type: string; text?: string }[];
     }[];

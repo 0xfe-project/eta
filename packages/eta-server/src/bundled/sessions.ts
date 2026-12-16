@@ -9,7 +9,6 @@ import type {
 } from "@eta/client-contracts";
 import type { CallFrame } from "@eta/client-wire-proto";
 import type {
-  GoalState,
   ImageContent,
   RuntimeBackgroundTask,
   RuntimeTaskStop,
@@ -129,8 +128,6 @@ const WATCHED_EVENTS = [
   "usage:recorded",
   "context:observed",
   "context:invalidated",
-  "goal:changed",
-  "goal:cleared",
   "task:created",
   "task:updated",
   "task:removed",
@@ -530,34 +527,6 @@ export class SessionsService extends Service implements SessionsApi {
       entryId,
     ]);
     return stored.has(entryId) ? "already_consumed" : "not_found";
-  }
-
-  /**
-   * Set, pause, resume or clear the goal — and, when a goal is set on an idle session,
-   * start the work: saying "work on this" and then waiting to be asked twice would make
-   * the op a note rather than an instruction (eta-agent's rule, kept).
-   */
-  async goal(
-    id: string,
-    action: "set" | "pause" | "resume" | "clear",
-    objective?: string,
-  ): Promise<GoalState | undefined> {
-    const attached = await this.open(id);
-    const goal = attached.managed.session.kernel.goal;
-    if (action === "set") {
-      if (objective === undefined || objective.trim().length === 0) {
-        throw new Error("sessions.goal with action 'set' needs an objective");
-      }
-      goal.set(objective);
-    } else if (action === "pause") goal.pause();
-    else if (action === "resume") goal.resume();
-    else goal.clear();
-    this.wire.pushNow(`sessions.${id}`);
-    // Setting a goal means "start working on it": an idle session gets the first push here
-    // (the continuation prompt after that is the loop's own business).
-    if (action === "set" && !attached.running)
-      await this.prompt(id, { text: `Work toward the goal: ${objective}` });
-    return goal.current;
   }
 
   /** A task on the session's ledger. The ledger lives in the journal, so this is durable. */
@@ -1069,27 +1038,6 @@ export function sessionsPlugin(options: SessionsPluginOptions) {
             if (session === undefined)
               throw new Error("sessions.compact needs a session");
             return { result: await service.compact(session, instructions) };
-          }),
-        );
-        registrations.push(
-          routed("goal", async (call) => {
-            const { session, action, objective } = (call.args ?? {}) as Partial<
-              SessionArgs["goal"]
-            >;
-            if (session === undefined)
-              throw new Error("sessions.goal needs a session");
-            if (
-              action !== "set" &&
-              action !== "pause" &&
-              action !== "resume" &&
-              action !== "clear"
-            ) {
-              throw new Error(
-                "sessions.goal needs action: set, pause, resume or clear",
-              );
-            }
-            const goal = await service.goal(session, action, objective);
-            return { result: { session, action, goal: goal ?? null } };
           }),
         );
         registrations.push(

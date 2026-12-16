@@ -349,7 +349,6 @@ describe("eta.ask", () => {
       storage: new MemoryStorage(),
       models: models as never,
       sessionId: "sess-nested-steps",
-      reminderInterval: 1,
       cwd: root,
       esm: { root },
     });
@@ -923,42 +922,6 @@ describe("a session opened with the realm", () => {
     expect(offered(models)).toEqual(
       expect.arrayContaining([...ESM_TOOL_NAMES]),
     );
-    session.stop();
-  });
-
-  it("gives a pin that still names the tools the realm replaced the realm instead", async () => {
-    const storage = await journalPinned([
-      "create_step",
-      "read",
-      "bash",
-      "Agent",
-      "echo",
-    ]);
-    const { session, models } = await open(
-      [
-        call("esmrun", {
-          script:
-            'import eta from "eta";\nawait eta.platform.echo({ text: "x" })',
-        }),
-        stop(),
-      ],
-      {
-        storage,
-        root: await mkdtemp(join(tmpdir(), "esm-root-")),
-        cwd: await mkdtemp(join(tmpdir(), "esm-cwd-")),
-      },
-    );
-    expect(session.config.activeToolNames).toEqual([
-      "create_step",
-      "echo",
-      ...ESM_TOOL_NAMES,
-    ]);
-    session.kernel.nextRun(userMsg("go"));
-    await session.runner.run();
-    expect(offered(models)).toEqual(
-      expect.arrayContaining([...ESM_TOOL_NAMES]),
-    );
-    expect(resultOf(session, "c-esmrun")).toContain("echo:x");
     session.stop();
   });
 

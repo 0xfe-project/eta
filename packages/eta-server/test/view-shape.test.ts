@@ -7,16 +7,9 @@
  * building, which is cheaper than a client that receives frames it cannot read.
  */
 
-import type {
-  GoalState,
-  SessionViewSections,
-  StoredTask,
-} from "@eta/client-contracts";
+import type { SessionViewSections, StoredTask } from "@eta/client-contracts";
 import type { StatePatch, StateSnapshot } from "@eta/client-wire-proto";
-import type {
-  GoalState as RuntimeGoal,
-  StoredTask as RuntimeTask,
-} from "@eta/core";
+import type { StoredTask as RuntimeTask } from "@eta/core";
 import { stateDiff } from "@eta/client-wire-proto";
 import { MemoryStorage } from "@eta/core/storage";
 import { fakeModels } from "@eta/core/testing";
@@ -52,7 +45,6 @@ describe("the harness snapshot is what the wire says a view is", () => {
 
     // Reading a section by name is typed and admits absence.
     expect(stateSection(snapshot, "transcript")?.messages).toEqual([]);
-    expect(stateSection(snapshot, "goal")).toBeUndefined();
 
     // And a patch is what the pipe would send for a change.
     session.kernel.tasks.create("a task worth showing");
@@ -76,6 +68,5 @@ describe("the harness snapshot is what the wire says a view is", () => {
 
 // These DTOs must remain structurally compatible with their runtime producers,
 // while the client builds with neither producer nor its dependencies installed.
-const goalDto = (value: RuntimeGoal): GoalState => value;
 const taskDto = (value: RuntimeTask): StoredTask => value;
-void [goalDto, taskDto];
+void [taskDto];

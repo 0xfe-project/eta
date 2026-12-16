@@ -106,7 +106,7 @@ describe("the ask registry", () => {
   it("re-surfaces unanswered questions from a replayed journal", () => {
     const registry = new AskRegistry();
     registry.replay([
-      { type: "goal", payload: {} },
+      { type: "btw", payload: { note: "aside" } },
       { type: "ask", payload: question("q1", "still open?") },
       { type: "ask", payload: question("q2", "already answered") },
       { type: "answer", payload: { questionId: "q2", answers: ["yes"] } },

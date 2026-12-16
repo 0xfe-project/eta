@@ -17,7 +17,6 @@ import { describe, expect, it } from "vitest";
 import {
   builtinPersonas,
   DEFAULT_SYSTEM_PROMPT,
-  GOAL_CONTINUATION,
   STEP_REVIEW_PROMPT,
   STEP_UPDATE_SUCCESS,
   taskReminderMessage,
@@ -69,7 +68,6 @@ describe("core", () => {
         builtinPersonas().Executor.slice(0, 60),
         builtinPersonas().Executor,
       ],
-      ["the goal continuation", "[goal] keep going", GOAL_CONTINUATION],
       [
         "a system reminder",
         "<system-reminder>",

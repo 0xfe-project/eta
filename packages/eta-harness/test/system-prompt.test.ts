@@ -14,11 +14,7 @@ import { MemoryStorage } from "@eta/core/storage";
 import { fakeModels } from "@eta/core/testing";
 import { describe, expect, it } from "vitest";
 import { openSession } from "../src/open";
-import {
-  DEFAULT_SYSTEM_PROMPT,
-  GOAL_CONTINUATION,
-  goalPursuitGuidelines,
-} from "../src/prompts";
+import { DEFAULT_SYSTEM_PROMPT } from "../src/prompts";
 import {
   composeEtaSystemPrompt,
   etaPromptBlockChars,
@@ -32,14 +28,12 @@ describe("the composer", () => {
     const state = {
       persona: "PERSONA",
       skills: "SKILLS",
-      goal: { objective: "x", status: "active" },
       memory: "MEMORY",
     };
     const { stable, adaptive } = splitEtaPromptSections("BASE", state);
     expect(stable.join("")).toContain("PERSONA");
     expect(stable.join("")).toContain("SKILLS");
     expect(stable.join("")).not.toContain("MEMORY");
-    expect(adaptive.join("")).toContain("Goal: x");
     expect(adaptive.join("")).toContain("MEMORY");
     // And the numbers a panel shows agree with the split.
     const chars = etaPromptBlockChars("BASE", state);
@@ -51,27 +45,9 @@ describe("the composer", () => {
     );
   });
 
-  it("leaves out what is empty, and a finished goal is not pursued", () => {
+  it("leaves out what is empty", () => {
     expect(composeEtaSystemPrompt("BASE", {})).toBe("BASE");
-    const done = composeEtaSystemPrompt("BASE", {
-      goal: { objective: "x", status: "completed" },
-    });
-    expect(done).toBe("BASE");
     expect(composeEtaSystemPrompt("BASE", { tasks: [] })).toBe("BASE");
-  });
-
-  it("states the goal's rules in the same words every turn", () => {
-    // The text is a contract: it is what the model is told about persistence,
-    // and it is what a provider caches alongside the persona.
-    expect(goalPursuitGuidelines("port the harness")).toContain(
-      "Goal: port the harness",
-    );
-    expect(goalPursuitGuidelines("port the harness")).toContain(
-      "Only mark done when the end state is verified.",
-    );
-    expect(GOAL_CONTINUATION).toBe(
-      "[goal] keep going: make concrete progress on the active goal, or finish it.",
-    );
   });
 
   it("ships the base prompt and the builtin personas", async () => {

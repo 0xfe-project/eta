@@ -274,7 +274,7 @@ export interface TaskUsageBrief {
   runs: number;
   runsWithoutData: number;
   /**
-   * The session of a run going now, where its live rate is (`sessions.<id>.metrics`); null when
+   * The session of a run going now, where its live rate is (`sessions.<id>.rate`); null when
    * none is. Only eta's own loop measures one.
    */
   liveSessionId: string | null;

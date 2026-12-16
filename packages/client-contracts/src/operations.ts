@@ -2,7 +2,6 @@
 
 import type { CallFrame, StateSnapshot } from "@eta/client-wire-proto";
 import type {
-  GoalState,
   JsonValue,
   StoredTask,
   Task,
@@ -33,7 +32,6 @@ export const SESSION_ACTIONS = [
   "history",
   "image",
   "search",
-  "goal",
   "taskCreate",
   "taskUpdate",
   "taskSet",
@@ -143,10 +141,6 @@ export interface SessionArgs {
    */
   image: Session & { entryId: string; index: number };
   search: { query: string };
-  goal: Session & {
-    action: "set" | "pause" | "resume" | "clear";
-    objective?: string;
-  };
   taskCreate: Session & { content: string; priority?: Task["priority"] };
   taskUpdate: Session & {
     id: string;
@@ -374,11 +368,6 @@ export interface SessionResults {
   history: SessionHistoryResult;
   image: SessionImage;
   search: { query: string; hits: SessionSearchHit[] };
-  goal: {
-    session: string;
-    action: "set" | "pause" | "resume" | "clear";
-    goal: GoalState | null;
-  };
   taskCreate: { task: StoredTask };
   taskUpdate: { task: StoredTask };
   taskSet: { task: StoredTask };

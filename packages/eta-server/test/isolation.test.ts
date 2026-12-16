@@ -32,7 +32,7 @@ const answering = () =>
   ]);
 
 describe("two sessions in one process", () => {
-  it("keeps journal, tip, usage, goal and tasks apart", async () => {
+  it("keeps journal, tip, usage and tasks apart", async () => {
     const store = new MemorySessionStore();
     const sessions = new SessionManager({
       store,
@@ -44,14 +44,6 @@ describe("two sessions in one process", () => {
     // Two scopes, not two branches of one.
     expect(first.session.kernel.ctx).not.toBe(second.session.kernel.ctx);
 
-    // A goal on one is not a goal on the other.
-    first.session.kernel.goal.set("finish the first session's work");
-    expect(first.session.kernel.goal.current?.objective).toContain(
-      "first session",
-    );
-    expect(second.session.kernel.goal.current).toBeUndefined();
-    first.session.kernel.goal.clear();
-
     // A task ledger on one is not the ledger of the other.
     first.session.kernel.tasks.create("only in the first");
     expect(first.session.kernel.tasks.list()).toHaveLength(1);
@@ -59,7 +51,6 @@ describe("two sessions in one process", () => {
 
     // A message and a usage row land in the first journal, not the second.
     first.session.log.recordMessage(userMsg("first session's message"));
-    // (The goal above was journalled too: `set` and `clear` are entries.)
     first.session.log.recordUsage({
       id: "u1",
       usage: {
@@ -76,7 +67,7 @@ describe("two sessions in one process", () => {
 
     const firstStorage = (await store.open(first.meta.id))!.storage;
     const secondStorage = (await store.open(second.meta.id))!.storage;
-    expect(await firstStorage.scanEntries({})).toHaveLength(3);
+    expect(await firstStorage.scanEntries({})).toHaveLength(1);
     expect(await secondStorage.scanEntries({})).toEqual([]);
     expect((await firstStorage.getStats()).usage.totalTokens).toBe(15);
     expect((await secondStorage.getStats()).usage.totalTokens).toBe(0);

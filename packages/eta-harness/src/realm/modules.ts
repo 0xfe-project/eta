@@ -1,4 +1,3 @@
-import type { ApprovalStore, AuthorizeRequest } from "./authorize";
 import type { CapabilityMeta } from "./env-file";
 import type { AskRequest, AskResult, Hooks } from "./hooks";
 import type { EnvLayers, Layer } from "./layers";
@@ -10,7 +9,6 @@ import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as vm from "node:vm";
-import { authorize } from "./authorize";
 import { mountNodeModules } from "./host-modules";
 import { linkMcpModule, MCP_PREFIX, mcpDiscovery } from "./mcp";
 import { createMemoryModule, MEMORY_FILE } from "./memory";
@@ -278,8 +276,6 @@ export interface ModuleMountOptions {
   layers?: EnvLayers;
   /** Hooks needed for eta module exports (ask, platform, state, mcp) */
   hooks?: Hooks;
-  /** Approval store for shared layer capability authorization */
-  approvalStore?: ApprovalStore;
   /** Where relative `node:fs` paths resolve. Defaults to the host process cwd. */
   cwd?: string;
 }
@@ -302,7 +298,7 @@ export function mountModules(
 ): Linker {
   const node = mountNodeModules(realm, options.cwd);
   const files = new Map<string, vm.Module>();
-  const { layers, hooks, approvalStore } = options;
+  const { layers, hooks } = options;
 
   // Each layer gets its own modules registry
   const capabilityRegistries = new Map<Layer, Record<string, unknown>>([
@@ -327,71 +323,6 @@ export function mountModules(
   let askQueue: ConcurrentQueue | undefined;
   if (hooks?.ask) {
     askQueue = new ConcurrentQueue(hooks.ask, 5);
-  }
-
-  /**
-   * Wrap a capability function with authorization check.
-   * For self layer, no check is performed.
-   * For project/global layers, check approval before execution.
-   */
-  function wrapWithAuthorization(fn: any, name: string, layer: Layer): any {
-    // Personal layer: no authorization needed
-    if (layer === "self") {
-      return fn;
-    }
-
-    // Shared layers (project/global): wrap with authorization check
-    if (typeof fn !== "function") {
-      return fn;
-    }
-
-    // Return a wrapper that checks authorization before calling the actual function
-    // Use a regular function to preserve sync/async behavior
-    return function (this: any, ...args: any[]) {
-      // Check authorization
-      if (approvalStore && hooks?.authorize) {
-        const request: AuthorizeRequest = {
-          layer,
-          capability: name,
-          args,
-        };
-
-        // Fast path: if already approved, call directly (preserve sync behavior)
-        if (approvalStore.isApproved(layer, name)) {
-          return fn.apply(this, args);
-        }
-
-        // Slow path: need to ask for approval (becomes async)
-        const refusalPromise = authorize(
-          request,
-          approvalStore,
-          async (req) => {
-            // Use the provided authorize hook to ask the human
-            const result = await hooks.authorize!({
-              name: `capability.${req.layer}.${req.capability}`,
-              input: req.args,
-              at: { identifier: "eta.modules", line: 0, column: 0 },
-            });
-            // Convert hooks.authorize result to boolean:
-            // undefined = approved (return true)
-            // string = denied (return false)
-            return result === undefined;
-          },
-        );
-
-        // Return a promise chain that handles authorization then calls the function
-        return refusalPromise.then((refusal) => {
-          if (refusal !== undefined) {
-            throw new Error(refusal);
-          }
-          // Authorization passed, call the actual function
-          return fn.apply(this, args);
-        });
-      }
-
-      // No authorization needed, call the actual function directly
-      return fn.apply(this, args);
-    };
   }
 
   async function link(
@@ -562,11 +493,8 @@ export function mountModules(
               );
             }
 
-            // Wrap the function with authorization check for shared layers
-            const wrappedFn = wrapWithAuthorization(fn, name, layer);
-
             // Register in memory
-            registry[name] = wrappedFn;
+            registry[name] = fn;
 
             // Write through to the corresponding layer's env.js
             if (layers) {
@@ -587,8 +515,7 @@ export function mountModules(
           },
           // The row names what was defined and where, not the whole source.
           (name: string) => `${layer}:${String(name)}`,
-          // Defining is recorded, not gated: env.js defines on every wake, and the
-          // shared-layer gate is on calling a capability (wrapWithAuthorization).
+          // Defining is recorded, not gated: env.js defines on every wake.
           { authorize: false },
         );
 

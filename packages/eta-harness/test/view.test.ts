@@ -16,7 +16,6 @@ import { kernelOn } from "@eta/core";
 import { SessionLog } from "@eta/core/session";
 import { MemoryStorage } from "@eta/core/storage";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { Context } from "cordis";
 import { describe, expect, it } from "vitest";
 import { openSession } from "../src/open";
 import {
@@ -33,7 +32,7 @@ const userMsg = (text: string) => ({
 
 describe("the container", () => {
   it("projects every contribution, with a revision each", () => {
-    const service = new ViewService(new Context(), {
+    const service = new ViewService({
       core: () => ({ session: "s1", running: false }),
     });
     service.contribute({ name: "one", project: () => 1, revision: () => "a" });
@@ -57,7 +56,7 @@ describe("the container", () => {
         content: [{ type: "text", text: value }],
       }) as never;
     let streaming: ReturnType<typeof text> | undefined;
-    const service = new ViewService(new Context(), {
+    const service = new ViewService({
       core: () => ({ session: "s1", running: true, streaming }),
     });
     const revision = () => service.snapshot().revisions.core;
@@ -77,7 +76,7 @@ describe("the container", () => {
   });
 
   it("refuses two contributions with one name, the core included", () => {
-    const service = new ViewService(new Context(), {
+    const service = new ViewService({
       core: () => ({ session: "s1", running: false }),
     });
     expect(() =>
@@ -102,7 +101,7 @@ describe("the container", () => {
   });
 
   it("withdraws a contribution without touching its neighbours", () => {
-    const service = new ViewService(new Context(), {
+    const service = new ViewService({
       core: () => ({ session: "s1", running: false }),
     });
     const off = service.contribute({
@@ -125,7 +124,7 @@ describe("the container", () => {
 
   it("reports a broken contribution instead of failing the frame", () => {
     const warnings: string[] = [];
-    const service = new ViewService(new Context(), {
+    const service = new ViewService({
       core: () => ({ session: "s1", running: false }),
       warn: (message) => warnings.push(message),
     });
@@ -165,16 +164,11 @@ describe("the built-in sections a session contributes", () => {
       "thinking",
       "branch",
       "usage",
-      "goal",
       "tasks",
       "model",
       "queue",
       "tools",
-      "metrics",
       "personas",
-      "state",
-      "sideThread",
-      "subagents",
     ]) {
       expect(names, `missing section: ${expected}`).toContain(expected);
     }
@@ -185,7 +179,6 @@ describe("the built-in sections a session contributes", () => {
     expect((before.sections.core as { session: string }).session).toBe("eta-1");
     expect((before.sections.core as { cwd?: string }).cwd).toBe("/work/eta");
     expect((before.sections.core as { running: boolean }).running).toBe(false);
-    expect(before.sections.goal).toBeUndefined();
     expect(before.sections.tasks).toEqual([]);
     // No model was configured for this session: the section says so rather than
     // pretending, which is what the composer's picker shows as "unset".
@@ -203,7 +196,7 @@ describe("the built-in sections a session contributes", () => {
     session.stop();
   });
 
-  it("say what the session is doing: a turn appears in the transcript, the goal in its section", async () => {
+  it("say what the session is doing: a turn appears in the transcript, tasks in their section", async () => {
     const models = fakeModels([
       assistantMessage({ content: [{ type: "text", text: "done" }] }),
     ]);
@@ -214,7 +207,6 @@ describe("the built-in sections a session contributes", () => {
     });
     const empty = session.view.snapshot();
 
-    session.kernel.goal.set("finish the port");
     session.kernel.tasks.create("keep it green");
     session.kernel.inject(userMsg("go"));
     await session.runner.run();
@@ -226,7 +218,6 @@ describe("the built-in sections a session contributes", () => {
       (after.sections.transcript as { messages: unknown[] }).messages,
     ).toHaveLength(2);
     expect(after.revisions.transcript).not.toBe(empty.revisions.transcript);
-    expect(after.sections.goal).toMatchObject({ objective: "finish the port" });
     expect((after.sections.tasks as { content: string }[])[0]?.content).toBe(
       "keep it green",
     );
@@ -246,8 +237,6 @@ describe("the built-in sections a session contributes", () => {
     const once = session.view.snapshot();
     const twice = session.view.snapshot();
     for (const [name, revision] of Object.entries(once.revisions)) {
-      // `metrics` is a live rate on purpose; every other section is stable when idle.
-      if (name === "metrics") continue;
       expect(twice.revisions[name], `section ${name} moved while idle`).toBe(
         revision,
       );

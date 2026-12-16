@@ -19,7 +19,6 @@ export type EntryType =
   | "compaction"
   | "branch_summary"
   | "merge"
-  | "goal"
   | "ask"
   | "answer"
   | "btw"
@@ -70,18 +69,6 @@ export interface MergeEntry extends EntryBase {
   summary: string;
   details?: JsonValue;
   usage?: Usage;
-}
-
-/** Goal change recorded in the session log; the goal primitive replays these. */
-export interface GoalPayload {
-  kind: "set" | "pause" | "resume" | "achieved" | "cleared" | "blocked";
-  objective?: string;
-  reason?: string;
-}
-
-export interface GoalEntry extends EntryBase {
-  type: "goal";
-  payload: GoalPayload;
 }
 
 /** ask_user question recorded before waiting for a human. */
@@ -164,7 +151,6 @@ export type Entry =
   | CompactionEntry
   | BranchSummaryEntry
   | MergeEntry
-  | GoalEntry
   | AskEntry
   | AnswerEntry
   | BtwEntry

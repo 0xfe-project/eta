@@ -1,12 +1,11 @@
-import { TaskService } from "@eta/core";
-import { Context } from "cordis";
+import { Kernel } from "@eta/core";
 import { describe, expect, it } from "vitest";
 import { renderCurrentSteps } from "../src/index";
 function withTasks() {
-  const ctx = new Context();
+  const kernel = Kernel.create();
   return {
-    tasks: new TaskService(ctx),
-    dispose: () => void ctx.fiber.dispose(),
+    tasks: kernel.tasks,
+    dispose: () => void kernel.dispose(),
   };
 }
 describe("renderCurrentSteps", () => {
