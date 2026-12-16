@@ -23,7 +23,8 @@
     "**/.eta",
     "test/upgrade-seed",
     "**/test/fixtures/**/*.js",
-    "**/test/**/fixtures/**/*.js"
+    "**/test/**/fixtures/**/*.js",
+    "taste"
   ],
   "plugins": [
     "npm:@dprint/biome@0.13.13",

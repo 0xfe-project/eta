@@ -1,0 +1,794 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taste · Eta Minimalist (Legacy UI)</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cascadia+Mono:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap">
+<style>
+  :root {
+    --canvas: #e9e9ec;
+    --canvas-ink: #6e6e73;
+  }
+  :root {
+    --taste-ground: #ffffff;
+    --taste-surface: #fafafa;
+    --taste-selected: #f2f2f2;
+    --taste-ink: #111111;
+    --taste-ink-soft: #6e6e6e;
+    --taste-line: #e5e5e5;
+    --taste-line-strong: #cccccc;
+    --taste-accent: #171717;
+    --taste-ring: #737373;
+    --taste-sans: "Cascadia Mono", "Inter", system-ui, sans-serif;
+    --taste-radius: 0px;
+    --taste-ease: cubic-bezier(.32, .72, 0, 1);
+  }
+</style>
+<script src="canvas.js"></script>
+</head>
+<body>
+<!--
+TASTE · Eta Minimalist (Legacy UI)
+Source:   origin/main @ 5ca2894d0 (apps/client/src/shared/theme.ts, tokens.ts, ui/, components/, pages/) · captured 2026-12-16
+Feels:    flat architectural Swiss grid; sharp 0px corners, 1px hairline rules, monochrome ink with semantic status fills only
+Rules:    - Ink #111111 / #6e6e6e / #8c8c8c on #ffffff and #fafafa; dark #fafafa / #a3a3a3 on #0a0a0a; primary fill #171717
+          - Zero border-radius (0px) everywhere except circular status dots (8px) and user/agent avatars; 1px #e5e5e5 borders
+          - Resting containers use 1px #e5e5e5; small controls and hover borders step to 1px #cccccc; focused/selected uses #111111
+          - Type scale 10/14, 12/16, 14/20, 16/22, 20/26, 30/36 in 400 and 600; uppercase captions track +0.08em, display -0.02em
+          - 4px spacing grid; sidebar 288px, rail 64px, panel 400px, header 40px; controls 24/28/32px (44px touch); rows 52-56px
+          - Flat panels with 0 shadow; only popovers (0 8px 24px) and toasts (0 4px 16px) cast shadow; focus ring 2px #737373
+Swaps:    AKR DWG SC NFM -> Cascadia Mono + Inter (bundled Cascadia Code + Alibaba PuHuiTi subset is repo-local, not on Google Fonts)
+Avoid:    rounded corners on boxes/buttons/inputs/toggles, drop shadows on cards or sidebars, decorative gradients, weights 500/700 in shipped face, #cccccc borders on resting containers
+-->
+
+<template id="palette" data-name="Palette · light & dark monochrome grid with semantic fills" data-w="680">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font: 400 12px/16px var(--taste-sans); }
+    .wrap { padding: 28px; display: grid; gap: 20px; }
+    .mode-label { font-size: 10px; line-height: 14px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--taste-ink-soft); margin-bottom: 6px; }
+    .strip { display: flex; height: 84px; border: 1px solid var(--taste-line); }
+    .strip.dark { height: 48px; border-color: #292929; }
+    .keys { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .swatch { display: grid; gap: 4px; }
+    .chip-box { height: 20px; border: 1px solid var(--taste-line); }
+    .hex { font-weight: 600; color: var(--taste-ink); }
+    .role { font-size: 11px; line-height: 15px; color: var(--taste-ink-soft); }
+    .sem-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; border-top: 1px solid var(--taste-line); padding-top: 16px; }
+    .sem-card { border: 1px solid var(--taste-line); padding: 8px; display: grid; gap: 4px; }
+    .sem-bar { height: 10px; }
+  </style>
+  <div class="wrap">
+    <div>
+      <div class="mode-label">Light · canvas, surfaces &amp; structural lines</div>
+      <div class="strip">
+        <div style="flex:44;background:#ffffff"></div>
+        <div style="flex:20;background:#fafafa"></div>
+        <div style="flex:10;background:#f2f2f2"></div>
+        <div style="flex:6;background:#e5e5e5"></div>
+        <div style="flex:4;background:#cccccc"></div>
+        <div style="flex:6;background:#111111"></div>
+        <div style="flex:4;background:#6e6e6e"></div>
+        <div style="flex:3;background:#171717"></div>
+        <div style="flex:1;background:#006cb5"></div>
+        <div style="flex:1;background:#008035"></div>
+        <div style="flex:1;background:#a46700"></div>
+        <div style="flex:1;background:#c61623"></div>
+      </div>
+    </div>
+    <div>
+      <div class="mode-label">Dark · #0a0a0a canvas, #090909 surface, #161616 selected</div>
+      <div class="strip dark">
+        <div style="flex:44;background:#0a0a0a"></div>
+        <div style="flex:20;background:#090909"></div>
+        <div style="flex:10;background:#161616"></div>
+        <div style="flex:6;background:#292929"></div>
+        <div style="flex:4;background:#4a4a4a"></div>
+        <div style="flex:6;background:#fafafa"></div>
+        <div style="flex:4;background:#a3a3a3"></div>
+        <div style="flex:3;background:#f5f5f5"></div>
+        <div style="flex:1;background:#65b7f0"></div>
+        <div style="flex:1;background:#52bb81"></div>
+        <div style="flex:1;background:#e0aa53"></div>
+        <div style="flex:1;background:#ff6874"></div>
+      </div>
+    </div>
+    <div class="keys">
+      <div class="swatch"><div class="chip-box" style="background:#ffffff"></div><div class="hex">#ffffff</div><div class="role">canvas · main pane</div></div>
+      <div class="swatch"><div class="chip-box" style="background:#fafafa"></div><div class="hex">#fafafa</div><div class="role">surface · rails, headers</div></div>
+      <div class="swatch"><div class="chip-box" style="background:#f2f2f2"></div><div class="hex">#f2f2f2</div><div class="role">selected · hover, active</div></div>
+      <div class="swatch"><div class="chip-box" style="background:#e5e5e5"></div><div class="hex">#e5e5e5</div><div class="role">border · resting 1px</div></div>
+      <div class="swatch"><div class="chip-box" style="background:#cccccc"></div><div class="hex">#cccccc</div><div class="role">strong · controls, hover</div></div>
+      <div class="swatch"><div class="chip-box" style="background:#111111"></div><div class="hex">#111111</div><div class="role">ink · primary, active line</div></div>
+      <div class="swatch"><div class="chip-box" style="background:#6e6e6e"></div><div class="hex">#6e6e6e</div><div class="role">muted · captions, meta</div></div>
+      <div class="swatch"><div class="chip-box" style="background:#171717"></div><div class="hex">#171717</div><div class="role">button · primary CTA</div></div>
+    </div>
+    <div class="sem-row">
+      <div class="sem-card" style="background:#e0eff8;border-color:#006cb5"><div class="sem-bar" style="background:#006cb5"></div><div class="hex" style="color:#006cb5">#006cb5</div><div class="role">blue / #e0eff8</div></div>
+      <div class="sem-card" style="background:#e8f2eb;border-color:#008035"><div class="sem-bar" style="background:#008035"></div><div class="hex" style="color:#008035">#008035</div><div class="role">green / #e8f2eb</div></div>
+      <div class="sem-card" style="background:#f7efdf;border-color:#c3700066"><div class="sem-bar" style="background:#a46700"></div><div class="hex" style="color:#955a00">#a46700</div><div class="role">warn / #f7efdf</div></div>
+      <div class="sem-card" style="background:#fce9eb;border-color:#c61623"><div class="sem-bar" style="background:#c61623"></div><div class="hex" style="color:#c61623">#c61623</div><div class="role">red / #fce9eb</div></div>
+      <div class="sem-card" style="background:#fae8a2;border-color:#cccccc"><div class="sem-bar" style="background:#737373"></div><div class="hex">#fae8a2</div><div class="role">highlight · dark #635418</div></div>
+    </div>
+  </div>
+</template>
+
+<template id="fonts" data-name="Fonts · Cascadia Mono (AKR DWG SC NFM swap) and Inter fallback" data-w="580">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .card { padding: 28px; display: grid; grid-template-columns: auto 1fr; gap: 8px 28px; align-items: end; }
+    .aa { font-size: 104px; line-height: 0.85; letter-spacing: -0.04em; font-weight: 600; }
+    .set { font-size: 13px; line-height: 20px; color: var(--taste-ink-soft); word-break: break-all; }
+    .weights { grid-column: 1 / -1; margin-top: 20px; border-top: 1px solid var(--taste-line); }
+    .row { display: flex; justify-content: space-between; align-items: baseline; padding: 12px 0; border-bottom: 1px solid var(--taste-line); font-size: 20px; line-height: 26px; }
+    .row span { font-size: 12px; line-height: 16px; font-weight: 400; color: var(--taste-ink-soft); }
+    .inter { font-family: "Inter", system-ui, sans-serif; font-size: 14px; line-height: 20px; }
+    .note { grid-column: 1 / -1; margin-top: 12px; font-size: 12px; line-height: 18px; color: var(--taste-ink-soft); }
+  </style>
+  <div class="card">
+    <div class="aa">Aa</div>
+    <div class="set">ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 !@#%&amp;()[]{}-_=+/:;.</div>
+    <div class="weights">
+      <div class="row" style="font-weight:600">Ship external wait UI <span>600 Strong · titles, headings, selected tabs</span></div>
+      <div class="row" style="font-weight:400">Waiting on PR CI checks <span>400 Regular · body, rows, inputs, metadata</span></div>
+      <div class="row inter" style="font-weight:400">Inter Variable fallback · clean Latin glyphs <span>fallback · CJK/Latin when custom face is blank</span></div>
+    </div>
+    <div class="note">Shipped face: AKR DWG SC NFM (Cascadia Code + Alibaba PuHuiTi) swapped to Cascadia Mono + Inter. Only weights 400 and 600 exist in the shipped face.</div>
+  </div>
+</template>
+
+<template id="type-scale" data-name="Type scale · 6 roles from 30px display to 10px tracked caption" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 28px; display: grid; }
+    .step { padding: 14px 0; border-bottom: 1px solid var(--taste-line); display: grid; gap: 4px; }
+    .step:first-child { padding-top: 0; }
+    .step:last-child { border-bottom: 0; padding-bottom: 0; }
+    .meta { font-size: 10px; line-height: 14px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--taste-ink-soft); }
+  </style>
+  <div class="wrap">
+    <div class="step">
+      <div class="meta">display · 600 · 30/36 · -0.02em</div>
+      <div style="font-size:30px;line-height:36px;font-weight:600;letter-spacing:-0.02em">Calm control room</div>
+    </div>
+    <div class="step">
+      <div class="meta">title · 600 · 20/26 · 0</div>
+      <div style="font-size:20px;line-height:26px;font-weight:600">External wait checks on PR #1339</div>
+    </div>
+    <div class="step">
+      <div class="meta">subtitle · 600 · 16/22 · 0</div>
+      <div style="font-size:16px;line-height:22px;font-weight:600">Agent runtime configuration</div>
+    </div>
+    <div class="step">
+      <div class="meta">body · 400 · 14/20 · prose 22 · 0</div>
+      <div style="font-size:14px;line-height:20px;font-weight:400">Each task executes in a project directory with live event logs and manual review gates.</div>
+    </div>
+    <div class="step">
+      <div class="meta">small · 400 · 12/16 · prose 18 · 0</div>
+      <div style="font-size:12px;line-height:16px;font-weight:400;color:#505050">Updated Today 3:25 AM · 1 run finished · No token data reported</div>
+    </div>
+    <div class="step">
+      <div class="meta">caption · 400 · 10/14 · +0.08em uppercase</div>
+      <div style="font-size:10px;line-height:14px;font-weight:400;letter-spacing:0.08em;text-transform:uppercase;color:#6e6e6e">GROUPS &amp; CHATS · TODAY 3:25 AM</div>
+    </div>
+  </div>
+</template>
+
+<template id="signature" data-name="Signature · sharp 3-pane workspace with 1px structural grid" data-w="960">
+  <style>
+    :host { display: block; background: var(--taste-surface); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .frame { padding: 24px; }
+    .shell { display: grid; grid-template-columns: 204px 1fr 236px; background: var(--taste-ground); border: 1px solid var(--taste-line); min-height: 416px; }
+    .left { background: var(--taste-surface); border-right: 1px solid var(--taste-line); display: flex; flex-direction: column; }
+    .bar-head { height: 40px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--taste-line); display: flex; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 600; background: var(--taste-surface); }
+    .captain { padding: 8px 16px; border-bottom: 1px solid var(--taste-line); display: grid; gap: 2px; min-height: 52px; align-content: center; }
+    .cap-top { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; }
+    .cap-sub { font-size: 10px; line-height: 14px; color: var(--taste-ink-soft); }
+    .nav-row { height: 28px; padding: 0 8px; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--taste-ink); }
+    .nav-row.active { background: var(--taste-selected); }
+    .sec-cap { height: 28px; padding: 0 12px; border-top: 1px solid var(--taste-line); border-bottom: 1px solid var(--taste-line); display: flex; align-items: center; justify-content: space-between; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--taste-ink-soft); }
+    .group-row { padding: 8px 12px; border-bottom: 1px solid var(--taste-line); display: grid; gap: 2px; }
+    .group-name { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+    .group-path { font-size: 11px; color: var(--taste-ink-soft); }
+    .foot { margin-top: auto; height: 36px; padding: 0 12px; border-top: 1px solid var(--taste-line); display: flex; align-items: center; gap: 8px; font-size: 12px; }
+    .center { display: flex; flex-direction: column; background: var(--taste-ground); }
+    .center-head { height: 40px; padding: 0 16px; border-bottom: 1px solid var(--taste-line); background: var(--taste-surface); display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+    .center-body { padding: 20px 24px; display: grid; gap: 14px; flex: 1; align-content: start; }
+    .meta-line { font-size: 11px; color: var(--taste-ink-soft); }
+    .h2 { font-size: 20px; line-height: 26px; font-weight: 600; margin: 0; }
+    .wait-card { border: 1px solid var(--taste-line); padding: 12px 14px; display: grid; gap: 8px; }
+    .wait-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .wait-tag { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #006cb5; }
+    .btn-plain { height: 24px; padding: 0 8px; border: 1px solid var(--taste-line-strong); background: var(--taste-ground); font: 400 12px/1 var(--taste-sans); color: var(--taste-ink); cursor: pointer; }
+    .btn-plain:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    .mini-comp { border: 1px solid var(--taste-line); padding: 8px 12px; display: grid; gap: 10px; }
+    .comp-foot { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--taste-ink-soft); }
+    .btn-primary { height: 24px; padding: 0 10px; border: 1px solid var(--taste-accent); background: var(--taste-accent); color: #ffffff; font: 400 12px/1 var(--taste-sans); }
+    .right { border-left: 1px solid var(--taste-line); background: var(--taste-ground); padding: 14px 16px; display: grid; gap: 12px; align-content: start; }
+    .prop-row { display: grid; grid-template-columns: 68px 1fr; align-items: center; gap: 8px; font-size: 12px; }
+    .prop-k { color: var(--taste-ink-soft); }
+    .status-box { height: 28px; padding: 0 8px; background: #e0eff8; border: 1px solid #006cb5; color: #006cb5; display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .run-line { display: flex; align-items: center; gap: 6px; color: #008035; font-size: 12px; }
+    .dot-sq { width: 8px; height: 8px; background: #008035; flex-shrink: 0; }
+    .face-sq { width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  </style>
+  <div class="frame">
+    <div class="shell">
+      <div class="left">
+        <div class="bar-head"><span>ETA ⌄</span><span>◧</span></div>
+        <div class="captain">
+          <div class="cap-top">
+            <span class="face-sq" style="background:#3e92f7;border-radius:3px">
+              <svg width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><rect x="2" y="1" width="1.5" height="3.5" fill="#111"/><rect x="6.5" y="1" width="1.5" height="3.5" fill="#111"/></svg>
+            </span>
+            <span>Captain</span><span style="margin-left:auto;font-size:11px;font-weight:400;color:#6e6e6e">Idle</span>
+          </div>
+          <div class="cap-sub">Last reply Today 3:12 AM</div>
+        </div>
+        <div class="nav-row"><svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232.07,186.76a80,80,0,0,0-62.5-114.17A80,80,0,1,0,23.93,138.76l-7.27,24.71a16,16,0,0,0,19.87,19.87l24.71-7.27a80.39,80.39,0,0,0,25.18,7.35,80,80,0,0,0,108.34,40.65l24.71,7.27a16,16,0,0,0,19.87-19.86ZM62,159.5a8.28,8.28,0,0,0-2.26.32L32,168l8.17-27.76a8,8,0,0,0-.63-6,64,64,0,1,1,26.26,26.26A8,8,0,0,0,62,159.5Z"/></svg><span>Chat</span></div>
+        <div class="nav-row"><svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M221.8,175.94C216.25,166.38,208,139.33,208,104a80,80,0,1,0-160,0c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.81a40,40,0,0,0,78.38,0H208a16,16,0,0,0,13.8-24.06ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216ZM48,184c7.7-13.24,16-43.92,16-80a64,64,0,1,1,128,0c0,36.05,8.28,66.73,16,80Z"/></svg><span>Pending</span></div>
+        <div class="nav-row active"><svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H128a8,8,0,0,1,0-16h88A8,8,0,0,1,224,128ZM128,72h88a8,8,0,0,0,0-16H128a8,8,0,0,0,0,16Zm88,112H128a8,8,0,0,0,0,16h88a8,8,0,0,0,0-16ZM82.34,42.34,56,68.69,45.66,58.34A8,8,0,0,0,34.34,69.66l16,16a8,8,0,0,0,11.32,0l32-32A8,8,0,0,0,82.34,42.34Zm0,64L56,132.69,45.66,122.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Zm0,64L56,196.69,45.66,186.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Z"/></svg><span>Tasks</span></div>
+        <div class="nav-row"><svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm64-88a8,8,0,0,1-8,8H128a8,8,0,0,1-8-8V72a8,8,0,0,1,16,0v48h48A8,8,0,0,1,192,128Z"/></svg><span>Routines</span></div>
+        <div class="nav-row"><svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M220.27,158.54a8,8,0,0,0-7.7-.46,20,20,0,1,1,0-36.16A8,8,0,0,0,224,114.69V72a16,16,0,0,0-16-16H171.78a36,36,0,0,0-71.56,0H64A16,16,0,0,0,48,72v32.22a36,36,0,0,0,0,47.56V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V165.31A8,8,0,0,0,220.27,158.54Z"/></svg><span>Plugins</span></div>
+        <div class="sec-cap"><span>Groups</span><span>+</span></div>
+        <div class="group-row">
+          <div class="group-name">
+            <span class="face-sq" style="background:#f6c927;border-radius:3px">
+              <svg width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><rect x="2" y="1" width="1.5" height="3.5" fill="#111"/><rect x="6.5" y="1" width="1.5" height="3.5" fill="#111"/></svg>
+            </span>
+            <span>eta</span><span style="margin-left:auto;font-size:11px;font-weight:400;color:#6e6e6e">now</span>
+          </div>
+          <div class="group-path">~/sandbox/eta-798</div>
+        </div>
+        <div class="foot"><svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M128,80a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Zm109.94-52.79a8,8,0,0,0-3.89-5.4l-29.83-17-.12-33.62a8,8,0,0,0-2.83-6.08,111.91,111.91,0,0,0-36.72-20.67,8,8,0,0,0-6.46.59L128,41.85,97.88,25a8,8,0,0,0-6.47-.6A112.1,112.1,0,0,0,54.73,45.15a8,8,0,0,0-2.83,6.07l-.15,33.65-29.83,17a8,8,0,0,0-3.89,5.4,106.47,106.47,0,0,0,0,41.56,8,8,0,0,0,3.89,5.4l29.83,17,.12,33.62a8,8,0,0,0,2.83,6.08,111.91,111.91,0,0,0,36.72,20.67,8,8,0,0,0,6.46-.59L128,214.15,158.12,231a7.91,7.91,0,0,0,3.9,1,8.09,8.09,0,0,0,2.57-.42,112.1,112.1,0,0,0,36.68-20.73,8,8,0,0,0,2.83-6.07l.15-33.65,29.83-17a8,8,0,0,0,3.89-5.4A106.47,106.47,0,0,0,237.94,107.21Z"/></svg><span>Settings</span></div>
+      </div>
+
+      <div class="center">
+        <div class="center-head"><span>←</span><span>Ship external wait UI</span><span style="margin-left:auto;color:#6e6e6e">⋯</span></div>
+        <div class="center-body">
+          <div class="meta-line">#1 · Created by Ada · Today 3:25 AM</div>
+          <h2 class="h2">External wait status panel</h2>
+          <div class="wait-card">
+            <div class="wait-top">
+              <div class="wait-tag"><span>□</span><span>Waiting externally · Waiting for CI</span></div>
+              <button class="btn-plain" type="button">Cancel wait</button>
+            </div>
+            <div style="font-size:12px;font-weight:600">PR #1339 CI checks</div>
+            <div style="font-size:11px;color:#6e6e6e">State trail: 03:25:43 · queued → ci_running</div>
+          </div>
+          <div class="mini-comp">
+            <div style="font-size:12px;color:#6e6e6e">Comment, @ an agent in this task...</div>
+            <div class="comp-foot"><span>+</span><span>↵ send · ⇧↵ new line</span><span class="btn-primary" style="display:inline-flex;align-items:center">Comment</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="right">
+        <div class="prop-row"><span class="prop-k">Status</span><div class="status-box"><span>◐ In progress</span><span>⌄</span></div></div>
+        <div class="prop-row"><span class="prop-k">Executor</span><span>Ada</span></div>
+        <div class="prop-row"><span class="prop-k">Creator</span><span>Ada</span></div>
+        <div class="prop-row"><span class="prop-k">Workspace</span><span style="font-weight:600">Project directory</span></div>
+        <div class="prop-row"><span class="prop-k">Run</span><div class="run-line"><span class="dot-sq"></span><span>Waiting externally</span></div></div>
+        <div class="prop-row"><span class="prop-k">Updated</span><span>Today 3:25 AM</span></div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<template id="buttons" data-name="Button · primary, plain, ghost and danger across states" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .grid { padding: 28px; display: grid; grid-template-columns: 76px repeat(4, auto); gap: 12px 16px; align-items: center; justify-content: start; }
+    .hdr { font-size: 10px; line-height: 14px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--taste-ink-soft); }
+    button {
+      height: 28px; min-width: 28px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+      font: 400 12px/16px var(--taste-sans); border-radius: var(--taste-radius); cursor: pointer; white-space: nowrap;
+    }
+    button.sm { height: 24px; min-width: 24px; }
+    button.primary { background: var(--taste-accent); color: #ffffff; border: 1px solid var(--taste-accent); }
+    button.primary:hover, button.primary.is-hover { background: var(--taste-ink); border-color: var(--taste-ink); }
+    button.plain { background: var(--taste-ground); color: var(--taste-ink); border: 1px solid var(--taste-line-strong); }
+    button.plain:hover, button.plain.is-hover { background: var(--taste-selected); }
+    button.ghost { background: transparent; color: var(--taste-ink); border: 0; }
+    button.ghost:hover, button.ghost.is-hover { background: var(--taste-selected); }
+    button.danger { background: var(--taste-ground); color: #c61623; border: 1px solid var(--taste-line-strong); }
+    button.danger:hover, button.danger.is-hover { background: var(--taste-selected); }
+    button.is-selected { background: var(--taste-selected); border-color: var(--taste-ink); font-weight: 600; }
+    button.is-focus, button:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    button:disabled { opacity: 0.45; cursor: default; }
+    .shortcut { font-size: 10px; opacity: 0.45; margin-left: 4px; }
+  </style>
+  <div class="grid">
+    <span></span><span class="hdr">Rest</span><span class="hdr">Hover</span><span class="hdr">Focus</span><span class="hdr">Disabled</span>
+    <span class="hdr">Primary</span>
+    <button class="primary" type="button">Save<span class="shortcut">⌘⏎</span></button>
+    <button class="primary is-hover" type="button">Save<span class="shortcut">⌘⏎</span></button>
+    <button class="primary is-focus" type="button">Save<span class="shortcut">⌘⏎</span></button>
+    <button class="primary" type="button" disabled>Save</button>
+
+    <span class="hdr">Plain</span>
+    <button class="plain" type="button">Cancel wait</button>
+    <button class="plain is-hover" type="button">Cancel wait</button>
+    <button class="plain is-focus" type="button">Cancel wait</button>
+    <button class="plain" type="button" disabled>Cancel wait</button>
+
+    <span class="hdr">Ghost</span>
+    <button class="ghost" type="button">Edit</button>
+    <button class="ghost is-hover" type="button">Edit</button>
+    <button class="ghost is-focus" type="button">Edit</button>
+    <button class="ghost" type="button" disabled>Edit</button>
+
+    <span class="hdr">Danger</span>
+    <button class="danger" type="button">Delete</button>
+    <button class="danger is-hover" type="button">Delete</button>
+    <button class="danger is-selected sm" type="button">Archive</button>
+    <button class="danger" type="button" disabled>Delete</button>
+  </div>
+</template>
+
+<template id="controls" data-name="Controls · sharp 0px fields, square checkboxes and toggles" data-w="620">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 28px; display: grid; gap: 20px; }
+    .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .field-group { display: grid; gap: 4px; }
+    .flabel { font-size: 12px; line-height: 16px; font-weight: 600; }
+    input.field {
+      box-sizing: border-box; width: 100%; height: 32px; padding: 4px 8px; background: var(--taste-ground); color: var(--taste-ink);
+      border: 1px solid var(--taste-line); border-radius: 0; font: 400 14px/20px var(--taste-sans);
+    }
+    input.field.compact { height: 28px; padding: 0 8px; border-color: var(--taste-line-strong); font-size: 12px; line-height: 16px; }
+    input.field.invalid { border-color: #c61623; }
+    input.field:focus { outline: none; border-color: var(--taste-ink); }
+    input.field:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    .err { font-size: 12px; line-height: 16px; color: #c61623; }
+    .checks { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; padding-top: 12px; border-top: 1px solid var(--taste-line); }
+    .chk-wrap { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; cursor: pointer; background: none; border: 0; padding: 2px; font-family: var(--taste-sans); color: var(--taste-ink); }
+    .chk-wrap:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    .chk-box { width: 16px; height: 16px; border: 1px solid var(--taste-line-strong); background: var(--taste-ground); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .chk-box.on { background: var(--taste-accent); border-color: var(--taste-line-strong); color: #ffffff; }
+    .dash { width: 8px; height: 2px; background: #ffffff; }
+    .switch { width: 36px; height: 20px; padding: 0 2px; border: 1px solid var(--taste-line-strong); background: var(--taste-ground); display: inline-flex; align-items: center; justify-content: flex-start; cursor: pointer; border-radius: 0; }
+    .switch.on { background: var(--taste-accent); border-color: var(--taste-accent); justify-content: flex-end; }
+    .switch.sm { width: 28px; height: 16px; }
+    .switch:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    .thumb { width: 14px; height: 14px; background: var(--taste-line-strong); }
+    .switch.on .thumb { background: #ffffff; }
+    .switch.sm .thumb { width: 10px; height: 10px; }
+  </style>
+  <div class="wrap">
+    <div class="cols">
+      <div class="field-group">
+        <label class="flabel" for="f1">Server command</label>
+        <input id="f1" class="field" type="text" value="npx -y @eta/mcp">
+      </div>
+      <div class="field-group">
+        <label class="flabel" for="f2">Filter tools</label>
+        <input id="f2" class="field compact" type="text" placeholder="Filter tools...">
+      </div>
+    </div>
+    <div class="field-group">
+      <label class="flabel" for="f3">Environment variable</label>
+      <input id="f3" class="field invalid" type="text" value="API_KEY=">
+      <div class="err">Enter KEY=VALUE with a non-empty value.</div>
+    </div>
+    <div class="checks">
+      <button class="chk-wrap" type="button" data-check="a" aria-pressed="false"><span class="chk-box"></span><span>Unchecked</span></button>
+      <button class="chk-wrap" type="button" data-check="b" aria-pressed="true"><span class="chk-box on">✓</span><span>Checked</span></button>
+      <span class="chk-wrap" role="checkbox" aria-checked="mixed" tabindex="0"><span class="chk-box on"><span class="dash"></span></span><span>Mixed</span></span>
+      <button class="switch on" type="button" data-sw="1" aria-label="Regular toggle"><span class="thumb"></span></button>
+      <button class="switch" type="button" data-sw="2" aria-label="Off toggle"><span class="thumb"></span></button>
+      <button class="switch sm on" type="button" data-sw="3" aria-label="Compact toggle"><span class="thumb"></span></button>
+    </div>
+  </div>
+</template>
+<script>
+  taste.setup('controls', (root) => {
+    for (const btn of root.querySelectorAll('[data-sw]')) {
+      btn.addEventListener('click', () => btn.classList.toggle('on'))
+    }
+    for (const btn of root.querySelectorAll('[data-check]')) {
+      btn.addEventListener('click', () => {
+        const box = btn.querySelector('.chk-box')
+        const on = box.classList.toggle('on')
+        box.textContent = on ? '✓' : ''
+        btn.setAttribute('aria-pressed', String(on))
+      })
+    }
+  })
+</script>
+
+<template id="badges-callouts" data-name="Badge & Callout · task glyphs, square chips and alert bars" data-w="620">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 28px; display: grid; gap: 16px; }
+    .glyphs { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; }
+    .g { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--taste-line); }
+    .chip { height: 24px; padding: 0 8px; border: 1px solid var(--taste-line-strong); background: var(--taste-selected); display: inline-flex; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; }
+    .chip.sel { border-color: var(--taste-ink); font-weight: 600; }
+    .chip.blue { background: #e0eff8; border-color: #006cb5; color: #006cb5; }
+    .chip.warn { background: #f7efdf; border-color: #a46700; color: #955a00; }
+    .chip.red { background: #fce9eb; border-color: #c61623; color: #c61623; }
+    .callouts { display: grid; gap: 8px; }
+    .callout { display: flex; align-items: flex-start; gap: 8px; padding: 8px 12px; border: 1px solid; font-size: 12px; line-height: 16px; }
+    .callout.warn { background: #f7efdf; border-color: #c3700066; color: #955a00; }
+    .callout.red { background: #fce9eb; border-color: #c61623; color: #c61623; }
+    .callout.info { background: #e0eff8; border-color: #006cb5; color: #111111; }
+    .c-desc { color: var(--taste-ink-soft); margin-top: 2px; }
+  </style>
+  <div class="wrap">
+    <div class="glyphs">
+      <span class="g"><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="#8c8c8c" stroke-dasharray="2 2"/></svg>Backlog</span>
+      <span class="g"><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="#111111" stroke-width="1.5"/></svg>Todo</span>
+      <span class="g"><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="#006cb5" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 010 13z" fill="#006cb5"/></svg>In progress</span>
+      <span class="g"><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#a46700"/><path d="M3.6 8C5.2 5.2 10.8 5.2 12.4 8 10.8 10.8 5.2 10.8 3.6 8Z" fill="#ffffff"/><circle cx="8" cy="8" r="1.6" fill="#a46700"/></svg>In review</span>
+      <span class="g"><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#c61623"/><path d="M4.5 8h7" stroke="#ffffff" stroke-width="1.8"/></svg>Blocked</span>
+      <span class="g"><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#008035"/><path d="M4.8 8.2 7 10.4l4.2-4.6" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg>Done</span>
+      <span class="g"><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#6e6e6e"/><path d="m5.5 5.5 5 5m0-5-5 5" stroke="#ffffff" stroke-width="1.4"/></svg>Cancelled</span>
+    </div>
+    <div class="chips">
+      <span class="chip">Neutral</span>
+      <span class="chip sel">Selected</span>
+      <span class="chip blue">Branch main ×</span>
+      <span class="chip warn">Needs review</span>
+      <span class="chip red">CI failed</span>
+    </div>
+    <div class="callouts">
+      <div class="callout warn"><span>▲</span><div><strong>Connection paused</strong><div class="c-desc">Draft replies wait until the host socket reconnects.</div></div></div>
+      <div class="callout red"><span>■</span><div><strong>MCP probe timed out</strong><div class="c-desc">Check the command path and restart the server.</div></div></div>
+      <div class="callout info"><span>●</span><div><strong>Host build v0.5.1 ready</strong><div class="c-desc">Restart to apply bundled tool updates.</div></div></div>
+    </div>
+  </div>
+</template>
+
+<template id="list-tabs" data-name="List & Tabs · flush 1px rows, underline tabs and section header" data-w="560">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 28px; }
+    .box { border: 1px solid var(--taste-line); }
+    .sec-head { padding: 8px 16px; border-bottom: 1px solid var(--taste-line); display: flex; align-items: center; gap: 8px; height: 40px; box-sizing: border-box; }
+    .sec-title { font-size: 14px; font-weight: 600; }
+    .sec-cnt { font-size: 12px; color: var(--taste-ink-soft); }
+    .tabs { display: flex; border-bottom: 1px solid var(--taste-line); padding: 0 12px; gap: 4px; background: var(--taste-surface); }
+    .tab {
+      background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 8px 10px;
+      font: 400 12px/16px var(--taste-sans); color: var(--taste-ink-soft); cursor: pointer;
+    }
+    .tab:hover { color: var(--taste-ink); }
+    .tab.active { color: var(--taste-ink); font-weight: 600; border-bottom-color: var(--taste-ink); }
+    .tab:focus-visible { outline: 1px solid var(--taste-ring); outline-offset: -1px; }
+    .row {
+      min-height: 56px; padding: 8px 16px; border-bottom: 1px solid var(--taste-line); display: flex; align-items: center; gap: 8px;
+      background: var(--taste-ground); cursor: pointer; width: 100%; text-align: left; border-left: 0; border-right: 0; border-top: 0;
+      font-family: var(--taste-sans); color: var(--taste-ink); box-sizing: border-box;
+    }
+    .row:last-child { border-bottom: 0; }
+    .row:hover, .row.sel { background: var(--taste-selected); }
+    .row:focus-visible { outline: 1px solid var(--taste-ring); outline-offset: -1px; }
+    .row-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+    .r-title { font-size: 14px; line-height: 20px; }
+    .r-sub { font-size: 12px; line-height: 16px; color: var(--taste-ink-soft); }
+    .chev { color: var(--taste-ink-soft); font-size: 12px; }
+  </style>
+  <div class="wrap">
+    <div class="box">
+      <div class="sec-head"><span class="sec-title">Panel sections</span><span class="sec-cnt">3</span></div>
+      <div class="tabs" role="tablist">
+        <button class="tab active" type="button" role="tab" aria-selected="true">Context</button>
+        <button class="tab" type="button" role="tab" aria-selected="false">Tasks</button>
+        <button class="tab" type="button" role="tab" aria-selected="false">Pending 2</button>
+        <button class="tab" type="button" role="tab" aria-selected="false">Files</button>
+      </div>
+      <button class="row sel" type="button">
+        <div class="row-main"><div class="r-title">Model providers</div><div class="r-sub">Default routing and key status</div></div>
+        <span class="chev">›</span>
+      </button>
+      <button class="row" type="button">
+        <div class="row-main"><div class="r-title">MCP servers</div><div class="r-sub">Global ~/.eta/mcp.json and project tools</div></div>
+        <span class="chev">›</span>
+      </button>
+      <button class="row" type="button">
+        <div class="row-main"><div class="r-title">Appearance &amp; fonts</div><div class="r-sub">Minimalist grid · Light theme</div></div>
+        <span class="chev">›</span>
+      </button>
+    </div>
+  </div>
+</template>
+<script>
+  taste.setup('list-tabs', (root) => {
+    const tabs = [...root.querySelectorAll('.tab')]
+    for (const tab of tabs) {
+      tab.addEventListener('click', () => {
+        for (const t of tabs) {
+          const on = t === tab
+          t.classList.toggle('active', on)
+          t.setAttribute('aria-selected', String(on))
+        }
+      })
+    }
+  })
+</script>
+
+<template id="composer" data-name="Composer · bordered 0px input, recipient chips and send bar" data-w="600">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 28px; display: grid; gap: 8px; }
+    .recips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+    .r-chip {
+      height: 24px; padding: 0 8px; border: 1px solid var(--taste-line-strong); background: var(--taste-ground);
+      display: inline-flex; align-items: center; gap: 6px; font: 400 12px/16px var(--taste-sans); cursor: pointer;
+    }
+    .r-chip.on { background: var(--taste-selected); border-color: var(--taste-ink); font-weight: 600; }
+    .r-chip:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    .face { width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; }
+    .box { border: 1px solid var(--taste-line); background: var(--taste-ground); }
+    .box:focus-within { border-color: var(--taste-ink); }
+    textarea {
+      box-sizing: border-box; width: 100%; min-height: 44px; padding: 8px 12px; border: 0; resize: none;
+      background: transparent; color: var(--taste-ink); font: 400 14px/20px var(--taste-sans);
+    }
+    textarea:focus-visible { outline: none; }
+    .foot { height: 32px; padding: 0 4px 0 12px; display: flex; align-items: center; justify-content: space-between; }
+    .attach { width: 20px; height: 20px; border: 0; background: transparent; color: var(--taste-ink-soft); font-size: 16px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+    .attach:hover { opacity: 0.7; }
+    .attach:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    .send {
+      height: 24px; padding: 0 12px; border: 1px solid var(--taste-accent); background: var(--taste-accent);
+      color: #ffffff; font: 400 12px/16px var(--taste-sans); display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+    }
+    .send:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+  </style>
+  <div class="wrap">
+    <div class="recips">
+      <button class="r-chip on" type="button">
+        <span class="face" style="background:#f6c927"><svg width="8" height="5" viewBox="0 0 8 5" aria-hidden="true"><rect x="1.5" y="1" width="1.2" height="3" fill="#111"/><rect x="5.3" y="1" width="1.2" height="3" fill="#111"/></svg></span>
+        <span>Ada · steward</span>
+      </button>
+      <button class="r-chip" type="button">
+        <span class="face" style="background:#36cc92"><svg width="8" height="5" viewBox="0 0 8 5" aria-hidden="true"><rect x="1.5" y="1" width="1.2" height="3" fill="#111"/><rect x="5.3" y="1" width="1.2" height="3" fill="#111"/></svg></span>
+        <span>Bo</span>
+      </button>
+    </div>
+    <div class="box">
+      <textarea aria-label="Message input">Check PR #1339 status and post the final diff summary.</textarea>
+      <div class="foot">
+        <button class="attach" type="button" aria-label="Attach files">+</button>
+        <button class="send" type="button">Send <span>↵</span></button>
+      </div>
+    </div>
+  </div>
+</template>
+<script>
+  taste.setup('composer', (root) => {
+    for (const chip of root.querySelectorAll('.r-chip')) {
+      chip.addEventListener('click', () => chip.classList.toggle('on'))
+    }
+  })
+</script>
+
+<template id="dark-mode" data-name="Dark mode · flat 1px grid, board card and callout on #0a0a0a" data-w="580">
+  <style>
+    :host { display: block; background: #0a0a0a; color: #fafafa; font-family: var(--taste-sans); }
+    .wrap { padding: 28px; display: grid; gap: 16px; }
+    .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .status-chip { height: 28px; padding: 0 10px; background: #132a3b; border: 1px solid #65b7f0; color: #65b7f0; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
+    .btn-dark { height: 28px; padding: 0 10px; background: #f5f5f5; color: #101010; border: 1px solid #f5f5f5; font: 400 12px/1 var(--taste-sans); cursor: pointer; }
+    .btn-dark:focus-visible { outline: 2px solid #a1a1a1; outline-offset: 2px; }
+    .card { border: 1px solid #292929; background: #090909; padding: 10px 12px; display: grid; gap: 6px; cursor: pointer; }
+    .card:hover { border-color: #4a4a4a; }
+    .card-meta { display: flex; justify-content: space-between; font-size: 11px; color: #a3a3a3; }
+    .card-title { font-size: 13px; line-height: 18px; color: #fafafa; }
+    .warn-bar { background: #302618; border: 1px solid #de930066; color: #de9300; padding: 8px 12px; display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
+    .cancel-btn { height: 24px; padding: 0 8px; background: #0a0a0a; color: #fafafa; border: 1px solid #4a4a4a; font: 400 12px/1 var(--taste-sans); cursor: pointer; }
+    .cancel-btn:focus-visible { outline: 2px solid #a1a1a1; outline-offset: 2px; }
+  </style>
+  <div class="wrap">
+    <div class="top">
+      <span class="status-chip">◐ In progress ⌄</span>
+      <button class="btn-dark" type="button">Run task</button>
+    </div>
+    <div class="card">
+      <div class="card-meta"><span>#812 · Ada</span><span>5m ago</span></div>
+      <div class="card-title">Verify dark contrast on task detail headers and rail borders</div>
+    </div>
+    <div class="warn-bar">
+      <span>▲ Waiting externally · polling CI endpoint every 60s</span>
+      <button class="cancel-btn" type="button">Cancel wait</button>
+    </div>
+  </div>
+</template>
+
+<template id="elevation-focus" data-name="Elevation & Focus · flat surfaces, popover shadow and rings" data-w="580">
+  <style>
+    :host { display: block; background: var(--taste-surface); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 28px; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+    .panel { background: var(--taste-ground); border: 1px solid var(--taste-line); padding: 12px; display: grid; gap: 10px; }
+    .popover { background: var(--taste-ground); border: 1px solid var(--taste-line); box-shadow: 0 8px 24px #0000001f; padding: 4px; display: grid; }
+    .menu-item { height: 28px; padding: 0 8px; display: flex; align-items: center; justify-content: space-between; font-size: 12px; background: transparent; border: 0; font-family: var(--taste-sans); color: var(--taste-ink); cursor: pointer; }
+    .menu-item:hover { background: var(--taste-selected); }
+    .menu-item:focus-visible { outline: 1px solid var(--taste-ring); outline-offset: -1px; }
+    .toast { background: var(--taste-ground); border: 1px solid var(--taste-line); box-shadow: 0 4px 16px #0a0a0a14; padding: 12px 16px; display: flex; align-items: flex-start; gap: 8px; grid-column: 1 / -1; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #008035; margin-top: 4px; flex-shrink: 0; }
+    .ring-outer { height: 28px; padding: 0 10px; border: 1px solid var(--taste-line-strong); background: var(--taste-ground); outline: 2px solid var(--taste-ring); outline-offset: 2px; font: 400 12px/1 var(--taste-sans); justify-self: start; cursor: pointer; }
+    .ring-outer:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    .ring-inset { height: 32px; padding: 0 12px; border-bottom: 1px solid var(--taste-line); background: var(--taste-selected); outline: 1px solid var(--taste-ring); outline-offset: -1px; display: flex; align-items: center; font-size: 12px; }
+  </style>
+  <div class="wrap">
+    <div class="panel">
+      <div style="font-size:12px;font-weight:600">Model routing</div>
+      <button class="ring-outer" type="button">Inspect host</button>
+      <div class="ring-inset">Appearance &amp; fonts</div>
+    </div>
+    <div class="popover">
+      <button class="menu-item" type="button"><span>Rename group</span><span>R</span></button>
+      <button class="menu-item" type="button"><span>Reset context</span><span></span></button>
+      <button class="menu-item" type="button" style="color:#c61623"><span>Archive</span><span>⌫</span></button>
+    </div>
+    <div class="toast">
+      <span class="dot"></span>
+      <div style="font-size:12px;line-height:16px"><div>MCP configuration saved</div><div style="color:#6e6e6e">Reloaded tools from ~/.eta/mcp.json</div></div>
+    </div>
+  </div>
+</template>
+
+<template id="motion" data-name="Motion · context ring settle, compaction sweep and menu reveal" data-w="540">
+  <style>
+    :host { display: block; position: relative; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 28px 28px 44px; display: grid; grid-template-columns: auto 1fr; gap: 20px 28px; align-items: center; }
+    .ring-box { position: relative; width: 56px; height: 56px; display: grid; place-items: center; }
+    .ring-svg { transform: rotate(-90deg); }
+    .arc { transition: stroke-dashoffset 600ms var(--taste-ease), opacity 160ms linear; }
+    .sweep { opacity: 0; transition: opacity 160ms linear; transform-origin: 24px 24px; }
+    .compacting .arc { opacity: 0.35; }
+    .compacting .sweep { opacity: 1; animation: spin 1600ms linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .face-center { position: absolute; width: 22px; height: 22px; background: #e67e58; display: flex; align-items: center; justify-content: center; }
+    .menu-demo { border: 1px solid var(--taste-line); background: var(--taste-ground); box-shadow: 0 8px 24px #0000001f; padding: 6px 10px; font-size: 12px; transform-origin: top left; opacity: 0; transform: scale(0.96); transition: opacity 240ms var(--taste-ease), transform 240ms var(--taste-ease); }
+    .menu-demo.open { opacity: 1; transform: scale(1); }
+    .status-copy { display: grid; gap: 6px; }
+    .pause { position: absolute; right: 16px; bottom: 12px; height: 24px; padding: 0 8px; border: 1px solid var(--taste-line-strong); background: var(--taste-ground); font: 400 11px/1 var(--taste-sans); color: var(--taste-ink); cursor: pointer; }
+    .pause:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) {
+      .arc, .sweep, .menu-demo { transition: none; animation: none; }
+      .menu-demo { opacity: 1; transform: none; }
+    }
+  </style>
+  <div class="wrap">
+    <div class="ring-box">
+      <svg class="ring-svg" width="48" height="48" viewBox="0 0 48 48" aria-hidden="true">
+        <circle cx="24" cy="24" r="20" fill="none" stroke="#e5e5e5" stroke-width="3"/>
+        <circle class="arc" cx="24" cy="24" r="20" fill="none" stroke="#006cb5" stroke-width="3" stroke-dasharray="125.66" stroke-dashoffset="48"/>
+        <circle class="sweep" cx="24" cy="24" r="20" fill="none" stroke="#006cb5" stroke-width="3" stroke-dasharray="31.4 94.26"/>
+      </svg>
+      <div class="face-center">
+        <svg width="14" height="8" viewBox="0 0 14 8" aria-hidden="true"><rect x="3" y="1" width="2" height="5" fill="#111"/><rect x="9" y="1" width="2" height="5" fill="#111"/></svg>
+      </div>
+    </div>
+    <div class="status-copy">
+      <div class="state-text" style="font-size:12px;font-weight:600">Context arc settled</div>
+      <div class="menu-demo open">Actions · Open · Copy · Archive</div>
+    </div>
+  </div>
+  <button class="pause" type="button">Pause</button>
+</template>
+<script>
+  taste.setup('motion', (root) => {
+    const ringBox = root.querySelector('.ring-box')
+    const arc = root.querySelector('.arc')
+    const menu = root.querySelector('.menu-demo')
+    const label = root.querySelector('.state-text')
+    const btn = root.querySelector('.pause')
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { btn.hidden = true; return }
+    let step = 0, paused = false
+    const tick = () => {
+      if (paused) return
+      step = (step + 1) % 3
+      if (step === 0) {
+        ringBox.classList.remove('compacting')
+        arc.style.strokeDashoffset = '48'
+        menu.classList.add('open')
+        label.textContent = 'Context arc settled'
+      } else if (step === 1) {
+        ringBox.classList.add('compacting')
+        menu.classList.remove('open')
+        label.textContent = 'Compacting session context...'
+      } else {
+        ringBox.classList.remove('compacting')
+        arc.style.strokeDashoffset = '82'
+        menu.classList.add('open')
+        label.textContent = 'Compacted · context freed'
+      }
+    }
+    const id = setInterval(tick, 1800)
+    btn.addEventListener('click', () => { paused = !paused; btn.textContent = paused ? 'Play' : 'Pause' })
+    return () => clearInterval(id)
+  })
+</script>
+
+<template id="application" data-name="Application · webhook delivery log modal (new element)" data-w="600">
+  <style>
+    :host { display: block; background: var(--taste-surface); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .backdrop { padding: 28px; background: #0000001e; display: grid; place-items: center; }
+    .modal { width: 100%; background: var(--taste-ground); border: 1px solid var(--taste-line); box-shadow: 0 8px 24px #0000001f; }
+    .m-head { height: 40px; padding: 0 8px 0 16px; background: var(--taste-surface); border-bottom: 1px solid var(--taste-line); display: flex; align-items: center; justify-content: space-between; }
+    .m-title { font-size: 14px; font-weight: 600; }
+    .close { width: 28px; height: 28px; border: 0; background: transparent; color: var(--taste-ink-soft); font-size: 15px; cursor: pointer; }
+    .close:hover { background: var(--taste-selected); color: var(--taste-ink); }
+    .close:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    .toolbar { padding: 12px 16px; border-bottom: 1px solid var(--taste-line); display: flex; align-items: center; gap: 12px; }
+    .filter { flex: 1; height: 28px; padding: 0 8px; border: 1px solid var(--taste-line-strong); border-radius: 0; font: 400 12px/16px var(--taste-sans); color: var(--taste-ink); background: var(--taste-ground); }
+    .filter:focus { outline: none; border-color: var(--taste-ink); }
+    .filter:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; background: none; border: 0; color: var(--taste-ink); font-family: var(--taste-sans); cursor: pointer; padding: 2px; }
+    .chk:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    .sq { width: 14px; height: 14px; border: 1px solid var(--taste-line-strong); display: inline-flex; align-items: center; justify-content: center; background: var(--taste-ground); }
+    .sq.on { background: var(--taste-accent); color: #ffffff; }
+    .cap { padding: 8px 16px; font-size: 10px; line-height: 14px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--taste-ink-soft); border-bottom: 1px solid var(--taste-line); background: var(--taste-surface); }
+    .d-row { padding: 10px 16px; border-bottom: 1px solid var(--taste-line); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .d-row:hover { background: var(--taste-selected); }
+    .d-row.hidden { display: none; }
+    .badge { padding: 2px 6px; border: 1px solid; font-size: 11px; line-height: 14px; flex-shrink: 0; }
+    .ok { background: #e8f2eb; border-color: #008035; color: #008035; }
+    .fail { background: #fce9eb; border-color: #c61623; color: #c61623; }
+    .m-foot { padding: 12px 16px; display: flex; justify-content: flex-end; gap: 8px; }
+    .btn-sec { height: 28px; padding: 0 10px; border: 1px solid var(--taste-line-strong); background: var(--taste-ground); color: var(--taste-ink); font: 400 12px/1 var(--taste-sans); cursor: pointer; }
+    .btn-sec:hover { background: var(--taste-selected); }
+    .btn-sec:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    .btn-pri { height: 28px; padding: 0 10px; border: 1px solid var(--taste-accent); background: var(--taste-accent); color: #ffffff; font: 400 12px/1 var(--taste-sans); cursor: pointer; }
+    .btn-pri:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+  </style>
+  <div class="backdrop">
+    <div class="modal">
+      <div class="m-head"><span class="m-title">Webhook Delivery Inspector</span><button class="close" type="button" aria-label="Close">×</button></div>
+      <div class="toolbar">
+        <input class="filter" type="text" placeholder="Filter delivery id or route..." aria-label="Filter deliveries">
+        <button class="chk" type="button" aria-pressed="false"><span class="sq"></span><span>Failed only</span></button>
+      </div>
+      <div class="cap">Recent deliveries · 3 events</div>
+      <div class="d-row" data-status="fail">
+        <div><div style="font-size:13px">POST /hooks/task-finished</div><div style="font-size:11px;color:#6e6e6e">dlv_9f2a · 14:02:18 · 312 ms</div></div>
+        <span class="badge fail">502 ERR</span>
+      </div>
+      <div class="d-row" data-status="ok">
+        <div><div style="font-size:13px">POST /hooks/ci-status</div><div style="font-size:11px;color:#6e6e6e">dlv_9f29 · 13:58:04 · 41 ms</div></div>
+        <span class="badge ok">200 OK</span>
+      </div>
+      <div class="d-row" data-status="ok">
+        <div><div style="font-size:13px">POST /hooks/review-ready</div><div style="font-size:11px;color:#6e6e6e">dlv_9f24 · 13:41:50 · 38 ms</div></div>
+        <span class="badge ok">200 OK</span>
+      </div>
+      <div class="m-foot">
+        <button class="btn-sec" type="button">Close</button>
+        <button class="btn-pri" type="button">Replay failed</button>
+      </div>
+    </div>
+  </div>
+</template>
+<script>
+  taste.setup('application', (root) => {
+    const chk = root.querySelector('.chk')
+    const sq = root.querySelector('.sq')
+    const rows = [...root.querySelectorAll('.d-row')]
+    const filter = root.querySelector('.filter')
+    let failedOnly = false
+    const sync = () => {
+      const q = filter.value.trim().toLowerCase()
+      for (const r of rows) {
+        const matchFail = !failedOnly || r.dataset.status === 'fail'
+        const matchText = !q || r.textContent.toLowerCase().includes(q)
+        r.classList.toggle('hidden', !(matchFail && matchText))
+      }
+    }
+    chk.addEventListener('click', () => {
+      failedOnly = !failedOnly
+      sq.classList.toggle('on', failedOnly)
+      sq.textContent = failedOnly ? '✓' : ''
+      chk.setAttribute('aria-pressed', String(failedOnly))
+      sync()
+    })
+    filter.addEventListener('input', sync)
+  })
+</script>
+</body>
+</html>
