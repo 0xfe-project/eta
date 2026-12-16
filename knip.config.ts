@@ -34,6 +34,7 @@ export default {
     // Run by the upgrade workflows, and `drive.ts` starts the servers as files.
     ".": {
       entry: [
+        ".agents/skills/*/scripts/*.ts",
         "scripts/upgrade-e2e/*.ts",
         "scripts/nsh-host-bootstrap.ts",
         "scripts/host-launcher/test/*.test.ts",
