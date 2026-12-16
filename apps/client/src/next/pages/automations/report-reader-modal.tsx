@@ -1,4 +1,5 @@
 import type {
+  BriefView,
   RoutineInfo,
   RoutineResults,
   RoutineSummary,
@@ -54,10 +55,17 @@ import {
   NextText,
   SegControl,
 } from "../../ui";
-import { AutoButton, AutoIconButton, StatusPill } from "./automations-controls";
+import {
+  AutoButton,
+  AutoIconButton,
+  StatusPill,
+  TogglePill,
+} from "./automations-controls";
 
 // design-value: concept v73 .modal-reading is 880px wide, 80vh tall (max 86vh)
 const readingModalWidth = 880;
+// design-value: the brief dialog reads narrower than the report itself
+const briefModalWidth = 640;
 // design-value: concept v73 .report-doc padding is 18px 22px
 const reportDocPadY = 18;
 const reportDocPadX = 22;
@@ -70,6 +78,9 @@ export function ReportReaderModal(props: {
   canRetry?: boolean;
   retrying?: boolean;
   onRetry?: () => void;
+  /** Whether the connection may pause / resume the routine from here. */
+  canToggle?: boolean;
+  onToggle?: () => void;
   onEdit?: () => void;
   onClose: () => void;
 }) {
@@ -85,12 +96,15 @@ export function ReportReaderModal(props: {
   const feedback = signal("");
   const sendingFeedback = signal(false);
   const feedbackError = signal("");
+  const readingBrief = signal(false);
 
   const liveInfo = () =>
     host.section<RoutineInfo>(target(), "info") ?? props.routine;
   const isRevising = () => Boolean(liveInfo().revising);
   const canFeedbackOp = () =>
     host.can("routines.feedback") || host.state().ops.length === 0;
+  const briefs = () => host.list<BriefView>(target(), "briefs");
+  const currentBrief = () => briefs()[0];
 
   const fullRuns = () => host.list<RunView>(target(), "runs");
   const runs = (): RunView[] => {
@@ -197,24 +211,44 @@ export function ReportReaderModal(props: {
       width={readingModalWidth}
       headerLeading={<CaptainBloomAvatar size={avatar.md} />}
       headerActions={
-        props.onEdit ? (
-          <View style={{ ...row, gap: space[4] }}>
-            <If when={props.routine.trigger?.provider === "webhook"}>
-              <AutoButton
-                testID="next-auto-report-webhook-btn"
-                label="Webhook"
-                icon="lock"
-                variant="secondary"
-                compact
-                onPress={() => props.onEdit?.()}
-              />
+        props.onEdit || props.onToggle ? (
+          <View style={{ ...row, gap: space[8], alignItems: "center" }}>
+            <If when={props.onToggle}>
+              <View style={{ ...row, gap: space[4], alignItems: "center" }}>
+                <NextText variant="caption" tone="muted">
+                  {liveInfo().enabled ? uiText("pause") : uiText("resume")}
+                </NextText>
+                <TogglePill
+                  testID="next-auto-report-toggle"
+                  on={liveInfo().enabled}
+                  disabled={!props.canToggle}
+                  label={
+                    liveInfo().enabled ? uiText("pause") : uiText("resume")
+                  }
+                  onToggle={() => props.onToggle?.()}
+                />
+              </View>
             </If>
-            <AutoIconButton
-              testID="next-auto-report-settings-btn"
-              icon="settings"
-              label={uiText("autoRuleSettings")}
-              onPress={() => props.onEdit?.()}
-            />
+            <If when={props.onEdit}>
+              <View style={{ ...row, gap: space[4] }}>
+                <If when={props.routine.trigger?.provider === "webhook"}>
+                  <AutoButton
+                    testID="next-auto-report-webhook-btn"
+                    label="Webhook"
+                    icon="lock"
+                    variant="secondary"
+                    compact
+                    onPress={() => props.onEdit?.()}
+                  />
+                </If>
+                <AutoIconButton
+                  testID="next-auto-report-settings-btn"
+                  icon="settings"
+                  label={uiText("autoRuleSettings")}
+                  onPress={() => props.onEdit?.()}
+                />
+              </View>
+            </If>
           </View>
         ) : undefined
       }
@@ -227,6 +261,49 @@ export function ReportReaderModal(props: {
       onClose={props.onClose}
     >
       <View style={{ gap: space[16], paddingTop: space[4] }}>
+        <If when={currentBrief()}>
+          {(brief) => (
+            <View
+              testID="next-auto-brief-header"
+              style={{
+                ...row,
+                gap: space[8],
+                alignItems: "center",
+                paddingVertical: space[4],
+                paddingHorizontal: space[12],
+                borderRadius: radius.lg,
+                backgroundColor: c().canvas,
+                borderWidth: border.hair,
+                borderColor: c().border,
+              }}
+            >
+              <NextText
+                variant="caption"
+                tone="mutedInk"
+                weight={weight.strong}
+                mono
+              >
+                {uiText("briefV", { value1: brief().version })}
+              </NextText>
+              <NextText
+                variant="caption"
+                tone="muted"
+                lines={1}
+                style={{ flex: 1, minWidth: 0 }}
+              >
+                {brief().text}
+              </NextText>
+              <AutoButton
+                testID="next-auto-brief-read-btn"
+                label={uiText("readBrief")}
+                variant="quiet"
+                compact
+                onPress={() => readingBrief.set(true)}
+              />
+            </View>
+          )}
+        </If>
+
         <If when={runs().length > 0}>
           <Scroll horizontal scrollbar={false}>
             <SegControl
@@ -521,6 +598,24 @@ export function ReportReaderModal(props: {
               />
             </View>
           </View>
+        </If>
+
+        <If when={readingBrief() ? currentBrief() : undefined}>
+          {(brief) => (
+            <Modal
+              testID="next-auto-brief-modal"
+              title={uiText("routineBrief")}
+              subtitle={uiText("briefV", { value1: brief().version })}
+              subtitleMono
+              width={briefModalWidth}
+              onClose={() => readingBrief.set(false)}
+            >
+              <NextMarkdown
+                text={{ text: brief().text, mentions: agentMentions() }}
+                label={uiText("routineBrief")}
+              />
+            </Modal>
+          )}
         </If>
       </View>
     </Modal>

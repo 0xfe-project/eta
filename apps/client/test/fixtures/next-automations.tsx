@@ -8,7 +8,7 @@ import type {
   TriggerCatalogItem,
   WebhookTriggerInfo,
 } from "@eta/client-contracts";
-import { mount } from "nsh";
+import { mount, signal, View } from "nsh";
 import { AutomationsPage } from "../../src/next/pages/automations";
 import { createHost, Host } from "../../src/services/host";
 import { palette, Palette } from "../../src/shared/theme";
@@ -123,6 +123,36 @@ const initialRoutines: RoutineSummary[] = [
     updatedAt: now - 2 * hour,
     runs: [],
   },
+  {
+    id: "r5",
+    name: "发布目录监听",
+    schedule: null,
+    trigger: {
+      provider: "file-watch",
+      source: "folder",
+      trigger: "changed",
+      accountId: null,
+      config: { paths: ["/srv/release"] },
+      instanceId: "ti-fw-5",
+      mode: "poll",
+      pollingIntervalMinutes: 5,
+      fallbackReason: "webhook 不可用，已回退轮询",
+      status: "error",
+      lastError: "权限被拒绝，无法监听该目录",
+      lastEventAt: now - 2 * hour,
+      lastCheckedAt: now - 30 * 60_000,
+      watchedCount: 3,
+    },
+    timezone: "Asia/Shanghai",
+    enabled: true,
+    nextRunAt: null,
+    revising: false,
+    unseenReports: 0,
+    unseenFailures: 0,
+    createdAt: now - 2 * day,
+    updatedAt: now - 30 * 60_000,
+    runs: [],
+  },
 ];
 
 const detailedRuns: Record<string, RunView[]> = {
@@ -229,6 +259,7 @@ const catalogTriggers: TriggerCatalogItem[] = [
 
 function Fixture() {
   const host = createHost();
+  const jumped = signal("");
   let routinesList = [...initialRoutines];
   const runsMap: Record<string, RunView[]> = Object.fromEntries(
     Object.entries(detailedRuns).map(([k, list]) => [
@@ -435,7 +466,10 @@ function Fixture() {
       } as T;
     }
     if (action === "triggers") {
-      return { triggers: catalogTriggers, providers: [] } as T;
+      return {
+        triggers: catalogTriggers,
+        providers: [{ provider: "github", status: "needs_key" }],
+      } as T;
     }
     if (action === "feedback") {
       const { routineId, runId, text } = args as RoutineArgs["feedback"];
@@ -493,7 +527,11 @@ function Fixture() {
   return (
     <Host.Provider value={host}>
       <Palette.Provider value={c}>
-        <AutomationsPage />
+        <AutomationsPage
+          onOpenPlugins={() => jumped.set("plugins")}
+          onOpenPluginSettings={() => jumped.set("settings")}
+        />
+        <View testID="next-auto-fixture-jump">{jumped()}</View>
       </Palette.Provider>
     </Host.Provider>
   );

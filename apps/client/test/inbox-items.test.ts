@@ -164,13 +164,22 @@ test("buildInboxItems aggregates 5 variants, counts groups, and preserves in-pla
   expect(countInboxGroups(items)).toEqual({
     all: 5,
     question: 1,
+    proposal: 1,
     task: 2,
-    other: 2,
+    routine: 1,
   });
 
   expect(filterInboxItems(items, "task").map((it) => it.id)).toEqual([
     "t:t-review",
     "t:t-blocked",
+  ]);
+
+  // Proposals and routine reports each get their own filter tier (v58 row 55)
+  expect(filterInboxItems(items, "proposal").map((it) => it.id)).toEqual([
+    "p:op-1",
+  ]);
+  expect(filterInboxItems(items, "routine").map((it) => it.id)).toEqual([
+    "r:rout-1",
   ]);
 
   // Simulate resolving index 2 ("t:t-blocked") -> selection stays at index 2 ("r:rout-1")

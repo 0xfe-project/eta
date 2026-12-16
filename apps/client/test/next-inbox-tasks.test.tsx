@@ -136,3 +136,34 @@ test("NextTasksPage supports List/Board switching, Display Options, Detail pane,
   await app.waitFor("id:next-create-deps-btn");
   await app.press("id:next-create-cancel");
 });
+
+test("Inbox filter splits proposals and routine reports into their own tiers", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "zh-CN",
+  });
+
+  await app.press("id:next-nav-pending");
+  await app.waitFor("id:next-inbox-page");
+
+  // Five tiers, each with its live count
+  await app.waitFor("id:next-inbox-filter");
+  expect(app.texts()).toContain("提案 1");
+  expect(app.texts()).toContain("例行报告 1");
+
+  // The proposal tier lists only the proposal row
+  await app.press("label:提案 1");
+  await app.waitFor("id:next-inbox-row-p:op-1");
+  await app.waitFor("id:next-inbox-row-t:task-810", { state: "gone" });
+
+  // The routine tier lists only the routine report row
+  await app.press("label:例行报告 1");
+  await app.waitFor("id:next-inbox-row-r:r-1");
+  await app.waitFor("id:next-inbox-row-p:op-1", { state: "gone" });
+
+  // Back to all
+  await app.press("label:全部 5");
+  await app.waitFor("id:next-inbox-row-t:task-810");
+  await app.waitFor("id:next-inbox-row-r:r-1");
+});

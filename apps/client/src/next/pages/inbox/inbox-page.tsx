@@ -8,7 +8,15 @@ import type {
   NextInboxItem,
   RoutineDeepLink,
 } from "../../../shared/inbox-items";
-import { computed, effect, keymap, signal, View, windowSize } from "nsh";
+import {
+  computed,
+  effect,
+  keymap,
+  Scroll,
+  signal,
+  View,
+  windowSize,
+} from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -420,35 +428,47 @@ export function NextInboxPage(props: {
               </View>
             </View>
 
-            <SegControl<InboxFilterGroup>
-              testID="next-inbox-filter"
-              value={filter()}
-              options={[
-                {
-                  value: "all",
-                  label: tabLabel(text("nextAll"), counts().all),
-                },
-                {
-                  value: "question",
-                  label: tabLabel(
-                    text("nextInboxQuestionTab"),
-                    counts().question,
-                  ),
-                },
-                {
-                  value: "task",
-                  label: tabLabel(text("nextInboxTaskTab"), counts().task),
-                },
-                {
-                  value: "other",
-                  label: tabLabel(text("nextInboxOtherTab"), counts().other),
-                },
-              ]}
-              onChange={(next) => {
-                filter.set(next);
-                selectedId.set("");
-              }}
-            />
+            <Scroll horizontal scrollbar={false}>
+              <SegControl<InboxFilterGroup>
+                testID="next-inbox-filter"
+                value={filter()}
+                options={[
+                  {
+                    value: "all",
+                    label: tabLabel(text("nextAll"), counts().all),
+                  },
+                  {
+                    value: "question",
+                    label: tabLabel(
+                      text("nextInboxQuestionTab"),
+                      counts().question,
+                    ),
+                  },
+                  {
+                    value: "proposal",
+                    label: tabLabel(
+                      text("nextInboxProposalTab"),
+                      counts().proposal,
+                    ),
+                  },
+                  {
+                    value: "task",
+                    label: tabLabel(text("nextInboxTaskTab"), counts().task),
+                  },
+                  {
+                    value: "routine",
+                    label: tabLabel(
+                      text("nextInboxRoutineTab"),
+                      counts().routine,
+                    ),
+                  },
+                ]}
+                onChange={(next) => {
+                  filter.set(next);
+                  selectedId.set("");
+                }}
+              />
+            </Scroll>
           </View>
 
           <NextScroll

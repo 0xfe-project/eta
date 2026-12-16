@@ -1622,9 +1622,7 @@ export function NextTaskDetailModal(props: {
                                     <NextText
                                       variant="caption"
                                       tone={
-                                        eff().status === "ok"
-                                          ? "muted"
-                                          : "red"
+                                        eff().status === "ok" ? "muted" : "red"
                                       }
                                       lines={2}
                                     >
@@ -1791,7 +1789,6 @@ export function NextTaskDetailModal(props: {
                             {uiText("dontWaitStartNow")}
                           </NextText>
                         </View>
-                        <View
                         <View
                           testID="next-modal-replace-wait"
                           role="button"

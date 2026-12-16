@@ -648,6 +648,8 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             <AutomationsPage
               initialTarget={routineTarget()}
               onConsumeTarget={() => routineTarget.set(undefined)}
+              onOpenPlugins={() => openPlugins()}
+              onOpenPluginSettings={() => openSettings("plugins")}
             />
           </If>
           <If when={page() === "plugins"}>

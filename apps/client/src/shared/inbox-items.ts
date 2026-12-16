@@ -21,7 +21,12 @@ import {
 } from "./routines/schedule";
 import { taskNeedsUserAttention } from "./task-facts";
 
-export type InboxFilterGroup = "all" | "question" | "task" | "other";
+export type InboxFilterGroup =
+  | "all"
+  | "question"
+  | "proposal"
+  | "task"
+  | "routine";
 
 type InboxVariant =
   | "question"
@@ -67,13 +72,13 @@ interface DraftInboxItem extends InboxItemBase {
 }
 
 interface ProposalInboxItem extends InboxItemBase {
-  group: "other";
+  group: "proposal";
   variant: "proposal";
   operation: CaptainOperationView;
 }
 
 interface RoutineInboxItem extends InboxItemBase {
-  group: "other";
+  group: "routine";
   variant: "routine";
   routine: RoutineSummary;
 }
@@ -212,7 +217,7 @@ export function buildInboxItems(sources: {
         : null;
     items.push({
       id: `p:${operation.id}`,
-      group: "other",
+      group: "proposal",
       variant: "proposal",
       timestamp: operation.updatedAt || operation.createdAt,
       agentId: null,
@@ -228,7 +233,7 @@ export function buildInboxItems(sources: {
     const latestRun = latestAttentionRun(routine);
     items.push({
       id: `r:${routine.id}`,
-      group: "other",
+      group: "routine",
       variant: "routine",
       timestamp:
         latestRun?.finishedAt ?? latestRun?.startedAt ?? routine.updatedAt,
@@ -244,7 +249,7 @@ export function buildInboxItems(sources: {
   return items;
 }
 
-/** Filters inbox items by category tab (`all`, `question`, `task`, `other`). */
+/** Filters inbox items by category tab (`all`, `question`, `proposal`, `task`, `routine`). */
 export function filterInboxItems(
   items: readonly NextInboxItem[],
   filter: InboxFilterGroup,
@@ -253,15 +258,16 @@ export function filterInboxItems(
   return items.filter((item) => item.group === filter);
 }
 
-/** Counts inbox items per filter group (`all`, `question`, `task`, `other`). */
+/** Counts inbox items per filter group (`all`, `question`, `proposal`, `task`, `routine`). */
 export function countInboxGroups(
   items: readonly NextInboxItem[],
 ): Record<InboxFilterGroup, number> {
   const counts: Record<InboxFilterGroup, number> = {
     all: items.length,
     question: 0,
+    proposal: 0,
     task: 0,
-    other: 0,
+    routine: 0,
   };
   for (const item of items) {
     counts[item.group] += 1;

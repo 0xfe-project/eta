@@ -62,9 +62,9 @@ test("Rule Create/Edit Modal creates, edits, toggles, deletes, and configures ev
     locale: "zh-CN",
   });
 
-  // Toggle r2 to paused
+  // Toggle r2 to paused (r1, r2, r5 are on duty; r2 leaves)
   await app.press("id:next-auto-toggle-r2");
-  await app.waitFor("text:1 运行中");
+  await app.waitFor("text:2 运行中");
 
   // Open Rule Create Modal
   await app.press("id:next-auto-new-btn");
@@ -126,4 +126,72 @@ test("Webhook routine editor manages secret reveal, custom secret, and credentia
   await app.press("id:next-auto-webhook-toggle-secret");
   await app.waitFor("text:whsec_rotated_9999");
   expect(app.texts()).toContain("whsec_rotated_9999");
+});
+
+test("Duty rows show next-run countdown and per-provider trigger observations", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "zh-CN",
+  });
+
+  // Scheduled row shows its next run ("in 6 hours")
+  await app.waitFor("id:next-auto-row-r1");
+  expect(app.texts()).toContain("下次 · 6 小时后");
+
+  // Event-triggered row shows its provider observation, fallback and last error
+  await app.waitFor("id:next-auto-row-r5");
+  await app.waitFor("id:next-auto-observation-r5");
+  expect(app.texts()).toContain("正在监听 3 个路径");
+  expect(app.texts()).toContain("最近事件 ·");
+  expect(app.texts()).toContain("已降级：webhook 不可用，已回退轮询");
+  expect(app.texts()).toContain("权限被拒绝，无法监听该目录");
+});
+
+test("Report reader toggles the routine and reads the brief in its own dialog", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "zh-CN",
+  });
+
+  await app.press("id:next-auto-attn-open-r1");
+  await app.waitFor("id:next-auto-report-modal");
+
+  // Brief version header with an inline preview and a dedicated reading dialog
+  await app.waitFor("id:next-auto-brief-header");
+  expect(app.texts()).toContain("要求 v1");
+  expect(app.texts()).toContain(
+    "每天早上 9 点检查所有打开的 PR 和 CI 状态，异常时汇报。",
+  );
+  await app.press("id:next-auto-brief-read-btn");
+  await app.waitFor("id:next-auto-brief-modal");
+  expect(app.texts()).toContain("定时任务说明");
+  await app.keyboard.press("Escape");
+  await app.waitFor("id:next-auto-brief-modal", { state: "gone" });
+
+  // Pause from inside the report: the row moves to the paused section
+  await app.press("id:next-auto-report-toggle");
+  await app.waitFor("text:2 运行中");
+  await app.press("label:Close");
+  await app.press("id:next-auto-paused-toggle");
+  await app.waitFor("text:每日 PR 与 CI 巡检");
+  expect(app.texts()).toContain("每日 PR 与 CI 巡检");
+});
+
+test("Rule editor warns about a trigger provider and opens the plugin settings", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "zh-CN",
+  });
+
+  await app.press("id:next-auto-new-btn");
+  await app.waitFor("id:next-auto-editor-modal");
+  // github is selected by default and the catalog reports it needs a key
+  await app.waitFor("id:next-auto-provider-warning-github");
+  expect(app.texts()).toContain("GitHub 需要配置 API 密钥");
+  expect(app.texts()).toContain("请前往「设置 → 插件」配置密钥，再回来刷新。");
+  await app.press("id:next-auto-provider-open-github");
+  await app.waitFor("text:settings");
 });

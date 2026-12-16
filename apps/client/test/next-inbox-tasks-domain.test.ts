@@ -238,5 +238,6 @@ test("shared/inbox-items aggregates all 5 real variants and filters by category"
   ]);
   expect(filterInboxItems(items, "question")).toHaveLength(1);
   expect(filterInboxItems(items, "task")).toHaveLength(2);
-  expect(filterInboxItems(items, "other")).toHaveLength(2);
+  expect(filterInboxItems(items, "proposal")).toHaveLength(1);
+  expect(filterInboxItems(items, "routine")).toHaveLength(1);
 });
