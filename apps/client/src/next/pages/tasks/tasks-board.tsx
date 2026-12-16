@@ -6,6 +6,7 @@ import type {
 } from "../../../shared/task-facts";
 import { Overlay, PanResponder, Scroll, signal, View } from "nsh";
 import { uiText, useText } from "../../../i18n";
+import { useHost } from "../../../services/host";
 import { taskExecutorId } from "../../../shared/chat-helpers";
 import {
   createDropZoneRegistry,
@@ -65,9 +66,26 @@ function BoardCard(props: {
     cancelled: boolean,
   ) => void;
 }) {
+  const host = useHost();
   const c = colors();
   const text = useText();
   const el = () => nextElevation(c());
+  const stuckEdges = () =>
+    (props.task.waitingOn ?? []).filter(
+      (edge) => edge.state === "cancelled" && edge.via === null,
+    );
+  async function startNow() {
+    const edges = stuckEdges();
+    if (!edges.length) return;
+    await host.action(async () => {
+      for (const edge of edges) {
+        await host.call("tasks", "removeDependency", {
+          taskId: props.task.id,
+          dependsOn: edge.taskId,
+        });
+      }
+    });
+  }
 
   const execId = () => taskExecutorId(props.task);
   const run = () => taskRunTag(props.task);
@@ -241,6 +259,60 @@ function BoardCard(props: {
           </NextText>
         </If>
       </View>
+
+      <If
+        when={
+          props.task.status === "blocked" &&
+          stuckEdges().length > 0 &&
+          !props.task.archivedAt
+        }
+      >
+        <View style={{ gap: space[4] }}>
+          <View
+            testID={`next-board-start-now-${props.task.id}`}
+            role="button"
+            accessibilityLabel={uiText("stopWaitingStartNow")}
+            onPress={() => {
+              suppressPress = true;
+              void startNow();
+            }}
+            hoverStyle={{ backgroundColor: c().selectedSoft }}
+            style={{
+              alignSelf: "flex-start",
+              paddingVertical: space[2],
+              paddingHorizontal: space[8],
+              borderRadius: radius.md,
+              backgroundColor: c().redFill,
+              cursor: "pointer",
+            }}
+          >
+            <NextText variant="caption" weight={weight.medium}>
+              {uiText("stopWaitingStartNow")}
+            </NextText>
+          </View>
+          <View
+            testID={`next-board-replace-wait-${props.task.id}`}
+            role="button"
+            accessibilityLabel={uiText("waitForAnother")}
+            onPress={() => {
+              suppressPress = true;
+              props.onSelect();
+            }}
+            hoverStyle={{ backgroundColor: c().selectedSoft }}
+            style={{
+              alignSelf: "flex-start",
+              paddingVertical: space[2],
+              paddingHorizontal: space[8],
+              borderRadius: radius.md,
+              cursor: "pointer",
+            }}
+          >
+            <NextText variant="caption" tone="mutedInk">
+              {uiText("waitForAnother")}
+            </NextText>
+          </View>
+        </View>
+      </If>
     </View>
   );
 }

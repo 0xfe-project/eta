@@ -107,6 +107,7 @@ export function NextTaskDetailModal(props: {
   const editingDesc = signal(false);
   const descDraft = signal("");
   const depPickerOpen = signal(false);
+  const replacingBlock = signal(false);
   const confirmDelete = signal(false);
   const returning = signal(false);
   const previewArtifact = signal<
@@ -176,14 +177,47 @@ export function NextTaskDetailModal(props: {
     );
   }
 
+  function directCancelledWaits() {
+    return (task()?.waitingOn ?? []).filter(
+      (edge) => edge.state === "cancelled" && edge.via === null,
+    );
+  }
+
+  async function clearCancelledWaits() {
+    const edges = directCancelledWaits();
+    if (!edges.length) return;
+    await host.action(async () => {
+      for (const edge of edges) {
+        await host.call("tasks", "removeDependency", {
+          taskId: props.taskId,
+          dependsOn: edge.taskId,
+        });
+      }
+    });
+  }
+
+  function openReplaceWait() {
+    replacingBlock.set(true);
+    depPickerOpen.set(true);
+  }
+
   async function addDependency(dependsOnId: string) {
+    const replace = replacingBlock();
+    replacingBlock.set(false);
     depPickerOpen.set(false);
-    await host.action(() =>
-      host.call("tasks", "addDependency", {
+    const edges = replace ? directCancelledWaits() : [];
+    await host.action(async () => {
+      await host.call("tasks", "addDependency", {
         taskId: props.taskId,
         dependsOn: dependsOnId,
-      }),
-    );
+      });
+      for (const edge of edges) {
+        await host.call("tasks", "removeDependency", {
+          taskId: props.taskId,
+          dependsOn: edge.taskId,
+        });
+      }
+    });
   }
 
   async function removeDependency(dependsOnId: string) {
@@ -280,6 +314,11 @@ export function NextTaskDetailModal(props: {
         const artifacts = () => detail()?.artifacts ?? [];
         const watch = () => detail()?.watchDetail ?? activeExternalWait(item());
         const blockError = () => taskBlockReason(item(), detail());
+        const stuckEdges = () =>
+          (item().waitingOn ?? []).filter(
+            (edge) => edge.state === "cancelled" && edge.via === null,
+          );
+        const canUnstick = () => stuckEdges().length > 0 && !item().archivedAt;
         const eligibleDeps = () => {
           const existing = new Set(dependsOn().map((d) => d.taskId));
           return host
@@ -913,7 +952,10 @@ export function NextTaskDetailModal(props: {
                     </NextText>
                     <NextPopover
                       open={depPickerOpen()}
-                      onOpenChange={depPickerOpen.set}
+                      onOpenChange={(open) => {
+                        depPickerOpen.set(open);
+                        if (!open) replacingBlock.set(false);
+                      }}
                       align="end"
                       popupStyle={{ padding: space[4], width: depPickerWidth }}
                       trigger={
@@ -1383,7 +1425,12 @@ export function NextTaskDetailModal(props: {
                 </If>
 
                 {/* Blocked Reason */}
-                <If when={item().status === "blocked" && blockError()}>
+                <If
+                  when={
+                    item().status === "blocked" &&
+                    (blockError() || canUnstick())
+                  }
+                >
                   <View style={{ gap: space[8] }}>
                     <NextText
                       variant="caption"
@@ -1399,6 +1446,70 @@ export function NextTaskDetailModal(props: {
                       compact
                       message={blockError()}
                     />
+                    <If when={canUnstick()}>
+                      <View style={{ gap: space[4] }}>
+                        <View
+                          testID="next-modal-start-despite-block"
+                          role="button"
+                          accessibilityLabel={uiText("dontWaitStartNow")}
+                          onPress={() => void clearCancelledWaits()}
+                          hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          style={{
+                            ...row,
+                            alignSelf: "flex-start",
+                            paddingVertical: space[4],
+                            paddingHorizontal: space[8],
+                            borderRadius: radius.md,
+                            backgroundColor: c().canvas,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <NextText variant="caption" weight={weight.medium}>
+                            {uiText("dontWaitStartNow")}
+                          </NextText>
+                        </View>
+                        <View
+                          testID="next-modal-replace-wait"
+                          role="button"
+                          accessibilityLabel={uiText("waitForAnotherTask")}
+                          onPress={openReplaceWait}
+                          hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          style={{
+                            ...row,
+                            alignSelf: "flex-start",
+                            paddingVertical: space[4],
+                            paddingHorizontal: space[8],
+                            borderRadius: radius.md,
+                            backgroundColor: c().canvas,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <NextText variant="caption" weight={weight.medium}>
+                            {uiText("waitForAnotherTask")}
+                          </NextText>
+                        </View>
+                        <View
+                          testID="next-modal-cancel-blocked"
+                          role="button"
+                          accessibilityLabel={uiText("cancelThisTask")}
+                          onPress={() => void updateStatus("cancelled")}
+                          hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          style={{
+                            ...row,
+                            alignSelf: "flex-start",
+                            paddingVertical: space[4],
+                            paddingHorizontal: space[8],
+                            borderRadius: radius.md,
+                            backgroundColor: c().canvas,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <NextText variant="caption" weight={weight.medium}>
+                            {uiText("cancelThisTask")}
+                          </NextText>
+                        </View>
+                      </View>
+                    </If>
                   </View>
                 </If>
 

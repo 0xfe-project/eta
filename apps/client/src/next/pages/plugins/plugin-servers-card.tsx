@@ -35,6 +35,7 @@ import {
   weight,
 } from "../../../shared/tokens";
 import { NextText, TonalCard } from "../../ui";
+import { NextPluginHeadersEditor } from "./headers-editor";
 
 const COLLAPSED_TOOLS = 5;
 
@@ -403,6 +404,21 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
             </View>
           </View>
         </View>
+      </If>
+
+      <If
+        when={
+          props.server.transport !== "stdio" &&
+          Array.isArray(props.item.headers) &&
+          Array.isArray(props.server.headers)
+        }
+      >
+        <NextPluginHeadersEditor
+          item={props.item}
+          server={props.server.name}
+          plainHttp={props.server.plainHttp}
+          declared={props.server.headers}
+        />
       </If>
 
       {/* Test result details */}
