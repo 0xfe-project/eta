@@ -173,12 +173,12 @@ test("narrow zh panel keeps quotes attached to long target titles and preserves 
 
   const spanSelector = `${artifactLabel} >> text:${longTitle}`;
   expect(app.spanStyle(spanSelector)).toMatchObject({
-    color: "#111111ff",
+    color: "#121214ff",
     underline: false,
   });
   await app.hover(spanSelector);
   expect(app.spanStyle(spanSelector)).toMatchObject({
-    color: "#006cb5ff",
+    color: "#0969daff",
     underline: true,
   });
 
