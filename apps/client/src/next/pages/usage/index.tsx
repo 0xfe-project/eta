@@ -198,6 +198,16 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
                   }}
                 >
                   <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+                    <NextSelect
+                      testID="next-usage-provider-select"
+                      popupTestID="next-usage-provider-popup"
+                      label={uiText("usageFilterProvider")}
+                      value={providerFilter()}
+                      options={providerOptions()}
+                      align="start"
+                      minWidth={providerSelectWidth}
+                      onChange={(next) => providerFilter.set(next || "all")}
+                    />
                     <If when={providerFilter() !== "all"}>
                       <View
                         testID="next-usage-active-provider-pill"
@@ -237,16 +247,6 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
                   </View>
 
                   <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
-                    <NextSelect
-                      testID="next-usage-provider-select"
-                      popupTestID="next-usage-provider-popup"
-                      label={uiText("usageFilterProvider")}
-                      value={providerFilter()}
-                      options={providerOptions()}
-                      align="end"
-                      minWidth={providerSelectWidth}
-                      onChange={(next) => providerFilter.set(next || "all")}
-                    />
                     <SegControl
                       testID="next-usage-range-seg"
                       value={activeWindow()}
