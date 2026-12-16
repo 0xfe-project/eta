@@ -37,7 +37,7 @@ on:
   workflow_call:
 
 env:
-  trigger_pattern: ^(\.github/(workflows/host-upgrade-e2e\.yml|actions/setup-nsh/)|apps/daemon/src/(service|swap|windows-)|apps/eta/src/(stop\.ts|upgrade/)|apps/client/src/(pages/settings/updates/|pages/connection/host-restart|services/upgrade-watch|i18n/messages/updates)|apps/eta/scripts/(build-host|embed)\.ts|apps/eta/src/(resources\.ts|web/)|scripts/(nsh-client|upgrade-e2e/))
+  trigger_pattern: ^(\.github/(workflows/host-upgrade-e2e\.yml|actions/setup-nsh/)|apps/daemon/src/(service|swap|windows-)|apps/eta/src/(stop\.ts|upgrade/)|apps/client/(nsh\.(json|lock)|src/(pages/settings/updates/|pages/connection/host-restart|services/upgrade-watch|i18n/messages/updates))|apps/eta/scripts/(build-host|embed)\.ts|apps/eta/src/(resources\.ts|web/)|scripts/(client-icons\.ts|nsh-client|nsh-web-caret|upgrade-e2e/))
 
 # A newer push to the same pull request, or a newer merge to main, makes the older run's answer
 # moot, and its macOS and Windows legs take over ten minutes. Runs started by hand or Nightly

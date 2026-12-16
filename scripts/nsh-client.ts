@@ -25,6 +25,7 @@ import {
   resolveNshClientArgs,
   seedHarmonyosRunnerCargoLock,
 } from "./nsh-client-args";
+import { prepareWebTextEngine } from "./nsh-web-caret";
 
 const root = resolve(import.meta.dir, "..");
 const cwd = join(root, "apps", "client");
@@ -87,8 +88,8 @@ async function run(
   }
 }
 
-const packaging =
-  args[0] === "package" && !args.includes("--help") && !args.includes("-h");
+const help = args.includes("--help") || args.includes("-h");
+const packaging = args[0] === "package" && !help;
 const target = option("--target");
 const format = option("--format");
 const desktopTarget =
@@ -157,8 +158,7 @@ const updateEnabled = (desktop || android) && !!(updateUrl || updateKey);
 const manifest =
   args[0] === "update-manifest" &&
   !option("--entry") &&
-  !args.includes("--help") &&
-  !args.includes("-h") &&
+  !help &&
   !!(updateUrl || updateKey);
 let staging: string | undefined;
 let harmonyosRunnerLock: string | undefined;
@@ -353,7 +353,15 @@ try {
       }),
     );
   }
-  await run(nsh, command);
+  if (target === "web" && !help) {
+    if (args.includes("--shared-runtime"))
+      throw new Error(
+        "Eta's Web client requires its linked runtime; omit --shared-runtime",
+      );
+    await run(nsh, command, cwd, prepareWebTextEngine(cwd, nsh));
+  } else {
+    await run(nsh, command);
+  }
   if (harmonyos && harmonyosRunnerLock && existsSync(harmonyosRunnerLock)) {
     assertUniqueHarmonyosCargoCrates(
       await Bun.file(harmonyosRunnerLock).text(),
