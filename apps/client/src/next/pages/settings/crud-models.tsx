@@ -899,6 +899,7 @@ export function ModelServicesSection() {
                   <SetButton
                     label={uiText("sourceApiKeyClear")}
                     tone="quiet"
+                    size="sm"
                     onPress={() => {
                       clearSavedKey.set(true);
                       apiKey.set("");
@@ -933,6 +934,7 @@ export function ModelServicesSection() {
                   label={lang() === "zh" ? "自动探测模型" : "Discover Models"}
                   icon="refresh"
                   tone="quiet"
+                  size="sm"
                   busy={discovering()}
                   disabled={busy() || discovering()}
                   onPress={() => void refreshOrDiscoverModels()}

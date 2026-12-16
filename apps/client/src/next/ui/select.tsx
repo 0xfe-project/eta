@@ -1,9 +1,17 @@
 import { signal, View } from "nsh";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
-import { control, opacity, radius, space, weight } from "../../shared/tokens";
+import {
+  control,
+  icon,
+  opacity,
+  radius,
+  space,
+  weight,
+} from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
 import { NextPopover } from "./popover";
 import { NextScroll } from "./scroll";
+import { NextSpinner } from "./spinner";
 import { NextText } from "./text";
 
 const defaultSelectMinWidth = 148;
@@ -20,6 +28,7 @@ export interface NextSelectOption<T extends string = string> {
  * Floating select control built on `NextPopover` (`nsh/base` `Popover`).
  * Renders its option list in a portaled, scrollable popup so opening it never
  * shifts surrounding layout or gets clipped by parent scroll/overflow containers.
+ * `busy` is its loading state: disabled, with a spinner before the label, in the same box.
  */
 export function NextSelect<T extends string>(props: {
   label: string;
@@ -28,6 +37,7 @@ export function NextSelect<T extends string>(props: {
   onChange: (value: T) => void;
   placeholder?: string;
   disabled?: boolean;
+  busy?: boolean;
   fullWidth?: boolean;
   minWidth?: number;
   maxHeight?: number;
@@ -55,21 +65,22 @@ export function NextSelect<T extends string>(props: {
     return Math.min(cap, Math.max(control.touch, avail - space[8]));
   };
 
+  const inactive = () => Boolean(props.disabled || props.busy);
+
   const trigger = (
     <View
       testID={props.testID}
       role="button"
       accessibilityLabel={props.label}
       accessibilityState={{
-        expanded: !props.disabled && open(),
-        disabled: props.disabled,
+        expanded: !inactive() && open(),
+        disabled: inactive(),
+        ...(props.busy ? { busy: true } : {}),
       }}
       onLayout={({ bounds }) => {
         if (bounds.size.width > 0) triggerWidth.set(bounds.size.width);
       }}
-      hoverStyle={
-        props.disabled ? undefined : { backgroundColor: el().cardHover }
-      }
+      hoverStyle={inactive() ? undefined : { backgroundColor: el().cardHover }}
       focusVisibleStyle={focusRing(c())}
       style={{
         ...row,
@@ -82,10 +93,16 @@ export function NextSelect<T extends string>(props: {
           ? { width: "100%" }
           : { minWidth: props.minWidth ?? defaultSelectMinWidth }),
         ...el().cardStyle,
-        opacity: props.disabled ? opacity.disabled : 1,
-        cursor: props.disabled ? "default" : "pointer",
+        opacity: inactive() ? opacity.disabled : 1,
+        cursor: inactive() ? "default" : "pointer",
       }}
     >
+      <If when={props.busy}>
+        <NextSpinner
+          size={icon.sm}
+          testID={props.testID ? `${props.testID}-spinner` : undefined}
+        />
+      </If>
       <NextText
         variant="small"
         tone={isPlaceholder() ? "muted" : undefined}
@@ -94,21 +111,17 @@ export function NextSelect<T extends string>(props: {
       >
         {currentLabel()}
       </NextText>
-      <KubaiIcon
-        name="down"
-        sm
-        rotateDeg={!props.disabled && open() ? 180 : 0}
-      />
+      <KubaiIcon name="down" sm rotateDeg={!inactive() && open() ? 180 : 0} />
     </View>
   );
 
   return (
     <NextPopover
-      open={!props.disabled && open()}
+      open={!inactive() && open()}
       placement={props.placement ?? "bottom"}
       align={props.align ?? "start"}
       onOpenChange={(next) => {
-        if (props.disabled && next) return;
+        if (inactive() && next) return;
         open.set(next);
       }}
       onPosition={(event) => {
