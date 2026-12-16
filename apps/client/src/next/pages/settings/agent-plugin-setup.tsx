@@ -14,7 +14,7 @@ import {
   pluginConfigText,
   resolveFieldError,
 } from "../../../shared/plugins-logic";
-import { row } from "../../../shared/theme";
+import { colors, row } from "../../../shared/theme";
 import { space, weight } from "../../../shared/tokens";
 import { Modal, NextText } from "../../ui";
 import { NextPluginEnvEditor } from "../plugins/env-editor";
@@ -53,6 +53,7 @@ export function NextAgentPluginSetup(props: {
   onClose: () => void;
 }) {
   const host = useHost();
+  const c = colors();
   const isZh = () => formatLocale().startsWith("zh");
   const mode = pluginSetupModal(props.item);
   const drafts = signal<Record<string, PluginValue | null>>({});
@@ -247,7 +248,7 @@ export function NextAgentPluginSetup(props: {
                                   borderWidth: 1,
                                   borderColor: picked()
                                     ? "transparent"
-                                    : "rgba(128,128,128,0.4)", // design-value: a neutral chip border on either theme
+                                    : c().border,
                                 }}
                               >
                                 <NextText variant="caption">
