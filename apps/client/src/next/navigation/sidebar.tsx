@@ -521,9 +521,11 @@ function GroupChatRow(props: {
   onContextMenu?: (e: ContextMenuEvent) => void;
 }) {
   const c = colors();
+  const text = useText();
   const host = useHost();
   const hovered = signal(false);
   const el = () => nextElevation(c());
+  const preview = () => props.group.preview.trim();
   const seeds = () =>
     props.group.participants
       .slice(0, 3)
@@ -575,8 +577,13 @@ function GroupChatRow(props: {
         </If>
       </View>
       <View style={{ ...row, justifyContent: "space-between", gap: space[4] }}>
-        <NextText variant="caption" tone="muted" lines={1} style={{ flex: 1 }}>
-          {props.group.preview || " "}
+        <NextText
+          variant="caption"
+          tone={preview() ? "muted" : "faint"}
+          lines={1}
+          style={{ flex: 1 }}
+        >
+          {preview() || text("nextNoMessagesYet")}
         </NextText>
         <If
           when={props.group.unread > 0}
