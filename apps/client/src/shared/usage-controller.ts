@@ -184,6 +184,7 @@ export function useUsageController(options?: { defaultWindow?: UsageWindow }) {
     report,
     activeReport,
     loading,
+    subscriptionsLoading: subscriptionsQuery.isPending,
     error,
     subscriptions,
     refreshing: refreshMutation.isPending,

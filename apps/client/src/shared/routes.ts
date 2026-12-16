@@ -5,6 +5,7 @@ export type Page =
   | "tasks"
   | "routines"
   | "plugins"
+  | "market"
   | "usage"
   | "settings"
   | "captain"
@@ -22,6 +23,7 @@ const pages: Page[] = [
   "tasks",
   "routines",
   "plugins",
+  "market",
   "usage",
   "settings",
   "captain",

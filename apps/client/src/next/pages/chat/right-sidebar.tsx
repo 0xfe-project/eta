@@ -18,7 +18,14 @@ import type {
   RightTabId,
 } from "../../../shared/next-layout-order";
 import type { KubaiIconName } from "../../ui/kubai-icon";
-import { cleanup, Overlay, PanResponder, signal, View } from "nsh";
+import {
+  cleanup,
+  Overlay,
+  PanResponder,
+  reduceMotion,
+  signal,
+  View,
+} from "nsh";
 import { isAvailable as desktopAvailable, Menu } from "nsh/desktop";
 import { paneWidth } from "../../../app/pane-width";
 import { PaneHandle } from "../../../app/split-pane";
@@ -62,6 +69,10 @@ export type NextRightTab = RightTabId;
 const tabbarHeight = 44;
 // design-value: 5px horizontal drag threshold to distinguish tab drags from clicks
 const tabDragThreshold = 5;
+// design-value: segmented control sliding thumb & label fade timing (matches shared motion.open)
+const segSlideMs = 220;
+const segHoverMs = 120;
+const segEasing = "cubic-bezier(0.32, 0.72, 0, 1)" as const;
 
 function tabIcon(id: RightTabId): KubaiIconName {
   switch (id) {
@@ -106,6 +117,7 @@ function DraggableRightTab(props: {
   icon: KubaiIconName;
   label: string;
   active: boolean;
+  hasThumb: boolean;
   dragDimmed: boolean;
   onSelect: () => void;
   onContextMenu: (e: ContextMenuEvent) => void;
@@ -263,22 +275,34 @@ function DraggableRightTab(props: {
         props.onSelect();
       }}
       onContextMenu={props.onContextMenu}
-      hoverStyle={props.active ? undefined : { backgroundColor: c().selected }}
+      hoverStyle={
+        props.active
+          ? undefined
+          : { backgroundColor: el().isDark ? el().cardHover : c().selected }
+      }
       focusVisibleStyle={focusRing(c(), "inset")}
       style={{
         ...row,
+        position: "relative",
+        zIndex: 1,
         justifyContent: "center",
         flexShrink: 0,
         width: props.active ? undefined : control.md,
         height: control.md,
         gap: space[4],
-        paddingHorizontal: props.active ? space[12] : 0,
-        borderRadius: props.active ? radius.lg : radius.md,
+        paddingHorizontal: props.active ? space[8] : 0,
+        borderRadius: radius.md,
         ...(props.active
-          ? el().cardStyle
+          ? props.hasThumb
+            ? { backgroundColor: "transparent" }
+            : el().cardStyle
+          : { backgroundColor: "transparent" }),
+        ...(reduceMotion()
+          ? {}
           : {
-              ...el().cardGhostStyle,
-              backgroundColor: c().selectedSoft,
+              transitionProperty: "backgroundColor",
+              transitionDuration: segHoverMs,
+              transitionTimingFunction: "ease-out",
             }),
         opacity: props.dragDimmed ? opacity.disabled : undefined,
         cursor: "pointer",
@@ -332,6 +356,18 @@ export function NextRightSidebar(props: {
     disabled: boolean;
   } | null>(null);
   const tabFrames = new Map<RightTabId, Bounds>();
+  const frameRev = signal(0);
+  const thumbAnimated = signal(false);
+
+  const activeFrame = (): Bounds | null => {
+    frameRev();
+    return tabFrames.get(props.tab) ?? null;
+  };
+
+  function selectTab(next: RightTabId) {
+    if (next === props.tab) return;
+    props.onTabChange(next);
+  }
 
   const dockedTaskOpen = () =>
     props.tab === "tasks" && Boolean(props.dockedTaskId);
@@ -443,6 +479,7 @@ export function NextRightSidebar(props: {
         <View
           style={{
             ...row,
+            justifyContent: "space-between",
             height: tabbarHeight,
             paddingHorizontal: space[12],
             gap: space[4],
@@ -454,12 +491,41 @@ export function NextRightSidebar(props: {
             style={{
               position: "relative",
               ...row,
-              flex: 1,
               minWidth: 0,
-              justifyContent: "flex-start",
-              gap: space[4],
+              padding: space[2],
+              gap: space[2],
+              borderRadius: radius.lg,
+              backgroundColor: el().isDark ? el().canvas : c().selectedSoft,
+              borderWidth: el().isDark ? border.hair : 0,
+              borderColor: el().isDark ? el().surfaceBorder : undefined,
             }}
           >
+            <If when={dragState() ? null : activeFrame()}>
+              {(frame) => (
+                <View
+                  testID="next-rtab-thumb"
+                  style={{
+                    position: "absolute",
+                    pointerEvents: "none",
+                    left: 0,
+                    top: frame().origin.y,
+                    height: frame().size.height,
+                    width: frame().size.width,
+                    borderRadius: radius.md,
+                    zIndex: 0,
+                    ...el().cardStyle,
+                    transform: [{ translateX: frame().origin.x }],
+                    ...(thumbAnimated() && !reduceMotion()
+                      ? {
+                          transitionProperty: "transform, width",
+                          transitionDuration: segSlideMs,
+                          transitionTimingFunction: segEasing,
+                        }
+                      : {}),
+                  }}
+                />
+              )}
+            </If>
             <Each of={tabs()} key={(t) => t.id}>
               {(tab) => (
                 <DraggableRightTab
@@ -467,14 +533,28 @@ export function NextRightSidebar(props: {
                   icon={tab().icon}
                   label={tab().label}
                   active={props.tab === tab().id}
+                  hasThumb={Boolean(activeFrame() && !dragState())}
                   dragDimmed={dragState()?.id === tab().id}
-                  onSelect={() => props.onTabChange(tab().id)}
+                  onSelect={() => selectTab(tab().id)}
                   onContextMenu={handleTabContextMenu}
                   onFrameLayout={(id, bounds) => {
+                    const prev = tabFrames.get(id);
+                    if (
+                      prev &&
+                      Math.abs(prev.origin.x - bounds.origin.x) < 0.25 &&
+                      Math.abs(prev.size.width - bounds.size.width) < 0.25
+                    ) {
+                      return;
+                    }
                     tabFrames.set(id, bounds);
+                    frameRev.set(frameRev() + 1);
+                    if (!thumbAnimated() && id === props.tab) {
+                      setTimeout(() => thumbAnimated.set(true), 0);
+                    }
                   }}
                   onFrameRemove={(id) => {
                     tabFrames.delete(id);
+                    frameRev.set(frameRev() + 1);
                   }}
                   getStartFrame={(id) => tabFrames.get(id) ?? null}
                   onDragStart={() => {

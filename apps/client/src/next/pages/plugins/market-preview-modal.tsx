@@ -10,8 +10,6 @@ import {
 import { openUrl, View } from "nsh";
 import { formatLocale, uiText } from "../../../i18n";
 import {
-  avatarFill,
-  avatarInitial,
   composioAuthHelp,
   composioAuthLabel,
   marketEntryMarker,
@@ -31,6 +29,7 @@ import {
   weight,
 } from "../../../shared/tokens";
 import { KubaiIcon, Modal, NextStatusBanner, NextText } from "../../ui";
+import { NextPluginLogo } from "./plugin-logo";
 
 // design-value: concept v73 MarketPreview modal is 600px wide with 38px logo
 const previewModalWidth = 600;
@@ -379,26 +378,29 @@ export function MarketPreviewModal(props: {
       <View style={{ gap: space[16] }}>
         {/* Identity row + Source Pill */}
         <View style={{ ...row, gap: space[12] }}>
-          <View
-            style={{
-              width: previewLogoSize,
-              height: previewLogoSize,
-              borderRadius: radius.lg,
-              ...nextElevation(c()).cardStyle,
-              alignItems: "center",
-              justifyContent: "center",
-              flexShrink: 0,
-            }}
-          >
-            <NextText
-              variant="body"
-              weight={weight.bold}
-              mono
-              style={{ color: avatarFill(name()) }}
-            >
-              {avatarInitial(name())}
-            </NextText>
-          </View>
+          <NextPluginLogo
+            name={name()}
+            size={previewLogoSize}
+            composio={
+              props.target.kind === "composio"
+                ? props.target.toolkit.slug
+                : null
+            }
+            homepage={
+              props.target.kind === "git" ? props.target.entry.homepage : null
+            }
+            repo={
+              props.target.kind === "git" &&
+              props.target.entry.repo !== "" &&
+              props.target.entry.unsupported === null
+                ? {
+                    repo: props.target.entry.repo,
+                    ref: props.target.entry.rev ?? "HEAD",
+                    path: props.target.entry.path,
+                  }
+                : null
+            }
+          />
           <View style={{ flex: 1, minWidth: 0, gap: space[4] }}>
             <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
               <View

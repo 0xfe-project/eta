@@ -523,9 +523,23 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           <If when={page() === "plugins"}>
             <View style={{ ...grow, backgroundColor: c().canvas }}>
               <PluginsPage
+                mode="local"
                 onSettings={() => openSettings("plugins")}
-                initialScene={pluginsIntent()?.scene}
+                onOpenMarket={() => navigate("market")}
                 initialPlugin={pluginsIntent()?.plugin}
+                onImportAgent={openPluginAgent}
+              />
+            </View>
+          </If>
+          <If when={page() === "market"}>
+            <View style={{ ...grow, backgroundColor: c().canvas }}>
+              <PluginsPage
+                mode="market"
+                onSettings={() => openSettings("plugins")}
+                onOpenInstalled={(name) => {
+                  pluginsIntent.set({ scene: "local", plugin: name });
+                  navigate("plugins");
+                }}
                 onImportAgent={openPluginAgent}
               />
             </View>
