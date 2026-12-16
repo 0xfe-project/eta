@@ -1,4 +1,5 @@
 import type {
+  EtaModelConfig,
   LlmAccounts,
   LlmConnection,
   LlmConnector,
@@ -41,7 +42,6 @@ import {
   buildProviderSavePayload,
   formatHeaderLines,
   parseHeaderLines,
-  parseModelsCsv,
   uniqueProviderId,
 } from "../../../shared/settings-builders";
 import { logoKey, useSourceLogos } from "../../../shared/source-logos";
@@ -127,7 +127,11 @@ export function ModelServicesSection() {
   const apiKey = signal("");
   const clearSavedKey = signal(false);
   const headersText = signal("");
-  const modelsText = signal("");
+  /** Enabled models of the draft, toggled per row; sent as-is on save. */
+  const modelsDraft = signal<EtaModelConfig[]>([]);
+  /** What the provider's catalog offers, from refresh/discover; the toggles list draws on it. */
+  const catalog = signal<EtaModelConfig[]>([]);
+  const modelQuery = signal("");
   const busy = signal(false);
   const discovering = signal(false);
   const refreshingSubs = signal(false);
@@ -156,8 +160,36 @@ export function ModelServicesSection() {
     apiKey.set("");
     clearSavedKey.set(false);
     headersText.set(formatHeaderLines(provider.headers));
-    modelsText.set(provider.models.map((m) => m.id).join(", "));
+    modelsDraft.set([...provider.models]);
+    catalog.set([]);
+    modelQuery.set("");
     editOpen.set(true);
+  }
+
+  /** The catalog plus whatever the draft enabled that the catalog does not list. */
+  const candidates = () => {
+    const found = new Map(catalog().map((model) => [model.id, model]));
+    for (const model of modelsDraft()) found.set(model.id, model);
+    return [...found.values()];
+  };
+  const shownModels = () => {
+    const needle = modelQuery().trim().toLowerCase();
+    return needle
+      ? candidates().filter((model) =>
+          `${model.name ?? ""} ${model.id}`.toLowerCase().includes(needle),
+        )
+      : candidates();
+  };
+  const modelEnabled = (id: string) =>
+    modelsDraft().some((model) => model.id === id);
+  function toggleModel(model: EtaModelConfig, enabled: boolean) {
+    modelsDraft.update((all) =>
+      enabled
+        ? all.some((entry) => entry.id === model.id)
+          ? all
+          : [...all, model]
+        : all.filter((entry) => entry.id !== model.id),
+    );
   }
 
   async function testConnection() {
@@ -222,7 +254,7 @@ export function ModelServicesSection() {
           { timeoutMs: DISCOVER_TIMEOUT_MS },
         );
         if (discovered.models.length > 0) {
-          modelsText.set(discovered.models.map((m) => m.id).join(", "));
+          catalog.set(discovered.models);
         }
       } else {
         const res = await host.call<ProviderRefreshResult>(
@@ -231,7 +263,7 @@ export function ModelServicesSection() {
           { id },
         );
         if (res.models.length > 0) {
-          modelsText.set(res.models.map((m) => m.id).join(", "));
+          catalog.set(res.models);
         }
       }
     } catch (cause) {
@@ -265,7 +297,7 @@ export function ModelServicesSection() {
         name(),
         providers().map((p) => p.id),
       );
-    const models = parseModelsCsv(modelsText(), current?.models ?? []);
+    const models = modelsDraft();
     const payload = buildProviderSavePayload(current, {
       id,
       name: name().trim(),
@@ -872,8 +904,8 @@ export function ModelServicesSection() {
             <SetFormField
               label={
                 lang() === "zh"
-                  ? "启用模型（逗号分隔）"
-                  : "Enabled Models (comma-separated)"
+                  ? `启用模型 · ${modelsDraft().length}`
+                  : `Enabled Models · ${modelsDraft().length}`
               }
               trailing={
                 <SetButton
@@ -888,14 +920,50 @@ export function ModelServicesSection() {
                 />
               }
             >
-              <SetInput
-                testID="next-model-models-input"
-                label="Models"
-                value={modelsText()}
-                placeholder="gpt-5.4, o4-mini"
-                mono
-                onChange={modelsText.set}
-              />
+              <View style={{ gap: space[8] }}>
+                <SetInput
+                  testID="next-model-models-search"
+                  label={uiText("searchModels")}
+                  value={modelQuery()}
+                  placeholder={uiText("searchModels")}
+                  onChange={modelQuery.set}
+                />
+                <If
+                  when={shownModels().length}
+                  else={
+                    <NextText variant="caption" tone="muted">
+                      {catalog().length || modelsDraft().length
+                        ? lang() === "zh"
+                          ? "没有匹配的模型"
+                          : "No models match"
+                        : lang() === "zh"
+                          ? "尚无模型目录 — 点「自动探测模型」拉取"
+                          : "No catalog yet — use Discover Models to fetch it"}
+                    </NextText>
+                  }
+                >
+                  <Each of={shownModels()} key={(model) => model.id}>
+                    {(model, idx) => (
+                      <SetRow
+                        divider={idx() > 0}
+                        title={model().name || model().id}
+                        description={
+                          model().name === model().id ? undefined : model().id
+                        }
+                        descriptionMono
+                        trailing={
+                          <SetToggle
+                            testID={`next-model-model-toggle:${model().id}`}
+                            label={model().name || model().id}
+                            checked={modelEnabled(model().id)}
+                            onChange={(next) => toggleModel(model(), next)}
+                          />
+                        }
+                      />
+                    )}
+                  </Each>
+                </If>
+              </View>
             </SetFormField>
 
             <SetFormField
