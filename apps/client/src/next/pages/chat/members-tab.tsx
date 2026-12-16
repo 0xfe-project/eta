@@ -9,6 +9,7 @@ import type {
   StoredTask,
 } from "@eta/client-contracts";
 import { Canvas, signal, View } from "nsh";
+import { paneWidth } from "../../../app/pane-width";
 import { uiText, useText } from "../../../i18n";
 import { onlyOnMachineNote } from "../../../services/agent-machine";
 import { followSession, useHost } from "../../../services/host";
@@ -43,9 +44,9 @@ import {
 } from "../../ui";
 import { MemberInspectModal } from "./member-inspect-modal";
 
-// design-value: centered portrait grid card avatar (56×56 context ring wrapping 44px avatar) & 6px status dot
-const faceRingSize = 56;
-const cardAvatarSize = 44;
+// design-value: horizontal grid card avatar (44×44 context ring wrapping 34px avatar) & 6px status dot
+const faceRingSize = 44;
+const cardAvatarSize = 34;
 const inviteAvatarSize = 20;
 const dotSize = 6;
 // design-value: concept v73 .step-track height is 3px
@@ -53,6 +54,16 @@ const stepTrackHeight = 3;
 // design-value: member action menu width
 const menuWidth = 176;
 const modalMaxListHeight = 280;
+// design-value: responsive auto-fill horizontal member card minimum width (minmax(210px, 1fr))
+const memberCardMinWidth = 210;
+
+function memberGridColumns(gridWidth: number): number {
+  if (!Number.isFinite(gridWidth) || gridWidth <= 0) return 2;
+  return Math.max(
+    1,
+    Math.floor((gridWidth + space[8]) / (memberCardMinWidth + space[8])),
+  );
+}
 
 function shortModelLabel(agent: AgentView | undefined): string {
   if (!agent) return "";
@@ -452,6 +463,7 @@ function MemberCard(props: {
   stewardId?: string | null;
   runningTasks: BoardTaskView[];
   openTaskCount: number;
+  cardWidth?: number;
   menuOpen: boolean;
   onMenuOpenChange: (open: boolean) => void;
   onCloseMenu: () => void;
@@ -549,60 +561,214 @@ function MemberCard(props: {
     <TonalCard
       testID={`next-member-card-${props.member.agentId}`}
       style={{
-        flex: 1,
+        ...(props.cardWidth
+          ? { width: props.cardWidth, flexShrink: 0 }
+          : { flex: 1 }),
         minWidth: 0,
-        paddingTop: space[8],
-        paddingBottom: space[8],
-        paddingHorizontal: space[8],
+        paddingVertical: space[8],
+        paddingHorizontal: space[12],
         gap: space[8],
-        justifyContent: "space-between",
       }}
     >
       <View
         style={{
-          ...row,
-          justifyContent: "space-between",
-          alignItems: "center",
+          flexDirection: "row",
+          alignItems: "flex-start",
           gap: space[4],
           minWidth: 0,
-          height: control.sm,
         }}
       >
         <View
+          testID={`next-member-inspect-${props.member.agentId}`}
+          role="button"
+          accessibilityLabel={`${name()} · ${uiText("inspectRun")}`}
+          onPress={props.onInspect}
+          focusVisibleStyle={focusRing(c())}
           style={{
-            ...row,
-            gap: space[4],
             flex: 1,
             minWidth: 0,
-            paddingLeft: space[2],
+            flexDirection: "row",
+            alignItems: "center",
+            gap: space[12],
+            borderRadius: radius.sm,
+            cursor: "pointer",
           }}
         >
+          <ContextRingAvatar
+            id={props.member.agentId}
+            pct={ctxPct()}
+            working={working()}
+          />
+
           <View
             style={{
-              width: dotSize,
-              height: dotSize,
-              borderRadius: radius.pill,
-              backgroundColor: working()
-                ? c().blue
-                : isSteward()
-                  ? c().green
-                  : c().faint,
-              flexShrink: 0,
+              flex: 1,
+              minWidth: 0,
+              gap: space[2],
             }}
-          />
-          <NextText
-            variant="caption"
-            tone={working() ? "blue" : isSteward() ? "mutedInk" : "muted"}
-            weight={working() || isSteward() ? weight.medium : weight.regular}
-            lines={1}
-            style={{ flexShrink: 1, minWidth: 0 }}
           >
-            {working()
-              ? statusLabel()
-              : isSteward()
-                ? uiText("steward2")
-                : statusLabel()}
-          </NextText>
+            <View
+              style={{
+                ...row,
+                gap: space[8],
+                minWidth: 0,
+              }}
+            >
+              <NextText
+                variant="small"
+                weight={weight.strong}
+                lines={1}
+                style={{ flexShrink: 1, minWidth: 0 }}
+              >
+                {name()}
+              </NextText>
+              <View
+                style={{
+                  ...row,
+                  gap: space[4],
+                  flexShrink: 0,
+                }}
+              >
+                <View
+                  style={{
+                    width: dotSize,
+                    height: dotSize,
+                    borderRadius: radius.pill,
+                    backgroundColor: working()
+                      ? c().blue
+                      : isSteward()
+                        ? c().green
+                        : c().faint,
+                    flexShrink: 0,
+                  }}
+                />
+                <NextText
+                  variant="caption"
+                  tone={working() ? "blue" : isSteward() ? "mutedInk" : "muted"}
+                  weight={
+                    working() || isSteward() ? weight.medium : weight.regular
+                  }
+                  lines={1}
+                >
+                  {working()
+                    ? statusLabel()
+                    : isSteward()
+                      ? uiText("steward2")
+                      : statusLabel()}
+                </NextText>
+              </View>
+            </View>
+
+            <NextText
+              variant="caption"
+              tone="muted"
+              mono
+              lines={1}
+              style={{ width: "100%" }}
+            >
+              {modelLabel() || "—"}
+            </NextText>
+
+            <View
+              style={{
+                ...row,
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: space[8],
+                minWidth: 0,
+              }}
+            >
+              <NextText
+                variant="caption"
+                tone={working() && rate() ? "blue" : "faint"}
+                mono
+                tabular
+                lines={1}
+                style={{ flexShrink: 1, minWidth: 0 }}
+              >
+                {working() && rate()
+                  ? rate()
+                  : ctxPct() !== null
+                    ? `ctx ${ctxPct()}%`
+                    : "ctx —"}
+              </NextText>
+
+              <If
+                when={working()}
+                else={
+                  <If
+                    when={props.runningTasks.length > 0}
+                    else={
+                      <If when={props.openTaskCount > 0}>
+                        <NextText
+                          variant="caption"
+                          tone="muted"
+                          mono
+                          tabular
+                          lines={1}
+                          style={{ flexShrink: 0 }}
+                        >
+                          {`${props.openTaskCount} ${text("tasks")}`}
+                        </NextText>
+                      </If>
+                    }
+                  >
+                    <View
+                      role="button"
+                      accessibilityLabel={`#${props.runningTasks[0]!.number}`}
+                      onPress={() =>
+                        props.onOpenTask(props.runningTasks[0]!.id)
+                      }
+                      hoverStyle={{ backgroundColor: c().selected }}
+                      focusVisibleStyle={focusRing(c())}
+                      style={{
+                        paddingVertical: space[1],
+                        paddingHorizontal: space[4],
+                        borderRadius: radius.sm,
+                        cursor: "pointer",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <NextText
+                        variant="caption"
+                        tone="green"
+                        mono
+                        tabular
+                        lines={1}
+                      >
+                        {`#${props.runningTasks[0]!.number}`}
+                      </NextText>
+                    </View>
+                  </If>
+                }
+              >
+                <View
+                  testID={`next-member-stop-${props.member.agentId}`}
+                  role="button"
+                  accessibilityLabel={uiText("stop")}
+                  onPress={() => void stopReply()}
+                  hoverStyle={{ backgroundColor: c().redFill }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    paddingVertical: space[1],
+                    paddingHorizontal: space[4],
+                    borderRadius: radius.sm,
+                    cursor: "pointer",
+                    flexShrink: 0,
+                  }}
+                >
+                  <NextText
+                    variant="caption"
+                    tone="red"
+                    weight={weight.medium}
+                    lines={1}
+                  >
+                    {uiText("stop")}
+                  </NextText>
+                </View>
+              </If>
+            </View>
+          </View>
         </View>
 
         <NextPopover
@@ -694,58 +860,6 @@ function MemberCard(props: {
             </If>
           </View>
         </NextPopover>
-      </View>
-
-      <View
-        testID={`next-member-inspect-${props.member.agentId}`}
-        role="button"
-        accessibilityLabel={`${name()} · ${uiText("inspectRun")}`}
-        onPress={props.onInspect}
-        focusVisibleStyle={focusRing(c())}
-        style={{
-          alignItems: "center",
-          gap: space[8],
-          paddingHorizontal: space[4],
-          borderRadius: radius.sm,
-          cursor: "pointer",
-        }}
-      >
-        <ContextRingAvatar
-          id={props.member.agentId}
-          pct={ctxPct()}
-          working={working()}
-        />
-
-        <View
-          style={{
-            width: "100%",
-            alignItems: "center",
-            gap: space[2],
-            minWidth: 0,
-          }}
-        >
-          <NextText
-            variant="small"
-            weight={weight.strong}
-            lines={1}
-            style={{ width: "100%", textAlign: "center" }}
-          >
-            {name()}
-          </NextText>
-          <If when={modelLabel()}>
-            {(model) => (
-              <NextText
-                variant="caption"
-                tone="muted"
-                mono
-                lines={1}
-                style={{ width: "100%", textAlign: "center" }}
-              >
-                {model()}
-              </NextText>
-            )}
-          </If>
-        </View>
       </View>
 
       <If when={steps().length > 0}>
@@ -910,122 +1024,6 @@ function MemberCard(props: {
           </Each>
         </View>
       </If>
-
-      <View
-        style={{
-          ...row,
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: space[4],
-          paddingTop: space[2],
-          paddingHorizontal: space[2],
-          minWidth: 0,
-        }}
-      >
-        <NextText
-          variant="caption"
-          tone={working() && rate() ? "blue" : "faint"}
-          mono
-          tabular
-          lines={1}
-          style={{ flexShrink: 1, minWidth: 0 }}
-        >
-          {working() && rate()
-            ? rate()
-            : ctxPct() !== null
-              ? `ctx ${ctxPct()}%`
-              : "ctx —"}
-        </NextText>
-
-        <If
-          when={working()}
-          else={
-            <If
-              when={props.runningTasks.length > 0}
-              else={
-                <If
-                  when={props.openTaskCount > 0}
-                  else={
-                    <View
-                      role="button"
-                      accessibilityLabel={uiText("inspectRun")}
-                      onPress={props.onInspect}
-                      hoverStyle={{ backgroundColor: c().selected }}
-                      focusVisibleStyle={focusRing(c())}
-                      style={{
-                        paddingVertical: space[1],
-                        paddingHorizontal: space[4],
-                        borderRadius: radius.sm,
-                        cursor: "pointer",
-                        flexShrink: 0,
-                      }}
-                    >
-                      <NextText variant="caption" tone="faint" lines={1}>
-                        {uiText("inspectRun")}
-                      </NextText>
-                    </View>
-                  }
-                >
-                  <NextText
-                    variant="caption"
-                    tone="muted"
-                    mono
-                    tabular
-                    lines={1}
-                    style={{ flexShrink: 0 }}
-                  >
-                    {`${props.openTaskCount} ${text("tasks")}`}
-                  </NextText>
-                </If>
-              }
-            >
-              <View
-                role="button"
-                accessibilityLabel={`#${props.runningTasks[0]!.number}`}
-                onPress={() => props.onOpenTask(props.runningTasks[0]!.id)}
-                hoverStyle={{ backgroundColor: c().selected }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  paddingVertical: space[1],
-                  paddingHorizontal: space[4],
-                  borderRadius: radius.sm,
-                  cursor: "pointer",
-                  flexShrink: 0,
-                }}
-              >
-                <NextText variant="caption" tone="green" mono tabular lines={1}>
-                  {`#${props.runningTasks[0]!.number}`}
-                </NextText>
-              </View>
-            </If>
-          }
-        >
-          <View
-            testID={`next-member-stop-${props.member.agentId}`}
-            role="button"
-            accessibilityLabel={uiText("stop")}
-            onPress={() => void stopReply()}
-            hoverStyle={{ backgroundColor: c().redFill }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              paddingVertical: space[1],
-              paddingHorizontal: space[4],
-              borderRadius: radius.sm,
-              cursor: "pointer",
-              flexShrink: 0,
-            }}
-          >
-            <NextText
-              variant="caption"
-              tone="red"
-              weight={weight.medium}
-              lines={1}
-            >
-              {uiText("stop")}
-            </NextText>
-          </View>
-        </If>
-      </View>
     </TonalCard>
   );
 }
@@ -1061,6 +1059,18 @@ export function NextMembersTab(props: {
   const inviting = signal(false);
   const removingAgentId = signal<string | undefined>(undefined);
   const agentsLoad = useLoadState({ targets: () => ["agents"] });
+  const measuredGridWidth = signal(0);
+  const effectiveGridWidth = () =>
+    measuredGridWidth() > 0
+      ? measuredGridWidth()
+      : Math.max(0, paneWidth("nextPanel") - space[24]);
+  const gridColumns = () => memberGridColumns(effectiveGridWidth());
+  const cardWidth = () => {
+    const w = effectiveGridWidth();
+    const cols = gridColumns();
+    if (w <= 0) return undefined;
+    return Math.floor((w - space[8] * (cols - 1)) / cols);
+  };
 
   const regularMembers = () =>
     filterRegularMembers(props.members, {
@@ -1069,9 +1079,10 @@ export function NextMembersTab(props: {
     });
   const memberRows = () => {
     const list = regularMembers();
-    const rows: [MemberView, MemberView | undefined][] = [];
-    for (let i = 0; i < list.length; i += 2) {
-      rows.push([list[i]!, list[i + 1]]);
+    const cols = gridColumns();
+    const rows: MemberView[][] = [];
+    for (let i = 0; i < list.length; i += cols) {
+      rows.push(list.slice(i, i + cols));
     }
     return rows;
   };
@@ -1176,15 +1187,18 @@ export function NextMembersTab(props: {
       >
         <View
           testID="next-members-grid"
+          onLayout={({ bounds }) => {
+            if (bounds.size.width > 0) measuredGridWidth.set(bounds.size.width);
+          }}
           style={{ width: "100%", gap: space[8] }}
         >
           <Each
             of={memberRows()}
-            key={(pair) =>
-              `${props.conversationId}:${pair[0].agentId}:${pair[1]?.agentId ?? ""}`
+            key={(rowItems) =>
+              `${props.conversationId}:${gridColumns()}:${rowItems.map((m) => m.agentId).join(",")}`
             }
           >
-            {(pair) => (
+            {(rowItems) => (
               <View
                 style={{
                   flexDirection: "row",
@@ -1193,51 +1207,31 @@ export function NextMembersTab(props: {
                   width: "100%",
                 }}
               >
-                <MemberCard
-                  conversationId={props.conversationId}
-                  member={pair()[0]}
-                  memberCount={regularMembers().length}
-                  isGroup={props.isGroup}
-                  archived={props.archived}
-                  stewardId={props.stewardId}
-                  runningTasks={tasksForMember(pair()[0].agentId)}
-                  openTaskCount={openTaskCountForMember(pair()[0].agentId)}
-                  menuOpen={openMenuAgentId() === pair()[0].agentId}
-                  onMenuOpenChange={(next) =>
-                    openMenuAgentId.set(next ? pair()[0].agentId : undefined)
-                  }
-                  onCloseMenu={() => openMenuAgentId.set(undefined)}
-                  onInspect={() => inspectingAgentId.set(pair()[0].agentId)}
-                  onRequestRemove={() => removingAgentId.set(pair()[0].agentId)}
-                  onOpenTask={props.onOpenTask}
-                />
-                <If
-                  when={pair()[1]}
-                  else={<View style={{ flex: 1, minWidth: 0 }} />}
-                >
-                  {(second) => (
+                <Each of={rowItems()} key={(member) => member.agentId}>
+                  {(member) => (
                     <MemberCard
                       conversationId={props.conversationId}
-                      member={second()}
+                      member={member()}
                       memberCount={regularMembers().length}
                       isGroup={props.isGroup}
                       archived={props.archived}
                       stewardId={props.stewardId}
-                      runningTasks={tasksForMember(second().agentId)}
-                      openTaskCount={openTaskCountForMember(second().agentId)}
-                      menuOpen={openMenuAgentId() === second().agentId}
+                      runningTasks={tasksForMember(member().agentId)}
+                      openTaskCount={openTaskCountForMember(member().agentId)}
+                      cardWidth={cardWidth()}
+                      menuOpen={openMenuAgentId() === member().agentId}
                       onMenuOpenChange={(next) =>
-                        openMenuAgentId.set(next ? second().agentId : undefined)
+                        openMenuAgentId.set(next ? member().agentId : undefined)
                       }
                       onCloseMenu={() => openMenuAgentId.set(undefined)}
-                      onInspect={() => inspectingAgentId.set(second().agentId)}
+                      onInspect={() => inspectingAgentId.set(member().agentId)}
                       onRequestRemove={() =>
-                        removingAgentId.set(second().agentId)
+                        removingAgentId.set(member().agentId)
                       }
                       onOpenTask={props.onOpenTask}
                     />
                   )}
-                </If>
+                </Each>
               </View>
             )}
           </Each>
