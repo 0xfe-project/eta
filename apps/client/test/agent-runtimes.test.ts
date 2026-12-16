@@ -92,9 +92,15 @@ describe("shared/agent-runtimes", () => {
   test("runtimeListFor places available runtimes before unavailable ones", () => {
     const list = runtimeListFor([piMissing, claudeWithModels], "eta");
     expect(list.indexOf("claude")).toBeLessThan(list.indexOf("pi"));
+    expect(list).toContain("minimax-code");
+    expect(list).toContain("muse");
+    expect(list).toContain("vibe");
     expect(runtimeReason(piMissing)).toBe("missing");
     expect(runtimeLabelFor("claude", [claudeWithModels], "Built-in")).toBe(
       "Claude Code",
+    );
+    expect(runtimeLabelFor("minimax-code", [], "Built-in")).toBe(
+      "MiniMax Code",
     );
     expect(runtimeLabelFor("eta", [claudeWithModels], "Built-in")).toBe(
       "Built-in",

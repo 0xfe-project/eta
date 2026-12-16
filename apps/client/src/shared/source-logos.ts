@@ -26,6 +26,8 @@ const RUNTIME_LOGOS: Readonly<Record<string, string>> = {
   dsh: "deepseek",
   kimi: "moonshotai",
   opencode: "opencode",
+  "minimax-code": "minimax",
+  vibe: "mistral",
 };
 
 export const logoKey = {
