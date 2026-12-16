@@ -22,6 +22,7 @@ test("resolveNextResponsiveLayout keeps both rails expandable at >=1200px", () =
       narrowRightDrawerOpen: true,
     }),
   ).toEqual({
+    phone: false,
     narrowRightRail: false,
     narrowLeftSidebar: false,
     sidebarCollapsed: false,
@@ -39,6 +40,7 @@ test("resolveNextResponsiveLayout keeps both rails expandable at >=1200px", () =
       narrowRightDrawerOpen: true,
     }),
   ).toEqual({
+    phone: false,
     narrowRightRail: false,
     narrowLeftSidebar: false,
     sidebarCollapsed: true,
@@ -58,6 +60,7 @@ test("resolveNextResponsiveLayout auto-collapses inline right rail below 1200px 
       narrowRightDrawerOpen: false,
     }),
   ).toEqual({
+    phone: false,
     narrowRightRail: true,
     narrowLeftSidebar: false,
     sidebarCollapsed: false,
@@ -75,6 +78,7 @@ test("resolveNextResponsiveLayout auto-collapses inline right rail below 1200px 
       narrowRightDrawerOpen: true,
     }),
   ).toEqual({
+    phone: false,
     narrowRightRail: true,
     narrowLeftSidebar: false,
     sidebarCollapsed: false,
@@ -94,6 +98,7 @@ test("resolveNextResponsiveLayout auto-collapses both rails below 1080px unless 
       narrowRightDrawerOpen: false,
     }),
   ).toEqual({
+    phone: false,
     narrowRightRail: true,
     narrowLeftSidebar: true,
     sidebarCollapsed: true,
@@ -111,6 +116,7 @@ test("resolveNextResponsiveLayout auto-collapses both rails below 1080px unless 
       narrowRightDrawerOpen: true,
     }),
   ).toEqual({
+    phone: false,
     narrowRightRail: true,
     narrowLeftSidebar: true,
     sidebarCollapsed: false,
