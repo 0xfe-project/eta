@@ -48,6 +48,8 @@ import { NextTasksPlanBoard } from "./tasks-plan";
  */
 export function NextTasksPage(props: {
   initialTaskId?: string;
+  /** A new task the search palette starts from its query: opens the create form on it. */
+  createTaskDraft?: { title: string };
   onOpenTaskInChat: (conversationId: string | null, taskId: string) => void;
 }) {
   const host = useHost();
@@ -75,6 +77,7 @@ export function NextTasksPage(props: {
   const detailModalOpen = signal(false);
   const createModalOpts = signal<{
     status: BoardTaskStatus;
+    title?: string;
     parentId?: string;
     conversationId?: string;
     dependsOn?: string[];
@@ -87,6 +90,16 @@ export function NextTasksPage(props: {
       lastInitial = incoming;
       selectedTaskId.set(incoming);
     }
+  });
+
+  // The search palette's "new task …" row: open the create form with the query as its title.
+  let lastDraft: { title: string } | undefined;
+  effect(() => {
+    const draft = props.createTaskDraft;
+    if (draft && draft !== lastDraft) {
+      createModalOpts.set({ status: "todo", title: draft.title });
+    }
+    lastDraft = draft;
   });
 
   const allTasks = () =>
@@ -360,6 +373,7 @@ export function NextTasksPage(props: {
         {(opts) => (
           <CreateTaskModal
             initialStatus={opts().status}
+            initialTitle={opts().title}
             initialParentId={opts().parentId}
             initialConversationId={opts().conversationId}
             initialDependsOn={opts().dependsOn}

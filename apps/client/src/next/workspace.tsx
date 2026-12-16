@@ -132,6 +132,8 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     { scene?: "local" | "market"; plugin?: string } | undefined
   >(undefined);
   const searching = signal(false);
+  /** A new task the search palette starts from its query: the tasks page opens the form on it. */
+  const createTaskDraft = signal<{ title: string } | undefined>(undefined);
   const previewArtifact = signal<ArtifactView | undefined>(undefined);
 
   const responsive = () =>
@@ -151,6 +153,12 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     if (!isPhone() && page() === "more") {
       page.set("chat");
     }
+  });
+
+  // The search palette's new-task draft is for the tasks page alone: leaving it (any path)
+  // drops the draft so the create form does not reopen on the next visit.
+  effect(() => {
+    if (page() !== "tasks") createTaskDraft.set(undefined);
   });
 
   function toggleSidebar() {
@@ -431,7 +439,10 @@ export function NextWorkspace(props: NextWorkspaceProps) {
         navigate("pending");
         break;
       case "go-tasks":
+        openTaskPage();
+        break;
       case "new-task":
+        createTaskDraft.set({ title: "" });
         openTaskPage();
         break;
       case "go-routines":
@@ -444,7 +455,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
         navigate("usage");
         break;
       case "new-group":
-        navigate("chat");
+        newGroup.set(true);
         break;
       case "switch-host":
         openSettings("hosts");
@@ -626,6 +637,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           <If when={page() === "tasks"}>
             <NextTasksPage
               initialTaskId={focusedTask()}
+              createTaskDraft={createTaskDraft()}
               onOpenTaskInChat={openTaskInChat}
             />
           </If>
@@ -709,11 +721,16 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             onClose={() => searching.set(false)}
             onGroup={selectConversation}
             onTask={openTaskPage}
-            onMessage={(conversationId) => selectConversation(conversationId)}
+            onMessage={(conversationId, seq) =>
+              selectConversation(conversationId, { seq })
+            }
             onAgent={openAgent}
             onArtifact={previewArtifact.set}
             onAction={runAction}
-            onCreateTask={() => openTaskPage()}
+            onCreateTask={(title) => {
+              createTaskDraft.set({ title });
+              openTaskPage();
+            }}
           />
         </If>
 

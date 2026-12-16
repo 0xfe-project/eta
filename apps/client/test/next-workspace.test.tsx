@@ -46,11 +46,21 @@ test("NextWorkspace renders Captain card, collapsible More nav, real Plugins & S
   expect(app.shows("id:next-conv-row-eta")).toBe(true);
   expect(app.shows("id:next-conv-row-design")).toBe(true);
 
+  // Collapsed rail: the Captain card carries its context ring, and the 更多
+  // bucket's destinations (Automations/Plugins/Usage) stay reachable as icon rows.
+  expect(app.shows("id:next-captain-context-ring")).toBe(true);
+  expect(app.shows("id:next-nav-routines")).toBe(true);
+  expect(app.shows("id:next-nav-plugins")).toBe(true);
+  expect(app.shows("id:next-nav-usage")).toBe(true);
+  await app.press("id:next-nav-routines");
+  await app.waitFor("id:next-automations-page");
+
   // Clicking a collapsed group switches to chat
   await app.press("id:next-conv-row-design");
   await app.waitFor("id:next-chat-page");
 
-  // Expand sidebar again
+  // Expand sidebar again: the Captain ring is an collapsed-rail-only feature
   await app.press("id:next-sidebar-collapse-btn");
   await app.waitFor("text:群聊与会话");
+  expect(app.count("id:next-captain-context-ring")).toBe(0);
 });

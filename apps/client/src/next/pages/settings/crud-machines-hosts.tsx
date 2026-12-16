@@ -909,6 +909,17 @@ export function HostsSection(props: {
           <Each of={hosts()} key={(h) => h.origin}>
             {(h, idx) => {
               const isCurrent = () => h().origin === activeOrigin();
+              const meta = () =>
+                [
+                  h().origin,
+                  h().lastConnectedAt > 0
+                    ? uiText("hostLastConnected", {
+                        time: relativeTime(h().lastConnectedAt),
+                      })
+                    : undefined,
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
               return (
                 <SetRow
                   testID={`next-host-row-${idx()}`}
@@ -922,7 +933,7 @@ export function HostsSection(props: {
                       />
                     ) : undefined
                   }
-                  description={h().origin}
+                  description={meta()}
                   descriptionMono
                   trailing={
                     <View style={{ ...row, gap: space[8] }}>

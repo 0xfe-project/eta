@@ -53,6 +53,8 @@ const inputFontSize = 13;
  */
 export function CreateTaskModal(props: {
   initialStatus?: BoardTaskStatus;
+  /** The title it starts with: the words a search found nothing for. */
+  initialTitle?: string;
   initialParentId?: string;
   initialConversationId?: string;
   initialDependsOn?: string[];
@@ -65,7 +67,7 @@ export function CreateTaskModal(props: {
   const fonts = Fonts();
   const text = useText();
 
-  const title = signal("");
+  const title = signal(props.initialTitle ?? "");
   const description = signal("");
   const conversationId = signal(props.initialConversationId ?? "");
   const parentId = signal(props.initialParentId ?? "");

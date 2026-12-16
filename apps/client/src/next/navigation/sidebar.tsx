@@ -69,6 +69,7 @@ import {
   WinkfoldAvatar,
   WinkfoldAvatarStack,
 } from "../ui";
+import { NextCaptainContextRing } from "./captain-context-ring";
 import {
   NextArchiveGroupModal,
   NextRenameGroupModal,
@@ -1024,7 +1025,12 @@ export function NextSidebar(props: {
           cursor: "pointer",
         }}
       >
-        <CaptainBloomAvatar />
+        {/* Collapsed: the Captain face ringed by its context usage, like the legacy rail. */}
+        <If when={props.collapsed} else={<CaptainBloomAvatar />}>
+          <NextCaptainContextRing>
+            <CaptainBloomAvatar />
+          </NextCaptainContextRing>
+        </If>
         <If when={!props.collapsed}>
           <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
             <View style={{ ...row, gap: space[4] }}>
@@ -1171,6 +1177,29 @@ export function NextSidebar(props: {
               </Each>
             </View>
           </If>
+        </If>
+        {/* Collapsed rail: the 更多 bucket's destinations stay reachable as icon rows. */}
+        <If when={props.collapsed}>
+          <Each of={layout().more} key={(id) => id}>
+            {(id) => (
+              <DraggableSidebarNavItem
+                id={id()}
+                bucket="more"
+                active={props.page === id()}
+                collapsed
+                badgeCount={id() === "pending" ? inboxCount() : undefined}
+                dragDimmed={dragState()?.id === id()}
+                onNavigate={(navId) => props.onNavigate(navId)}
+                onContextMenu={handleNavItemContextMenu}
+                onFrameLayout={handleFrameLayout}
+                onFrameRemove={handleFrameRemove}
+                getStartFrameInNav={getStartFrameInNav}
+                onDragStart={handleDragStart}
+                onDragMove={handleDragMove}
+                onDragEnd={handleDragEnd}
+              />
+            )}
+          </Each>
         </If>
 
         <If when={dragState()?.target && !dragState()!.target!.isNoOp}>
