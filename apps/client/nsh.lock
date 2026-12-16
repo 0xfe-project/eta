@@ -38,7 +38,7 @@
       "version": "0.3.0",
       "source": "git+https://github.com/Fldicoahkiin/nsh-file-dialogs?rev=8f5ac7902506cd8dabe3ad14e4ed81d9096e2f09",
       "commit": "8f5ac7902506cd8dabe3ad14e4ed81d9096e2f09",
-      "dir": "github.com/Fldicoahkiin/nsh-file-dialogs/8f5ac7902506",
+      "dir": "github.com/Fldicoahkiin/nsh-file-dialogs/0.3.0",
       "module": "nsh-file-dialogs"
     },
     {
