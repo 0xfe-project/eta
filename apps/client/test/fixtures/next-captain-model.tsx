@@ -89,6 +89,26 @@ function Fixture() {
   host.call = async <T,>(target: string, action: string, args?: unknown) => {
     if (target === "captain" && action === "setModel") {
       const body = args as { model?: string; thinkingLevel?: string | null };
+      host.state.update((state) => ({
+        ...state,
+        targets: {
+          ...state.targets,
+          agents: {
+            version: 2,
+            revisions: {},
+            sections: {
+              list: [
+                {
+                  ...captain,
+                  model: body.model ?? captain.model,
+                  thinkingLevel:
+                    (body.thinkingLevel as AgentView["thinkingLevel"]) ?? null,
+                },
+              ],
+            },
+          },
+        },
+      }));
       saved.set(
         `captain setModel model=${body.model ?? ""} thinkingLevel=${body.thinkingLevel ?? "null"}`,
       );

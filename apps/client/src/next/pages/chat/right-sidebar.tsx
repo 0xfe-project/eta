@@ -20,7 +20,6 @@ import type {
 import type { KubaiIconName } from "../../ui/kubai-icon";
 import { cleanup, Overlay, PanResponder, signal, View } from "nsh";
 import { isAvailable as desktopAvailable, Menu } from "nsh/desktop";
-import { CaptainModelControls } from "../../../app/captain-model";
 import { paneWidth } from "../../../app/pane-width";
 import { PaneHandle } from "../../../app/split-pane";
 import { useText } from "../../../i18n";
@@ -51,6 +50,7 @@ import {
 } from "../../../shared/tokens";
 import { KubaiIcon, nextHintTooltip, NextScroll, NextText } from "../../ui";
 import { NextArtifactsTab } from "./artifacts-tab";
+import { NextCaptainModelControls } from "./captain-model-controls";
 import { NextFilesTab } from "./files-tab";
 import { NextMembersTab } from "./members-tab";
 import { NextTasksTab } from "./tasks-tab";
@@ -547,10 +547,11 @@ export function NextRightSidebar(props: {
           }}
         >
           <If when={props.captain && props.tab === "members"}>
-            <CaptainModelControls />
+            <NextCaptainModelControls />
           </If>
           <NextMembersTab
             hidden={props.tab !== "members"}
+            captain={props.captain}
             conversationId={props.conversationId}
             conversationName={props.conversationName}
             isGroup={props.isGroup}

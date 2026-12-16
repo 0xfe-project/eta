@@ -929,6 +929,7 @@ function MemberCard(props: {
  */
 export function NextMembersTab(props: {
   hidden?: boolean;
+  captain?: boolean;
   conversationId: string;
   conversationName: string;
   isGroup: boolean;
@@ -983,54 +984,57 @@ export function NextMembersTab(props: {
         ...(props.hidden ? { display: "none" } : {}),
       }}
     >
-      <View
-        style={{
-          ...row,
-          justifyContent: "space-between",
-          gap: space[8],
-          paddingHorizontal: space[2],
-        }}
-      >
-        <NextText variant="caption" tone="muted">
-          {uiText(
-            regularMembers().length === 1
-              ? "oneConversationMember"
-              : "conversationMembers",
-            { count: regularMembers().length },
-          )}
-        </NextText>
-        <If when={props.isGroup && !props.archived}>
-          <View
-            testID="next-invite-member-btn"
-            role="button"
-            accessibilityLabel={text("nextInviteMember")}
-            onPress={() => {
-              openMenuAgentId.set(undefined);
-              inviting.set(true);
-            }}
-            hoverStyle={{ backgroundColor: c().selected }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              ...row,
-              gap: space[4],
-              height: control.sm,
-              paddingHorizontal: space[8],
-              borderRadius: radius.md,
-              cursor: "pointer",
-            }}
-          >
-            <KubaiIcon name="plus" sm />
-            <NextText variant="caption" tone="ink" weight={weight.medium}>
-              {text("nextInviteMember")}
-            </NextText>
-          </View>
-        </If>
-      </View>
+      <If when={!props.captain}>
+        <View
+          testID="next-members-tab-header"
+          style={{
+            ...row,
+            justifyContent: "space-between",
+            gap: space[8],
+            paddingHorizontal: space[2],
+          }}
+        >
+          <NextText variant="caption" tone="muted">
+            {uiText(
+              regularMembers().length === 1
+                ? "oneConversationMember"
+                : "conversationMembers",
+              { count: regularMembers().length },
+            )}
+          </NextText>
+          <If when={props.isGroup && !props.archived}>
+            <View
+              testID="next-invite-member-btn"
+              role="button"
+              accessibilityLabel={text("nextInviteMember")}
+              onPress={() => {
+                openMenuAgentId.set(undefined);
+                inviting.set(true);
+              }}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                ...row,
+                gap: space[4],
+                height: control.sm,
+                paddingHorizontal: space[8],
+                borderRadius: radius.md,
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon name="plus" sm />
+              <NextText variant="caption" tone="ink" weight={weight.medium}>
+                {text("nextInviteMember")}
+              </NextText>
+            </View>
+          </If>
+        </View>
+      </If>
 
       <If
         when={regularMembers().length > 0}
         else={
-          <If when={agentsLoad.shown() !== "empty"}>
+          <If when={!props.captain && agentsLoad.shown() !== "empty"}>
             <NextEmptyState
               testID="next-members-tab-empty"
               size="card"
@@ -1121,25 +1125,28 @@ export function NextMembersTab(props: {
               </NextText>
             </View>
           </View>
-          <View
-            role="button"
-            accessibilityLabel={text("nextOpen")}
-            onPress={props.onOpenCaptain}
-            hoverStyle={{ backgroundColor: c().selected }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              ...row,
-              gap: space[2],
-              paddingVertical: space[2],
-              paddingHorizontal: space[8],
-              borderRadius: radius.md,
-              cursor: "pointer",
-            }}
-          >
-            <NextText variant="caption" tone="mutedInk">
-              {`${text("nextOpen")} ↗`}
-            </NextText>
-          </View>
+          <If when={!props.captain}>
+            <View
+              testID="next-member-captain-open-btn"
+              role="button"
+              accessibilityLabel={text("nextOpen")}
+              onPress={props.onOpenCaptain}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                ...row,
+                gap: space[2],
+                paddingVertical: space[2],
+                paddingHorizontal: space[8],
+                borderRadius: radius.md,
+                cursor: "pointer",
+              }}
+            >
+              <NextText variant="caption" tone="mutedInk">
+                {`${text("nextOpen")} ↗`}
+              </NextText>
+            </View>
+          </If>
         </View>
       </TonalCard>
 

@@ -1,8 +1,6 @@
-import type { LlmModel, ProvidersView } from "@eta/client-contracts";
 import type { TextStyle, ViewRef, ViewStyle } from "nsh";
 import type { SelectProps } from "nsh/base";
 import type { light } from "../components/theme";
-import { etaModelThinking } from "@eta/client-contracts";
 import { safeArea, signal, View, windowSize } from "nsh";
 import { Select } from "nsh/base";
 import {
@@ -31,6 +29,7 @@ import {
 import { control, icon, space, weight } from "../components/tokens";
 import { uiText, useText } from "../i18n";
 import { useHost } from "../services/host";
+import { listAvailableEtaModels } from "../shared/captain-model";
 import { createTypeahead } from "./behaviors";
 import { Button } from "./button";
 import { Icon, Label } from "./text";
@@ -260,31 +259,11 @@ export function LayoutSelect(
  */
 export function useModels() {
   const host = useHost();
-  return () => {
-    const configured =
-      host.section<ProvidersView>("providers", "config")?.providers ?? [];
-    return [
-      ...host
-        .list<LlmModel>("llm", "models")
-        .filter((model) => model.available)
-        .map((model) => ({
-          id: `llm:${model.id}`,
-          name: model.name,
-          provider: "Gateway",
-          thinking: etaModelThinking(model),
-        })),
-      ...configured
-        .filter((provider) => provider.id !== "llm")
-        .flatMap((provider) =>
-          provider.models.map((model) => ({
-            id: `${provider.id}:${model.id}`,
-            name: model.name ?? model.id,
-            provider: provider.name,
-            thinking: etaModelThinking(model),
-          })),
-        ),
-    ];
-  };
+  return () =>
+    listAvailableEtaModels(
+      host.list("llm", "models"),
+      host.section("providers", "config"),
+    );
 }
 
 /** Trigger resting and hover chrome shared by `ModelSelect` and matching `ActionMenu` selects. */

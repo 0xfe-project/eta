@@ -1,6 +1,4 @@
-import type { ModelThinking, ThinkingLevel } from "@eta/client-contracts";
-import { agentThinking, keptLevel, levelSupport } from "@eta/client-contracts";
-import { signal, View } from "nsh";
+import { View } from "nsh";
 import {
   ActionItem,
   ActionMenu,
@@ -10,14 +8,10 @@ import {
   Label,
   row,
 } from "../components";
-import {
-  ModelSelect,
-  selectTriggerStyles,
-  useModels,
-} from "../components/model-select";
+import { ModelSelect, selectTriggerStyles } from "../components/model-select";
 import { border, space } from "../components/tokens";
 import { uiText } from "../i18n";
-import { useHost } from "../services/host";
+import { useCaptainModelControls } from "../shared/captain-model";
 import { WarningLine } from "../ui";
 
 /**
@@ -26,77 +20,23 @@ import { WarningLine } from "../ui";
  * that does not take the current level clears it and says so.
  */
 export function CaptainModelControls() {
-  const host = useHost();
   const c = colors();
-  const models = useModels();
-  const model = signal("");
-  const savingModel = signal(false);
-  /** Undefined until the menu is touched: the stored level shows, and a save sends that. */
-  const thinking = signal<ThinkingLevel | null | undefined>(undefined);
-  /** The level the last model change cleared, because the new model does not take it. */
-  const thinkingCleared = signal<ThinkingLevel | undefined>(undefined);
-  const savedModel = () => host.captain()?.model ?? "";
-  const savedThinking = () => host.captain()?.thinkingLevel ?? null;
-  const draftModel = () => model() || savedModel();
-  const shownThinking = () =>
-    thinking() === undefined ? savedThinking() : thinking()!;
-  /** The levels the model in the menu declares (`etaModelThinking`), via the model list. */
-  function thinkingOf(chosen: string): ModelThinking {
-    const found = models().find((entry) => entry.id === chosen.trim());
-    if (found !== undefined) return found.thinking;
-    return agentThinking("eta", chosen, {});
-  }
-  const levels = () => thinkingOf(draftModel());
-  function chooseModel(next: string) {
-    // The first pick of the model already stored still counts: saving it pushes the model again.
-    if (next === draftModel() && model() !== "") return;
-    const level = shownThinking();
-    model.set(next);
-    const kept = keptLevel(levels(), level);
-    thinkingCleared.set(kept === level ? undefined : (level ?? undefined));
-    thinking.set(kept);
-  }
-  function chooseThinking(next: ThinkingLevel | null) {
-    thinkingCleared.set(undefined);
-    thinking.set(next);
-  }
-  const thinkingDirty = () =>
-    thinking() !== undefined && thinking() !== savedThinking();
-  // A model pick (even the one already stored) or a level change. Nothing chosen yet stays disabled.
-  const canSaveModel = () =>
-    Boolean(draftModel()) && (model() !== "" || thinkingDirty());
-  /**
-   * What the level menu has to say: a level the last model change cleared, a kept level the
-   * model does not take, else why the model offers what it does.
-   */
+  const ctrl = useCaptainModelControls();
+
   function thinkingHint() {
-    const level = shownThinking();
-    const warning = thinkingCleared()
-      ? uiText("thinkingCleared", { level: thinkingCleared()! })
-      : level && levelSupport(levels(), level) === "unsupported"
-        ? uiText("thinkingUnsupported", { level })
-        : undefined;
-    const basis = levels().basis;
-    const note =
-      basis === "unknown"
-        ? uiText("thinkingUnknown")
-        : basis === "undeclared"
-          ? uiText("thinkingUndeclared")
-          : basis === "none"
-            ? uiText("thinkingNone")
-            : undefined;
+    const hint = ctrl.hint();
     return (
       <If
-        when={warning}
+        when={hint?.kind === "warning"}
         else={
-          <If when={note}>
+          <If when={hint?.kind === "note"}>
             <Label variant="caption" tone="muted">
-              {note}
+              {hint!.text}
             </Label>
           </If>
         }
       >
-        <WarningLine outline text={warning!} />
+        <WarningLine outline text={hint!.text} />
       </If>
     );
   }
@@ -113,33 +53,20 @@ export function CaptainModelControls() {
       <Caption text={uiText("captainModel")} />
       <View style={{ ...row, gap: space[8] }}>
         <View style={{ flex: 1 }}>
-          <ModelSelect value={draftModel()} onChange={chooseModel} />
+          <ModelSelect value={ctrl.draftModel()} onChange={ctrl.chooseModel} />
         </View>
         <Button
           label={uiText("saveModel")}
           tone="primary"
-          disabled={!canSaveModel()}
-          busy={savingModel()}
-          onPress={() => {
-            if (savingModel() || !canSaveModel()) return;
-            savingModel.set(true);
-            void host
-              .action(async () => {
-                await host.call("captain", "setModel", {
-                  model: draftModel(),
-                  thinkingLevel: shownThinking(),
-                });
-                model.set("");
-                thinking.set(undefined);
-              })
-              .finally(() => savingModel.set(false));
-          }}
+          disabled={!ctrl.canSave()}
+          busy={ctrl.saving()}
+          onPress={() => ctrl.save()}
         />
       </View>
       <Caption text={uiText("thinkingLevel")} />
       <ActionMenu
         label={uiText("thinkingLevel")}
-        value={shownThinking() ?? uiText("modelDefault")}
+        value={ctrl.shownThinking() ?? uiText("modelDefault")}
         truncateValue
         caretTone="muted"
         triggerStyle={selectTriggerStyles(c()).style}
@@ -147,15 +74,15 @@ export function CaptainModelControls() {
       >
         <ActionItem
           label={uiText("modelDefault")}
-          checked={!shownThinking()}
-          onSelect={() => chooseThinking(null)}
+          checked={!ctrl.shownThinking()}
+          onSelect={() => ctrl.chooseThinking(null)}
         />
-        <Each of={levels().levels}>
+        <Each of={ctrl.levels().levels}>
           {(option) => (
             <ActionItem
               label={option()}
-              checked={shownThinking() === option()}
-              onSelect={() => chooseThinking(option())}
+              checked={ctrl.shownThinking() === option()}
+              onSelect={() => ctrl.chooseThinking(option())}
             />
           )}
         </Each>
