@@ -9,7 +9,14 @@ import {
   nextElevation,
   row,
 } from "../../shared/theme";
-import { avatar, control, radius, space, weight } from "../../shared/tokens";
+import {
+  avatar,
+  border,
+  control,
+  radius,
+  space,
+  weight,
+} from "../../shared/tokens";
 import {
   CaptainBloomAvatar,
   KubaiIcon,
@@ -188,10 +195,10 @@ export function NextPhoneChatList(props: {
                     }}
                   >
                     <View
+                      testID={`next-phone-conv-avatars-${conv().id}`}
                       style={{
                         ...row,
                         flexShrink: 0,
-                        gap: -space[4],
                       }}
                     >
                       <If
@@ -211,7 +218,31 @@ export function NextPhoneChatList(props: {
                           </View>
                         }
                       >
-                        <WinkfoldAvatar id={memberIds()[0]!} size={avatar.lg} />
+                        <If
+                          when={memberIds().length > 1}
+                          else={
+                            <WinkfoldAvatar
+                              id={memberIds()[0]!}
+                              size={avatar.lg}
+                            />
+                          }
+                        >
+                          <Each of={memberIds()} key={(id) => id}>
+                            {(id, idx) => (
+                              <View
+                                style={{
+                                  marginLeft: idx() > 0 ? -space[8] : 0,
+                                  borderWidth: border.thick,
+                                  borderColor: c().canvas,
+                                  borderRadius: radius.pill,
+                                  backgroundColor: c().canvas,
+                                }}
+                              >
+                                <WinkfoldAvatar id={id()} size={avatar.md} />
+                              </View>
+                            )}
+                          </Each>
+                        </If>
                       </If>
                     </View>
 

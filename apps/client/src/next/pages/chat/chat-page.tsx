@@ -855,6 +855,7 @@ export function NextChatPage(props: {
                   : project()?.display || project()?.path
               }
               isCaptain={isCaptainConversation()}
+              memberIds={members().map((m) => m.agentId)}
               phone={props.phone ?? responsive().phone}
               onBack={props.onBack}
               rightSidebarOpen={responsive().rightSidebarVisible}
