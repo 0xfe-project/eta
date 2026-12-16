@@ -109,7 +109,7 @@ test("Captain's colorful sidebar defaults to compact summary, expands on Edit, c
   );
 });
 
-test("Captain's conversation hides redundant 0 members header and Open self-link (en-US & zh-CN)", async () => {
+test("Captain's conversation hides redundant members header and Captain card (en-US & zh-CN)", async () => {
   const appEn = await open(fixture, {
     width: 1280,
     height: 800,
@@ -117,9 +117,10 @@ test("Captain's conversation hides redundant 0 members header and Open self-link
     urlScheme: "eta://fixture/captain",
   });
 
-  await appEn.waitFor("id:next-member-captain-card");
+  await appEn.waitFor("id:next-captain-model-summary");
   expect(appEn.count("id:next-members-tab-header")).toBe(0);
   expect(appEn.count("id:next-members-tab-empty")).toBe(0);
+  expect(appEn.count("id:next-member-captain-card")).toBe(0);
   expect(appEn.count("id:next-member-captain-open-btn")).toBe(0);
   expect(appEn.texts()).not.toContain("0 members");
   expect(appEn.texts()).not.toContain("Open ↗");
@@ -132,13 +133,13 @@ test("Captain's conversation hides redundant 0 members header and Open self-link
   });
 
   await appZh.waitFor("id:next-captain-model-summary");
-  await appZh.waitFor("id:next-member-captain-card");
   expect(appZh.texts()).toContain("Claude Sonnet");
   expect(appZh.texts()).toContain("思考档");
   expect(appZh.texts()).toContain("high");
   expect(appZh.texts()).toContain("编辑");
   expect(appZh.texts()).not.toContain("保存模型");
   expect(appZh.count("id:next-members-tab-header")).toBe(0);
+  expect(appZh.count("id:next-member-captain-card")).toBe(0);
   expect(appZh.count("id:next-member-captain-open-btn")).toBe(0);
   expect(appZh.texts()).not.toContain("0 位成员");
   expect(appZh.texts()).not.toContain("打开 ↗");
@@ -151,7 +152,7 @@ test("Captain's conversation hides redundant 0 members header and Open self-link
   expect(appZh.texts()).toContain("保存模型");
 });
 
-test("a group chat's colorful sidebar keeps member count header, Captain Open link, and has no Captain model entry", async () => {
+test("a group chat's colorful sidebar keeps member count header without Captain card or Captain model entry", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 800,
@@ -168,9 +169,8 @@ test("a group chat's colorful sidebar keeps member count header, Captain Open li
   expect(app.count("id:next-members-tab-header")).toBe(1);
   expect(app.texts()).toContain("0 members");
   expect(app.shows("id:next-invite-member-btn")).toBe(true);
-  expect(app.shows("id:next-member-captain-card")).toBe(true);
-  expect(app.count("id:next-member-captain-open-btn")).toBe(1);
-  expect(app.texts()).toContain("Open ↗");
+  expect(app.count("id:next-member-captain-card")).toBe(0);
+  expect(app.count("id:next-member-captain-open-btn")).toBe(0);
 
   for (const tab of tabs) expect(app.shows(`id:next-rtab-${tab}`)).toBe(true);
 });

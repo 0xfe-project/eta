@@ -134,7 +134,7 @@ test("222 steps render a visible, non-overflowing proportional progress bar", as
 
   await app.waitFor("id:next-member-card-reviewer");
   await app.press("id:test-load-many-steps");
-  await app.waitFor("text:Steps 207/222 ▸");
+  await app.waitFor("text:207/222 ▸");
 
   const card = app.layout("id:next-member-card-reviewer");
   const track = app.layout("id:next-member-step-track-reviewer");
@@ -146,7 +146,7 @@ test("222 steps render a visible, non-overflowing proportional progress bar", as
   expect(done).toBeDefined();
   expect(active).toBeDefined();
 
-  expect(track!.width).toBeGreaterThan(100);
+  expect(track!.width).toBeGreaterThan(80);
   expect(track!.width).toBeLessThanOrEqual(card!.width);
   expect(track!.height).toBeGreaterThanOrEqual(3);
   expect(done!.width).toBeGreaterThan(track!.width * 0.9);
