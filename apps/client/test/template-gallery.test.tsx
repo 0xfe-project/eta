@@ -174,7 +174,7 @@ test("instructions can be edited before import and reactive initialId switches t
   await app.waitFor("text:Created: new-agent@home-new-agent");
   expect(screen(app)).toContain("Extra custom rule.");
   // Reactive initialId switches the open gallery to the newly linked template.
-  await app.press("label:Switch link");
+  await app.host.send("switch-link");
   expect(screen(app)).toContain("You are PR Reviewer");
 });
 
@@ -343,7 +343,7 @@ test("opening TemplateGallery with initialDraft (and switching drafts reactively
   expect(sent).toContain('"plugins":["slack-tools"]');
 
   // Reactive initialDraft switches the open gallery to the plugin-bundled agent draft.
-  await app.press("label:Switch draft");
+  await app.host.send("switch-draft");
   await app.waitFor("text:Collects daily team standup notes in Slack.");
   expect(screen(app)).toContain("Standup Bot");
   expect(screen(app)).toContain("Parent plugin");

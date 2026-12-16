@@ -32,6 +32,7 @@ const bounds = {
 const selectionEvent = (text: string) => ({
   text,
   start: 0,
+  dragging: false,
   pageBounds: text ? bounds : undefined,
   read: () => text,
 });

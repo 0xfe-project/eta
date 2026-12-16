@@ -3,42 +3,42 @@
   "packages": [
     {
       "name": "etavatar",
-      "version": "0.1.0",
-      "source": "git+https://github.com/0xfe-project/etavatar",
-      "commit": "c7861561eb85d8b14127a0ca3efd4aa466174c68",
-      "dir": "github.com/0xfe-project/etavatar/0.1.0",
+      "version": "0.1.1",
+      "source": "git+https://github.com/0xfe-project/etavatar?tag=v0.1.1",
+      "commit": "fe7da3b1e8966b50f1eb1f59d624d49f70e93718",
+      "dir": "github.com/0xfe-project/etavatar/0.1.1",
       "module": "etavatar"
     },
     {
       "name": "nsh-browsers",
-      "version": "0.1.1",
-      "source": "git+https://github.com/AkaraChen/nsh-browsers?tag=v0.1.1",
-      "commit": "c06a041b24b6a54e66e03d9c202f05943f166683",
-      "dir": "github.com/AkaraChen/nsh-browsers/0.1.1",
+      "version": "0.2.0",
+      "source": "git+https://github.com/AkaraChen/nsh-browsers?tag=v0.2.0",
+      "commit": "8bad16c0001204dbb6805db94ea714d47d2a6bd4",
+      "dir": "github.com/AkaraChen/nsh-browsers/0.2.0",
       "module": "nsh-browsers"
     },
     {
       "name": "nsh-directories",
-      "version": "0.3.0",
-      "source": "git+https://github.com/AkaraChen/nsh-directories?tag=v0.3.0",
-      "commit": "8d451449a87c09acb5e4e968e40f57fc5df96295",
-      "dir": "github.com/AkaraChen/nsh-directories/0.3.0",
+      "version": "0.5.0",
+      "source": "git+https://github.com/AkaraChen/nsh-directories?tag=v0.5.0",
+      "commit": "1b7a1442f17c4088a3d63591d308ed7dce64a7b3",
+      "dir": "github.com/AkaraChen/nsh-directories/0.5.0",
       "module": "nsh-directories"
     },
     {
       "name": "nsh-fonts",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "source": "crates.io",
-      "checksum": "sha256-14cb15e46d8aa0127b3f4ecc3d1e59b9889a0db01fd1d913d6af1bcd5be1d82c",
-      "dir": "nsh-fonts/0.2.0",
+      "checksum": "sha256-aa596bb52ca98e55d104b6691f071078f30cfb3bc6f33f96f8952b2f0935f1e6",
+      "dir": "nsh-fonts/0.3.0",
       "module": "nsh-fonts"
     },
     {
       "name": "nsh-platform-harmonyos",
-      "version": "0.8.1",
-      "source": "git+https://github.com/huacnlee/nsh-platform-harmonyos?tag=v0.8.1",
-      "commit": "fb3fb8b01d12e6aac1a699a073f85c4b8e28814d",
-      "dir": "github.com/huacnlee/nsh-platform-harmonyos/0.8.1",
+      "version": "0.9.0",
+      "source": "git+https://github.com/huacnlee/nsh-platform-harmonyos?tag=v0.9.0",
+      "commit": "5a4dd536dc5847b160c8e61e252e4f2b1710b51d",
+      "dir": "github.com/huacnlee/nsh-platform-harmonyos/0.9.0",
       "platform": "harmonyos"
     }
   ]

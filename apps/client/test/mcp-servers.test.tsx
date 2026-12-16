@@ -168,7 +168,8 @@ test("a plugin's server is only shown, and its files are the editable ones", asy
   await app.press("label:plugin-only >> nth=1");
   await app.waitFor("text:Details");
   expect(app.texts()).not.toContain("Edit");
-  await app.press("label:plugin-only >> nth=1");
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => !app.shows("text:Details"));
   await app.press("label:plugin-only >> nth=0");
   await app.waitFor("text:plugin:tools");
 });

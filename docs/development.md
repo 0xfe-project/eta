@@ -125,7 +125,7 @@ On a headless Linux box, `loginctl enable-linger` keeps user services up without
 `~/.local/share/eta/host/eta-host uninstall-service` removes the service; the data stays in `~/.eta`.
 
 `host:install` and the `package:web` below build the page the same way: the pinned `nsh` builds
-its wasm modules with the `wasm-bindgen` CLI of the version it names (`0.2.129` for `v0.8.0`).
+its wasm modules with the `wasm-bindgen` CLI of the version it names (`0.2.129` for `0.9.0` pinned in `.nsh_version`).
 Install that first with `cargo install wasm-bindgen-cli --version <version> --locked`, or the build
 stops and names it.
 

@@ -78,7 +78,7 @@ test("ArtifactPreviewModal provides full-bleed geometry, live version switcher, 
   await app.waitUntil(() => app.texts().some((t) => t.includes("art-1@v1")));
 
   // Live host.artifacts() update adds Version 3 (latest)
-  await app.press("id:fixture-push-v3");
+  await app.host.send("push-v3");
   await app.press("id:next-artifact-version-select");
   await app.waitFor("label:Version 3 (latest)");
   await app.press("label:Version 3 (latest)");

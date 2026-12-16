@@ -24,7 +24,7 @@ async function filesTab() {
 
 async function push(app: App) {
   const before = times(app, "call:pushed");
-  await app.press("label:Push state");
+  await app.host.send("push-state");
   await app.waitUntil(() => times(app, "call:pushed") > before);
 }
 

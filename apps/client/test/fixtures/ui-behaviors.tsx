@@ -55,6 +55,8 @@ function keyEvent(key: string, shift = false): KeyEvent {
     },
     repeat: false,
     defaultPrevented: false,
+    timestamp: 0,
+    cancelled: false,
   };
 }
 

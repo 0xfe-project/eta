@@ -93,6 +93,9 @@ test("NextTasksPage supports List/Board switching, Display Options, Detail pane,
   await app.waitFor("id:next-board-col-in_progress");
   await app.waitFor("id:next-board-col-done");
 
+  await app.keyboard.press("Escape");
+  await app.waitFor("id:next-tasks-display-popover", { state: "gone" });
+
   // Open 560px Task Detail modal
   await app.press("id:next-task-detail-modal-btn");
   await app.waitFor("id:next-task-detail-modal");
@@ -105,9 +108,11 @@ test("NextTasksPage supports List/Board switching, Display Options, Detail pane,
   await app.waitFor("id:next-modal-add-subtask-btn");
   await app.waitFor("id:next-modal-add-dep-btn");
 
-  // Delete confirmation banner
+  // Delete confirmation modal
   await app.press("id:next-modal-delete");
   await app.waitFor("id:next-modal-delete-confirm");
+  await app.press("id:next-modal-delete-confirm >> label:取消");
+  await app.waitFor("id:next-modal-delete-confirm", { state: "gone" });
   await app.press("id:next-modal-close");
 
   // Detail pane: external wait, artifact preview, and wake: false comment toggle

@@ -96,7 +96,7 @@ test("Next UI task execution log renders sliced completed runs, live streaming, 
   await app.waitFor("id:next-process-modal");
   await app.clock!.runFor(motion.reveal + 50);
   expect(app.shows("label:Loading transcript…")).toBe(true);
-  await app.press("id:test-finish-loading");
+  await app.host.send("finish-loading");
   await app.clock!.runFor(motion.minShown + 50);
   await app.waitFor("text:Loaded late transcript");
   await closeModal();
@@ -125,7 +125,7 @@ test("Next UI task execution log renders sliced completed runs, live streaming, 
   await app.waitFor("id:next-process-modal");
   await app.waitFor("text:grep");
   await app.waitFor("text:Streaming live output");
-  await app.press("id:test-append-stream");
+  await app.host.send("append-stream");
   await app.waitFor("text:Streaming live output — step 2");
   await closeModal();
 
@@ -135,7 +135,7 @@ test("Next UI task execution log renders sliced completed runs, live streaming, 
   await app.press("id:next-task-live-log-run-queued");
   await app.waitFor("id:next-process-modal");
   await app.waitFor("text:Waiting for the task to start.");
-  await app.press("id:test-promote-queued");
+  await app.host.send("promote-queued");
   await app.waitFor("text:Streaming live output — step 2");
   await closeModal();
 });

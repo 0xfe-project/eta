@@ -29,6 +29,7 @@ const reply: MessageView = {
 const emptySelection = {
   text: "",
   start: 0,
+  dragging: false,
   read: () => "",
 };
 
@@ -62,6 +63,7 @@ function QuoteOverlayFixture() {
       {
         text: "Quoted reply line",
         start: 0,
+        dragging: false,
         pageBounds: {
           origin: { x: 100, y: 200 },
           size: { width: 160, height: 24 },

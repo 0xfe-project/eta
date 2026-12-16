@@ -44,7 +44,7 @@ test("NextMessageStream renders Insert buttons on active anchors, hides on idle,
   expect(app.shows("text:Focus on macOS runner")).toBe(true);
 
   // Trigger simulated failure on first send, verify error shown and popover stays open.
-  await app.press("id:sim-fail-next");
+  await app.host.send("fail-next");
   await app.press("id:next-insert-submit-btn");
   await app.waitFor("id:next-insert-error");
   expect(app.shows("text:/Simulated steer failure/")).toBe(true);

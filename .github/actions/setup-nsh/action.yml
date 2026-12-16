@@ -4,22 +4,36 @@ inputs:
   wasm-bindgen:
     description: >-
       wasm-bindgen CLI version to install, for example 0.2.129. The default installs nothing:
-      nsh 0.8 only runs that CLI for a web build whose runtime calls into wasm-bindgen (the
+      nsh 0.9 only runs that CLI for a web build whose runtime calls into wasm-bindgen (the
       nshms' glue).
     default: ""
 runs:
   using: composite
   steps:
-    # Pinned to v0.8.0: the release that moved Share into nsh-extra
-    # (nsh add nsh-extra --features share, longbridge/nsh#3529) and put the
-    # native WebSocket behind the websocket feature (longbridge/nsh#3222).
-    # apps/client/nsh.json declares that feature and the nsh-extra module: none of it
-    # carries a version, and neither does the wasm-bindgen CLI nsh 0.8 names (0.2.129) —
-    # setup-nsh installs it for the jobs that ask, its version following this pin, and the
-    # Dockerfile installs it on its own.
+    # Version is read from .nsh_version at the repo root (0.9.0: Share in nsh-extra,
+    # native WebSocket behind the websocket feature, unified Rust/TSX API).
+    # apps/client/nsh.json declares that feature and the nsh-extra module; setup-nsh
+    # installs the wasm-bindgen CLI nsh 0.9 names (0.2.129) for jobs that ask, and
+    # deploy/Dockerfile reads .nsh_version and installs the same wasm-bindgen CLI.
+    - id: nsh-version
+      name: Read .nsh_version
+      shell: bash
+      run: |
+        if [[ -f ".nsh_version" ]]; then
+          version_file=".nsh_version"
+        else
+          version_file="$GITHUB_WORKSPACE/.nsh_version"
+        fi
+        version=$(tr -d '[:space:]' < "$version_file")
+        if [[ -z "$version" ]]; then
+          echo "::error::.nsh_version is empty."
+          exit 1
+        fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
     - uses: native-shell/setup-nsh@v1
       with:
-        version: 0.8.0
+        version: ${{ steps.nsh-version.outputs.version }}
 
     - name: Install the wasm-bindgen CLI
       if: inputs.wasm-bindgen != ''
@@ -30,7 +44,7 @@ runs:
         WASM_BINDGEN_VERSION: ${{ inputs.wasm-bindgen }}
       run: |
         # nsh builds the nshms' web glue with this CLI and takes the version it names, so the
-        # version must be the wasm-bindgen crate the pinned nsh-extra resolves (0.2.129 for 0.8.0).
+        # version must be the wasm-bindgen crate the pinned nsh-extra resolves (0.2.129 for 0.9.0).
         # deploy/Dockerfile installs the same version from source; both move together.
         # Prebuilt rather than cargo install: that takes minutes on every matrix leg.
         case "$RUNNER_PLATFORM/$RUNNER_CPU" in

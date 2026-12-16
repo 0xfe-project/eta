@@ -410,6 +410,7 @@ function Fixture() {
                   fireReplySelection?.({
                     text: "this with now.",
                     start: 6,
+                    dragging: false,
                     pageBounds: {
                       origin: { x: 100, y: 200 },
                       size: { width: 160, height: 24 },

@@ -151,7 +151,7 @@ test("it stops asking when the market is left", async () => {
   );
   await app.clock!.runFor(3000);
   expect(polls(app)).toBeGreaterThan(0);
-  await app.press("label:Leave");
+  await app.host.send("leave");
   const asked = polls(app);
   await app.clock!.runFor(30_000);
   expect(polls(app)).toBe(asked);

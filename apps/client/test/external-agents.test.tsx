@@ -118,7 +118,7 @@ test("an offline machine's agents can't be saved", async () => {
   await app.press("label:Add agent");
   await app.press("label:Machine");
   expect(app.enabled("label:attic · Offline")).toBe(false);
-  await app.press("label:Machine");
+  await app.keyboard.press("Escape");
   await app.press("label:Cancel");
   // An agent the host listed before attic went offline opens, but can't be tested or saved.
   await edit(app, "Goose");

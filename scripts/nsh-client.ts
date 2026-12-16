@@ -215,10 +215,9 @@ try {
       mkdirSync(targetDir, { recursive: true });
       symlinkSync(targetDir, join(stagingNsh, dir), "dir");
     }
-    // nsh-platform-harmonyos v0.8.1 declares ohos-arkui-binding = "0.6.7" (^0.6.7)
-    // alongside ohos-xcomponent-binding = "0.6.3"; ohos-arkui-binding 0.6.8 bumped
-    // ohos-xcomponent-binding to ^0.7.0. runner::write preserves runner/Cargo.lock,
-    // so pre-seeding it keeps the compatible 0.6.7 + 0.6.3 dependency graph.
+    // Pre-seed `.nsh/harmonyos/runner/Cargo.lock` from the repo-tracked lockfile so
+    // `nsh-platform-harmonyos` builds keep the resolved `ohos-arkui-binding` (0.6.8)
+    // and `ohos-xcomponent-binding` (0.7.0) dependency graph pinned and guarded.
     harmonyosRunnerLock = seedHarmonyosRunnerCargoLock(cwd);
     const entry = command.indexOf("App.tsx", 1);
     if (entry === -1)
@@ -239,13 +238,13 @@ try {
             "../web/public/Eta-Logo.png",
         ),
         dependencies: {
-          // A release tag, not the default branch: v0.8.0's commit (146f9f1) asks for
-          // ohos-arkui-binding ^0.6.5 next to ohos-image-native-binding <0.1, and
-          // ohos-arkui-binding 0.6.7 moved to ohos-image-native-binding 0.1, so it no longer
-          // compiled. v0.8.1 moves both. harmonyos.nsh.lock pins the tag's commit.
+          // A release tag, not the default branch: v0.9.0 targets NSH 0.9 (moving to
+          // ohos-arkui-binding 0.6.8 + ohos-xcomponent-binding 0.7.0 and retargeting
+          // older nsh-* deps in third-party nshms to 0.9). harmonyos.nsh.lock pins
+          // the tag's commit.
           "nsh-platform-harmonyos": {
             github: "huacnlee/nsh-platform-harmonyos",
-            tag: "v0.8.1",
+            tag: "v0.9.0",
           },
           etavatar: meta.dependencies.etavatar,
           "nsh-browsers": meta.dependencies["nsh-browsers"],

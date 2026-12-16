@@ -261,9 +261,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: nsh-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-version.outputs.version }}-${{ hashFiles('.github/actions/setup-nsh/action.yml', 'apps/client/nsh.json', 'apps/client/nsh.lock') }}
+          key: nsh-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-version.outputs.version }}-${{ hashFiles('.nsh_version') }}-${{ hashFiles('.github/actions/setup-nsh/action.yml', 'apps/client/nsh.json', 'apps/client/nsh.lock') }}
           restore-keys: |
-            nsh-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-version.outputs.version }}-
+            nsh-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-version.outputs.version }}-${{ hashFiles('.nsh_version') }}-
 
       - name: Cache dprint
         if: matrix.os == 'ubuntu-latest'

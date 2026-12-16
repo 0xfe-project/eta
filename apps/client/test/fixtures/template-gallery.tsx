@@ -5,7 +5,7 @@ import type {
   PluginView,
 } from "@eta/client-contracts";
 import type { ImportedBotDraft } from "../../src/shared/templates/local-import";
-import { mount, signal, Storage, Text, View } from "nsh";
+import { host as nshHost, mount, signal, Storage, Text, View } from "nsh";
 import { Button } from "../../src/components";
 import { NotificationHost } from "../../src/components/notifications";
 import { TemplateGallery } from "../../src/pages/templates/gallery";
@@ -140,6 +140,10 @@ function Fixture(props: {
   const marketOpened = signal(false);
   const activeInitial = signal<string | undefined>(props.initial);
   const activeDraft = signal<ImportedBotDraft | undefined>(props.draft);
+  nshHost.on("switch-link", () => activeInitial.set("pr-reviewer"));
+  nshHost.on("switch-draft", () =>
+    activeDraft.set(presetDrafts["plugin-ready"]),
+  );
   const existingAgents: AgentView[] = props.existing
     ? [
         {

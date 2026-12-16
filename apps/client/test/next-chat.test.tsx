@@ -48,6 +48,7 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
     width: 1280,
     height: 800,
     locale: "zh-CN",
+    platform: "macos",
   });
 
   // 1. Chat header shows title + shortened project path chip (no machine chip)
