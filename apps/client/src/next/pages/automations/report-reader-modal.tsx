@@ -50,6 +50,7 @@ import {
   Modal,
   NextMarkdown,
   NextSpinner,
+  NextStatusBanner,
   NextText,
   SegControl,
 } from "../../ui";
@@ -474,19 +475,12 @@ export function ReportReaderModal(props: {
             </If>
 
             <If when={feedbackError()}>
-              <View
+              <NextStatusBanner
                 testID="next-auto-feedback-error"
-                style={{
-                  paddingVertical: space[8],
-                  paddingHorizontal: space[12],
-                  borderRadius: radius.md,
-                  backgroundColor: c().redFill,
-                }}
-              >
-                <NextText variant="caption" tone="red">
-                  {feedbackError()}
-                </NextText>
-              </View>
+                tone="danger"
+                compact
+                message={feedbackError()}
+              />
             </If>
 
             <View

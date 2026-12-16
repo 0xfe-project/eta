@@ -37,6 +37,7 @@ import {
   Modal,
   NextDetailSkeleton,
   NextMarkdown,
+  NextStatusBanner,
   NextText,
   WinkfoldAvatar,
 } from "../../ui";
@@ -370,24 +371,17 @@ export function NextTranscriptBlocks(props: {
           if (entryType === "error") {
             const item = () => block() as Extract<LogBlock, { type: "error" }>;
             return (
-              <View
+              <NextStatusBanner
                 testID={`${prefix()}step-${entryId}`}
-                style={{
-                  paddingVertical: space[8],
-                  paddingHorizontal: space[12],
-                  backgroundColor: c().redFill,
-                  ...dividerStyle(),
-                }}
-              >
-                <NextText variant="small" tone="red">
-                  {[
-                    item().aborted ? uiText("runStopped") : uiText("runFailed"),
-                    item().text,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </NextText>
-              </View>
+                tone="danger"
+                flush="top"
+                role="alert"
+                lead={
+                  item().aborted ? uiText("runStopped") : uiText("runFailed")
+                }
+                message={item().text || undefined}
+                style={dividerStyle()}
+              />
             );
           }
 
@@ -452,7 +446,6 @@ export function NextProcessModal(props: {
   onClose: () => void;
 }) {
   const host = useHost();
-  const c = colors();
   const now = signal(Date.now());
   const openMap = signal<Record<string, boolean>>({});
 
@@ -669,19 +662,12 @@ export function NextProcessModal(props: {
 
         <If when={failure()}>
           {(err) => (
-            <View
+            <NextStatusBanner
               testID="next-process-failure"
-              style={{
-                paddingVertical: space[8],
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                backgroundColor: c().redFill,
-              }}
-            >
-              <NextText variant="small" tone="red">
-                {err()}
-              </NextText>
-            </View>
+              tone="danger"
+              role="alert"
+              message={err()}
+            />
           )}
         </If>
       </View>

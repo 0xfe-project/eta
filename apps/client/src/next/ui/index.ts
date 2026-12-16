@@ -21,6 +21,8 @@ export {
   NextQuoteSkeleton,
 } from "./skeleton";
 export { NextSpinner } from "./spinner";
+export type { NextStatusBannerTone } from "./status-banner";
+export { NextStatusBanner } from "./status-banner";
 export { TaskGlyph } from "./task-glyph";
 export { NextText } from "./text";
 export { TonalCard } from "./tonal-card";

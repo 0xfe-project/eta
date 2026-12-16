@@ -1,4 +1,5 @@
 import type { JSX, ViewRef, ViewStyle } from "nsh";
+import type { NextStatusBannerTone } from "../../ui";
 import type { KubaiIconName } from "../../ui/kubai-icon";
 import {
   cleanup,
@@ -28,7 +29,13 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextSelect, NextSpinner, NextText } from "../../ui";
+import {
+  KubaiIcon,
+  NextSelect,
+  NextSpinner,
+  NextStatusBanner,
+  NextText,
+} from "../../ui";
 
 // design-value: concept v73 .set-row min-height is 54px
 const setRowMinHeight = 54;
@@ -785,6 +792,21 @@ export function SetFormMessage(props: {
   );
 }
 
+function mapSetBannerTone(
+  tone: "green" | "warning" | "red" | "muted",
+): NextStatusBannerTone {
+  switch (tone) {
+    case "green":
+      return "success";
+    case "warning":
+      return "warning";
+    case "red":
+      return "danger";
+    default:
+      return "neutral";
+  }
+}
+
 /**
  * Status banner inside modals and sections.
  */
@@ -794,53 +816,17 @@ export function SetStatusBanner(props: {
   detail?: string;
   testID?: string;
 }) {
-  const c = colors();
-  const bg = () => {
-    switch (props.tone) {
-      case "green":
-        return c().greenFill;
-      case "warning":
-        return c().warningFill;
-      case "red":
-        return c().redFill;
-      default:
-        return nextElevation(c()).recessed;
-    }
-  };
-  const fg = () => {
-    switch (props.tone) {
-      case "green":
-        return "green" as const;
-      case "warning":
-        return "warning" as const;
-      case "red":
-        return "red" as const;
-      default:
-        return "mutedInk" as const;
-    }
-  };
+  const neutralLead = props.tone === "green" || props.tone === "muted";
   return (
-    <View
+    <NextStatusBanner
       testID={props.testID}
-      style={{
-        backgroundColor: bg(),
-        borderRadius: radius.md,
-        paddingVertical: space[8],
-        paddingHorizontal: space[12],
-        gap: space[2],
-      }}
-    >
-      <NextText variant="small" tone={fg()} weight={weight.medium}>
-        {props.text}
-      </NextText>
-      <If when={props.detail}>
-        {(detail) => (
-          <NextText variant="caption" tone="muted">
-            {detail()}
-          </NextText>
-        )}
-      </If>
-    </View>
+      tone={mapSetBannerTone(props.tone)}
+      indicator={neutralLead ? "dot" : "icon"}
+      leadNeutral={neutralLead}
+      title={props.detail ? props.text : undefined}
+      message={props.detail ? undefined : props.text}
+      detail={props.detail}
+    />
   );
 }
 

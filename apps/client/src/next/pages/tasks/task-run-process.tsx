@@ -33,6 +33,7 @@ import {
 import { KubaiIcon, NextText } from "../../ui";
 import { NextProcessModal } from "../chat/process-modal";
 
+// design-value: calm 6px live run status dot matching Next status strip spec
 const liveDotSize = 6;
 
 /**
@@ -50,6 +51,7 @@ export function NextTaskLiveRunStrip(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const el = () => nextElevation(c());
   const text = useText();
   const inspecting = signal<TaskRunView | undefined>(undefined);
   const stopping = signal<Record<string, boolean>>({});
@@ -93,12 +95,14 @@ export function NextTaskLiveRunStrip(props: {
                 testID={`next-task-live-run-${line().run.id}`}
                 style={{
                   ...row,
-                  minHeight: props.compact ? undefined : control.sm,
+                  minHeight: props.compact ? control.md : control.sm,
                   gap: props.compact ? space[4] : space[8],
                   paddingVertical: space[4],
                   paddingHorizontal: props.compact ? space[8] : space[12],
                   borderRadius: props.compact ? radius.md : 0,
-                  backgroundColor: props.compact ? c().blueFill : "transparent",
+                  ...(props.compact
+                    ? el().cardStyle
+                    : { backgroundColor: "transparent" }),
                   flexShrink: 0,
                 }}
               >
@@ -113,7 +117,7 @@ export function NextTaskLiveRunStrip(props: {
                 />
                 <NextText
                   variant="caption"
-                  tone={props.compact ? "blue" : "ink"}
+                  tone="ink"
                   weight={weight.strong}
                   lines={1}
                   style={{ flexShrink: 1, minWidth: 0 }}
@@ -127,8 +131,9 @@ export function NextTaskLiveRunStrip(props: {
                 </NextText>
                 <NextText
                   variant="caption"
-                  tone={props.compact ? "blue" : "muted"}
+                  tone="faint"
                   mono
+                  tabular
                   lines={1}
                   style={{ flex: 1, minWidth: 0 }}
                 >
@@ -141,7 +146,7 @@ export function NextTaskLiveRunStrip(props: {
                   onPress={() => inspecting.set(line().run)}
                   hoverStyle={{
                     backgroundColor: props.compact
-                      ? c().selected
+                      ? el().cardHover
                       : c().selectedSoft,
                   }}
                   focusVisibleStyle={focusRing(c())}
@@ -155,7 +160,7 @@ export function NextTaskLiveRunStrip(props: {
                 >
                   <NextText
                     variant="caption"
-                    tone={props.compact ? "blue" : "mutedInk"}
+                    tone="mutedInk"
                     weight={props.compact ? weight.medium : weight.regular}
                   >
                     {uiText("executionLog")}
@@ -183,7 +188,7 @@ export function NextTaskLiveRunStrip(props: {
                   }}
                 >
                   <KubaiIcon name="stop" sm tone="red" />
-                  <NextText variant="caption" tone="red" weight={weight.strong}>
+                  <NextText variant="caption" tone="red" weight={weight.medium}>
                     {text("nextStop")}
                   </NextText>
                 </View>

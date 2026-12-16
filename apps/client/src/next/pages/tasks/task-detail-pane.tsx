@@ -48,6 +48,7 @@ import {
   NextEmptyState,
   NextMarkdown,
   NextScroll,
+  NextStatusBanner,
   NextText,
   TaskGlyph,
   WinkfoldAvatar,
@@ -545,75 +546,60 @@ export function NextTaskDetailPane(props: {
               <View style={{ gap: space[12] }}>
                 {/* Blocked alert */}
                 <If when={item().status === "blocked" && blockError()}>
-                  <View
-                    style={{
-                      paddingVertical: space[8],
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.lg,
-                      backgroundColor: c().redFill,
-                    }}
-                  >
-                    <NextText variant="caption" tone="red">
-                      {`${text("nextBlocked")} · ${blockError()}`}
-                    </NextText>
-                  </View>
+                  <NextStatusBanner
+                    testID="next-task-pane-blocked"
+                    tone="danger"
+                    indicator="dot"
+                    compact
+                    lead={text("nextBlocked")}
+                    message={blockError()}
+                  />
                 </If>
 
                 {/* Active External Wait status */}
                 <If when={watch()}>
                   {(w) => (
-                    <View
+                    <NextStatusBanner
                       testID="next-task-pane-external-wait"
-                      style={{
-                        ...row,
-                        justifyContent: "space-between",
-                        gap: space[8],
-                        paddingVertical: space[8],
-                        paddingHorizontal: space[12],
-                        borderRadius: radius.lg,
-                        backgroundColor: c().warningFill,
-                      }}
-                    >
-                      <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                        <NextText
-                          variant="caption"
-                          tone="warningInk"
-                          weight={weight.strong}
-                        >
-                          {`${text("nextExternalWait")} · ${externalWaitPhase(w())}`}
-                        </NextText>
-                        <NextText variant="caption" tone="warningInk">
-                          {w().summary}
-                        </NextText>
-                        <NextText variant="caption" tone="muted" mono>
-                          {`${text("nextNextCheck")}: ${watchFutureTime(w().nextCheckAt)} · ${text("nextExpires")}: ${watchFutureTime(w().expiresAt, true)}`}
-                        </NextText>
-                      </View>
-                      <If when={isWatchActive(w())}>
-                        <View
-                          testID="next-pane-cancel-watch-btn"
-                          role="button"
-                          onPress={() => void cancelWatch()}
-                          hoverStyle={{ opacity: opacity.hover }}
-                          style={{
-                            paddingVertical: space[4],
-                            paddingHorizontal: space[8],
-                            borderRadius: radius.md,
-                            backgroundColor: c().canvas,
-                            boxShadow: [...shadowSet().btn],
-                            cursor: "pointer",
-                          }}
-                        >
-                          <NextText
-                            variant="caption"
-                            tone="red"
-                            weight={weight.medium}
+                      tone="warning"
+                      indicator="dot"
+                      compact
+                      title={`${text("nextExternalWait")} · ${externalWaitPhase(w())}`}
+                      trailing={
+                        isWatchActive(w()) ? (
+                          <View
+                            testID="next-pane-cancel-watch-btn"
+                            role="button"
+                            onPress={() => void cancelWatch()}
+                            hoverStyle={{
+                              backgroundColor: nextElevation(c()).cardHover,
+                            }}
+                            style={{
+                              paddingVertical: space[4],
+                              paddingHorizontal: space[8],
+                              borderRadius: radius.md,
+                              ...nextElevation(c()).cardStyle,
+                              cursor: "pointer",
+                            }}
                           >
-                            {text("nextCancelWait")}
-                          </NextText>
-                        </View>
-                      </If>
-                    </View>
+                            <NextText
+                              variant="caption"
+                              tone="red"
+                              weight={weight.medium}
+                            >
+                              {text("nextCancelWait")}
+                            </NextText>
+                          </View>
+                        ) : undefined
+                      }
+                    >
+                      <NextText variant="caption" tone="ink">
+                        {w().summary}
+                      </NextText>
+                      <NextText variant="caption" tone="faint" mono>
+                        {`${text("nextNextCheck")}: ${watchFutureTime(w().nextCheckAt)} · ${text("nextExpires")}: ${watchFutureTime(w().expiresAt, true)}`}
+                      </NextText>
+                    </NextStatusBanner>
                   )}
                 </If>
 

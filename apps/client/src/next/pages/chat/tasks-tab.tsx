@@ -48,14 +48,12 @@ import {
   colors,
   focusRing,
   grow,
-  isDarkCanvas,
   nextElevation,
   row,
 } from "../../../shared/theme";
 import {
   border,
   control,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -70,6 +68,7 @@ import {
   NextMarkdown,
   NextPopover,
   NextScroll,
+  NextStatusBanner,
   NextText,
   TaskGlyph,
   WinkfoldAvatar,
@@ -92,7 +91,6 @@ import { NextTaskTimeline } from "../tasks/task-thread";
 import { NextProcessModal } from "./process-modal";
 
 const rowAvatarSize = 16;
-const statusDotSize = 6;
 const subtaskTrackWidth = 32;
 // design-value: concept v73 .rs-row-2 line 2 indents 20px to align under title after 14px TaskGlyph + 6px gap
 const rowIndent = 20;
@@ -193,9 +191,6 @@ function DockedTaskDetail(props: {
   const cancelWatchMutation = useMutation(() =>
     tasksApi.mutations.cancelWatch(transport),
   );
-
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
   async function updateStatus(nextStatus: BoardTaskStatus) {
     const currentTask = detail() ?? summary();
@@ -832,63 +827,28 @@ function DockedTaskDetail(props: {
                 <View style={{ gap: space[4] }}>
                   <If when={activeWatch()}>
                     {(w) => (
-                      <View
+                      <NextStatusBanner
                         testID="next-docked-external-wait"
-                        style={{
-                          gap: space[2],
-                          paddingVertical: space[8],
-                          paddingHorizontal: space[12],
-                          borderRadius: radius.lg,
-                          backgroundColor: c().warningFill,
-                        }}
-                      >
-                        <View
-                          style={{
-                            ...row,
-                            justifyContent: "space-between",
-                            gap: space[8],
-                          }}
-                        >
-                          <View
-                            style={{
-                              ...row,
-                              gap: space[4],
-                              flex: 1,
-                              minWidth: 0,
-                            }}
-                          >
-                            <View
-                              style={{
-                                width: statusDotSize,
-                                height: statusDotSize,
-                                borderRadius: radius.pill,
-                                backgroundColor: c().warning,
-                                flexShrink: 0,
-                              }}
-                            />
-                            <NextText
-                              variant="caption"
-                              tone="warningInk"
-                              weight={weight.strong}
-                              lines={1}
-                              style={{ flex: 1, minWidth: 0 }}
-                            >
-                              {`${text("nextExternalWait")} · ${externalWaitPhase(w())}`}
-                            </NextText>
-                          </View>
+                        tone="warning"
+                        surface="canvas"
+                        indicator="dot"
+                        compact
+                        title={`${text("nextExternalWait")} · ${externalWaitPhase(w())}`}
+                        trailing={
                           <View
                             testID="next-docked-cancel-watch-btn"
                             role="button"
                             accessibilityLabel={text("nextCancelWait")}
                             onPress={() => void cancelWatch()}
-                            hoverStyle={{ opacity: opacity.hover }}
+                            hoverStyle={{
+                              backgroundColor: nextElevation(c()).cardHover,
+                            }}
                             focusVisibleStyle={focusRing(c())}
                             style={{
                               paddingVertical: space[2],
                               paddingHorizontal: space[8],
                               borderRadius: radius.md,
-                              backgroundColor: c().canvas,
-                              boxShadow: [...shadowSet().btn],
+                              ...nextElevation(c()).cardStyle,
                               flexShrink: 0,
                               cursor: "pointer",
                             }}
@@ -901,55 +861,30 @@ function DockedTaskDetail(props: {
                               {text("nextCancelWait")}
                             </NextText>
                           </View>
-                        </View>
+                        }
+                      >
                         <If when={w().summary}>
-                          <NextText
-                            variant="caption"
-                            tone="warningInk"
-                            lines={2}
-                          >
+                          <NextText variant="caption" tone="ink" lines={2}>
                             {w().summary}
                           </NextText>
                         </If>
-                        <NextText variant="caption" tone="muted" mono lines={1}>
+                        <NextText variant="caption" tone="faint" mono lines={1}>
                           {`${text("nextNextCheck")}: ${watchFutureTime(w().nextCheckAt)} · ${text("nextExpires")}: ${watchFutureTime(w().expiresAt, true)}`}
                         </NextText>
-                      </View>
+                      </NextStatusBanner>
                     )}
                   </If>
                   <If when={item().status === "blocked"}>
-                    <View
+                    <NextStatusBanner
                       testID="next-docked-blocked"
-                      style={{
-                        ...row,
-                        gap: space[8],
-                        paddingVertical: space[8],
-                        paddingHorizontal: space[12],
-                        borderRadius: radius.lg,
-                        backgroundColor: c().redFill,
-                      }}
-                    >
-                      <View
-                        style={{
-                          width: statusDotSize,
-                          height: statusDotSize,
-                          borderRadius: radius.pill,
-                          backgroundColor: c().red,
-                          flexShrink: 0,
-                        }}
-                      />
-                      <NextText
-                        variant="caption"
-                        tone="red"
-                        weight={weight.medium}
-                        lines={2}
-                        style={{ flex: 1, minWidth: 0 }}
-                      >
-                        {blockError()
-                          ? `${text("nextBlocked")} · ${blockError()}`
-                          : text("nextBlocked")}
-                      </NextText>
-                    </View>
+                      tone="danger"
+                      surface="canvas"
+                      indicator="dot"
+                      compact
+                      lead={text("nextBlocked")}
+                      message={blockError() || undefined}
+                      lines={2}
+                    />
                   </If>
                 </View>
               </If>

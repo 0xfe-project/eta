@@ -56,6 +56,7 @@ import {
   KubaiIcon,
   Modal,
   NextMarkdown,
+  NextStatusBanner,
   NextText,
   SegControl,
   WinkfoldAvatar,
@@ -347,18 +348,12 @@ export function NextProposalCard(props: {
 
       <If when={props.operation.status === "failed" && props.operation.error}>
         {(err) => (
-          <View
-            style={{
-              paddingVertical: space[8],
-              paddingHorizontal: space[12],
-              borderRadius: radius.md,
-              backgroundColor: c().redFill,
-            }}
-          >
-            <NextText variant="small" tone="red">
-              {err()}
-            </NextText>
-          </View>
+          <NextStatusBanner
+            tone="danger"
+            role="alert"
+            surface="canvas"
+            message={String(err())}
+          />
         )}
       </If>
 
@@ -1072,18 +1067,12 @@ export function NextTaskDraftModal(props: {
 
         <If when={data().autoFailure}>
           {(err) => (
-            <View
-              style={{
-                paddingVertical: space[8],
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                backgroundColor: c().warningFill,
-              }}
-            >
-              <NextText variant="small" tone="warningInk">
-                {err()}
-              </NextText>
-            </View>
+            <NextStatusBanner
+              tone="warning"
+              role="alert"
+              surface="canvas"
+              message={err()}
+            />
           )}
         </If>
 

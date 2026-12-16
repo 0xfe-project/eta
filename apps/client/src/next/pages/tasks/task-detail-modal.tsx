@@ -50,6 +50,7 @@ import {
   NextMarkdown,
   NextPopover,
   NextScroll,
+  NextStatusBanner,
   NextText,
   TaskGlyph,
   WinkfoldAvatar,
@@ -1251,55 +1252,46 @@ export function NextTaskDetailModal(props: {
                       >
                         {text("nextExternalWait")}
                       </NextText>
-                      <View
-                        style={{
-                          ...row,
-                          justifyContent: "space-between",
-                          gap: space[8],
-                          paddingVertical: space[8],
-                          paddingHorizontal: space[12],
-                          borderRadius: radius.lg,
-                          backgroundColor: c().warningFill,
-                        }}
-                      >
-                        <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                          <NextText
-                            variant="caption"
-                            tone="warningInk"
-                            weight={weight.strong}
-                          >
-                            {externalWaitPhase(w())}
-                          </NextText>
-                          <NextText variant="caption" tone="warningInk">
-                            {w().summary}
-                          </NextText>
-                          <NextText variant="caption" tone="muted" mono>
-                            {`${text("nextNextCheck")}: ${watchFutureTime(w().nextCheckAt)} · ${text("nextExpires")}: ${watchFutureTime(w().expiresAt, true)}`}
-                          </NextText>
-                        </View>
-                        <If when={isWatchActive(w())}>
-                          <View
-                            role="button"
-                            onPress={() => void cancelWatch()}
-                            style={{
-                              paddingVertical: space[4],
-                              paddingHorizontal: space[8],
-                              borderRadius: radius.md,
-                              backgroundColor: c().canvas,
-                              boxShadow: [...shadowSet().btn],
-                              cursor: "pointer",
-                            }}
-                          >
-                            <NextText
-                              variant="caption"
-                              tone="red"
-                              weight={weight.medium}
+                      <NextStatusBanner
+                        testID="next-modal-external-wait"
+                        tone="warning"
+                        indicator="dot"
+                        compact
+                        title={externalWaitPhase(w())}
+                        trailing={
+                          isWatchActive(w()) ? (
+                            <View
+                              role="button"
+                              onPress={() => void cancelWatch()}
+                              hoverStyle={{
+                                backgroundColor: nextElevation(c()).cardHover,
+                              }}
+                              style={{
+                                paddingVertical: space[4],
+                                paddingHorizontal: space[8],
+                                borderRadius: radius.md,
+                                ...nextElevation(c()).cardStyle,
+                                cursor: "pointer",
+                              }}
                             >
-                              {text("nextCancelWait")}
-                            </NextText>
-                          </View>
-                        </If>
-                      </View>
+                              <NextText
+                                variant="caption"
+                                tone="red"
+                                weight={weight.medium}
+                              >
+                                {text("nextCancelWait")}
+                              </NextText>
+                            </View>
+                          ) : undefined
+                        }
+                      >
+                        <NextText variant="caption" tone="ink">
+                          {w().summary}
+                        </NextText>
+                        <NextText variant="caption" tone="faint" mono>
+                          {`${text("nextNextCheck")}: ${watchFutureTime(w().nextCheckAt)} · ${text("nextExpires")}: ${watchFutureTime(w().expiresAt, true)}`}
+                        </NextText>
+                      </NextStatusBanner>
                     </View>
                   )}
                 </If>
@@ -1400,18 +1392,13 @@ export function NextTaskDetailModal(props: {
                     >
                       {text("nextBlockReason")}
                     </NextText>
-                    <View
-                      style={{
-                        paddingVertical: space[8],
-                        paddingHorizontal: space[12],
-                        borderRadius: radius.lg,
-                        backgroundColor: c().redFill,
-                      }}
-                    >
-                      <NextText variant="caption" tone="red">
-                        {blockError()}
-                      </NextText>
-                    </View>
+                    <NextStatusBanner
+                      testID="next-modal-blocked"
+                      tone="danger"
+                      indicator="dot"
+                      compact
+                      message={blockError()}
+                    />
                   </View>
                 </If>
 

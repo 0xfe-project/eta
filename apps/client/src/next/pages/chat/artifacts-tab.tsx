@@ -45,6 +45,7 @@ import {
   NextEmptyState,
   NextListSkeleton,
   NextPopover,
+  NextStatusBanner,
   NextText,
   SegControl,
 } from "../../ui";
@@ -408,49 +409,38 @@ export function NextArtifactsTab(props: {
       </View>
 
       <If when={hasAdvancedFilter()}>
-        <View
+        <NextStatusBanner
           testID="next-artifacts-active-filters"
-          style={{
-            ...row,
-            justifyContent: "space-between",
-            gap: space[8],
-            paddingVertical: space[4],
-            paddingHorizontal: space[8],
-            borderRadius: radius.md,
-            backgroundColor: c().blueFill,
-          }}
-        >
-          <NextText
-            variant="caption"
-            tone="blue"
-            weight={weight.medium}
-            lines={1}
-            style={{ flex: 1, minWidth: 0 }}
-          >
-            {activeFilterSummary()}
-          </NextText>
-          <View
-            testID="next-artifacts-reset-btn"
-            role="button"
-            accessibilityLabel={text("nextReset")}
-            onPress={() =>
-              filters.set({ ...cleared(filters()), sort: "updated" })
-            }
-            hoverStyle={{ opacity: opacity.hover }}
-            focusVisibleStyle={focusRing(c(), "inset")}
-            style={{
-              paddingVertical: space[1],
-              paddingHorizontal: space[4],
-              borderRadius: radius.sm,
-              flexShrink: 0,
-              cursor: "pointer",
-            }}
-          >
-            <NextText variant="caption" tone="blue" weight={weight.medium}>
-              {text("nextReset")}
-            </NextText>
-          </View>
-        </View>
+          tone="info"
+          compact
+          indicator="dot"
+          lines={1}
+          message={activeFilterSummary()}
+          style={{ paddingVertical: space[4], paddingHorizontal: space[8] }}
+          trailing={
+            <View
+              testID="next-artifacts-reset-btn"
+              role="button"
+              accessibilityLabel={text("nextReset")}
+              onPress={() =>
+                filters.set({ ...cleared(filters()), sort: "updated" })
+              }
+              hoverStyle={{ opacity: opacity.hover }}
+              focusVisibleStyle={focusRing(c(), "inset")}
+              style={{
+                paddingVertical: space[1],
+                paddingHorizontal: space[4],
+                borderRadius: radius.sm,
+                flexShrink: 0,
+                cursor: "pointer",
+              }}
+            >
+              <NextText variant="caption" tone="blue" weight={weight.medium}>
+                {text("nextReset")}
+              </NextText>
+            </View>
+          }
+        />
       </If>
 
       <If

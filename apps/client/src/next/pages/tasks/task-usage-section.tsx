@@ -36,6 +36,8 @@ const runColWidth = 96;
 const tookColWidth = 56;
 const tokensColWidth = 68;
 const rateColWidth = 56;
+// design-value: 6px live run status dot in usage metric row
+const liveDotSize = 6;
 
 function fmtRuns(count: number): string {
   return count === 1 ? uiText("usageRun") : uiText("usageRuns", { count });
@@ -72,12 +74,23 @@ function RunMetricRow(props: {
         paddingVertical: space[4],
         paddingHorizontal: space[8],
         borderRadius: radius.sm,
-        backgroundColor: isGoing() ? c().greenFill : "transparent",
+        backgroundColor: isGoing() ? el().recessed : "transparent",
       }}
     >
       <View
         style={{ ...row, width: runColWidth, gap: space[4], flexShrink: 0 }}
       >
+        <If when={isGoing()}>
+          <View
+            style={{
+              width: liveDotSize,
+              height: liveDotSize,
+              borderRadius: radius.pill,
+              backgroundColor: c().green,
+              flexShrink: 0,
+            }}
+          />
+        </If>
         <If when={props.parent && props.number !== undefined}>
           <NextText variant="caption" tone="faint" mono>
             {`#${props.number}`}
@@ -129,7 +142,6 @@ function RunMetricRow(props: {
           width: rateColWidth,
           textAlign: "right",
           flexShrink: 0,
-          backgroundColor: isGoing() ? el().card : "transparent",
         }}
       >
         {rateText()}

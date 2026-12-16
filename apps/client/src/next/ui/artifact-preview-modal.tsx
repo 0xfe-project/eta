@@ -62,6 +62,7 @@ import { NextEmptyState } from "./load-state";
 import { Modal } from "./modal";
 import { NextSelect } from "./select";
 import { NextDetailSkeleton } from "./skeleton";
+import { NextStatusBanner } from "./status-banner";
 import { NextText } from "./text";
 
 const artifactModalMargin = 64;
@@ -682,34 +683,31 @@ export function ArtifactPreviewModal(props: {
       {files.writer()}
 
       <If when={downloadProblem()}>
-        <View
+        <NextStatusBanner
           testID="next-artifact-download-error"
+          tone="danger"
+          flush="bottom"
+          compact
+          lines={1}
+          role="alert"
+          message={downloadProblem()}
           style={{
-            ...row,
             height: shareBannerHeight,
-            paddingHorizontal: space[12],
-            gap: space[8],
-            backgroundColor: c().redFill,
+            paddingVertical: 0,
+            justifyContent: "center",
             borderBottomWidth: border.hair,
             borderColor: hairlineColor(),
             flexShrink: 0,
           }}
-        >
-          <NextText
-            variant="caption"
-            tone="red"
-            lines={1}
-            style={{ flex: 1, minWidth: 0 }}
-          >
-            {downloadProblem()}
-          </NextText>
-          <ToolbarButton
-            label={uiText("retry")}
-            icon="refresh"
-            iconTone="red"
-            onPress={() => void download()}
-          />
-        </View>
+          trailing={
+            <ToolbarButton
+              label={uiText("retry")}
+              icon="refresh"
+              iconTone="red"
+              onPress={() => void download()}
+            />
+          }
+        />
       </If>
 
       <If when={files.savedPath()}>

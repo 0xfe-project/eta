@@ -10,7 +10,6 @@ import {
 } from "../../../shared/captain-model";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
-  border,
   control,
   icon,
   opacity,
@@ -22,6 +21,7 @@ import {
   KubaiIcon,
   NextSelect,
   NextSpinner,
+  NextStatusBanner,
   NextText,
   TonalCard,
 } from "../../ui";
@@ -169,31 +169,12 @@ export function NextCaptainModelControls() {
             }
           >
             {(warning) => (
-              <View
+              <NextStatusBanner
                 testID="next-captain-thinking-warning"
-                style={{
-                  ...row,
-                  alignItems: "flex-start",
-                  gap: space[8],
-                  paddingVertical: space[8],
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
-                  backgroundColor: c().warningFill,
-                  borderWidth: border.hair,
-                  borderColor: c().warningLine,
-                }}
-              >
-                <View style={{ paddingTop: space[1], flexShrink: 0 }}>
-                  <KubaiIcon name="warning" sm tone="warning" />
-                </View>
-                <NextText
-                  variant="caption"
-                  tone="warningInk"
-                  style={{ flex: 1 }}
-                >
-                  {warning().text}
-                </NextText>
-              </View>
+                tone="warning"
+                compact
+                message={warning().text}
+              />
             )}
           </If>
         </View>

@@ -572,6 +572,7 @@ function NextHostErrorAlert(props: {
       testID="host-error-banner"
       accessibilityLiveRegion="assertive"
       style={{
+        position: "relative",
         width: "100%",
         maxWidth: props.phone() ? "100%" : hostErrorMaxWidth,
         borderRadius: radius.lg,
@@ -580,6 +581,16 @@ function NextHostErrorAlert(props: {
         pointerEvents: "auto",
       }}
     >
+      <View
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: border.thick,
+          backgroundColor: c().red,
+        }}
+      />
       <View
         style={{
           ...row,
@@ -598,7 +609,9 @@ function NextHostErrorAlert(props: {
             flexShrink: 0,
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: c().redFill,
+            backgroundColor: el().recessed,
+            borderWidth: border.hair,
+            borderColor: el().isDark ? el().surfaceBorder : c().border,
           }}
         >
           <KubaiIcon name="warning" sm tone="red" />
