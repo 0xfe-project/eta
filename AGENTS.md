@@ -12,3 +12,10 @@ This block is written and re-added by `turbo` before repository-scoped commands 
 ## Feature Verification
 
 After modifying any Eta feature, follow [`.agents/skills/eta-verify/SKILL.md`](.agents/skills/eta-verify/SKILL.md): read the matching surface doc under `.agents/skills/eta-verify/references/features/`, verify real user paths and persisted side effects, and sync-update the feature doc if behavior or gotchas changed.
+
+## UI Taste Canvases
+
+Before UI work in `apps/client`, read the matching interactive taste canvas first — its `:root` values, header rules, Avoid list, and the element pieces of the kinds the work needs:
+
+- **Minimalist (Legacy UI — `src/ui/`, `src/components/`, `src/pages/`)**: `taste/eta-minimalist/index.html`
+- **Colorful (Next UI — `src/next/`)**: `taste/eta-colorful/index.html`

@@ -1,0 +1,876 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taste · Eta Colorful (Next UI)</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600;700&display=swap">
+<style>
+  :root {
+    --canvas: #e9e9ec;
+    --canvas-ink: #6e6e73;
+  }
+  :root {
+    --taste-ground: #ffffff;
+    --taste-recessed: #fafafa;
+    --taste-selected: #f2f2f2;
+    --taste-selected-soft: #f2f2f280;
+    --taste-ink: #111111;
+    --taste-ink-soft: #6e6e6e;
+    --taste-line: #e5e5e5;
+    --taste-accent: #171717;
+    --taste-ring: #737373;
+    --taste-sans: "Geist", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+    --taste-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --taste-radius: 4px;
+  }
+</style>
+<script src="canvas.js"></script>
+</head>
+<body>
+<!--
+TASTE · Eta Colorful (Next UI)
+Source:   origin/main @ 5ca2894d0 (apps/client/src/shared/theme.ts, tokens.ts, next/) · captured 2026-12-16
+Feels:    crisp Swiss tonal workstation; restrained 2-4px radii, soft layered cards, colorful duotone accents, zero jitter
+Rules:    - Tonal ladder: light #fafafa -> #ffffff + 1px ring shadow; dark #0a0a0a < #111114 < #17171b < #1c1c22 with 1px #2a2a32
+          - Radii stay restrained at 2/3/4px (radius.sm/md/lg) plus 99px only on count badges, toggles and circular avatar stacks
+          - Calm hover: Tasks & Artifacts rows wash to selectedSoft (#f2f2f280 / #16161680), never lifting into shadowed cards
+          - Zero layout jitter (<0.5px): cardGhostStyle keeps 1px transparent dark border; forms lock 24px headers and 28px controls
+          - 292px right sidebar aligns to a 12px rail (268px inner); 44px bar left-aligns active pill + 28x28 selectedSoft icon chips
+          - Full-bleed previewer: single popoverStyle modal with 44px toolbar, flush 36px banners and 0px nested frame; Geist 10-30px
+Swaps:    AKR DWG SC NFM fallback -> Geist Mono; Kubai duotone glyphs & Etavatar shapes drawn in inline SVG (no external assets)
+Avoid:    card lift-up hover shadows on recessed list rows, borders appearing/disappearing on hover or dark toggle (<0.5px jitter rule), bubbly radii above 4px on cards/buttons/inputs, nested bordered frames inside full-bleed previewers, opacity-faded inactive right-sidebar tab icons, inventing tokens outside theme.ts and tokens.ts
+-->
+
+<template id="palette" data-name="Palette · tonal elevation ladders (light & dark) and Kubai hues" data-w="700">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font: 400 12px/16px var(--taste-sans); }
+    .wrap { padding: 28px; display: grid; gap: 18px; }
+    .sec-cap { font: 500 10px/14px var(--taste-mono); color: var(--taste-ink-soft); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px; }
+    .strip { display: flex; height: 68px; border-radius: var(--taste-radius); overflow: hidden; box-shadow: 0 0 0 1px rgba(17,17,17,0.08); }
+    .strip.dark { height: 48px; box-shadow: 0 0 0 1px #2a2a32; }
+    .keys { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 12px; }
+    .sw { display: grid; gap: 4px; }
+    .box { height: 18px; border-radius: 3px; box-shadow: 0 0 0 1px rgba(17,17,17,0.08); }
+    .hex { font: 500 11px/15px var(--taste-mono); }
+    .role { font-size: 11px; line-height: 15px; color: var(--taste-ink-soft); }
+    .kubai { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; border-top: 1px solid var(--taste-line); padding-top: 14px; }
+    .k-card { padding: 8px; border-radius: 3px; background: var(--taste-recessed); display: grid; gap: 4px; }
+    .k-pair { display: flex; height: 12px; border-radius: 2px; overflow: hidden; }
+  </style>
+  <div class="wrap">
+    <div>
+      <div class="sec-cap">Light · canvas, recessed surface, selectedSoft &amp; status fills</div>
+      <div class="strip">
+        <div style="flex:44;background:#ffffff"></div>
+        <div style="flex:22;background:#fafafa"></div>
+        <div style="flex:10;background:#f2f2f2"></div>
+        <div style="flex:6;background:#f2f2f280"></div>
+        <div style="flex:6;background:#111111"></div>
+        <div style="flex:4;background:#6e6e6e"></div>
+        <div style="flex:3;background:#171717"></div>
+        <div style="flex:1.5;background:#006cb5"></div>
+        <div style="flex:1.5;background:#008035"></div>
+        <div style="flex:1;background:#a46700"></div>
+        <div style="flex:1;background:#c61623"></div>
+      </div>
+    </div>
+    <div>
+      <div class="sec-cap">Dark · 5-step tonal elevation ladder (#0a0a0a &lt; #111114 &lt; #17171b &lt; #1c1c22 &lt; #1f1f26)</div>
+      <div class="strip dark">
+        <div style="flex:36;background:#0a0a0a"></div>
+        <div style="flex:22;background:#111114"></div>
+        <div style="flex:16;background:#17171b"></div>
+        <div style="flex:10;background:#1c1c22"></div>
+        <div style="flex:6;background:#1f1f26"></div>
+        <div style="flex:4;background:#2a2a32"></div>
+        <div style="flex:3;background:#fafafa"></div>
+        <div style="flex:1.5;background:#65b7f0"></div>
+        <div style="flex:1.5;background:#52bb81"></div>
+      </div>
+    </div>
+    <div class="keys">
+      <div class="sw"><div class="box" style="background:#ffffff"></div><div class="hex">#ffffff</div><div class="role">canvas / light card</div></div>
+      <div class="sw"><div class="box" style="background:#fafafa"></div><div class="hex">#fafafa</div><div class="role">recessed rails &amp; boxes</div></div>
+      <div class="sw"><div class="box" style="background:#f2f2f280"></div><div class="hex">#f2f2f280</div><div class="role">selectedSoft calm hover</div></div>
+      <div class="sw"><div class="box" style="background:#f2f2f2"></div><div class="hex">#f2f2f2</div><div class="role">selected · chip hover</div></div>
+      <div class="sw"><div class="box" style="background:#111114"></div><div class="hex">#111114</div><div class="role">dark recessed (#202027)</div></div>
+      <div class="sw"><div class="box" style="background:#17171b"></div><div class="hex">#17171b</div><div class="role">dark card (#2a2a32)</div></div>
+      <div class="sw"><div class="box" style="background:#1c1c22"></div><div class="hex">#1c1c22</div><div class="role">dark popover (#32323c)</div></div>
+      <div class="sw"><div class="box" style="background:#1f1f26"></div><div class="hex">#1f1f26</div><div class="role">dark cardHover (#3c3c48)</div></div>
+    </div>
+    <div class="kubai">
+      <div class="k-card"><div class="k-pair"><span style="flex:1;background:#7c3aed"></span><span style="flex:1;background:#a78bfa"></span></div><div class="hex">#7c3aed</div><div class="role">violet · routines</div></div>
+      <div class="k-card"><div class="k-pair"><span style="flex:1;background:#0d9488"></span><span style="flex:1;background:#2dd4bf"></span></div><div class="hex">#0d9488</div><div class="role">teal · plugins</div></div>
+      <div class="k-card"><div class="k-pair"><span style="flex:1;background:#6366f1"></span><span style="flex:1;background:#818cf8"></span></div><div class="hex">#6366f1</div><div class="role">indigo · members</div></div>
+      <div class="k-card"><div class="k-pair"><span style="flex:1;background:#64748b"></span><span style="flex:1;background:#94a3b8"></span></div><div class="hex">#64748b</div><div class="role">slate · settings</div></div>
+      <div class="k-card"><div class="k-pair"><span style="flex:1;background:#475569"></span><span style="flex:1;background:#a1a1aa"></span></div><div class="hex">#475569</div><div class="role">darkSlate · terminal</div></div>
+    </div>
+  </div>
+</template>
+
+<template id="fonts" data-name="Fonts · Geist Sans (400-700) and Geist Mono (tabular metadata)" data-w="580">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .card { padding: 28px; display: grid; gap: 20px; }
+    .top { display: grid; grid-template-columns: auto 1fr; gap: 8px 24px; align-items: end; }
+    .aa { font-size: 96px; line-height: 0.85; letter-spacing: -0.04em; font-weight: 600; }
+    .set { font-size: 13px; line-height: 20px; color: var(--taste-ink-soft); word-break: break-all; }
+    .weights { border-top: 1px solid var(--taste-line); }
+    .w-row { display: flex; justify-content: space-between; align-items: baseline; padding: 10px 0; border-bottom: 1px solid var(--taste-line); font-size: 16px; line-height: 22px; }
+    .w-row span { font: 400 11px/15px var(--taste-mono); color: var(--taste-ink-soft); }
+    .mono-box { padding: 12px 14px; border-radius: var(--taste-radius); background: var(--taste-recessed); display: grid; gap: 4px; }
+    .mono-sample { font: 500 14px/20px var(--taste-mono); font-variant-numeric: tabular-nums; }
+    .mono-meta { font-size: 11px; color: var(--taste-ink-soft); }
+  </style>
+  <div class="card">
+    <div class="top">
+      <div class="aa">Aa</div>
+      <div class="set">ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 · Geist Sans (nextSansFont)</div>
+    </div>
+    <div class="weights">
+      <div class="w-row" style="font-weight:700;letter-spacing:-0.02em">NextChatHeader &amp; Count Badges <span>700 Bold · chat title, badgeInk</span></div>
+      <div class="w-row" style="font-weight:600">Primary Actions &amp; Section Titles <span>600 Strong · active tab, CTA</span></div>
+      <div class="w-row" style="font-weight:500">Controls, Segmented Pills &amp; Cards <span>500 Medium · SetRow, SetButton</span></div>
+      <div class="w-row" style="font-weight:400">Message prose and helper lines <span>400 Regular · body, muted hints</span></div>
+    </div>
+    <div class="mono-box">
+      <div class="mono-sample">~/Developer/eta · #1510 · ctx 38% · 14,820 tok · 01:42</div>
+      <div class="mono-meta">Geist Mono (nextMonoFont) · tabular-nums for issue numbers, paths, timers and metrics</div>
+    </div>
+  </div>
+</template>
+
+<template id="type-scale" data-name="Type scale · Geist 6-step hierarchy with mono tabular metadata" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 28px; display: grid; }
+    .step { padding: 12px 0; border-bottom: 1px solid var(--taste-line); display: grid; gap: 4px; }
+    .step:first-child { padding-top: 0; }
+    .step:last-child { border-bottom: 0; padding-bottom: 0; }
+    .meta { font: 500 10px/14px var(--taste-mono); color: var(--taste-ink-soft); letter-spacing: 0.04em; text-transform: uppercase; }
+  </style>
+  <div class="wrap">
+    <div class="step">
+      <div class="meta">display · 600 · 30/36 · -0.02em</div>
+      <div style="font-size:30px;line-height:36px;font-weight:600;letter-spacing:-0.02em">Tonal calm workspace</div>
+    </div>
+    <div class="step">
+      <div class="meta">title · 600 · 20/26 · -0.02em</div>
+      <div style="font-size:20px;line-height:26px;font-weight:600;letter-spacing:-0.02em">Release candidate readiness</div>
+    </div>
+    <div class="step">
+      <div class="meta">subtitle · 600 · 16/22 · 0</div>
+      <div style="font-size:16px;line-height:22px;font-weight:600">Desktop appearance &amp; themes</div>
+    </div>
+    <div class="step">
+      <div class="meta">body · 700 / 400 · 14/20 · prose 22</div>
+      <div style="font-size:14px;line-height:20px;font-weight:400"><strong style="font-weight:700;letter-spacing:-0.02em">Chat header</strong> sits bold at 14px; conversational prose remains calm at 400.</div>
+    </div>
+    <div class="step">
+      <div class="meta">small · 500 / 400 · 12/16 · prose 18</div>
+      <div style="font-size:12px;line-height:16px;font-weight:500;color:#505050">Members · Tasks · Artifacts · Files · Terminal</div>
+    </div>
+    <div class="step">
+      <div class="meta">caption · 500 · 10/14 · Geist Mono tabular</div>
+      <div style="font:500 10px/14px var(--taste-mono);font-variant-numeric:tabular-nums;color:#6e6e6e">~/Developer/eta · #1062 · ctx 38% · 2m ago</div>
+    </div>
+  </div>
+</template>
+
+<template id="signature" data-name="Signature · 3-column Colorful workspace with 12px right rail" data-w="960">
+  <style>
+    :host { display: block; background: var(--taste-recessed); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .frame { padding: 24px; }
+    .shell { display: grid; grid-template-columns: 208px 1fr 252px; border-radius: var(--taste-radius); overflow: hidden; background: var(--taste-ground); box-shadow: 0 12px 30px -8px rgba(17,17,17,0.14), 0 0 0 1px rgba(17,17,17,0.08); min-height: 430px; }
+    .left { background: var(--taste-recessed); padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+    .top-bar { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px; font-size: 13px; font-weight: 700; }
+    .card-elev { background: var(--taste-ground); border-radius: var(--taste-radius); padding: 8px 10px; box-shadow: 0 1px 2px rgba(17,17,17,0.06), 0 0 0 1px rgba(17,17,17,0.08); }
+    .nav-item { height: 28px; padding: 0 8px; border-radius: 3px; display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 500; color: var(--taste-ink); }
+    .num-pill { margin-left: auto; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 99px; background: #c61623; color: #ffffff; font: 700 10px/16px var(--taste-mono); text-align: center; }
+    .num-pill.blue { background: #006cb5; }
+    .grp-cap { font: 600 10px/14px var(--taste-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--taste-ink-soft); padding: 4px 6px 0; display: flex; justify-content: space-between; }
+    .av-stack { display: flex; align-items: center; }
+    .av-c { width: 16px; height: 16px; border-radius: 99px; border: 1.5px solid #ffffff; display: inline-flex; align-items: center; justify-content: center; margin-left: -5px; }
+    .av-c:first-child { margin-left: 0; }
+    .center { background: var(--taste-ground); display: flex; flex-direction: column; }
+    .c-head { height: 44px; padding: 0 20px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .path-chip { padding: 2px 8px; border-radius: 2px; background: var(--taste-recessed); font: 400 10px/14px var(--taste-mono); color: #505050; }
+    .stream { flex: 1; padding: 8px 24px; display: grid; gap: 12px; align-content: start; }
+    .u-bubble { justify-self: end; max-width: 80%; padding: 8px 12px; border-radius: var(--taste-radius); background: var(--taste-recessed); font-size: 13px; line-height: 18px; }
+    .a-row { display: grid; gap: 6px; }
+    .a-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
+    .q-card { border-radius: var(--taste-radius); background: var(--taste-ground); box-shadow: 0 1px 2px rgba(17,17,17,0.06), 0 0 0 1px rgba(17,17,17,0.08); padding: 10px 12px; display: grid; gap: 8px; }
+    .pill-blue { display: inline-block; padding: 2px 6px; border-radius: 2px; background: #e0eff8; color: #006cb5; font-size: 10px; font-weight: 500; }
+    .pill-warn { padding: 2px 6px; border-radius: 2px; background: #f7efdf; color: #a46700; font-size: 10px; font-weight: 500; }
+    .opt-row { padding: 6px 10px; border-radius: 3px; background: var(--taste-recessed); font-size: 12px; }
+    .comp-wrap { padding: 0 24px 14px; display: grid; gap: 6px; }
+    .comp-box { border: 1px solid var(--taste-line); border-radius: var(--taste-radius); padding: 8px 12px; box-shadow: 0 2px 8px rgba(17,17,17,0.06); display: grid; gap: 8px; }
+    .send-btn { height: 24px; padding: 0 12px; border-radius: 3px; background: var(--taste-accent); color: #ffffff; border: 0; font: 600 10px/1 var(--taste-sans); cursor: pointer; }
+    .send-btn:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    .right { background: var(--taste-recessed); padding: 0 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+    .rtabbar { height: 44px; display: flex; align-items: center; gap: 4px; }
+    .rtab-act { height: 28px; padding: 0 12px; border-radius: var(--taste-radius); background: var(--taste-ground); box-shadow: 0 1px 2px rgba(17,17,17,0.06), 0 0 0 1px rgba(17,17,17,0.08); display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; }
+    .rtab-ic { width: 28px; height: 28px; border-radius: 3px; background: var(--taste-selected-soft); display: inline-flex; align-items: center; justify-content: center; }
+    .m-card { padding: 8px 10px; border-radius: var(--taste-radius); background: var(--taste-ground); box-shadow: 0 1px 2px rgba(17,17,17,0.06), 0 0 0 1px rgba(17,17,17,0.08); display: grid; gap: 4px; }
+    .m-top { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
+    .m-task { font-size: 11px; color: var(--taste-ink-soft); display: flex; align-items: center; gap: 4px; }
+  </style>
+  <div class="frame">
+    <div class="shell">
+      <div class="left">
+        <div class="top-bar"><span>ETA ⌄</span>
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="2" width="14" height="12" rx="3" fill="#c0c0c0"/><rect x="11" y="2" width="4" height="12" rx="2" fill="#505050"/></svg>
+        </div>
+        <div class="card-elev">
+          <div style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600">
+            <span style="width:20px;height:20px;border-radius:4px;background:#8c5cf7;display:inline-flex;align-items:center;justify-content:center"><svg width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><rect x="2" y="1" width="1.5" height="3.5" fill="#111"/><rect x="6.5" y="1" width="1.5" height="3.5" fill="#111"/></svg></span>
+            <span>Captain</span><span style="font-weight:400;color:#6e6e6e">Idle</span>
+          </div>
+          <div style="font-size:10px;color:#6e6e6e;margin-top:3px">last reply Today 5:00 AM</div>
+        </div>
+        <div class="nav-item">
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10.5V8a5 5 0 0 1 10 0V10.5ZM2 10.5C2 10.1 2.3 9.75 2.75 9.75H13.25C13.7 9.75 14 10.1 14 10.5C14 10.9 13.7 11.25 13.25 11.25H2.75C2.3 11.25 2 10.9 2 10.5Z" fill="#dec8a3"/><circle cx="8" cy="3.25" r="1.25" fill="#a46700"/></svg>
+          <span>Pending</span><span class="num-pill">6</span>
+        </div>
+        <div class="nav-item">
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 4L3.75 6L7 2.75M1.75 11.25L3.75 13.25L7 10" fill="none" stroke="#006cb5" stroke-width="1.5" stroke-linecap="round"/><rect x="8.3" y="3.1" width="6.7" height="2.5" rx="1.2" fill="#a3cbe5"/><rect x="8.3" y="10.4" width="6.7" height="2.5" rx="1.2" fill="#a3cbe5"/></svg>
+          <span>Tasks</span>
+        </div>
+        <div class="grp-cap"><span>Groups &amp; Chats</span><span>+</span></div>
+        <div class="card-elev">
+          <div style="display:flex;align-items:center;justify-content:space-between">
+            <span style="font-size:12px;font-weight:600">eta</span>
+            <div class="av-stack">
+              <span class="av-c" style="background:#36cc92"></span>
+              <span class="av-c" style="background:#3e92f7"></span>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;font-size:11px;color:#6e6e6e">
+            <span>Phase 2A ready</span><span class="num-pill blue">1</span>
+          </div>
+        </div>
+        <div style="margin-top:auto;padding:4px 8px;display:flex;align-items:center;gap:8px;font-size:12px;color:#6e6e6e">
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5" fill="#c7cdd5"/><circle cx="8" cy="8" r="2.2" fill="#64748b"/></svg>
+          <span>Settings</span>
+        </div>
+      </div>
+
+      <div class="center">
+        <div class="c-head">
+          <div style="display:flex;align-items:center;gap:8px"><span style="font-size:14px;font-weight:700;letter-spacing:-0.02em">eta</span><span class="path-chip">~/Developer/eta</span></div>
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="2" width="14" height="12" rx="3" fill="#c0c0c0"/><rect x="11" y="2" width="4" height="12" rx="2" fill="#505050"/></svg>
+        </div>
+        <div class="stream">
+          <div class="u-bubble">Verify hover stability across Next UI rails.</div>
+          <div class="a-row">
+            <div class="a-meta">
+              <span style="width:18px;height:18px;border-radius:4px;background:#36cc92;display:inline-flex;align-items:center;justify-content:center"><svg width="9" height="5" viewBox="0 0 9 5" aria-hidden="true"><rect x="1.8" y="1" width="1.2" height="3" fill="#111"/><rect x="6" y="1" width="1.2" height="3" fill="#111"/></svg></span>
+              <span>Neon</span><span style="margin-left:auto;font-size:10px;font-weight:400;color:#8c8c8c">Today 5:00 AM</span>
+            </div>
+            <div style="font-size:13px">Ready for layout stability checks.</div>
+            <div class="q-card">
+              <div style="display:flex;justify-content:space-between;align-items:center"><span class="pill-blue">Agent question</span><span class="pill-warn">Pending</span></div>
+              <div style="font-size:13px;font-weight:600">Split PR #1329 into a minimal PR?</div>
+              <div class="opt-row">Ask author to split</div>
+              <div class="opt-row">Review as-is</div>
+            </div>
+          </div>
+        </div>
+        <div class="comp-wrap">
+          <div class="comp-box">
+            <div style="font-size:13px;color:#6e6e6e">Send to Neon...</div>
+            <div style="display:flex;align-items:center;justify-content:space-between"><span style="color:#505050">+</span><div style="display:flex;align-items:center;gap:8px"><span style="font:400 10px/14px var(--taste-mono);color:#8c8c8c">↵ Send</span><button class="send-btn" type="button">Send</button></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="right">
+        <div class="rtabbar">
+          <div class="rtab-act">
+            <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="10.2" cy="4.2" r="2.2" fill="#c7c8fa"/><path d="M6.5 11.2C6.5 9 8.4 7.5 10.2 7.5C12.2 7.5 14 9 14 11.2V14H6.5Z" fill="#c7c8fa"/><circle cx="5.8" cy="7.5" r="2.2" fill="#6366f1"/></svg>
+            <span>Members</span>
+          </div>
+          <div class="rtab-ic"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 4L3.75 6L7 2.75M1.75 11.25L3.75 13.25L7 10" fill="none" stroke="#006cb5" stroke-width="1.5" stroke-linecap="round"/><rect x="8.3" y="3.1" width="6.7" height="2.5" rx="1.2" fill="#a3cbe5"/><rect x="8.3" y="10.4" width="6.7" height="2.5" rx="1.2" fill="#a3cbe5"/></svg></div>
+          <div class="rtab-ic"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="2" width="14" height="12" rx="3" fill="#a3cbe5"/><path d="M1 5.5H15V4C15 2.8 14 2 12.5 2H3.5C2 2 1 2.8 1 4Z" fill="#006cb5"/></svg></div>
+          <div class="rtab-ic"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="4" width="14" height="10" rx="2.5" fill="#dec8a3"/><rect x="6.5" y="6" width="6" height="5" rx="1" fill="#a46700"/></svg></div>
+          <div class="rtab-ic"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="2" width="14" height="12" rx="3" fill="#c2c2c6"/><path d="M4 6L6 8L4 10" fill="none" stroke="#475569" stroke-width="1.5" stroke-linecap="round"/></svg></div>
+        </div>
+        <div class="m-card">
+          <div class="m-top">
+            <span style="width:16px;height:16px;border-radius:4px;background:#36cc92;display:inline-flex;align-items:center;justify-content:center"><svg width="8" height="5" viewBox="0 0 8 5" aria-hidden="true"><rect x="1.5" y="1" width="1.2" height="3" fill="#111"/><rect x="5.3" y="1" width="1.2" height="3" fill="#111"/></svg></span>
+            <span>Neon</span><span class="pill-blue">● working</span>
+          </div>
+          <div class="m-task"><span style="color:#008035">●</span><span>#812 Audit focus ring contrast</span></div>
+        </div>
+        <div class="m-card">
+          <div class="m-top">
+            <span style="width:16px;height:16px;border-radius:4px;background:#3e92f7;display:inline-flex;align-items:center;justify-content:center"><svg width="8" height="5" viewBox="0 0 8 5" aria-hidden="true"><rect x="1.5" y="1" width="1.2" height="3" fill="#111"/><rect x="5.3" y="1" width="1.2" height="3" fill="#111"/></svg></span>
+            <span>Hydrogen</span><span style="font-size:10px;font-weight:400;color:#6e6e6e">Idle</span>
+          </div>
+          <div class="m-task"><span style="color:#008035">●</span><span>#811 Rebase and merge #1322</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<template id="elevation" data-name="Elevation · restrained light shadows vs dark 5-step tonal ladder" data-w="680">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 28px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .col { padding: 16px; border-radius: var(--taste-radius); display: grid; gap: 12px; }
+    .col.light { background: var(--taste-recessed); }
+    .col.dark { background: #0a0a0a; color: #fafafa; }
+    .recessed-dark { padding: 12px; border-radius: var(--taste-radius); background: #111114; border: 1px solid #202027; display: grid; gap: 10px; }
+    .l-card { padding: 10px 12px; border-radius: var(--taste-radius); background: #ffffff; box-shadow: 0 1px 2px rgba(17,17,17,0.06), 0 0 0 1px rgba(17,17,17,0.08); font-size: 12px; }
+    .l-pop { padding: 10px 12px; border-radius: var(--taste-radius); background: #ffffff; box-shadow: 0 12px 30px -8px rgba(17,17,17,0.14), 0 2px 6px -1px rgba(17,17,17,0.06), 0 0 0 1px rgba(17,17,17,0.08); font-size: 12px; }
+    .l-comp { padding: 10px 12px; border-radius: var(--taste-radius); background: #ffffff; border: 1px solid #e5e5e5; box-shadow: 0 2px 8px rgba(17,17,17,0.06); font-size: 12px; }
+    .d-card { padding: 10px 12px; border-radius: var(--taste-radius); background: #17171b; border: 1px solid #2a2a32; box-shadow: 0 2px 6px -1px rgba(0,0,0,0.52), 0 1px 2px rgba(0,0,0,0.36); font-size: 12px; }
+    .d-card:hover { background: #1f1f26; border-color: #3c3c48; }
+    .d-pop { padding: 10px 12px; border-radius: var(--taste-radius); background: #1c1c22; border: 1px solid #32323c; box-shadow: 0 18px 44px -8px rgba(0,0,0,0.76), 0 6px 16px -4px rgba(0,0,0,0.50); font-size: 12px; }
+    .d-ghost { padding: 8px 12px; border-radius: var(--taste-radius); background: transparent; border: 1px solid transparent; font-size: 12px; color: #a3a3a3; cursor: pointer; text-align: left; font-family: var(--taste-sans); }
+    .d-ghost:hover { background: #17171b; border-color: #2a2a32; color: #fafafa; }
+    .d-ghost:focus-visible { outline: 2px solid #a1a1a1; outline-offset: 2px; }
+    .sub { font-size: 11px; color: #6e6e6e; margin-top: 2px; }
+    .dark .sub { color: #a3a3a3; }
+  </style>
+  <div class="wrap">
+    <div class="col light">
+      <div style="font-size:11px;font-weight:600;color:#505050">Light surfaces</div>
+      <div class="l-card"><strong>Captain · Idle</strong><div class="sub">Elevated card over recessed rail</div></div>
+      <div class="l-pop"><strong>Select model · Claude Sonnet</strong><div class="sub">Floating menu over backdrop</div></div>
+      <div class="l-comp"><strong>Send to Neon...</strong><div class="sub">Docked chat composer</div></div>
+    </div>
+    <div class="col dark">
+      <div class="recessed-dark">
+        <div style="font-size:11px;font-weight:600;color:#a3a3a3">Dark tonal ladder</div>
+        <div class="d-card"><strong>Neon · working</strong><div class="sub">Elevated card in dark rail</div></div>
+        <div class="d-pop"><strong>Inspect member</strong><div class="sub">Floating modal over scrim</div></div>
+        <button class="d-ghost" type="button"><strong>Tasks · inactive tab</strong> · border-matched ghost control</button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<template id="right-rail" data-name="Navigation · 12px rail, left-aligned 5-tab chips and calm hover rows" data-w="660">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 28px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .rail { padding: 0 12px 14px; border-radius: var(--taste-radius); background: var(--taste-recessed); display: grid; gap: 8px; }
+    .rail.dark { background: #111114; color: #fafafa; border: 1px solid #1e1e24; }
+    .tabbar { height: 44px; display: flex; align-items: center; justify-content: flex-start; gap: 4px; }
+    .rtab {
+      height: 28px; width: 28px; padding: 0; border-radius: 3px; border: 1px solid transparent; background: var(--taste-selected-soft);
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px; cursor: pointer; font: 600 12px/1 var(--taste-sans); color: var(--taste-ink);
+    }
+    .rtab:hover:not(.active) { background: var(--taste-selected); }
+    .rtab.active { width: auto; padding: 0 12px; border-radius: var(--taste-radius); background: var(--taste-ground); box-shadow: 0 1px 2px rgba(17,17,17,0.06), 0 0 0 1px rgba(17,17,17,0.08); }
+    .rtab:focus-visible { outline: 1px solid var(--taste-ring); outline-offset: -1px; }
+    .dark .rtab { background: #16161680; color: #fafafa; }
+    .dark .rtab:hover:not(.active) { background: #161616; }
+    .dark .rtab.active { background: #17171b; border-color: #2a2a32; box-shadow: 0 2px 6px -1px rgba(0,0,0,0.52); }
+    .sec { font-size: 11px; font-weight: 500; color: var(--taste-ink-soft); display: flex; justify-content: space-between; padding: 2px 4px 0; }
+    .calm-row { padding: 6px 8px; border-radius: var(--taste-radius); display: grid; gap: 2px; cursor: pointer; border: 0; background: transparent; text-align: left; font-family: var(--taste-sans); color: inherit; }
+    .calm-row:hover { background: var(--taste-selected-soft); }
+    .dark .calm-row:hover { background: #16161680; }
+    .calm-row:focus-visible { outline: 1px solid var(--taste-ring); outline-offset: -1px; }
+    .r-top { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; }
+    .r-sub { padding-left: 20px; font-size: 11px; color: var(--taste-ink-soft); display: flex; justify-content: space-between; }
+    .dark .r-sub { color: #a3a3a3; }
+    .v-pill { margin-left: auto; padding: 1px 5px; border-radius: 2px; background: #e0eff8; color: #006cb5; font: 500 10px/14px var(--taste-mono); }
+    .dark .v-pill { background: #132a3b; color: #65b7f0; }
+  </style>
+  <div class="wrap">
+    <div class="rail" data-rail="light">
+      <div class="tabbar" role="tablist">
+        <button class="rtab" type="button" role="tab" aria-label="Members"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="10.2" cy="4.2" r="2.2" fill="#c7c8fa"/><path d="M6.5 11.2C6.5 9 8.4 7.5 10.2 7.5C12.2 7.5 14 9 14 11.2V14H6.5Z" fill="#c7c8fa"/><circle cx="5.8" cy="7.5" r="2.2" fill="#6366f1"/></svg></button>
+        <button class="rtab active" type="button" role="tab" aria-label="Tasks"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 4L3.75 6L7 2.75M1.75 11.25L3.75 13.25L7 10" fill="none" stroke="#006cb5" stroke-width="1.5" stroke-linecap="round"/><rect x="8.3" y="3.1" width="6.7" height="2.5" rx="1.2" fill="#a3cbe5"/><rect x="8.3" y="10.4" width="6.7" height="2.5" rx="1.2" fill="#a3cbe5"/></svg><span>Tasks</span></button>
+        <button class="rtab" type="button" role="tab" aria-label="Artifacts"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="2" width="14" height="12" rx="3" fill="#a3cbe5"/><path d="M1 5.5H15V4C15 2.8 14 2 12.5 2H3.5C2 2 1 2.8 1 4Z" fill="#006cb5"/></svg></button>
+        <button class="rtab" type="button" role="tab" aria-label="Files"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="4" width="14" height="10" rx="2.5" fill="#dec8a3"/><rect x="6.5" y="6" width="6" height="5" rx="1" fill="#a46700"/></svg></button>
+        <button class="rtab" type="button" role="tab" aria-label="Terminal"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="2" width="14" height="12" rx="3" fill="#c2c2c6"/><path d="M4 6L6 8L4 10" fill="none" stroke="#475569" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+      </div>
+      <div class="sec"><span>Needs you</span><span>1</span></div>
+      <button class="calm-row" type="button">
+        <div class="r-top"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="#006cb5" stroke-width="1.5"/><path d="M8 2A6 6 0 1 1 2 8L8 8Z" fill="#006cb5"/></svg><span>Review auth flow</span></div>
+        <div class="r-sub"><span>#15 · Bo</span><span>12m</span></div>
+      </button>
+      <button class="calm-row" type="button">
+        <div class="r-top"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1" y="2" width="14" height="12" rx="3" fill="#a3cbe5"/><path d="M1 5.5H15V4C15 2.8 14 2 12.5 2H3.5C2 2 1 2.8 1 4Z" fill="#006cb5"/></svg><span>Right-rail spec</span><span class="v-pill">v2</span></div>
+        <div class="r-sub"><span>Neon · #1009</span><span>2m</span></div>
+      </button>
+    </div>
+
+    <div class="rail dark" data-rail="dark">
+      <div class="tabbar" role="tablist">
+        <button class="rtab" type="button" role="tab" aria-label="Members"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="10.2" cy="4.2" r="2.2" fill="#46497a"/><path d="M6.5 11.2C6.5 9 8.4 7.5 10.2 7.5C12.2 7.5 14 9 14 11.2V14H6.5Z" fill="#46497a"/><circle cx="5.8" cy="7.5" r="2.2" fill="#818cf8"/></svg></button>
+        <button class="rtab" type="button" role="tab" aria-label="Tasks"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 4L3.75 6L7 2.75M1.75 11.25L3.75 13.25L7 10" fill="none" stroke="#65b7f0" stroke-width="1.5" stroke-linecap="round"/><rect x="8.3" y="3.1" width="6.7" height="2.5" rx="1.2" fill="#3a5f7a"/><rect x="8.3" y="10.4" width="6.7" height="2.5" rx="1.2" fill="#3a5f7a"/></svg></button>
+        <button class="rtab active" type="button" role="tab" aria-label="Artifacts"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="2" width="14" height="12" rx="3" fill="#3a5f7a"/><path d="M1 5.5H15V4C15 2.8 14 2 12.5 2H3.5C2 2 1 2.8 1 4Z" fill="#65b7f0"/></svg><span>Artifacts</span></button>
+        <button class="rtab" type="button" role="tab" aria-label="Files"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="4" width="14" height="10" rx="2.5" fill="#6e5633"/><rect x="6.5" y="6" width="6" height="5" rx="1" fill="#e0aa53"/></svg></button>
+        <button class="rtab" type="button" role="tab" aria-label="Terminal"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="2" width="14" height="12" rx="3" fill="#515159"/><path d="M4 6L6 8L4 10" fill="none" stroke="#a1a1aa" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+      </div>
+      <div class="sec" style="color:#a3a3a3"><span>Today</span><span>2</span></div>
+      <button class="calm-row" type="button">
+        <div class="r-top"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1" y="2" width="14" height="12" rx="3" fill="#3a5f7a"/><path d="M1 5.5H15V4C15 2.8 14 2 12.5 2H3.5C2 2 1 2.8 1 4Z" fill="#65b7f0"/></svg><span>Tonal sidebar PR</span><span class="v-pill">v3</span></div>
+        <div class="r-sub"><span>Neon · #1051</span><span>12m</span></div>
+      </button>
+      <button class="calm-row" type="button">
+        <div class="r-top"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="#52bb81" stroke-width="1.5"/><path d="M8 2A6 6 0 0 1 14 8L8 8Z" fill="#52bb81"/></svg><span>Calm hover audit</span></div>
+        <div class="r-sub"><span>#1503 · Ada</span><span>1h</span></div>
+      </button>
+    </div>
+  </div>
+</template>
+<script>
+  taste.setup('right-rail', (root) => {
+    for (const rail of root.querySelectorAll('[data-rail]')) {
+      const tabs = [...rail.querySelectorAll('.rtab')]
+      for (const tab of tabs) {
+        tab.addEventListener('click', () => {
+          const label = tab.getAttribute('aria-label')
+          for (const t of tabs) {
+            const on = t === tab
+            t.classList.toggle('active', on)
+            const span = t.querySelector('span')
+            if (on && !span) {
+              const s = document.createElement('span')
+              s.textContent = label
+              t.append(s)
+            } else if (!on && span) {
+              span.remove()
+            }
+          }
+        })
+      }
+    }
+  })
+</script>
+
+<template id="controls" data-name="Controls · SetButton, SegControl, SetToggle, SetPill and NextSelect" data-w="660">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 28px; display: grid; gap: 18px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .sbtn {
+      height: 28px; padding: 0 12px; border-radius: 3px; border: 0; display: inline-flex; align-items: center; gap: 6px;
+      font: 500 12px/16px var(--taste-sans); cursor: pointer;
+    }
+    .sbtn.sm { height: 24px; padding: 0 8px; }
+    .sbtn.primary { background: var(--taste-accent); color: #ffffff; font-weight: 600; box-shadow: 0 1px 2px rgba(17,17,17,0.24); }
+    .sbtn.primary:hover { opacity: 0.88; }
+    .sbtn.secondary { background: var(--taste-ground); color: var(--taste-ink); box-shadow: 0 1px 2px rgba(17,17,17,0.06), 0 0 0 1px rgba(17,17,17,0.08); }
+    .sbtn.secondary:hover { background: var(--taste-selected-soft); }
+    .sbtn.danger { background: #fce9eb; color: #c61623; }
+    .sbtn.quiet { background: transparent; color: #505050; }
+    .sbtn.quiet:hover { background: var(--taste-selected-soft); }
+    .sbtn:disabled { opacity: 0.45; cursor: default; }
+    .sbtn:focus-visible, .seg-item:focus-visible, .toggle:focus-visible, .sel:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    .seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--taste-radius); background: var(--taste-recessed); }
+    .seg-item {
+      height: 26px; padding: 0 10px; border-radius: 3px; border: 0; background: transparent; color: var(--taste-ink-soft);
+      font: 500 12px/16px var(--taste-sans); display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+    }
+    .seg-item.active { background: var(--taste-ground); color: var(--taste-ink); box-shadow: 0 1px 2px rgba(17,17,17,0.06), 0 0 0 1px rgba(17,17,17,0.08); }
+    .seg-item:hover:not(.active) { background: var(--taste-selected-soft); }
+    .dot-sq { width: 6px; height: 6px; background: #008035; }
+    .toggle { width: 34px; height: 18px; padding: 0 2px; border-radius: 99px; border: 0; background: var(--taste-line); display: inline-flex; align-items: center; justify-content: flex-start; cursor: pointer; }
+    .toggle.on { background: var(--taste-accent); justify-content: flex-end; }
+    .knob { width: 14px; height: 14px; border-radius: 99px; background: #ffffff; }
+    .pill { padding: 2px 6px; border-radius: 2px; font-size: 10px; line-height: 14px; font-weight: 500; }
+    .sel { height: 28px; min-width: 156px; padding: 0 12px; border-radius: 3px; border: 0; background: var(--taste-ground); box-shadow: 0 1px 2px rgba(17,17,17,0.06), 0 0 0 1px rgba(17,17,17,0.08); display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; font: 400 12px/16px var(--taste-sans); color: var(--taste-ink); cursor: pointer; }
+    .sel:hover:not(:disabled) { background: var(--taste-selected-soft); }
+    .sel:disabled { opacity: 0.45; cursor: default; }
+  </style>
+  <div class="wrap">
+    <div class="row">
+      <button class="sbtn primary" type="button">Primary</button>
+      <button class="sbtn secondary" type="button">Secondary</button>
+      <button class="sbtn danger" type="button">Danger</button>
+      <button class="sbtn quiet sm" type="button">Quiet sm</button>
+      <button class="sbtn primary" type="button" disabled>Disabled</button>
+    </div>
+    <div class="row">
+      <div class="seg" role="tablist">
+        <button class="seg-item active" type="button" role="tab"><span class="dot-sq"></span><span>Colorful</span><span style="font:400 10px/14px var(--taste-mono);color:#8c8c8c">v2</span></button>
+        <button class="seg-item" type="button" role="tab">Minimalist</button>
+      </div>
+      <button class="toggle on" type="button" aria-label="Enable notifications"><span class="knob"></span></button>
+      <button class="toggle" type="button" aria-label="Quiet hours"><span class="knob"></span></button>
+      <button class="sel" type="button"><span>Model default</span><span>⌄</span></button>
+      <button class="sel" type="button" disabled><span>◌ Loading models</span><span>⌄</span></button>
+    </div>
+    <div class="row">
+      <span class="pill" style="background:#e0eff8;color:#006cb5">running</span>
+      <span class="pill" style="background:#e8f2eb;color:#008035">healthy</span>
+      <span class="pill" style="background:#f7efdf;color:#a46700">pending</span>
+      <span class="pill" style="background:#fce9eb;color:#c61623">failed</span>
+      <span class="pill" style="background:#f2f2f2;color:#505050">idle</span>
+    </div>
+  </div>
+</template>
+<script>
+  taste.setup('controls', (root) => {
+    for (const tg of root.querySelectorAll('.toggle')) {
+      tg.addEventListener('click', () => tg.classList.toggle('on'))
+    }
+    const segs = [...root.querySelectorAll('.seg-item')]
+    for (const s of segs) {
+      s.addEventListener('click', () => segs.forEach((x) => x.classList.toggle('active', x === s)))
+    }
+  })
+</script>
+
+<template id="zero-jitter-form" data-name="Form & Stability · aligned 28px pairs and zero-jitter states" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 28px; display: grid; gap: 16px; }
+    .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--taste-radius); background: var(--taste-recessed); }
+    .st-btn { height: 24px; padding: 0 10px; border: 0; border-radius: 3px; background: transparent; font: 500 11px/1 var(--taste-sans); color: var(--taste-ink-soft); cursor: pointer; }
+    .st-btn.on { background: var(--taste-ground); color: var(--taste-ink); box-shadow: 0 1px 2px rgba(17,17,17,0.06), 0 0 0 1px rgba(17,17,17,0.08); }
+    .st-btn:focus-visible, .ctrl:focus-visible, .act-sm:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    .modal-box { padding: 16px; border-radius: var(--taste-radius); background: var(--taste-ground); box-shadow: 0 12px 30px -8px rgba(17,17,17,0.14), 0 0 0 1px rgba(17,17,17,0.08); display: grid; gap: 10px; }
+    .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .field { display: grid; gap: 4px; }
+    .fhdr { min-height: 24px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 500; }
+    .act-sm { height: 24px; padding: 0 8px; border-radius: 3px; border: 0; background: transparent; color: #505050; font: 500 11px/1 var(--taste-sans); cursor: pointer; }
+    .act-sm:hover { background: var(--taste-selected-soft); }
+    .ctrl { height: 28px; width: 100%; box-sizing: border-box; padding: 0 12px; border-radius: 3px; border: 1px solid var(--taste-line); background: var(--taste-ground); font: 400 12px/16px var(--taste-sans); color: var(--taste-ink); display: flex; align-items: center; justify-content: space-between; }
+    .ctrl.sel { border: 0; box-shadow: 0 1px 2px rgba(17,17,17,0.06), 0 0 0 1px rgba(17,17,17,0.08); }
+    .ctrl.busy { opacity: 0.45; }
+    .msg-slot { min-height: 16px; font-size: 11px; line-height: 16px; color: var(--taste-ink-soft); }
+    .msg-slot.err { color: #c61623; }
+    .slot-placeholder { visibility: hidden; }
+  </style>
+  <div class="wrap">
+    <div class="bar">
+      <div style="font-size:12px;font-weight:600">New agent · Runtime &amp; Model</div>
+      <div class="seg">
+        <button class="st-btn on" type="button" data-mode="ready">Ready</button>
+        <button class="st-btn" type="button" data-mode="loading">Loading</button>
+        <button class="st-btn" type="button" data-mode="error">Probe error</button>
+      </div>
+    </div>
+    <div class="modal-box">
+      <div class="pair">
+        <div class="field">
+          <div class="fhdr"><span>Runtime</span><button class="act-sm" type="button">↻ Refresh</button></div>
+          <div class="ctrl sel"><span>Claude Code</span><span>⌄</span></div>
+        </div>
+        <div class="field">
+          <div class="fhdr"><span>Default Model</span><button class="act-sm retry-btn" type="button" hidden>↻ Retry</button></div>
+          <div class="ctrl sel model-ctrl"><span class="model-text">claude-sonnet-4</span><span>⌄</span></div>
+        </div>
+      </div>
+      <div class="msg-slot">Probe models from external runtime CLI</div>
+      <div class="pair">
+        <div class="field">
+          <div class="fhdr"><span>Thinking level</span></div>
+          <div class="ctrl sel"><span>Model default</span><span>⌄</span></div>
+        </div>
+        <div class="field slot-placeholder">
+          <div class="fhdr"><span>Persona</span></div>
+          <div class="ctrl"><span>Reserved column</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+<script>
+  taste.setup('zero-jitter-form', (root) => {
+    const btns = [...root.querySelectorAll('.st-btn')]
+    const retry = root.querySelector('.retry-btn')
+    const modelCtrl = root.querySelector('.model-ctrl')
+    const modelText = root.querySelector('.model-text')
+    const msg = root.querySelector('.msg-slot')
+    for (const btn of btns) {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.mode
+        btns.forEach((b) => b.classList.toggle('on', b === btn))
+        retry.hidden = mode !== 'error'
+        modelCtrl.classList.toggle('busy', mode === 'loading')
+        modelText.textContent = mode === 'loading' ? '◌ Probing models...' : mode === 'error' ? 'Enter model manually' : 'claude-sonnet-4'
+        msg.classList.toggle('err', mode === 'error')
+        msg.textContent = mode === 'error' ? 'Probe failed: timed out after 5s' : 'Probe models from external runtime CLI'
+      })
+    }
+  })
+</script>
+
+<template id="icons-avatars" data-name="Icons & Avatars · Kubai duotone/mono variants and Winkfold stack" data-w="600">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 28px; display: grid; gap: 18px; }
+    .v-grid { display: grid; grid-template-columns: 92px 1fr; gap: 10px 14px; align-items: center; }
+    .v-lbl { font-size: 11px; font-weight: 500; color: var(--taste-ink-soft); }
+    .ic-row { display: flex; gap: 12px; align-items: center; }
+    .ic-chip { width: 28px; height: 28px; border-radius: 3px; background: var(--taste-selected-soft); display: inline-flex; align-items: center; justify-content: center; }
+    .av-sec { border-top: 1px solid var(--taste-line); padding-top: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .swatches { display: flex; gap: 6px; align-items: center; }
+    .face-sq { width: 20px; height: 20px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; }
+    .stack-demo { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: var(--taste-radius); background: var(--taste-recessed); cursor: pointer; }
+    .stack { display: flex; justify-content: flex-end; width: 48px; }
+    .av { width: 18px; height: 18px; border-radius: 99px; border: 1.5px solid #fafafa; margin-left: -6px; display: inline-flex; align-items: center; justify-content: center; transition: margin-left 150ms ease; }
+    .av:first-child { margin-left: 0; }
+    .stack-demo:hover .av:not(:first-child) { margin-left: -3px; }
+    @media (prefers-reduced-motion: reduce) { .av { transition: none; } }
+  </style>
+  <div class="wrap">
+    <div class="v-grid">
+      <div class="v-lbl">Colorful</div>
+      <div class="ic-row">
+        <span class="ic-chip"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 4L3.75 6L7 2.75M1.75 11.25L3.75 13.25L7 10" fill="none" stroke="#006cb5" stroke-width="1.5" stroke-linecap="round"/><rect x="8.3" y="3.1" width="6.7" height="2.5" rx="1.2" fill="#a3cbe5"/><rect x="8.3" y="10.4" width="6.7" height="2.5" rx="1.2" fill="#a3cbe5"/></svg></span>
+        <span class="ic-chip"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#d0b8f9"/><path d="M8 4.75V8H10.5" fill="none" stroke="#7c3aed" stroke-width="1.5" stroke-linecap="round"/></svg></span>
+        <span class="ic-chip"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="6" height="12" rx="2" fill="#a8d8d4"/><rect x="8" y="2" width="6" height="12" rx="2" fill="#0d9488"/></svg></span>
+        <span class="ic-chip"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="10.2" cy="4.2" r="2.2" fill="#c7c8fa"/><path d="M6.5 11.2C6.5 9 8.4 7.5 10.2 7.5C12.2 7.5 14 9 14 11.2V14H6.5Z" fill="#c7c8fa"/><circle cx="5.8" cy="7.5" r="2.2" fill="#6366f1"/></svg></span>
+        <span class="ic-chip"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="4" width="14" height="10" rx="2.5" fill="#dec8a3"/><rect x="6.5" y="6" width="6" height="5" rx="1" fill="#a46700"/></svg></span>
+      </div>
+      <div class="v-lbl">Duotone</div>
+      <div class="ic-row">
+        <span class="ic-chip"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 4L3.75 6L7 2.75M1.75 11.25L3.75 13.25L7 10" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="round"/><rect x="8.3" y="3.1" width="6.7" height="2.5" rx="1.2" fill="#a9a9a9"/><rect x="8.3" y="10.4" width="6.7" height="2.5" rx="1.2" fill="#a9a9a9"/></svg></span>
+        <span class="ic-chip"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#a9a9a9"/><path d="M8 4.75V8H10.5" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="round"/></svg></span>
+        <span class="ic-chip"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="6" height="12" rx="2" fill="#a9a9a9"/><rect x="8" y="2" width="6" height="12" rx="2" fill="#111111"/></svg></span>
+        <span class="ic-chip"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="10.2" cy="4.2" r="2.2" fill="#a9a9a9"/><path d="M6.5 11.2C6.5 9 8.4 7.5 10.2 7.5C12.2 7.5 14 9 14 11.2V14H6.5Z" fill="#a9a9a9"/><circle cx="5.8" cy="7.5" r="2.2" fill="#111111"/></svg></span>
+        <span class="ic-chip"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="4" width="14" height="10" rx="2.5" fill="#a9a9a9"/><rect x="6.5" y="6" width="6" height="5" rx="1" fill="#111111"/></svg></span>
+      </div>
+      <div class="v-lbl">Monochrome</div>
+      <div class="ic-row">
+        <span class="ic-chip"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M2 4l2 2 3-3M2 11l2 2 3-3M9 4.5h5M9 11.5h5"/></svg></span>
+        <span class="ic-chip"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#111111" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 5v3l2 1.5"/></svg></span>
+        <span class="ic-chip"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#111111" stroke-width="1.4" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M8 2.5v11"/></svg></span>
+        <span class="ic-chip"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#111111" stroke-width="1.4" aria-hidden="true"><circle cx="6.5" cy="6" r="2.5"/><path d="M2.5 13c0-2 1.8-3.2 4-3.2s4 1.2 4 3.2"/></svg></span>
+        <span class="ic-chip"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#111111" stroke-width="1.4" aria-hidden="true"><path d="M2 4.5h4.5l1.5 1.5H14v7.5H2z"/></svg></span>
+      </div>
+    </div>
+    <div class="av-sec">
+      <div class="swatches">
+        <span class="face-sq" style="background:#e67e58"></span>
+        <span class="face-sq" style="background:#f45d8b"></span>
+        <span class="face-sq" style="background:#f78e28"></span>
+        <span class="face-sq" style="background:#f6c927"></span>
+        <span class="face-sq" style="background:#36cc92"></span>
+        <span class="face-sq" style="background:#3e92f7"></span>
+        <span class="face-sq" style="background:#8c5cf7"></span>
+        <span class="face-sq" style="background:#ea4b52"></span>
+        <span class="face-sq" style="background:#22242c"></span>
+      </div>
+      <div class="stack-demo">
+        <div class="stack">
+          <span class="av" style="background:#36cc92"></span>
+          <span class="av" style="background:#f45d8b"></span>
+          <span class="av" style="background:#3e92f7"></span>
+        </div>
+        <span style="font-size:11px;color:#6e6e6e">Hover stack</span>
+      </div>
+    </div>
+  </div>
+</template>
+
+<template id="previewer" data-name="Previewer · full-bleed ArtifactPreviewModal with 44px toolbar" data-w="680">
+  <style>
+    :host { display: block; background: var(--taste-recessed); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .scrim { padding: 28px; background: #0000001e; }
+    .modal { border-radius: var(--taste-radius); overflow: hidden; background: var(--taste-ground); box-shadow: 0 12px 30px -8px rgba(17,17,17,0.14), 0 2px 6px -1px rgba(17,17,17,0.06), 0 0 0 1px rgba(17,17,17,0.08); }
+    .toolbar { height: 44px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--taste-line); }
+    .t-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .t-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .t-acts { display: flex; align-items: center; gap: 6px; }
+    .t-btn { height: 28px; padding: 0 8px; border-radius: 3px; border: 0; background: var(--taste-ground); box-shadow: 0 1px 2px rgba(17,17,17,0.06), 0 0 0 1px rgba(17,17,17,0.08); font: 500 11px/1 var(--taste-sans); color: var(--taste-ink); cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+    .t-btn.shared { background: #e8f2eb; color: #008035; box-shadow: none; }
+    .t-btn:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    .share-bar { height: 36px; padding: 0 12px; background: var(--taste-recessed); border-bottom: 1px solid var(--taste-line); display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 400 11px/16px var(--taste-mono); color: #505050; }
+    .canvas-body { padding: 20px 24px; background: var(--taste-ground); display: grid; gap: 10px; }
+    .doc-h { font-size: 16px; font-weight: 600; }
+    .doc-bars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .doc-kpi { padding: 10px; border-radius: 3px; background: var(--taste-recessed); font: 500 12px/16px var(--taste-mono); }
+  </style>
+  <div class="scrim">
+    <div class="modal">
+      <div class="toolbar">
+        <div class="t-left"><span class="t-title">Parity Audit Report</span><button class="t-btn" type="button">v3 ⌄</button></div>
+        <div class="t-acts">
+          <button class="t-btn shared" type="button">Shared</button>
+          <button class="t-btn" type="button">PDF</button>
+          <button class="t-btn" type="button">Open</button>
+          <button class="t-btn" type="button">ZIP</button>
+          <button class="t-btn" type="button" aria-label="Close">×</button>
+        </div>
+      </div>
+      <div class="share-bar"><span>http://127.0.0.1:4190/artifacts/parity-v3</span><button class="t-btn" type="button" style="height:22px">Copy</button></div>
+      <div class="canvas-body">
+        <div class="doc-h">Full-bleed sandboxed document — zero nested frame</div>
+        <div class="doc-bars">
+          <div class="doc-kpi">1,753 tests passed</div>
+          <div class="doc-kpi">0 layout shifts</div>
+          <div class="doc-kpi">Parity verified</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<template id="chat-process" data-name="Chat & Process · hover action bar and hairline trajectory flow" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 28px; display: grid; gap: 16px; }
+    .msg-group { display: grid; gap: 4px; }
+    .msg-head { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
+    .msg-body { font-size: 14px; line-height: 22px; }
+    .action-bar { display: flex; gap: 4px; opacity: 0.35; transition: opacity 150ms ease; }
+    .msg-group:hover .action-bar, .msg-group:focus-within .action-bar { opacity: 1; }
+    .act-btn { height: 22px; padding: 0 8px; border: 0; border-radius: 3px; background: transparent; font: 500 11px/1 var(--taste-sans); color: var(--taste-ink-soft); cursor: pointer; }
+    .act-btn:hover { background: var(--taste-selected-soft); color: var(--taste-ink); }
+    .act-btn:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    .timing { padding: 12px; border-radius: 3px; background: var(--taste-recessed); display: grid; gap: 8px; }
+    .bar { height: 8px; border-radius: 2px; background: var(--taste-selected); display: flex; overflow: hidden; }
+    .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; color: var(--taste-ink-soft); }
+    .lg-i { display: inline-flex; align-items: center; gap: 4px; }
+    .dot { width: 8px; height: 8px; border-radius: 99px; }
+    .flow { border-radius: 3px; background: var(--taste-recessed); overflow: hidden; }
+    .step { padding: 8px 12px; border-top: 1px solid var(--taste-line); display: flex; justify-content: space-between; font-size: 12px; }
+    .step:first-child { border-top: 0; }
+    @media (prefers-reduced-motion: reduce) { .action-bar { transition: none; } }
+  </style>
+  <div class="wrap">
+    <div class="msg-group">
+      <div class="msg-head">
+        <span style="width:20px;height:20px;border-radius:4px;background:#36cc92;display:inline-flex;align-items:center;justify-content:center"><svg width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><rect x="2" y="1" width="1.5" height="3.5" fill="#111"/><rect x="6.5" y="1" width="1.5" height="3.5" fill="#111"/></svg></span>
+        <span>Neon</span><span style="margin-left:auto;font-weight:400;font-size:11px;color:#8c8c8c">Today 5:27 AM</span>
+      </div>
+      <div class="msg-body">Trajectory flow verified as continuous hairline-divided rows without nested step cards.</div>
+      <div class="action-bar"><button class="act-btn" type="button">Copy</button><button class="act-btn" type="button">Retry</button></div>
+    </div>
+    <div class="timing">
+      <div class="bar">
+        <span style="width:32%;background:#2874c8"></span>
+        <span style="width:24%;background:#16a978"></span>
+        <span style="width:20%;background:#e5a018"></span>
+        <span style="width:16%;background:#e96832"></span>
+        <span style="width:8%;background:#8874af"></span>
+      </div>
+      <div class="legend">
+        <span class="lg-i"><span class="dot" style="background:#2874c8"></span>Model 1.4s</span>
+        <span class="lg-i"><span class="dot" style="background:#16a978"></span>Read 0.9s</span>
+        <span class="lg-i"><span class="dot" style="background:#e5a018"></span>Edit 0.8s</span>
+        <span class="lg-i"><span class="dot" style="background:#e96832"></span>Shell 0.6s</span>
+        <span class="lg-i"><span class="dot" style="background:#8874af"></span>Tools 0.3s</span>
+      </div>
+    </div>
+    <div class="flow">
+      <div class="step"><span>read_file · apps/client/src/next/pages/chat/process-modal.tsx</span><span style="font:400 11px/16px var(--taste-mono);color:#008035">12 ms</span></div>
+      <div class="step"><span>edit_file · replace separate step cards with 1px borderTop</span><span style="font:400 11px/16px var(--taste-mono);color:#008035">18 ms</span></div>
+      <div class="step"><span>run_command · bun run --cwd apps/client test</span><span style="font:400 11px/16px var(--taste-mono);color:#008035">640 ms</span></div>
+    </div>
+  </div>
+</template>
+
+<template id="motion" data-name="Motion · hover action fade, avatar spread and popover scale" data-w="540">
+  <style>
+    :host { display: block; position: relative; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 28px 28px 48px; display: grid; gap: 16px; }
+    .demo-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 12px; border-radius: var(--taste-radius); background: var(--taste-recessed); }
+    .bar-fade { display: flex; gap: 6px; opacity: 0; transition: opacity 150ms ease; }
+    .demo-row.active .bar-fade { opacity: 1; }
+    .chip-act { padding: 3px 8px; border-radius: 3px; background: var(--taste-ground); box-shadow: 0 1px 2px rgba(17,17,17,0.06); font-size: 11px; }
+    .stack { display: flex; justify-content: flex-end; width: 48px; }
+    .av { width: 18px; height: 18px; border-radius: 99px; border: 1.5px solid #fafafa; margin-left: -6px; transition: margin-left 240ms cubic-bezier(.32,.72,0,1); }
+    .av:first-child { margin-left: 0; }
+    .demo-row.active .av:not(:first-child) { margin-left: -3px; }
+    .pop-box { padding: 10px 12px; border-radius: var(--taste-radius); background: var(--taste-ground); box-shadow: 0 12px 30px -8px rgba(17,17,17,0.14), 0 0 0 1px rgba(17,17,17,0.08); font-size: 12px; transform-origin: top left; opacity: 0; transform: scale(0.96); transition: opacity 240ms cubic-bezier(.32,.72,0,1), transform 240ms cubic-bezier(.32,.72,0,1); }
+    .demo-row.active + .pop-box { opacity: 1; transform: scale(1); }
+    .pause { position: absolute; right: 16px; bottom: 12px; height: 24px; padding: 0 10px; border-radius: 3px; border: 0; background: var(--taste-ground); box-shadow: 0 1px 2px rgba(17,17,17,0.06), 0 0 0 1px rgba(17,17,17,0.08); font: 500 11px/1 var(--taste-sans); color: var(--taste-ink); cursor: pointer; }
+    .pause:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) {
+      .bar-fade, .av, .pop-box { transition: none; }
+      .bar-fade, .pop-box { opacity: 1; transform: none; }
+    }
+  </style>
+  <div class="wrap">
+    <div class="demo-row active">
+      <div class="stack">
+        <span class="av" style="background:#36cc92"></span>
+        <span class="av" style="background:#3e92f7"></span>
+        <span class="av" style="background:#f45d8b"></span>
+      </div>
+      <div class="bar-fade"><span class="chip-act">Copy</span><span class="chip-act">Retry</span></div>
+    </div>
+    <div class="pop-box">Actions · Rename · Reset · Archive</div>
+  </div>
+  <button class="pause" type="button">Pause</button>
+</template>
+<script>
+  taste.setup('motion', (root) => {
+    const row = root.querySelector('.demo-row')
+    const btn = root.querySelector('.pause')
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { btn.hidden = true; return }
+    let paused = false, on = true
+    const id = setInterval(() => {
+      if (paused) return
+      on = !on
+      row.classList.toggle('active', on)
+    }, 1600)
+    btn.addEventListener('click', () => { paused = !paused; btn.textContent = paused ? 'Play' : 'Pause' })
+    return () => clearInterval(id)
+  })
+</script>
+
+<template id="application" data-name="Application · notification routing &amp; quiet hours card (new element)" data-w="600">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .wrap { padding: 28px; display: grid; gap: 8px; }
+    .sec-hdr { display: flex; align-items: center; justify-content: space-between; padding: 0 2px; font-size: 12px; font-weight: 600; color: #505050; }
+    .card { border-radius: var(--taste-radius); background: var(--taste-recessed); overflow: hidden; }
+    .row { padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-top: 1px solid var(--taste-line); }
+    .row:first-child { border-top: 0; }
+    .row.interactive { cursor: pointer; }
+    .row.interactive:hover { background: var(--taste-selected-soft); }
+    .left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .ic { width: 28px; height: 28px; border-radius: 3px; background: var(--taste-ground); box-shadow: 0 1px 2px rgba(17,17,17,0.06), 0 0 0 1px rgba(17,17,17,0.08); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .title { font-size: 14px; line-height: 20px; font-weight: 500; }
+    .desc { font-size: 12px; line-height: 16px; color: var(--taste-ink-soft); }
+    .seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--taste-radius); background: var(--taste-selected); }
+    .seg button { height: 24px; padding: 0 8px; border: 0; border-radius: 3px; background: transparent; font: 500 11px/1 var(--taste-sans); color: var(--taste-ink-soft); cursor: pointer; }
+    .seg button.on { background: var(--taste-ground); color: var(--taste-ink); box-shadow: 0 1px 2px rgba(17,17,17,0.06); }
+    .seg button:focus-visible, .toggle:focus-visible { outline: 2px solid var(--taste-ring); outline-offset: 2px; }
+    .toggle { width: 34px; height: 18px; padding: 0 2px; border-radius: 99px; border: 0; background: var(--taste-line); display: inline-flex; align-items: center; justify-content: flex-start; cursor: pointer; flex-shrink: 0; }
+    .toggle.on { background: var(--taste-accent); justify-content: flex-end; }
+    .knob { width: 14px; height: 14px; border-radius: 99px; background: #ffffff; }
+    .mono-pill { padding: 2px 6px; border-radius: 2px; background: #e0eff8; color: #006cb5; font: 500 11px/15px var(--taste-mono); font-variant-numeric: tabular-nums; }
+  </style>
+  <div class="wrap">
+    <div class="sec-hdr"><span>Notification Routing</span><span style="font:400 11px/15px var(--taste-mono);color:#6e6e6e">Desktop · macOS</span></div>
+    <div class="card">
+      <div class="row">
+        <div class="left">
+          <span class="ic"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10.5V8a5 5 0 0 1 10 0V10.5ZM2 10.5C2 10.1 2.3 9.75 2.75 9.75H13.25C13.7 9.75 14 10.1 14 10.5C14 10.9 13.7 11.25 13.25 11.25H2.75C2.3 11.25 2 10.9 2 10.5Z" fill="#dec8a3"/><circle cx="8" cy="3.25" r="1.25" fill="#a46700"/></svg></span>
+          <div><div class="title">Delivery mode</div><div class="desc">Choose when desktop banners surface above modals</div></div>
+        </div>
+        <div class="seg" role="tablist">
+          <button class="on" type="button">Urgent</button>
+          <button type="button">All</button>
+          <button type="button">Mute</button>
+        </div>
+      </div>
+      <div class="row interactive">
+        <div class="left">
+          <span class="ic"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#d0b8f9"/><path d="M8 4.75V8H10.5" fill="none" stroke="#7c3aed" stroke-width="1.5" stroke-linecap="round"/></svg></span>
+          <div><div class="title">Quiet hours</div><div class="desc">Hold non-blocking routine digests overnight</div></div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="mono-pill">22:00 – 07:00</span>
+          <button class="toggle on" type="button" aria-label="Enable quiet hours"><span class="knob"></span></button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+<script>
+  taste.setup('application', (root) => {
+    const segs = [...root.querySelectorAll('.seg button')]
+    for (const s of segs) s.addEventListener('click', () => segs.forEach((b) => b.classList.toggle('on', b === s)))
+    const t = root.querySelector('.toggle')
+    t.addEventListener('click', () => t.classList.toggle('on'))
+  })
+</script>
+</body>
+</html>

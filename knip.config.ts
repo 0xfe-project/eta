@@ -5,7 +5,7 @@ export default {
   // System tools the code runs at run time: eta-mcp resolves `uvx` MCP servers through uv.
   ignoreBinaries: ["uv", "uvx"],
   // `packages/TOBEREFR` holds plugins parked until the ESM rework is done (TODO.md there).
-  ignore: ["**/test/**/fixtures/**", "packages/TOBEREFR/**"],
+  ignore: ["**/test/**/fixtures/**", "packages/TOBEREFR/**", "taste/**"],
   // CSS files are part of the module graph: their @imports reference
   // packages (fonts, tw-animate-css, shadcn) and other stylesheets.
   compilers: {
