@@ -1,16 +1,173 @@
+import type { ViewLayout } from "nsh/test";
 import { expect, open, test } from "nsh/test";
+import { control } from "../src/shared/tokens";
 
 const fixture = "./fixtures/next-chat-stack3.tsx";
+const SHIFT_TOLERANCE_PX = 0.5;
+
+type RectMap = Record<string, ViewLayout>;
+
+function captureLayouts(
+  app: Awaited<ReturnType<typeof open>>,
+  selectors: readonly string[],
+): RectMap {
+  const out: RectMap = {};
+  for (const selector of selectors) {
+    const box = app.layout(selector);
+    if (!box) throw new Error(`missing layout for ${selector}`);
+    out[selector] = box;
+  }
+  return out;
+}
+
+function assertZeroLayoutShift(
+  before: RectMap,
+  after: RectMap,
+  stepLabel: string,
+): void {
+  const shifts: string[] = [];
+  for (const selector of Object.keys(before)) {
+    const prev = before[selector]!;
+    const next = after[selector]!;
+    if (
+      Math.abs(next.x - prev.x) >= SHIFT_TOLERANCE_PX ||
+      Math.abs(next.y - prev.y) >= SHIFT_TOLERANCE_PX ||
+      Math.abs(next.width - prev.width) >= SHIFT_TOLERANCE_PX ||
+      Math.abs(next.height - prev.height) >= SHIFT_TOLERANCE_PX
+    ) {
+      shifts.push(
+        `${stepLabel} ${selector}: (${prev.x},${prev.y},${prev.width}x${prev.height}) -> (${next.x},${next.y},${next.width}x${next.height})`,
+      );
+    }
+  }
+  expect(shifts).toEqual([]);
+}
 
 test("Stack 3 zh-CN: history pagination, copy/retry, channel badge, show_widget, and MemberInspectModal Context/Stop localization", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 800,
     locale: "zh-CN",
+    platform: "macos",
   });
 
-  // 1. Verify failed message diagnostics + raw details toggle + Retry
+  // 1. Verify resting state: no always-visible "复制" label, action bars hidden at rest (opacity: 0),
+  // icon-only buttons placed cleanly below messages, and failed reply keeps its visible Retry button.
+  await app.waitFor("id:next-user-bubble-m-6");
   await app.waitFor("id:next-failed-reply-m-7");
+  await app.waitFor("id:next-channel-message-m-8");
+  await app.waitFor("id:next-widget-card-tool-w1");
+
+  expect(app.texts()).not.toContain("复制");
+  expect(app.viewStyle("id:next-user-actions-m-6")?.opacity).toBe(0);
+  expect(app.viewStyle("id:next-copy-btn-m-6")?.effectiveOpacity).toBe(0);
+  expect(app.viewStyle("id:next-channel-actions-m-8")?.opacity).toBe(0);
+  expect(app.viewStyle("id:next-agent-actions-m-9")?.opacity).toBe(0);
+  expect(app.viewStyle("id:next-copy-btn-m-9")?.effectiveOpacity).toBe(0);
+  expect(app.viewStyle("id:next-retry-btn-m-9")?.effectiveOpacity).toBe(0);
+
+  // User Copy button is 24x24, below the user bubble, right-aligned with the bubble.
+  const userBubbleBox = app.layout("id:next-user-bubble-m-6")!;
+  const userCopyBox = app.layout("id:next-copy-btn-m-6")!;
+  expect(userCopyBox.width).toBe(control.sm);
+  expect(userCopyBox.height).toBe(control.sm);
+  expect(userCopyBox.y).toBeGreaterThanOrEqual(
+    userBubbleBox.y + userBubbleBox.height,
+  );
+  expect(
+    Math.abs(
+      userCopyBox.x +
+        userCopyBox.width -
+        (userBubbleBox.x + userBubbleBox.width),
+    ),
+  ).toBeLessThanOrEqual(1);
+
+  // Agent Copy & Retry buttons are 24x24, below reply body/widget (not in header), left-aligned on one row.
+  const agentHeaderBox = app.layout(
+    "id:next-agent-msg-m-9 >> id:next-agent-msg-header",
+  )!;
+  const widgetBox = app.layout("id:next-widget-card-tool-w1")!;
+  const agentCopyBox = app.layout("id:next-copy-btn-m-9")!;
+  const agentRetryBox = app.layout("id:next-retry-btn-m-9")!;
+  expect(agentCopyBox.width).toBe(control.sm);
+  expect(agentCopyBox.height).toBe(control.sm);
+  expect(agentRetryBox.width).toBe(control.sm);
+  expect(agentRetryBox.height).toBe(control.sm);
+  expect(agentCopyBox.y).toBeGreaterThanOrEqual(widgetBox.y + widgetBox.height);
+  expect(agentRetryBox.y).toBe(agentCopyBox.y);
+  expect(agentRetryBox.x).toBeGreaterThan(agentCopyBox.x);
+  expect(Math.abs(agentCopyBox.x - agentHeaderBox.x)).toBeLessThanOrEqual(1);
+
+  // Failed reply m-7 keeps its visible Retry button inside the failure block (no hover bottom bar).
+  expect(app.count("id:next-agent-actions-m-7")).toBe(0);
+  expect(app.viewStyle("id:next-retry-btn-m-7")?.effectiveOpacity).toBe(1);
+  const failedBlockBox = app.layout("id:next-failed-reply-m-7")!;
+  const failedRetryBox = app.layout("id:next-retry-btn-m-7")!;
+  expect(failedRetryBox.y).toBeGreaterThan(failedBlockBox.y);
+  expect(failedRetryBox.y + failedRetryBox.height).toBeLessThanOrEqual(
+    failedBlockBox.y + failedBlockBox.height,
+  );
+
+  // 2. Verify hover-reveal, tooltips, zero layout shift, Copy, and Retry on user & agent messages.
+  const trackedSelectors = [
+    "id:next-user-bubble-m-6",
+    "id:next-user-actions-m-6",
+    "id:next-copy-btn-m-6",
+    "id:next-failed-reply-m-7",
+    "id:next-agent-msg-m-9",
+    "id:next-agent-actions-m-9",
+    "id:next-copy-btn-m-9",
+    "id:next-retry-btn-m-9",
+  ] as const;
+  const restLayouts = captureLayouts(app, trackedSelectors);
+
+  await app.hover("id:next-user-bubble-m-6");
+  expect(app.viewStyle("id:next-user-actions-m-6")?.opacity).toBe(1);
+  expect(app.viewStyle("id:next-copy-btn-m-6")?.effectiveOpacity).toBe(1);
+  expect(app.viewStyle("id:next-agent-actions-m-9")?.opacity).toBe(0);
+  assertZeroLayoutShift(
+    restLayouts,
+    captureLayouts(app, trackedSelectors),
+    "hover-user-bubble",
+  );
+
+  await app.hover("id:next-copy-btn-m-6");
+  await app.waitFor("text:复制");
+  assertZeroLayoutShift(
+    restLayouts,
+    captureLayouts(app, trackedSelectors),
+    "hover-user-copy",
+  );
+  await app.press("id:next-copy-btn-m-6");
+  expect(app.clipboard()).toBe("Check release readiness and render widget.");
+  expect(app.accessibility("id:next-copy-btn-m-6")?.label).toBe("已复制");
+
+  await app.hover("id:next-agent-msg-m-9");
+  expect(app.viewStyle("id:next-user-actions-m-6")?.opacity).toBe(0);
+  expect(app.viewStyle("id:next-agent-actions-m-9")?.opacity).toBe(1);
+  expect(app.viewStyle("id:next-copy-btn-m-9")?.effectiveOpacity).toBe(1);
+  expect(app.viewStyle("id:next-retry-btn-m-9")?.effectiveOpacity).toBe(1);
+  assertZeroLayoutShift(
+    restLayouts,
+    captureLayouts(app, trackedSelectors),
+    "hover-agent-msg",
+  );
+
+  await app.hover("id:next-retry-btn-m-9");
+  await app.waitFor("text:重试");
+  assertZeroLayoutShift(
+    restLayouts,
+    captureLayouts(app, trackedSelectors),
+    "hover-agent-retry",
+  );
+  await app.press("id:next-copy-btn-m-9");
+  expect(app.clipboard()).toBe("Release readiness summary is ready below.");
+  await app.press("id:next-retry-btn-m-9");
+  await app.waitFor(
+    "text:conversations.send:neon:Check release readiness and render widget.",
+  );
+
+  // 3. Verify failed message diagnostics + raw details toggle + Retry
   expect(app.texts()).not.toContain(
     "HTTP 429 Too Many Requests: rate limit exceeded",
   );
@@ -24,12 +181,8 @@ test("Stack 3 zh-CN: history pagination, copy/retry, channel badge, show_widget,
     "text:conversations.send:neon:Check release readiness and render widget.",
   );
 
-  // 2. Verify external channel message, Copy buttons, and inline show_widget card
-  await app.waitFor("id:next-channel-message-m-8");
+  // 4. Verify external channel message text and inline show_widget card
   expect(app.texts()).toContain("All staging smoke checks passed!");
-  await app.waitFor("id:next-widget-card-tool-w1");
-  await app.press("id:next-copy-btn-m-9");
-  await app.press("id:next-copy-btn-m-6");
 
   // 3. Upward history pagination via header button (conversations.history with beforeSeq)
   await app.waitFor("id:next-load-earlier-btn");

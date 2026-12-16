@@ -13,7 +13,7 @@ import type {
   ViewCore,
 } from "@eta/client-contracts";
 import type { MentionRef } from "@eta/client-contracts/composer-markdown";
-import type { JSX, ListRef, ViewRef } from "nsh";
+import type { JSX, ListRef, ViewRef, ViewStyle } from "nsh";
 import type {
   QuoteSelectionController,
   TextSelection,
@@ -117,6 +117,7 @@ import { widgetFrom } from "../../../shared/widget/widget-core";
 import {
   KubaiIcon,
   NextEmptyState,
+  nextHintTooltip,
   NextMarkdown,
   NextMessagesSkeleton,
   NextScroll,
@@ -151,6 +152,8 @@ const processWindowHeight = 176;
 // design-value: centered system notice max width matching legacy noticeWidth (560px)
 const noticeMaxWidth = 560;
 const autoLoadScrollThreshold = 120;
+// design-value: subtle 150ms fade for hover-revealed message action bars
+const actionRevealDurationMs = 150;
 
 function attachedFiles(message: MessageView): AttachmentView[] {
   return Array.isArray(message.data?.attachments)
@@ -638,17 +641,98 @@ function AttachmentTile(props: {
   );
 }
 
-function MessageCopyButton(props: { messageId: string; text: string }) {
+function messageActionBarStyle(revealed: boolean): ViewStyle {
+  return {
+    ...row,
+    gap: space[4],
+    height: control.sm,
+    opacity: revealed ? 1 : 0,
+    ...(reduceMotion()
+      ? {}
+      : {
+          transitionProperty: "opacity",
+          transitionDuration: actionRevealDurationMs,
+        }),
+  };
+}
+
+function MessageActionButton(props: {
+  testID: string;
+  icon: "copy" | "check" | "refresh";
+  iconTone?: "muted" | "ink" | "green";
+  label: string;
+  tooltipAlign?: "start" | "center" | "end";
+  onPress: () => void;
+}) {
   const c = colors();
-  const copied = signal(false);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  cleanup(() => clearTimeout(timer));
+  const el = () => nextElevation(c());
+  const hovered = signal(false);
 
   return (
     <View
-      testID={`next-copy-btn-${props.messageId}`}
+      testID={props.testID}
       role="button"
-      accessibilityLabel={uiText("copyAction")}
+      accessibilityLabel={props.label}
+      tooltip={nextHintTooltip(props.label, {
+        placement: "bottom",
+        align: props.tooltipAlign ?? "center",
+      })}
+      onPress={props.onPress}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
+      hoverStyle={{
+        backgroundColor: el().isDark ? el().cardHover : c().selected,
+      }}
+      focusVisibleStyle={focusRing(c())}
+      style={{
+        width: control.sm,
+        height: control.sm,
+        borderRadius: radius.md,
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+        cursor: "pointer",
+      }}
+    >
+      <KubaiIcon
+        name={props.icon}
+        sm
+        tone={props.iconTone ?? (hovered() ? "ink" : "muted")}
+        hovered={hovered()}
+      />
+    </View>
+  );
+}
+
+function MessageCopyButton(props: {
+  messageId: string;
+  text: string;
+  tooltipAlign?: "start" | "center" | "end";
+}) {
+  const copied = signal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let previousId: string | undefined;
+
+  effect(() => {
+    const id = props.messageId;
+    if (id !== previousId) {
+      clearTimeout(timer);
+      copied.set(false);
+    }
+    previousId = id;
+  });
+
+  cleanup(() => clearTimeout(timer));
+
+  const label = () => (copied() ? uiText("copied") : uiText("copyAction"));
+
+  return (
+    <MessageActionButton
+      testID={`next-copy-btn-${props.messageId}`}
+      icon={copied() ? "check" : "copy"}
+      iconTone={copied() ? "green" : undefined}
+      label={label()}
+      tooltipAlign={props.tooltipAlign}
       onPress={() => {
         if (!props.text) return;
         void Clipboard.writeText(props.text)
@@ -660,22 +744,100 @@ function MessageCopyButton(props: { messageId: string; text: string }) {
           })
           .catch(() => undefined);
       }}
-      hoverStyle={{ backgroundColor: c().selected }}
-      focusVisibleStyle={focusRing(c())}
+    />
+  );
+}
+
+function UserMessageRow(props: {
+  message: MessageView;
+  mentionRefs: MentionRef[];
+  additions: MessageView[];
+  insertAction?: JSX.Element;
+  hasInsertAction?: boolean;
+}) {
+  const c = colors();
+  const hovered = signal(false);
+  const focusWithin = signal(false);
+
+  let previousId: string | undefined;
+  effect(() => {
+    const id = props.message.id;
+    if (id !== previousId) {
+      hovered.set(false);
+      focusWithin.set(false);
+    }
+    previousId = id;
+  });
+
+  const actionsRevealed = () => hovered() || focusWithin();
+  const canCopy = () => (props.message.text ?? "").trim() !== "";
+
+  return (
+    <View
+      testID={`next-user-msg-${props.message.id}`}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
+      onFocusIn={() => focusWithin.set(true)}
+      onFocusOut={() => focusWithin.set(false)}
       style={{
-        height: messageAvatarSize,
-        paddingHorizontal: space[4],
-        borderRadius: radius.sm,
-        ...row,
-        gap: space[4],
-        flexShrink: 0,
-        cursor: "pointer",
+        alignItems: "flex-end",
+        gap: space[2],
+        ...(canCopy() || props.hasInsertAction
+          ? {}
+          : { paddingBottom: space[12] }),
       }}
     >
-      <KubaiIcon name={copied() ? "check" : "copy"} sm tone="muted" />
-      <NextText variant="caption" tone={copied() ? "green" : "muted"}>
-        {copied() ? uiText("copied") : uiText("copyAction")}
-      </NextText>
+      <View
+        testID={`next-user-bubble-${props.message.id}`}
+        style={{
+          ...nextElevation(c()).surfaceStyle,
+          paddingVertical: space[8],
+          paddingHorizontal: space[12],
+          borderRadius: radius.lg,
+          maxWidth: userBubbleMaxWidth,
+        }}
+      >
+        <NextMarkdown
+          text={{
+            text: props.message.text ?? "",
+            blocks: pasteBlocksOf(
+              props.message.data ?? {},
+              props.message.text ?? "",
+            ),
+            mentions: props.mentionRefs,
+            files: attachedFiles(props.message),
+          }}
+        />
+        <NextInsertedAdditions
+          inline
+          additions={props.additions}
+          mentionRefs={props.mentionRefs}
+          attachedFiles={attachedFiles}
+        />
+      </View>
+      <If when={canCopy() || props.hasInsertAction}>
+        <View
+          style={{
+            ...row,
+            justifyContent: "flex-end",
+            gap: space[4],
+          }}
+        >
+          <If when={canCopy()}>
+            <View
+              testID={`next-user-actions-${props.message.id}`}
+              style={messageActionBarStyle(actionsRevealed())}
+            >
+              <MessageCopyButton
+                messageId={props.message.id}
+                text={props.message.text ?? ""}
+                tooltipAlign="end"
+              />
+            </View>
+          </If>
+          {props.insertAction}
+        </View>
+      </If>
     </View>
   );
 }
@@ -687,6 +849,20 @@ function NextChannelMessageRow(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const hovered = signal(false);
+  const focusWithin = signal(false);
+
+  let previousId: string | undefined;
+  effect(() => {
+    const id = props.message.id;
+    if (id !== previousId) {
+      hovered.set(false);
+      focusWithin.set(false);
+    }
+    previousId = id;
+  });
+
+  const actionsRevealed = () => hovered() || focusWithin();
   const parts = () => channelMessageParts(props.message.text ?? "", props.mark);
   const photo = () =>
     channelSenderProfile(
@@ -716,7 +892,14 @@ function NextChannelMessageRow(props: {
   return (
     <View
       testID={`next-channel-message-${props.message.id}`}
-      style={{ gap: space[8] }}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
+      onFocusIn={() => focusWithin.set(true)}
+      onFocusOut={() => focusWithin.set(false)}
+      style={{
+        gap: space[8],
+        ...(parts().body.trim() !== "" ? {} : { paddingBottom: space[12] }),
+      }}
     >
       <View
         style={{
@@ -768,7 +951,14 @@ function NextChannelMessageRow(props: {
         />
       </If>
       <If when={parts().body.trim() !== ""}>
-        <View style={{ ...row, gap: space[8] }}>
+        <View
+          testID={`next-channel-actions-${props.message.id}`}
+          style={{
+            ...messageActionBarStyle(actionsRevealed()),
+            justifyContent: "flex-start",
+            marginTop: -space[4],
+          }}
+        >
           <MessageCopyButton messageId={props.message.id} text={parts().body} />
         </View>
       </If>
@@ -807,6 +997,8 @@ function AgentMessageRow(props: {
   const processCollapsed = signal(false);
   const stopping = signal(false);
   const rawFailureOpen = signal(false);
+  const hovered = signal(false);
+  const focusWithin = signal(false);
   let replyRef: ViewRef | undefined;
 
   let previousId: string | undefined;
@@ -817,6 +1009,8 @@ function AgentMessageRow(props: {
       processCollapsed.set(false);
       stopping.set(false);
       rawFailureOpen.set(false);
+      hovered.set(false);
+      focusWithin.set(false);
     }
     previousId = id;
   });
@@ -881,7 +1075,9 @@ function AgentMessageRow(props: {
     props.message.status !== "failed" &&
     ((props.message.text ?? "").trim() !== "" ||
       attachedFiles(props.message).length > 0);
+  const actionsRevealed = () => hovered() || focusWithin();
   const canCopyAnswer = () =>
+    !props.hideBody &&
     !active() &&
     props.message.status !== "failed" &&
     (props.message.text ?? "").trim() !== "";
@@ -889,9 +1085,24 @@ function AgentMessageRow(props: {
     !active() &&
     props.message.status !== "failed" &&
     Boolean(props.onRetryReply);
+  const showBottomActions = () => canCopyAnswer() || canRetryCompleted();
 
   return (
-    <View style={{ gap: space[8] }}>
+    <View
+      testID={`next-agent-msg-${props.message.id}`}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
+      onFocusIn={() => focusWithin.set(true)}
+      onFocusOut={() => focusWithin.set(false)}
+      style={{
+        gap: space[8],
+        ...(!showBottomActions() ||
+        props.questions.length > 0 ||
+        (props.additions?.length ?? 0) > 0
+          ? { paddingBottom: space[12] }
+          : {}),
+      }}
+    >
       <View
         testID="next-agent-msg-header"
         style={{
@@ -922,36 +1133,6 @@ function AgentMessageRow(props: {
         </View>
         <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
           {props.insertAction}
-          <If when={canCopyAnswer()}>
-            <MessageCopyButton
-              messageId={props.message.id}
-              text={props.message.text ?? ""}
-            />
-          </If>
-          <If when={canRetryCompleted()}>
-            <View
-              testID={`next-retry-btn-${props.message.id}`}
-              role="button"
-              accessibilityLabel={uiText("retry")}
-              onPress={() => props.onRetryReply?.(props.message)}
-              hoverStyle={{ backgroundColor: c().selected }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                height: messageAvatarSize,
-                paddingHorizontal: space[4],
-                borderRadius: radius.sm,
-                ...row,
-                gap: space[4],
-                flexShrink: 0,
-                cursor: "pointer",
-              }}
-            >
-              <KubaiIcon name="refresh" sm tone="muted" />
-              <NextText variant="caption" tone="muted">
-                {uiText("retry")}
-              </NextText>
-            </View>
-          </If>
           <NextText variant="caption" tone="faint" mono tabular>
             {messageTime(props.message.createdAt, false)}
           </NextText>
@@ -1359,6 +1540,32 @@ function AgentMessageRow(props: {
         </NextScroll>
       </If>
 
+      <If when={showBottomActions()}>
+        <View
+          testID={`next-agent-actions-${props.message.id}`}
+          style={{
+            ...messageActionBarStyle(actionsRevealed()),
+            justifyContent: "flex-start",
+            marginTop: props.attachments.length > 0 ? 0 : -space[4],
+          }}
+        >
+          <If when={canCopyAnswer()}>
+            <MessageCopyButton
+              messageId={props.message.id}
+              text={props.message.text ?? ""}
+            />
+          </If>
+          <If when={canRetryCompleted()}>
+            <MessageActionButton
+              testID={`next-retry-btn-${props.message.id}`}
+              icon="refresh"
+              label={uiText("retry")}
+              onPress={() => props.onRetryReply?.(props.message)}
+            />
+          </If>
+        </View>
+      </If>
+
       <If when={props.questions.length > 0}>
         <View style={{ gap: space[8] }}>
           <Each of={props.questions} key={(q) => q.id}>
@@ -1420,7 +1627,8 @@ function SystemNoticeRow(props: { message: MessageView }) {
         alignSelf: "stretch",
         alignItems: "center",
         gap: space[12],
-        paddingVertical: space[4],
+        paddingTop: space[4],
+        paddingBottom: space[16],
       }}
     >
       {rule()}
@@ -2206,7 +2414,7 @@ export function NextMessageStream(props: {
           paddingTop: space[12],
           paddingBottom: space[12],
           paddingHorizontal: space[20],
-          gap: space[20],
+          gap: space[4],
         }}
         empty={() => (
           <NextEmptyState
@@ -2241,6 +2449,10 @@ export function NextMessageStream(props: {
             !proposalOp() &&
             !channelMarkOf(msg()) &&
             isSystemNotice(msg());
+          const hasInsertAction = () =>
+            (host.state().status === "open" &&
+              recipientsOf(msg().id).length > 0) ||
+            insertingId() === msg().id;
           const renderInsertTrigger = (align: "start" | "end") => (
             <NextInsertTrigger
               message={msg()}
@@ -2325,62 +2537,13 @@ export function NextMessageStream(props: {
                                       />
                                     }
                                   >
-                                    <View
-                                      style={{
-                                        alignItems: "flex-end",
-                                        gap: space[4],
-                                      }}
-                                    >
-                                      <View
-                                        style={{
-                                          ...row,
-                                          alignItems: "flex-end",
-                                          justifyContent: "flex-end",
-                                          gap: space[4],
-                                          width: "100%",
-                                        }}
-                                      >
-                                        <If
-                                          when={
-                                            (msg().text ?? "").trim() !== ""
-                                          }
-                                        >
-                                          <MessageCopyButton
-                                            messageId={msg().id}
-                                            text={msg().text ?? ""}
-                                          />
-                                        </If>
-                                        <View
-                                          testID={`next-user-bubble-${msg().id}`}
-                                          style={{
-                                            ...nextElevation(c()).surfaceStyle,
-                                            paddingVertical: space[8],
-                                            paddingHorizontal: space[12],
-                                            borderRadius: radius.lg,
-                                            maxWidth: userBubbleMaxWidth,
-                                          }}
-                                        >
-                                          <NextMarkdown
-                                            text={{
-                                              text: msg().text ?? "",
-                                              blocks: pasteBlocksOf(
-                                                msg().data ?? {},
-                                                msg().text ?? "",
-                                              ),
-                                              mentions: mentionRefs(),
-                                              files: attachedFiles(msg()),
-                                            }}
-                                          />
-                                          <NextInsertedAdditions
-                                            inline
-                                            additions={additionsOf(msg().id)}
-                                            mentionRefs={mentionRefs()}
-                                            attachedFiles={attachedFiles}
-                                          />
-                                        </View>
-                                      </View>
-                                      {renderInsertTrigger("end")}
-                                    </View>
+                                    <UserMessageRow
+                                      message={msg()}
+                                      mentionRefs={mentionRefs()}
+                                      additions={additionsOf(msg().id)}
+                                      insertAction={renderInsertTrigger("end")}
+                                      hasInsertAction={hasInsertAction()}
+                                    />
                                   </If>
                                 }
                               >
@@ -2398,7 +2561,12 @@ export function NextMessageStream(props: {
                           </If>
                         }
                       >
-                        <View style={{ gap: space[8] }}>
+                        <View
+                          style={{
+                            gap: space[8],
+                            paddingBottom: space[12],
+                          }}
+                        >
                           <NextCaptainReview
                             items={reviewItems()}
                             time={messageTime(msg().createdAt, false)}
@@ -2416,7 +2584,12 @@ export function NextMessageStream(props: {
                     }
                   >
                     {(op) => (
-                      <View style={{ gap: space[8] }}>
+                      <View
+                        style={{
+                          gap: space[8],
+                          paddingBottom: space[12],
+                        }}
+                      >
                         <NextProposalCard
                           operation={op()}
                           time={messageTime(msg().createdAt, false)}
@@ -2444,15 +2617,17 @@ export function NextMessageStream(props: {
                 }
               >
                 {(q) => (
-                  <NextQuestionCard
-                    interaction={q()}
-                    showAgentHeader
-                    highlighted={
-                      isCardHighlighted(`q:${q().id}`) ||
-                      isMessageHighlighted(msg().id)
-                    }
-                    highlightId={`q:${q().id}`}
-                  />
+                  <View style={{ paddingBottom: space[12] }}>
+                    <NextQuestionCard
+                      interaction={q()}
+                      showAgentHeader
+                      highlighted={
+                        isCardHighlighted(`q:${q().id}`) ||
+                        isMessageHighlighted(msg().id)
+                      }
+                      highlightId={`q:${q().id}`}
+                    />
+                  </View>
                 )}
               </If>
             </View>
