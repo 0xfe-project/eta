@@ -176,6 +176,14 @@ const PHRASES = {
   fromEta: { en: "You (eta):", zh: "你（eta）：" },
   /** The line in front of what a sender wrote in one chat app, when it goes to the senders of another. */
   fromSender: { en: "{name} ({platform}):", zh: "{name}（{platform}）：" },
+  fileDownloadAuth: {
+    en: "Eta could not download the attachment. Ask the bot administrator to check the file credential and permissions, then resend it.",
+    zh: "Eta 无法下载附件。请联系机器人管理员检查文件凭据和权限后重新发送。",
+  },
+  fileUploadAuth: {
+    en: "File authorization failed for {file}. Open the original in Eta and ask the bot administrator to check the file credential and permissions.",
+    zh: "文件 {file} 授权失败。请在 Eta 中查看原件，并联系机器人管理员检查文件凭据和权限。",
+  },
   fileNotSent: {
     en: "[File {file} could not be sent here. It is in the eta conversation.]",
     zh: "[文件 {file} 未能发到这里,请在 eta 里查看]",

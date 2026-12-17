@@ -4,6 +4,9 @@
   "private": true,
   "packageManager": "bun@1.4.3",
   "license": "MIT",
+  "patchedDependencies": {
+    "@satorijs/adapter-matrix@4.4.0": "patches/satori-matrix.patch"
+  },
   "workspaces": ["apps/*", "packages/*"],
   "engines": {
     "node": "^22.22.2 || >=24.15.0"

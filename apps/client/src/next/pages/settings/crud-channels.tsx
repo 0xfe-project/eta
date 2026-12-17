@@ -6,10 +6,12 @@ import type {
   ChannelView,
 } from "@eta/client-contracts";
 import type { TargetChoice } from "../../../shared/channel-model";
-import { signal, View } from "nsh";
+import { directPlatform } from "@eta/client-contracts/channels";
+import { Image, signal, View } from "nsh";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
+import { PLATFORM_LOGO_SOURCES } from "../../../shared/channel-message";
 import {
   addArgs,
   addProblem,
@@ -33,8 +35,14 @@ import {
   withSender,
 } from "../../../shared/channel-model";
 import { row } from "../../../shared/theme";
-import { space, weight } from "../../../shared/tokens";
-import { Modal, NextEmptyState, NextListSkeleton, NextText } from "../../ui";
+import { avatar, space, weight } from "../../../shared/tokens";
+import {
+  KubaiIcon,
+  Modal,
+  NextEmptyState,
+  NextListSkeleton,
+  NextText,
+} from "../../ui";
 import {
   SetButton,
   SetFormField,
@@ -68,7 +76,11 @@ export function ChannelsSection() {
   const name = signal("");
   const platform = signal<ChannelPlatform>("telegram");
   const language = signal<ChannelLanguage>(startLanguage(formatLocale()));
+  const accountId = signal("");
+  const spec = () => directPlatform(platform());
   const token = signal("");
+  const appToken = signal("");
+  const verifyToken = signal("");
   const config = signal<Record<string, string>>({});
   const baseUrl = signal("");
   const mirror = signal(false);
@@ -96,8 +108,11 @@ export function ChannelsSection() {
   function pickPlatform(next: ChannelPlatform) {
     if (next === platform()) return;
     platform.set(next);
+    accountId.set("");
     token.set("");
     config.set({});
+    appToken.set("");
+    verifyToken.set("");
     baseUrl.set("");
     guilds.set(false);
     senders.set([]);
@@ -109,6 +124,7 @@ export function ChannelsSection() {
 
   function openModal(ch?: ChannelView) {
     error.set("");
+    accountId.set(ch?.accountId ?? "");
     if (ch) {
       editingId.set(ch.id);
       name.set(ch.name);
@@ -116,6 +132,8 @@ export function ChannelsSection() {
       language.set(ch.language);
       token.set("");
       config.set({});
+      appToken.set("");
+      verifyToken.set("");
       baseUrl.set(ch.baseUrl ?? "");
       mirror.set(ch.mirror ?? false);
       guilds.set(ch.guilds ?? false);
@@ -130,6 +148,8 @@ export function ChannelsSection() {
       language.set(startLanguage(formatLocale()));
       token.set("");
       config.set({});
+      appToken.set("");
+      verifyToken.set("");
       baseUrl.set("");
       mirror.set(false);
       guilds.set(false);
@@ -175,9 +195,12 @@ export function ChannelsSection() {
     if (current) {
       const form = {
         platform: selected,
+        accountId: accountId(),
         config: config(),
         name: name(),
         token: token(),
+        appToken: appToken(),
+        verifyToken: verifyToken(),
         baseUrl: baseUrl(),
         senders: list,
         senderNames: senderNames(),
@@ -209,9 +232,12 @@ export function ChannelsSection() {
     } else {
       const form = {
         platform: selected,
+        accountId: accountId(),
         config: config(),
         name: name(),
         token: token(),
+        appToken: appToken(),
+        verifyToken: verifyToken(),
         baseUrl: baseUrl(),
         senders: list,
         senderNames: senderNames(),
@@ -319,7 +345,7 @@ export function ChannelsSection() {
       <SetSectionIntro
         description={
           lang() === "zh"
-            ? "把群聊与待处理消息桥接到外部 IM 平台（Telegram / 微信 / Discord 及插件渠道）"
+            ? "把群聊与待处理消息桥接到外部 IM 平台"
             : uiText("channelsHint")
         }
         action={
@@ -370,31 +396,6 @@ export function ChannelsSection() {
               <SetRow
                 testID={`next-channel-row-${ch().id}`}
                 divider={idx() > 0}
-                title={ch().name}
-                titleBadge={
-                  <SetPill
-                    label={uiText(statusLabel[ch().status])}
-                    tone={statusTone(ch().status)}
-                  />
-                }
-                description={(() => {
-                  const target = ch().target;
-                  const targetName =
-                    target.kind === "group" ? target.name : "Captain";
-                  const allowText = ch().allowedSenders.length
-                    ? ch().allowedSenders.join(", ")
-                    : lang() === "zh"
-                      ? "未设白名单"
-                      : "No allowlist";
-                  return [
-                    platformName(ch().platform, descriptorOf(ch().platform)),
-                    targetName,
-                    allowText,
-                    ch().lastError ? `⚠ ${ch().lastError}` : undefined,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ");
-                })()}
                 trailing={
                   <View style={{ ...row, gap: space[8] }}>
                     <SetToggle
@@ -422,7 +423,80 @@ export function ChannelsSection() {
                     />
                   </View>
                 }
-              />
+              >
+                <View style={{ ...row, flex: 1, minWidth: 0, gap: space[8] }}>
+                  <If
+                    when={PLATFORM_LOGO_SOURCES[ch().platform]}
+                    else={
+                      <KubaiIcon name="chat" size={avatar.md} tone="muted" />
+                    }
+                  >
+                    {(src) => (
+                      <Image
+                        testID={`next-settings-channel-logo-${ch().platform}`}
+                        src={src()}
+                        fadeDuration={0}
+                        style={{
+                          width: avatar.md,
+                          height: avatar.md,
+                          flexShrink: 0,
+                        }}
+                      />
+                    )}
+                  </If>
+                  <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                    <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
+                      <View
+                        style={{
+                          ...row,
+                          minHeight: avatar.md,
+                          maxWidth: "100%",
+                        }}
+                      >
+                        <NextText
+                          variant="body"
+                          weight={weight.medium}
+                          style={{
+                            flexShrink: 1,
+                            minWidth: 0,
+                            paddingRight: space[4],
+                          }}
+                        >
+                          {ch().name}
+                        </NextText>
+                      </View>
+                      <SetPill
+                        label={uiText(statusLabel[ch().status])}
+                        tone={statusTone(ch().status)}
+                      />
+                    </View>
+                    <NextText variant="small" tone="muted" lines={2}>
+                      {(() => {
+                        const target = ch().target;
+                        const targetName =
+                          target.kind === "group" ? target.name : "Captain";
+                        const allowText = ch().allowedSenders.length
+                          ? ch().allowedSenders.join(", ")
+                          : lang() === "zh"
+                            ? "未设白名单"
+                            : "No allowlist";
+                        return [
+                          platformName(
+                            ch().platform,
+                            descriptorOf(ch().platform),
+                          ),
+                          ch().accountId,
+                          targetName,
+                          allowText,
+                          ch().lastError ? `⚠ ${ch().lastError}` : undefined,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ");
+                      })()}
+                    </NextText>
+                  </View>
+                </View>
+              </SetRow>
             )}
           </Each>
         </If>
@@ -528,18 +602,63 @@ export function ChannelsSection() {
             </If>
 
             <If when={descriptor() && descriptor()?.fields === undefined}>
+              <If when={spec()}>
+                {(item) => (
+                  <SetFormField label={item().accountLabel}>
+                    <SetInput
+                      testID="next-channel-account-input"
+                      label={item().accountLabel}
+                      value={accountId()}
+                      mono
+                      readonly={Boolean(editingId())}
+                      onChange={accountId.set}
+                    />
+                  </SetFormField>
+                )}
+              </If>
+              <If when={spec()?.appLabel}>
+                <SetFormField label={spec()?.appLabel ?? ""}>
+                  <SetInput
+                    testID="next-channel-app-token-input"
+                    label={spec()?.appLabel ?? ""}
+                    value={appToken()}
+                    mono
+                    masked
+                    onChange={appToken.set}
+                  />
+                </SetFormField>
+              </If>
+              <If when={spec()?.verifyLabel}>
+                <SetFormField label={spec()?.verifyLabel ?? ""}>
+                  <SetInput
+                    testID="next-channel-verify-token-input"
+                    label={spec()?.verifyLabel ?? ""}
+                    value={verifyToken()}
+                    mono
+                    masked
+                    onChange={verifyToken.set}
+                  />
+                </SetFormField>
+              </If>
               <SetFormField
-                label={
-                  lang() === "zh"
-                    ? "Bot Token（编辑时留空不覆盖）"
-                    : "Bot Token (leave empty to keep existing)"
+                label={spec()?.secretLabel ?? "Bot Token"}
+                hint={
+                  editingId()
+                    ? uiText(
+                        spec()?.appLabel
+                          ? "channelSlackSaved"
+                          : "channelTokenSaved",
+                      )
+                    : spec()
+                      ? uiText(platformText("tokenHint", platform()))
+                      : ""
                 }
               >
                 <SetInput
                   testID="next-channel-token-input"
-                  label="Bot Token"
+                  label={spec()?.secretLabel ?? "Bot Token"}
                   value={token()}
-                  placeholder="123456:ABC-…"
+                  placeholder={platform() === "telegram" ? "123456:ABC-…" : ""}
                   mono
                   masked
                   onChange={token.set}

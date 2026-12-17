@@ -102,6 +102,7 @@ const SYSTEM: TaskActor = { kind: "system", agentId: null };
 
 /** Something a viewer of the board may want to read again. */
 export interface BoardChange {
+  draftId?: string;
   taskId: string;
   kind: "created" | "changed" | "removed";
 }
@@ -295,7 +296,7 @@ export class TaskBoard {
   readonly #listeners = new Set<(change: BoardChange) => void>();
   readonly #statusListeners = new Set<(change: TaskStatusChange) => void>();
   readonly #draftListeners = new Set<(draft: MessageView) => void>();
-  readonly #draftStateListeners = new Set<() => void>();
+  readonly #draftStateListeners = new Set<(discardedId?: string) => void>();
   #runs: TaskRuns | undefined;
   /** Settling the graph changes statuses, which asks for settling again: once is enough. */
   #settling = false;
@@ -322,7 +323,7 @@ export class TaskBoard {
   }
 
   /** Be told whenever pending drafts change (drafted, confirmed, discarded, or auto-settled). */
-  onDraftsChange(listener: () => void): () => void {
+  onDraftsChange(listener: (discardedId?: string) => void): () => void {
     this.#draftStateListeners.add(listener);
     return () => this.#draftStateListeners.delete(listener);
   }
@@ -1606,7 +1607,12 @@ export class TaskBoard {
         return { ...confirmed, dependsOn: edges, moved };
       })();
     if (created) {
-      this.#announce(task.id, "created", [input.conversationId]);
+      this.#announce(
+        task.id,
+        "created",
+        [input.conversationId],
+        input.messageId,
+      );
       this.#notifyDraftsChanged();
       for (const edge of dependsOn) this.#announce(edge.taskId, "changed", []);
       const parentId = this.#existing(task.id).parentId;
@@ -1628,7 +1634,7 @@ export class TaskBoard {
   } {
     const message = this.#deps.cards.discard(input);
     this.#deps.changed([input.conversationId]);
-    this.#notifyDraftsChanged();
+    this.#notifyDraftsChanged(message.id);
     return { message };
   }
 
@@ -1963,17 +1969,20 @@ export class TaskBoard {
     this.#derived(moved);
   }
 
-  #notifyDraftsChanged(): void {
-    for (const listener of [...this.#draftStateListeners]) listener();
+  #notifyDraftsChanged(discardedId?: string): void {
+    for (const listener of [...this.#draftStateListeners])
+      listener(discardedId);
   }
 
   #announce(
     taskId: string,
     kind: BoardChange["kind"],
     conversations: readonly string[],
+    draftId?: string,
   ): void {
     if (conversations.length > 0) this.#deps.changed(conversations);
-    for (const listener of this.#listeners) listener({ taskId, kind });
+    for (const listener of this.#listeners)
+      listener({ taskId, kind, ...(draftId ? { draftId } : {}) });
   }
 
   #emitStatusChange(change: TaskStatusChange): void {

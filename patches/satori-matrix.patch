@@ -1,0 +1,12 @@
+diff --git a/lib/index.cjs b/lib/index.cjs
+--- a/lib/index.cjs
++++ b/lib/index.cjs
+@@ -665,7 +665,7 @@
+   constructor(ctx, config) {
+     super(ctx, config, "matrix");
+     this.id = config.id;
+-    this.user.id = `@${this.id}:${this.config.host}`;
++    this.selfId = `@${this.id}:${this.config.host}`;
+     this.user.name = config.name || this.id;
+     this.endpoint = (config.endpoint || `https://${config.host}`) + "/_matrix";
+     this.internal = new Internal(this);

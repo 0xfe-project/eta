@@ -6,6 +6,7 @@ import type {
   ChannelView,
 } from "@eta/client-contracts";
 import type { TargetChoice } from "./model";
+import { directPlatform } from "@eta/client-contracts/channels";
 import { signal, View } from "nsh";
 import {
   ActionItem,
@@ -74,9 +75,13 @@ export function ChannelForm(props: {
   const platform = signal<ChannelPlatform>(
     channel?.platform ?? platforms()[0]?.id ?? "",
   );
+  const accountId = signal(channel?.accountId ?? "");
+  const spec = () => directPlatform(platform());
   const descriptor = () => platforms().find((item) => item.id === platform());
   const config = signal<Record<string, string>>({});
   const token = signal("");
+  const appToken = signal("");
+  const verifyToken = signal("");
   const baseUrl = signal(channel?.baseUrl ?? "");
   const senders = signal<string[]>([...(channel?.allowedSenders ?? [])]);
   const names = signal<Record<string, string>>({ ...channel?.senderNames });
@@ -114,6 +119,9 @@ export function ChannelForm(props: {
     if (next === platform()) return;
     platform.set(next);
     token.set("");
+    appToken.set("");
+    verifyToken.set("");
+    accountId.set("");
     config.set({});
     baseUrl.set("");
     senders.set([]);
@@ -150,9 +158,12 @@ export function ChannelForm(props: {
   const edit = (platform: ChannelPlatformDescriptor) => ({
     platform,
     config: config(),
+    accountId: accountId(),
     baseUrl: baseUrl(),
     name: name(),
     token: token(),
+    appToken: appToken(),
+    verifyToken: verifyToken(),
     senders: senders(),
     senderNames: names(),
     target: target(),
@@ -285,11 +296,59 @@ export function ChannelForm(props: {
             />
           </FormField>
           <If when={descriptor() && descriptor()?.fields === undefined}>
+            <If when={spec()}>
+              {(item) => (
+                <FormField label={item().accountLabel}>
+                  <If
+                    when={channel?.accountId}
+                    else={
+                      <Field
+                        label={item().accountLabel}
+                        value={accountId()}
+                        compact
+                        style={fieldStyle()}
+                        onChange={accountId.set}
+                      />
+                    }
+                  >
+                    {(id) => <Label>{id()}</Label>}
+                  </If>
+                </FormField>
+              )}
+            </If>
+            <If when={spec()?.appLabel}>
+              <FormField label={spec()?.appLabel ?? ""}>
+                <Field
+                  label={spec()?.appLabel ?? ""}
+                  value={appToken()}
+                  masked
+                  compact
+                  style={fieldStyle()}
+                  onChange={appToken.set}
+                />
+              </FormField>
+            </If>
+            <If when={spec()?.verifyLabel}>
+              <FormField label={spec()?.verifyLabel ?? ""}>
+                <Field
+                  label={spec()?.verifyLabel ?? ""}
+                  value={verifyToken()}
+                  masked
+                  compact
+                  style={fieldStyle()}
+                  onChange={verifyToken.set}
+                />
+              </FormField>
+            </If>
             <FormField
-              label={uiText("channelToken")}
+              label={spec()?.secretLabel ?? uiText("channelToken")}
               hint={
                 channel?.tokenSet
-                  ? uiText("channelTokenSaved")
+                  ? uiText(
+                      spec()?.appLabel
+                        ? "channelSlackSaved"
+                        : "channelTokenSaved",
+                    )
                   : uiText(platformText("tokenHint", platform()))
               }
             >
@@ -301,7 +360,7 @@ export function ChannelForm(props: {
                 />
               </If>
               <Field
-                label={uiText("channelToken")}
+                label={spec()?.secretLabel ?? uiText("channelToken")}
                 value={token()}
                 masked
                 compact

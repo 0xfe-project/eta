@@ -14,7 +14,8 @@ import type {
   Theme,
   UiVersion,
 } from "../../src/shared/appearance-types";
-import { mount, signal, Text } from "nsh";
+import { CHANNEL_PLATFORMS } from "@eta/client-contracts";
+import { mount, signal, Text, UrlScheme } from "nsh";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
 import { NextSettingsPage } from "../../src/next/pages/settings";
 import { createHost, Host } from "../../src/services/host";
@@ -182,22 +183,36 @@ function Fixture() {
           overrides: null,
         } as unknown as McpServerView,
       ]),
-      channels: list<ChannelView>([
-        {
-          id: "ch-1",
-          name: "eta-alerts-bot",
-          platform: "telegram",
-          status: "connected",
-          enabled: true,
-          language: "zh",
-          target: { kind: "captain" },
-          allowedSenders: ["123456789"],
-          senderNames: {},
-          mirror: false,
-          guilds: false,
-          error: null,
-        } as unknown as ChannelView,
-      ]),
+      channels: list<ChannelView>(
+        UrlScheme.url()?.endsWith("/empty")
+          ? []
+          : ["telegram", ...CHANNEL_PLATFORMS].map(
+              (platform, i): ChannelView => ({
+                id: i === 0 ? "ch-1" : platform,
+                name:
+                  i === 0
+                    ? "Partner Support and Customer Operations North America"
+                    : `Custom account ${i}`,
+                platform,
+                status: i === 0 ? "connected" : i === 1 ? "error" : "disabled",
+                enabled: i < 2,
+                language: "zh",
+                target: { kind: "captain" },
+                allowedSenders: ["123456789"],
+                senderNames: {},
+                unreachableSenders: [],
+                mirror: false,
+                guilds: false,
+                tokenSet: true,
+                lastMessageAt: null,
+                lastError: i === 1 ? "Offline" : null,
+                retryAt: null,
+                droppedCount: 0,
+                createdAt: at,
+                updatedAt: at,
+              }),
+            ),
+      ),
       tasks: {
         sections: {
           list: [],

@@ -1,8 +1,23 @@
 import type {
+  ChannelCallback,
+  ChannelFile,
   ChannelHttp,
   ChannelPluginAdapter,
   ChannelPluginSession,
+  ChannelMessage as PluginMessage,
 } from "@eta/plugin-sdk";
+export type { ChannelButton, ChannelFile, ChannelHttp } from "@eta/plugin-sdk";
+
+// Private readers resolve attachments only after the sender and target checks.
+export interface ChannelMessage extends PluginMessage {
+  files?: ((limit: number) => Promise<ChannelFile>)[] | undefined;
+}
+export type ChannelEvent = ChannelMessage | ChannelCallback;
+export interface ChannelPoll {
+  warning?: string;
+  events: ChannelEvent[];
+  cursor: string;
+}
 
 /** A person's picture on the platform, as the bytes of one image. */
 interface ChannelAvatar {
@@ -10,8 +25,26 @@ interface ChannelAvatar {
   bytes: Uint8Array;
 }
 
-/** Built-ins have always supplied the menu/button methods; external plugins may omit them. */
-type ChannelSession = ChannelPluginSession &
+export interface ReaderSession
+  extends Omit<ChannelPluginSession, "poll" | "sendFile"> {
+  poll: (cursor: string) => Promise<ChannelPoll>;
+  sendFile?:
+    | ((
+        to: string,
+        file: ChannelFile,
+        caption: string,
+        chat?: string | undefined,
+      ) => Promise<void | "consent">)
+    | undefined;
+  profile?: (
+    sender: string,
+    maxBytes: number,
+  ) => Promise<{
+    name?: string | undefined;
+    image?: ChannelAvatar | undefined;
+  }>;
+}
+export type ChannelSession = ReaderSession &
   Required<
     Pick<ChannelPluginSession, "setCommands" | "answer" | "clearButtons">
   >;
@@ -32,6 +65,7 @@ export interface ChannelAdapter extends Omit<ChannelPluginAdapter, "open"> {
   readonly parseBaseUrl?: ((raw: string | undefined) => string) | undefined;
   /** The token as the platform wants it; throws saying what is wrong, never repeating the token. */
   parseToken: (raw: string) => string;
+  parseAccount?: (raw: string) => string;
   /**
    * The picture a sender has on the platform, at most `maxBytes`; undefined when there is none or
    * they keep it hidden. Throws when the platform fails. A platform that cannot give one leaves it out.
@@ -58,6 +92,11 @@ export interface ChannelAdapter extends Omit<ChannelPluginAdapter, "open"> {
     | undefined;
   /** Connects and verifies the token; throws `ChannelAuthError` when the platform refuses it. */
   open: (input: {
+    accountId?: string | undefined;
+    privateNetwork?: import("@searxng-js/sex-egress").PrivateNetworkAccess;
+    allowed?: (sender: string) => boolean;
+    fileNotSent?: (name: string, authorizationFailed?: boolean) => string;
+    retainedChats?: (sender: string) => ReadonlySet<string> | undefined;
     token: string;
     signal?: AbortSignal | undefined;
     /** The channel's gateway address, for a platform that has one. */
@@ -97,6 +136,9 @@ export class ChannelFileUnavailableError extends Error {
     this.name = "ChannelFileUnavailableError";
   }
 }
+
+/** A file request needs separate credentials. The chat session remains valid. */
+export class ChannelFileAuthError extends Error {}
 
 /** The platform says another reader holds this account (Telegram's 409). */
 export class ChannelConflictError extends Error {

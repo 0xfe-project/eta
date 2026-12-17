@@ -11,6 +11,7 @@ import type {
 import type { Database } from "bun:sqlite";
 import type { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
+import { directPlatform } from "@eta/client-contracts";
 import { EncryptedCredentialTable } from "../credentials/table";
 import { seal, unseal } from "../secret";
 
@@ -20,6 +21,7 @@ export type StoredTarget = ChannelTargetInput;
 export interface ChannelRecord {
   id: string;
   platform: ChannelPlatform;
+  accountId?: string;
   name: string;
   target: StoredTarget;
   language: ChannelLanguage;
@@ -44,6 +46,7 @@ export interface ChannelRecord {
 interface Row {
   id: string;
   platform: string;
+  account_id: string | null;
   name: string;
   target_kind: string;
   target_group_id: string | null;
@@ -64,12 +67,13 @@ interface Row {
 /** The `credential` rows of the senders' `context_token`s of a channel: `key` is the channel, `kind` the sender. */
 const CONTEXT_TOKEN = "weixin";
 
-const COLUMNS = `id, platform, name, target_kind, target_group_id, language, allowed_senders, sender_names, base_url, mirror, guilds, enabled, cursor,
+const COLUMNS = `id, platform, account_id, name, target_kind, target_group_id, language, allowed_senders, sender_names, base_url, mirror, guilds, enabled, cursor,
   last_message_at, dropped_count, created_at, updated_at`;
 
 const recordOf = (row: Row): ChannelRecord => ({
   id: row.id,
   platform: row.platform as ChannelPlatform,
+  ...(row.account_id === null ? {} : { accountId: row.account_id }),
   name: row.name,
   target:
     row.target_kind === "group"
@@ -119,6 +123,7 @@ export class ChannelStore {
 
   create(input: {
     platform: ChannelPlatform;
+    accountId?: string | undefined;
     name: string;
     token: string;
     allowedSenders: readonly string[];
@@ -134,12 +139,13 @@ export class ChannelStore {
     const now = this.#now();
     this.#db
       .query(
-        `INSERT INTO channel (id, platform, name, target_kind, target_group_id, language, allowed_senders, sender_names, base_url, mirror, guilds, enabled, secret, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO channel (id, platform, account_id, name, target_kind, target_group_id, language, allowed_senders, sender_names, base_url, mirror, guilds, enabled, secret, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
         input.platform,
+        input.accountId ?? null,
         input.name,
         input.target.kind,
         input.target.kind === "group" ? input.target.id : null,
@@ -175,10 +181,18 @@ export class ChannelStore {
   ): ChannelRecord | undefined {
     const current = this.get(id);
     if (current === undefined) return undefined;
-    const forget =
-      patch.token !== undefined ||
-      patch.baseUrl !== undefined ||
-      patch.enabled === true;
+    // An explicit enable skips the backlog but must not forget processed IDs.
+    const keep = directPlatform(current.platform)?.keepCursor;
+    let cursor = current.cursor;
+    if (patch.enabled && !current.enabled && keep === "recent" && cursor)
+      cursor = JSON.stringify({ recent: JSON.parse(cursor).recent });
+    else if (
+      !keep &&
+      (patch.token !== undefined ||
+        patch.baseUrl !== undefined ||
+        patch.enabled)
+    )
+      cursor = null;
     const target = patch.target ?? current.target;
     this.#db
       .query(
@@ -196,7 +210,7 @@ export class ChannelStore {
         (patch.mirror ?? current.mirror) ? 1 : 0,
         (patch.guilds ?? current.guilds) ? 1 : 0,
         (patch.enabled ?? current.enabled) ? 1 : 0,
-        forget ? null : current.cursor,
+        cursor,
         this.#now(),
         id,
       );
@@ -205,11 +219,23 @@ export class ChannelStore {
         .query("UPDATE channel SET secret = ? WHERE id = ?")
         .run(seal(this.#key, patch.token), id);
     // The tokens of another account, or of a sender who left the list, are of no use.
-    if (patch.token !== undefined || patch.baseUrl !== undefined)
+    if (
+      patch.token !== undefined ||
+      patch.baseUrl !== undefined ||
+      (current.accountId &&
+        (patch.enabled === false ||
+          current.target.kind !== target.kind ||
+          (current.target.kind === "group" &&
+            target.kind === "group" &&
+            current.target.id !== target.id)))
+    )
       this.clearContextTokens(id);
     else if (patch.allowedSenders !== undefined) {
       const listed = new Set(patch.allowedSenders);
-      for (const [senderId] of this.#credentials.list(CONTEXT_TOKEN, id))
+      for (const [senderId] of this.#credentials.list(
+        this.#integration(id),
+        id,
+      ))
         if (!listed.has(senderId)) this.forgetContextToken(id, senderId);
     }
     return this.get(id);
@@ -231,25 +257,29 @@ export class ChannelStore {
     return row === null ? undefined : unseal(this.#key, row.secret);
   }
 
-  /** The `context_token` of each sender who has one, the one written to longest ago first. */
+  /** Separate direct reader routing data from the legacy WeChat token namespace. */
+  #integration(id: string) {
+    return this.get(id)?.accountId ? "channel-routes" : CONTEXT_TOKEN;
+  }
+
   contextTokens(id: string): [string, string][] {
     return this.#credentials
-      .list(CONTEXT_TOKEN, id)
+      .list(this.#integration(id), id)
       .filter(
         (entry): entry is [string, string] => typeof entry[1] === "string",
       );
   }
 
   saveContextToken(id: string, senderId: string, token: string): void {
-    this.#credentials.write(CONTEXT_TOKEN, id, senderId, token);
+    this.#credentials.write(this.#integration(id), id, senderId, token);
   }
 
   forgetContextToken(id: string, senderId: string): void {
-    this.#credentials.erase(CONTEXT_TOKEN, id, senderId);
+    this.#credentials.erase(this.#integration(id), id, senderId);
   }
 
   clearContextTokens(id: string): void {
-    this.#credentials.eraseAll(CONTEXT_TOKEN, id);
+    this.#credentials.eraseAll(this.#integration(id), id);
   }
 
   setCursor(id: string, cursor: string): void {

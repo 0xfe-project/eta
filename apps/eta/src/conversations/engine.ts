@@ -1014,6 +1014,10 @@ export class Engine {
     return target?.id;
   }
 
+  activeReply(conversationId: string, agentId: string) {
+    return this.#running.get(keyOf(conversationId, agentId))?.replyId;
+  }
+
   /** Whether there is a turn to steer: the member's reply is running, and is not being stopped. */
   #joinable(conversationId: string, agentId: string): boolean {
     const running = this.#running.get(keyOf(conversationId, agentId));
@@ -1306,6 +1310,15 @@ export class Engine {
       path: input.path,
       base: here ? project.path : undefined,
     });
+    // The local attachment path prefixes the user-visible name with a storage UUID.
+    const original = this.#attachments.get(file.name.slice(0, 36));
+    if (
+      original?.conversationId === conversation.id &&
+      this.#attachments.pathOf(original) === input.path
+    ) {
+      file.name = original.name;
+      file.contentType = original.contentType;
+    }
     const caption = input.caption.trim();
     const saved = await this.#attachments.save(
       { conversationId: conversation.id },

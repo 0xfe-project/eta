@@ -443,6 +443,8 @@ function Fixture() {
           id: "ch-tg",
           platform: "telegram",
           name: "Release Ops",
+          target: { kind: "group", id: conv.id, name: conv.name },
+          allowedSenders: ["tg-42"],
           enabled: true,
           senderNames: { "tg-42": "Alex" },
         },

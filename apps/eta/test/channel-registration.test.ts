@@ -9,6 +9,7 @@ import type {
   ChannelPluginSession,
 } from "@eta/plugin-sdk";
 import { Buffer } from "node:buffer";
+import { CHANNEL_PLATFORMS } from "@eta/client-contracts";
 import { describe, expect, it, vi } from "vitest";
 import { until } from "./support/client";
 import { gate } from "./support/models";
@@ -93,11 +94,9 @@ describe("registered channel platforms", () => {
     const t = await setup();
     const spec = registration(async () => session());
     const builtins = t.service.platforms();
-    expect(builtins.map(({ id }) => id).sort()).toEqual([
-      "discord",
-      "telegram",
-      "weixin",
-    ]);
+    expect(builtins.map(({ id }) => id).sort()).toEqual(
+      [...CHANNEL_PLATFORMS].sort(),
+    );
     expect(builtins.every((entry) => !("fields" in entry))).toBe(true);
     const remove = t.service.register(spec);
     await until(
@@ -119,7 +118,7 @@ describe("registered channel platforms", () => {
       }),
     ).toThrow(/version/i);
     for (const id of [
-      "telegram",
+      ...CHANNEL_PLATFORMS,
       "Example.chat",
       "example.constructor",
       `example.${"a".repeat(65)}`,

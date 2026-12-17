@@ -5,6 +5,7 @@ import type {
   WeixinLoginFailure,
   WeixinLoginView,
 } from "@eta/client-contracts";
+import { directPlatforms } from "@eta/client-contracts";
 import { WireError } from "@eta/client-contracts/wire";
 import { expect, test } from "nsh/test";
 import { clientMessages } from "../src/i18n/messages";
@@ -88,6 +89,44 @@ const group = (
     archived: false,
     ...patch,
   }) as ConversationSummary;
+
+test("direct channels require the platform account and sender formats", () => {
+  for (const [platform, accountId, sender, invalid] of [
+    ["feishu", "cli_app", "ou_ann", "123"],
+    ["kook", "41", "123", "ou_ann"],
+    ["qq", "123", "openid", "@"],
+    ["wecom", "bot41", "zhangsan", "#"],
+    ["slack", "A12345678", "U12345678", "xapp-example"],
+    ["dingtalk", "ding1234:ding5678", "member1", "bad id!"],
+    ["matrix", "@bot:example.org", "@alice:server.org", "alice"],
+    ["line", `U${"a".repeat(32)}`, `U${"b".repeat(32)}`, "C0123"],
+    ["whatsapp", "12345:67890", "15550000000", "+15550000000"],
+    [
+      "teams",
+      "11111111-1111-1111-1111-111111111111:22222222-2222-2222-2222-222222222222",
+      "29:abc",
+      "28:abc",
+    ],
+  ] as const) {
+    const form = {
+      platform: { id: platform, label: platform, guilds: false },
+      accountId,
+      senders: [sender],
+      token: platform === "slack" ? "xoxb-example" : "example",
+      appToken: "xapp-example",
+      verifyToken: "verify-example",
+      name: "Bot",
+      target: { kind: "captain" },
+      language: "en",
+      enabled: true,
+    } as const;
+    expect(addReady(form)).toBe(true);
+    expect(addReady({ ...form, accountId: "" })).toBe(false);
+    expect(addArgs(form).accountId).toBe(accountId);
+    expect(addSenders([], sender, platform).senders).toEqual([sender]);
+    expect(addSenders([], invalid, platform).problem).toBeDefined();
+  }
+});
 
 test("every status has a label in both languages", () => {
   for (const status of statuses) {
@@ -274,6 +313,37 @@ test("an edit that changes nothing sends nothing", () => {
   expect(updateArgs(channel(), edit)).toBeUndefined();
 });
 
+test("callback credential edits require complete sets and never replace a saved set with blanks", () => {
+  for (const platform of ["line", "whatsapp"] as const) {
+    const bot = channel({ platform });
+    expect(updateArgs(bot, edit)?.token).toBeUndefined();
+    expect(editProblem(bot, { ...edit, token: "new" })).toBe(
+      "channelCallbackTokens",
+    );
+    const form = {
+      ...edit,
+      token: "new",
+      appToken: "secret",
+      verifyToken: "verify",
+    };
+    expect(editProblem(bot, form)).toBeUndefined();
+    expect(updateArgs(bot, form)?.token).toBe(
+      platform === "line" ? "secret:new" : "secret:verify:new",
+    );
+  }
+});
+
+test("Slack seals both tokens together and requires both for rotation", () => {
+  const bot = channel({ platform: "slack", accountId: "A12345678" });
+  expect(editProblem(bot, edit)).toBeUndefined();
+  expect(updateArgs(bot, edit)?.token).toBeUndefined();
+  const partial = { ...edit, appToken: "xapp-example" };
+  expect(editProblem(bot, partial)).toBe("channelSlackTokens");
+  expect(updateArgs(bot, { ...partial, token: "xoxb-example" })?.token).toBe(
+    "xapp-example:xoxb-example",
+  );
+});
+
 test("an empty token is not sent, a typed one is", () => {
   expect(updateArgs(channel(), { ...edit, name: "Work" })).toEqual({
     channelId: "c1",
@@ -382,7 +452,13 @@ const weixin = (patch: Partial<ChannelView> = {}) =>
   });
 
 test("built-in and plugin prompts have words in both languages", () => {
-  for (const { id } of [telegram, discord, wechat, officeChat]) {
+  for (const { id } of [
+    telegram,
+    discord,
+    wechat,
+    officeChat,
+    ...directPlatforms.map((id) => ({ id })),
+  ]) {
     for (const prompt of [
       "namePlaceholder",
       "tokenHint",

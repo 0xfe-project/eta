@@ -64,22 +64,31 @@ import type {
   ChannelCommand,
   ChannelFile,
   ChannelHttp,
-  ChannelMessage,
-  ChannelPoll,
-  ChannelPluginSession as ReaderSession,
 } from "@eta/plugin-sdk";
 import type { PrivateNetworkAccess } from "@searxng-js/sex-egress";
-import type { ChannelAdapter, ChannelContextTokens } from "./adapter";
+import type {
+  ChannelAdapter,
+  ChannelContextTokens,
+  ChannelMessage,
+  ChannelPoll,
+  ReaderSession,
+} from "./adapter";
 import type { ChannelDecisions, Prompt, PromptIn } from "./decisions";
 import type { GroupMember } from "./members";
 import type { RegisteredAdapter } from "./registered-adapter";
 import type { ChannelRecord, ChannelStore, StoredTarget } from "./store";
 import { Buffer } from "node:buffer";
+import {
+  directPlatform,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS,
+} from "@eta/client-contracts";
 import { AppError, safeFetch } from "@searxng-js/sex-egress";
 import { blockedHere, privateNetworkAccessOf, proxyFor } from "../web/egress";
 import {
   ChannelAuthError,
   ChannelConflictError,
+  ChannelFileAuthError,
   ChannelFileUnavailableError,
   ChannelRateLimitedError,
   ChannelRouteDeniedError,
@@ -142,6 +151,18 @@ const commandsIn = (
       ]),
 ];
 
+// Direct cards carry typed instructions too, so a refused card can fall back to its text.
+function channelPrompt(
+  record: ChannelRecord,
+  prompt: PromptIn,
+  buttons: boolean,
+) {
+  const offered = prompt(record.language, buttons, !buttons);
+  return buttons && record.accountId
+    ? { ...offered, text: prompt(record.language, false, true).text }
+    : offered;
+}
+
 /** The menu entry of a group member: their real name is not translated. */
 const memberEntry = (
   language: ChannelLanguage,
@@ -188,6 +209,10 @@ export interface ChannelServiceOptions {
   }) => Promise<void>;
   /** What a person can decide from a chat: the prompts, and what a button press does. */
   decisions: ChannelDecisions;
+  retainedChats?: (
+    channelId: string,
+    sender: string,
+  ) => ReadonlySet<string> | undefined;
   /** Say that the channel list moved. */
   changed: () => void;
   warn: (message: string) => void;
@@ -360,6 +385,9 @@ export class ChannelService {
     return {
       id: record.id,
       platform: record.platform,
+      ...(record.accountId === undefined
+        ? {}
+        : { accountId: record.accountId }),
       name: record.name,
       target:
         record.target.kind === "group"
@@ -414,6 +442,7 @@ export class ChannelService {
 
   async add(input: {
     platform: string;
+    accountId?: string | undefined;
     name: string;
     token?: string | undefined;
     config?: Readonly<Record<string, string>> | undefined;
@@ -433,6 +462,17 @@ export class ChannelService {
       throw new Error("Add at least one sender before enabling the channel");
     const name = this.#name(input.name);
     const token = credential(adapter, input.token, input.config);
+    const accountId = adapter.parseAccount?.(input.accountId ?? "");
+    if (
+      accountId &&
+      this.#store
+        .list()
+        .some(
+          (row) =>
+            row.platform === adapter.platform && row.accountId === accountId,
+        )
+    )
+      throw new Error(`${adapter.name} account already added`);
     const baseUrl = this.#baseUrl(adapter, input.baseUrl);
     const guilds = this.#guilds(adapter, input.guilds);
     const given =
@@ -448,6 +488,7 @@ export class ChannelService {
     };
     const record = this.#store.create({
       platform: adapter.platform,
+      accountId,
       name,
       token,
       allowedSenders,
@@ -530,7 +571,12 @@ export class ChannelService {
       ...(guilds === undefined ? {} : { guilds }),
     })!;
     // A new token or gateway is another account: its reader starts over.
-    if (token !== undefined || baseUrl !== undefined) {
+    if (
+      token !== undefined ||
+      baseUrl !== undefined ||
+      (current.accountId &&
+        (allowedSenders !== undefined || target !== undefined))
+    ) {
       this.#drop(id);
       this.#forgetAvatars(id);
     }
@@ -582,7 +628,17 @@ export class ChannelService {
     if (adapter === undefined) return { image: null, name: null };
     // The form asks about a sender it has just typed, before the list is saved.
     adapter.parseSender(senderId);
-    if (adapter.avatar === undefined && adapter.displayName === undefined)
+    const profile = this.#readers.get(channelId)?.session?.profile;
+    if (
+      record.accountId &&
+      (!record.enabled || !record.allowedSenders.includes(senderId))
+    )
+      return { image: null, name: null };
+    if (
+      !profile &&
+      adapter.avatar === undefined &&
+      adapter.displayName === undefined
+    )
       return { image: null, name: null };
     const key = `${channelId}\n${senderId}`;
     const now = this.#now();
@@ -609,9 +665,12 @@ export class ChannelService {
       }
     };
     const http = this.#http(undefined);
+    const direct = profile
+      ? await ask("profile", () => profile(senderId, MAX_AVATAR_BYTES))
+      : undefined;
     const [found, name] = await Promise.all([
       adapter.avatar === undefined
-        ? undefined
+        ? direct?.image
         : ask("picture", (token) =>
             adapter.avatar!({
               token,
@@ -621,7 +680,7 @@ export class ChannelService {
             }),
           ),
       adapter.displayName === undefined
-        ? undefined
+        ? direct?.name
         : ask("name", (token) =>
             adapter.displayName!({ token, http, senderId }),
           ),
@@ -1025,12 +1084,44 @@ export class ChannelService {
           baseUrl: record.baseUrl ?? undefined,
           guilds: record.guilds,
           cursor: record.cursor,
-          signal: reader.abort.signal,
-          contextTokens:
-            adapter.fields === undefined
+          contextTokens: record.accountId
+            ? {
+                saved: this.#store.contextTokens(reader.id),
+                save: (sender, data) => {
+                  reader.abort.signal.throwIfAborted();
+                  if (
+                    !this.#store.get(reader.id)?.allowedSenders.includes(sender)
+                  )
+                    throw new Error("Sender removed");
+                  this.#store.saveContextToken(reader.id, sender, data);
+                },
+                forget: (sender) =>
+                  this.#store.forgetContextToken(reader.id, sender),
+              }
+            : adapter.fields === undefined
               ? this.#contextTokens(reader.id, token)
               : undefined,
           http: this.#httpFor(reader),
+          signal: reader.abort.signal,
+          accountId: record.accountId,
+          privateNetwork:
+            this.#options.allowPrivateNetwork === true
+              ? true
+              : this.#privateNetwork,
+          fileNotSent: (file, authorizationFailed) =>
+            phrase(
+              record.language,
+              authorizationFailed ? "fileUploadAuth" : "fileNotSent",
+              {
+                file: nameOf(file, MAX_NAME),
+              },
+            ),
+          retainedChats: (sender) =>
+            this.#options.retainedChats?.(reader.id, sender),
+          allowed: (sender) =>
+            !reader.abort.signal.aborted &&
+            this.#store.get(reader.id)?.allowedSenders.includes(sender) ===
+              true,
           warn: (message) =>
             this.#options.warn(
               `[eta] channel ${reader.id}: ${scrub(message, token)}`,
@@ -1063,7 +1154,12 @@ export class ChannelService {
       const poll = await reader.session.poll(cursor);
       if (reader.abort.signal.aborted) return;
       await this.#receive(reader, reader.session, poll, outcome);
-      if (!reader.abort.signal.aborted) this.#settle(reader, "connected", null);
+      if (!reader.abort.signal.aborted)
+        this.#settle(
+          reader,
+          "connected",
+          reader.adapter.fields === undefined ? (poll.warning ?? null) : null,
+        );
     } catch (error) {
       if (reader.abort.signal.aborted) return;
       this.#fail(reader, error, token);
@@ -1107,7 +1203,9 @@ export class ChannelService {
       outcome.touched = true;
       if (
         !record.allowedSenders.includes(message.senderId) ||
-        (message.chat !== undefined && !record.guilds)
+        (message.chat !== undefined &&
+          !record.guilds &&
+          !directPlatform(record.platform))
       ) {
         this.#store.recordDropped(reader.id, message.cursor);
         continue;
@@ -1145,11 +1243,25 @@ export class ChannelService {
       const conversationId = await this.#conversationOf(record.target);
       if (reader.abort.signal.aborted) return;
       // Only now, with the sender let in and the target open, is anything downloaded.
-      const { images, notes } = await fetchImages(
+      const { images, notes, fileAuthFailed } = await fetchImages(
         message,
         reader.adapter.fields !== undefined,
       );
       if (reader.abort.signal.aborted) return;
+      if (fileAuthFailed) {
+        const notice = phrase(record.language, "fileDownloadAuth");
+        notes.push(`[${notice}]`);
+        await this.#say(
+          reader,
+          session,
+          record.target,
+          message.senderId,
+          notice,
+          undefined,
+          message.chat,
+        );
+        if (reader.abort.signal.aborted) return;
+      }
       await this.#write(reader, record, message, conversationId, {
         text: [...notes, message.text].filter((line) => line !== "").join("\n"),
         images,
@@ -1188,7 +1300,7 @@ export class ChannelService {
         record.name,
         sender,
         input.text,
-        message.chat !== undefined,
+        !directPlatform(record.platform) && message.chat !== undefined,
       ),
       data: {
         channel: {
@@ -1213,7 +1325,10 @@ export class ChannelService {
       record.target.kind === "group"
         ? memberCommands(this.#options.members(record.target.id))
         : [];
-    const builtIn = commandsIn(record.language, adapter.buttons !== false);
+    const builtIn = commandsIn(
+      record.language,
+      !record.accountId && adapter.buttons !== false,
+    );
     const room = Math.max(0, adapter.maxCommands - builtIn.length);
     return {
       commands: [
@@ -1307,7 +1422,7 @@ export class ChannelService {
           message.chat,
         );
       for (const prompt of prompts) {
-        const said = prompt(record.language, buttons, !buttons);
+        const said = channelPrompt(record, prompt, buttons);
         await this.#say(
           reader,
           session,
@@ -1320,7 +1435,10 @@ export class ChannelService {
       }
       return;
     }
-    if (!buttons && (name === "accept" || name === "discard")) {
+    if (
+      (!buttons || record.accountId) &&
+      (name === "accept" || name === "discard")
+    ) {
       let told: string;
       try {
         told = await this.#options.decisions.decideByCode(
@@ -1343,7 +1461,7 @@ export class ChannelService {
       );
       return;
     }
-    if (!buttons && name === "answer") {
+    if ((!buttons || record.accountId) && name === "answer") {
       let told: string;
       try {
         told = await this.#options.decisions.answerByCode(
@@ -1365,7 +1483,10 @@ export class ChannelService {
       );
       return;
     }
-    const known = name === "help" || name === "start";
+    const known =
+      name === "help" ||
+      name === "start" ||
+      (!!record.accountId && buttons && name === "menu");
     await this.#say(
       reader,
       session,
@@ -1379,8 +1500,9 @@ export class ChannelService {
           ? [phrase(record.language, "noMenu"), ""]
           : []),
         phrase(record.language, "commands"),
+        ...(record.accountId && buttons ? ["/menu"] : []),
         ...[
-          ...commandsIn(record.language, buttons),
+          ...commandsIn(record.language, buttons && !record.accountId),
           ...(record.target.kind === "group"
             ? memberCommands(this.#options.members(record.target.id)).map(
                 ({ alias, member }) =>
@@ -1472,7 +1594,11 @@ export class ChannelService {
    * Offer a prompt to the listed senders of every channel that writes into `target` and is
    * connected. Never throws: a sender the platform refuses is warned about.
    */
-  async announce(target: StoredTarget, prompt: PromptIn): Promise<void> {
+  async announce(
+    target: StoredTarget,
+    prompt: PromptIn,
+    origin?: { channelId: string; senderId: string; chat?: string },
+  ): Promise<void> {
     for (const reader of [...this.#readers.values()]) {
       const record = this.#store.get(reader.id);
       const session = reader.session;
@@ -1480,10 +1606,13 @@ export class ChannelService {
         continue;
       if (!sameTarget(record.target, target)) continue;
       const buttons = reader.adapter.buttons !== false;
-      const said = prompt(record.language, buttons, !buttons);
+      const said = channelPrompt(record, prompt, buttons);
       for (const sender of record.allowedSenders) {
         // A sender the platform cannot reach yet is left out, not a failure.
-        if (session.canReach?.(sender) === false) continue;
+        const via = record.accountId ? origin : undefined;
+        if (via && (via.channelId !== reader.id || via.senderId !== sender))
+          continue;
+        if (!via && session.canReach?.(sender) === false) continue;
         await this.#say(
           reader,
           session,
@@ -1491,6 +1620,7 @@ export class ChannelService {
           sender,
           said.text,
           said.buttons,
+          via?.chat,
         );
       }
     }
@@ -1522,7 +1652,8 @@ export class ChannelService {
     const parts = this.#pieces(audience.record, target, text, speaker);
     if (parts.length === 0) return skipped("there is nothing to send");
     const failure = await this.#sendParts(audience, parts);
-    if (failure === undefined) this.#delivered(block, to);
+    if (failure === undefined || (to.chat && audience.record.accountId))
+      this.#delivered(block, to);
     return failure ?? { sent: true, via: audience.reader.adapter.name };
   }
 
@@ -1709,12 +1840,32 @@ export class ChannelService {
         reason: `${adapter.name} cannot receive files from eta yet`,
       };
     }
+    let pending = false;
     const failure = await this.#enqueue(reader, () =>
-      this.#deliver(audience, "file", () =>
-        send(to.senderId, file, (lead + caption).trimEnd(), to.chat),
-      ),
+      this.#deliver(audience, "file", async () => {
+        pending =
+          (await send(
+            to.senderId,
+            file,
+            (lead + caption).trimEnd(),
+            to.chat,
+          )) === "consent";
+      }),
     );
-    if (failure === undefined) this.#delivered(block, to);
+    if (failure?.failed && directPlatform(record.platform)) {
+      await this.#sendParts(audience, [
+        lead +
+          phrase(record.language, "fileNotSent", {
+            file: nameOf(file.name, MAX_NAME),
+          }),
+      ]);
+    }
+    if (failure === undefined || directPlatform(record.platform))
+      this.#delivered(block, to);
+    if (pending)
+      return skipped(
+        `${adapter.name} is waiting for the recipient to accept the file`,
+      );
     return failure ?? { sent: true, via: adapter.name };
   }
 
@@ -1867,15 +2018,20 @@ export class ChannelService {
           // Gone from the host: nothing to send, and trying again would not bring it back.
           return (await said("fileNotSent")) === undefined ? "noted" : "none";
         }
+        let pending = false;
         const failure = await this.#enqueue(reader, () =>
           this.#deliver(
             audience,
             "file",
-            () => send(to.senderId, file, (lead + caption).trimEnd()),
+            async () => {
+              pending =
+                (await send(to.senderId, file, (lead + caption).trimEnd())) ===
+                "consent";
+            },
             true,
           ),
         );
-        if (failure === undefined) return "sent";
+        if (failure === undefined) return pending ? "noted" : "sent";
         if (failure.failed) await said("fileNotSent");
         return "none";
       },
@@ -2213,7 +2369,7 @@ function routeRefusal(
     return "the channel no longer writes into this conversation";
   if (!record.allowedSenders.includes(senderId))
     return "the sender is no longer on the channel's list";
-  if (chat !== undefined && !record.guilds)
+  if (chat !== undefined && !record.guilds && !directPlatform(record.platform))
     return "the channel no longer allows messages to group chats";
   return undefined;
 }
@@ -2229,7 +2385,12 @@ function httpResponse(status: number, bytes: Uint8Array, headers: Headers) {
 async function fetchImages(
   message: ChannelMessage,
   plugin: boolean,
-): Promise<{ images: ChannelFile[]; notes: string[] }> {
+): Promise<{
+  images: ChannelFile[];
+  notes: string[];
+  fileAuthFailed: boolean;
+}> {
+  let fileAuthFailed = false;
   const images: ChannelFile[] = [];
   const notes: string[] = [];
   for (const image of message.images ?? []) {
@@ -2247,7 +2408,23 @@ async function fetchImages(
       notes.push(`[${failure.message}]`);
     }
   }
-  return { images, notes };
+  const files = plugin ? [] : (message.files ?? []);
+  for (const load of files.slice(0, MAX_ATTACHMENTS)) {
+    try {
+      images.push(await load(MAX_ATTACHMENT_BYTES));
+    } catch (error) {
+      if (error instanceof ChannelFileAuthError) {
+        fileAuthFailed = true;
+        continue;
+      }
+      notes.push(
+        "[Attachment unavailable, expired or over the file size limit.]",
+      );
+    }
+  }
+  if (files.length > MAX_ATTACHMENTS)
+    notes.push("[Too many attachments. Remaining files skipped.]");
+  return { images, notes, fileAuthFailed };
 }
 
 /** The record that a block of words or a file reached a sender. */

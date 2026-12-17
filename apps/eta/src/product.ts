@@ -55,7 +55,7 @@ import { readFile } from "node:fs/promises";
 import { arch, homedir, hostname, platform, release } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { WELL_KNOWN_HOST_PATH } from "@eta/client-contracts";
+import { directPlatform, WELL_KNOWN_HOST_PATH } from "@eta/client-contracts";
 import { kernelOn, thinkingLevelsFor } from "@eta/core";
 import {
   discoverSessionSkills,
@@ -90,6 +90,7 @@ import { CaptainStore } from "./captain/store";
 import { CaptainSupervisor } from "./captain/supervisor";
 import { captainSessionTools } from "./captain/tools";
 import { createDecisions } from "./channels/decisions";
+import { directAdapters } from "./channels/direct";
 import { createDiscordAdapter } from "./channels/discord";
 import { channelsPlugin } from "./channels/plugin";
 import { ChannelService } from "./channels/service";
@@ -1554,7 +1555,73 @@ export function createProduct(options: {
     warn,
   });
   later.watchScheduler = watchScheduler;
+  // A draft may be confirmed long after the turn that proposed it ended.
+  // Keep only the reply row ID. The conversation still owns the actual channel mark.
+  const origins = new EncryptedCredentialTable(db, secretKey);
+  function directOrigin(
+    conversationId: string | null,
+    replyId?: string | null,
+  ) {
+    if (!conversationId || !replyId) return;
+    const via = channelOf({ conversationId, replyId });
+    if (
+      via &&
+      made.channels
+        ?.list()
+        .some((c) => c.id === via.to.channelId && directPlatform(c.platform))
+    )
+      return via;
+  }
+  // Index only live work. The encrypted reader history remains the sole source of
+  // addresses, so removing a sender or rotating a token cannot restore old routes.
+  const retained = new Map<
+    string,
+    NonNullable<ReturnType<typeof channelOf>>["to"]
+  >();
+  function retain(owner: string, conversation: string | null, reply: unknown) {
+    if (typeof reply !== "string" || !conversation) return;
+    const via = channelOf({ conversationId: conversation, replyId: reply });
+    if (via?.to.chat) retained.set(owner, via.to);
+  }
+  const drafts = new Map(
+    board.pendingDrafts().map((d) => [d.id, d.conversationId]),
+  );
+  for (const owner of origins.owners("channel-origin")) {
+    const task = taskRows.get(owner);
+    if (!task && !drafts.has(owner)) {
+      origins.eraseAll("channel-origin", owner);
+      continue;
+    }
+    if (task?.status === "done" || task?.status === "cancelled") continue;
+    retain(
+      owner,
+      task?.originConversationId ?? drafts.get(owner) ?? null,
+      origins.read("channel-origin", owner, "reply"),
+    );
+  }
+  board.onDraftsChange((discarded) => {
+    if (discarded) {
+      retained.delete(discarded);
+      origins.eraseAll("channel-origin", discarded);
+    }
+  });
+  inbox.onOpened((q) => retain(q.id, q.conversationId, q.replyId));
+  inbox.onSettled((q) => {
+    retained.delete(q.id);
+  });
   const taskRunner = new TaskRunner({
+    reported(task, runId, summary) {
+      const reply = origins.read("channel-origin", task.id, "reply");
+      if (typeof reply !== "string") return;
+      const via = directOrigin(task.originConversationId, reply);
+      if (!via || !made.channels) return;
+      const text = `#${task.number} ${task.title}\n${summary}`;
+      const channels = made.channels;
+      const block = `task-result:${runId}`;
+      void channels
+        .reply(via.target, via.to, text, undefined, block)
+        .then(() => channels.mirrorText(via.target, block, text));
+    },
     watches: {
       store: watchStore,
       probe: watchProbe,
@@ -1719,6 +1786,7 @@ export function createProduct(options: {
       }),
       createWeixinAdapter(options.channels?.weixin),
       createDiscordAdapter(options.channels?.discord),
+      ...directAdapters,
     ],
     group: (id) => {
       const conversation = conversations.get(id);
@@ -1776,6 +1844,13 @@ export function createProduct(options: {
         attachments: files,
       });
     },
+    retainedChats(channel, sender) {
+      const chats = new Set<string>();
+      for (const to of retained.values())
+        if (to.channelId === channel && to.senderId === sender && to.chat)
+          chats.add(to.chat);
+      return chats;
+    },
     decisions: channelDecisions,
     changed: () => wire?.pushNow("channels"),
     warn,
@@ -1794,6 +1869,32 @@ export function createProduct(options: {
     triggerHub.captainChanged();
   };
   board.onChange((change) => {
+    if (change.kind === "created") {
+      const task = taskRows.get(change.taskId);
+      const conversationId = task?.originConversationId;
+      const maker = task?.createdBy.agentId;
+      const reply = change.draftId
+        ? origins.read("channel-origin", change.draftId, "reply")
+        : conversationId && maker
+          ? engine.activeReply(conversationId, maker)
+          : undefined;
+      if (
+        conversationId &&
+        typeof reply === "string" &&
+        directOrigin(conversationId, reply)
+      ) {
+        origins.write("channel-origin", change.taskId, "reply", reply);
+        retain(change.taskId, conversationId, reply);
+      }
+      if (change.draftId) {
+        retained.delete(change.draftId);
+        origins.eraseAll("channel-origin", change.draftId);
+      }
+    }
+    if (change.kind === "removed") {
+      retained.delete(change.taskId);
+      origins.eraseAll("channel-origin", change.taskId);
+    }
     // A task some wait was on is gone: that wait is checked now, and ends.
     if (change.kind === "removed")
       watchScheduler.ingestEvent({
@@ -1825,6 +1926,15 @@ export function createProduct(options: {
     };
   };
   board.onStatusChange((change) => {
+    const task = change.task;
+    if (task.status === "done" || task.status === "cancelled")
+      retained.delete(task.id);
+    else if (!retained.has(task.id))
+      retain(
+        task.id,
+        task.originConversationId,
+        origins.read("channel-origin", task.id, "reply"),
+      );
     watchScheduler.ingestEvent({
       kind: "task",
       taskId: change.task.id,
@@ -1961,20 +2071,35 @@ export function createProduct(options: {
   const announceToChannels = (
     conversationId: string | null,
     prompt: PromptIn,
+    replyId?: string | null,
   ) => {
     const target = channelTargetOf(conversationId);
-    if (target !== undefined) void channels.announce(target, prompt);
+    if (target !== undefined)
+      void channels.announce(
+        target,
+        prompt,
+        directOrigin(conversationId, replyId)?.to,
+      );
   };
-  board.onDrafted((draft) =>
+  board.onDrafted((draft) => {
+    const reply = draft.agentId
+      ? engine.activeReply(draft.conversationId, draft.agentId)
+      : undefined;
+    if (reply && directOrigin(draft.conversationId, reply)) {
+      origins.write("channel-origin", draft.id, "reply", reply);
+      retain(draft.id, draft.conversationId, reply);
+    }
     announceToChannels(
       draft.conversationId,
       channelDecisions.draftPrompt(draft),
-    ),
-  );
+      reply,
+    );
+  });
   inbox.onOpened((interaction) =>
     announceToChannels(
       interaction.conversationId,
       channelDecisions.questionPrompt(interaction),
+      interaction.replyId,
     ),
   );
   // What Captain proposes waits on the person too: it goes where the conversation it came from is bound.

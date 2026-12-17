@@ -226,6 +226,7 @@ export function NextChatPage(props: {
     props.conversationId ? `conversations.${props.conversationId}` : undefined;
   follow(target);
   follow(() => "artifacts");
+  follow(() => "channels");
   follow(() => "machines");
   const convLoad = useLoadState({
     targets: () => (target() ? [target()!] : []),

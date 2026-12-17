@@ -20,7 +20,174 @@ import type { CallFrame } from "@eta/client-wire-proto";
 
 /* ------------------------------------------------------------------ views */
 
-export const CHANNEL_PLATFORMS = ["telegram", "weixin", "discord"] as const;
+/** Both Slack tokens share the single sealed channel secret. */
+export const SLACK_CREDENTIAL = /^xapp-[^:\s]+:xoxb-[^:\s]+$/;
+interface DirectFields {
+  name: string;
+  accountLabel: string;
+  secretLabel: string;
+  appLabel?: string;
+  verifyLabel?: string;
+  account: RegExp;
+  sender: RegExp;
+  credential?: RegExp;
+  maxText: number;
+  buttons: boolean;
+  typing: boolean;
+  outboundMedia: "files" | "images" | "none";
+  keepCursor?: true | "recent";
+}
+
+/** Built-in private channels with a public account id and one sealed credential. */
+export const DIRECT_PLATFORMS = {
+  feishu: {
+    buttons: true,
+    typing: false,
+    outboundMedia: "files",
+    name: "Feishu",
+    accountLabel: "App ID",
+    secretLabel: "App Secret",
+    account: /^cli_[\w-]+$/,
+    sender: /^ou_[\w-]+$/,
+    maxText: 3000,
+  },
+  kook: {
+    buttons: true,
+    typing: false,
+    outboundMedia: "files",
+    name: "KOOK",
+    accountLabel: "Bot ID",
+    secretLabel: "Bot Token",
+    account: /^\d{1,32}$/,
+    sender: /^\d{1,32}$/,
+    maxText: 1500,
+  },
+  qq: {
+    buttons: true,
+    typing: true,
+    outboundMedia: "files",
+    keepCursor: true,
+    name: "QQ",
+    accountLabel: "App ID",
+    secretLabel: "App Secret",
+    account: /^\d{1,32}$/,
+    sender: /^[\w-]{1,128}$/,
+    maxText: 1000,
+  },
+  wecom: {
+    buttons: true,
+    typing: false,
+    outboundMedia: "files",
+    keepCursor: true,
+    name: "WeCom",
+    accountLabel: "Bot ID",
+    secretLabel: "Secret",
+    account: /^[\w-]{1,128}$/,
+    sender: /^[\w@.-]{1,128}$/,
+    maxText: 1000,
+  },
+  slack: {
+    buttons: true,
+    typing: false,
+    outboundMedia: "files",
+    keepCursor: true,
+    name: "Slack",
+    accountLabel: "App ID",
+    secretLabel: "Bot Token",
+    appLabel: "App Token",
+    credential: SLACK_CREDENTIAL,
+    account: /^A[A-Z0-9]{5,31}$/,
+    sender: /^[UW][A-Z0-9]{5,31}$/,
+    maxText: 3000,
+  },
+  dingtalk: {
+    buttons: false,
+    typing: false,
+    outboundMedia: "files",
+    keepCursor: true,
+    name: "DingTalk",
+    accountLabel: "AppKey:CorpId",
+    secretLabel: "AppSecret",
+    account: /^ding[\w-]{4,64}:ding[\w-]{4,64}$/,
+    sender: /^[\w.-]{1,128}$/,
+    maxText: 1500,
+  },
+  matrix: {
+    buttons: false,
+    typing: true,
+    outboundMedia: "files",
+    keepCursor: "recent",
+    name: "Matrix",
+    accountLabel: "Matrix ID",
+    secretLabel: "Access token",
+    account: /^@[a-z0-9._=+-]+:[a-z0-9-]+(?:\.[a-z0-9-]+)+$/,
+    sender: /^@[^:\s]+:[\w.-]+(?::\d+)?$/,
+    maxText: 4000,
+  },
+  line: {
+    buttons: true,
+    typing: true,
+    outboundMedia: "none",
+    keepCursor: true,
+    name: "LINE",
+    accountLabel: "Bot user ID",
+    appLabel: "Channel secret",
+    credential: /^[^:\s]+:[^:\s]+$/,
+    secretLabel: "Channel access token",
+    account: /^U[0-9a-f]{32}$/,
+    sender: /^U[0-9a-f]{32}$/,
+    maxText: 5000,
+  },
+  whatsapp: {
+    buttons: true,
+    typing: true,
+    outboundMedia: "files",
+    keepCursor: true,
+    name: "WhatsApp Business",
+    accountLabel: "WABA ID:Phone Number ID",
+    appLabel: "App Secret",
+    verifyLabel: "Verify Token",
+    credential: /^[^:\s]+:[^:\s]+:[^:\s]+$/,
+    secretLabel: "System User Token",
+    account: /^\d{5,25}:\d{5,25}$/,
+    sender: /^\d{5,20}$/,
+    maxText: 4096,
+  },
+  teams: {
+    buttons: true,
+    typing: true,
+    outboundMedia: "files",
+    keepCursor: true,
+    name: "Microsoft Teams",
+    accountLabel: "App ID:Tenant ID",
+    secretLabel: "Client secret",
+    account:
+      /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}:[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i,
+    sender: /^29:[\w.=-]{1,256}$/,
+    maxText: 3500,
+  },
+} as const satisfies Record<string, DirectFields>;
+export type DirectPlatform = keyof typeof DIRECT_PLATFORMS;
+export const directPlatforms = Object.keys(
+  DIRECT_PLATFORMS,
+) as DirectPlatform[];
+export const CHANNEL_PLATFORMS = [
+  "telegram",
+  "weixin",
+  "discord",
+  ...directPlatforms,
+] as const;
+export function directPlatform(platform: DirectPlatform): DirectFields;
+export function directPlatform(
+  platform: ChannelPlatform,
+): DirectFields | undefined;
+export function directPlatform(
+  platform: ChannelPlatform,
+): DirectFields | undefined {
+  return Object.hasOwn(DIRECT_PLATFORMS, platform)
+    ? DIRECT_PLATFORMS[platform as DirectPlatform]
+    : undefined;
+}
 /** Built-in IDs remain stable; a plugin platform's ID is its effective manifest name. */
 export type ChannelPlatform = string;
 
@@ -74,7 +241,7 @@ export interface ChannelMessageMark {
   senderId: string;
   /** What the sender calls themselves, as the platform reported it. */
   senderName: string;
-  /** The originating group or server chat, when present. Replies may go back there only while `guilds` is enabled. */
+  /** Group chats require guilds. Private readers use this field for opaque reply references. */
   chat?: string;
 }
 
@@ -95,6 +262,8 @@ export type ChannelTargetInput =
 export interface ChannelView {
   id: string;
   platform: ChannelPlatform;
+  /** Public, immutable bot identity on platforms with an account id. */
+  accountId?: string;
   name: string;
   target: ChannelTarget;
   /** What eta's own words to this channel's senders are in; the words of people and agents are as written. */
@@ -192,6 +361,8 @@ export interface ChannelArgs {
    */
   add: {
     platform: ChannelPlatform;
+    /** Public, immutable bot identity on platforms with an account id. */
+    accountId?: string;
     name: string;
     /** Built-in credential, or config for a plugin platform. */
     token?: string;

@@ -91,8 +91,8 @@ export const channelsMessages = {
     "在 @BotFather 创建 bot 后获得。它在 host 上加密保存，之后不再显示。",
   ],
   channelTokenSaved: [
-    "A token is saved. Leave this empty to keep it.",
-    "已设置 token。留空表示不变。",
+    "Credentials saved. Leave blank to keep them.",
+    "凭据已保存。留空表示不变。",
   ],
   channelTokenReauth: [
     "{{platform}} refused the saved token. Enter a new one to reconnect.",
@@ -166,6 +166,185 @@ export const channelsMessages = {
   channelSenderInvalidWeixin: [
     "A WeChat user id ends in @im.wechat.",
     "微信用户 id 以 @im.wechat 结尾。",
+  ],
+  channelPlatformFeishu: ["Feishu", "飞书"],
+  channelPlatformKook: ["KOOK", "KOOK"],
+  channelPlatformQQ: ["QQ Bot", "QQ 官方机器人"],
+  channelPlatformWeCom: ["WeCom AI Bot", "企业微信智能机器人"],
+  channelPlatformDingTalk: ["DingTalk", "钉钉"],
+  channelNamePlaceholderDingTalk: ["My DingTalk bot", "我的 钉钉 机器人"],
+  channelTokenHintDingTalk: [
+    "Enterprise app bot with Stream enabled. Enter AppKey and CorpId separated by a colon.",
+    "企业内部应用机器人需开启 Stream。用英文冒号连接 AppKey 和 CorpId。",
+  ],
+  channelSendersHintDingTalk: [
+    "Member staff ID in the same organization.",
+    "同一组织的员工 Staff ID。",
+  ],
+  channelSenderPlaceholderDingTalk: ["staffId", "staffId"],
+  channelSenderInvalidDingTalk: [
+    "Member staff ID in the same organization.",
+    "同一组织的员工 Staff ID。",
+  ],
+  channelPlatformMatrix: ["Matrix", "Matrix"],
+  channelNamePlaceholderMatrix: ["My Matrix bot", "我的 Matrix 机器人"],
+  channelTokenHintMatrix: [
+    "Use @bot:host and a user access token. Only unencrypted, invite-only rooms marked as direct are supported.",
+    "填写 @bot:域名 和用户访问令牌。仅支持标记为私聊、邀请制的非加密房间，不支持端到端加密。",
+  ],
+  channelSendersHintMatrix: [
+    "Enter a full Matrix user ID.",
+    "填写完整 Matrix 用户 ID。",
+  ],
+  channelSenderPlaceholderMatrix: ["@alice:example.org", "@alice:example.org"],
+  channelSenderInvalidMatrix: [
+    "Enter a full Matrix user ID.",
+    "填写完整 Matrix 用户 ID。",
+  ],
+  channelPlatformLine: ["LINE", "LINE"],
+  channelNamePlaceholderLine: ["My LINE bot", "我的 LINE 机器人"],
+  channelTokenHintLine: [
+    "Enable Messaging API push and forward only /im/line/<Bot user ID> over HTTPS to ETA_CHANNEL_CALLBACK_PORT.",
+    "开启 Messaging API 推送，仅将 HTTPS 路径 /im/line/<机器人用户 ID> 转发到 ETA_CHANNEL_CALLBACK_PORT。",
+  ],
+  channelSendersHintLine: [
+    "Use a LINE user ID starting with U and 32 hexadecimal digits. Outgoing files stay in Eta.",
+    "填写以 U 开头、后接 32 位十六进制数字的用户 ID。发出的文件保留在 Eta 中。",
+  ],
+  channelSenderPlaceholderLine: [
+    "U0123456789abcdef0123456789abcdef",
+    "U0123456789abcdef0123456789abcdef",
+  ],
+  channelSenderInvalidLine: [
+    "Use a LINE user ID starting with U and 32 hexadecimal digits.",
+    "填写以 U 开头、后接 32 位十六进制数字的用户 ID。",
+  ],
+  channelPlatformWhatsApp: ["WhatsApp Business", "WhatsApp Business"],
+  channelNamePlaceholderWhatsApp: [
+    "My WhatsApp Business bot",
+    "我的 WhatsApp Business 机器人",
+  ],
+  channelTokenHintWhatsApp: [
+    "Cloud API only. Forward only /im/whatsapp/<WABA ID:Phone Number ID> over HTTPS to ETA_CHANNEL_CALLBACK_PORT. Replies expire after 24 hours.",
+    "仅 Cloud API。仅将 HTTPS 路径 /im/whatsapp/<WABA ID:号码 ID> 转发到 ETA_CHANNEL_CALLBACK_PORT。回复限 24 小时内。",
+  ],
+  channelSendersHintWhatsApp: [
+    "Enter the numeric WhatsApp ID with country code.",
+    "填写含国家代码的纯数字 WhatsApp ID。",
+  ],
+  channelSenderPlaceholderWhatsApp: ["15551234567", "15551234567"],
+  channelSenderInvalidWhatsApp: [
+    "Enter the numeric WhatsApp ID with country code.",
+    "填写含国家代码的纯数字 WhatsApp ID。",
+  ],
+  channelPlatformTeams: ["Microsoft Teams", "Microsoft Teams"],
+  channelNamePlaceholderTeams: [
+    "My Microsoft Teams bot",
+    "我的 Microsoft Teams 机器人",
+  ],
+  channelTokenHintTeams: [
+    "Single tenant personal bot. Forward only /im/teams/<app ID:tenant ID> over HTTPS to ETA_CHANNEL_CALLBACK_PORT. Use lowercase IDs. The client secret is for chat only. For files, configure a federated credential on the same bot and set AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_FEDERATED_TOKEN_FILE on the host.",
+    "使用单租户个人机器人。仅将 HTTPS 路径 /im/teams/<应用 ID:租户 ID> 转发到 ETA_CHANNEL_CALLBACK_PORT。ID 使用小写。客户端密钥仅供聊天。文件收发需在同一机器人上配置联合身份凭据，并在宿主设置 AZURE_CLIENT_ID、AZURE_TENANT_ID 和 AZURE_FEDERATED_TOKEN_FILE。",
+  ],
+  channelSendersHintTeams: [
+    "Use the Teams sender ID starting with 29:. Enable supportsFiles. Uploads require consent. Add File.ReadWriteSelected.User starting January 15, 2027. Publish by March 1, 2027, when the signed URL fallback ends.",
+    "填写以 29: 开头的 Teams 发送者 ID。开启 supportsFiles。上传需要私聊同意。自 2027 年 1 月 15 日起可添加 File.ReadWriteSelected.User 权限，须在 2027 年 3 月 1 日前发布。届时停止使用临时签名链接回退。",
+  ],
+  channelSenderPlaceholderTeams: ["29:…", "29:…"],
+  channelSenderInvalidTeams: [
+    "Use the Teams sender ID starting with 29:.",
+    "填写以 29: 开头的 Teams 发送者 ID。",
+  ],
+  channelCallbackTokens: [
+    "Enter all credentials together without spaces or colons.",
+    "请同时填写全部凭据，各项不能包含空格或冒号。",
+  ],
+  channelPlatformSlack: ["Slack", "Slack"],
+  channelNamePlaceholderQQ: ["My QQ bot", "我的 QQ 机器人"],
+  channelNamePlaceholderWeCom: ["My WeCom bot", "我的企业微信机器人"],
+  channelNamePlaceholderSlack: ["My Slack bot", "我的 Slack 机器人"],
+  channelTokenHintQQ: [
+    "Enable C2C_MESSAGE_CREATE and INTERACTION_CREATE over WebSocket. Passive replies share a four-message limit per hour per incoming message, including typing.",
+    "开启 WebSocket 并订阅 C2C_MESSAGE_CREATE 和 INTERACTION_CREATE。每条单聊消息在一小时内最多被动回复 4 次，含输入提示。",
+  ],
+  channelTokenHintWeCom: [
+    "Use the Bot ID and Secret for long connection mode in the WeCom AI bot settings.",
+    "在企业微信智能机器人设置中选择长连接模式，填写 Bot ID 和 Secret。",
+  ],
+  channelTokenHintSlack: [
+    "Enable Socket Mode and message.im. Grant connections:write to the app and im:history, users:read and chat:write to the bot. Add files:read and files:write for files. Enable Interactivity for buttons.",
+    "启用 Socket Mode 并订阅 message.im。应用需要 connections:write，机器人需要 im:history、users:read 和 chat:write。收发文件需要 files:read 和 files:write。按钮需要开启 Interactivity。",
+  ],
+  channelSlackTokens: [
+    "Enter both an App Token (xapp-) and a Bot Token (xoxb-).",
+    "请同时填写 App Token（xapp-）和 Bot Token（xoxb-）。",
+  ],
+  channelSlackSaved: [
+    "Leave all credential fields blank to keep the saved values. Replace all fields together.",
+    "全部凭据留空即可保留原值。更新时请同时填写全部凭据。",
+  ],
+  channelSendersHintQQ: [
+    "Use the user_openid from the bot's C2C event. Use /menu for quick actions. Direct uploads are limited to 5 MB.",
+    "填写该机器人的单聊事件中的 user_openid。输入 /menu 查看快捷操作。直接上传文件上限为 5 MB。",
+  ],
+  channelSendersHintWeCom: [
+    "Use the member userid from the private message. Text, transcribed voice, images, files and cards are supported.",
+    "填写单聊消息中的成员 userid。可接收文字、语音转写、图片和文件。输入 /menu 查看快捷操作。",
+  ],
+  channelSendersHintSlack: [
+    "Copy the member ID from the Slack profile. Type !help in a DM when Slack handles /help itself.",
+    "在 Slack 个人资料中复制成员 ID。在私聊中输入 !help，避免 Slack 拦截 /help。",
+  ],
+  channelSenderPlaceholderQQ: ["QQ user_openid", "QQ 用户 OpenID"],
+  channelSenderPlaceholderWeCom: ["WeCom userid", "企业微信成员 userid"],
+  channelSenderPlaceholderSlack: ["Slack member ID", "Slack 成员 ID"],
+  channelSenderInvalidQQ: [
+    "Enter a valid QQ user_openid.",
+    "请填写有效的 QQ 用户 OpenID。",
+  ],
+  channelSenderInvalidWeCom: [
+    "Enter a valid WeCom userid.",
+    "请填写有效的企业微信成员 userid。",
+  ],
+  channelSenderInvalidSlack: [
+    "A Slack member ID starts with U or W.",
+    "Slack 成员 ID 以 U 或 W 开头。",
+  ],
+  channelInvalidAccount: [
+    "Enter a valid bot ID or App ID.",
+    "请填写有效的机器人 ID 或 App ID。",
+  ],
+  channelNamePlaceholderFeishu: ["My Feishu bot", "我的飞书机器人"],
+  channelNamePlaceholderKook: ["My KOOK bot", "我的 KOOK 机器人"],
+  channelTokenHintFeishu: [
+    "Enable the bot and subscribe to im.message.receive_v1 over a long connection. Grant direct message read and bot send permissions.",
+    "开启机器人能力，以长连接订阅 im.message.receive_v1，授予读取单聊和以机器人身份发消息权限。",
+  ],
+  channelTokenHintKook: [
+    "Use the bot token and numeric bot ID from the KOOK developer center. Select WebSocket mode and allow direct messages.",
+    "在 KOOK 开发者中心获取机器人令牌和数字 ID，选择 WebSocket 模式并允许私信。",
+  ],
+  channelSendersHintFeishu: [
+    "Use the sender’s Open ID for this app. Grant im:resource for media. Subscribe to card.action.trigger for buttons.",
+    "填写发送者在本应用的 Open ID。收发文件请授予 im:resource，按钮请订阅 card.action.trigger。",
+  ],
+  channelSendersHintKook: [
+    "Use the numeric KOOK user ID. Use /menu in a private chat for quick actions.",
+    "填写 KOOK 数字用户 ID。在私聊里输入 /menu 查看快捷操作。",
+  ],
+  channelSenderPlaceholderFeishu: ["Open ID (ou_…)", "Open ID（ou_…）"],
+  channelSenderPlaceholderKook: ["KOOK user ID", "KOOK 用户 ID"],
+  channelSenderInvalidFeishu: [
+    "A Feishu Open ID starts with ou_.",
+    "飞书 Open ID 以 ou_ 开头。",
+  ],
+  channelSenderInvalidKook: [
+    "A KOOK user ID contains only digits.",
+    "KOOK 用户 ID 只能包含数字。",
+  ],
+  channelMissingFields: [
+    "Enter a channel name and bot credentials.",
+    "请填写渠道名称和机器人凭据。",
   ],
   channelPlatformDiscord: ["Discord", "Discord"],
   channelNamePlaceholderDiscord: [

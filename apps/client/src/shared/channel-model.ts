@@ -1,4 +1,5 @@
 import type {
+  CHANNEL_PLATFORMS,
   ChannelArgs,
   ChannelLanguage,
   ChannelPlatform,
@@ -11,7 +12,7 @@ import type {
   WeixinLoginFailure,
   WeixinLoginView,
 } from "@eta/client-contracts";
-import { CHANNEL_PLATFORMS } from "@eta/client-contracts";
+import { DIRECT_PLATFORMS, directPlatform } from "@eta/client-contracts";
 import { WireError } from "@eta/client-contracts/wire";
 import { uiText } from "../i18n";
 import { clientMessages } from "../i18n/messages";
@@ -26,16 +27,26 @@ const builtinLabel = {
   telegram: "channelPlatformTelegram",
   weixin: "channelPlatformWeixin",
   discord: "channelPlatformDiscord",
+  feishu: "channelPlatformFeishu",
+  kook: "channelPlatformKook",
+  qq: "channelPlatformQQ",
+  wecom: "channelPlatformWeCom",
+  slack: "channelPlatformSlack",
+  dingtalk: "channelPlatformDingTalk",
+  matrix: "channelPlatformMatrix",
+  line: "channelPlatformLine",
+  whatsapp: "channelPlatformWhatsApp",
+  teams: "channelPlatformTeams",
 } as const satisfies Record<Builtin, MessageKey>;
 
 /** Hosts predating the catalog support only the three original platforms. */
-const legacyPlatforms: ChannelPlatformDescriptor[] = CHANNEL_PLATFORMS.map(
-  (id) => ({
-    id,
-    label: clientMessages[builtinLabel[id]][0],
-    guilds: id === "discord",
-  }),
-);
+const legacyPlatforms: ChannelPlatformDescriptor[] = (
+  ["telegram", "weixin", "discord"] as const
+).map((id) => ({
+  id,
+  label: clientMessages[builtinLabel[id]][0],
+  guilds: id === "discord",
+}));
 
 export function useChannelPlatforms() {
   const host = useHost();
@@ -63,24 +74,64 @@ const words = {
     telegram: "channelNamePlaceholder",
     weixin: "channelNamePlaceholderWeixin",
     discord: "channelNamePlaceholderDiscord",
+    feishu: "channelNamePlaceholderFeishu",
+    kook: "channelNamePlaceholderKook",
+    qq: "channelNamePlaceholderQQ",
+    wecom: "channelNamePlaceholderWeCom",
+    slack: "channelNamePlaceholderSlack",
+    dingtalk: "channelNamePlaceholderDingTalk",
+    matrix: "channelNamePlaceholderMatrix",
+    line: "channelNamePlaceholderLine",
+    whatsapp: "channelNamePlaceholderWhatsApp",
+    teams: "channelNamePlaceholderTeams",
     plugin: "channelNamePlaceholderPlugin",
   },
   tokenHint: {
     telegram: "channelTokenHint",
     weixin: "channelTokenHintWeixin",
     discord: "channelTokenHintDiscord",
+    feishu: "channelTokenHintFeishu",
+    kook: "channelTokenHintKook",
+    qq: "channelTokenHintQQ",
+    wecom: "channelTokenHintWeCom",
+    slack: "channelTokenHintSlack",
+    dingtalk: "channelTokenHintDingTalk",
+    matrix: "channelTokenHintMatrix",
+    line: "channelTokenHintLine",
+    whatsapp: "channelTokenHintWhatsApp",
+    teams: "channelTokenHintTeams",
     plugin: "channelConfigHint",
   },
   sendersHint: {
     telegram: "channelSendersHint",
     weixin: "channelSendersHintWeixin",
     discord: "channelSendersHintDiscord",
+    feishu: "channelSendersHintFeishu",
+    kook: "channelSendersHintKook",
+    qq: "channelSendersHintQQ",
+    wecom: "channelSendersHintWeCom",
+    slack: "channelSendersHintSlack",
+    dingtalk: "channelSendersHintDingTalk",
+    matrix: "channelSendersHintMatrix",
+    line: "channelSendersHintLine",
+    whatsapp: "channelSendersHintWhatsApp",
+    teams: "channelSendersHintTeams",
     plugin: "channelSendersHintPlugin",
   },
   senderPlaceholder: {
     telegram: "channelSenderPlaceholder",
     weixin: "channelSenderPlaceholderWeixin",
     discord: "channelSenderPlaceholderDiscord",
+    feishu: "channelSenderPlaceholderFeishu",
+    kook: "channelSenderPlaceholderKook",
+    qq: "channelSenderPlaceholderQQ",
+    wecom: "channelSenderPlaceholderWeCom",
+    slack: "channelSenderPlaceholderSlack",
+    dingtalk: "channelSenderPlaceholderDingTalk",
+    matrix: "channelSenderPlaceholderMatrix",
+    line: "channelSenderPlaceholderLine",
+    whatsapp: "channelSenderPlaceholderWhatsApp",
+    teams: "channelSenderPlaceholderTeams",
     plugin: "channelSenderPlaceholderPlugin",
   },
 } as const satisfies Record<string, Record<Builtin | "plugin", MessageKey>>;
@@ -245,6 +296,46 @@ export function groupOptions(
 
 /** What a sender id looks like on each platform, and what is said when it does not. */
 const senderFormat = {
+  feishu: {
+    format: DIRECT_PLATFORMS.feishu.sender,
+    problem: "channelSenderInvalidFeishu",
+  },
+  kook: {
+    format: DIRECT_PLATFORMS.kook.sender,
+    problem: "channelSenderInvalidKook",
+  },
+  qq: {
+    format: DIRECT_PLATFORMS.qq.sender,
+    problem: "channelSenderInvalidQQ",
+  },
+  wecom: {
+    format: DIRECT_PLATFORMS.wecom.sender,
+    problem: "channelSenderInvalidWeCom",
+  },
+  dingtalk: {
+    format: DIRECT_PLATFORMS.dingtalk.sender,
+    problem: "channelSenderInvalidDingTalk",
+  },
+  matrix: {
+    format: DIRECT_PLATFORMS.matrix.sender,
+    problem: "channelSenderInvalidMatrix",
+  },
+  line: {
+    format: DIRECT_PLATFORMS.line.sender,
+    problem: "channelSenderInvalidLine",
+  },
+  whatsapp: {
+    format: DIRECT_PLATFORMS.whatsapp.sender,
+    problem: "channelSenderInvalidWhatsApp",
+  },
+  teams: {
+    format: DIRECT_PLATFORMS.teams.sender,
+    problem: "channelSenderInvalidTeams",
+  },
+  slack: {
+    format: DIRECT_PLATFORMS.slack.sender,
+    problem: "channelSenderInvalidSlack",
+  },
   telegram: { format: /^\d{1,20}$/, problem: "channelSenderInvalid" },
   weixin: {
     format: /^[\w.=-]+@im\.wechat$/,
@@ -322,11 +413,42 @@ function sameNames(
 }
 
 interface AddForm extends EditForm {
+  accountId?: string;
   enabled: boolean;
 }
 
+function credential(platform: ChannelPlatform, form: AddForm | EditForm) {
+  const bot = form.token.trim();
+  const app = form.appToken?.trim();
+  const spec = directPlatform(platform);
+  if (!spec?.appLabel) return bot;
+  const parts = spec.verifyLabel
+    ? [app, form.verifyToken?.trim(), bot]
+    : [app, bot];
+  return parts.some(Boolean) ? parts.join(":") : "";
+}
+
+function credentialProblem(
+  platform: ChannelPlatform,
+  form: AddForm | EditForm,
+  editing = false,
+): MessageKey | undefined {
+  const pattern = directPlatform(platform)?.credential;
+  if (!pattern) return;
+  const value = credential(platform, form);
+  if ((value || !editing) && !pattern.test(value))
+    return platform === "slack"
+      ? "channelSlackTokens"
+      : "channelCallbackTokens";
+}
+
 export function addProblem(form: AddForm): MessageKey | undefined {
-  return targetProblem(form.target);
+  const spec = directPlatform(form.platform.id);
+  if (spec && !spec.account.test(form.accountId?.trim() ?? ""))
+    return "channelInvalidAccount";
+  return (
+    credentialProblem(form.platform.id, form) ?? targetProblem(form.target)
+  );
 }
 
 export function addReady(form: AddForm): boolean {
@@ -349,10 +471,13 @@ export function addArgs(form: AddForm): ChannelArgs["add"] {
   const senderNames = namesOf(form.senders, form.senderNames ?? {});
   return {
     platform: platform.id,
+    ...(directPlatform(platform.id)
+      ? { accountId: form.accountId!.trim() }
+      : {}),
     name: form.name.trim(),
     ...(platform.fields
       ? { config: configPatch(platform.fields, form.config) }
-      : { token: form.token.trim() }),
+      : { token: credential(platform.id, form) }),
     allowedSenders: [...form.senders],
     ...(Object.keys(senderNames).length > 0 ? { senderNames } : {}),
     ...(baseUrl ? { baseUrl } : {}),
@@ -372,6 +497,8 @@ interface EditForm {
   baseUrl?: string | undefined;
   /** Empty keeps the saved token. */
   token: string;
+  appToken?: string;
+  verifyToken?: string;
   senders: readonly string[];
   /** The names typed for some of `senders`, by id; absent leaves the saved ones. */
   senderNames?: Readonly<Record<string, string>> | undefined;
@@ -401,6 +528,8 @@ export function editProblem(
   channel: ChannelView,
   form: EditForm,
 ): MessageKey | undefined {
+  const problem = credentialProblem(channel.platform, form, true);
+  if (problem) return problem;
   if (channel.enabled && !canEnable(form.senders))
     return "channelSendersEnabledEmpty";
   return targetProblem(form.target);
@@ -414,7 +543,7 @@ export function updateArgs(
   const name = form.name.trim();
   const fields = form.platform.fields;
   const config = fields && configPatch(fields, form.config);
-  const token = fields ? "" : form.token.trim();
+  const token = fields ? "" : credential(channel.platform, form);
   const target = targetInput(form.target);
   const baseUrl =
     channel.platform === "weixin" ? form.baseUrl?.trim() : undefined;
