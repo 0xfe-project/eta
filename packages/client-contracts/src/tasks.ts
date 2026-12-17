@@ -315,6 +315,8 @@ export interface TaskBoardSettings {
   archiveAfterDays: TaskArchiveDays | null;
   /** Whether a finished task's result wakes the agent that made it, to review and follow up. Off by default. */
   reactToResults: boolean;
+  /** Captain may accept verified submissions. Exclusive with reactToResults. Absent on older hosts. */
+  captainAcceptance?: boolean;
   /** Whether the agent that made a task answers its executor's questions before the user is asked. */
   autoAnswerAsks: boolean;
   /** What happens to a draft nobody confirmed or discarded in time. Absent from a host that predates it. */

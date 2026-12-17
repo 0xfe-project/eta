@@ -97,6 +97,10 @@ export interface NextSettingsPageProps {
   onSwitchHost?: (address: HostAddress) => void;
   onNavigatePlugins?: () => void;
   onTemplates?: () => void;
+  /** The agents editor's "browse market": the plugins page opens on the market, and comes back. */
+  onOpenMarketFromAgent?: () => void;
+  /** Bumped when the market's "back to new agent" lands; the agents section then opens its form. */
+  newAgentIntent?: () => number;
   updatesOverride?: Omit<UpdatesSectionProps, "onConnect">;
   onBack: () => void;
 }
@@ -435,7 +439,12 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
                   />
                 </If>
                 <If when={activeSection() === "agents"}>
-                  <AgentsSection onTemplates={props.onTemplates} />
+                  <AgentsSection
+                    onTemplates={props.onTemplates}
+                    onOpenMarket={props.onOpenMarketFromAgent}
+                    onOpenModels={() => activeSection.set("models")}
+                    newAgentIntent={props.newAgentIntent}
+                  />
                 </If>
                 <If when={activeSection() === "models"}>
                   <ModelServicesSection />

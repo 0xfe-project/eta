@@ -278,6 +278,7 @@ export function NextMarkdown(props: {
   text: ShownText;
   label?: string;
   variant?: "body" | "small";
+  mono?: boolean;
   streaming?: boolean;
   selectable?: boolean;
   onMentionPress?: (agentId: string) => void;
@@ -457,7 +458,9 @@ export function NextMarkdown(props: {
   const styles = computed(() =>
     buildNextMarkdownStyles(
       c(),
-      fontFamily(fonts().interface, nextSansFont),
+      props.mono
+        ? monoFontFamily(fonts(), nextMonoFont)
+        : fontFamily(fonts().interface, nextSansFont),
       monoFontFamily(fonts(), nextMonoFont),
       face,
       props.variant ?? "body",

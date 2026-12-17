@@ -8,7 +8,7 @@ import { avatar, border, icon, space, weight } from "../components/tokens";
 import { useText } from "../i18n";
 import { taskNeedsAttention } from "../pages/tasks/status";
 import { useHost } from "../services/host";
-import { CaptainFace } from "./captain";
+import { CaptainFace, useCaptainMenu } from "./captain";
 
 /** An unread count over a tab icon. */
 const badgeHeight = 16;
@@ -36,6 +36,7 @@ export function PhoneTabItem(props: {
     "apps/client/src/navigation/phone-tabs.tsx",
   );
   const page = () => props.tab[0];
+  const menu = props.tab[0] === "captain" ? useCaptainMenu() : undefined;
   const glyph = () => {
     const name = page();
     if (name === "captain") return "";
@@ -54,6 +55,7 @@ export function PhoneTabItem(props: {
   return (
     <View
       {...picker}
+      {...menu?.events}
       role="button"
       accessibilityLabel={text(props.tab[1])}
       accessibilityState={{ selected: props.selected }}
@@ -70,6 +72,7 @@ export function PhoneTabItem(props: {
     >
       <If when={page() === "captain"}>
         <CaptainFace size={avatar.lg} />
+        {menu?.overlay()}
       </If>
       <If when={page() !== "captain"}>
         <Image

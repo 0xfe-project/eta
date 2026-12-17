@@ -11,11 +11,11 @@ Match verification depth, model selection, and visual proof to the actual blast 
 
 Coordinators should declare the tier explicitly in `draft_task` (and executors should follow it instead of defaulting to maximum-cost verification on every edit).
 
-| Tier       | Scope & Examples                                                                                  | Required Checks                                                                                                                                                             | Visual / Runtime Proof                                                                                                                                                                                                                          | Target Time       |
-| ---------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| **Tier S** | <= 3 files; pure UI/copy/token/style tweak, icon, i18n string, or docs/skill edit                 | `bun install --frozen-lockfile --ignore-scripts`, `bun --bun dprint check`, targeted `typecheck` & `lint`, and `turbo run test:changed` or targeted `nsh test` files (~10s) | Skip Playwright and `package:web` unless explicitly requested; skip full 1,781-test client suite                                                                                                                                                | **3-6 min**       |
-| **Tier M** | Multi-file UI feature, new component/panel, state refactor confined to client                     | Targeted tests while iterating; run full client suite (`bun run --cwd apps/client test`) **at most once** before push, plus `dprint`, `typecheck`, `lint`, and `knip`       | **After** screenshots only via `.agents/skills/eta-screenshot/scripts/capture-ui.ts --html` (no bespoke Playwright scripts, no before-branch double `package:web` unless proving a regression baseline, **no orphan `previews/` git branches**) | **10-15 min**     |
-| **Tier L** | Host/runtime, wire/tRPC protocol, SQLite migration, auth/access, upgrade, or cross-package change | Full `bun run check:affected` (or `bun run check`), host + client + affected package tests, and full CI                                                                     | Full `eta-verify` workflow: isolated `HOME`, persisted SQLite/files/reload read-back, feature-map doc sync                                                                                                                                      | Full verification |
+| Tier       | Scope & Examples                                                                                  | Required Checks                                                                                                                                                                                                 | Visual / Runtime Proof                                                                                                                                                                                                                          | Target Time       |
+| ---------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| **Tier S** | <= 3 files; pure UI/copy/token/style tweak, icon, i18n string, or docs/skill edit                 | `bun install --frozen-lockfile --ignore-scripts`, `bun --bun dprint check`, **mandatory `bun run knip` (~3s)**, targeted `typecheck` & `lint`, and `turbo run test:changed` or targeted `nsh test` files (~10s) | Skip Playwright and `package:web` unless explicitly requested; skip full 1,781-test client suite                                                                                                                                                | **3-6 min**       |
+| **Tier M** | Multi-file UI feature, new component/panel, state refactor confined to client                     | Targeted tests while iterating; run full client suite (`bun run --cwd apps/client test`) **at most once** before push, plus `dprint`, `typecheck`, `lint`, and **mandatory `bun run knip` (~3s)**               | **After** screenshots only via `.agents/skills/eta-screenshot/scripts/capture-ui.ts --html` (no bespoke Playwright scripts, no before-branch double `package:web` unless proving a regression baseline, **no orphan `previews/` git branches**) | **10-15 min**     |
+| **Tier L** | Host/runtime, wire/tRPC protocol, SQLite migration, auth/access, upgrade, or cross-package change | Full `bun run check:affected` (or `bun run check`), host + client + affected package tests, and full CI                                                                                                         | Full `eta-verify` workflow: isolated `HOME`, persisted SQLite/files/reload read-back, feature-map doc sync                                                                                                                                      | Full verification |
 
 ### Exact Commands by Tier
 
@@ -31,11 +31,12 @@ bun run --cwd apps/client test test/<target>.test.tsx
 # Or changed tests via Turbo/Vitest for non-client packages
 bunx turbo run test:changed
 
-# 3. Formatting, targeted typecheck & lint before commit
+# 3. Formatting, mandatory knip (~3s), and targeted typecheck & lint before push
 bun --bun dprint check
+bun run knip # Mandatory before pushing any PR (catches unused exports like //#knip in ~3s instead of failing a 20m 3-platform CI run)
 bun run --cwd apps/client typecheck && bun run --cwd apps/client lint
 # Or for root scripts/skills/docs:
-bun run lint:repo && bun run knip
+bun run lint:repo
 ```
 
 Do **not** run the full 1,781-test client suite, `package:web`, or Playwright on a Tier S change unless the task explicitly asks for it.
@@ -46,12 +47,12 @@ Do **not** run the full 1,781-test client suite, `package:web`, or Playwright on
 # 1. Iterate with targeted tests only
 bun run --cwd apps/client test test/<target>.test.tsx
 
-# 2. Before push: run full client suite AT MOST ONCE + static checks
+# 2. Before push: run full client suite AT MOST ONCE + mandatory static checks
 bun run --cwd apps/client typecheck
 bun run --cwd apps/client lint
 bun run --cwd apps/client test
 bun --bun dprint check
-bun run knip
+bun run knip # Mandatory before pushing any PR (~3s locally vs 20m 3-platform CI failure on unused exports like //#knip)
 
 # 3. Capture After screenshots in one command (uses shared NSH_HOME + sccache)
 eval "$(nshvm env)" && nshvm use

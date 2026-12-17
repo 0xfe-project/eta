@@ -29,6 +29,14 @@ export const conversationsMessages = {
     "Every member starts over with an empty context and only sees what is said from now on. The messages stay in the conversation. Use it when the context has decayed after many compactions.",
     "所有成员会以空上下文重新开始，只能看到之后的发言。对话里的消息都保留。适合多次压缩后上下文变差的时候使用。",
   ],
+  resetCaptainContextBody: [
+    "Captain will start a fresh session on the next message. Chat history and long-term memory will be kept.",
+    "Captain 会从下一条消息开始使用新会话。聊天记录和长期记忆都会保留。",
+  ],
+  captainContextCleared: [
+    "Captain’s context cleared",
+    "已清理 Captain 的上下文",
+  ],
   resetContextRunning: [
     "A reply is still running. Stop it first.",
     "还有回复在进行，请先停止。",

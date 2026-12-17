@@ -1,6 +1,7 @@
 import type {
   MarketCatalog,
   PluginBundledAgentView,
+  PluginView,
 } from "@eta/client-contracts";
 import { cleanup, effect, signal, untracked, View, windowSize } from "nsh";
 import { Input } from "nsh/base";
@@ -34,13 +35,14 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextText } from "../../ui";
+import { KubaiIcon, NextText, SegControl } from "../../ui";
 import { AddPluginModal } from "./add-plugin-modal";
 import { InstalledScene } from "./installed-scene";
 import { MarketScene } from "./market-scene";
 import { clearNextLogoCache } from "./plugin-logo";
+import { NextSkillsScene } from "./skills-scene";
 
-type PluginScene = "local" | "market";
+type PluginScene = "local" | "market" | "skills";
 
 // design-value: concept v73 .ln-header is 44px tall, market search input is 220x26
 const headerHeight = 44;
@@ -54,6 +56,8 @@ export function PluginsPage(props: {
   onOpenInstalled?: (name: string) => void;
   initialScene?: PluginScene;
   initialPlugin?: string;
+  /** Shown over the market only: the way back to the new-agent form that opened it. */
+  onReturnToNewAgent?: () => void;
   onImportAgent?: (pluginName: string, agent: PluginBundledAgentView) => void;
 }) {
   const host = useHost();
@@ -68,7 +72,8 @@ export function PluginsPage(props: {
   const internalScene = signal<PluginScene>(
     props.mode ?? props.initialScene ?? "local",
   );
-  const scene = () => props.mode ?? internalScene();
+  // The workspace pins market to its own page; the plugins page switches local/skills in place.
+  const scene = () => (props.mode === "market" ? "market" : internalScene());
   const selectedPlugin = signal(props.initialPlugin ?? "");
   let lastInitialScene = props.initialScene;
   let lastInitialPlugin = props.initialPlugin;
@@ -97,6 +102,8 @@ export function PluginsPage(props: {
   const marketError = signal<unknown>(undefined);
   const installedRefreshing = signal(false);
   const addOpen = signal(false);
+  const skillsRetry = signal(0);
+  const skillsBusy = signal(false);
 
   const showCatalog = (next: MarketCatalog) => {
     setCachedMarketCatalog(host, next);
@@ -108,6 +115,8 @@ export function PluginsPage(props: {
       if (clearedHost === host) catalog.set(undefined);
     }),
   );
+
+  const installedCount = () => host.list<PluginView>("plugins").length;
 
   const marketCount = () =>
     (catalog()?.sources ?? []).reduce(
@@ -188,6 +197,19 @@ export function PluginsPage(props: {
     }
   }
 
+  const sceneOptions = () =>
+    [
+      {
+        value: "local" as const,
+        label: isZh() ? "已安装" : "Installed",
+        meta: String(installedCount()),
+      },
+      {
+        value: "skills" as const,
+        label: uiText("skillsTab"),
+      },
+    ] as const;
+
   return (
     <View
       testID={scene() === "market" ? "next-market-page" : "next-plugins-page"}
@@ -228,6 +250,31 @@ export function PluginsPage(props: {
             </View>
 
             <View style={{ ...row, gap: isPhone() ? space[4] : space[8] }}>
+              <If when={props.onReturnToNewAgent}>
+                <View
+                  testID="next-market-return-new-agent"
+                  role="button"
+                  focusable
+                  accessibilityLabel={uiText("backToNewAgent")}
+                  onPress={props.onReturnToNewAgent}
+                  hoverStyle={{ backgroundColor: c().selected }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    height: control.sm,
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.md,
+                    gap: space[4],
+                    cursor: "pointer",
+                  }}
+                >
+                  <KubaiIcon name="back" sm />
+                  <NextText variant="caption" weight={weight.medium}>
+                    {uiText("backToNewAgent")}
+                  </NextText>
+                </View>
+              </If>
+
               <If when={!isPhone()}>
                 <View
                   style={{
@@ -384,7 +431,7 @@ export function PluginsPage(props: {
       </If>
 
       <If
-        when={scene() === "local"}
+        when={scene() !== "market"}
         else={
           <MarketScene
             catalog={catalog()}
@@ -402,18 +449,64 @@ export function PluginsPage(props: {
           />
         }
       >
-        <InstalledScene
-          selectedName={selectedPlugin()}
-          onSelect={selectedPlugin.set}
-          onOpenMarket={() => {
-            if (props.onOpenMarket) props.onOpenMarket();
-            else internalScene.set("market");
-          }}
-          onAddGit={() => addOpen.set(true)}
-          onRefresh={() => void refreshInstalled()}
-          refreshing={installedRefreshing()}
-          onImportAgent={props.onImportAgent}
-        />
+        <View style={{ ...grow, gap: space[8] }}>
+          <View
+            style={{
+              ...row,
+              flexShrink: 0,
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: space[8],
+              paddingHorizontal: space[16],
+              paddingTop: space[12],
+            }}
+          >
+            <SegControl
+              testID="next-plugins-scene-seg"
+              value={scene() === "skills" ? "skills" : "local"}
+              options={sceneOptions()}
+              onChange={internalScene.set}
+            />
+            <If when={scene() === "skills"}>
+              <View
+                testID="next-skills-refresh-btn"
+                role="button"
+                focusable
+                accessibilityLabel={uiText("skillReload")}
+                onPress={() => skillsRetry.update((count) => count + 1)}
+                hoverStyle={{ backgroundColor: c().selected }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  width: control.sm,
+                  height: control.sm,
+                  borderRadius: radius.md,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: skillsBusy() ? opacity.disabled : 1,
+                  cursor: "pointer",
+                }}
+              >
+                <KubaiIcon name="refresh" sm />
+              </View>
+            </If>
+          </View>
+          {scene() === "skills" ? (
+            <NextSkillsScene retry={skillsRetry()} onBusy={skillsBusy.set} />
+          ) : (
+            <InstalledScene
+              selectedName={selectedPlugin()}
+              onSelect={selectedPlugin.set}
+              onOpenMarket={() => {
+                if (props.onOpenMarket) props.onOpenMarket();
+                else internalScene.set("market");
+              }}
+              onAddGit={() => addOpen.set(true)}
+              onRefresh={() => void refreshInstalled()}
+              refreshing={installedRefreshing()}
+              onImportAgent={props.onImportAgent}
+            />
+          )}
+        </View>
       </If>
 
       <If when={addOpen()}>

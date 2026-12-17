@@ -1527,6 +1527,8 @@ export function createProduct(options: {
     db,
     home: options.home ?? homedir(),
     store: captainStore,
+    captainAcceptance: () =>
+      boardSettings(taskSettings).captainAcceptance === true,
     audit: captainAudit,
     agents,
     machines,

@@ -1,5 +1,5 @@
 import type { ConversationSummary } from "@eta/client-contracts";
-import { View } from "nsh";
+import { signal, View } from "nsh";
 import { useText } from "../../i18n";
 import { clock, useHost } from "../../services/host";
 import {
@@ -25,6 +25,7 @@ import {
   TonalCard,
   WinkfoldAvatar,
 } from "../ui";
+import { NextResetConversationContextModal } from "./group-actions";
 
 // design-value: iOS Messages-style conversation row height (64px) and unread pill height (20px)
 const phoneConvRowHeight = 64;
@@ -42,6 +43,7 @@ export function NextPhoneChatList(props: {
   const el = () => nextElevation(c());
   const text = useText();
 
+  const resettingId = signal("");
   const captainWorking = () => host.captain()?.status === "working";
   const captainConv = () => host.captainConversation();
   const captainSubtitle = () => {
@@ -131,6 +133,10 @@ export function NextPhoneChatList(props: {
           <TonalCard
             testID="next-phone-captain-card"
             onPress={props.onOpenCaptain}
+            onLongPress={() => {
+              if (host.can("conversations.resetContext"))
+                resettingId.set(captainConv()?.id ?? "");
+            }}
             accessibilityLabel={text("captain")}
             style={{
               ...row,
@@ -315,6 +321,14 @@ export function NextPhoneChatList(props: {
           </View>
         </View>
       </NextScroll>
+      <If when={host.conversation(resettingId())}>
+        {(conversation) => (
+          <NextResetConversationContextModal
+            conversation={conversation()}
+            onClose={() => resettingId.set("")}
+          />
+        )}
+      </If>
     </View>
   );
 }

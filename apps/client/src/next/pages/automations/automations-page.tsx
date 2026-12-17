@@ -14,6 +14,7 @@ import {
   routineHasFailure,
   routineHealthBars,
   routineIsRunning,
+  routineNextStatus,
   routineScheduleSummary,
   routineTriggerHasError,
   runHeadline,
@@ -68,7 +69,8 @@ const dutyRowPadX = 10;
 const cronColWidth = 116;
 // design-value: concept v73 .auto-row-agent width is 82px
 const agentColWidth = 82;
-const lastColWidth = 76;
+// The last column stacks the next-run status over the latest run stamp.
+const lastColWidth = 112;
 // design-value: concept v73 paused section opacity is 0.75
 const pausedOpacity = 0.75;
 
@@ -191,144 +193,45 @@ function DutyRow(props: {
   const failed = () => routineHasFailure(props.routine);
   const triggerError = () => routineTriggerHasError(props.routine);
   const latest = () => props.routine.runs[0];
+  const trigger = () => props.routine.trigger ?? null;
+  const nextStatus = () => routineNextStatus(props.routine);
+  // Healthy rows stay one line. Counts (checks, files, events) live in the
+  // report. Only a live fallback or trigger error grows the row.
+  const dutyNotice = () => {
+    const entry = trigger();
+    if (!entry) return null;
+    const fallback = entry.fallbackReason ?? null;
+    const error =
+      entry.status === "error" && entry.lastError ? entry.lastError : null;
+    if (!fallback && !error) return null;
+    return { fallback, error };
+  };
   const isRunDisabled = () =>
     !props.captainOn || !props.canRun || props.running;
 
   return (
-    <If
-      when={props.phone}
-      else={
-        <View
-          testID={`next-auto-row-${props.routine.id}`}
-          role="button"
-          accessibilityLabel={props.routine.name}
-          onPress={props.onOpenReport}
-          onMouseEnter={() => hovered.set(true)}
-          onMouseLeave={() => hovered.set(false)}
-          hoverStyle={{ backgroundColor: c().selectedSoft }}
-          focusVisibleStyle={focusRing(c(), "inset")}
-          style={{
-            ...row,
-            height: dutyRowHeight,
-            paddingHorizontal: dutyRowPadX,
-            borderRadius: radius.lg,
-            gap: space[12],
-            cursor: "pointer",
-          }}
-        >
-          <TogglePill
-            testID={`next-auto-toggle-${props.routine.id}`}
-            on={props.routine.enabled}
-            disabled={!props.canUpdate}
-            label={props.routine.enabled ? uiText("pause") : uiText("resume")}
-            onToggle={props.onToggle}
-          />
-
-          <View style={{ ...row, flex: 1, minWidth: 0, gap: space[8] }}>
-            <NextText
-              variant="small"
-              tone="ink"
-              weight={weight.medium}
-              lines={1}
-            >
-              {props.routine.name}
-            </NextText>
-            <If when={props.running}>
-              <StatusPill label={uiText("autoRunningPill")} tone="blue" />
-            </If>
-            <If when={!props.running && triggerError()}>
-              <StatusPill label={uiText("autoTriggerErrorPill")} tone="red" />
-            </If>
-            <If when={!props.running && props.routine.enabled && unread()}>
-              <UnreadSquareDot tone={failed() ? "red" : "blue"} />
-            </If>
-          </View>
-
-          <View style={{ width: cronColWidth, flexShrink: 0 }}>
-            <NextText variant="caption" tone="muted" lines={1}>
-              {routineScheduleSummary(props.routine)}
-            </NextText>
-          </View>
-
+    <View style={{ flexShrink: 0 }}>
+      <If
+        when={props.phone}
+        else={
           <View
+            testID={`next-auto-row-${props.routine.id}`}
+            role="button"
+            accessibilityLabel={props.routine.name}
+            onPress={props.onOpenReport}
+            onMouseEnter={() => hovered.set(true)}
+            onMouseLeave={() => hovered.set(false)}
+            hoverStyle={{ backgroundColor: c().selectedSoft }}
+            focusVisibleStyle={focusRing(c(), "inset")}
             style={{
               ...row,
-              width: agentColWidth,
-              gap: space[4],
-              flexShrink: 0,
+              height: dutyRowHeight,
+              paddingHorizontal: dutyRowPadX,
+              borderRadius: radius.lg,
+              gap: space[12],
+              cursor: "pointer",
             }}
           >
-            <CaptainBloomAvatar size={avatar.sm} />
-            <NextText variant="caption" tone="muted" lines={1}>
-              Captain
-            </NextText>
-          </View>
-
-          <HealthStrip
-            bars={routineHealthBars(props.routine.runs)}
-            label={uiText("autoHealthTooltip")}
-          />
-
-          <View
-            style={{
-              width: lastColWidth,
-              flexShrink: 0,
-              alignItems: "flex-end",
-            }}
-          >
-            <NextText variant="caption" tone="faint" mono tabular lines={1}>
-              {latest() ? formatRunStamp(latest()!.startedAt) : "—"}
-            </NextText>
-          </View>
-
-          <View
-            style={{
-              ...row,
-              gap: space[2],
-              flexShrink: 0,
-              opacity: hovered() || props.running ? 1 : 0,
-            }}
-          >
-            <AutoButton
-              testID={`next-auto-run-${props.routine.id}`}
-              label={uiText("autoRunNow")}
-              variant="quiet"
-              icon="play"
-              compact
-              disabled={isRunDisabled()}
-              onPress={props.onRunNow}
-            />
-            <AutoIconButton
-              testID={`next-auto-settings-${props.routine.id}`}
-              icon="settings"
-              label={uiText("autoRuleSettings")}
-              onPress={props.onEdit}
-            />
-          </View>
-        </View>
-      }
-    >
-      <View
-        testID={`next-auto-row-${props.routine.id}`}
-        role="button"
-        accessibilityLabel={props.routine.name}
-        onPress={props.onOpenReport}
-        hoverStyle={{ backgroundColor: c().selectedSoft }}
-        focusVisibleStyle={focusRing(c(), "inset")}
-        style={{
-          paddingVertical: space[12],
-          paddingHorizontal: space[12],
-          borderRadius: radius.lg,
-          borderCurve: "continuous",
-          ...nextElevation(c()).surfaceStyle,
-          gap: space[8],
-          cursor: "pointer",
-        }}
-      >
-        <View
-          style={{ ...row, justifyContent: "space-between", gap: space[8] }}
-        >
-          <View style={{ ...row, flex: 1, minWidth: 0, gap: space[8] }}>
             <TogglePill
               testID={`next-auto-toggle-${props.routine.id}`}
               on={props.routine.enabled}
@@ -336,72 +239,243 @@ function DutyRow(props: {
               label={props.routine.enabled ? uiText("pause") : uiText("resume")}
               onToggle={props.onToggle}
             />
+
+            <View style={{ ...row, flex: 1, minWidth: 0, gap: space[8] }}>
+              <NextText
+                variant="small"
+                tone="ink"
+                weight={weight.medium}
+                lines={1}
+              >
+                {props.routine.name}
+              </NextText>
+              <If when={props.running}>
+                <StatusPill label={uiText("autoRunningPill")} tone="blue" />
+              </If>
+              <If when={!props.running && triggerError()}>
+                <StatusPill label={uiText("autoTriggerErrorPill")} tone="red" />
+              </If>
+              <If when={!props.running && props.routine.enabled && unread()}>
+                <UnreadSquareDot tone={failed() ? "red" : "blue"} />
+              </If>
+            </View>
+
+            <View style={{ width: cronColWidth, flexShrink: 0 }}>
+              <NextText variant="caption" tone="muted" lines={1}>
+                {routineScheduleSummary(props.routine)}
+              </NextText>
+            </View>
+
+            <View
+              style={{
+                ...row,
+                width: agentColWidth,
+                gap: space[4],
+                flexShrink: 0,
+              }}
+            >
+              <CaptainBloomAvatar size={avatar.sm} />
+              <NextText variant="caption" tone="muted" lines={1}>
+                Captain
+              </NextText>
+            </View>
+
+            <HealthStrip
+              bars={routineHealthBars(props.routine.runs)}
+              label={uiText("autoHealthTooltip")}
+            />
+
+            <View
+              style={{
+                width: lastColWidth,
+                flexShrink: 0,
+                alignItems: "flex-end",
+                gap: space[1],
+              }}
+            >
+              <If when={nextStatus()}>
+                {(status) => (
+                  <NextText
+                    variant="caption"
+                    tone={status().tone === "red" ? "red" : "mutedInk"}
+                    lines={1}
+                  >
+                    {status().text}
+                  </NextText>
+                )}
+              </If>
+              <NextText variant="caption" tone="faint" mono tabular lines={1}>
+                {latest() ? formatRunStamp(latest()!.startedAt) : "—"}
+              </NextText>
+            </View>
+
+            <View
+              style={{
+                ...row,
+                gap: space[2],
+                flexShrink: 0,
+                opacity: hovered() || props.running ? 1 : 0,
+              }}
+            >
+              <AutoButton
+                testID={`next-auto-run-${props.routine.id}`}
+                label={uiText("autoRunNow")}
+                variant="quiet"
+                icon="play"
+                compact
+                disabled={isRunDisabled()}
+                onPress={props.onRunNow}
+              />
+              <AutoIconButton
+                testID={`next-auto-settings-${props.routine.id}`}
+                icon="settings"
+                label={uiText("autoRuleSettings")}
+                onPress={props.onEdit}
+              />
+            </View>
+          </View>
+        }
+      >
+        <View
+          testID={`next-auto-row-${props.routine.id}`}
+          role="button"
+          accessibilityLabel={props.routine.name}
+          onPress={props.onOpenReport}
+          hoverStyle={{ backgroundColor: c().selectedSoft }}
+          focusVisibleStyle={focusRing(c(), "inset")}
+          style={{
+            paddingVertical: space[12],
+            paddingHorizontal: space[12],
+            borderRadius: radius.lg,
+            borderCurve: "continuous",
+            ...nextElevation(c()).surfaceStyle,
+            gap: space[8],
+            cursor: "pointer",
+          }}
+        >
+          <View
+            style={{ ...row, justifyContent: "space-between", gap: space[8] }}
+          >
+            <View style={{ ...row, flex: 1, minWidth: 0, gap: space[8] }}>
+              <TogglePill
+                testID={`next-auto-toggle-${props.routine.id}`}
+                on={props.routine.enabled}
+                disabled={!props.canUpdate}
+                label={
+                  props.routine.enabled ? uiText("pause") : uiText("resume")
+                }
+                onToggle={props.onToggle}
+              />
+              <NextText
+                variant="body"
+                tone="ink"
+                weight={weight.medium}
+                lines={1}
+                style={{ flex: 1, minWidth: 0 }}
+              >
+                {props.routine.name}
+              </NextText>
+              <If when={props.running}>
+                <StatusPill label={uiText("autoRunningPill")} tone="blue" />
+              </If>
+              <If when={!props.running && triggerError()}>
+                <StatusPill label={uiText("autoTriggerErrorPill")} tone="red" />
+              </If>
+              <If when={!props.running && props.routine.enabled && unread()}>
+                <UnreadSquareDot tone={failed() ? "red" : "blue"} />
+              </If>
+            </View>
+
+            <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+              <AutoButton
+                testID={`next-auto-run-${props.routine.id}`}
+                label={uiText("autoRunNow")}
+                variant="quiet"
+                icon="play"
+                compact
+                disabled={isRunDisabled()}
+                onPress={props.onRunNow}
+              />
+              <AutoIconButton
+                testID={`next-auto-settings-${props.routine.id}`}
+                icon="settings"
+                label={uiText("autoRuleSettings")}
+                onPress={props.onEdit}
+              />
+            </View>
+          </View>
+
+          <View
+            style={{ ...row, justifyContent: "space-between", gap: space[8] }}
+          >
             <NextText
-              variant="body"
-              tone="ink"
-              weight={weight.medium}
+              variant="caption"
+              tone="muted"
               lines={1}
               style={{ flex: 1, minWidth: 0 }}
             >
-              {props.routine.name}
+              {routineScheduleSummary(props.routine)}
             </NextText>
-            <If when={props.running}>
-              <StatusPill label={uiText("autoRunningPill")} tone="blue" />
-            </If>
-            <If when={!props.running && triggerError()}>
-              <StatusPill label={uiText("autoTriggerErrorPill")} tone="red" />
-            </If>
-            <If when={!props.running && props.routine.enabled && unread()}>
-              <UnreadSquareDot tone={failed() ? "red" : "blue"} />
-            </If>
-          </View>
-
-          <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-            <AutoButton
-              testID={`next-auto-run-${props.routine.id}`}
-              label={uiText("autoRunNow")}
-              variant="quiet"
-              icon="play"
-              compact
-              disabled={isRunDisabled()}
-              onPress={props.onRunNow}
+            <HealthStrip
+              bars={routineHealthBars(props.routine.runs)}
+              label={uiText("autoHealthTooltip")}
             />
-            <AutoIconButton
-              testID={`next-auto-settings-${props.routine.id}`}
-              icon="settings"
-              label={uiText("autoRuleSettings")}
-              onPress={props.onEdit}
-            />
+            <If when={nextStatus()}>
+              {(status) => (
+                <NextText
+                  variant="caption"
+                  tone={status().tone === "red" ? "red" : "mutedInk"}
+                  lines={1}
+                >
+                  {status().text}
+                </NextText>
+              )}
+            </If>
+            <NextText variant="caption" tone="faint" mono tabular lines={1}>
+              {latest() ? formatRunStamp(latest()!.startedAt) : "—"}
+            </NextText>
           </View>
         </View>
+      </If>
 
-        <View
-          style={{ ...row, justifyContent: "space-between", gap: space[8] }}
-        >
-          <NextText
-            variant="caption"
-            tone="muted"
-            lines={1}
-            style={{ flex: 1, minWidth: 0 }}
+      <If when={dutyNotice()}>
+        {(notice) => (
+          <View
+            testID={`next-auto-notice-${props.routine.id}`}
+            style={{
+              gap: space[2],
+              paddingHorizontal: dutyRowPadX,
+              paddingBottom: space[8],
+            }}
           >
-            {routineScheduleSummary(props.routine)}
-          </NextText>
-          <HealthStrip
-            bars={routineHealthBars(props.routine.runs)}
-            label={uiText("autoHealthTooltip")}
-          />
-          <NextText variant="caption" tone="faint" mono tabular lines={1}>
-            {latest() ? formatRunStamp(latest()!.startedAt) : "—"}
-          </NextText>
-        </View>
-      </View>
-    </If>
+            <If when={notice().fallback}>
+              {(reason) => (
+                <NextText variant="caption" tone="warningInk" lines={2}>
+                  {uiText("triggerFallbackNotice", { reason: reason() })}
+                </NextText>
+              )}
+            </If>
+            <If when={notice().error}>
+              {(err) => (
+                <NextText variant="caption" tone="red" lines={2}>
+                  {err()}
+                </NextText>
+              )}
+            </If>
+          </View>
+        )}
+      </If>
+    </View>
   );
 }
 
 export function AutomationsPage(props: {
   initialTarget?: RoutineDeepLink;
   onConsumeTarget?: () => void;
+  /** Opens the Plugins page (a trigger provider erroring out). */
+  onOpenPlugins?: () => void;
+  /** Opens the Plugins settings section (a provider needing a key, rejected or disabled). */
+  onOpenPluginSettings?: () => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -862,6 +936,8 @@ export function AutomationsPage(props: {
             }
             retrying={Boolean(runningIds()[routine().id])}
             onRetry={() => void runNow(routine())}
+            canToggle={canUpdate()}
+            onToggle={() => toggleRoutine(routine())}
             onEdit={() => {
               const current = routine();
               reportRoutineId.set(null);
@@ -890,6 +966,8 @@ export function AutomationsPage(props: {
               reportRoutineId.set(null);
             }
           }}
+          onOpenPlugins={props.onOpenPlugins}
+          onOpenPluginSettings={props.onOpenPluginSettings}
         />
       </If>
     </View>

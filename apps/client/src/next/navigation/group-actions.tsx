@@ -7,6 +7,7 @@ import { problemText } from "../../services/problem-text";
 import {
   archiveGroupAhead,
   runningReplies,
+  useContextReset,
 } from "../../shared/conversation-actions";
 import {
   colors,
@@ -173,35 +174,24 @@ export function NextRenameGroupModal(props: {
   );
 }
 
-/** Confirmation modal before resetting every member's context in a group (`SHELL-02`). */
-export function NextResetGroupContextModal(props: {
-  group: ConversationSummary;
+export function NextResetConversationContextModal(props: {
+  conversation: ConversationSummary;
   onClose: () => void;
 }) {
-  const host = useHost();
   const c = colors();
   const el = () => nextElevation(c());
 
-  const busy = signal(false);
-  const running = () => runningReplies(props.group);
-  const disabled = () => busy() || running() > 0;
-
-  async function reset() {
-    if (disabled()) return;
-    busy.set(true);
-    const result = await host.action(() =>
-      host.call("conversations", "resetContext", {
-        conversationId: props.group.id,
-      }),
-    );
-    busy.set(false);
-    if (result !== undefined) props.onClose();
-  }
-
+  const {
+    busy,
+    running,
+    disabled,
+    body: description,
+    reset,
+  } = useContextReset(props);
   return (
     <Modal
       testID="next-reset-context-modal"
-      title={uiText("resetContextTitle", { name: props.group.name })}
+      title={uiText("resetContextTitle", { name: props.conversation.name })}
       width={confirmModalWidth}
       dismissible={!busy()}
       onClose={props.onClose}
@@ -258,9 +248,9 @@ export function NextResetGroupContextModal(props: {
     >
       <View style={{ gap: space[8] }}>
         <NextText variant="small" tone="mutedInk">
-          {uiText("resetContextBody")}
+          {description()}
         </NextText>
-        <If when={running() > 0}>
+        <If when={running()}>
           <NextText variant="small" tone="warningInk">
             {uiText("resetContextRunning")}
           </NextText>

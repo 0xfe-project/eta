@@ -63,7 +63,7 @@ export function TranscriptLine(props: {
           }}
         >
           <If when={props.block.type === "error"}>
-            <Label variant="small" tone="red">
+            <Label variant="small" tone="red" mono>
               {props.block.type === "error"
                 ? [
                     props.block.aborted
@@ -84,6 +84,7 @@ export function TranscriptLine(props: {
             }
           >
             <Caption
+              mono
               text={
                 props.block.type === "thinking"
                   ? uiText("runThinking")
@@ -95,6 +96,7 @@ export function TranscriptLine(props: {
           </If>
           <If when={props.block.type !== "error"}>
             <Markdown
+              mono
               value={
                 props.block.type !== "error" && props.block.type !== "tool"
                   ? props.block.text
@@ -141,18 +143,20 @@ export function TranscriptLine(props: {
               backgroundColor: props.selected ? c().selected : c().canvas,
             }}
           >
-            <Label variant="small" lines={1}>
+            <Label variant="small" mono lines={1}>
               {title().name}
             </Label>
             <Label
               variant="small"
               tone="muted"
+              mono
               lines={1}
               style={{ flex: 1, minWidth: 0 }}
             >
               {title().detail ? `· ${title().detail}` : ""}
             </Label>
             <Caption
+              mono
               text={
                 entry().status === "running"
                   ? uiText("running")
@@ -174,11 +178,11 @@ export function TranscriptLine(props: {
               }}
             >
               <If when={entry().input !== undefined}>
-                <Caption text={uiText("runInput")} />
+                <Caption mono text={uiText("runInput")} />
                 <ToolInput name={entry().name} input={entry().input} />
               </If>
               <If when={output()}>
-                <Caption text={uiText("runOutput")} />
+                <Caption mono text={uiText("runOutput")} />
                 <ToolOutput text={String(output())} />
               </If>
               <If when={images().length}>
@@ -189,7 +193,7 @@ export function TranscriptLine(props: {
                   entry().input === undefined && !output() && !images().length
                 }
               >
-                <Label variant="caption" tone="muted">
+                <Label variant="caption" tone="muted" mono>
                   {uiText("noRunDetails")}
                 </Label>
               </If>

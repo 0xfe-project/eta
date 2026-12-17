@@ -11,6 +11,7 @@ export function TonalCard(props: {
   /** `"elevated"` is elevated card surface + shadow (.card); `"surface"` is recessed tonal surface (.surface-box). */
   variant?: "elevated" | "surface";
   onPress?: () => void;
+  onLongPress?: () => void;
   accessibilityLabel?: string;
   accessibilityState?: {
     selected?: boolean;
@@ -32,6 +33,7 @@ export function TonalCard(props: {
       accessibilityLabel={props.accessibilityLabel}
       accessibilityState={props.accessibilityState}
       onPress={props.onPress}
+      onLongPress={props.onLongPress}
       hoverStyle={
         props.onPress
           ? {
