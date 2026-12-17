@@ -129,8 +129,15 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   const templateDraft = signal<ImportedBotDraft | undefined>(undefined);
   const routineTarget = signal<RoutineDeepLink | undefined>(undefined);
   const pluginsIntent = signal<
-    { scene?: "local" | "market"; plugin?: string } | undefined
+    | {
+        scene?: "local" | "market";
+        plugin?: string;
+        returnToNewAgent?: boolean;
+      }
+    | undefined
   >(undefined);
+  /** Bumped when the market's "back to new agent" lands: the agents section opens its create form. */
+  const newAgentIntent = signal(0);
   const searching = signal(false);
   const previewArtifact = signal<ArtifactView | undefined>(undefined);
 
@@ -314,9 +321,17 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   function openPlugins(intent?: {
     scene?: "local" | "market";
     plugin?: string;
+    returnToNewAgent?: boolean;
   }) {
     navigate("plugins");
     pluginsIntent.set(intent);
+  }
+
+  /** The market's "back to new agent": settings opens on the agents section, form up. */
+  function returnToNewAgent() {
+    pluginsIntent.set(undefined);
+    newAgentIntent.update((count) => count + 1);
+    openSettings("agents");
   }
 
   function leaveArchived(id: string) {
@@ -642,6 +657,11 @@ export function NextWorkspace(props: NextWorkspaceProps) {
                 onSettings={() => openSettings("plugins")}
                 onOpenMarket={() => navigate("market")}
                 initialPlugin={pluginsIntent()?.plugin}
+                onReturnToNewAgent={
+                  pluginsIntent()?.returnToNewAgent
+                    ? returnToNewAgent
+                    : undefined
+                }
                 onImportAgent={openPluginAgent}
               />
             </View>
@@ -687,6 +707,10 @@ export function NextWorkspace(props: NextWorkspaceProps) {
               onSwitchHost={props.onSwitchHost}
               onNavigatePlugins={() => navigate("plugins")}
               onTemplates={openTemplates}
+              onOpenMarketFromAgent={() =>
+                openPlugins({ scene: "market", returnToNewAgent: true })
+              }
+              newAgentIntent={newAgentIntent}
               onBack={() => navigate(previousPage())}
             />
           </If>
