@@ -61,6 +61,8 @@ export function briefing(input: {
   agentName: (agentId: string) => string;
   /** Lines naming the files a row came with, where the agent can open them. */
   filesOf?: (message: MessageView) => readonly string[];
+  /** Compact 1-line summary of the agent's active watches in this conversation, if any. */
+  activeWatchesHint?: string | undefined;
 }): Briefing {
   const filesOf = input.filesOf ?? (() => []);
   const earlier: { seq: number; text: string }[] = [];
@@ -70,7 +72,11 @@ export function briefing(input: {
   let blocked = false;
   for (const row of input.rows) {
     const mine = row.author === "agent" && row.agentId === input.me;
-    if (row.id === input.trigger.id || mine) {
+    if (
+      row.id === input.trigger.id ||
+      mine ||
+      row.data.event === "watch_wake"
+    ) {
       if (!blocked) seen = Math.max(seen, row.seq);
       continue;
     }
@@ -108,6 +114,12 @@ export function briefing(input: {
   const omitted = Math.max(0, earlier.length - MAX_EARLIER);
   const lines = omitted > 0 ? earlier.slice(omitted) : earlier;
   const parts = [`[conversation: ${input.conversation}]`];
+  if (
+    input.activeWatchesHint !== undefined &&
+    input.activeWatchesHint.trim() !== ""
+  ) {
+    parts.push(input.activeWatchesHint);
+  }
   if (lines.length > 0) {
     parts.push(
       "Since you last looked:",

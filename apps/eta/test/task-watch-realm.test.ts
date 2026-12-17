@@ -10,8 +10,8 @@
  *   and parks + wakes across a host restart.
  */
 import type { Server } from "node:http";
-import type { WatchBoardAdapter } from "../src/tasks/watch-realm";
-import type { WatchProbe } from "../src/tasks/watch-tree";
+import type { WatchBoardAdapter } from "../src/watches/realm";
+import type { WatchProbe } from "../src/watches/tree";
 import type { Request } from "./support/models";
 import { createServer } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
@@ -29,7 +29,7 @@ import {
   WATCH_REALM_MAX_CALLS,
   WATCH_REALM_SYNC_TIMEOUT_MS,
   WATCH_REALM_VARS_CAP,
-} from "../src/tasks/watch-realm";
+} from "../src/watches/realm";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
 import { call, say, scriptedModels } from "./support/models";

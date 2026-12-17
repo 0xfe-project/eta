@@ -110,6 +110,14 @@ test("filterTimelineMessages and visibleTimelineRows hide captain outcomes and h
     text: 'The user decided on the task draft "Fix" by Ada: created as task #888.',
     data: { event: "task_draft_decided", decision: "confirm" },
   });
+  const watchWakeRow = msg({
+    id: "sys-watch-wake",
+    seq: 4.75,
+    author: "system",
+    kind: "message",
+    text: "Your non-blocking external wait is over.",
+    data: { event: "watch_wake" },
+  });
   const userRow = msg({ id: "u1", seq: 1, author: "user", text: "hi" });
   const agentRow = msg({
     id: "a1",
@@ -121,6 +129,7 @@ test("filterTimelineMessages and visibleTimelineRows hide captain outcomes and h
 
   expect(isHiddenTimelineMessage(outcomeRow)).toBe(true);
   expect(isHiddenTimelineMessage(draftDecidedRow)).toBe(true);
+  expect(isHiddenTimelineMessage(watchWakeRow)).toBe(true);
   expect(isHiddenTimelineMessage(noticeRow)).toBe(false);
 
   const all = [
@@ -129,6 +138,7 @@ test("filterTimelineMessages and visibleTimelineRows hide captain outcomes and h
     outcomeRow,
     noticeRow,
     draftDecidedRow,
+    watchWakeRow,
     agentRow,
   ];
   expect(filterTimelineMessages(all, [heldRow]).map((m) => m.id)).toEqual([

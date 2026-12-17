@@ -1,8 +1,8 @@
 import type { BoardTaskStatus, TaskActivityView } from "@eta/client-contracts";
 /**
- * Waits on eta's own events (#1285 H): a reply on the task, another task reaching a status, the
- * task's subtasks all ending. They share #778's watch row (`mode: "event"`), its timeout and
- * `onTimeout`, its compare-and-set end and its self-wake fuse; what differs is that nothing probes.
+ * Waits on eta's own events (#1285 H): a reply on a task or in a conversation, another task
+ * reaching a status, or a task's subtasks all ending. They share #778's watch row (`mode: "event"`),
+ * its timeout and `onTimeout`, and its compare-and-set end; what differs is that nothing probes.
  *
  * - **Woken by the host's own events.** A comment on the task (`TaskRunner.deliver`), a task's status
  *   moving (`TaskBoard.onStatusChange`) or a message in a group (`WatchScheduler.ingestEvent`)
@@ -22,12 +22,12 @@ import type { BoardTaskStatus, TaskActivityView } from "@eta/client-contracts";
  *
  * with `condition` one of
  * - `{ "kind": "reply", "from"?: "user" | "<agent name>", "since"?: ISO time }`: a comment on the
- *   task (not the executor's own, not the system's) at or after `since` (default: when the wait is
- *   kept), from whoever `from` names, else from anyone;
+ *   task (or a message in the conversation when owned by one), at or after `since` (default: when
+ *   the wait is kept), from whoever `from` names, else from anyone;
  * - `{ "kind": "task_status", "task": 12, "status": "done" | "in_review" | "blocked" | "ended" }`:
  *   another task gets there (`in_review` is also met by `done`; `ended` is done or cancelled; a task
  *   that is cancelled meets every status, since it will never reach the one asked for);
- * - `{ "kind": "subtasks_done" }`: every subtask of this task is done or cancelled.
+ * - `{ "kind": "subtasks_done" }`: every subtask of this task is done or cancelled (tasks only).
  *
  * A reply in a group, for `ask_group` (#1079): the host itself, not a model, keeps a reply watch with
  * `group: { conversationId }` (only {@link validateEventWatch} with `internal` takes it). Its replies
@@ -35,8 +35,9 @@ import type { BoardTaskStatus, TaskActivityView } from "@eta/client-contracts";
  * `WatchScheduler.ingestEvent({ kind: "group_message", conversationId })`.
  */
 import type { Database } from "bun:sqlite";
-import type { TaskWatchTransition } from "./watch-store";
-import { WATCH_MAX_TIMEOUT_MS } from "./watch-tree";
+import type { WatchOwnerKind, WatchTransition } from "./store";
+import type { WatchValidationOptions } from "./tree";
+import { WATCH_MAX_TIMEOUT_MS } from "./tree";
 
 /** The statuses `task_status` waits for. */
 const EVENT_TASK_STATUSES = ["done", "in_review", "blocked", "ended"] as const;
@@ -62,10 +63,10 @@ export type EventCondition =
       kind: "reply";
       /** Null: anyone but the executor itself. */
       from: ReplyFrom | null;
-      /** Replies at or after this count; null: from when the wait was kept. */
+      /** Replies at or after this time; null: from when the wait was kept. */
       since: number | null;
-      /** A reply in this group instead of on the task (`ask_group`). */
-      group: { conversationId: string } | null;
+      /** A reply in this conversation (`ask_group`, or a conversation-owned watch). */
+      group: { conversationId: string; afterSeq?: number } | null;
     }
   | {
       kind: "task_status";
@@ -91,8 +92,8 @@ export interface EventWatchIssue {
 
 /** What validation looks up on the board. */
 export interface EventWatchResolver {
-  /** The task that waits. */
-  taskId: string;
+  /** The task that waits (null when owned by a conversation). */
+  taskId: string | null;
   /** An agent by name or id. */
   agent: (nameOrId: string) => { id: string; name: string } | undefined;
   /** A task by `#12`, `12` or id. */
@@ -111,12 +112,17 @@ export const isEventWatchInput = (input: unknown): boolean =>
 
 /**
  * The static check of an event watch, resolving the names it uses. `internal` is the host making a
- * watch itself (`ask_group`): only it may name a group.
+ * watch itself (`ask_group`): only it may name a group directly. Conversation-owned reply watches
+ * automatically bind to `options.conversationId`.
  */
 export function validateEventWatch(
   input: unknown,
   resolve: EventWatchResolver,
-  options: { internal?: boolean } = {},
+  options: {
+    internal?: boolean;
+    ownerKind?: WatchOwnerKind;
+    conversationId?: string;
+  } & WatchValidationOptions = {},
 ): { ok: true; watch: EventWatch } | { ok: false; errors: EventWatchIssue[] } {
   const errors: EventWatchIssue[] = [];
   const fail = (path: string, message: string) =>
@@ -145,16 +151,19 @@ export function validateEventWatch(
     else handoff = input.handoff;
   }
 
+  const maxTimeoutMs = options.maxTimeoutMs ?? WATCH_MAX_TIMEOUT_MS;
   let timeoutMs = 0;
-  if (typeof input.timeoutMs !== "number" || !Number.isInteger(input.timeoutMs))
+  const rawTimeout =
+    input.timeoutMs === undefined ? options.defaultTimeoutMs : input.timeoutMs;
+  if (typeof rawTimeout !== "number" || !Number.isInteger(rawTimeout))
     fail("timeoutMs", "must be a whole number of milliseconds");
-  else if (input.timeoutMs <= 0) fail("timeoutMs", "must be above 0");
-  else if (input.timeoutMs > WATCH_MAX_TIMEOUT_MS)
+  else if (rawTimeout <= 0) fail("timeoutMs", "must be above 0");
+  else if (rawTimeout > maxTimeoutMs)
     fail(
       "timeoutMs",
-      `${input.timeoutMs} ms is over 24 hours (${WATCH_MAX_TIMEOUT_MS} ms)`,
+      `${rawTimeout} ms is over ${Math.round(maxTimeoutMs / 3_600_000)} hours (${maxTimeoutMs} ms)`,
     );
-  else timeoutMs = input.timeoutMs;
+  else timeoutMs = rawTimeout;
 
   let onTimeout: EventWatch["onTimeout"] = "wake";
   if (input.onTimeout !== undefined) {
@@ -175,7 +184,11 @@ export function validateEventWatch(
 function conditionOf(
   raw: unknown,
   resolve: EventWatchResolver,
-  options: { internal?: boolean },
+  options: {
+    internal?: boolean;
+    ownerKind?: WatchOwnerKind;
+    conversationId?: string;
+  },
   fail: (path: string, message: string) => void,
   keys: (value: Json, allowed: readonly string[], path: string) => void,
 ): EventCondition | undefined {
@@ -221,7 +234,7 @@ function conditionOf(
           fail(`${path}.since`, "must be a time (ISO 8601)");
         else since = at;
       }
-      let group: { conversationId: string } | null = null;
+      let group: { conversationId: string; afterSeq?: number } | null = null;
       if (raw.group !== undefined && raw.group !== null) {
         if (
           !isObject(raw.group) ||
@@ -230,6 +243,11 @@ function conditionOf(
         )
           fail(`${path}.group`, "must be { conversationId }");
         else group = { conversationId: raw.group.conversationId };
+      } else if (
+        options.ownerKind === "conversation" &&
+        options.conversationId !== undefined
+      ) {
+        group = { conversationId: options.conversationId };
       }
       return { kind: "reply", from, since, group };
     }
@@ -258,7 +276,7 @@ function conditionOf(
         );
         return undefined;
       }
-      if (task.id === resolve.taskId) {
+      if (resolve.taskId !== null && task.id === resolve.taskId) {
         fail(
           `${path}.task`,
           "a task cannot wait on its own status; finish it instead",
@@ -274,6 +292,13 @@ function conditionOf(
     }
     case "subtasks_done": {
       keys(raw, ["kind"], path);
+      if (options.ownerKind === "conversation" || resolve.taskId === null) {
+        fail(
+          path,
+          "subtasks_done is only available inside a task session; use task_status for a specific task",
+        );
+        return undefined;
+      }
       if (resolve.subtasks(resolve.taskId) === 0) {
         fail(
           path,
@@ -334,8 +359,12 @@ export interface EventWatchReader {
   agentName: (agentId: string) => string | undefined;
   /** The task's executor, whose own words are not a reply. */
   executor: (taskId: string) => string | null;
-  /** A group's messages from `since` on (`ask_group`). */
-  groupReplies?: (conversationId: string, since: number) => EventReply[];
+  /** A group's messages from `since` on (or strictly after `afterSeq`). */
+  groupReplies?: (
+    conversationId: string,
+    since: number,
+    afterSeq?: number,
+  ) => EventReply[];
 }
 
 export type EventCheck =
@@ -422,24 +451,46 @@ const statusMet = (wanted: EventTaskStatus, status: BoardTaskStatus) =>
 /** One check of an event watch, from what the board says now. Never throws on what it reads. */
 export function checkEventWatch(
   watch: EventWatch,
-  where: { taskId: string; createdAt: number },
+  where: {
+    ownerKind?: WatchOwnerKind;
+    ownerId?: string;
+    taskId?: string | null;
+    agentId?: string | null;
+    createdAt: number;
+  },
   reader: EventWatchReader,
 ): EventCheck {
   const { condition } = watch;
+  const ownerKind = where.ownerKind ?? "task";
+  const taskId =
+    where.taskId ?? (ownerKind === "task" ? (where.ownerId ?? "") : null);
   switch (condition.kind) {
     case "reply": {
-      const since = condition.since ?? where.createdAt;
-      const executor = reader.executor(where.taskId);
-      const taskReplies = reader
-        .activity(where.taskId)
-        .filter((entry) => entry.createdAt >= since)
-        .map((entry) => replyOfComment(entry, reader.agentName))
-        .filter((reply) => reply !== undefined);
+      const afterSeq = condition.group?.afterSeq;
+      const since =
+        condition.since ?? (afterSeq !== undefined ? 0 : where.createdAt);
+      const executor =
+        ownerKind === "conversation"
+          ? (where.agentId ?? null)
+          : taskId === null
+            ? null
+            : reader.executor(taskId);
+      const taskReplies =
+        ownerKind === "conversation" || taskId === null
+          ? []
+          : reader
+              .activity(taskId)
+              .filter((entry) => entry.createdAt >= since)
+              .map((entry) => replyOfComment(entry, reader.agentName))
+              .filter((reply) => reply !== undefined);
       const groupReplies =
         condition.group === null
           ? []
-          : (reader.groupReplies?.(condition.group.conversationId, since) ??
-            []);
+          : (reader.groupReplies?.(
+              condition.group.conversationId,
+              since,
+              afterSeq,
+            ) ?? []);
       const replies =
         condition.group === null
           ? taskReplies
@@ -484,7 +535,9 @@ export function checkEventWatch(
       };
     }
     case "subtasks_done": {
-      const subtasks = reader.subtasks(where.taskId);
+      if (taskId === null)
+        return { kind: "gone", error: "subtasks_done requires a task watch" };
+      const subtasks = reader.subtasks(taskId);
       const open = subtasks.filter(
         (task) => task.status !== "done" && task.status !== "cancelled",
       );
@@ -522,13 +575,14 @@ export function eventSummaryOf(watch: EventWatch): string {
 
 /**
  * A group's replies, from the conversations' own table: messages (not system rows) that are done,
- * from the user or an agent, at or after `since`. What `ask_group` (#1079) waits on.
+ * from the user or an agent, at or after `since` (and strictly after `afterSeq` when given). What
+ * `ask_group` (#1079) and conversation reply watches wait on.
  */
 export function groupRepliesReader(
   db: Database,
   agentName: (agentId: string) => string | undefined,
-): (conversationId: string, since: number) => EventReply[] {
-  return (conversationId, since) =>
+): (conversationId: string, since: number, afterSeq?: number) => EventReply[] {
+  return (conversationId, since, afterSeq) =>
     db
       .query<
         {
@@ -537,14 +591,16 @@ export function groupRepliesReader(
           text: string;
           created_at: number;
         },
-        [string, number]
+        [string, number, number | null, number | null]
       >(
         `SELECT author, agent_id, text, created_at FROM message
-          WHERE conversation_id = ? AND created_at >= ? AND kind IN ('message', 'mention')
+          WHERE conversation_id = ? AND created_at >= ?
+            AND (? IS NULL OR seq > ?)
+            AND kind IN ('message', 'mention')
             AND status = 'done' AND author IN ('user', 'agent') AND text <> ''
           ORDER BY seq LIMIT 50`,
       )
-      .all(conversationId, since)
+      .all(conversationId, since, afterSeq ?? null, afterSeq ?? null)
       .map((row) =>
         row.author === "user"
           ? {
@@ -564,14 +620,14 @@ export function groupRepliesReader(
 
 /** What a met check writes as its watch ends `woken`: the move to {@link EVENT_MET} and what it saw. */
 export function metPatch(
-  watch: { currentState: string; history: TaskWatchTransition[] },
+  watch: { currentState: string; history: WatchTransition[] },
   check: { label: string; seen: Json },
   at: number,
   kept = 50,
 ): {
   currentState: string;
   phaseLabel: string;
-  history: TaskWatchTransition[];
+  history: WatchTransition[];
   lastResult: Json;
   lastError: null;
 } {

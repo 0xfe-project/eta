@@ -6,8 +6,8 @@ import type { BoardTaskStatus, TaskActivityView } from "@eta/client-contracts";
  * a target that is gone), and migration 0075.
  */
 import type { Database } from "bun:sqlite";
-import type { EventWatchReader } from "../src/tasks/watch-event";
-import type { WatchEnding } from "../src/tasks/watch-scheduler";
+import type { EventWatchReader } from "../src/watches/event";
+import type { WatchEnding } from "../src/watches/scheduler";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -21,9 +21,9 @@ import {
   eventWatchOf,
   groupRepliesReader,
   validateEventWatch,
-} from "../src/tasks/watch-event";
-import { WatchScheduler } from "../src/tasks/watch-scheduler";
-import { TaskWatchStore } from "../src/tasks/watch-store";
+} from "../src/watches/event";
+import { WatchScheduler } from "../src/watches/scheduler";
+import { WatchStore } from "../src/watches/store";
 import { tempDir } from "./support/host";
 
 const open: Database[] = [];
@@ -482,7 +482,7 @@ describe("groupRepliesReader", () => {
 
 async function scheduled(b: ReturnType<typeof board>, checkEvent = true) {
   const db = await database();
-  const store = new TaskWatchStore(db);
+  const store = new WatchStore(db);
   const now = Date.now();
   for (const task of b.tasks.values())
     db.query(

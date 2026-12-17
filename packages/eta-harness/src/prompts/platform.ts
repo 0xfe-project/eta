@@ -164,6 +164,15 @@ function artifactLines(tools: readonly string[]): string[] {
  */
 function waitExternalLines(tools: readonly string[]): string[] {
   if (!tools.includes("wait_external")) return [];
+  if (tools.includes("cancel_watch")) {
+    return [
+      "Waiting on external state (`wait_external`):",
+      "- In a conversation, `wait_external` (possibly prefixed like `mcp__eta__wait_external`) starts a **non-blocking** background watch and returns immediately so the conversation carries on normally.",
+      "- Do NOT hold a slot with `gh run watch`, `gh pr checks --watch`, `sleep`, shell polling loops, or runtime-local `schedule`/timer tools.",
+      "- Pass `summary`, `watch` (`declarative`, `esm`, or `event`), optional `dedupeKey` (to atomically replace an older watch on the same target), and optional `notifyOnTimeout` (default `false`: silent expiry). Only you are woken privately with `handoff` and `lastResult` if it triggers.",
+      "- Use `list_watches` and `cancel_watch` to inspect or stop your watches — for example, when the user asks to stop watching something listed in `[active watches ...]`.",
+    ];
+  }
   return [
     "Waiting on external state (`wait_external`):",
     "- When waiting on anything outside the task — a PR's CI checks, a deploy, an external API/service state, or a board/group `reply`, `task_status`, or `subtasks_done` event — call `wait_external` (possibly prefixed like `mcp__eta__wait_external`; inspect its schema if lazy-loaded) to release your active slot. The host watches/polls for you and wakes this same session and workspace when it settles.",

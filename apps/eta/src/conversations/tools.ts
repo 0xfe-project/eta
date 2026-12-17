@@ -1,11 +1,17 @@
 /**
  * The tools an agent has because it is in a conversation: reaching the other members,
- * looking at the room it is in, looking at the images the user attached, and handing the user a
- * file. They are registered on each (agent x conversation) session when
- * it opens (`sessionTools`), so they know which conversation and which agent they speak for
- * without being told.
+ * looking at the room it is in, looking at the images the user attached, handing the user a
+ * file, and managing non-blocking invisible external watches. They are registered on each
+ * (agent x conversation) session when it opens (`sessionTools`), so they know which
+ * conversation and which agent they speak for without being told.
  */
 import type { KernelTool } from "@eta/core";
+import type { ToolResult } from "@eta/harness";
+import type {
+  ConversationWatchOutcome,
+  ConversationWatchService,
+} from "../watches/conversation";
+import type { WatchRecord } from "../watches/store";
 import type { Engine } from "./engine";
 import { defineTool, text, toKernelTool, toolError } from "@eta/harness";
 import { Type } from "typebox";
@@ -141,11 +147,331 @@ export function conversationTools(
     },
   });
 
-  return [
+  const watches = engine.watches();
+  const base: KernelTool[] = [
     toKernelTool(mention, () => undefined),
     toKernelTool(info, () => undefined),
     toKernelTool(history, () => undefined),
     toKernelTool(readImage, () => undefined),
     toKernelTool(sendFile, () => undefined),
+  ];
+  if (watches === undefined) return base;
+  return [...base, ...conversationWatchTools(watches, conversationId, agentId)];
+}
+
+function conversationWatchTools(
+  watches: ConversationWatchService,
+  conversationId: string,
+  agentId: string,
+): KernelTool[] {
+  const wait = defineTool({
+    name: "wait_external",
+    label: "wait_external",
+    description: conversationWaitExternalDescription(),
+    parameters: Type.Object({
+      summary: Type.String({
+        description:
+          'In a line, what you wait for ("CI of PR #1536", "the staging deploy")',
+      }),
+      watch: Type.Record(Type.String(), Type.Unknown(), {
+        description:
+          'The watch: { mode: "declarative", probe, initial, states, handoff?, timeoutMs?, maxProbeFailures? }, { mode: "esm", script, initial, states, vars?, handoff?, timeoutMs?, maxProbeFailures? }, or { mode: "event", condition, handoff?, timeoutMs? }',
+      }),
+      dedupeKey: Type.Optional(
+        Type.String({
+          description:
+            'Optional key (e.g. "pr:1536"). Creating a watch with the same key atomically replaces your previous active watch with that key in this conversation.',
+        }),
+      ),
+      notifyOnTimeout: Type.Optional(
+        Type.Boolean({
+          description:
+            "Whether to wake you if the watch times out. Defaults to false (silent timeout).",
+        }),
+      ),
+    }),
+    prepareArguments: (args) => normalizeConversationWaitArgs(args),
+    async execute(args, { call }) {
+      try {
+        const outcome = await watches.create(
+          {
+            conversationId,
+            agentId,
+            summary: args.summary,
+            watch: args.watch,
+            dedupeKey: args.dedupeKey,
+            notifyOnTimeout: args.notifyOnTimeout,
+          },
+          call.signal,
+        );
+        return conversationWaitResult(outcome);
+      } catch (error) {
+        return toolError(
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    },
+  });
+
+  const list = defineTool({
+    name: "list_watches",
+    label: "list_watches",
+    description:
+      "List your external watches in this conversation (active watches by default, or pass includeEnded: true to include recent ended watches).",
+    parameters: Type.Object({
+      includeEnded: Type.Optional(
+        Type.Boolean({
+          description:
+            "Include recently woken, timed-out, failed, or cancelled watches",
+        }),
+      ),
+    }),
+    execute(args) {
+      try {
+        const items = watches.list(
+          conversationId,
+          agentId,
+          args.includeEnded === true,
+        );
+        if (items.length === 0) {
+          return text(
+            args.includeEnded === true
+              ? "You have no watches in this conversation."
+              : "You have no active watches in this conversation.",
+            { watches: [] },
+          );
+        }
+        return text(items.map(formatWatchLine).join("\n"), {
+          watches: items.map((watch) => ({
+            id: watch.id,
+            status: watch.status,
+            mode: watch.mode,
+            summary: watch.summary,
+            dedupeKey: watch.dedupeKey,
+            currentState: watch.currentState,
+            phaseLabel: watch.phaseLabel,
+            notifyOnTimeout: watch.notifyOnTimeout,
+            nextCheckAt: watch.nextCheckAt,
+            expiresAt: watch.expiresAt,
+            finishedAt: watch.finishedAt,
+          })),
+        });
+      } catch (error) {
+        return toolError(
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    },
+  });
+
+  const cancel = defineTool({
+    name: "cancel_watch",
+    label: "cancel_watch",
+    description:
+      "Cancel one of your active external watches in this conversation (by watchId or dedupeKey), or all of them (all: true). Use when the user asks to stop watching or when a watch is no longer needed.",
+    parameters: Type.Object({
+      watchId: Type.Optional(
+        Type.String({
+          description: "The watch id (or unique 8+ character prefix) to cancel",
+        }),
+      ),
+      dedupeKey: Type.Optional(
+        Type.String({
+          description: "Cancel your active watch matching this dedupeKey",
+        }),
+      ),
+      all: Type.Optional(
+        Type.Boolean({
+          description: "Cancel all of your active watches in this conversation",
+        }),
+      ),
+      reason: Type.Optional(
+        Type.String({
+          description: "Optional short reason for cancelling",
+        }),
+      ),
+    }),
+    execute(args) {
+      try {
+        const res = watches.cancel(conversationId, agentId, args);
+        if (res.error !== undefined) return toolError(res.error);
+        if (res.cancelled.length === 0) {
+          return text("No active watches matched to cancel.", {
+            cancelledIds: [],
+          });
+        }
+        const names = res.cancelled
+          .map((w) => `${w.id} ("${w.summary}")`)
+          .join(", ");
+        return text(`Cancelled ${res.cancelled.length} watch(es): ${names}.`, {
+          cancelledIds: res.cancelled.map((w) => w.id),
+        });
+      } catch (error) {
+        return toolError(
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    },
+  });
+
+  const none = (): undefined => undefined;
+  return [
+    toKernelTool(wait, none),
+    toKernelTool(list, none),
+    toKernelTool(cancel, none),
   ] as KernelTool[];
+}
+
+function normalizeConversationWaitArgs(args: unknown): unknown {
+  if (typeof args !== "object" || args === null || Array.isArray(args)) {
+    return args;
+  }
+  const top = { ...(args as Record<string, unknown>) };
+  if (typeof top.watch === "string") {
+    try {
+      top.watch = JSON.parse(top.watch) as unknown;
+    } catch {
+      return top;
+    }
+  }
+  if (
+    typeof top.watch === "object" &&
+    top.watch !== null &&
+    !Array.isArray(top.watch)
+  ) {
+    const watch = { ...(top.watch as Record<string, unknown>) };
+    let changed = false;
+    if (watch.dedupeKey !== undefined) {
+      if (top.dedupeKey === undefined) top.dedupeKey = watch.dedupeKey;
+      delete watch.dedupeKey;
+      changed = true;
+    }
+    if (watch.notifyOnTimeout !== undefined) {
+      if (top.notifyOnTimeout === undefined)
+        top.notifyOnTimeout = watch.notifyOnTimeout;
+      delete watch.notifyOnTimeout;
+      changed = true;
+    }
+    if (changed) top.watch = watch;
+  }
+  return top;
+}
+
+function formatWatchLine(watch: WatchRecord): string {
+  const key = watch.dedupeKey === null ? "" : ` [${watch.dedupeKey}]`;
+  const phase = watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`;
+  const timing =
+    watch.status === "active"
+      ? `expires ${new Date(watch.expiresAt).toISOString()}`
+      : `ended ${new Date(watch.finishedAt ?? watch.updatedAt).toISOString()}`;
+  return `- ${watch.id}${key}: [${watch.status}] "${watch.summary}" · state="${watch.currentState}"${phase} · ${timing}`;
+}
+
+function conversationWaitExternalDescription(): string {
+  return (
+    "Start a non-blocking, background external watch (a PR's CI, a deploy, an HTTP check, or an eta " +
+    "event like a task reaching a status or a later reply) WITHOUT blocking this conversation. Unlike " +
+    "tasks, calling wait_external here returns immediately so you can finish your reply to the user " +
+    "and the conversation continues normally.\n\n" +
+    "When a condition wakes, ONLY you are woken privately in this conversation with your `handoff` and " +
+    "`lastResult`. Timeouts expire silently by default (`notifyOnTimeout: false`). Consecutive probe " +
+    "failures also trip silently. Group chats cap watches at 5 active (default TTL 2h, max 24h); " +
+    "Captain chats cap watches at 10 active (default TTL 6h, max 72h). Pass `dedupeKey` (such as " +
+    '`"pr:1536"`) to replace your previous active watch for the same target. Use `list_watches` and ' +
+    "`cancel_watch` to inspect or stop active watches (when a user says to stop watching).\n\n" +
+    "Supported watch modes:\n" +
+    '- `declarative`: `{ mode: "declarative", probe: { adapter: "github_pr", repo, number } | { adapter: "http", url }, initial, states, handoff?, timeoutMs?, maxProbeFailures? }` (intervalMs >= 15000).\n' +
+    '- `esm`: `{ mode: "esm", script, initial, states, vars?, handoff?, timeoutMs?, maxProbeFailures? }` (`eta:watch` provides `github.pr` and `http.get`).\n' +
+    '- `event`: `{ mode: "event", condition: { kind: "task_status", task, status: "done"|"in_review"|"blocked"|"ended" } | { kind: "reply", from? }, handoff?, timeoutMs? }`.'
+  );
+}
+
+function conversationWaitResult(outcome: ConversationWatchOutcome): ToolResult {
+  switch (outcome.kind) {
+    case "invalid":
+      return toolError(
+        [
+          "The watch was not kept. Fix it and call wait_external again:",
+          ...outcome.dryRun.errors.map(
+            (issue) => `- ${issue.path || "(the watch)"}: ${issue.message}`,
+          ),
+        ].join("\n"),
+      );
+    case "ready": {
+      const { dryRun } = outcome;
+      const { decision, warnings } = dryRun;
+      const seen =
+        "result" in dryRun
+          ? dryRun.result.data
+          : Object.hasOwn(dryRun, "extract")
+            ? dryRun.extract
+            : dryRun.vars;
+      return text(
+        [
+          `Nothing to wait for: the first check already reached "${decision.state}"${decision.phaseLabel === null ? "" : ` (${decision.phaseLabel})`}, a state that wakes. Carry on with it.`,
+          decision.moves.length === 0
+            ? undefined
+            : `Moves: ${decision.moves.map((move) => `${move.from} → ${move.to}`).join(", ")}`,
+          `What it saw:\n${JSON.stringify(seen, null, 2)}`,
+          warnings.length === 0
+            ? undefined
+            : `Warnings: ${warnings.join("; ")}`,
+        ]
+          .filter((part) => part !== undefined)
+          .join("\n\n"),
+        { watching: false, state: decision.state },
+      );
+    }
+    case "event_invalid":
+      return toolError(
+        [
+          "The watch was not kept. Fix it and call wait_external again:",
+          ...outcome.errors.map(
+            (issue) => `- ${issue.path || "(the watch)"}: ${issue.message}`,
+          ),
+        ].join("\n"),
+      );
+    case "event_ready":
+      return text(
+        [
+          `Nothing to wait for: it already happened (${outcome.check.label}). Carry on with it.`,
+          `What it saw:\n${JSON.stringify(outcome.check.seen, null, 2)}`,
+        ].join("\n\n"),
+        { watching: false, met: true },
+      );
+    case "limit_exceeded":
+      return toolError(
+        `This conversation already has the maximum ${outcome.limit} active watches. Cancel one with cancel_watch or pass a matching dedupeKey to replace an existing watch.`,
+      );
+    case "watching": {
+      const { watch, replaced, warnings } = outcome;
+      const where =
+        watch.mode === "event"
+          ? `${watch.phaseLabel ?? "waiting"}; wakes you when it happens, expires ${new Date(watch.expiresAt).toISOString()}`
+          : `state "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}; next check ${new Date(watch.nextCheckAt).toISOString()}, expires ${new Date(watch.expiresAt).toISOString()}`;
+      return text(
+        [
+          `Watching "${watch.summary}" in the background (id: ${watch.id}${watch.dedupeKey ? `, dedupeKey: ${watch.dedupeKey}` : ""}): ${where}.`,
+          replaced === undefined
+            ? undefined
+            : `Replaced previous active watch ${replaced.id} ("${replaced.summary}").`,
+          "This wait is non-blocking: finish your reply now; the conversation carries on normally and only you will be woken if it triggers.",
+          warnings.length === 0
+            ? undefined
+            : `Warnings: ${warnings.join("; ")}`,
+        ]
+          .filter((part) => part !== undefined)
+          .join("\n\n"),
+        {
+          watching: true,
+          watchId: watch.id,
+          state: watch.currentState,
+          dedupeKey: watch.dedupeKey,
+          replacedWatchId: replaced?.id ?? null,
+          expiresAt: watch.expiresAt,
+          notifyOnTimeout: watch.notifyOnTimeout,
+        },
+      );
+    }
+  }
 }

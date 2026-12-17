@@ -41,7 +41,9 @@ export interface RemoveMachineDeps {
   conversations: ConversationStore;
   policies: ConversationPolicies;
   timeline: Timeline;
-  engine: Pick<Engine, "stop" | "stopAgent">;
+  engine: Pick<Engine, "stop" | "stopAgent"> & {
+    cancelConversationWatches?: Engine["cancelConversationWatches"] | undefined;
+  };
   runs: Pick<TaskRunStore, "openForMachineOrAgents">;
   runner: Pick<TaskRunner, "stopForMachine">;
   hub: Pick<MachineHub, "disconnectForRemoval">;
@@ -169,8 +171,13 @@ export async function removeMachine(
   deps.plugins?.forgetMachine(impact.machine.id);
 
   // Stop all in-flight replies and open task runs before deleting database rows.
-  for (const conversationId of conversationIds)
+  for (const conversationId of conversationIds) {
+    deps.engine.cancelConversationWatches?.(
+      conversationId,
+      `Machine ${impact.machine.name} was removed.`,
+    );
     deps.engine.stop(conversationId);
+  }
   for (const agentId of agentIds) deps.engine.stopAgent(agentId);
   deps.runner.stopForMachine(
     impact.machine.id,

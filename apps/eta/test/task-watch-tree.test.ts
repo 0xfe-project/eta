@@ -3,8 +3,8 @@
  * the condition tree knows only its twelve operators, and a dry run is one probe and the moves it
  * makes from `initial`.
  */
-import type { WatchProbeResult } from "../src/tasks/watch-adapters";
-import type { WatchCondition, WatchProbe } from "../src/tasks/watch-tree";
+import type { WatchProbeResult } from "../src/watches/adapters";
+import type { WatchCondition, WatchProbe } from "../src/watches/tree";
 import { describe, expect, it } from "vitest";
 import {
   adapterProbe,
@@ -15,7 +15,7 @@ import {
   WATCH_MAX_TIMEOUT_MS,
   WATCH_MIN_INTERVAL_MS,
   WATCH_OPERATORS,
-} from "../src/tasks/watch-tree";
+} from "../src/watches/tree";
 
 /** A pull request's CI: running, then red or green. */
 const ci = () => ({

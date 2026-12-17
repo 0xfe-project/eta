@@ -452,4 +452,25 @@ describe("the wait_external paragraph", () => {
     expect(text.endsWith("</platform>")).toBe(true);
     expect(text).toContain("Waiting on external state (`wait_external`):");
   });
+
+  it("renders non-blocking conversation watch guidance when cancel_watch is also present", () => {
+    for (const text of [
+      renderPlatformBlock({
+        ...eta,
+        tools: ["wait_external", "list_watches", "cancel_watch"],
+      }),
+      renderRuntimePlatformBlock({
+        ...runtime,
+        tools: ["draft_task", "wait_external", "list_watches", "cancel_watch"],
+      }),
+    ]) {
+      expect(text).toContain("Waiting on external state (`wait_external`):");
+      expect(text).toContain("non-blocking");
+      expect(text).toContain("dedupeKey");
+      expect(text).toContain("notifyOnTimeout");
+      expect(text).toContain("list_watches");
+      expect(text).toContain("cancel_watch");
+      expect(text).not.toContain("without calling `finish_task`");
+    }
+  });
 });

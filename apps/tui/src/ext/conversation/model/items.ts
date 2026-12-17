@@ -15,6 +15,7 @@ import {
   captainProposalOf,
   isCaptainOutcome,
   isCaptainReview,
+  isWatchWake,
   logBlocks,
   runFromOf,
   runStart,
@@ -113,7 +114,11 @@ export function transcriptItems(input: ItemsInput): TranscriptItem[] {
 }
 
 function isAnchorRow(row: MessageView): boolean {
-  if (row.data.event === "task_draft_decided" || isCaptainOutcome(row))
+  if (
+    row.data.event === "task_draft_decided" ||
+    isCaptainOutcome(row) ||
+    isWatchWake(row)
+  )
     return false;
   return (
     row.author === "user" ||
