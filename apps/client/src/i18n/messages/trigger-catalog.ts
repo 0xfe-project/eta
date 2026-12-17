@@ -269,6 +269,55 @@ export const triggerCatalogText: Record<string, ProviderText> = {
       },
     },
   },
+  watch: {
+    label: ["Watch Script", "监控脚本"],
+    sources: {
+      esm: ["Watch Script (ESM)", "Watch 脚本 (ESM)"],
+    },
+    triggers: {
+      WATCH_CONDITION_MET: {
+        name: ["ESM watch condition met", "ESM 监控条件命中"],
+        description: [
+          "Runs a read-only ESM check(ctx) script on an interval with zero LLM tokens; triggers the routine with the matched payload only when check(ctx) returns { trigger: true }.",
+          "按间隔在只读沙箱中运行零 token 的 ESM check(ctx) 脚本；仅当返回 { trigger: true } 时才携匹配载荷触发该定时任务。",
+        ],
+        fields: {
+          script: {
+            title: ["Check script (ESM)", "检查脚本 (ESM)"],
+            description: [
+              'ESM source exporting check(ctx) using only "eta:watch" imports.',
+              '导出 check(ctx) 函数的 ESM 源码，仅允许从 "eta:watch" 导入。',
+            ],
+          },
+          intervalMs: {
+            title: ["Check interval (ms)", "检查间隔（毫秒）"],
+            description: [
+              "How often to run check(ctx) in milliseconds (15000 to 604800000, default 60000).",
+              "运行 check(ctx) 的间隔毫秒数（15000 到 604800000，默认 60000）。",
+            ],
+          },
+          mode: {
+            title: ["Trigger mode", "触发模式"],
+            description: [
+              "Whether to keep checking on subsequent intervals or stop after the first match.",
+              "在首次命中后继续按间隔检查，或仅触发一次后停止。",
+            ],
+            options: {
+              repeat: ["Repeat on every match", "每次命中均触发"],
+              once: ["Fire once then stop", "触发一次后停止"],
+            },
+          },
+          vars: {
+            title: ["Initial vars (JSON)", "初始状态变量 (JSON)"],
+            description: [
+              "Optional initial JSON object passed as ctx.vars and persisted across checks (up to 16 KiB).",
+              "可选的初始 JSON 对象，作为 ctx.vars 传入并在各次检查间持久化（上限 16 KiB）。",
+            ],
+          },
+        },
+      },
+    },
+  },
 };
 
 /** The task statuses' names, as the tasks pages show them. */

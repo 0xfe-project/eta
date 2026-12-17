@@ -75,13 +75,14 @@ export interface WebhookTriggerInfo {
 /**
  * Input configuration for a routine's external event trigger (multi-provider).
  * For Composio: `provider: "composio"`, `source: "<toolkitSlug>"`, `trigger: "<TRIGGER_SLUG>"`.
+ * Built-in providers also include `"rss"`, `"webhook"`, `"web-monitor"`, `"file-watch"`, `"eta-events"`, and `"watch"`.
  */
 export interface RoutineTrigger {
-  /** Provider id, e.g. `"composio"`. */
+  /** Provider id, e.g. `"composio"` or `"watch"`. */
   provider: string;
-  /** Source / toolkit inside the provider, e.g. `"github"` or `"gmail"`. */
+  /** Source / toolkit inside the provider, e.g. `"github"`, `"gmail"`, or `"esm"`. */
   source: string;
-  /** Trigger type slug, e.g. `"GITHUB_COMMIT_EVENT"`. */
+  /** Trigger type slug, e.g. `"GITHUB_COMMIT_EVENT"` or `"WATCH_CONDITION_MET"`. */
   trigger: string;
   /** Connected account id when targeting a specific connection; resolved when omitted. */
   accountId?: string | null;
@@ -91,6 +92,33 @@ export interface RoutineTrigger {
   mode?: RoutineTriggerMode | null;
   /** Polling interval in minutes (for poll-capable triggers). */
   pollingIntervalMinutes?: number | null;
+}
+
+export const WATCH_TRIGGER_PROVIDER = "watch" as const;
+export const WATCH_TRIGGER_SOURCE = "esm" as const;
+export const WATCH_TRIGGER_SLUG = "WATCH_CONDITION_MET" as const;
+
+/** Whether a routine watch trigger keeps firing on future matches or stops after the first match. */
+export type WatchTriggerRepeatMode = "once" | "repeat";
+
+/** Configuration stored in `RoutineTrigger.config` for `provider: "watch"`. */
+export interface WatchTriggerConfig {
+  /** ESM source exporting a default or named `check({ vars, now, routineId, dryRun })` function. */
+  script: string;
+  /** Polling interval in milliseconds (minimum 15_000, maximum 7 days). Default 60_000. */
+  intervalMs?: number;
+  /** `"repeat"` (default) keeps checking after a match; `"once"` stops after the first match. */
+  mode?: WatchTriggerRepeatMode;
+  /** Optional initial persisted JSON state (`<= 16 KiB`). */
+  vars?: Record<string, unknown>;
+}
+
+/** Typed `RoutineTrigger` specialization for `provider: "watch"`. */
+export interface WatchRoutineTrigger extends RoutineTrigger {
+  provider: typeof WATCH_TRIGGER_PROVIDER;
+  source: typeof WATCH_TRIGGER_SOURCE;
+  trigger: typeof WATCH_TRIGGER_SLUG;
+  config: WatchTriggerConfig & Record<string, unknown>;
 }
 
 /** Persisted & runtime view of a routine's attached external trigger. */

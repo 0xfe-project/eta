@@ -30,7 +30,7 @@ const PROVIDER_ID = /^[a-z0-9_-]{1,64}$/;
 const SOURCE_SLUG = /^[\w-]{1,100}$/;
 const TRIGGER_SLUG = /^[\w.-]{1,200}$/;
 const ACCOUNT_ID = /^[\w.-]{1,200}$/;
-const MAX_CONFIG_BYTES = 32 * 1024;
+const MAX_CONFIG_BYTES = 64 * 1024;
 const MAX_POLL_MINUTES = 7 * 24 * 60;
 
 export interface RoutineFieldsInput {
@@ -104,17 +104,36 @@ export class RoutineService {
     };
   }
 
+  /** Runs provider-specific validation & dry-run before saving or proposing a trigger. */
+  async validateTrigger(
+    trigger: RoutineTrigger,
+    options?: { routineId?: string; enabled?: boolean },
+  ): Promise<void> {
+    await this.#deps.triggers?.validateTrigger({
+      trigger,
+      routineId: options?.routineId,
+      enabled: options?.enabled ?? true,
+    });
+  }
+
   async create(
     input: RoutineFieldsInput & { enabled?: boolean },
   ): Promise<RoutineRecord> {
+    const enabled = input.enabled ?? true;
     const fields = this.check(input);
+    if (fields.trigger !== null) {
+      await this.#deps.triggers?.validateTrigger({
+        trigger: fields.trigger,
+        enabled,
+      });
+    }
     const routine = this.#deps.store.create({
       ...fields,
-      enabled: input.enabled ?? true,
+      enabled,
     });
     this.created?.(routine.id);
     if (fields.trigger !== null)
-      await this.#deps.triggers?.onCreated(routine.id);
+      await this.#deps.triggers?.onCreated(routine.id, { prevalidated: true });
     this.#deps.scheduler.tick();
     this.#deps.changed(routine.id);
     return this.existing(routine.id);
@@ -171,6 +190,29 @@ export class RoutineService {
 
     const brief = patch.brief === undefined ? undefined : briefOf(patch.brief);
     const enabledAfter = patch.enabled ?? before.enabled;
+
+    let prevalidated = false;
+    if (trigger !== undefined && trigger !== null) {
+      await this.#deps.triggers?.validateTrigger({
+        trigger,
+        routineId: before.id,
+        enabled: enabledAfter,
+      });
+      prevalidated = true;
+    } else if (
+      trigger === undefined &&
+      previousTrigger !== undefined &&
+      !before.enabled &&
+      enabledAfter
+    ) {
+      await this.#deps.triggers?.validateTrigger({
+        trigger: triggerOfRecord(previousTrigger),
+        routineId: before.id,
+        enabled: true,
+      });
+      prevalidated = true;
+    }
+
     this.#deps.store.update(before.id, {
       ...(patch.name === undefined ? {} : { name: nameOf(patch.name) }),
       ...(schedule === undefined ? {} : { schedule }),
@@ -185,6 +227,7 @@ export class RoutineService {
       triggerPatch: trigger,
       enabledBefore: before.enabled,
       enabledAfter,
+      prevalidated,
     });
     this.#deps.scheduler.tick();
     this.#deps.changed(before.id);
@@ -219,6 +262,18 @@ export class RoutineService {
       return { triggers: [], providers: [] };
     return await this.#deps.triggers.listTriggers(filter);
   }
+}
+
+function triggerOfRecord(record: RoutineTriggerRecord): RoutineTrigger {
+  return {
+    provider: record.provider,
+    source: record.source,
+    trigger: record.triggerSlug,
+    accountId: record.accountId,
+    config: record.config,
+    mode: record.requestedMode,
+    pollingIntervalMinutes: record.requestedPollingInterval,
+  };
 }
 
 function sameTrigger(

@@ -48,6 +48,7 @@ import type { WebMonitorFetch } from "./routines/web-monitor-triggers";
 import type { SearchTiming } from "./search/service";
 import type { SessionHooks } from "./session-hooks";
 import type { TaskRecord } from "./tasks/store";
+import type { WatchProbe } from "./tasks/watch-tree";
 import type { UpgradePluginOptions } from "./upgrade/plugin";
 import type { WebOptions } from "./web/service";
 import { readFile } from "node:fs/promises";
@@ -170,6 +171,7 @@ import { Scheduler } from "./routines/scheduler";
 import { RoutineService } from "./routines/service";
 import { RoutineStore } from "./routines/store";
 import { TriggerHub } from "./routines/triggers";
+import { WatchTriggerProvider } from "./routines/watch-triggers";
 import { WebMonitorTriggerProvider } from "./routines/web-monitor-triggers";
 import { WebhookTriggerProvider } from "./routines/webhook-triggers";
 import { SearchService } from "./search/service";
@@ -197,6 +199,7 @@ import {
   eventWatchOf,
   groupRepliesReader,
 } from "./tasks/watch-event";
+import { createWatchBoardAdapter } from "./tasks/watch-realm";
 import { WatchScheduler } from "./tasks/watch-scheduler";
 import { TaskWatchStore } from "./tasks/watch-store";
 import { adapterProbe } from "./tasks/watch-tree";
@@ -309,6 +312,18 @@ export interface FileWatchTuning {
   maxFiles?: number | undefined;
   watch?: FileWatchFn | false | undefined;
   fs?: FileWatchFs | undefined;
+  backoffBaseMs?: number | undefined;
+  backoffMaxMs?: number | undefined;
+}
+
+/** Test-only overrides for `WatchTriggerProvider` (0-token ESM pre-check routines). */
+export interface WatchTuning {
+  probe?: WatchProbe | undefined;
+  now?: (() => number) | undefined;
+  timer?: boolean | undefined;
+  syncTimeoutMs?: number | undefined;
+  asyncTimeoutMs?: number | undefined;
+  maxCalls?: number | undefined;
   backoffBaseMs?: number | undefined;
   backoffMaxMs?: number | undefined;
 }
@@ -495,6 +510,8 @@ export function createProduct(options: {
   webMonitor?: WebMonitorTuning | undefined;
   /** Test tuning for built-in local file & directory change-monitoring triggers. */
   fileWatch?: FileWatchTuning | undefined;
+  /** Test tuning for built-in ESM watch triggers. */
+  watch?: WatchTuning | undefined;
   search?: Partial<SearchTiming> | undefined;
 }): Product {
   const { db, dataDir, diagnostics, warn } = options;
@@ -1427,6 +1444,36 @@ export function createProduct(options: {
       transport: machine === undefined ? undefined : () => transport(machine),
     })(spec, options);
   };
+  const watchBoard = createWatchBoardAdapter(taskRows);
+  const watchTriggers = new WatchTriggerProvider({
+    settings: new SettingStore(db),
+    board: watchBoard,
+    probe:
+      options.watch?.probe ??
+      ((spec, probeOptions) =>
+        watchProbe(spec, machines.primary()?.id ?? null, {
+          signal: probeOptions.signal ?? new AbortController().signal,
+        })),
+    now: options.watch?.now ?? now,
+    timer: options.watch?.timer ?? options.routines?.timer ?? true,
+    warn,
+    ...(options.watch?.syncTimeoutMs === undefined
+      ? {}
+      : { syncTimeoutMs: options.watch.syncTimeoutMs }),
+    ...(options.watch?.asyncTimeoutMs === undefined
+      ? {}
+      : { asyncTimeoutMs: options.watch.asyncTimeoutMs }),
+    ...(options.watch?.maxCalls === undefined
+      ? {}
+      : { maxCalls: options.watch.maxCalls }),
+    ...(options.watch?.backoffBaseMs === undefined
+      ? {}
+      : { backoffBaseMs: options.watch.backoffBaseMs }),
+    ...(options.watch?.backoffMaxMs === undefined
+      ? {}
+      : { backoffMaxMs: options.watch.backoffMaxMs }),
+  });
+  triggerHub.register(watchTriggers);
   // Waits on eta's own events (#1285 H) read the board, and are told when it moves.
   const taskOf = (id: string) => {
     const task = taskRows.get(id);
@@ -1463,6 +1510,7 @@ export function createProduct(options: {
   const watchScheduler = new WatchScheduler({
     store: watchStore,
     probe: watchProbe,
+    board: watchBoard,
     checkEvent: (watch) =>
       checkEventWatch(eventWatchOf(watch.spec), watch, watchEvents),
     ended: (ending) => later.taskRunner?.wakeFromWatch(ending),
@@ -1473,6 +1521,7 @@ export function createProduct(options: {
     watches: {
       store: watchStore,
       probe: watchProbe,
+      board: watchBoard,
       poke: () => watchScheduler.poke(),
       events: watchEvents,
     },
