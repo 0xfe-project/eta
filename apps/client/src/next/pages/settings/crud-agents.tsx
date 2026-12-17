@@ -14,13 +14,16 @@ import {
   isExternalRuntime,
   keptLevel,
 } from "@eta/client-contracts";
-import { cleanup, effect, signal, View } from "nsh";
+import { signal, View } from "nsh";
+import { useQuery } from "tanstack-query-nsh";
+import { agentsApi } from "../../../api/domains/agents";
+import { useEtaQueryClientAccessor } from "../../../api/eta-query";
+import { useTransport } from "../../../api/transport";
 import { formatLocale, localizedText, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { problemText } from "../../../services/problem-text";
 import {
-  askRuntimes,
   externalModelPickerState,
   externalRuntimeInfo,
   LOGIN_COMMANDS,
@@ -77,6 +80,8 @@ type AgentTab = "basic" | "prompt" | "plugins";
 
 export function AgentsSection(props: { onTemplates?: () => void }) {
   const host = useHost();
+  const transport = useTransport();
+  const queryClient = useEtaQueryClientAccessor();
   const c = colors();
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
 
@@ -121,51 +126,42 @@ export function AgentsSection(props: { onTemplates?: () => void }) {
   const busy = signal(false);
   const error = signal("");
   const listError = signal("");
-  const installed = signal<AgentRuntimeInfo[] | null | undefined>(undefined);
-  const probing = signal(false);
-  const probeError = signal<string | undefined>(undefined);
+  const manualProbing = signal(false);
 
-  effect(() => {
-    if (!modalOpen()) return;
-    const machine = machineId() || null;
-    if (!host.can("agents.runtimes")) {
-      installed.set([]);
-      return;
-    }
-    let current = true;
-    installed.set(undefined);
-    probeError.set(undefined);
-    cleanup(() => {
-      current = false;
-    });
-    void askRuntimes(host, machine).then(
-      (runtimes) => {
-        if (current) installed.set(runtimes);
-      },
-      (cause) => {
-        if (current) {
-          installed.set(null);
-          probeError.set(problemText(cause));
-        }
-      },
-    );
-  });
+  const runtimesQuery = useQuery(() =>
+    agentsApi.queries.runtimes(transport, machineId(), {
+      enabled: modalOpen(),
+      machines: machines(),
+    }),
+  );
+
+  const installed = (): AgentRuntimeInfo[] | null | undefined => {
+    if (!host.can("agents.runtimes")) return [];
+    if (runtimesQuery.isError()) return null;
+    return runtimesQuery.data();
+  };
+
+  const probing = () =>
+    manualProbing() ||
+    (modalOpen() && host.can("agents.runtimes") && runtimesQuery.isFetching());
+
+  const probeError = () =>
+    runtimesQuery.isError() ? problemText(runtimesQuery.error()) : undefined;
 
   async function reprobe() {
-    if (probing()) return;
-    const machine = machineId() || null;
-    probing.set(true);
-    probeError.set(undefined);
+    if (probing() || !host.can("agents.runtimes")) return;
+    manualProbing.set(true);
     try {
-      const runtimes = await askRuntimes(host, machine, true);
-      if ((machineId() || null) === machine) installed.set(runtimes);
-    } catch (cause) {
-      if ((machineId() || null) === machine) {
-        installed.set(null);
-        probeError.set(problemText(cause));
-      }
+      await agentsApi.reprobeRuntimes(
+        queryClient(),
+        transport,
+        machineId(),
+        machines(),
+      );
+    } catch {
+      // Error state is reflected via runtimesQuery.isError() / probeError().
     } finally {
-      probing.set(false);
+      manualProbing.set(false);
     }
   }
 
@@ -198,7 +194,11 @@ export function AgentsSection(props: { onTemplates?: () => void }) {
       return {
         value: rt,
         label: runtimeLabelFor(rt, installed(), uiText("etaBuiltIn")),
-        badge: reason ? uiText(reasonText[reason]) : undefined,
+        badge: reason
+          ? uiText(reasonText[reason])
+          : installed() === undefined && isExternalRuntime(rt)
+            ? uiText("checking")
+            : undefined,
         disabled: !!reason && runtime() !== rt,
       };
     });
@@ -263,8 +263,6 @@ export function AgentsSection(props: { onTemplates?: () => void }) {
   function openModal(ag?: AgentView) {
     tab.set("basic");
     error.set("");
-    probeError.set(undefined);
-    probing.set(false);
     avatarPending.set(undefined);
     if (ag) {
       editingId.set(ag.id);
@@ -614,7 +612,7 @@ export function AgentsSection(props: { onTemplates?: () => void }) {
                         tone="quiet"
                         size="sm"
                         icon="refresh"
-                        disabled={probing()}
+                        busy={probing()}
                         onPress={() => void reprobe()}
                       />
                     }
@@ -625,6 +623,7 @@ export function AgentsSection(props: { onTemplates?: () => void }) {
                       label={lang() === "zh" ? "运行时" : "Runtime"}
                       value={runtime()}
                       fullWidth
+                      freezeOrderWhileOpen
                       options={runtimeOptions()}
                       onChange={(v) => {
                         const next = v as AgentRuntime;
