@@ -29,7 +29,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, parse, resolve } from "node:path";
+import { dirname, join, parse, resolve, sep } from "node:path";
 
 /** Every `.agents/skills` candidate for a cwd, deduped, closest first. */
 export function discoverSkillDirs(cwd: string, home: string): string[] {
@@ -101,6 +101,64 @@ export interface RenderSkillsOptions {
   warn?: ((message: string) => void) | undefined;
 }
 
+export type SessionSkillSource = "project" | "plugin" | "user";
+
+export interface DiscoveredSessionSkill {
+  name: string;
+  description: string;
+  source: SessionSkillSource;
+  filePath: string;
+  disableModelInvocation?: boolean | undefined;
+}
+
+function isWithinDir(filePath: string, dir: string): boolean {
+  const resolvedFile = resolve(filePath);
+  const resolvedDir = resolve(dir);
+  return (
+    resolvedFile === resolvedDir ||
+    resolvedFile.startsWith(`${resolvedDir}${sep}`)
+  );
+}
+
+async function loadRawSessionSkills(options: RenderSkillsOptions) {
+  // The loader is imported here rather than at the top so this file can be used (and its directory
+  // walk tested) without pulling in the harness's YAML and ignore-file machinery.
+  const { loadSkills } = await import("@eta/harness");
+  const extraDirs = options.extraDirs ?? [];
+  const { skills, diagnostics } = await loadSkills([
+    ...discoverSkillDirs(options.cwd, options.home),
+    ...extraDirs,
+  ]);
+  for (const diagnostic of diagnostics)
+    options.warn?.(`[eta-skills] ${diagnostic.path}: ${diagnostic.message}`);
+  return { skills, extraDirs };
+}
+
+/**
+ * Discovers the active skills for a session's directory, home, and plugin directories,
+ * reusing the exact directory walk and loader used for the system prompt.
+ */
+export async function discoverSessionSkills(
+  options: RenderSkillsOptions,
+): Promise<DiscoveredSessionSkill[]> {
+  const { skills, extraDirs } = await loadRawSessionSkills(options);
+  const userDir = join(options.home, ".agents", "skills");
+  return skills.map((skill) => {
+    const source: SessionSkillSource = isWithinDir(skill.filePath, userDir)
+      ? "user"
+      : extraDirs.some((dir) => isWithinDir(skill.filePath, dir))
+        ? "plugin"
+        : "project";
+    return {
+      name: skill.name,
+      description: skill.description,
+      source,
+      filePath: skill.filePath,
+      ...(skill.disableModelInvocation ? { disableModelInvocation: true } : {}),
+    };
+  });
+}
+
 /**
  * The catalog block a model sees, or `""` when nothing loads.
  *
@@ -111,17 +169,10 @@ export interface RenderSkillsOptions {
 export async function renderSkillsBlock(
   options: RenderSkillsOptions,
 ): Promise<string> {
-  // The loader is imported here rather than at the top so this file can be used (and its directory
-  // walk tested) without pulling in the harness's YAML and ignore-file machinery.
-  const { formatSkillsForSystemPrompt, loadSkills } = await import(
-    "@eta/harness"
-  );
-  const { skills, diagnostics } = await loadSkills([
-    ...discoverSkillDirs(options.cwd, options.home),
-    ...(options.extraDirs ?? []),
+  const [{ formatSkillsForSystemPrompt }, { skills }] = await Promise.all([
+    import("@eta/harness"),
+    loadRawSessionSkills(options),
   ]);
-  for (const diagnostic of diagnostics)
-    options.warn?.(`[eta-skills] ${diagnostic.path}: ${diagnostic.message}`);
   return formatSkillsForSystemPrompt(skills);
 }
 

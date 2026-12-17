@@ -6,7 +6,10 @@
  * answering a message is the engine's (`engine.ts`), this file is the surface in front of it:
  * arguments read, rules that belong to the conversation checked, state pushed.
  */
-import type { ConversationSummary } from "@eta/client-contracts";
+import type {
+  ConversationSummary,
+  SessionSkillView,
+} from "@eta/client-contracts";
 import type { AgentStore } from "../agents/store";
 import type { MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
@@ -37,6 +40,9 @@ export interface ConversationsDeps {
   /** The background work of members' sessions, shared with `targets`. */
   pending: MemberPending;
   search: SearchService;
+  skillsForConversation?: (
+    conversation: ConversationRecord,
+  ) => Promise<SessionSkillView[]>;
   changed: (conversations?: readonly string[] | "all") => void;
   created: (conversationId: string) => void;
 }
@@ -360,6 +366,14 @@ export function conversationsPlugin(
           );
           const page = timeline.history(id, historyAnchor(args), limit);
           return { result: { conversationId: id, ...page } };
+        }),
+
+        wire.handle("conversations", "skills", async (call) => {
+          const id = new Args(call).string("conversationId");
+          const conversation = existing(id);
+          const skills =
+            (await deps.skillsForConversation?.(conversation)) ?? [];
+          return { result: { skills } };
         }),
 
         wire.handle("conversations", "search", (call) => {

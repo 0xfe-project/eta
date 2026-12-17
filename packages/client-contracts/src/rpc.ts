@@ -170,6 +170,7 @@ export const RPC_METHOD_KINDS = {
     stop: "mutation",
     read: "mutation",
     history: "query",
+    skills: "query",
     attach: "mutation",
     unattach: "mutation",
     attachment: "query",

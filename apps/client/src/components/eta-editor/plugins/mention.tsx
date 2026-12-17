@@ -1,6 +1,7 @@
 import type {
   MenuItem,
   MenuMember,
+  MenuSkill,
   MenuState,
   MenuTask,
 } from "@eta/client-contracts/composer-menu";
@@ -108,8 +109,11 @@ export function shownMentions(onOpen?: (id: string) => void): TextPlugin {
  * Tab pick, Escape closes it. A list with nothing in it lets ⏎ through, so it sends.
  */
 export function mention(options: {
-  /** The members `@` offers; none: `@` offers files only. */
+  /** The members `@` offers; none: `@` offers files and skills only. */
   members?: () => MenuMember[];
+  skills?: () => readonly MenuSkill[];
+  /** Asked for the session's active skills when `@` opens. */
+  onSkills?: () => void;
   files?: () => readonly string[];
   /** Asked for the project's files when `@` opens. */
   onFiles?: () => void;
@@ -151,10 +155,14 @@ export function mention(options: {
     for (const key of ["mention", "task"] as const) {
       const state = editor.session.suggestion(key);
       if (!state?.active) continue;
-      if (key === "mention") options.onFiles?.();
+      if (key === "mention") {
+        options.onFiles?.();
+        options.onSkills?.();
+      }
       const built = buildMenu({
         text: `${key === "mention" ? "@" : "#"}${state.query ?? ""}`,
         members: key === "mention" ? (options.members?.() ?? []) : [],
+        skills: key === "mention" ? (options.skills?.() ?? []) : [],
         files: key === "mention" ? (options.files?.() ?? []) : [],
         tasks: key === "task" ? (options.tasks?.() ?? []) : [],
         groupId: options.groupId,
@@ -256,9 +264,10 @@ export function mention(options: {
       setup(handle) {
         editor = handle;
         const stop = handle.session.on("transaction", read);
-        // Rows that arrive later (the project's files) refresh an open list.
+        // Rows that arrive later (the project's files, session skills) refresh an open list.
         effect(() => {
           options.files?.();
+          options.skills?.();
           options.members?.();
           untracked(() => {
             if (menu()) read();

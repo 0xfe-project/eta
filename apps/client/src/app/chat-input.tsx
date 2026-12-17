@@ -1,5 +1,6 @@
 import type {
   AttachmentView,
+  ConversationResults,
   MemberView,
   MessageView,
   ProjectResults,
@@ -7,7 +8,7 @@ import type {
 } from "@eta/client-contracts";
 import type { DocNode } from "@eta/client-contracts/composer-doc";
 import type { PasteRange } from "@eta/client-contracts/composer-draft";
-import type { MenuItem } from "@eta/client-contracts/composer-menu";
+import type { MenuItem, MenuSkill } from "@eta/client-contracts/composer-menu";
 import type {
   ComposerTarget,
   StickyTarget,
@@ -140,8 +141,27 @@ export function createChatInput(options: ChatInputOptions) {
       });
   }
 
+  const skills = signal<MenuSkill[]>([]);
+  let skillsAsked = false;
+  function askSkills() {
+    if (skillsAsked) return;
+    skillsAsked = true;
+    void host
+      .call<ConversationResults["skills"]>(
+        "conversations",
+        "skills",
+        { conversationId },
+        { silent: true },
+      )
+      .then((result) => skills.set(result.skills))
+      .catch(() => {
+        skillsAsked = false;
+      });
+  }
+
   function describe(item: MenuItem) {
     if (item.kind === "task") return item.label;
+    if (item.kind === "skill") return item.description;
     if (item.kind === "file") return uiText("projectFile");
     return uiText(item.hint ? "memberWorking" : "askForAReply");
   }
@@ -188,6 +208,8 @@ export function createChatInput(options: ChatInputOptions) {
                 name: mentionLabel(member, members()),
               }))
           : undefined,
+        skills,
+        onSkills: askSkills,
         files,
         onFiles: askFiles,
         tasks: () => host.tasks(),
