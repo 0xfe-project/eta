@@ -11,21 +11,22 @@ test("configured channels keep one platform logo per account and their row contr
   });
   await app.press("id:next-settings-nav-channels");
   await app.waitFor("id:next-settings-channels");
-  for (const [index, id] of ["ch-1", ...CHANNEL_PLATFORMS].entries()) {
+  for (const id of ["ch-1", ...CHANNEL_PLATFORMS]) {
     const row = `id:next-channel-row-${id}`;
     const platform = id === "ch-1" ? "telegram" : id;
     const logo = `${row} >> id:next-settings-channel-logo-${platform}`;
     expect(app.count(logo)).toBe(1);
     const mark = app.layout(logo)!;
     expect(mark).toMatchObject({ width: 24, height: 24 });
-    const label =
-      index === 0
-        ? "Partner Support and Customer Operations North America"
-        : `Custom account ${index}`;
-    const name = app.layout(`${row} >> text:${label}`)!;
-    expect(
-      Math.abs(mark.y + mark.height / 2 - name.y - name.height / 2),
-    ).toBeLessThanOrEqual(1);
+    const bounds = app.layout(row)!;
+    const toggle = app.layout(`${row} >> id:next-channel-toggle-${id}`)!;
+    const center = mark.y + mark.height / 2;
+    expect(Math.abs(center - bounds.y - bounds.height / 2)).toBeLessThanOrEqual(
+      1,
+    );
+    expect(Math.abs(center - toggle.y - toggle.height / 2)).toBeLessThanOrEqual(
+      1,
+    );
     for (const action of ["toggle", "edit", "delete"]) {
       expect(app.shows(`${row} >> id:next-channel-${action}-${id}`)).toBe(true);
     }
@@ -45,7 +46,7 @@ test("long channel names stay between the logo and controls on a phone", async (
   )!;
   const toggle = app.layout("id:next-channel-toggle-ch-1")!;
   expect(
-    Math.abs(logo.y + logo.height / 2 - name.y - name.height / 2),
+    Math.abs(logo.y + logo.height / 2 - toggle.y - toggle.height / 2),
   ).toBeLessThanOrEqual(1);
   expect(logo.x + logo.width).toBeLessThan(name.x);
   expect(name.x + name.width).toBeLessThan(toggle.x);

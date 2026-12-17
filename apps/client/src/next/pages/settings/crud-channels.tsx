@@ -424,78 +424,77 @@ export function ChannelsSection() {
                   </View>
                 }
               >
-                <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                  <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
-                    <View style={{ ...row, gap: space[8], maxWidth: "100%" }}>
-                      <If
-                        when={PLATFORM_LOGO_SOURCES[ch().platform]}
-                        else={
-                          <KubaiIcon
-                            name="chat"
-                            size={avatar.md}
-                            tone="muted"
-                          />
-                        }
-                      >
-                        {(src) => (
-                          <Image
-                            testID={`next-settings-channel-logo-${ch().platform}`}
-                            src={src()}
-                            fadeDuration={0}
-                            style={{
-                              width: avatar.md,
-                              height: avatar.md,
-                              flexShrink: 0,
-                            }}
-                          />
-                        )}
-                      </If>
-                      <NextText
-                        variant="body"
-                        weight={weight.medium}
+                <View style={{ ...row, flex: 1, minWidth: 0, gap: space[8] }}>
+                  <If
+                    when={PLATFORM_LOGO_SOURCES[ch().platform]}
+                    else={
+                      <KubaiIcon name="chat" size={avatar.md} tone="muted" />
+                    }
+                  >
+                    {(src) => (
+                      <Image
+                        testID={`next-settings-channel-logo-${ch().platform}`}
+                        src={src()}
+                        fadeDuration={0}
                         style={{
-                          flexShrink: 1,
-                          minWidth: 0,
-                          paddingRight: space[4],
+                          width: avatar.md,
+                          height: avatar.md,
+                          flexShrink: 0,
+                        }}
+                      />
+                    )}
+                  </If>
+                  <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                    <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
+                      <View
+                        style={{
+                          ...row,
+                          minHeight: avatar.md,
+                          maxWidth: "100%",
                         }}
                       >
-                        {ch().name}
-                      </NextText>
+                        <NextText
+                          variant="body"
+                          weight={weight.medium}
+                          style={{
+                            flexShrink: 1,
+                            minWidth: 0,
+                            paddingRight: space[4],
+                          }}
+                        >
+                          {ch().name}
+                        </NextText>
+                      </View>
+                      <SetPill
+                        label={uiText(statusLabel[ch().status])}
+                        tone={statusTone(ch().status)}
+                      />
                     </View>
-                    <SetPill
-                      label={uiText(statusLabel[ch().status])}
-                      tone={statusTone(ch().status)}
-                    />
+                    <NextText variant="small" tone="muted" lines={2}>
+                      {(() => {
+                        const target = ch().target;
+                        const targetName =
+                          target.kind === "group" ? target.name : "Captain";
+                        const allowText = ch().allowedSenders.length
+                          ? ch().allowedSenders.join(", ")
+                          : lang() === "zh"
+                            ? "未设白名单"
+                            : "No allowlist";
+                        return [
+                          platformName(
+                            ch().platform,
+                            descriptorOf(ch().platform),
+                          ),
+                          ch().accountId,
+                          targetName,
+                          allowText,
+                          ch().lastError ? `⚠ ${ch().lastError}` : undefined,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ");
+                      })()}
+                    </NextText>
                   </View>
-                  <NextText
-                    variant="small"
-                    tone="muted"
-                    lines={2}
-                    style={{ paddingLeft: avatar.md + space[8] }}
-                  >
-                    {(() => {
-                      const target = ch().target;
-                      const targetName =
-                        target.kind === "group" ? target.name : "Captain";
-                      const allowText = ch().allowedSenders.length
-                        ? ch().allowedSenders.join(", ")
-                        : lang() === "zh"
-                          ? "未设白名单"
-                          : "No allowlist";
-                      return [
-                        platformName(
-                          ch().platform,
-                          descriptorOf(ch().platform),
-                        ),
-                        ch().accountId,
-                        targetName,
-                        allowText,
-                        ch().lastError ? `⚠ ${ch().lastError}` : undefined,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ");
-                    })()}
-                  </NextText>
                 </View>
               </SetRow>
             )}
