@@ -1011,7 +1011,8 @@ export class ChannelService {
       }
       if (message.kind === "callback") {
         await this.#pressed(reader, session, record, message);
-        this.#store.setCursor(reader.id, message.cursor);
+        if (!reader.abort.signal.aborted)
+          this.#store.setCursor(reader.id, message.cursor);
         continue;
       }
       // A menu command the platform wants answered: only a sender let in is, in the channel's language.
@@ -1022,7 +1023,8 @@ export class ChannelService {
         );
       if (message.command !== undefined) {
         await this.#command(reader, session, record, message);
-        this.#store.setCursor(reader.id, message.cursor);
+        if (!reader.abort.signal.aborted)
+          this.#store.setCursor(reader.id, message.cursor);
         continue;
       }
       const conversationId = await this.#conversationOf(record.target);
@@ -1077,7 +1079,8 @@ export class ChannelService {
         },
       },
     });
-    this.#store.recordMessage(reader.id, message.cursor);
+    if (!reader.abort.signal.aborted)
+      this.#store.recordMessage(reader.id, message.cursor);
   }
 
   /** The bot's command menu for a channel: the built-in commands, then one for each member of its group that fits. */

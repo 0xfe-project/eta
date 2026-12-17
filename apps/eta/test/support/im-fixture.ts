@@ -1,32 +1,47 @@
 import type { ServerWebSocket } from "bun";
 import { Buffer } from "node:buffer";
 import { createHmac, generateKeyPairSync, sign } from "node:crypto";
-const tenant = "22222222-2222-2222-2222-222222222222";
-const app = "11111111-1111-1111-1111-111111111111";
-const corp = "dingcorp1";
-const bot = "dingapp1";
 const room = "!one:example.org";
-const self = "@bot:example.org";
 const person = "@alice:example.org";
 const serviceUrl = "https://smba.trafficmanager.net/amer/";
-const lineBot = `U${"a".repeat(32)}`;
-const lineUser = `U${"b".repeat(32)}`;
-const phone = "15550000000";
 export const accounts = {
-  dingtalk: [`${bot}:${corp}`, "staff123"],
-  matrix: [self, person],
-  line: [lineBot, lineUser],
-  whatsapp: ["12345:67890", phone],
-  teams: [`${app}:${tenant}`, "29:person"],
+  dingtalk: ["dingapp1:dingcorp1", "staff123"],
+  matrix: ["@bot:example.org", person],
+  line: [`U${"a".repeat(32)}`, `U${"b".repeat(32)}`],
+  whatsapp: ["12345:67890", "15550000000"],
+  teams: [
+    "11111111-1111-1111-1111-111111111111:22222222-2222-2222-2222-222222222222",
+    "29:person",
+  ],
 } as const;
 export type Platform = keyof typeof accounts;
+const otherAccounts = {
+  dingtalk: ["dingapp2:dingcorp2", "staff456"],
+  matrix: ["@second:example.org", person],
+  line: [`U${"d".repeat(32)}`, `U${"e".repeat(32)}`],
+  whatsapp: ["23456:78901", "15550000001"],
+  teams: [
+    "33333333-3333-3333-3333-333333333333:44444444-4444-4444-4444-444444444444",
+    "29:another",
+  ],
+} as const;
+// Microsoft's discovery endpoint and signing key are common to all tenants.
+const { publicKey, privateKey } = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+});
 const json = Response.json;
 const b64 = (value: unknown) =>
   Buffer.from(JSON.stringify(value)).toString("base64url");
-export function imFixture(callback: string) {
-  const { publicKey, privateKey } = generateKeyPairSync("rsa", {
-    modulusLength: 2048,
-  });
+export function imFixture(callback: string, second = false) {
+  const ids = second ? otherAccounts : accounts;
+  const token = second ? "fixture-token-b" : "fixture-token";
+  const signingSecret = second ? "fixture-secret-b" : "fixture-secret";
+  const [app, tenant] = ids.teams[0].split(":");
+  const [bot, corp] = ids.dingtalk[0].split(":");
+  const self = ids.matrix[0];
+  const lineBot = ids.line[0];
+  const [waba, number] = ids.whatsapp[0].split(":");
+  const phone = ids.whatsapp[1];
   const issuer = "https://api.botframework.com";
   const metadata = "https://login.botframework.com/v1/.well-known/keys";
   const sent: {
@@ -43,7 +58,13 @@ export function imFixture(callback: string) {
   const events: unknown[] = [];
   const otherEvents: unknown[] = [];
   const otherRoom = "!two:example.org";
-  const flags = { encrypted: false, extra: false, direct: true, bad: false };
+  const flags = {
+    encrypted: false,
+    extra: false,
+    direct: true,
+    bad: false,
+    offline: false,
+  };
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -64,15 +85,16 @@ export function imFixture(callback: string) {
       const path = decodeURIComponent(url.pathname);
       if (flags.bad) return json({ error: "fixture-denied" }, { status: 401 });
       if (path.endsWith("/oauth2/accessToken"))
-        return json({ accessToken: "access", expireIn: 7200 });
+        return json({ accessToken: token, expireIn: 7200 });
       if (path.endsWith("/connections/open"))
         return json({
           endpoint: "wss://wss-open-connection.dingtalk.com/connect",
-          ticket: "test",
+          ticket: token,
         });
       if (path.endsWith("/whoami")) return json({ user_id: self });
       if (path.endsWith("/sync")) {
         since.push(url.searchParams.get("since") ?? "");
+        if (flags.offline) return json({}, { status: 503 });
         return json({
           next_batch: `s${++sync}`,
           rooms: {
@@ -95,7 +117,7 @@ export function imFixture(callback: string) {
           ...[
             self,
             path.includes(otherRoom) ? "@other:example.org" : person,
-            ...(flags.extra ? ["@other:example.org"] : []),
+            ...(flags.extra ? ["@third:example.org"] : []),
           ].map((state_key) => ({
             type: "m.room.member",
             state_key,
@@ -107,12 +129,12 @@ export function imFixture(callback: string) {
         ]);
       if (path === "/v2/bot/info")
         return json({ userId: lineBot, displayName: "bot" });
-      if (path.endsWith("/12345/phone_numbers"))
+      if (path.endsWith(`/${waba}/phone_numbers`))
         return json({
-          data: [{ id: "67890", display_phone_number: "+15551111111" }],
+          data: [{ id: number, display_phone_number: "+15551111111" }],
         });
       if (path.endsWith("/token"))
-        return json({ access_token: "access", expires_in: 3600 });
+        return json({ access_token: token, expires_in: 3600 });
       if (path.endsWith("/openidconfiguration"))
         return json({ jwks_uri: metadata, issuer });
       if (path.endsWith("/keys"))
@@ -126,6 +148,13 @@ export function imFixture(callback: string) {
           ],
         });
       const body = JSON.parse((await req.text()) || "{}");
+      if (
+        path.endsWith("/oToMessages/batchSend")
+          ? req.headers.get("x-acs-dingtalk-access-token") !== token ||
+            body.robotCode !== bot
+          : req.headers.get("authorization") !== `Bearer ${token}`
+      )
+        return json({}, { status: 401 });
       if (path.endsWith("/oToMessages/batchSend")) {
         sent.push({
           path,
@@ -140,7 +169,7 @@ export function imFixture(callback: string) {
           path,
           platform: "matrix",
           text: body.body,
-          recipient: room,
+          recipient: path.split("/rooms/")[1]!.split("/")[0]!,
           ref: body["m.relates_to"]["m.in_reply_to"].event_id,
         });
         return json({ event_id: "$sent" });
@@ -154,7 +183,7 @@ export function imFixture(callback: string) {
         });
         return json({ sentMessages: [{ id: "sent" }] });
       }
-      if (path.endsWith("/67890/messages")) {
+      if (path.endsWith(`/${number}/messages`)) {
         sent.push({
           path,
           platform: "whatsapp",
@@ -183,11 +212,12 @@ export function imFixture(callback: string) {
     text: string,
     kind = "ok",
   ) {
-    const [account, peer] = accounts[platform];
+    const [account, peer] = ids[platform];
     const group = kind === "group";
     const wrong = kind === "wrong";
     const own = kind === "self";
     const denied = kind === "denied";
+    const secondRoom = denied || kind === "second";
     const now = Math.floor(Date.now() / 1000);
     if (platform === "dingtalk") {
       socket!.send(
@@ -213,18 +243,18 @@ export function imFixture(callback: string) {
       return 200;
     }
     if (platform === "matrix") {
-      (denied ? otherEvents : events).push({
+      (secondRoom ? otherEvents : events).push({
         type: "m.room.message",
-        room_id: wrong ? "!other" : denied ? otherRoom : room,
+        room_id: wrong ? "!other" : secondRoom ? otherRoom : room,
         event_id: id,
-        sender: own ? self : denied ? "@other:example.org" : peer,
+        sender: own ? self : secondRoom ? "@other:example.org" : peer,
         origin_server_ts: Date.now(),
         content: { msgtype: "m.text", body: text },
       });
       return 200;
     }
     const endpoint = `${callback}/im/${platform}/${account}`;
-    const secret = kind === "invalid" ? "bad" : "fixture-secret";
+    const secret = kind === "invalid" ? "bad" : signingSecret;
     if (platform === "line") {
       const body = JSON.stringify({
         destination: wrong ? peer : account,
@@ -262,13 +292,13 @@ export function imFixture(callback: string) {
         object: "whatsapp_business_account",
         entry: [
           {
-            id: kind === "tenant" ? "99999" : "12345",
+            id: kind === "tenant" ? "99999" : waba,
             changes: [
               {
                 field: "messages",
                 value: {
                   messaging_product: "whatsapp",
-                  metadata: { phone_number_id: wrong ? "00000" : "67890" },
+                  metadata: { phone_number_id: wrong ? "00000" : number },
                   contacts: [{ wa_id: from, profile: { name: "Alice" } }],
                   messages: [
                     {
@@ -337,6 +367,14 @@ export function imFixture(callback: string) {
   }
   return {
     server,
+    ids,
+    token,
+    credential: (platform: Platform) =>
+      platform === "line"
+        ? `${signingSecret}:${token}`
+        : platform === "whatsapp"
+          ? `${signingSecret}:fixture-verify:${token}`
+          : token,
     flags,
     emit,
     acks,

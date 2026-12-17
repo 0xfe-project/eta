@@ -181,14 +181,18 @@ export class ChannelStore {
   ): ChannelRecord | undefined {
     const current = this.get(id);
     if (current === undefined) return undefined;
-    // These readers keep processed event IDs (and Matrix sync position)
-    // for the same immutable account, including across re-enables and secret rotation.
-    const replayOnly = directPlatform(current.platform)?.keepCursor;
-    const forget =
-      !replayOnly &&
+    // An explicit enable skips the backlog but must not forget processed IDs.
+    const keep = directPlatform(current.platform)?.keepCursor;
+    let cursor = current.cursor;
+    if (patch.enabled && !current.enabled && keep === "recent" && cursor)
+      cursor = JSON.stringify({ recent: JSON.parse(cursor).recent });
+    else if (
+      !keep &&
       (patch.token !== undefined ||
         patch.baseUrl !== undefined ||
-        patch.enabled === true);
+        patch.enabled)
+    )
+      cursor = null;
     const target = patch.target ?? current.target;
     this.#db
       .query(
@@ -206,7 +210,7 @@ export class ChannelStore {
         (patch.mirror ?? current.mirror) ? 1 : 0,
         (patch.guilds ?? current.guilds) ? 1 : 0,
         (patch.enabled ?? current.enabled) ? 1 : 0,
-        forget ? null : current.cursor,
+        cursor,
         this.#now(),
         id,
       );

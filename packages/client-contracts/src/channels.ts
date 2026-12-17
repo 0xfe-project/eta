@@ -32,7 +32,7 @@ interface DirectFields {
   sender: RegExp;
   credential?: RegExp;
   maxText: number;
-  keepCursor?: boolean;
+  keepCursor?: true | "recent";
 }
 
 /** Built-in direct text channels with a public account id and one sealed credential. */
@@ -92,7 +92,7 @@ export const DIRECT_PLATFORMS = {
     maxText: 1500,
   },
   matrix: {
-    keepCursor: true,
+    keepCursor: "recent",
     name: "Matrix",
     accountLabel: "Matrix ID",
     secretLabel: "Access token",

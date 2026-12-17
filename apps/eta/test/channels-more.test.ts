@@ -1,16 +1,14 @@
 import type { ChannelView } from "@eta/client-contracts";
 import type { Platform } from "./support/im-fixture";
 import { Buffer } from "node:buffer";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import * as network from "../src/channels/direct-network";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
 import { accounts, imFixture } from "./support/im-fixture";
 import { world } from "./support/world";
 
-it("routes five private transports through the host and commits cursors across restart", async ({
-  onTestFinished,
-}) => {
+async function setup() {
   const port = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -20,14 +18,22 @@ it("routes five private transports through the host and commits cursors across r
   vi.stubEnv("ETA_CHANNEL_CALLBACK_PORT", String(port.port));
   await port.stop(true);
   const f = imFixture(callback);
-  const base = `127.0.0.1:${f.server.port}`;
+  const other = imFixture(callback, true);
+  const base = (second: boolean) =>
+    `127.0.0.1:${(second ? other : f).server.port}`;
   const spy = vi
     .spyOn(network, "connectDirect")
-    .mockImplementation(async () => new WebSocket(`ws://${base}/connect`));
+    .mockImplementation(
+      async (_, url) =>
+        new WebSocket(
+          `ws://${base(new URL(url).searchParams.get("ticket") === other.token)}/connect`,
+        ),
+    );
   onTestFinished(() => {
     spy.mockRestore();
     vi.unstubAllEnvs();
     void f.server.stop(true);
+    void other.server.stop(true);
   });
   const dataDir = await tempDir();
   let now = 100000;
@@ -42,13 +48,34 @@ it("routes five private transports through the host and commits cursors across r
         backoffBaseMs: 1,
         fetch: async (url, init) => {
           const path = new URL(url);
-          return fetch(`http://${base}${path.pathname}${path.search}`, {
+          // Select the account by the actual API credential, never the recipient or message text.
+          const headers = new Headers(init.headers);
+          const second =
+            headers.get("authorization") === `Bearer ${other.token}` ||
+            headers.get("x-acs-dingtalk-access-token") === other.token ||
+            (/\/(?:accessToken|open|token)$/.test(path.pathname) &&
+              typeof init.body === "string" &&
+              init.body.includes(other.token));
+          return fetch(`http://${base(second)}${path.pathname}${path.search}`, {
             ...init,
             body: init.body ?? null,
           });
         },
       },
     });
+  return {
+    f,
+    other,
+    callback,
+    start,
+    advance: () => {
+      now += 10000;
+    },
+  };
+}
+
+it("routes five private transports through the host and commits cursors across restart", async () => {
+  const { f, callback, start, advance } = await setup();
   const w = await start();
   const channels = w.host.product.channels;
   const target = { kind: "captain" } as const;
@@ -60,12 +87,7 @@ it("routes five private transports through the host and commits cursors across r
   const ids = new Map<Platform, string>();
   for (const platform of platforms) {
     const [accountId, sender] = accounts[platform];
-    const token =
-      platform === "line"
-        ? "fixture-secret:fixture-token"
-        : platform === "whatsapp"
-          ? "fixture-secret:fixture-verify:fixture-token"
-          : "fixture-token";
+    const token = f.credential(platform);
     const { channel } = (await w.client.call("channels", "add", {
       platform,
       accountId,
@@ -197,7 +219,7 @@ it("routes five private transports through the host and commits cursors across r
       .list()
       .some((row) => row.platform === "dingtalk" && row.status === "error");
   }, 3000);
-  now += 10000;
+  advance();
   await channels.tick();
   expect(f.connected()).toBe(true);
   await f.emit("dingtalk", "cmd", "/help");
@@ -253,7 +275,7 @@ it("routes five private transports through the host and commits cursors across r
   await expect(fetch(`${callback}/up`)).rejects.toThrow();
   f.flags.bad = true;
   for (const id of ids.values()) await readers.setEnabled(id, true);
-  now += 10000;
+  advance();
   await readers.tick();
   expect(
     readers
@@ -263,4 +285,270 @@ it("routes five private transports through the host and commits cursors across r
   ).toEqual([]);
   expect(JSON.stringify(readers.list())).not.toContain("fixture-");
   await readers.stop();
+}, 30000);
+
+it("skips Matrix backlog only on explicit re-enable and keeps processed IDs", async () => {
+  const { f, start, advance } = await setup();
+  const w = await start();
+  const channels = w.host.product.channels;
+  const { conversationId } = (await w.client.call("captain", "direct", {})) as {
+    conversationId: string;
+  };
+  const group = await w.group(
+    (await w.project()).id,
+    [(await w.agent("Ada")).id],
+    "After",
+  );
+  await w.watch(conversationId);
+  await w.watch(group.id);
+  const { channel } = (await w.client.call("channels", "add", {
+    platform: "matrix",
+    accountId: accounts.matrix[0],
+    name: "Matrix",
+    token: f.token,
+    allowedSenders: [accounts.matrix[1]],
+    target: { kind: "captain" },
+    enabled: true,
+  })) as { channel: ChannelView };
+  const channelId = channel.id;
+  const cursor = () =>
+    JSON.parse(
+      w.host.db
+        .query<{ cursor: string }, [string]>(
+          "SELECT cursor FROM channel WHERE id=?",
+        )
+        .get(channelId)!.cursor,
+    );
+  const rows = (id: string) =>
+    w
+      .rows(id)
+      .filter((r) => r.data.channel)
+      .map((r) => r.text.split("\n").at(-1));
+  const commands = () =>
+    f.sent.filter((r) => r.text.includes("/pending")).map((r) => r.ref);
+  await channels.tick();
+  await f.emit("matrix", "before", "/help");
+  await channels.tick();
+  expect(commands()).toEqual(["before"]);
+  const saved = cursor();
+  expect(saved.recent).toEqual(["before"]);
+  await w.client.call("channels", "setEnabled", { channelId, enabled: false });
+  await f.emit("matrix", "off-text", "while disabled");
+  await f.emit("matrix", "off-command", "/help");
+  await w.client.call("channels", "update", {
+    channelId,
+    target: { kind: "group", id: group.id },
+  });
+  const offset = f.since.length;
+  await w.client.call("channels", "setEnabled", { channelId, enabled: true });
+  await channels.tick();
+  const resumed = cursor();
+  for (const id of ["before", "new-command", "new-command"])
+    await f.emit("matrix", id, "/help");
+  for (let i = 0; i < 2; i++)
+    await f.emit("matrix", "new-text", "after enabling");
+  await channels.tick();
+  await until(() => rows(group.id).includes("after enabling"));
+  expect({
+    requests: f.since.slice(offset, offset + 2),
+    resumed,
+    captain: rows(conversationId),
+    group: rows(group.id),
+    commands: commands(),
+    stored: cursor(),
+  }).toEqual({
+    requests: ["", `s${offset + 1}`],
+    resumed: { since: `s${offset + 1}`, recent: saved.recent },
+    captain: [],
+    group: ["after enabling"],
+    commands: ["before", "new-command"],
+    stored: {
+      since: `s${offset + 2}`,
+      recent: ["before", "new-command", "new-text"],
+    },
+  });
+  const connected = cursor();
+  f.flags.offline = true;
+  await channels.tick();
+  expect(channels.list()[0]?.status).toBe("error");
+  expect(cursor()).toEqual(connected);
+  f.flags.offline = false;
+  advance();
+  await f.emit("matrix", "new-command", "/help");
+  await f.emit("matrix", "during-outage", "/help");
+  await channels.tick();
+  expect(f.since.at(-1)).toBe(connected.since);
+  expect(commands()).toEqual(["before", "new-command", "during-outage"]);
+});
+
+it("replies to the original Matrix room and event after interleaved messages", async () => {
+  const { f, start } = await setup();
+  const w = await start();
+  const channels = w.host.product.channels;
+  const target = { kind: "captain" } as const;
+  const { conversationId } = (await w.client.call("captain", "direct", {})) as {
+    conversationId: string;
+  };
+  await w.watch(conversationId);
+  const { channel } = (await w.client.call("channels", "add", {
+    platform: "matrix",
+    accountId: accounts.matrix[0],
+    name: "Rooms",
+    token: f.token,
+    allowedSenders: [accounts.matrix[1], "@other:example.org"],
+    target,
+    enabled: true,
+  })) as { channel: ChannelView };
+  await channels.tick();
+  for (const [id, kind] of [
+    ["a1", "ok"],
+    ["b1", "second"],
+    ["a2", "ok"],
+    ["b2", "second"],
+  ] as const) {
+    await f.emit("matrix", id, id, kind);
+    await channels.tick();
+  }
+  const rows = () => w.rows(conversationId).filter((r) => r.data.channel);
+  await until(() => rows().length === 4);
+  const reply = (id: string) => {
+    const row = rows().find((r) => r.text.endsWith(id))!;
+    const { senderId, chat } = row.data.channel as {
+      senderId: string;
+      chat: string;
+    };
+    return channels.reply(
+      target,
+      { channelId: channel.id, senderId, chat },
+      `answer-${id}`,
+    );
+  };
+  for (const id of ["b1", "a2", "a1", "b2"]) await reply(id);
+  for (const flag of ["extra", "direct", "encrypted"] as const) {
+    f.flags[flag] = !f.flags[flag];
+    await reply("b1");
+    f.flags[flag] = !f.flags[flag];
+  }
+  expect(
+    f.sent
+      .filter((r) => r.text.startsWith("answer-"))
+      .map((r) => [r.text, r.recipient, r.ref]),
+  ).toEqual([
+    ["answer-b1", "!two:example.org", "b1"],
+    ["answer-a2", "!one:example.org", "a2"],
+    ["answer-a1", "!one:example.org", "a1"],
+    ["answer-b2", "!two:example.org", "b2"],
+  ]);
+});
+
+it("isolates two accounts of each transport on one host, including after disabling one", async () => {
+  const { f, other, start } = await setup();
+  const w = await start();
+  const channels = w.host.product.channels;
+  const { conversationId } = (await w.client.call("captain", "direct", {})) as {
+    conversationId: string;
+  };
+  const group = await w.group(
+    (await w.project()).id,
+    [(await w.agent("Ada")).id],
+    "Second",
+  );
+  const sides = [
+    { fixture: f, id: conversationId, target: { kind: "captain" } },
+    { fixture: other, id: group.id, target: { kind: "group", id: group.id } },
+  ] as const;
+  const platforms = Object.keys(accounts) as Platform[];
+  const ids = new Map<string, string>();
+  for (const { fixture, id, target } of sides) {
+    await w.watch(id);
+    for (const platform of platforms) {
+      const [accountId, sender] = fixture.ids[platform];
+      const { channel } = (await w.client.call("channels", "add", {
+        platform,
+        accountId,
+        name: platform + target.kind,
+        token: fixture.credential(platform),
+        allowedSenders: [sender],
+        target,
+        enabled: true,
+      })) as { channel: ChannelView };
+      ids.set(accountId, channel.id);
+    }
+  }
+  await channels.tick();
+  expect(
+    channels
+      .list()
+      .filter((r) => r.status !== "connected")
+      .map((r) => [r.name, r.lastError]),
+  ).toEqual([]);
+  const rows = (id: string) => w.rows(id).filter((r) => r.data.channel);
+  const send = async (side: (typeof sides)[number], suffix: string) => {
+    const { fixture, target } = side;
+    for (const platform of platforms) {
+      await fixture.emit(
+        platform,
+        `text${suffix}`,
+        platform + target.kind + suffix,
+      );
+      await fixture.emit(platform, `help${suffix}`, "/help");
+    }
+    await until(() => fixture.acks.includes(`help${suffix}`), 3000);
+  };
+  const verify = async (side: (typeof sides)[number], suffix: string) => {
+    const { fixture, id, target } = side;
+    await until(() => rows(id).length >= (suffix ? 10 : 5), 3000);
+    expect(rows(id)).toHaveLength(suffix ? 10 : 5);
+    for (const platform of platforms) {
+      const [accountId, senderId] = fixture.ids[platform];
+      const channelId = ids.get(accountId)!;
+      const row = rows(id).find((r) =>
+        r.text.endsWith(platform + target.kind + suffix),
+      )!;
+      expect(row.data.channel).toMatchObject({ channelId, senderId, platform });
+      const { chat } = row.data.channel as { chat: string };
+      const answer = `answer-${target.kind}${suffix}`;
+      await channels.reply(target, { channelId, senderId, chat }, answer);
+      const replies = fixture.sent.filter(
+        (r) =>
+          r.platform === platform &&
+          (r.text.includes("/pending") || r.text.startsWith("answer-")),
+      );
+      expect(replies).toHaveLength(suffix ? 4 : 2);
+      const recipient =
+        platform === "matrix"
+          ? "!one:example.org"
+          : platform === "teams"
+            ? "dm"
+            : senderId;
+      expect(replies.at(-2)?.text).toContain(platform + target.kind);
+      expect(replies.slice(-2).map((r) => [r.text, r.recipient])).toEqual([
+        [expect.stringContaining("/pending"), recipient],
+        [answer, recipient],
+      ]);
+      if (["matrix", "teams", "whatsapp"].includes(platform))
+        expect(replies.slice(-2).map((r) => r.ref)).toEqual([
+          `help${suffix}`,
+          `text${suffix}`,
+        ]);
+    }
+  };
+  for (const side of sides) await send(side, "");
+  await channels.tick();
+  for (const side of sides) await verify(side, "");
+  const count = f.sent.length;
+  for (const platform of platforms)
+    await channels.setEnabled(ids.get(f.ids[platform][0])!, false);
+  await until(() => !f.connected(), 3000);
+  for (const platform of ["line", "whatsapp", "teams"] as const)
+    expect(await f.emit(platform, "late", "/help")).toBe(404);
+  await f.emit("matrix", "late", "/help");
+  await send(sides[1], "-again");
+  await channels.tick();
+  await verify(sides[1], "-again");
+  expect(rows(conversationId)).toHaveLength(5);
+  expect(f.sent).toHaveLength(count);
+  expect(channels.list().filter((r) => r.status === "connected")).toHaveLength(
+    5,
+  );
 }, 30000);

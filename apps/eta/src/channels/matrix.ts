@@ -17,7 +17,7 @@ interface Sync {
   };
 }
 interface Cursor {
-  since: string;
+  since?: string;
   recent: string[];
 }
 const encrypted =
@@ -131,16 +131,22 @@ export async function openMatrix(input: DirectInput): Promise<ChannelSession> {
       )
     );
   }
+  async function baseline() {
+    return JSON.stringify({
+      since: (await sync()).next_batch,
+      recent: saved?.recent ?? [],
+    });
+  }
   return {
     ...inbox.session,
     ...inbox.routed,
     close,
-    async baseline() {
-      return JSON.stringify({ since: (await sync()).next_batch, recent: [] });
-    },
+    baseline,
     async poll(cursor) {
       if (failure) throw failure;
       const { since, recent }: Cursor = JSON.parse(cursor);
+      // After re-enabling, commit a fresh position before reading new messages.
+      if (!since) return { events: [], cursor: await baseline() };
       const batch = await sync(since);
       let warning: string | undefined;
       for (const [room, update] of Object.entries(batch.rooms?.join ?? {})) {
