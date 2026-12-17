@@ -66,9 +66,9 @@ export async function openWeCom(
           pending.delete(id);
         }
       }
-      stream.connect((sender, _id, route) => {
+      stream.connect((sender, id, route) => {
         async function post(body: object) {
-          if (Date.now() < route.expires!)
+          if (id && Date.now() < route.expires!)
             await request("aibot_respond_msg", body, route.thread);
           else await request("aibot_send_msg", { chatid: sender, ...body });
         }

@@ -229,12 +229,15 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
           }
           if (msg.body?.template_card)
             choice = msg.body.template_card.button_list[0].key;
-          if (msg.cmd === "aibot_respond_msg") {
+          if (msg.cmd === "aibot_respond_msg" || msg.cmd === "aibot_send_msg") {
             sent.push({
               account: ws.data,
               to: senderId,
               text: msg.body.markdown?.content ?? msg.body.msgtype,
-              ref: msg.headers.req_id,
+              ref:
+                msg.cmd === "aibot_send_msg"
+                  ? msg.body.chatid
+                  : msg.headers.req_id,
             });
             send(ws, { headers: msg.headers, errcode: 0 });
           }
@@ -316,6 +319,18 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
       "connected",
       "connected",
     ]);
+    if (platform === "slack") {
+      expect(
+        (
+          await channels.push(
+            target,
+            { channelId: ids.get(accounts[0]!)!, senderId },
+            "initial",
+          )
+        ).sent,
+      ).toBe(true);
+      expect(sent.at(-1)?.to).toBe(senderId);
+    }
     if (accepted) expect(accepted).toHaveBeenCalledTimes(2);
     const sends = accepted?.mock.contexts.map((client) => {
       if (client instanceof QQSocket)
@@ -724,6 +739,16 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
       expect(sent.at(-1)?.seq).toBe(
         sent.filter((r) => r.account === other && r.ref === "same").length,
       );
+    expect(
+      (
+        await restored.push(
+          target,
+          { channelId: ids.get(other)!, senderId },
+          "push",
+        )
+      ).sent,
+    ).toBe(true);
+    expect(sent.at(-1)?.ref).toBe(platform === "wecom" ? senderId : undefined);
     await restored.stop();
   });
 }

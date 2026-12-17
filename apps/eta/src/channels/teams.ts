@@ -1,7 +1,7 @@
 import type { DirectInput } from "./direct";
 import type { directInbox } from "./direct-inbox";
 import { Buffer } from "node:buffer";
-import { createPublicKey, verify } from "node:crypto";
+import { createHash, createPublicKey, verify } from "node:crypto";
 import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { ChannelAuthError } from "./adapter";
 import { media } from "./direct-files";
@@ -64,7 +64,7 @@ export async function teamsEndpoint(
     return keys;
   }
   inbox.connect((_sender, id, route) => {
-    const path = route.endpoint!;
+    const path = `${route.endpoint!}v3/conversations/${encodeURIComponent(route.room!)}/activities${id ? `/${encodeURIComponent(route.thread!)}` : ""}`;
     async function post(body: object) {
       const reply = await input.http(path, {
         method: "POST",
@@ -74,7 +74,7 @@ export async function teamsEndpoint(
         },
         body: JSON.stringify({
           type: "message",
-          replyToId: route.thread,
+          ...(id ? { replyToId: route.thread } : {}),
           ...body,
         }),
       });
@@ -209,12 +209,6 @@ export async function teamsEndpoint(
         inbox.press(sender, activity.value.eta, conversation.id);
         return new Response(null, { status: 200 });
       }
-      const path = `${url.replace(
-        /\/?$/,
-        "/",
-      )}v3/conversations/${encodeURIComponent(
-        conversation.id,
-      )}/activities/${encodeURIComponent(activity.id)}`;
       const files = (activity.attachments ?? [])
         .filter(
           (a: { contentType: string }) =>
@@ -250,11 +244,17 @@ export async function teamsEndpoint(
           },
         );
       inbox.receive(
-        JSON.stringify([conversation.id, activity.id]),
+        createHash("sha256")
+          .update(JSON.stringify([conversation.id, activity.id]))
+          .digest("hex"),
         sender,
         activity.text ?? "",
         activity.from.name,
-        { endpoint: path, thread: activity.id, room: conversation.id },
+        {
+          endpoint: url.endsWith("/") ? url : `${url}/`,
+          thread: activity.id,
+          room: conversation.id,
+        },
         files,
       );
     }

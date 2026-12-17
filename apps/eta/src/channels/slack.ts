@@ -38,7 +38,7 @@ interface SlackFrame {
 // Slack's WsClient acknowledges envelopes and dispatches sessions, but drops the
 // original event id, text and thread. Keep those only until message-created.
 export function slackEvents(
-  bot: Pick<SlackBot, "internal" | "config" | "selfId">,
+  bot: Pick<SlackBot, "internal" | "config" | "selfId" | "request">,
   account: string,
   input: DirectInput,
   press: Press,
@@ -226,6 +226,17 @@ export function slackEvents(
           });
         },
         async file(file, caption) {
+          const dm = channel.startsWith("D")
+            ? channel
+            : (
+                await bot.request<{ channel: { id: string } }>(
+                  "POST",
+                  "/conversations.open",
+                  { users: channel },
+                )
+              ).channel.id;
+          if (!/^D[A-Z0-9]+$/.test(dm))
+            throw new Error("Expected a private Slack channel");
           const data = await input.http(
             "https://slack.com/api/files.getUploadURLExternal",
             {
@@ -262,7 +273,7 @@ export function slackEvents(
               },
               body: JSON.stringify({
                 files: [{ id: upload.file_id, title: file.name }],
-                channel_id: channel,
+                channel_id: dm,
                 initial_comment: caption,
                 ...thread,
               }),

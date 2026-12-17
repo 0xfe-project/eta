@@ -306,7 +306,7 @@ export const whatsAppEndpoint: Endpoint = async (input, inbox, ctx, fail) => {
       messaging_product: "whatsapp",
       recipient_type: "individual",
       to: sender,
-      context: { message_id: id },
+      ...(id ? { context: { message_id: id } } : {}),
     } as const;
     return {
       available: () => Date.now() < route.expires!,

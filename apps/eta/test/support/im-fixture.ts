@@ -240,7 +240,7 @@ export function imFixture(callback: string, second = false) {
           platform: "matrix",
           text: body.body,
           recipient: path.split("/rooms/")[1]!.split("/")[0]!,
-          ref: body["m.relates_to"]["m.in_reply_to"].event_id,
+          ref: body["m.relates_to"]?.["m.in_reply_to"]?.event_id,
         });
         return json({ event_id: "$sent" });
       }
@@ -275,7 +275,7 @@ export function imFixture(callback: string, second = false) {
             body.image?.caption ??
             body.document.caption,
           recipient: body.to,
-          ref: body.context.message_id,
+          ref: body.context?.message_id,
         });
         return json({ messages: [{ id: "sent" }] });
       }

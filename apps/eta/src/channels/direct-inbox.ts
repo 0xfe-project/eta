@@ -111,8 +111,18 @@ export function directInbox(
     const route = history.get(key);
     if (!route) return;
     const context =
-      id === undefined && platform === "slack" ? { room: route.room! } : route;
-    const reply = bind(sender, key, context, () => save(sender));
+      id !== undefined
+        ? route
+        : platform === "slack"
+          ? { room: route.room! }
+          : platform === "whatsapp"
+            ? {
+                expires: Math.max(
+                  ...Array.from(history.values(), (r) => r.expires ?? 0),
+                ),
+              }
+            : route;
+    const reply = bind(sender, id ?? "", context, () => save(sender));
     if (reply.available()) return reply;
   }
   const queue: ChannelEvent[] = [];

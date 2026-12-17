@@ -136,6 +136,9 @@ export async function openMatrix(input: DirectInput): Promise<ChannelSession> {
   inbox.connect((sender, id, route) => {
     const room = route.room!;
     const path = encodeURIComponent(room);
+    const relation = id
+      ? { "m.relates_to": { "m.in_reply_to": { event_id: id } } }
+      : {};
     async function check() {
       if (!(await privateRoom(room, sender)))
         throw new ChannelSenderNotReachableError(
@@ -168,7 +171,7 @@ export async function openMatrix(input: DirectInput): Promise<ChannelSession> {
             body: text,
             format: "org.matrix.custom.html",
             formatted_body: html,
-            "m.relates_to": { "m.in_reply_to": { event_id: id } },
+            ...relation,
           },
         );
       },
@@ -195,7 +198,7 @@ export async function openMatrix(input: DirectInput): Promise<ChannelSession> {
             filename: file.name,
             url: uri,
             info: { mimetype: file.contentType, size: file.bytes.length },
-            "m.relates_to": { "m.in_reply_to": { event_id: id } },
+            ...relation,
           },
         );
       },

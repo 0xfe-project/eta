@@ -175,6 +175,7 @@ export function slackStream({
     bot,
     frame: slack.frame,
     bind: slack.bind,
+    push: (sender) => slack.bind(sender, "", { room: sender }),
     async lookup(sender) {
       const u = await bot.getUser(sender);
       return { name: u.nickname || u.name, avatar: u.avatar };

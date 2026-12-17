@@ -615,6 +615,12 @@ it("routes five private transports through the host and commits cursors across r
   expect(delivered()).toHaveLength(11);
   await f.emit("line", "renewed", "/pending");
   await channels.tick();
+  const teamsRef = (
+    rows().find((r) => r.text.includes("hello teams"))!.data.channel as {
+      chat: string;
+    }
+  ).chat;
+  expect(teamsRef).toMatch(/^[a-f0-9]{64}$/);
   const lastSync = f.since.length;
   w.client.close();
   await w.host.close();
@@ -653,7 +659,7 @@ it("routes five private transports through the host and commits cursors across r
       {
         channelId: ids.get(platform)!,
         senderId: accounts[platform][1],
-        chat: platform === "teams" ? JSON.stringify(["dm", "same"]) : "same",
+        chat: platform === "teams" ? teamsRef : "same",
       },
       text,
     );
@@ -662,6 +668,16 @@ it("routes five private transports through the host and commits cursors across r
       f.sent.some((r) => r.text === text && r.platform === platform),
       platform,
     ).toBe(platform !== "line");
+  }
+  for (const platform of platforms) {
+    const result = await readers.push(
+      target,
+      { channelId: ids.get(platform)!, senderId: accounts[platform][1] },
+      "proactive",
+    );
+    expect(result.sent, platform).toBe(true);
+    expect(f.sent.at(-1)).toMatchObject({ platform, text: "proactive" });
+    expect(f.sent.at(-1)?.ref).toBeUndefined();
   }
   for (const p of platforms) {
     await f.emit(p, "cmd", "/help");
