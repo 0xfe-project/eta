@@ -8,9 +8,8 @@
  * request until the test lets it go (a turn that is in flight while the test talks to it), and
  * `HANG` is a provider that says nothing until the run is aborted.
  */
-import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { KernelModels } from "@eta/core";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+import type { AssistantMessage, KernelModels } from "@eta/core";
+import { createAssistantMessageEventStream } from "@eta/core";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
 
 export const HANG = Symbol("hang");

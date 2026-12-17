@@ -7,7 +7,7 @@
  * account limit — ends the run immediately. A failed attempt is never
  * journaled, so it cannot leak into the context the next attempt sends.
  */
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage } from "@eta/core";
 import {
   DEFAULT_MAX_AGENT_RETRY_DELAY_MS,
   DEFAULT_RETRY_POLICY,

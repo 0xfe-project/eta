@@ -13,7 +13,7 @@
  * conversation has a way forward that does not need a person to push it, and
  * the only states that legitimately stop are auth and money (401/402).
  */
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage } from "../types/llm";
 
 /** The kinds of failure the system has a distinct answer for. */
 export type FailureCode =
@@ -119,7 +119,7 @@ export const MAX_PROVIDER_MESSAGE_CHARS = 2_000;
 export function httpStatusOf(text: string): number | undefined {
   const leading = /^(?:[^:(){}]*?\s)?\((\d{3})\)/.exec(text);
   if (leading !== null) return Number(leading[1]);
-  const colon = /^(\d{3})\s*:/.exec(text);
+  const colon = /^(?:HTTP\s+)?(\d{3})\s*:/i.exec(text);
   if (colon !== null) return Number(colon[1]);
   const statusCode = /\b(\d{3})\s+status\s+code\b/i.exec(text);
   if (statusCode !== null) return Number(statusCode[1]);
@@ -143,7 +143,7 @@ export function providerMessageOf(
   }
   const stripped = text
     .replace(/^(?:[^:(){}]*?\s)?\((\d{3})\)\s*:?\s*/, "")
-    .replace(/^(\d{3})\s*:\s*/, "")
+    .replace(/^(?:HTTP\s+)?(\d{3})\s*:\s*/i, "")
     .trim();
   const rest = stripped === "" || stripped === String(status) ? "" : stripped;
   return rest === "" ? undefined : truncate(rest);

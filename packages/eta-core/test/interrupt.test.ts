@@ -8,8 +8,7 @@
  * [bad, good] means "the first attempt streams until stopped, the second is
  * clean".
  */
-import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { AgentMessage } from "../src/index";
+import type { AgentMessage, AssistantMessage } from "../src/index";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { describe, expect, it, vi } from "vitest";
 import { Kernel, kernelOn, Runner } from "../src/index";

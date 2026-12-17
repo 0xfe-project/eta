@@ -8,8 +8,7 @@
  * happy path proves little about machinery whose job is to survive the rest.
  */
 
-import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
-import type { KernelTool } from "@eta/core";
+import type { AssistantMessage, KernelTool, Usage } from "@eta/core";
 import type { GoalEntry } from "@eta/core/session";
 import type { UsageRow } from "@eta/core/storage";
 import type { FakeCompaction } from "@eta/core/testing";

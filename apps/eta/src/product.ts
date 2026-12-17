@@ -1,4 +1,3 @@
-import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 /**
  * The product: the stores, the engine, and the plugins that put them on the wire.
  *
@@ -15,6 +14,7 @@ import type {
   PrivateNetworkConfig,
   RoutinesStatus,
 } from "@eta/client-contracts";
+import type { AssistantMessage } from "@eta/core";
 import type { McpHostOptions } from "@eta/daemon";
 import type { Places } from "@eta/places";
 import type { AcpRuntimes } from "@eta/runtime-acp";
@@ -54,7 +54,6 @@ import { readFile } from "node:fs/promises";
 import { arch, homedir, hostname, platform, release } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import { WELL_KNOWN_HOST_PATH } from "@eta/client-contracts";
 import { kernelOn, thinkingLevelsFor } from "@eta/core";
 import { parseModelId, peerAddressOf, redactionMiddleware } from "@eta/server";
@@ -697,12 +696,8 @@ export function createProduct(options: {
   // the Usage page reads this table only, so nothing is counted twice there.
   // The server once it is up: prices, other machines and the runtimes read its models when asked.
   let running: AssembledServer | undefined;
-  const priceOf = catalogPrice(
-    (provider, model) =>
-      running?.models.getModel(provider, model) ??
-      (getBuiltinModels(provider as never) as Model<Api>[]).find(
-        (each) => each.id === model,
-      ),
+  const priceOf = catalogPrice((provider, model) =>
+    running?.models.getModel(provider, model),
   );
   const runUsage: RunUsageSink = (owner, reported) => {
     if (closed) return;

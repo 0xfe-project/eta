@@ -1,3 +1,4 @@
+import type { JsonValue } from "./json";
 /**
  * The session entry union — first-class types, no customType parasites.
  *
@@ -9,12 +10,7 @@
  * Leaf types only: storage, plugins, and the runner all share this vocabulary,
  * so nothing here may import upward.
  */
-import type {
-  AssistantMessage,
-  StopReason,
-  Usage,
-} from "@earendil-works/pi-ai";
-import type { JsonValue } from "./json";
+import type { AssistantMessage, StopReason, Usage } from "./llm";
 import type { AgentMessage } from "./messages";
 
 /** All first-class entry kinds. New kinds join this union explicitly. */

@@ -131,7 +131,9 @@ export function unsupportedReason(model: UnsupportedModel): string {
 }
 
 export function protocolName(kind: string): string {
-  return kind === "openai-responses" ? "Responses" : "Chat Completions";
+  if (kind === "openai-responses") return "Responses";
+  if (kind === "anthropic-messages") return "Anthropic Messages";
+  return "Chat Completions";
 }
 
 /** A context window the way a list reads it: 128K, 1M. */

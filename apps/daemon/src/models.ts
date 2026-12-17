@@ -11,19 +11,19 @@
  * it: the primary sends the definition of the model a session uses when it opens the session
  * (`catalog.add`), with nothing in it that reaches a provider.
  */
+import type { ModelSpec } from "@eta/client-contracts";
 import type {
   Api,
   AssistantMessage,
   AssistantMessageEvent,
   Context,
+  KernelModels,
   Model,
   SimpleStreamOptions,
-} from "@earendil-works/pi-ai";
-import type { ModelSpec } from "@eta/client-contracts";
-import type { KernelModels } from "@eta/core";
+} from "@eta/core";
 import type { Peer } from "./link/peer";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { LINK_LIMITS } from "@eta/client-contracts";
+import { createAssistantMessageEventStream } from "@eta/core";
 
 /** The models the daemon has been told about, by `provider:id`. */
 export class ModelCatalog {

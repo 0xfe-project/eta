@@ -1,3 +1,5 @@
+import type { KernelConfig } from "../types/config";
+import type { Emit } from "../types/events";
 /**
  * Runner — the pure turn loop (REFACTOR.md §2.4).
  *
@@ -19,9 +21,7 @@ import type {
   Tool as PiTool,
   SimpleStreamOptions,
   ToolCall,
-} from "@earendil-works/pi-ai";
-import type { KernelConfig } from "../types/config";
-import type { Emit } from "../types/events";
+} from "../types/llm";
 import type { AgentMessage, ThinkingLevel } from "../types/messages";
 import type { CompactionDriver } from "./compaction";
 import type { ConfigService } from "./config";
@@ -624,6 +624,8 @@ export class Runner {
               continue;
             break;
           }
+        } else if (assistant.stopReason === "length") {
+          await this.recordLengthTruncatedToolCalls(toolCalls);
         } else {
           allTerminate = await this.executeToolBatch(toolCalls, turn);
           if (!allTerminate) {
@@ -1055,6 +1057,42 @@ export class Runner {
       );
     }
     return allTerminate;
+  }
+
+  /**
+   * Return error results for unfinished tool calls when a response stopped on `length`
+   * (aligned with xsai stream-text semantics): avoids executing truncated arguments while
+   * keeping every tool_call paired with a tool_result in the transcript.
+   */
+  private async recordLengthTruncatedToolCalls(
+    calls: readonly ToolCall[],
+  ): Promise<void> {
+    const runId = this.currentRunId ?? "";
+    const turnId = this.currentTurnId ?? "";
+    const now = Date.now();
+    for (const call of calls) {
+      this.emit("tool:start", {
+        runId,
+        turnId,
+        toolCallId: call.id,
+        toolName: call.name,
+        args: call.arguments,
+      });
+      await this.recordToolResult(
+        call,
+        {
+          content: [
+            {
+              type: "text",
+              text: "The response reached the output token limit before the tool call was complete.",
+            },
+          ],
+          isError: true,
+        },
+        now,
+        false,
+      );
+    }
   }
 
   /** Emit the result event and put the tool result into the transcript. */

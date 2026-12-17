@@ -21,8 +21,7 @@
  * it is: the machine on the link must be the machine of the session's project, or of the task run
  * the session works for.
  */
-import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { KernelModels, KernelTool } from "@eta/core";
+import type { AssistantMessage, KernelModels, KernelTool } from "@eta/core";
 import type { SessionMeta } from "@eta/server";
 import type { ConversationStore } from "../conversations/store";
 import type { ProjectStore } from "../projects/store";

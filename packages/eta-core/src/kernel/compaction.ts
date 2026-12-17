@@ -1,3 +1,6 @@
+import type { CompactionSettings } from "../types/config";
+import type { Entry } from "../types/entries";
+import type { JsonValue } from "../types/json";
 /**
  * Compaction — the kernel's seam, and nothing else (REFACTOR.md §2.4, §3
  * ruling 4).
@@ -19,10 +22,7 @@ import type {
   Model,
   SimpleStreamOptions,
   Usage,
-} from "@earendil-works/pi-ai";
-import type { CompactionSettings } from "../types/config";
-import type { Entry } from "../types/entries";
-import type { JsonValue } from "../types/json";
+} from "../types/llm";
 import type { AgentMessage, ThinkingLevel } from "../types/messages";
 
 export type CompactionReason = "manual" | "threshold" | "overflow";

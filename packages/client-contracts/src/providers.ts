@@ -247,8 +247,7 @@ export const MODEL_SOURCES = {
     compat: GATEWAY_COMPAT,
     sessionHeader: "x-opencode-session",
   },
-  // Command Code's provider API: Chat Completions, Responses and Anthropic Messages behind one
-  // key. eta speaks the first two; its Claude models (Messages only) are listed as unsupported.
+  // Command Code's provider API: Chat Completions, Responses and Anthropic Messages behind one key.
   commandcode: {
     name: "Command Code",
     baseUrl: "https://api.commandcode.ai/provider/v1",
@@ -258,12 +257,17 @@ export const MODEL_SOURCES = {
     modelsDev: "commandcode",
     compat: GATEWAY_COMPAT,
   },
-  // Endpoints of the person's own, over Chat Completions or Responses.
+  // Endpoints of the person's own, over Chat Completions, Responses, or Anthropic Messages.
   "openai-compatible": { auth: "optional", models: "endpoint" },
   "openai-responses": {
     auth: "optional",
     models: "endpoint",
     api: "openai-responses",
+  },
+  "anthropic-messages": {
+    auth: "optional",
+    models: "endpoint",
+    api: "anthropic-messages",
   },
 } satisfies Record<string, ModelSource>;
 

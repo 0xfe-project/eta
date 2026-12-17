@@ -25,6 +25,11 @@ export type {
   RunDelegateContext,
 } from "./kernel/delegate";
 export {
+  AssistantMessageEventStream,
+  createAssistantMessageEventStream,
+  EventStream,
+} from "./kernel/event-stream";
+export {
   DEFAULT_MAX_INTERRUPTS,
   type GenerationInterrupt,
   type GenerationObserver,
@@ -55,6 +60,7 @@ export {
   type KernelOptions,
   sessionScope,
 } from "./kernel/kernel";
+export { isContextOverflow, isRecoverableLength } from "./kernel/overflow";
 export { PersonaService } from "./kernel/persona";
 export {
   askedThinking,

@@ -8,8 +8,13 @@
  * tail — with the compaction entry in the journal so a replay rebuilds it.
  */
 
-import type { AssistantMessage, Model, Usage } from "@earendil-works/pi-ai";
-import type { AgentMessage, CompactionSummarizer, Kernel } from "@eta/core";
+import type {
+  AgentMessage,
+  AssistantMessage,
+  CompactionSummarizer,
+  Kernel,
+  Usage,
+} from "@eta/core";
 import type { CompactionEntrySource } from "@eta/harness";
 import { DEFAULT_COMPACTION_SETTINGS, kernelOn, Runner } from "@eta/core";
 import { SessionLog } from "@eta/core/session";
@@ -68,11 +73,7 @@ function models(script: AssistantMessage[], summaries: string[]) {
   const summaryCalls: { systemPrompt?: string; messages: AgentMessage[] }[] =
     [];
   const conversation = fake.completeSimple.bind(fake);
-  fake.completeSimple = async (
-    model: Model<never>,
-    context: never,
-    options: never,
-  ) => {
+  fake.completeSimple = async (model, context, options) => {
     const messages = (
       context as { messages: { role: string; content: unknown }[] }
     ).messages;

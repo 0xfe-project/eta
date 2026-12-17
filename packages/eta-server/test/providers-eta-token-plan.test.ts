@@ -6,7 +6,7 @@
  * with the 401 body the real gateway sends, and `/chat/completions` streams. Nothing here reaches
  * eta.0xfe.tech or models.dev.
  */
-import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Context } from "@eta/core";
 import { MODEL_SOURCES } from "@eta/client-contracts";
 import { describe, expect, it } from "vitest";
 import { checkOf, listProviderModels } from "../src/providers/discovery";

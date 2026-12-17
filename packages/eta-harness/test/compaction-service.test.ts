@@ -9,9 +9,9 @@
  * overflow is recovered once per run, and a replacement context reaches the
  * journal so a replay rebuilds the same transcript.
  */
-import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type {
   AgentMessage,
+  AssistantMessage,
   CompactionRequest,
   CompactionSummarizer,
 } from "@eta/core";

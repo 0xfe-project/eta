@@ -7,7 +7,7 @@
  * correction adjusts rather than double-charges, and a failed generation is
  * never billed because it is never history.
  */
-import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Usage } from "@eta/core";
 import type { UsageRow } from "@eta/core/storage";
 import { kernelOn, Runner } from "@eta/core";
 import { SessionLog } from "@eta/core/session";

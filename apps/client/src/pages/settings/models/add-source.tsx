@@ -376,7 +376,11 @@ export function AddSource(props: {
                       >
                         <Each
                           of={
-                            ["openai-compatible", "openai-responses"] as const
+                            [
+                              "openai-compatible",
+                              "openai-responses",
+                              "anthropic-messages",
+                            ] as const
                           }
                         >
                           {(choice) => (

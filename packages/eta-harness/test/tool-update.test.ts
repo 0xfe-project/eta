@@ -7,8 +7,7 @@
  * only open while the call runs — a tool that keeps streaming after it settled
  * must not publish into a finished call (eta-agent's acceptingUpdates).
  */
-import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { KernelTool, ToolCallInfo } from "@eta/core";
+import type { AssistantMessage, KernelTool, ToolCallInfo } from "@eta/core";
 import { kernelOn, Runner } from "@eta/core";
 import { SessionLog } from "@eta/core/session";
 import { MemoryStorage } from "@eta/core/storage";

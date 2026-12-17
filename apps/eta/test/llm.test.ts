@@ -1,3 +1,4 @@
+import type { LlmAccounts, LlmModel, LlmQuota } from "@eta/client-contracts";
 /**
  * The LLM gateway in the real host, against a fake upstream: the gateway's models appear on the
  * wire and in the model layer, a generation through them streams and is billed, a client that
@@ -6,8 +7,7 @@
  * The gateway is the real CLIProxyAPI (a child process); only the provider it would call is
  * fake.
  */
-import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
-import type { LlmAccounts, LlmModel, LlmQuota } from "@eta/client-contracts";
+import type { AssistantMessage, Context } from "@eta/core";
 import { describe, expect, it } from "vitest";
 import { connect, until } from "./support/client";
 import { cpaExtraFor, fakeUpstream, MODEL } from "./support/fake-upstream";

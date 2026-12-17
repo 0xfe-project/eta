@@ -8,15 +8,15 @@
  * deltas, tool calls stream as JSON fragments, then `done` carries the settled
  * message. `chunkSize` controls how finely deltas are cut.
  */
+import type { KernelModels } from "../kernel/providers";
 import type {
   Api,
   AssistantMessage,
   Context,
   Model,
   SimpleStreamOptions,
-} from "@earendil-works/pi-ai";
-import type { KernelModels } from "../kernel/providers";
-import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+} from "../types/llm";
+import { AssistantMessageEventStream } from "../kernel/event-stream";
 
 export interface RecordedCall {
   model: Model<Api>;

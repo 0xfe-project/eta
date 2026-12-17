@@ -8,7 +8,7 @@
  * million tokens. It lives in the harness because the kernel counts no tokens:
  * core keeps the seam's types, and the runner asks a driver instead.
  */
-import type { Usage } from "@earendil-works/pi-ai";
+import type { Usage } from "@eta/core";
 import type { Entry } from "@eta/core/session";
 import { DEFAULT_COMPACTION_SETTINGS } from "@eta/core";
 import { assistantMessage } from "@eta/core/testing";

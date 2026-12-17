@@ -1,4 +1,4 @@
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage } from "../src/index";
 import type { KernelTool } from "../src/kernel/tools";
 import type { AgentMessage } from "../src/types/messages";
 import { assistantMessage, fakeModels } from "@eta/core/testing";

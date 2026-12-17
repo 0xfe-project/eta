@@ -5,7 +5,7 @@
  *
  * Source: pi packages/ai/src/utils/retry.ts (MIT, Mario Zechner).
  */
-import type { RetryPolicy } from "@earendil-works/pi-ai";
+import type { RetryPolicy } from "../types/llm";
 
 /** Published RetryPolicy lacks `maxAgentDelayMs` (present in upstream git). */
 export type AgentRetryPolicy = RetryPolicy & { maxAgentDelayMs?: number };

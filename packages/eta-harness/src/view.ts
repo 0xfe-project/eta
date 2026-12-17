@@ -29,6 +29,7 @@ import type {
   GoalState,
   KernelConfig,
   StoredTask,
+  Usage,
 } from "@eta/core";
 import type { Entry } from "@eta/core/session";
 import type { Context } from "cordis";
@@ -361,7 +362,7 @@ export interface ViewSources {
   /** The branch tip, and how many compactions are behind it. */
   branch: () => { tipId: string | null; compactionEpoch: number };
   /** The session totals, mirrored by the journaling service. */
-  usage: () => import("@earendil-works/pi-ai").Usage;
+  usage: () => Usage;
   /** The goal, when there is one. */
   goal: () => GoalState | undefined;
   tasks: () => StoredTask[];

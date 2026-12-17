@@ -21,12 +21,15 @@
  * that the floor is a floor and not a session host with plugins bolted on.
  */
 
-import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type {
   MountedPlugin,
   PrivateNetworkConfig,
 } from "@eta/client-contracts";
-import type { CompactionSummarizer, KernelModels } from "@eta/core";
+import type {
+  AssistantMessage,
+  CompactionSummarizer,
+  KernelModels,
+} from "@eta/core";
 import type { MemorySessionKind } from "@eta/harness";
 import type { ProvidersPluginOptions } from "./bundled/providers";
 import type { RemoteSessions } from "./bundled/sessions";

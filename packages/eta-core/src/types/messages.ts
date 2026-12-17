@@ -1,24 +1,49 @@
 /**
  * Message vocabulary.
  *
- * AgentMessage = pi-ai's LLM Message union, extensible by declaration merging
- * (same shape as eta-agent's types.ts — port of the fork, minus nothing).
+ * AgentMessage = eta's LLM Message union, extensible by declaration merging.
  */
-import type { Message } from "@earendil-works/pi-ai";
+import type { Message } from "./llm";
 
 export type {
   Api,
   AssistantMessage,
   AssistantMessageEvent,
+  AssistantMessageEventStreamLike,
+  CacheRetention,
+  Context,
+  FetchFunction,
   ImageContent,
+  KnownApi,
   Message,
   Model,
+  ModelCompat,
+  ModelCost,
+  Models,
+  ModelsRefreshOptions,
+  ModelsRefreshResult,
+  ModelThinkingLevel,
+  MutableModels,
+  Provider,
+  ProviderHeaders,
+  ProviderId,
+  ProviderStreams,
+  ProviderThinkingLevel,
+  RetryPolicy,
+  SimpleStreamOptions,
   StopReason,
+  StreamOptions,
   TextContent,
+  ThinkingBudgets,
+  ThinkingContent,
+  ThinkingLevelMap,
   Tool,
   ToolCall,
+  ToolChoice,
+  ToolResultMessage,
   Usage,
-} from "@earendil-works/pi-ai";
+  UserMessage,
+} from "./llm";
 
 /** Model thinking-level knob, mirrored from the fork. */
 export type ThinkingLevel =
