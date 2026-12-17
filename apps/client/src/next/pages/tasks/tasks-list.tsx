@@ -1,4 +1,4 @@
-import type { BoardTaskStatus } from "@eta/client-contracts";
+import type { BoardTaskStatus, BoardTaskView } from "@eta/client-contracts";
 import type { LoadState } from "../../../services/load-status";
 import type { TaskDisplayProps, TaskGroup } from "../../../shared/task-facts";
 import { View } from "nsh";
@@ -7,8 +7,11 @@ import { useHost } from "../../../services/host";
 import { taskExecutorId } from "../../../shared/chat-helpers";
 import {
   formatTaskUsage,
+  stepOf,
   taskCompactTime,
   taskRunTag,
+  taskUsageBrief,
+  taskUsageHintLines,
   taskWaitingLabel,
 } from "../../../shared/task-facts";
 import {
@@ -22,6 +25,7 @@ import { avatar, border, radius, space, weight } from "../../../shared/tokens";
 import {
   KubaiIcon,
   NextEmptyState,
+  nextLinesTooltip,
   NextListSkeleton,
   NextScroll,
   NextText,
@@ -38,6 +42,8 @@ const ownerColWidth = 76;
 const timeColWidth = 40;
 // design-value: concept v73 group add icon-btn is 22px
 const smallIconBtnSize = 22;
+// How far a subtask's row sits in under its parent's group.
+const subtaskIndent = 20;
 
 function RunTagBadge(props: { label: string; tone: "live" | "wait" | "err" }) {
   const c = colors();
@@ -71,6 +77,7 @@ function RunTagBadge(props: { label: string; tone: "live" | "wait" | "err" }) {
 
 export function NextTasksList(props: {
   groups: TaskGroup[];
+  allTasks: BoardTaskView[];
   foldedGroups: string[];
   onToggleFold: (key: string) => void;
   selectedTaskId: string;
@@ -78,6 +85,10 @@ export function NextTasksList(props: {
   showProps: TaskDisplayProps;
   load?: LoadState;
   hasAnyTasks?: boolean;
+  /** Shown in the empty state while a search hides every task. */
+  onClearSearch?: () => void;
+  /** Shown in the empty state while a filter hides every task. */
+  onClearFilters?: () => void;
   onCreateInGroup: (status?: BoardTaskStatus) => void;
 }) {
   const host = useHost();
@@ -109,7 +120,26 @@ export function NextTasksList(props: {
               icon: "tasks",
               title: text("nextNoTasks"),
               actions: props.hasAnyTasks
-                ? undefined
+                ? [
+                    ...(props.onClearSearch
+                      ? [
+                          {
+                            label: uiText("clearSearch"),
+                            icon: "close" as const,
+                            onPress: props.onClearSearch,
+                          },
+                        ]
+                      : []),
+                    ...(props.onClearFilters
+                      ? [
+                          {
+                            label: uiText("clearFilters"),
+                            icon: "close" as const,
+                            onPress: props.onClearFilters,
+                          },
+                        ]
+                      : []),
+                  ]
                 : [
                     {
                       label: text("nextNewTask"),
@@ -137,6 +167,7 @@ export function NextTasksList(props: {
                       justifyContent: "space-between",
                       height: groupHeadHeight,
                       paddingHorizontal: space[8],
+                      gap: space[8],
                     }}
                   >
                     <View
@@ -149,6 +180,7 @@ export function NextTasksList(props: {
                         ...row,
                         gap: space[8],
                         cursor: "pointer",
+                        minWidth: 0,
                       }}
                     >
                       <KubaiIcon
@@ -161,6 +193,7 @@ export function NextTasksList(props: {
                         variant="small"
                         tone="mutedInk"
                         weight={weight.strong}
+                        lines={1}
                       >
                         {grp().label}
                       </NextText>
@@ -169,22 +202,24 @@ export function NextTasksList(props: {
                       </NextText>
                     </View>
 
-                    <View
-                      role="button"
-                      accessibilityLabel={text("nextNewTask")}
-                      onPress={() => props.onCreateInGroup(grp().glyph)}
-                      hoverStyle={{ backgroundColor: c().selected }}
-                      focusVisibleStyle={focusRing(c())}
-                      style={{
-                        width: smallIconBtnSize,
-                        height: smallIconBtnSize,
-                        borderRadius: radius.md,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <KubaiIcon name="plus" sm />
+                    <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+                      <View
+                        role="button"
+                        accessibilityLabel={text("nextNewTask")}
+                        onPress={() => props.onCreateInGroup(grp().glyph)}
+                        hoverStyle={{ backgroundColor: c().selected }}
+                        focusVisibleStyle={focusRing(c())}
+                        style={{
+                          width: smallIconBtnSize,
+                          height: smallIconBtnSize,
+                          borderRadius: radius.md,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <KubaiIcon name="plus" sm />
+                      </View>
                     </View>
                   </View>
 
@@ -207,6 +242,9 @@ export function NextTasksList(props: {
                               ? (host.agent(execId())?.name ?? execId()!)
                               : text("nextUnassigned");
                           const run = () => taskRunTag(t());
+                          const inParentGroup = () =>
+                            grp().key.startsWith("p:") && !!t().parentId;
+                          const step = () => stepOf(t(), props.allTasks);
                           const wait = () => taskWaitingLabel(t());
                           const usage = () => formatTaskUsage(t());
                           const subLabel = () =>
@@ -229,7 +267,10 @@ export function NextTasksList(props: {
                               style={{
                                 ...row,
                                 height: taskRowHeight,
-                                paddingHorizontal: space[8],
+                                paddingLeft: inParentGroup()
+                                  ? space[8] + subtaskIndent
+                                  : space[8],
+                                paddingRight: space[8],
                                 gap: space[8],
                                 borderRadius: radius.lg,
                                 backgroundColor: active()
@@ -262,6 +303,29 @@ export function NextTasksList(props: {
                               >
                                 {t().title}
                               </NextText>
+
+                              {/* A subtask in its parent's group: its step, as the plan says it */}
+                              <If when={inParentGroup() && step()}>
+                                {(current) => (
+                                  <View
+                                    style={{
+                                      paddingVertical: space[1],
+                                      paddingHorizontal: space[8],
+                                      borderRadius: radius.md,
+                                      ...nextElevation(c()).surfaceStyle,
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    <NextText
+                                      variant="caption"
+                                      tone="mutedInk"
+                                      mono
+                                    >
+                                      {uiText("step", { value1: current() })}
+                                    </NextText>
+                                  </View>
+                                )}
+                              </If>
 
                               <View
                                 style={{
@@ -322,9 +386,23 @@ export function NextTasksList(props: {
                                 </If>
 
                                 <If when={props.showProps.usage && usage()}>
-                                  <NextText variant="caption" tone="faint" mono>
-                                    {usage()}
-                                  </NextText>
+                                  {(shown) => (
+                                    <View
+                                      tooltip={nextLinesTooltip(
+                                        taskUsageHintLines(
+                                          taskUsageBrief(t())?.brief,
+                                        ),
+                                      )}
+                                    >
+                                      <NextText
+                                        variant="caption"
+                                        tone="faint"
+                                        mono
+                                      >
+                                        {shown()}
+                                      </NextText>
+                                    </View>
+                                  )}
                                 </If>
 
                                 <View

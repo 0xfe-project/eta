@@ -25,6 +25,7 @@ import {
 import { EmptyState } from "../../components/empty-state";
 import { CloseButton } from "../../components/navigation-buttons";
 import { icon, space } from "../../components/tokens";
+import { navigationFill } from "../../desktop/material";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { taskNeedsAttention } from "../tasks/status";
@@ -145,7 +146,15 @@ export function ConversationPanel(props: {
   function PanelTabs() {
     return (
       <Compact>
-        <View style={{ ...grow, backgroundColor: c().surface }}>
+        <View
+          testID="conversation-panel"
+          style={{
+            ...grow,
+            backgroundColor: props.drawer
+              ? c().surface
+              : navigationFill(c().surface),
+          }}
+        >
           <View
             style={{
               ...row,

@@ -24,18 +24,18 @@ export function chatMaxWidth(
   }
 }
 
-export type UiVersion = "next" | "legacy";
+export type UiVersion = "colorful" | "minimalist";
 
 export type IconVariant = "colorful" | "duotone" | "mono";
 
 /**
- * Next UI (Colorful) is available across desktop, web, tablet, and phone viewports
- * whenever the user selects `"next"`.
+ * Colorful is available across desktop, web, tablet, and phone viewports
+ * whenever the user selects `"colorful"`.
  */
-export function isNextUiActive(params: {
+export function isColorfulUiActive(params: {
   layout: Layout;
   os: string;
   uiVersion: UiVersion;
 }): boolean {
-  return params.uiVersion === "next";
+  return params.uiVersion === "colorful";
 }

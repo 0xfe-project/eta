@@ -17,13 +17,16 @@ import {
   isExternalRuntime,
   keptLevel,
 } from "@eta/client-contracts";
-import { cleanup, effect, Picker, signal, View, windowSize } from "nsh";
+import { effect, Picker, signal, View, windowSize } from "nsh";
 import { Input } from "nsh/base";
+import { useQuery } from "tanstack-query-nsh";
+import { agentsApi } from "../../../api/domains/agents";
+import { useEtaQueryClientAccessor } from "../../../api/eta-query";
+import { useTransport } from "../../../api/transport";
 import { localizedText, uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import {
-  askRuntimes,
   externalModelPickerState,
   externalRuntimeInfo,
   LOGIN_COMMANDS,
@@ -124,6 +127,8 @@ export interface NextTemplateGalleryProps {
  */
 export function NextTemplateGallery(props: NextTemplateGalleryProps) {
   const host = useHost();
+  const transport = useTransport();
+  const queryClient = useEtaQueryClientAccessor();
   const c = colors();
   const fonts = Fonts();
   const type = textFaces();
@@ -245,11 +250,7 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
   const pasteText = signal("");
   const pasteError = signal("");
 
-  const installedRuntimes = signal<AgentRuntimeInfo[] | null | undefined>(
-    undefined,
-  );
-  const probing = signal(false);
-  const probeError = signal<string | undefined>(undefined);
+  const manualProbing = signal(false);
 
   const configuredModels = () => {
     const fromProviders = (
@@ -373,48 +374,39 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
     }
   });
 
-  // Probe external agent runtimes cleanly when the target machine changes.
-  effect(() => {
-    const machine = effectiveMachineId() || null;
-    if (!host.can("agents.runtimes")) {
-      installedRuntimes.set([]);
-      return;
-    }
-    let current = true;
-    installedRuntimes.set(undefined);
-    probeError.set(undefined);
-    cleanup(() => {
-      current = false;
-    });
-    void askRuntimes(host, machine).then(
-      (list) => {
-        if (current) installedRuntimes.set(list);
-      },
-      (cause) => {
-        if (current) {
-          installedRuntimes.set(null);
-          probeError.set(problemText(cause));
-        }
-      },
-    );
-  });
+  const runtimesQuery = useQuery(() =>
+    agentsApi.queries.runtimes(transport, effectiveMachineId(), {
+      machines: machines(),
+    }),
+  );
+
+  const installedRuntimes = (): AgentRuntimeInfo[] | null | undefined => {
+    if (!host.can("agents.runtimes")) return [];
+    if (runtimesQuery.isError()) return null;
+    return runtimesQuery.data();
+  };
+
+  const probing = () =>
+    manualProbing() ||
+    (host.can("agents.runtimes") && runtimesQuery.isFetching());
+
+  const probeError = () =>
+    runtimesQuery.isError() ? problemText(runtimesQuery.error()) : undefined;
 
   async function reprobe() {
-    if (probing()) return;
-    const machine = effectiveMachineId() || null;
-    probing.set(true);
-    probeError.set(undefined);
+    if (probing() || !host.can("agents.runtimes")) return;
+    manualProbing.set(true);
     try {
-      const list = await askRuntimes(host, machine, true);
-      if ((effectiveMachineId() || null) === machine)
-        installedRuntimes.set(list);
-    } catch (cause) {
-      if ((effectiveMachineId() || null) === machine) {
-        installedRuntimes.set(null);
-        probeError.set(problemText(cause));
-      }
+      await agentsApi.reprobeRuntimes(
+        queryClient(),
+        transport,
+        effectiveMachineId(),
+        machines(),
+      );
+    } catch {
+      // Error state is reflected via runtimesQuery.isError() / probeError().
     } finally {
-      probing.set(false);
+      manualProbing.set(false);
     }
   }
 
@@ -505,7 +497,11 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
       return {
         value: rt,
         label: runtimeLabelFor(rt, installedRuntimes(), uiText("etaBuiltIn")),
-        badge: reason ? uiText(reasonText[reason]) : undefined,
+        badge: reason
+          ? uiText(reasonText[reason])
+          : installedRuntimes() === undefined && isExternalRuntime(rt)
+            ? uiText("checking")
+            : undefined,
         disabled: Boolean(reason) && runtime() !== rt,
       };
     });
@@ -1313,6 +1309,7 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                           label={localizedText("Runtime", "运行时")}
                           value={runtime()}
                           fullWidth
+                          freezeOrderWhileOpen
                           options={runtimeOptions()}
                           onChange={(next) => {
                             runtime.set(next);

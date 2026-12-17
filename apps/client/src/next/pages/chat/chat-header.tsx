@@ -54,6 +54,7 @@ export function NextChatHeader(props: {
   return (
     <View
       testID="next-chat-header"
+      desktop={{ windowDrag: true }}
       style={{
         ...row,
         justifyContent: "space-between",

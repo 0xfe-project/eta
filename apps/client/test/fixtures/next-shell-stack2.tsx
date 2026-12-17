@@ -64,7 +64,7 @@ function Fixture() {
   });
 
   const theme = signal<Theme>("light");
-  const uiVersion = signal<UiVersion>("next");
+  const uiVersion = signal<UiVersion>("colorful");
   const iconVariant = signal<IconVariant>("colorful");
   const notifEnabled = signal(true);
   const captainFail = signal(false);

@@ -279,7 +279,7 @@ export function Onboard(props: {
           <If when={step() === screenOf.appearance}>
             <AppearanceStep
               phone={props.phone}
-              uiVersion={props.uiVersion ?? "next"}
+              uiVersion={props.uiVersion ?? "colorful"}
               onUiVersion={(v) => props.onUiVersion?.(v)}
               theme={props.theme ?? "system"}
               onTheme={(t) => props.onTheme?.(t)}

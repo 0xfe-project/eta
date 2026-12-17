@@ -49,7 +49,7 @@ import { WorkspaceSkeleton } from "../../src/pages/connection";
 import { HostRestartScreen } from "../../src/pages/connection/host-restart";
 import { createHost, Host } from "../../src/services/host";
 import { createLocalFiles, LocalFiles } from "../../src/services/local-files";
-import { isNextUiActive } from "../../src/shared/appearance-types";
+import { isColorfulUiActive } from "../../src/shared/appearance-types";
 import { startProgress } from "../../src/shared/progress-store";
 import { showToast } from "../../src/shared/toast-store";
 
@@ -157,7 +157,7 @@ function Fixture() {
   const localFiles = createLocalFiles();
   const mockUpdate = createMockClientUpdate();
 
-  const uiVersion = signal<UiVersion>("next");
+  const uiVersion = signal<UiVersion>("colorful");
   const showsWorkspace = signal(false);
   const forcedConnect = signal(false);
   const compatibilityOpen = signal(false);
@@ -290,7 +290,7 @@ function Fixture() {
         ? ("tablet" as const)
         : ("desktop" as const);
   const nextUi = () =>
-    isNextUiActive({
+    isColorfulUiActive({
       layout: layout(),
       os: "macos",
       uiVersion: uiVersion(),
@@ -355,7 +355,7 @@ function Fixture() {
                         label="Toggle UI Version"
                         onPress={() =>
                           uiVersion.update((v) =>
-                            v === "next" ? "legacy" : "next",
+                            v === "colorful" ? "minimalist" : "colorful",
                           )
                         }
                       />
@@ -614,8 +614,8 @@ function Fixture() {
                       <Button
                         label="Schedule Host Upgrade Sequence"
                         onPress={() => {
-                          setTimeout(() => uiVersion.set("legacy"), 1000);
-                          setTimeout(() => uiVersion.set("next"), 2000);
+                          setTimeout(() => uiVersion.set("minimalist"), 1000);
+                          setTimeout(() => uiVersion.set("colorful"), 2000);
                           setTimeout(() => {
                             host.upgradeUnreachable.set(false);
                             const s: UpgradeStatusView = {

@@ -137,6 +137,22 @@ export function preferredMachineId(
   );
 }
 
+/**
+ * Normalizes a machine ID for runtime probing and caching:
+ * empty/null/undefined or the primary machine's ID all resolve to `null` (primary),
+ * so `"Default (Primary)"` (`""`) and the primary machine's explicit ID share the
+ * same cache key and never trigger a duplicate probe.
+ */
+export function normalizeRuntimeMachineId(
+  machineId: string | null | undefined,
+  machines?: readonly MachineView[],
+): string | null {
+  if (!machineId) return null;
+  const primaryId = machines?.find((item) => item.kind === "primary")?.id;
+  if (primaryId && machineId === primaryId) return null;
+  return machineId;
+}
+
 /** Reason a runtime ID cannot run on the probed machine, or undefined when available/unknown. */
 export function runtimeReasonOf(
   id: AgentRuntime,

@@ -5,6 +5,10 @@ import type {
 } from "@eta/client-contracts";
 import { effect, signal, View } from "nsh";
 import { Input } from "nsh/base";
+import {
+  createNextDescription,
+  NextDescriptionBox,
+} from "../../../app/task-description-input";
 import { useText } from "../../../i18n";
 import { agentAllowedInProject } from "../../../services/agent-machine";
 import { useHost } from "../../../services/host";
@@ -53,6 +57,8 @@ const inputFontSize = 13;
  */
 export function CreateTaskModal(props: {
   initialStatus?: BoardTaskStatus;
+  /** The title it starts with: the words a search found nothing for. */
+  initialTitle?: string;
   initialParentId?: string;
   initialConversationId?: string;
   initialDependsOn?: string[];
@@ -65,8 +71,7 @@ export function CreateTaskModal(props: {
   const fonts = Fonts();
   const text = useText();
 
-  const title = signal("");
-  const description = signal("");
+  const title = signal(props.initialTitle ?? "");
   const conversationId = signal(props.initialConversationId ?? "");
   const parentId = signal(props.initialParentId ?? "");
   const selectedAgent = signal("");
@@ -130,6 +135,13 @@ export function CreateTaskModal(props: {
     return id ? (host.agent(id)?.name ?? id) : text("nextUnassigned");
   };
 
+  // The description is a rich text: Markdown as you type, `@` an agent, a 20 000 cap.
+  const description = createNextDescription({
+    text: "",
+    agents: () => eligibleAgents().map((agent) => agent.id),
+    onSubmit: () => void submit(),
+  });
+
   // Query host for default workspace mode whenever parent or conversation changes
   effect(() => {
     const p = parentId() || undefined;
@@ -153,7 +165,10 @@ export function CreateTaskModal(props: {
     );
   }
 
-  const canSubmit = () => Boolean(title().trim() && executorId() && !saving());
+  const canSubmit = () =>
+    Boolean(
+      title().trim() && executorId() && !saving() && !description.tooLong(),
+    );
 
   async function submit() {
     const t = title().trim();
@@ -167,7 +182,7 @@ export function CreateTaskModal(props: {
         tasks: [
           {
             title: t,
-            description: description().trim(),
+            description: description.read(),
             assignee,
             ...(deps.length > 0 ? { dependsOn: deps } : {}),
             ...(workspaceMode() === "worktree" && baseBranch().trim()
@@ -276,34 +291,17 @@ export function CreateTaskModal(props: {
           />
         </View>
 
-        {/* Description */}
+        {/* Description: Markdown as you type, @ an agent, 20 000 cap */}
         <View style={{ gap: space[4] }}>
           <NextText variant="caption" tone="muted" weight={weight.medium}>
             {text("nextDescription")}
           </NextText>
-          <Input
+          <NextDescriptionBox
             testID="next-create-description"
-            accessibilityLabel={text("nextDescription")}
-            value={description()}
-            onChange={({ value }) => description.set(value)}
-            multiline
+            description={description}
+            label={text("nextDescription")}
             placeholder={text("nextTaskDescriptionPlaceholder")}
-            style={{
-              minHeight: descriptionMinHeight,
-              padding: space[12],
-              borderRadius: radius.md,
-              backgroundColor: nextElevation(c()).input,
-              ...(nextElevation(c()).isDark
-                ? {
-                    borderWidth: 1,
-                    borderColor: nextElevation(c()).cardBorder,
-                  }
-                : { boxShadow: [...shadowSet().btn] }),
-              fontFamily: fontFamily(fonts().interface, nextSansFont),
-              fontSize: inputFontSize,
-              color: c().ink,
-              placeholderColor: c().faint,
-            }}
+            minHeight={descriptionMinHeight}
           />
         </View>
 

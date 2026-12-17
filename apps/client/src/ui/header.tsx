@@ -5,6 +5,7 @@ import { View } from "nsh";
 import { pickerTarget } from "../components/element-picker";
 import { colors, row } from "../components/theme";
 import { control, icon, sizes, space, weight } from "../components/tokens";
+import { desktopWindow } from "../desktop/material";
 import { StatusDot } from "./badge";
 import { BackButton } from "./button";
 import { Label } from "./text";
@@ -68,6 +69,12 @@ export function Header(props: {
     <View
       {...picker}
       web={{ element: "header" }}
+      desktop={{
+        windowDrag:
+          desktopWindow && props.layout === "desktop" && !props.dialog
+            ? true
+            : undefined,
+      }}
       style={{
         ...row,
         flexShrink: 0,

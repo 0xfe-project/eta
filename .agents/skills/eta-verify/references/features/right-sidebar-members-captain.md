@@ -17,6 +17,7 @@ Open a conversation (`>= 1200px` inline rail, or click `next-chat-rail-toggle` b
 ## How to verify
 
 ```sh
+bun run --cwd apps/client test test/desktop-window.test.tsx
 bun run --cwd apps/client test test/next-members-tab.test.tsx
 bun run --cwd apps/client test test/next-captain-model.test.tsx
 ```
@@ -31,6 +32,7 @@ bun run --cwd apps/client test test/next-captain-model.test.tsx
 ## Gotchas
 
 - The chat page subscribes to `channels`. Rows and profiles use both channel ID and sender ID. Platform alone cannot distinguish two accounts.
+- On native desktop, toggle Window transparency. In both styles the inline right panel should match the left sidebar while the conversation stays opaque. Check the parent row for a solid fill if the right side looks flat. Overlay drawers keep a solid background.
 - Below `1200px` the right rail becomes an overlay drawer; keeping subscriptions warm across tab switches prevents blank avatar rings.
 - `MemberCard` keys by `conversationId` and caps displayed tasks to 3 `in_progress` items (other statuses are excluded).
 - Captain model/thinking controls render only in Captain conversations; external ACP runtimes read `acp` target metadata instead of `eta` context sections.

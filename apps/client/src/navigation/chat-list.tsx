@@ -15,6 +15,7 @@ import {
 } from "../components";
 import { EmptyState } from "../components/empty-state";
 import { control, icon, space } from "../components/tokens";
+import { desktopWindow } from "../desktop/material";
 import { uiText, useText } from "../i18n";
 import { useHost } from "../services/host";
 import { useLoadState } from "../services/load-status";
@@ -99,7 +100,12 @@ export function ChatList(
                 height: "100%",
                 flexShrink: 0,
               }),
-          backgroundColor: phone() ? c().canvas : c().surface,
+          backgroundColor:
+            desktopWindow && props.layout === "desktop"
+              ? undefined
+              : phone()
+                ? c().canvas
+                : c().surface,
           borderRightWidth: props.layout === "tablet" ? 1 : 0,
           borderColor: c().border,
         }}

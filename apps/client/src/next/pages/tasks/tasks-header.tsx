@@ -111,6 +111,7 @@ export function NextTasksHeader(props: {
   return (
     <View
       testID="next-tasks-header"
+      desktop={{ windowDrag: true }}
       style={{
         backgroundColor: nextElevation(c()).recessed,
         flexShrink: 0,

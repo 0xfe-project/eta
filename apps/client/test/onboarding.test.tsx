@@ -68,8 +68,8 @@ test("onboarding appearance step shows Colorful vs Minimalist preview, toggles c
   await app.waitFor("label:开始使用");
   await app.press("label:开始使用");
 
-  await app.waitFor("id:onboarding-style-next");
-  expect(app.shows("id:onboarding-style-legacy")).toBe(true);
+  await app.waitFor("id:onboarding-style-colorful");
+  expect(app.shows("id:onboarding-style-minimalist")).toBe(true);
   expect(app.texts()).toContain("选择界面风格");
   expect(app.texts()).toContain("多彩");
   expect(app.texts()).toContain("简约");
@@ -78,7 +78,7 @@ test("onboarding appearance step shows Colorful vs Minimalist preview, toggles c
   expect(app.shows("id:onboarding-theme-dark")).toBe(false);
 
   // Select Colorful: color mode options appear
-  await app.press("id:onboarding-style-next");
+  await app.press("id:onboarding-style-colorful");
   expect(app.shows("id:onboarding-theme-system")).toBe(true);
   expect(app.shows("id:onboarding-theme-light")).toBe(true);
   expect(app.shows("id:onboarding-theme-dark")).toBe(true);
@@ -89,18 +89,18 @@ test("onboarding appearance step shows Colorful vs Minimalist preview, toggles c
   expect(app.storage()["eta.appearance"]).toBe("dark");
 
   // Switch to Minimalist: color mode section hides
-  await app.press("id:onboarding-style-legacy");
+  await app.press("id:onboarding-style-minimalist");
   expect(app.shows("id:onboarding-theme-dark")).toBe(false);
   expect(app.storage()["eta.appearance.uiVersion"]).toBe("legacy");
 
   // Switch back to Colorful: color mode section returns
-  await app.press("id:onboarding-style-next");
+  await app.press("id:onboarding-style-colorful");
   expect(app.shows("id:onboarding-theme-dark")).toBe(true);
   expect(app.storage()["eta.appearance.uiVersion"]).toBe("next");
 
   // Skip persists onboarding record and chosen appearance preferences
   await app.press("label:跳过");
-  expect(app.shows("id:onboarding-style-next")).toBe(false);
+  expect(app.shows("id:onboarding-style-colorful")).toBe(false);
   expect(app.storage()["eta.appearance.uiVersion"]).toBe("next");
   expect(app.storage()["eta.appearance"]).toBe("dark");
 });

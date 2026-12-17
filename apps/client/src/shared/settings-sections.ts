@@ -395,13 +395,15 @@ export const SETTINGS_ROW_INDEX: readonly SettingsSearchRow[] = [
   {
     id: "appearance-ui-version",
     sectionId: "appearance",
-    title: { en: "Interface Style", zh: "界面版本" },
+    title: { en: "Interface Style", zh: "界面风格" },
     description: {
-      en: "Switch between Colorful (Next) and Minimalist (Legacy) interface",
-      zh: "在多彩版本（Next）和简约版本（Legacy）之间切换",
+      en: "Switch between the Colorful and Minimalist interfaces",
+      zh: "在多彩与简约界面之间切换",
     },
     keywords: [
       "ui version",
+      "colorful",
+      "minimalist",
       "next",
       "legacy",
       "interface",

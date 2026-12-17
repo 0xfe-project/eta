@@ -3,6 +3,7 @@ import { describe, expect, test } from "nsh/test";
 import {
   externalModelDisplayValue,
   externalModelPickerState,
+  normalizeRuntimeMachineId,
   preferredMachineId,
   runtimeLabelFor,
   runtimeListFor,
@@ -87,6 +88,19 @@ describe("shared/agent-runtimes", () => {
       "m-daemon",
     );
     expect(preferredMachineId([])).toBeNull();
+  });
+
+  test("normalizeRuntimeMachineId maps empty and primary machine IDs to null", () => {
+    const list = [
+      machine("m-primary", "studio", "primary"),
+      machine("m-daemon", "gpu", "daemon"),
+    ];
+    expect(normalizeRuntimeMachineId("", list)).toBeNull();
+    expect(normalizeRuntimeMachineId(null, list)).toBeNull();
+    expect(normalizeRuntimeMachineId(undefined, list)).toBeNull();
+    expect(normalizeRuntimeMachineId("m-primary", list)).toBeNull();
+    expect(normalizeRuntimeMachineId("m-daemon", list)).toBe("m-daemon");
+    expect(normalizeRuntimeMachineId("m-daemon", [])).toBe("m-daemon");
   });
 
   test("runtimeListFor places available runtimes before unavailable ones", () => {

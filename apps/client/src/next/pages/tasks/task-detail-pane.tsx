@@ -126,6 +126,16 @@ export function NextTaskDetailPane(props: {
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
+  /** Why the last status change failed, said under the status until the menu opens again. */
+  const statusError = signal("");
+  /** The status a failed change was going to; Retry posts it again. */
+  let lastStatusTarget: BoardTaskStatus | undefined;
+
+  /**
+   * Moves the status ahead of the host: every place that shows the task shows it at once. If the
+   * host refuses it, the old status comes back and why is said under the status, where a Retry
+   * posts the same move again.
+   */
   async function updateStatus(nextStatus: BoardTaskStatus) {
     const currentTask = task();
     if (!currentTask || currentTask.status === nextStatus) return;
@@ -141,11 +151,29 @@ export function NextTaskDetailPane(props: {
       executorName,
     });
     if (!res.confirmed) return;
-    updateMutation.mutate({
-      taskId: props.taskId,
-      status: nextStatus,
-      ...res.choices,
-    });
+    lastStatusTarget = nextStatus;
+    statusError.set("");
+    try {
+      await host.action(() =>
+        host.optimistic(props.taskId, { status: nextStatus }, () =>
+          host.call("tasks", "update", {
+            taskId: props.taskId,
+            status: nextStatus,
+            ...res.choices,
+          }),
+        ),
+      );
+    } catch (problem) {
+      statusError.set(
+        uiText("statusChangeFailed", {
+          message: problem instanceof Error ? problem.message : String(problem),
+        }),
+      );
+    }
+  }
+
+  function retryStatus() {
+    if (lastStatusTarget) void updateStatus(lastStatusTarget);
   }
 
   function saveTitle() {
@@ -479,6 +507,9 @@ export function NextTaskDetailPane(props: {
                 popoverTestID="next-task-pane-status-picker"
                 optionTestIdPrefix="next-pane-status-"
                 variant="inline"
+                waitingCount={detail()?.dependents?.length ?? 0}
+                errorText={statusError() || undefined}
+                onRetry={retryStatus}
               />
 
               <NextText variant="caption" tone="faint">

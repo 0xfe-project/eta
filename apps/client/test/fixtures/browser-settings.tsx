@@ -44,6 +44,7 @@ function Fixture() {
               chatRail
               onChatRail={() => {}}
               onFonts={() => {}}
+              showUiVersion
               phone={false}
             />
           }
@@ -60,7 +61,7 @@ function Fixture() {
             chatRail
             onChatRail={() => {}}
             onFonts={() => {}}
-            uiVersion="next"
+            uiVersion="colorful"
             onUiVersion={() => {}}
           />
         </If>

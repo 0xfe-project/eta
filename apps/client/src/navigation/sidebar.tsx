@@ -4,6 +4,7 @@ import type { HostAddress } from "../services/host";
 import type { ChatListProps } from "./chat-list";
 import type { Destination, Navigation } from "./routes";
 import { View } from "nsh";
+import { titleBar } from "nsh/desktop";
 import { paneWidth } from "../app/pane-width";
 import {
   colors,
@@ -16,6 +17,8 @@ import {
 } from "../components";
 import { pickerTarget } from "../components/element-picker";
 import { border, control, icon, space, weight } from "../components/tokens";
+import { desktopWindow, navigationFill } from "../desktop/material";
+import { WindowBar } from "../desktop/window";
 import { useText } from "../i18n";
 import { useHost } from "../services/host";
 import { CaptainCard, RailCaptain } from "./captain";
@@ -178,65 +181,95 @@ export function DesktopSidebar(
     focusToggle = false;
     node.focus();
   }
+  const embedded = () => desktopWindow && !host.disconnected();
+  const railWidth = () =>
+    embedded()
+      ? Math.max(sizes.rail, titleBar().left + border.hair)
+      : sizes.rail;
+  const actions = () => (
+    <View style={{ ...row, flex: 1, justifyContent: "space-between" }}>
+      <HostSwitcher
+        onSwitchHost={props.onSwitchHost}
+        onAddHost={props.onAddHost}
+        onManageHosts={props.onManageHosts}
+      />
+      <View style={row}>
+        <If when={desktopWindow && props.onSearch}>
+          <RailButton
+            label={text("searchConversations")}
+            icon="search"
+            size={control.md}
+            iconSize={icon.md}
+            onPress={() => props.onSearch?.()}
+          />
+        </If>
+        <RailButton
+          label={text("collapseSidebar")}
+          icon="sidebar"
+          size={control.md}
+          iconSize={icon.md}
+          iconTestID="sidebar-collapse-icon"
+          expanded
+          style={{ marginRight: collapseButtonRightInset }}
+          attach={attachToggle}
+          onPress={toggleSidebar}
+        />
+      </View>
+    </View>
+  );
   return (
     <View
       testID="desktop-sidebar"
       style={{
-        width: props.collapsed ? sizes.rail : paneWidth("sidebar"),
+        width: props.collapsed ? railWidth() : paneWidth("sidebar"),
         height: "100%",
         flexShrink: 0,
         borderRightWidth: 1,
         borderColor: c().border,
-        backgroundColor: c().surface,
+        backgroundColor: navigationFill(c().surface),
       }}
     >
+      <If when={embedded() && props.collapsed}>
+        <WindowBar embedded rail height={sizes.header} />
+      </If>
       <View
         style={{
-          ...row,
-          justifyContent: props.collapsed ? "center" : "space-between",
-          height: space[40],
-          paddingHorizontal: props.collapsed ? space[4] : space[16],
-          borderBottomWidth: 1,
+          height: sizes.header,
+          borderBottomWidth: border.hair,
           borderColor: c().border,
           flexShrink: 0,
         }}
       >
-        <If when={props.collapsed}>
-          <RailButton
-            label={text("expandSidebar")}
-            icon="sidebar"
-            size={control.md}
-            iconSize={icon.md}
-            expanded={false}
-            attach={attachToggle}
-            onPress={toggleSidebar}
-          />
-        </If>
-        <If when={!props.collapsed}>
-          <View
-            style={{
-              ...row,
-              width: "100%",
-              justifyContent: "space-between",
-            }}
-          >
-            <HostSwitcher
-              onSwitchHost={props.onSwitchHost}
-              onAddHost={props.onAddHost}
-              onManageHosts={props.onManageHosts}
-            />
-            <RailButton
-              label={text("collapseSidebar")}
-              icon="sidebar"
-              size={control.md}
-              iconSize={icon.md}
-              iconTestID="sidebar-collapse-icon"
-              expanded
-              style={{ marginRight: collapseButtonRightInset }}
-              attach={attachToggle}
-              onPress={toggleSidebar}
-            />
-          </View>
+        <If
+          when={embedded() && !props.collapsed}
+          else={
+            <View
+              style={{
+                ...row,
+                flex: 1,
+                justifyContent: "center",
+                paddingHorizontal: props.collapsed ? space[4] : space[16],
+              }}
+            >
+              <If when={props.collapsed} else={actions()}>
+                <RailButton
+                  label={text("expandSidebar")}
+                  icon="sidebar"
+                  size={control.md}
+                  iconSize={icon.md}
+                  expanded={false}
+                  attach={attachToggle}
+                  onPress={toggleSidebar}
+                />
+              </If>
+            </View>
+          }
+        >
+          <WindowBar embedded height={sizes.header - border.hair}>
+            <View style={{ ...row, flex: 1, paddingRight: space[8] }}>
+              {actions()}
+            </View>
+          </WindowBar>
         </If>
       </View>
       <If
