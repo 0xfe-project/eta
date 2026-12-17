@@ -4,6 +4,7 @@ import { egressFor } from "@searxng-js/sex-egress";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { ChannelAuthError, ChannelTimeoutError } from "../src/channels/adapter";
 import { directAdapters } from "../src/channels/direct";
+import { directHttp } from "../src/channels/direct-network";
 import { until } from "./support/client";
 import { world } from "./support/world";
 
@@ -91,26 +92,47 @@ function fixture(
   };
 }
 
-it("keeps KOOK WSS pinned to the approved host and checks identity after HELLO", async () => {
-  const paths: string[] = [];
-  const f = fixture(async (url) => {
-    const api = new URL(url);
-    expect(api.origin).toBe("https://www.kookapp.cn");
-    if (!paths.length) expect(api.searchParams.get("compress")).toBe("0");
-    paths.push(api.pathname);
-    return response(paths.length === 1 ? { url: gateway } : { id: accountId });
-  });
-  const session = await f.open();
-  session.close?.();
-  expect(paths).toEqual(["/api/v3/gateway/index", "/api/v3/user/me"]);
-  expect(f.resolve).toHaveBeenCalledOnce();
-  expect(f.sockets).toHaveLength(1);
-  const socket = f.sockets[0]!;
-  expect(new URL(socket.url).protocol).toBe("wss:");
-  expect(new URL(socket.url).hostname).toBe("192.0.2.1");
-  expect(socket.headers.Host).toBe("gateway.kookapp.cn");
-  expect(socket.tls.serverName).toBe("gateway.kookapp.cn");
-  expect(socket.headers.Authorization === `Bot ${token}`).toBe(true);
+it.each(["gateway.kookapp.cn", "nws.kaiheila.cn"])(
+  "pins KOOK WSS to %s and checks identity after HELLO",
+  async (host) => {
+    const paths: string[] = [];
+    const f = fixture(async (url) => {
+      const api = new URL(url);
+      expect(api.origin).toBe("https://www.kookapp.cn");
+      if (!paths.length) expect(api.searchParams.get("compress")).toBe("0");
+      paths.push(api.pathname);
+      return response(
+        paths.length === 1
+          ? { url: gateway.replace("gateway.kookapp.cn", host) }
+          : { id: accountId },
+      );
+    });
+    const session = await f.open();
+    session.close?.();
+    expect(paths).toEqual(["/api/v3/gateway/index", "/api/v3/user/me"]);
+    expect(f.resolve).toHaveBeenCalledOnce();
+    expect(f.sockets).toHaveLength(1);
+    const socket = f.sockets[0]!;
+    expect(new URL(socket.url).protocol).toBe("wss:");
+    expect(new URL(socket.url).hostname).toBe("192.0.2.1");
+    expect(socket.headers.Host).toBe(host);
+    expect(socket.tls.serverName).toBe(host);
+    expect(socket.headers.Authorization === `Bot ${token}`).toBe(true);
+  },
+);
+
+it("does not grant the KOOK socket host access to REST credentials", async () => {
+  const http = vi.fn<ChannelHttp>();
+  const api = directHttp(
+    "kook",
+    { token, accountId, http, warn: vi.fn() },
+    vi.fn(),
+    vi.fn(),
+  );
+  await expect(
+    api.get("https://nws.kaiheila.cn/api/v3/user/me"),
+  ).rejects.toThrow("Unexpected API address");
+  expect(http).not.toHaveBeenCalled();
 });
 
 it("rejects unsupported KOOK addresses before DNS or sending any headers", async () => {
@@ -123,6 +145,11 @@ it("rejects unsupported KOOK addresses before DNS or sending any headers", async
     ["wss://gateway.kookapp.cn:8888", "port"],
     ["wss://test.kookapp.com:8888", "host"],
     ["wss://gateway.kookapp.cn.invalid", "host"],
+    ["ws://nws.kaiheila.cn", "address"],
+    ["wss://nws.kaiheila.cn:8888", "port"],
+    ["wss://nws.kaiheila.cn.invalid", "host"],
+    ["wss://other.kaiheila.cn", "host"],
+    ["wss://fake.nws.kaiheila.cn", "host"],
     ["wss://127.0.0.1", "host"],
     ["wss://gateway.kookapp.cn/#private", "address"],
   ]) {

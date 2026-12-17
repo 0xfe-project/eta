@@ -7,6 +7,7 @@ import { ChannelAuthError } from "./adapter";
 import { KookConnectionError } from "./direct";
 
 const domains = { feishu: "feishu.cn", kook: "kookapp.cn" };
+const kookApi = (host: string) => host.endsWith(`.${domains.kook}`);
 const streams: Record<
   Exclude<DirectPlatform, "matrix" | "teams" | "line" | "whatsapp">,
   (host: string) => boolean
@@ -15,7 +16,8 @@ const streams: Record<
     host === "wss-open-connection.dingtalk.com" ||
     host === "wss-open-connection.dingtalk.com.cn",
   feishu: (host) => host.endsWith(`.${domains.feishu}`),
-  kook: (host) => host.endsWith(`.${domains.kook}`),
+  // KOOK also returns this legacy hostname for WSS. It is not a REST endpoint.
+  kook: (host) => kookApi(host) || host === "nws.kaiheila.cn",
   wecom: (host) => host === "openws.work.weixin.qq.com",
   slack: (host) =>
     /^(?:wss(?:-\d+)?|wss-primary|wss-backup)\.slack\.com$/.test(host),
@@ -127,7 +129,7 @@ const policies: Record<HttpPlatform, Policy> = {
     host: streams.feishu,
     denied: (_status, data) => data.code === 10003,
   },
-  kook: { host: streams.kook },
+  kook: { host: kookApi },
 };
 interface Config {
   endpoint?: string;
