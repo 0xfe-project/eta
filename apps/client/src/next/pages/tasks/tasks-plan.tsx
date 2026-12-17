@@ -873,7 +873,7 @@ export function NextTasksPlanBoard(props: {
   return (
     <View
       testID="next-tasks-plan"
-      style={{ flex: 1, backgroundColor: c().canvas, overflow: "hidden" }}
+      style={{ flex: 1, backgroundColor: el().recessed, overflow: "hidden" }}
     >
       <If
         when={hasAny()}

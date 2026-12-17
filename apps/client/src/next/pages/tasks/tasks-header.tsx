@@ -112,7 +112,7 @@ export function NextTasksHeader(props: {
     <View
       testID="next-tasks-header"
       style={{
-        backgroundColor: c().canvas,
+        backgroundColor: nextElevation(c()).recessed,
         flexShrink: 0,
         zIndex: layer.sticky,
       }}
@@ -144,6 +144,11 @@ export function NextTasksHeader(props: {
               { value: "board", label: text("nextBoardView") },
               { value: "plan", label: uiText("plan") },
             ]}
+            style={{
+              backgroundColor: nextElevation(c()).isDark
+                ? c().canvas
+                : c().selected,
+            }}
             onChange={(next) => {
               props.onViewChange(next);
               if (next !== "list") props.onFilterChange("all");
@@ -166,8 +171,8 @@ export function NextTasksHeader(props: {
                       onPress={() => props.onFilterChange(tab().id)}
                       hoverStyle={{
                         backgroundColor: active()
-                          ? c().selected
-                          : c().selectedSoft,
+                          ? nextElevation(c()).card
+                          : nextElevation(c()).cardHover,
                       }}
                       focusVisibleStyle={focusRing(c())}
                       style={{
@@ -176,9 +181,9 @@ export function NextTasksHeader(props: {
                         paddingVertical: space[4],
                         paddingHorizontal: space[8],
                         borderRadius: radius.lg,
-                        backgroundColor: active()
-                          ? c().selected
-                          : "transparent",
+                        ...(active()
+                          ? nextElevation(c()).cardStyle
+                          : nextElevation(c()).cardGhostStyle),
                         cursor: "pointer",
                       }}
                     >
@@ -254,7 +259,11 @@ export function NextTasksHeader(props: {
                 width: searchWidth,
                 paddingHorizontal: space[8],
                 borderRadius: radius.lg,
-                ...nextElevation(c()).surfaceStyle,
+                backgroundColor: nextElevation(c()).card,
+                borderWidth: border.hair,
+                borderColor: nextElevation(c()).isDark
+                  ? nextElevation(c()).cardBorder
+                  : c().border,
               }}
             >
               <KubaiIcon name="search" sm tone="faint" />
@@ -302,7 +311,7 @@ export function NextTasksHeader(props: {
                   height: compactControlHeight,
                   paddingHorizontal: space[8],
                   borderRadius: radius.lg,
-                  ...nextElevation(c()).surfaceStyle,
+                  ...nextElevation(c()).cardStyle,
                   ...(props.displayOpen
                     ? { backgroundColor: nextElevation(c()).cardActive }
                     : {}),

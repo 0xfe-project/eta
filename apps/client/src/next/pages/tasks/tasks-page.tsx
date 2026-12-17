@@ -183,7 +183,7 @@ export function NextTasksPage(props: {
       testID="next-tasks-page"
       style={{
         ...grow,
-        backgroundColor: c().canvas,
+        backgroundColor: nextElevation(c()).recessed,
         overflow: "hidden",
       }}
     >
@@ -219,7 +219,7 @@ export function NextTasksPage(props: {
             ...row,
             height: control.touch,
             paddingHorizontal: space[8],
-            backgroundColor: c().canvas,
+            backgroundColor: nextElevation(c()).recessed,
             borderBottomWidth: border.hair,
             borderColor: nextElevation(c()).railBorder,
             flexShrink: 0,

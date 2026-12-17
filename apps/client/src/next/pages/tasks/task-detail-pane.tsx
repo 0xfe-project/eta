@@ -181,9 +181,11 @@ export function NextTaskDetailPane(props: {
             flex: props.phone ? 1 : undefined,
             flexShrink: props.phone ? undefined : 0,
             minHeight: 0,
-            backgroundColor: c().canvas,
+            backgroundColor: nextElevation(c()).card,
             borderLeftWidth: props.phone ? 0 : border.hair,
-            borderColor: c().border,
+            borderColor: nextElevation(c()).isDark
+              ? nextElevation(c()).cardBorder
+              : c().border,
             boxShadow:
               !props.phone && props.isBoard ? [...shadowSet().boardDetail] : [],
           }}
@@ -264,9 +266,11 @@ export function NextTaskDetailPane(props: {
               width: props.phone ? undefined : detailPaneWidth,
               flex: props.phone ? 1 : undefined,
               flexShrink: props.phone ? undefined : 0,
-              backgroundColor: c().canvas,
+              backgroundColor: nextElevation(c()).card,
               borderLeftWidth: props.phone ? 0 : border.hair,
-              borderColor: c().border,
+              borderColor: nextElevation(c()).isDark
+                ? nextElevation(c()).cardBorder
+                : c().border,
               boxShadow:
                 !props.phone && props.isBoard
                   ? [...shadowSet().boardDetail]
@@ -737,7 +741,7 @@ export function NextTaskDetailPane(props: {
             <View
               style={{
                 flexShrink: 0,
-                backgroundColor: c().canvas,
+                backgroundColor: nextElevation(c()).card,
                 paddingTop: space[4],
               }}
             >
