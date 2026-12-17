@@ -15,7 +15,6 @@ import {
   CHANNEL_PLATFORMS,
   DIRECT_PLATFORMS,
   directPlatform,
-  SLACK_CREDENTIAL,
 } from "@eta/client-contracts/channels";
 import { WireError } from "@eta/client-contracts/wire";
 import { problemText } from "../services/problem-text";
@@ -35,6 +34,11 @@ export const platformLabel = {
   qq: "channelPlatformQQ",
   wecom: "channelPlatformWeCom",
   slack: "channelPlatformSlack",
+  dingtalk: "channelPlatformDingTalk",
+  matrix: "channelPlatformMatrix",
+  line: "channelPlatformLine",
+  whatsapp: "channelPlatformWhatsApp",
+  teams: "channelPlatformTeams",
 } as const satisfies Record<ChannelPlatform, MessageKey>;
 
 /** The words of the form that depend on the platform. */
@@ -48,6 +52,11 @@ export const platformText = {
     qq: "channelNamePlaceholderQQ",
     wecom: "channelNamePlaceholderWeCom",
     slack: "channelNamePlaceholderSlack",
+    dingtalk: "channelNamePlaceholderDingTalk",
+    matrix: "channelNamePlaceholderMatrix",
+    line: "channelNamePlaceholderLine",
+    whatsapp: "channelNamePlaceholderWhatsApp",
+    teams: "channelNamePlaceholderTeams",
   },
   tokenHint: {
     telegram: "channelTokenHint",
@@ -58,6 +67,11 @@ export const platformText = {
     qq: "channelTokenHintQQ",
     wecom: "channelTokenHintWeCom",
     slack: "channelTokenHintSlack",
+    dingtalk: "channelTokenHintDingTalk",
+    matrix: "channelTokenHintMatrix",
+    line: "channelTokenHintLine",
+    whatsapp: "channelTokenHintWhatsApp",
+    teams: "channelTokenHintTeams",
   },
   sendersHint: {
     telegram: "channelSendersHint",
@@ -68,6 +82,11 @@ export const platformText = {
     qq: "channelSendersHintQQ",
     wecom: "channelSendersHintWeCom",
     slack: "channelSendersHintSlack",
+    dingtalk: "channelSendersHintDingTalk",
+    matrix: "channelSendersHintMatrix",
+    line: "channelSendersHintLine",
+    whatsapp: "channelSendersHintWhatsApp",
+    teams: "channelSendersHintTeams",
   },
   senderPlaceholder: {
     telegram: "channelSenderPlaceholder",
@@ -78,6 +97,11 @@ export const platformText = {
     qq: "channelSenderPlaceholderQQ",
     wecom: "channelSenderPlaceholderWeCom",
     slack: "channelSenderPlaceholderSlack",
+    dingtalk: "channelSenderPlaceholderDingTalk",
+    matrix: "channelSenderPlaceholderMatrix",
+    line: "channelSenderPlaceholderLine",
+    whatsapp: "channelSenderPlaceholderWhatsApp",
+    teams: "channelSenderPlaceholderTeams",
   },
 } as const satisfies Record<string, Record<ChannelPlatform, MessageKey>>;
 
@@ -91,6 +115,11 @@ export const groupPrefix = {
   qq: DIRECT_PLATFORMS.qq.name,
   wecom: DIRECT_PLATFORMS.wecom.name,
   slack: DIRECT_PLATFORMS.slack.name,
+  dingtalk: DIRECT_PLATFORMS.dingtalk.name,
+  matrix: DIRECT_PLATFORMS.matrix.name,
+  line: DIRECT_PLATFORMS.line.name,
+  whatsapp: DIRECT_PLATFORMS.whatsapp.name,
+  teams: DIRECT_PLATFORMS.teams.name,
 } as const satisfies Record<ChannelPlatform, string>;
 
 /** The gateway a WeChat channel starts with: where the QR login hands out tokens. */
@@ -258,6 +287,26 @@ const senderFormat = {
     format: DIRECT_PLATFORMS.wecom.sender,
     problem: "channelSenderInvalidWeCom",
   },
+  dingtalk: {
+    format: DIRECT_PLATFORMS.dingtalk.sender,
+    problem: "channelSenderInvalidDingTalk",
+  },
+  matrix: {
+    format: DIRECT_PLATFORMS.matrix.sender,
+    problem: "channelSenderInvalidMatrix",
+  },
+  line: {
+    format: DIRECT_PLATFORMS.line.sender,
+    problem: "channelSenderInvalidLine",
+  },
+  whatsapp: {
+    format: DIRECT_PLATFORMS.whatsapp.sender,
+    problem: "channelSenderInvalidWhatsApp",
+  },
+  teams: {
+    format: DIRECT_PLATFORMS.teams.sender,
+    problem: "channelSenderInvalidTeams",
+  },
   slack: {
     format: DIRECT_PLATFORMS.slack.sender,
     problem: "channelSenderInvalidSlack",
@@ -340,6 +389,7 @@ export interface AddForm {
   name: string;
   token: string;
   appToken?: string;
+  verifyToken?: string;
   senders: readonly string[];
   /** The names typed for some of `senders`, by id. */
   senderNames?: Readonly<Record<string, string>> | undefined;
@@ -355,19 +405,36 @@ export interface AddForm {
 function credential(platform: ChannelPlatform, form: AddForm | EditForm) {
   const bot = form.token.trim();
   const app = form.appToken?.trim();
-  return platform === "slack" && (app || bot) ? `${app ?? ""}:${bot}` : bot;
+  const spec = directPlatform(platform);
+  if (!spec?.appLabel) return bot;
+  const parts = spec.verifyLabel
+    ? [app, form.verifyToken?.trim(), bot]
+    : [app, bot];
+  return parts.some(Boolean) ? parts.join(":") : "";
+}
+
+function credentialProblem(
+  platform: ChannelPlatform,
+  form: AddForm | EditForm,
+  editing = false,
+): MessageKey | undefined {
+  const pattern = directPlatform(platform)?.credential;
+  if (!pattern) return;
+  const value = credential(platform, form);
+  if ((value || !editing) && !pattern.test(value))
+    return platform === "slack"
+      ? "channelSlackTokens"
+      : "channelCallbackTokens";
 }
 
 export function addProblem(form: AddForm): MessageKey | undefined {
   const spec = directPlatform(form.platform ?? "telegram");
   if (spec && !spec.account.test(form.accountId?.trim() ?? ""))
     return "channelInvalidAccount";
-  if (
-    form.platform === "slack" &&
-    !SLACK_CREDENTIAL.test(credential(form.platform, form))
-  )
-    return "channelSlackTokens";
-  return targetProblem(form.target);
+  return (
+    credentialProblem(form.platform ?? "telegram", form) ??
+    targetProblem(form.target)
+  );
 }
 
 export function addReady(form: AddForm): boolean {
@@ -407,6 +474,7 @@ export interface EditForm {
   /** Empty keeps the saved token. */
   token: string;
   appToken?: string;
+  verifyToken?: string;
   senders: readonly string[];
   /** The names typed for some of `senders`, by id; absent leaves the saved ones. */
   senderNames?: Readonly<Record<string, string>> | undefined;
@@ -420,9 +488,8 @@ export function editProblem(
   channel: ChannelView,
   form: EditForm,
 ): MessageKey | undefined {
-  const token = credential(channel.platform, form);
-  if (channel.platform === "slack" && token && !SLACK_CREDENTIAL.test(token))
-    return "channelSlackTokens";
+  const problem = credentialProblem(channel.platform, form, true);
+  if (problem) return problem;
   if (channel.enabled && !canEnable(form.senders))
     return "channelSendersEnabledEmpty";
   return targetProblem(form.target);

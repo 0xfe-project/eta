@@ -102,6 +102,7 @@ export function directInbox(
       try {
         await reply.send(text);
       } catch (error) {
+        if (error instanceof ChannelSenderNotReachableError) throw error;
         if (error instanceof ChannelAuthError) {
           fail(error);
           throw error;

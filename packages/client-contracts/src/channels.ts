@@ -20,6 +20,21 @@ import type { CallFrame } from "@eta/client-wire-proto";
 
 /* ------------------------------------------------------------------ views */
 
+/** Both Slack tokens share the single sealed channel secret. */
+export const SLACK_CREDENTIAL = /^xapp-[^:\s]+:xoxb-[^:\s]+$/;
+interface DirectFields {
+  name: string;
+  accountLabel: string;
+  secretLabel: string;
+  appLabel?: string;
+  verifyLabel?: string;
+  account: RegExp;
+  sender: RegExp;
+  credential?: RegExp;
+  maxText: number;
+  keepCursor?: boolean;
+}
+
 /** Built-in direct text channels with a public account id and one sealed credential. */
 export const DIRECT_PLATFORMS = {
   feishu: {
@@ -39,6 +54,7 @@ export const DIRECT_PLATFORMS = {
     maxText: 1500,
   },
   qq: {
+    keepCursor: true,
     name: "QQ",
     accountLabel: "App ID",
     secretLabel: "App Secret",
@@ -47,6 +63,7 @@ export const DIRECT_PLATFORMS = {
     maxText: 1000,
   },
   wecom: {
+    keepCursor: true,
     name: "WeCom",
     accountLabel: "Bot ID",
     secretLabel: "Secret",
@@ -55,16 +72,68 @@ export const DIRECT_PLATFORMS = {
     maxText: 1000,
   },
   slack: {
+    keepCursor: true,
     name: "Slack",
     accountLabel: "App ID",
     secretLabel: "Bot Token",
+    appLabel: "App Token",
+    credential: SLACK_CREDENTIAL,
     account: /^A[A-Z0-9]{5,31}$/,
     sender: /^[UW][A-Z0-9]{5,31}$/,
     maxText: 3000,
   },
-} as const;
-/** Both Slack tokens share the single sealed channel secret. */
-export const SLACK_CREDENTIAL = /^xapp-[^:\s]+:xoxb-[^:\s]+$/;
+  dingtalk: {
+    keepCursor: true,
+    name: "DingTalk",
+    accountLabel: "AppKey:CorpId",
+    secretLabel: "AppSecret",
+    account: /^ding[\w-]{4,64}:ding[\w-]{4,64}$/,
+    sender: /^[\w.-]{1,128}$/,
+    maxText: 1500,
+  },
+  matrix: {
+    keepCursor: true,
+    name: "Matrix",
+    accountLabel: "Matrix ID",
+    secretLabel: "Access token",
+    account: /^@[a-z0-9._=+-]+:[a-z0-9-]+(?:\.[a-z0-9-]+)+$/,
+    sender: /^@[^:\s]+:[\w.-]+(?::\d+)?$/,
+    maxText: 4000,
+  },
+  line: {
+    keepCursor: true,
+    name: "LINE",
+    accountLabel: "Bot user ID",
+    appLabel: "Channel secret",
+    credential: /^[^:\s]+:[^:\s]+$/,
+    secretLabel: "Channel access token",
+    account: /^U[0-9a-f]{32}$/,
+    sender: /^U[0-9a-f]{32}$/,
+    maxText: 5000,
+  },
+  whatsapp: {
+    keepCursor: true,
+    name: "WhatsApp Business",
+    accountLabel: "WABA ID:Phone Number ID",
+    appLabel: "App Secret",
+    verifyLabel: "Verify Token",
+    credential: /^[^:\s]+:[^:\s]+:[^:\s]+$/,
+    secretLabel: "System User Token",
+    account: /^\d{5,25}:\d{5,25}$/,
+    sender: /^\d{5,20}$/,
+    maxText: 4096,
+  },
+  teams: {
+    keepCursor: true,
+    name: "Microsoft Teams",
+    accountLabel: "App ID:Tenant ID",
+    secretLabel: "Client secret",
+    account:
+      /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}:[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i,
+    sender: /^29:[\w.=-]{1,256}$/,
+    maxText: 3500,
+  },
+} as const satisfies Record<string, DirectFields>;
 export type DirectPlatform = keyof typeof DIRECT_PLATFORMS;
 export const directPlatforms = Object.keys(
   DIRECT_PLATFORMS,
@@ -75,7 +144,13 @@ export const CHANNEL_PLATFORMS = [
   "discord",
   ...directPlatforms,
 ] as const;
-export function directPlatform(platform: ChannelPlatform) {
+export function directPlatform(platform: DirectPlatform): DirectFields;
+export function directPlatform(
+  platform: ChannelPlatform,
+): DirectFields | undefined;
+export function directPlatform(
+  platform: ChannelPlatform,
+): DirectFields | undefined {
   return Object.hasOwn(DIRECT_PLATFORMS, platform)
     ? DIRECT_PLATFORMS[platform as DirectPlatform]
     : undefined;

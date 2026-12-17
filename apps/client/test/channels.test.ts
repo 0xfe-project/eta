@@ -91,6 +91,16 @@ test("direct channels require the platform account and sender formats", () => {
     ["qq", "123", "openid", "@"],
     ["wecom", "bot41", "zhangsan", "#"],
     ["slack", "A12345678", "U12345678", "xapp-example"],
+    ["dingtalk", "ding1234:ding5678", "member1", "bad id!"],
+    ["matrix", "@bot:example.org", "@alice:server.org", "alice"],
+    ["line", `U${"a".repeat(32)}`, `U${"b".repeat(32)}`, "C0123"],
+    ["whatsapp", "12345:67890", "15550000000", "+15550000000"],
+    [
+      "teams",
+      "11111111-1111-1111-1111-111111111111:22222222-2222-2222-2222-222222222222",
+      "29:abc",
+      "28:abc",
+    ],
   ] as const) {
     const form = {
       platform,
@@ -98,6 +108,7 @@ test("direct channels require the platform account and sender formats", () => {
       senders: [sender],
       token: platform === "slack" ? "xoxb-example" : "example",
       appToken: "xapp-example",
+      verifyToken: "verify-example",
       name: "Bot",
       target: { kind: "captain" },
       language: "en",
@@ -291,6 +302,26 @@ test("an edit that changes nothing sends nothing", () => {
   expect(updateArgs(channel(), edit)).toBeUndefined();
 });
 
+test("callback credential edits require complete sets and never replace a saved set with blanks", () => {
+  for (const platform of ["line", "whatsapp"] as const) {
+    const bot = channel({ platform });
+    expect(updateArgs(bot, edit)?.token).toBeUndefined();
+    expect(editProblem(bot, { ...edit, token: "new" })).toBe(
+      "channelCallbackTokens",
+    );
+    const form = {
+      ...edit,
+      token: "new",
+      appToken: "secret",
+      verifyToken: "verify",
+    };
+    expect(editProblem(bot, form)).toBeUndefined();
+    expect(updateArgs(bot, form)?.token).toBe(
+      platform === "line" ? "secret:new" : "secret:verify:new",
+    );
+  }
+});
+
 test("Slack seals both tokens together and requires both for rotation", () => {
   const bot = channel({ platform: "slack", accountId: "A12345678" });
   expect(editProblem(bot, edit)).toBeUndefined();
@@ -419,6 +450,11 @@ test("every platform is offered, each with words in both languages", () => {
     "qq",
     "wecom",
     "slack",
+    "dingtalk",
+    "matrix",
+    "line",
+    "whatsapp",
+    "teams",
   ]);
   for (const key of [
     ...Object.values(platformLabel),

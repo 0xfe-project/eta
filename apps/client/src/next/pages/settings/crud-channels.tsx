@@ -68,6 +68,7 @@ export function ChannelsSection() {
   const spec = () => directPlatform(platform());
   const token = signal("");
   const appToken = signal("");
+  const verifyToken = signal("");
   const baseUrl = signal("");
   const mirror = signal(false);
   const guilds = signal(false);
@@ -90,6 +91,7 @@ export function ChannelsSection() {
       language.set(ch.language);
       token.set("");
       appToken.set("");
+      verifyToken.set("");
       baseUrl.set(ch.baseUrl ?? "");
       mirror.set(ch.mirror ?? false);
       guilds.set(ch.guilds ?? false);
@@ -103,6 +105,7 @@ export function ChannelsSection() {
       language.set(startLanguage(formatLocale()));
       token.set("");
       appToken.set("");
+      verifyToken.set("");
       baseUrl.set("");
       mirror.set(false);
       guilds.set(false);
@@ -136,6 +139,7 @@ export function ChannelsSection() {
         name: name(),
         token: token(),
         appToken: appToken(),
+        verifyToken: verifyToken(),
         baseUrl: baseUrl(),
         senders: senderCheck.senders,
         target,
@@ -170,6 +174,7 @@ export function ChannelsSection() {
         name: name(),
         token: token(),
         appToken: appToken(),
+        verifyToken: verifyToken(),
         baseUrl: baseUrl(),
         senders: senderCheck.senders,
         target,
@@ -446,6 +451,7 @@ export function ChannelsSection() {
                     accountId.set("");
                     token.set("");
                     appToken.set("");
+                    verifyToken.set("");
                     sendersText.set("");
                     baseUrl.set("");
                     guilds.set(false);
@@ -469,15 +475,27 @@ export function ChannelsSection() {
                 </SetFormField>
               )}
             </If>
-            <If when={platform() === "slack"}>
-              <SetFormField label="App Token">
+            <If when={spec()?.appLabel}>
+              <SetFormField label={spec()?.appLabel ?? ""}>
                 <SetInput
                   testID="next-channel-app-token-input"
-                  label="App Token"
+                  label={spec()?.appLabel ?? ""}
                   value={appToken()}
                   mono
                   masked
                   onChange={appToken.set}
+                />
+              </SetFormField>
+            </If>
+            <If when={spec()?.verifyLabel}>
+              <SetFormField label={spec()?.verifyLabel ?? ""}>
+                <SetInput
+                  testID="next-channel-verify-token-input"
+                  label={spec()?.verifyLabel ?? ""}
+                  value={verifyToken()}
+                  mono
+                  masked
+                  onChange={verifyToken.set}
                 />
               </SetFormField>
             </If>
@@ -486,7 +504,7 @@ export function ChannelsSection() {
               hint={
                 editingId()
                   ? uiText(
-                      platform() === "slack"
+                      spec()?.appLabel
                         ? "channelSlackSaved"
                         : "channelTokenSaved",
                     )

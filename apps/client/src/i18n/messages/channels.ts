@@ -1,7 +1,7 @@
 export const channelsMessages = {
   channelsHint: [
-    "Direct messages to a Telegram, WeChat, Discord, Feishu, KOOK, QQ, WeCom or Slack bot, written into a group or Captain's conversation",
-    "给 Telegram、微信、Discord、飞书、KOOK、QQ、企业微信或 Slack bot 的私聊，写进一个群或 Captain 主对话",
+    "Direct messages to a Telegram, WeChat, Discord, Feishu, KOOK, QQ, WeCom, Slack, DingTalk, Matrix, LINE, WhatsApp Business or Teams bot, written into a group or Captain's conversation",
+    "给 Telegram、微信、Discord、飞书、KOOK、QQ、企业微信、Slack、钉钉、Matrix、LINE、WhatsApp Business 或 Teams bot 的私聊，写进一个群或 Captain 主对话",
   ],
   channelsAdd: ["Add channel", "添加渠道"],
   channelsLoading: ["Loading chat channels", "正在读取即时通讯渠道"],
@@ -11,8 +11,8 @@ export const channelsMessages = {
   ],
   channelsEmptyTitle: ["No chat channels", "还没有即时通讯渠道"],
   channelsEmptyHint: [
-    "A channel lets the people on its allow list message a Telegram, WeChat, Discord, Feishu, KOOK, QQ, WeCom or Slack bot and have the message written into a group or Captain's conversation.",
-    "渠道让白名单里的人给 Telegram、微信、Discord、飞书、KOOK、QQ、企业微信或 Slack bot 发私聊，消息会写进一个群或 Captain 主对话。",
+    "A channel lets the people on its allow list message a Telegram, WeChat, Discord, Feishu, KOOK, QQ, WeCom, Slack, DingTalk, Matrix, LINE, WhatsApp Business or Teams bot and have the message written into a group or Captain's conversation.",
+    "渠道让白名单里的人给 Telegram、微信、Discord、飞书、KOOK、QQ、企业微信、Slack、钉钉、Matrix、LINE、WhatsApp Business 或 Teams bot 发私聊，消息会写进一个群或 Captain 主对话。",
   ],
   channelTargetCaptain: ["Captain's conversation", "Captain 主对话"],
   channelRowTarget: ["Writes to {{target}}", "写入 {{target}}"],
@@ -148,6 +148,94 @@ export const channelsMessages = {
   channelPlatformKook: ["KOOK", "KOOK"],
   channelPlatformQQ: ["QQ Bot", "QQ 官方机器人"],
   channelPlatformWeCom: ["WeCom AI Bot", "企业微信智能机器人"],
+  channelPlatformDingTalk: ["DingTalk", "钉钉"],
+  channelNamePlaceholderDingTalk: ["My DingTalk bot", "我的 钉钉 机器人"],
+  channelTokenHintDingTalk: [
+    "Enterprise app bot with Stream enabled. Enter AppKey and CorpId separated by a colon.",
+    "企业内部应用机器人需开启 Stream。用英文冒号连接 AppKey 和 CorpId。",
+  ],
+  channelSendersHintDingTalk: [
+    "Member staff ID in the same organization.",
+    "同一组织的员工 Staff ID。",
+  ],
+  channelSenderPlaceholderDingTalk: ["staffId", "staffId"],
+  channelSenderInvalidDingTalk: [
+    "Member staff ID in the same organization.",
+    "同一组织的员工 Staff ID。",
+  ],
+  channelPlatformMatrix: ["Matrix", "Matrix"],
+  channelNamePlaceholderMatrix: ["My Matrix bot", "我的 Matrix 机器人"],
+  channelTokenHintMatrix: [
+    "Use @bot:host and a user access token. Only unencrypted, invite-only rooms marked as direct are supported.",
+    "填写 @bot:域名 和用户访问令牌。仅支持标记为私聊、邀请制的非加密房间，不支持端到端加密。",
+  ],
+  channelSendersHintMatrix: [
+    "Enter a full Matrix user ID.",
+    "填写完整 Matrix 用户 ID。",
+  ],
+  channelSenderPlaceholderMatrix: ["@alice:example.org", "@alice:example.org"],
+  channelSenderInvalidMatrix: [
+    "Enter a full Matrix user ID.",
+    "填写完整 Matrix 用户 ID。",
+  ],
+  channelPlatformLine: ["LINE", "LINE"],
+  channelNamePlaceholderLine: ["My LINE bot", "我的 LINE 机器人"],
+  channelTokenHintLine: [
+    "Enable Messaging API push and forward only /im/line/<Bot user ID> over HTTPS to ETA_CHANNEL_CALLBACK_PORT.",
+    "开启 Messaging API 推送，仅将 HTTPS 路径 /im/line/<机器人用户 ID> 转发到 ETA_CHANNEL_CALLBACK_PORT。",
+  ],
+  channelSendersHintLine: [
+    "Use a LINE user ID starting with U and 32 hexadecimal digits.",
+    "填写以 U 开头、后接 32 位十六进制数字的用户 ID。",
+  ],
+  channelSenderPlaceholderLine: [
+    "U0123456789abcdef0123456789abcdef",
+    "U0123456789abcdef0123456789abcdef",
+  ],
+  channelSenderInvalidLine: [
+    "Use a LINE user ID starting with U and 32 hexadecimal digits.",
+    "填写以 U 开头、后接 32 位十六进制数字的用户 ID。",
+  ],
+  channelPlatformWhatsApp: ["WhatsApp Business", "WhatsApp Business"],
+  channelNamePlaceholderWhatsApp: [
+    "My WhatsApp Business bot",
+    "我的 WhatsApp Business 机器人",
+  ],
+  channelTokenHintWhatsApp: [
+    "Cloud API only. Forward only /im/whatsapp/<WABA ID:Phone Number ID> over HTTPS to ETA_CHANNEL_CALLBACK_PORT. Replies expire after 24 hours.",
+    "仅 Cloud API。仅将 HTTPS 路径 /im/whatsapp/<WABA ID:号码 ID> 转发到 ETA_CHANNEL_CALLBACK_PORT。回复限 24 小时内。",
+  ],
+  channelSendersHintWhatsApp: [
+    "Enter the numeric WhatsApp ID with country code.",
+    "填写含国家代码的纯数字 WhatsApp ID。",
+  ],
+  channelSenderPlaceholderWhatsApp: ["15551234567", "15551234567"],
+  channelSenderInvalidWhatsApp: [
+    "Enter the numeric WhatsApp ID with country code.",
+    "填写含国家代码的纯数字 WhatsApp ID。",
+  ],
+  channelPlatformTeams: ["Microsoft Teams", "Microsoft Teams"],
+  channelNamePlaceholderTeams: [
+    "My Microsoft Teams bot",
+    "我的 Microsoft Teams 机器人",
+  ],
+  channelTokenHintTeams: [
+    "Single tenant personal bot. Forward only /im/teams/<app ID:tenant ID> over HTTPS to ETA_CHANNEL_CALLBACK_PORT. Use lowercase IDs.",
+    "使用单租户个人机器人。仅将 HTTPS 路径 /im/teams/<应用 ID:租户 ID> 转发到 ETA_CHANNEL_CALLBACK_PORT。ID 使用小写。",
+  ],
+  channelSendersHintTeams: [
+    "Use the Teams sender ID starting with 29:.",
+    "填写以 29: 开头的 Teams 发送者 ID。",
+  ],
+  channelSenderPlaceholderTeams: ["29:…", "29:…"],
+  channelSenderInvalidTeams: [
+    "Use the Teams sender ID starting with 29:.",
+    "填写以 29: 开头的 Teams 发送者 ID。",
+  ],
+  channelCallbackTokens: [
+    "Enter all credentials together without spaces or colons.",
+    "请同时填写全部凭据，各项不能包含空格或冒号。",
+  ],
   channelPlatformSlack: ["Slack", "Slack"],
   channelNamePlaceholderQQ: ["My QQ bot", "我的 QQ 机器人"],
   channelNamePlaceholderWeCom: ["My WeCom bot", "我的企业微信机器人"],
@@ -169,8 +257,8 @@ export const channelsMessages = {
     "请同时填写 App Token（xapp-）和 Bot Token（xoxb-）。",
   ],
   channelSlackSaved: [
-    "Leave both tokens blank to keep them, or replace both together.",
-    "两项留空保留已保存的令牌，更新时请同时填写两项。",
+    "Leave all credential fields blank to keep the saved values. Replace all fields together.",
+    "全部凭据留空即可保留原值。更新时请同时填写全部凭据。",
   ],
   channelSendersHintQQ: [
     "Use the user_openid from the bot's C2C event. Only private text and typed commands are supported.",

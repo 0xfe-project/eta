@@ -1,17 +1,13 @@
 import type { DirectPlatform } from "@eta/client-contracts";
 import type { ChannelAdapter } from "./adapter";
-import {
-  DIRECT_PLATFORMS,
-  directPlatforms,
-  SLACK_CREDENTIAL,
-} from "@eta/client-contracts";
+import { directPlatform, directPlatforms } from "@eta/client-contracts";
 import { ChannelAuthError } from "./adapter";
 
 export type DirectInput = Parameters<ChannelAdapter["open"]>[0];
 
 export const directAdapters = directPlatforms.map(
   (platform: DirectPlatform): ChannelAdapter => {
-    const spec = DIRECT_PLATFORMS[platform];
+    const spec = directPlatform(platform);
     return {
       platform,
       name: spec.name,
@@ -23,16 +19,20 @@ export const directAdapters = directPlatforms.map(
         const id = raw.trim();
         if (!spec.account.test(id))
           throw new Error(`${spec.name} requires a valid ${spec.accountLabel}`);
-        return id;
+        return platform === "teams" ? id.toLowerCase() : id;
       },
       parseToken(raw) {
         const token = raw.trim();
-        if (platform === "slack" && !SLACK_CREDENTIAL.test(token))
-          throw new Error(
-            "Slack requires both an App Token (xapp-) and a Bot Token (xoxb-).",
-          );
-        if (!token || /\s/.test(token))
-          throw new Error(`${spec.name} requires a valid ${spec.secretLabel}`);
+        if (
+          !token ||
+          /\s/.test(token) ||
+          (spec.credential && !spec.credential.test(token))
+        ) {
+          const labels = [spec.appLabel, spec.verifyLabel, spec.secretLabel]
+            .filter(Boolean)
+            .join(", ");
+          throw new Error(`${spec.name} requires valid ${labels}`);
+        }
         return token;
       },
       parseSender(raw) {

@@ -1,4 +1,3 @@
-import type { DirectPlatform } from "@eta/client-contracts";
 import type { ChannelSession } from "./adapter";
 import type { DirectInput } from "./direct";
 import type { Reply } from "./direct-inbox";
@@ -16,7 +15,7 @@ interface Stream {
 
 /** One socket per reader. Never put socket URLs, platform errors or credentials in a view. */
 export async function openSocket<Frame>(
-  platform: DirectPlatform,
+  platform: Parameters<typeof connectDirect>[0],
   input: DirectInput,
   connect: typeof connectDirect,
   url: string,

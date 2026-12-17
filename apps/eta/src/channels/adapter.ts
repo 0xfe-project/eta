@@ -79,6 +79,7 @@ export interface ChannelCallback {
 export type ChannelEvent = ChannelMessage | ChannelCallback;
 
 export interface ChannelPoll {
+  warning?: string;
   /** What people sent; everything else the platform reported is already left out. */
   events: ChannelEvent[];
   /** The read position after everything the call returned, events left out included. */

@@ -11,6 +11,7 @@ import type {
 import type { Database } from "bun:sqlite";
 import type { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
+import { directPlatform } from "@eta/client-contracts";
 import { EncryptedCredentialTable } from "../credentials/table";
 import { seal, unseal } from "../secret";
 
@@ -180,12 +181,9 @@ export class ChannelStore {
   ): ChannelRecord | undefined {
     const current = this.get(id);
     if (current === undefined) return undefined;
-    // These sockets have no polling backlog. Their cursor holds processed event IDs
+    // These readers keep processed event IDs (and Matrix sync position)
     // for the same immutable account, including across re-enables and secret rotation.
-    const replayOnly =
-      current.platform === "qq" ||
-      current.platform === "wecom" ||
-      current.platform === "slack";
+    const replayOnly = directPlatform(current.platform)?.keepCursor;
     const forget =
       !replayOnly &&
       (patch.token !== undefined ||

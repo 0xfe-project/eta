@@ -75,6 +75,7 @@ export function ChannelForm(props: {
   const spec = () => directPlatform(platform());
   const token = signal("");
   const appToken = signal("");
+  const verifyToken = signal("");
   const baseUrl = signal(channel?.baseUrl ?? "");
   const senders = signal<string[]>([...(channel?.allowedSenders ?? [])]);
   const names = signal<Record<string, string>>({ ...channel?.senderNames });
@@ -111,6 +112,7 @@ export function ChannelForm(props: {
     platform.set(next);
     token.set("");
     appToken.set("");
+    verifyToken.set("");
     accountId.set("");
     baseUrl.set("");
     senders.set([]);
@@ -151,6 +153,7 @@ export function ChannelForm(props: {
     name: name(),
     token: token(),
     appToken: appToken(),
+    verifyToken: verifyToken(),
     senders: senders(),
     senderNames: names(),
     target: target(),
@@ -294,10 +297,10 @@ export function ChannelForm(props: {
               </FormField>
             )}
           </If>
-          <If when={platform() === "slack"}>
-            <FormField label="App Token">
+          <If when={spec()?.appLabel}>
+            <FormField label={spec()?.appLabel ?? ""}>
               <Field
-                label="App Token"
+                label={spec()?.appLabel ?? ""}
                 value={appToken()}
                 masked
                 compact
@@ -306,12 +309,24 @@ export function ChannelForm(props: {
               />
             </FormField>
           </If>
+          <If when={spec()?.verifyLabel}>
+            <FormField label={spec()?.verifyLabel ?? ""}>
+              <Field
+                label={spec()?.verifyLabel ?? ""}
+                value={verifyToken()}
+                masked
+                compact
+                style={fieldStyle()}
+                onChange={verifyToken.set}
+              />
+            </FormField>
+          </If>
           <FormField
             label={spec()?.secretLabel ?? uiText("channelToken")}
             hint={
               channel?.tokenSet
                 ? uiText(
-                    platform() === "slack"
+                    spec()?.appLabel
                       ? "channelSlackSaved"
                       : "channelTokenSaved",
                   )

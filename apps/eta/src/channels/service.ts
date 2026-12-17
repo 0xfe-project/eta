@@ -962,7 +962,7 @@ export class ChannelService {
         poll,
         outcome,
       );
-      this.#settle(reader, "connected", null);
+      this.#settle(reader, "connected", poll.warning ?? null);
     } catch (error) {
       if (reader.abort.signal.aborted) return;
       this.#fail(reader, error, token);

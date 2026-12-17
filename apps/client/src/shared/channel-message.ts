@@ -18,6 +18,15 @@ const platformLogoSvgs = {
   qq: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#1689db"/><path d="M8 15a5 5 0 1 1 1 1l-1-1m5-2 5 5" stroke="white" stroke-width="2" fill="none"/></svg>',
   wecom:
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#2269cc"/><path d="M5 7l3 10 4-7 4 7 3-10" fill="none" stroke="white" stroke-width="2"/></svg>',
+  dingtalk:
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#1677ff"/><path fill="white" d="M5 5l14 4-6 11 1-6-4-1 3-2-6-2 6 1z"/></svg>',
+  matrix:
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#222"/><path fill="white" d="M5 6h2v12H5zM17 6h2v12h-2zM8 9h8v6h-2v-4h-1v4h-2v-4h-1v4H8z"/></svg>',
+  line: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#06a84f"/><path fill="white" d="M4 6h16v11h-6l-4 3v-3H4z"/></svg>',
+  whatsapp:
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#128c7e"/><path fill="white" d="M7 5l3 4-2 2 5 5 2-2 4 2q-1 5-7 2L6 12Q3 7 7 5"/></svg>',
+  teams:
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#5059c9"/><path fill="white" d="M5 6h14v3h-5v10h-4V9H5z"/></svg>',
   slack:
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#4a154b"/><path d="M17 8C17 4 7 4 7 9S17 11 17 15 7 20 7 16" fill="none" stroke="white" stroke-width="2"/></svg>',
   kook: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#18795b"/><path fill="white" d="M6 5h3v6l6-6h4l-7 7 7 7h-4l-6-6v6H6z"/></svg>',
@@ -31,6 +40,11 @@ export const PLATFORM_LOGO_SOURCES: Record<ChannelPlatform, string> = {
   kook: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.kook)}`,
   qq: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.qq)}`,
   wecom: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.wecom)}`,
+  dingtalk: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.dingtalk)}`,
+  matrix: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.matrix)}`,
+  line: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.line)}`,
+  whatsapp: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.whatsapp)}`,
+  teams: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.teams)}`,
   slack: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.slack)}`,
   telegram: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.telegram)}`,
   weixin: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.weixin)}`,
