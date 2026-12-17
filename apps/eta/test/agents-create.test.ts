@@ -255,4 +255,12 @@ describe("agents.create and agents.update over the wire", () => {
       }),
     ).rejects.toThrow(/avatarSeed/);
   });
+
+  it("takes an avatarSeed that names its shape and colour", async () => {
+    const w = await world();
+    const created = await w.agent("Named", {
+      avatarSeed: "etavatar:v3:onigiri:mint",
+    });
+    expect(created).toMatchObject({ avatarSeed: "etavatar:v3:onigiri:mint" });
+  });
 });

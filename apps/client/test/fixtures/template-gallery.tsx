@@ -322,8 +322,10 @@ function Fixture(props: {
       const avatarSeed = (args as { avatarSeed?: string | undefined })
         .avatarSeed;
       // The same boundary rules as apps/eta/src/agents/create.ts.
-      if (avatarSeed !== undefined && !/^[\w-]{1,64}$/.test(avatarSeed))
-        throw new Error("avatarSeed must be 1 to 64 letters, digits, - or _");
+      if (avatarSeed !== undefined && !/^[\w:-]{1,64}$/.test(avatarSeed))
+        throw new Error(
+          "avatarSeed must be 1 to 64 letters, digits, -, _ or :",
+        );
       const createArgs = args as {
         runtime?: string;
         machineId?: string | null;
