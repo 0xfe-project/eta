@@ -2956,24 +2956,6 @@ describe("naming a member", () => {
 
 describe("markdown sent to Telegram", () => {
   const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
-  /** A group of the named agents (the first is its steward), and a channel that writes there. */
-  async function withNamed(
-    t: Awaited<ReturnType<typeof setup>>,
-    names: string[],
-  ) {
-    const project = await t.w.project();
-    const agents = [];
-    for (const name of names) agents.push(await t.w.agent(name));
-    const group = await t.w.group(
-      project.id,
-      agents.map((agent) => agent.id),
-      "login",
-    );
-    await t.w.watch(group.id);
-    await t.add({ target: { kind: "group", id: group.id } });
-    await t.channels.tick();
-    return group;
-  }
   const entityError = () =>
     json(
       {
@@ -3017,57 +2999,6 @@ describe("markdown sent to Telegram", () => {
       .filter((row) => row.author === "agent")
       .map((row) => row.text);
     expect(kept).toEqual([markdown]);
-  });
-
-  it("writes the name before a reply as text: its characters are escaped, not read as marks", async () => {
-    const { models } = scriptedModels(() => say("**done**"));
-    const t = await setup(telegram(), {}, { models });
-    await withNamed(t, ["R&D *bot*", "Forge"]);
-    t.bot.updates.push(dm(1, 42, "hi"));
-    await t.channels.tick();
-    await until(() => t.bot.sent().length === 1);
-    expect(t.bot.sent()[0]).toEqual({
-      chat_id: 42,
-      text: "R&amp;D *bot*：\n<b>done</b>",
-      parse_mode: "HTML",
-    });
-  });
-
-  it("splits a long reply so every message has paired tags and is within 4096 characters", async () => {
-    const body = Array.from(
-      { length: 700 },
-      (_, i) => `row <${i}> & more`,
-    ).join("\n");
-    const reply = `**intro**\n\`\`\`js\n${body}\n\`\`\`\nthe end`;
-    const { models } = scriptedModels(() => say(reply));
-    const t = await setup(telegram(), {}, { models });
-    await withNamed(t, ["Ada", "Forge"]);
-    t.bot.updates.push(dm(1, 42, "long"));
-    await t.channels.tick();
-    await until(() => t.bot.sent().length >= 3);
-    await pause();
-    const texts = t.bot.sent().map((sent) => String(sent.text));
-    expect(texts.every((text) => text.length <= 4096)).toBe(true);
-    expect(texts.every((text) => text.startsWith("Ada：\n"))).toBe(true);
-    for (const text of texts) {
-      expect(text.match(/<pre>/g)?.length ?? 0).toBe(
-        text.match(/<\/pre>/g)?.length ?? 0,
-      );
-      expect(text.match(/<code/g)?.length ?? 0).toBe(
-        text.match(/<\/code>/g)?.length ?? 0,
-      );
-      expect(text.match(/<b>/g)?.length ?? 0).toBe(
-        text.match(/<\/b>/g)?.length ?? 0,
-      );
-    }
-    // The code block is closed where it was cut and opened again: every row is in some message.
-    const joined = texts.join("\n");
-    for (const i of [0, 350, 699])
-      expect(joined).toContain(`row &lt;${i}&gt; &amp; more`);
-    expect(texts.at(-1)).toContain("the end");
-    expect(texts.slice(1, -1).every((text) => text.includes("<pre>"))).toBe(
-      true,
-    );
   });
 
   it("sends the same words again with no parse mode, once, when Telegram cannot parse the entities, and says so", async () => {

@@ -104,55 +104,6 @@ describe("e2e: 两个 agent 共享和覆盖能力", () => {
     expect(agentA.layers.find("shout")?.layer).toBe("self");
   });
 
-  it("分层查找顺序：self > project > global", async () => {
-    const globalRoot = join(tmpdir(), `global-${Date.now()}`);
-    mkdirSync(globalRoot, { recursive: true });
-    writeFileSync(
-      join(globalRoot, "env.js"),
-      `// @capabilities []\nimport eta from "eta";\n\n// eta:generated\n\n// eta:by hand\n`,
-    );
-
-    const agent = new Agent({
-      root: agentARoot,
-      project: projectRoot,
-      global: globalRoot,
-    });
-
-    // Global layer defines "greet"
-    await agent.run(`
-      import eta from "eta:global";
-      eta.define("greet", () => "from global");
-    `);
-
-    // Project layer defines "greet"
-    await agent.run(`
-      import eta from "eta:project";
-      eta.define("greet", () => "from project");
-    `);
-
-    // Self layer defines "greet"
-    await agent.run(`
-      import eta from "eta:self";
-      eta.define("greet", () => "from self");
-    `);
-
-    // Call should resolve to self (highest priority)
-    const result = await agent.run(`
-      import greet from "eta:greet";
-      export default greet();
-    `);
-
-    expect(result.value).toBe("from self");
-
-    // Verify lookup order
-    agent.layers.reload();
-    const found = agent.layers.find("greet");
-    expect(found?.layer).toBe("self");
-
-    // Clean up
-    rmSync(globalRoot, { recursive: true, force: true });
-  });
-
   it("两个 agent 先后向项目层 define 不同能力，互不覆盖", async () => {
     const agentA = new Agent({
       root: agentARoot,

@@ -291,6 +291,44 @@ describe("discovering OpenCode models from models.dev", () => {
       ],
     });
   });
+
+  it("maps @ai-sdk/anthropic models with a matching provider endpoint to anthropic-messages", async () => {
+    const commandcode = {
+      id: "commandcode",
+      npm: "@ai-sdk/openai-compatible",
+      api: MODEL_SOURCES.commandcode.baseUrl,
+      models: {
+        "gpt-5.4": {
+          id: "gpt-5.4",
+          name: "GPT 5.4",
+          limit: { context: 400_000, output: 128_000 },
+        },
+        "claude-sonnet": {
+          id: "claude-sonnet",
+          name: "Claude Sonnet",
+          limit: { context: 200_000, output: 64_000 },
+          provider: {
+            npm: "@ai-sdk/anthropic",
+          },
+        },
+      },
+    };
+    const send = serving({ commandcode });
+    const found = await discoverModels({
+      reference: {
+        kind: "commandcode",
+        baseUrl: MODEL_SOURCES.commandcode.baseUrl,
+      },
+      apiKey: "sk-secret",
+      fetch: send,
+    });
+    expect(found.error).toBeUndefined();
+    expect(found.unsupported ?? []).toEqual([]);
+    expect(
+      found.models.find((model) => model.id === "claude-sonnet")?.api,
+    ).toBe("anthropic-messages");
+    expect(JSON.stringify(send.mock.calls)).not.toContain("sk-secret");
+  });
 });
 
 describe("running OpenCode models", () => {

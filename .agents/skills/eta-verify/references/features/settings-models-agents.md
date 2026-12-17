@@ -17,7 +17,7 @@ Open Settings (`next-nav-settings`) or `Cmd/Ctrl+K`, then pick Model services, A
 
 ```sh
 bun run --cwd apps/client test test/next-settings-stack5.test.tsx
-bun run --cwd apps/client test test/next-agent-modal-layout.test.tsx
+bun run --cwd apps/client test test/next-agent-runtimes-cache.test.tsx
 ```
 
 - Add/edit/remove a model provider, confirm `$HOME/.eta/config.json` writes (and stale revision rejection), then restart host to verify reload read-back.

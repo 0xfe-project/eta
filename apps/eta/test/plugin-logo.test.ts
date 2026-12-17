@@ -4,24 +4,37 @@ import { Buffer } from "node:buffer";
  * Plugin logos: found by the host, from a public address only, as a picture and nothing else.
  * Local fake servers answer; no real site is asked.
  */
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
-import { afterEach, describe, expect, it } from "vitest";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { deflateSync } from "node:zlib";
+import { loadPlugin } from "@eta/daemon";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import { IconCache } from "../src/plugins/icon-cache";
 import {
   isPrivateAddress,
   Logos,
   pictureType,
+  readOwnLogo,
   siteOf,
 } from "../src/plugins/logo";
+import { pluginsPlugin } from "../src/plugins/plugin";
 
 const PNG = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3,
 ]);
 const servers: http.Server[] = [];
-afterEach(() => {
-  for (const server of servers.splice(0)) server.close();
+const dirs: string[] = [];
+afterEach(async () => {
+  for (const server of servers.splice(0)) {
+    server.closeAllConnections?.();
+    server.close();
+  }
+  for (const dir of dirs.splice(0))
+    await rm(dir, { recursive: true, force: true });
 });
 
 async function serve(handler: http.RequestListener) {
@@ -476,123 +489,598 @@ describe("a Composio toolkit's logo (Logos.fromUrl)", () => {
   });
 });
 
-describe("a Composio toolkit's logo is kept in the database (Logos.fromUrl)", () => {
-  const SVG =
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0h8v8z"/></svg>';
-
-  async function secure(handler: http.RequestListener) {
-    const server = https.createServer(
-      { key: TEST_KEY, cert: TEST_CERT },
-      handler,
-    );
-    servers.push(server as unknown as http.Server);
-    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-    return `https://localhost:${(server.address() as AddressInfo).port}`;
+describe("the loader keeps a foreign manifest's logo and homepage, and readOwnLogo validates local files", () => {
+  const OWN_SVG =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>';
+  async function ownTemp(): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), "eta-logo-"));
+    dirs.push(dir);
+    return dir;
   }
-  function database() {
+  async function put(
+    root: string,
+    path: string,
+    content: string | Buffer,
+  ): Promise<void> {
+    const file = join(root, path);
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(file, content);
+  }
+
+  it.each([".cursor-plugin", ".claude-plugin"])(
+    "keeps logo and homepage from %s/plugin.json",
+    async (layout) => {
+      const root = await ownTemp();
+      await put(
+        root,
+        `${layout}/plugin.json`,
+        JSON.stringify({
+          name: "demo",
+          logo: "assets/logo.svg",
+          homepage: "https://neon.tech/docs",
+        }),
+      );
+      await put(root, "assets/logo.svg", OWN_SVG);
+      const loaded = await loadPlugin(root);
+      expect(loaded.manifest.logo).toBe("assets/logo.svg");
+      expect(loaded.manifest.homepage).toBe("https://neon.tech/docs");
+      expect(loaded.reports.join("\n")).not.toMatch(/logo/);
+    },
+  );
+
+  it("reads svg and png inside the plugin, with a fixed type", async () => {
+    const root = await ownTemp();
+    await put(root, "assets/logo.svg", OWN_SVG);
+    await put(root, "assets/logo.png", PNG);
+    expect((await readOwnLogo(root, "assets/logo.svg"))?.type).toBe(
+      "image/svg+xml",
+    );
+    expect(await readOwnLogo(root, "./assets/logo.png")).toEqual({
+      type: "image/png",
+      data: PNG.toString("base64"),
+    });
+  });
+
+  it("refuses .. and absolute paths", async () => {
+    const root = await ownTemp();
+    const outside = await ownTemp();
+    await put(outside, "secret.png", PNG);
+    await put(root, "ok.png", PNG);
+    expect(
+      await readOwnLogo(
+        join(root, "ok.png", ".."),
+        `../${join(outside, "secret.png").split(/[\\/]/).slice(-2).join("/")}`,
+      ),
+    ).toBeNull();
+    expect(await readOwnLogo(root, "../secret.png")).toBeNull();
+    expect(await readOwnLogo(root, join(outside, "secret.png"))).toBeNull();
+  });
+
+  it("refuses directory and file symlinks that leave the plugin", async () => {
+    const root = await ownTemp();
+    const outside = await ownTemp();
+    await put(outside, "secret.png", PNG);
+    await symlink(outside, join(root, "assets"), "junction");
+    expect(await readOwnLogo(root, "assets/secret.png")).toBeNull();
+    try {
+      await symlink(
+        join(outside, "secret.png"),
+        join(root, "logo.png"),
+        "file",
+      );
+      expect(await readOwnLogo(root, "logo.png")).toBeNull();
+    } catch {
+      // no right to make a file link here
+    }
+  });
+
+  it("refuses oversize files, unsupported types, mismatched content, and unsafe SVGs", async () => {
+    const root = await ownTemp();
+    await put(root, "big.png", Buffer.concat([PNG, Buffer.alloc(300 * 1024)]));
+    await put(root, "logo.gif", Buffer.from("GIF89a"));
+    await put(root, "fake.png", "<html>not a picture</html>");
+    await put(
+      root,
+      "a.svg",
+      '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+    );
+    await put(
+      root,
+      "b.svg",
+      '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>',
+    );
+    await put(
+      root,
+      "c.svg",
+      '<svg xmlns="http://www.w3.org/2000/svg"><image href="http://evil.example/x.png"/></svg>',
+    );
+    await put(root, "d.svg", "<div>not svg</div>");
+    for (const name of [
+      "big.png",
+      "logo.gif",
+      "fake.png",
+      "missing.png",
+      "a.svg",
+      "b.svg",
+      "c.svg",
+      "d.svg",
+    ])
+      expect(await readOwnLogo(root, name)).toBeNull();
+  });
+});
+
+describe("a market entry's own logo from its repository", () => {
+  const REPO = "https://github.com/cursor/plugins.git";
+  const OWN_SVG =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>';
+
+  async function raw(files: Record<string, string | Buffer>, delay = 0) {
+    const seen: string[] = [];
+    const state: { now: number; peak: number; fail: number | "hang" | null } = {
+      now: 0,
+      peak: 0,
+      fail: null,
+    };
+    const server = http.createServer((req, res) => {
+      seen.push(String(req.url));
+      state.now++;
+      state.peak = Math.max(state.peak, state.now);
+      setTimeout(() => {
+        state.now--;
+        if (state.fail === "hang")
+          return void setTimeout(() => req.socket.destroy(), 1000);
+        if (state.fail !== null) return void res.writeHead(state.fail).end();
+        const prefix = "/cursor/plugins/main/";
+        const file = req.url?.startsWith(prefix)
+          ? files[req.url.slice(prefix.length)]
+          : undefined;
+        if (file === undefined) res.writeHead(404).end();
+        else res.end(file);
+      }, delay);
+    });
+    servers.push(server);
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const clock = { at: 1_000_000 };
+    const logos = new Logos({
+      allowPrivate: true,
+      rawBase: base,
+      now: () => clock.at,
+      timeoutMs: 300,
+    });
+    return { base, seen, state, clock, logos };
+  }
+
+  it("reads relative logo from .cursor-plugin or falls back to .claude-plugin", async () => {
+    const { logos, seen } = await raw({
+      "third_party/google-drive/.cursor-plugin/plugin.json": JSON.stringify({
+        name: "google-drive",
+        logo: "assets/logo.svg",
+      }),
+      "third_party/google-drive/assets/logo.svg": OWN_SVG,
+      "p/.claude-plugin/plugin.json": JSON.stringify({ logo: "./icon.png" }),
+      "p/icon.png": PNG,
+    });
+    const logo = await logos.fromRepo(REPO, "main", "third_party/google-drive");
+    expect(logo?.type).toBe("image/svg+xml");
+    expect(Buffer.from(logo!.data, "base64").toString()).toBe(OWN_SVG);
+    expect(seen).toEqual([
+      "/cursor/plugins/main/third_party/google-drive/.cursor-plugin/plugin.json",
+      "/cursor/plugins/main/third_party/google-drive/assets/logo.svg",
+    ]);
+    expect((await logos.fromRepo(REPO, "main", "p"))?.type).toBe("image/png");
+  });
+
+  it("returns null without manifest or logo, and refuses oversize, unsafe, escaping, or private URLs", async () => {
+    const { base, logos, seen } = await raw({
+      "a/.cursor-plugin/plugin.json": JSON.stringify({ name: "a" }),
+      "big/.cursor-plugin/plugin.json": JSON.stringify({ logo: "big.png" }),
+      "big/big.png": Buffer.concat([PNG, Buffer.alloc(300 * 1024)]),
+      "evil/.cursor-plugin/plugin.json": JSON.stringify({ logo: "x.svg" }),
+      "evil/x.svg":
+        '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+      "up/.cursor-plugin/plugin.json": JSON.stringify({
+        logo: "../big/big.png",
+      }),
+      "abs/.cursor-plugin/plugin.json": JSON.stringify({
+        logo: "http://127.0.0.1/x.png",
+      }),
+      "p/.cursor-plugin/plugin.json": JSON.stringify({ logo: "l.png" }),
+      "p/l.png": PNG,
+    });
+    for (const path of ["a", "none", "big", "evil", "up", "abs"])
+      expect(await logos.fromRepo(REPO, "main", path)).toBeNull();
+    expect(
+      seen.some((one) => one.includes("..") || one.includes("127.0.0.1")),
+    ).toBe(false);
+    expect(
+      await new Logos({ rawBase: base }).fromRepo(REPO, "main", "p"),
+    ).toBeNull();
+    for (const repo of [
+      "https://gitlab.com/a/b.git",
+      "ssh://git@github.com/a/b.git",
+      "http://github.com/a/b",
+    ])
+      expect(await logos.fromRepo(repo, "main", "p")).toBeNull();
+    expect(await logos.fromRepo(REPO, "../x", "p")).toBeNull();
+  });
+
+  it("caches hits and misses in memory and limits concurrent lookups to four", async () => {
+    const files: Record<string, string | Buffer> = {};
+    for (let i = 0; i < 12; i++) {
+      files[`p${i}/.cursor-plugin/plugin.json`] = JSON.stringify({
+        logo: "l.png",
+      });
+      files[`p${i}/l.png`] = PNG;
+    }
+    const { logos, seen, state } = await raw(files, 30);
+    const all = await Promise.all(
+      Array.from({ length: 12 }, (_, i) =>
+        logos.fromRepo(REPO, "main", `p${i}`),
+      ),
+    );
+    expect(all.every((one) => one?.type === "image/png")).toBe(true);
+    expect(state.peak).toBe(4);
+    const before = seen.length;
+    await logos.fromRepo(REPO, "main", "p0");
+    expect(seen.length).toBe(before);
+    await logos.fromRepo(REPO, "main", "q");
+    const afterMiss = seen.length;
+    await logos.fromRepo(REPO, "main", "q");
+    expect(seen.length).toBe(afterMiss);
+  });
+
+  it("retries 5xx/hang/429 failures after short backoff, keeps 404 miss for an hour, and never overwrites stale hits", async () => {
+    const files = {
+      "p/.cursor-plugin/plugin.json": JSON.stringify({ logo: "l.png" }),
+      "p/l.png": PNG,
+    };
+    for (const fail of [500, 503, 429, "hang"] as const) {
+      const { logos, state, clock } = await raw(files);
+      state.fail = fail;
+      expect(await logos.fromRepo(REPO, "main", "p")).toBeNull();
+      state.fail = null;
+      clock.at += 30_000;
+      expect(await logos.fromRepo(REPO, "main", "p")).toBeNull();
+      let found = null as Awaited<ReturnType<typeof logos.fromRepo>>;
+      for (let tries = 0; tries < 3 && !found; tries++) {
+        clock.at += 2 * 60 * 1000 + 1000;
+        found = await logos.fromRepo(REPO, "main", "p");
+      }
+      expect(found?.type, String(fail)).toBe("image/png");
+    }
+
+    const { logos, state, clock, seen } = await raw(files);
+    expect(await logos.fromRepo(REPO, "main", "none")).toBeNull();
+    const asked = seen.length;
+    clock.at += 10 * 60 * 1000;
+    expect(await logos.fromRepo(REPO, "main", "none")).toBeNull();
+    expect(seen.length).toBe(asked);
+
+    const first = await logos.fromRepo(REPO, "main", "p");
+    expect(first?.type).toBe("image/png");
+    clock.at += 25 * 60 * 60 * 1000;
+    state.fail = 500;
+    expect((await logos.fromRepo(REPO, "main", "p"))?.data).toBe(first!.data);
+  });
+});
+
+describe("icon size fitting and compression before storing", () => {
+  const MAX_ICON_BYTES = 16 * 1024;
+  const REPO = "https://github.com/cursor/plugins.git";
+  const OWN_SVG =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>';
+  let sharedDb: ReturnType<typeof openDatabase>;
+
+  beforeAll(() => {
+    sharedDb = openDatabase(":memory:");
+    applyMigrations(sharedDb, loadMigrations());
+  });
+  afterAll(() => {
+    sharedDb?.close();
+  });
+
+  function ico(entries: [number, number][]): Buffer {
+    const head = Buffer.alloc(6 + 16 * entries.length);
+    head.writeUInt16LE(1, 2);
+    head.writeUInt16LE(entries.length, 4);
+    let offset = head.length;
+    const payloads = entries.map(([side, size], index) => {
+      const at = 6 + 16 * index;
+      head[at] = side === 256 ? 0 : side;
+      head[at + 1] = side === 256 ? 0 : side;
+      head.writeUInt16LE(1, at + 4);
+      head.writeUInt16LE(32, at + 6);
+      head.writeUInt32LE(size, at + 8);
+      head.writeUInt32LE(offset, at + 12);
+      offset += size;
+      return Buffer.alloc(size, side);
+    });
+    return Buffer.concat([head, ...payloads]);
+  }
+  function pictures(bytes: Buffer): [number, Buffer][] {
+    const count = bytes.readUInt16LE(4);
+    return Array.from({ length: count }, (_, index) => {
+      const at = 6 + 16 * index;
+      const size = bytes.readUInt32LE(at + 8);
+      const offset = bytes.readUInt32LE(at + 12);
+      return [bytes[at] || 256, bytes.subarray(offset, offset + size)];
+    });
+  }
+
+  const CRC = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc32 = (bytes: Uint8Array): number => {
+    let c = 0xffffffff;
+    for (const byte of bytes) c = CRC[(c ^ byte) & 0xff]! ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  function chunk(type: string, data: Uint8Array): Buffer {
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    out.write(type, 4, "ascii");
+    Buffer.from(data).copy(out, 8);
+    out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+    return out;
+  }
+  function noisePng(size: number): Buffer {
+    let seed = 7;
+    const rows = Array.from({ length: size }, () => {
+      const row = Buffer.alloc(1 + size * 3);
+      for (let i = 1; i < row.length; i++) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        row[i] = (seed >> 16) & 0xff;
+      }
+      return row;
+    });
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(size, 0);
+    header.writeUInt32BE(size, 4);
+    header[8] = 8;
+    header[9] = 2;
+    return Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      chunk("IHDR", header),
+      chunk("IDAT", deflateSync(Buffer.concat(rows))),
+      chunk("IEND", Buffer.alloc(0)),
+    ]);
+  }
+
+  async function bootFiles(files: Record<string, string | Buffer>) {
+    sharedDb.exec("DELETE FROM plugin_icon");
+    const asked: string[] = [];
+    const base = await serve((req, res) => {
+      asked.push(String(req.url));
+      const file = files[String(req.url)];
+      if (file === undefined) res.writeHead(404).end();
+      else res.end(file);
+    });
+    const store = new IconCache(sharedDb);
+    const warnings: string[] = [];
+    const logos = new Logos({
+      allowPrivate: true,
+      rawBase: base,
+      timeoutMs: 3000,
+      store,
+      warn: (message) => warnings.push(message),
+    });
+    return { base, store, logos, warnings, asked };
+  }
+  const ask = (path: string, homepage: string | null = null) => ({
+    repo: REPO,
+    ref: "main",
+    path,
+    homepage,
+  });
+  const byteLength = (logo: { data: string } | null | undefined) =>
+    Buffer.from(logo!.data, "base64").length;
+  const repoFile = (name: string, logo: string, bytes: string | Buffer) => ({
+    [`/cursor/plugins/main/${name}/.cursor-plugin/plugin.json`]: JSON.stringify(
+      { logo },
+    ),
+    [`/cursor/plugins/main/${name}/${logo}`]: bytes,
+  });
+
+  it("cuts an oversize .ico down to the largest fitting frames, and keeps small or unshrinkable .ico with a warning", async () => {
+    const big = ico([
+      [64, 17000],
+      [48, 9000],
+      [32, 4000],
+      [24, 2500],
+      [16, 1000],
+    ]);
+    const { base, logos, warnings, asked } = await bootFiles({
+      "/favicon.ico": big,
+    });
+    const logo = await logos.forEntry(REPO, "main", "none", `${base}/`);
+    expect(logo?.type).toBe("image/x-icon");
+    expect(asked.some((url) => url.endsWith("/plugin.json"))).toBe(true);
+    const kept = Buffer.from(logo!.data, "base64");
+    expect(kept.length).toBeLessThanOrEqual(MAX_ICON_BYTES);
+    const sides = pictures(kept).map(([side]) => side);
+    expect(sides).toContain(48);
+    expect(sides).toContain(32);
+    expect(sides).not.toContain(64);
+    for (const [side, payload] of pictures(kept))
+      expect(payload.equals(pictures(big).find(([s]) => s === side)![1])).toBe(
+        true,
+      );
+    expect(warnings).toEqual([]);
+
+    const small = ico([
+      [32, 4000],
+      [16, 1000],
+    ]);
+    const smallBoot = await bootFiles({ "/favicon.ico": small });
+    const smallLogo = await smallBoot.logos.forEntry(
+      REPO,
+      "main",
+      "none",
+      `${smallBoot.base}/`,
+    );
+    expect(Buffer.from(smallLogo!.data, "base64").equals(small)).toBe(true);
+
+    const huge = ico([[120, MAX_ICON_BYTES + 4000]]);
+    const hugeBoot = await bootFiles({ "/favicon.ico": huge });
+    const hugeLogo = await hugeBoot.logos.forEntry(
+      REPO,
+      "main",
+      "none",
+      `${hugeBoot.base}/`,
+    );
+    expect(Buffer.from(hugeLogo!.data, "base64").equals(huge)).toBe(true);
+    expect(hugeBoot.warnings[0]).toContain("kept as it was");
+  });
+
+  it("shrinks oversize PNG and JPEG, leaves small PNG and SVG untouched, keeps corrupt oversize PNG, and shrinks homepage favicon", async () => {
+    const big = noisePng(192);
+    expect(big.length).toBeGreaterThan(MAX_ICON_BYTES);
+    const a = await bootFiles(repoFile("a", "logo.png", big));
+    const shrunkPng = await a.logos.fromRepo(REPO, "main", "a");
+    expect(shrunkPng?.type).toBe("image/png");
+    expect(byteLength(shrunkPng)).toBeLessThanOrEqual(MAX_ICON_BYTES);
+    expect(a.store.peek(REPO, "main", "a")?.bytes?.byteLength).toBe(
+      byteLength(shrunkPng),
+    );
+    expect(new Logos({ store: a.store }).cached([ask("a")])[0]?.status).toBe(
+      "hit",
+    );
+
+    const jpeg = Buffer.from(
+      await new Bun.Image(noisePng(192)).jpeg({ quality: 95 }).buffer(),
+    );
+    const b = await bootFiles(repoFile("b", "logo.jpg", jpeg));
+    const shrunkJpg = await b.logos.fromRepo(REPO, "main", "b");
+    expect(shrunkJpg?.type).toBe("image/jpeg");
+    expect(byteLength(shrunkJpg)).toBeLessThanOrEqual(MAX_ICON_BYTES);
+
+    const small = noisePng(8);
+    const c = await bootFiles({
+      ...repoFile("c", "logo.png", small),
+      ...repoFile("d", "logo.svg", OWN_SVG),
+    });
+    expect(
+      Buffer.from(
+        (await c.logos.fromRepo(REPO, "main", "c"))!.data,
+        "base64",
+      ).equals(small),
+    ).toBe(true);
+    expect(
+      Buffer.from(
+        (await c.logos.fromRepo(REPO, "main", "d"))!.data,
+        "base64",
+      ).toString(),
+    ).toBe(OWN_SVG);
+    expect(c.warnings).toEqual([]);
+
+    const broken = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(MAX_ICON_BYTES + 4096, 1),
+    ]);
+    const e = await bootFiles(repoFile("e", "logo.png", broken));
+    expect(
+      Buffer.from(
+        (await e.logos.fromRepo(REPO, "main", "e"))!.data,
+        "base64",
+      ).equals(broken),
+    ).toBe(true);
+    expect(e.warnings[0]).toContain("kept as it was");
+
+    const home = await bootFiles({ "/favicon.ico": big });
+    const homepage = `${home.base}/`;
+    const homeLogo = await home.logos.forEntry(REPO, "main", "none", homepage);
+    expect(homeLogo?.type).toBe("image/png");
+    expect(byteLength(homeLogo)).toBeLessThanOrEqual(MAX_ICON_BYTES);
+    expect(
+      home.store.peek(REPO, "main", `#site:${homepage}`)?.bytes?.byteLength,
+    ).toBeLessThanOrEqual(MAX_ICON_BYTES);
+  });
+});
+
+describe("plugins.logo RPC homepage argument handling", () => {
+  it("accepts null, string, or omitted homepage and rejects non-string values", async () => {
     const db = openDatabase(":memory:");
     applyMigrations(db, loadMigrations());
-    return db;
-  }
-  const rows = (db: ReturnType<typeof database>) =>
-    (db.query("SELECT COUNT(*) AS n FROM plugin_icon").get() as { n: number })
-      .n;
-  /** A new Logos over the same database: what a restart of the host is. */
-  const boot = (db: ReturnType<typeof database>, now?: () => number) =>
-    new Logos({
-      allowPrivate: true,
-      ca: TEST_CERT,
-      resolve: async () => ["127.0.0.1"],
-      store: new IconCache(db),
-      ...(now === undefined ? {} : { now }),
-    });
-
-  it("asks the server once, and not again after a restart", async () => {
-    let asked = 0;
-    const base = await secure((_req, res) => {
-      asked++;
-      res.end(SVG);
-    });
-    const db = database();
-    const first = await boot(db).fromUrl(`${base}/a`);
-    expect(first?.type).toBe("image/svg+xml");
-    expect(asked).toBe(1);
-    const again = await boot(db).fromUrl(`${base}/a`);
-    expect(again).toEqual(first);
-    expect(asked).toBe(1);
-  });
-
-  it("does not keep a failed ask as no picture: not in the database, not in memory", async () => {
-    let asked = 0;
-    let up = false;
-    const base = await secure((req, res) => {
-      asked++;
-      if (!up) return void req.socket.destroy();
-      res.end(SVG);
-    });
-    const db = database();
-    const logos = boot(db);
-    expect(await logos.fromUrl(`${base}/a`)).toBeNull();
-    expect(rows(db)).toBe(0);
-    up = true;
-    expect((await logos.fromUrl(`${base}/a`))?.type).toBe("image/svg+xml");
-    expect(asked).toBe(2);
-    expect(rows(db)).toBe(1);
-  });
-
-  it("does not keep a server error as no picture either", async () => {
-    let asked = 0;
-    let status = 503;
-    const base = await secure((_req, res) => {
-      asked++;
-      if (status !== 200) return void res.writeHead(status).end();
-      res.end(SVG);
-    });
-    const db = database();
-    const logos = boot(db);
-    expect(await logos.fromUrl(`${base}/a`)).toBeNull();
-    expect(rows(db)).toBe(0);
-    status = 200;
-    expect((await logos.fromUrl(`${base}/a`))?.type).toBe("image/svg+xml");
-    expect(asked).toBe(2);
-  });
-
-  it("keeps a confirmed miss for a while, across a restart, then asks again", async () => {
-    let asked = 0;
-    const base = await secure((_req, res) => {
-      asked++;
-      res.end("not a picture");
-    });
-    const db = database();
-    let now = 1_000_000;
-    expect(await boot(db, () => now).fromUrl(`${base}/a`)).toBeNull();
-    expect(asked).toBe(1);
-    expect(rows(db)).toBe(1);
-    now += 60 * 1000;
-    expect(await boot(db, () => now).fromUrl(`${base}/a`)).toBeNull();
-    expect(asked).toBe(1);
-    now += 2 * 60 * 60 * 1000;
-    expect(await boot(db, () => now).fromUrl(`${base}/a`)).toBeNull();
-    expect(asked).toBe(2);
-  });
-
-  it("checks the kept bytes again: a row that is no longer a safe picture is dropped and asked for", async () => {
-    let asked = 0;
-    const base = await secure((_req, res) => {
-      asked++;
-      res.end(SVG);
-    });
-    const db = database();
-    await boot(db).fromUrl(`${base}/a`);
-    db.query("UPDATE plugin_icon SET data = ?").run(
-      Buffer.from("<svg><script>alert(1)</script></svg>"),
+    const store = new IconCache(db);
+    const later = Date.now() + 3_600_000;
+    const REPO = "https://github.com/cursor/plugins";
+    store.put(
+      REPO,
+      "abc",
+      "plugins/teaching",
+      { mime: "image/png", bytes: PNG },
+      later,
+      Date.now(),
     );
-    const got = await boot(db).fromUrl(`${base}/a`);
-    expect(got).toEqual({
-      type: "image/svg+xml",
-      data: Buffer.from(SVG).toString("base64"),
+    store.put(REPO, "abc", "p", null, later, Date.now());
+    store.put(
+      REPO,
+      "abc",
+      "#site:https://a.test/",
+      { mime: "image/png", bytes: PNG },
+      later,
+      Date.now(),
+    );
+
+    const handlers = new Map<string, (call: unknown) => unknown>();
+    const wire = new Proxy(
+      {
+        handle: (target: string, action: string, run: never) => {
+          handlers.set(`${target}.${action}`, run);
+          return () => {};
+        },
+      } as Record<string, unknown>,
+      { get: (self, key: string) => self[key] ?? (() => () => {}) },
+    );
+    pluginsPlugin(
+      {
+        plugins: {} as never,
+        agents: {} as never,
+        market: {} as never,
+        icons: store,
+      },
+      () => {},
+    ).apply({
+      wire,
+      sessions: {},
+      effect: (run: () => unknown) => run(),
+    } as never);
+    const run = (args: Record<string, unknown>) =>
+      handlers.get("plugins.logo")!({
+        target: "plugins",
+        action: "logo",
+        args,
+      });
+
+    await expect(
+      run({
+        repo: REPO,
+        ref: "abc",
+        path: "plugins/teaching",
+        homepage: null,
+      }),
+    ).resolves.toEqual({
+      result: { type: "image/png", data: PNG.toString("base64") },
     });
-    expect(asked).toBe(2);
-    expect(rows(db)).toBe(1);
+    await expect(
+      run({
+        repo: REPO,
+        ref: "abc",
+        path: "p",
+        homepage: "https://a.test/",
+      }),
+    ).resolves.toEqual({
+      result: { type: "image/png", data: PNG.toString("base64") },
+    });
+    await expect(
+      run({ repo: "https://gitlab.com/a/b", path: "p" }),
+    ).resolves.toEqual({ result: null });
+    await expect(
+      Promise.resolve().then(() => run({ repo: REPO, path: "p", homepage: 3 })),
+    ).rejects.toThrow("homepage must be a string");
+    db.close();
   });
 });

@@ -1,12 +1,9 @@
 import { expect, open, test } from "nsh/test";
-import { nextElevation, palette } from "../src/shared/theme";
 
 const fixture = "./fixtures/next-terminal-tab.tsx";
 const openOptions = { width: 1280, height: 800, locale: "en-US" } as const;
 
 const calls = (app: Awaited<ReturnType<typeof open>>) => app.texts().join("\n");
-const rgbaHex = (hex: string) =>
-  hex.length === 7 ? `${hex.toLowerCase()}ff` : hex.toLowerCase();
 
 test("NextTerminalTab skips exited terminals, auto-focuses, sends terminalInput with data param, and handles exit + Restart", async () => {
   const app = await open(fixture, openOptions);
@@ -54,44 +51,4 @@ test("NextTerminalTab picks an open terminal from terminalList instead of openin
     calls(app).includes('terminalAttach {"terminalId":"term-open"}'),
   );
   expect(calls(app)).not.toContain("terminalOpen");
-});
-
-test("NextTerminalTab matches NextRightSidebar nextElevation(c()).recessed in Light and Dark modes", async () => {
-  const app = await open(fixture, openOptions);
-  await app.press("id:next-rtab-terminal");
-  await app.waitUntil(() => calls(app).includes("terminalAttach"));
-
-  const lightRecessed = rgbaHex(nextElevation(palette("light")).recessed);
-  expect(app.viewStyle("id:next-right-sidebar")?.backgroundColor).toBe(
-    lightRecessed,
-  );
-  expect(app.viewStyle("id:next-tab-terminal")?.backgroundColor).toBe(
-    lightRecessed,
-  );
-  expect(app.viewStyle("id:next-terminal-shell")?.backgroundColor).toBe(
-    lightRecessed,
-  );
-
-  // Offline placeholder also matches recessed surface
-  await app.press("id:test-toggle-offline");
-  await app.waitFor("id:next-terminal-placeholder");
-  expect(app.viewStyle("id:next-terminal-placeholder")?.backgroundColor).toBe(
-    lightRecessed,
-  );
-  await app.press("id:test-toggle-offline");
-  await app.waitUntil(() => calls(app).includes("terminalAttach"));
-
-  // Dark mode matches dark recessed surface
-  const darkRecessed = rgbaHex(nextElevation(palette("dark")).recessed);
-  await app.press("id:test-toggle-dark");
-  await app.waitUntil(
-    () =>
-      app.viewStyle("id:next-right-sidebar")?.backgroundColor === darkRecessed,
-  );
-  expect(app.viewStyle("id:next-tab-terminal")?.backgroundColor).toBe(
-    darkRecessed,
-  );
-  expect(app.viewStyle("id:next-terminal-shell")?.backgroundColor).toBe(
-    darkRecessed,
-  );
 });

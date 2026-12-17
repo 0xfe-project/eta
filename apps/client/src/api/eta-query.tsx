@@ -189,7 +189,7 @@ export function bindHostToQueryRuntime(host: RuntimeHost): () => void {
 }
 
 /** Creates one `QueryClient` configured for an Eta host connection. */
-export function createEtaQueryClient(host: HostInstance): QueryClient {
+function createEtaQueryClient(host: HostInstance): QueryClient {
   installQueryRuntime();
   return new QueryClient({
     queryCache: new QueryCache({
@@ -308,7 +308,7 @@ function getFallbackScopedQueryClient(host: HostInstance): ScopedQueryClient {
 }
 
 /** Indicates whether an explicit `<EtaQueryProvider>` is mounted in the component tree. */
-export const ExplicitEtaQueryContext = context<boolean>(false);
+const ExplicitEtaQueryContext = context<boolean>(false);
 
 let bridgeInstalled = false;
 

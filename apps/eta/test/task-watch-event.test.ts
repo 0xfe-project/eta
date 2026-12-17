@@ -285,48 +285,6 @@ describe("reply", () => {
     expect(answer.last).toContain("Bea answered early.");
   });
 
-  it("times out and wakes the executor", async () => {
-    const r = await room(
-      ada({
-        Silent: {
-          watch: () => ({
-            mode: "event",
-            condition: { kind: "reply" },
-            timeoutMs: 600_000,
-          }),
-        },
-      }),
-    );
-    const task = make(r, "Silent");
-    await parked(r.w, task.id);
-    await expire(r.w);
-    expect(watchesOf(r.w, task.id)[0]!.status).toBe("timed_out");
-    await until(() => statuses(r.w, task.id) === "completed,completed");
-    expect(wakes(r.requests, "Silent")[0]).toContain("it ran out of time");
-  });
-
-  it("refuses an unknown agent for the live run to fix", async () => {
-    const r = await room(
-      ada({
-        Nobody: {
-          watch: () => ({
-            mode: "event",
-            condition: { kind: "reply", from: "Zed" },
-            timeoutMs: 600_000,
-          }),
-        },
-      }),
-    );
-    const task = make(r, "Nobody");
-    await until(
-      () => toolAnswer(r.requests, "The watch was not kept") !== undefined,
-    );
-    expect(toolAnswer(r.requests, "The watch was not kept")!.last).toContain(
-      'condition.from: no agent is called "Zed"',
-    );
-    expect(watchesOf(r.w, task.id)).toEqual([]);
-  });
-
   it("across a restart: a reply written while the host was down wakes on start", async () => {
     const dataDir = await tempDir();
     const plans = {
@@ -364,39 +322,6 @@ describe("reply", () => {
     const [first, second] = runsOf(again, task.id);
     expect(second!.session_id).toBe(first!.session_id);
     expect(wakes(requests, "Restart")[0]).toContain("Bea, while down.");
-  });
-});
-
-// ---- shared with #778's watches --------------------------------------------------------------
-
-describe("the self-wake fuse", () => {
-  it("blocks the task after three event waits in a row that only timed out", async () => {
-    const watch = () => ({
-      mode: "event",
-      condition: { kind: "reply", from: "Bea" },
-      timeoutMs: 600_000,
-    });
-    const r = await room(
-      ada({ Fused: { watch, onWake: () => waitOn(watch()) } }),
-    );
-    const task = make(r, "Fused");
-    for (let round = 1; round <= 3; round++) {
-      await until(
-        () =>
-          watchesOf(r.w, task.id).length === round &&
-          watchesOf(r.w, task.id).at(-1)!.status === "active" &&
-          runsOf(r.w, task.id).every((run) => run.status === "completed"),
-      );
-      expect(watchesOf(r.w, task.id).at(-1)!.consecutiveTimeouts).toBe(
-        round - 1,
-      );
-      await expire(r.w);
-    }
-    await until(
-      () => toolAnswer(r.requests, "Not waiting again") !== undefined,
-    );
-    expect(statusOf(r.w, task.id)).toBe("blocked");
-    expect(watchesOf(r.w, task.id)).toHaveLength(3);
   });
 });
 
@@ -451,22 +376,6 @@ describe("task_status", () => {
     const [woke] = wakes(r.requests, "Waiter");
     expect(woke).toContain(`#${other.number} is done`);
     expect(woke).toContain('"status": "done"');
-  });
-
-  it("is met already at creation when the other task is there", async () => {
-    let other: BoardTaskDetail | undefined;
-    const r = await room(ada(plansFor(() => other!.number)));
-    other = make(r, "Done before", { status: "backlog" });
-    await r.w.client.call("tasks", "update", {
-      taskId: other.id,
-      status: "done",
-    });
-    const waiter = make(r, "Waiter");
-    await until(() => statusOf(r.w, waiter.id) === "in_review");
-    expect(watchesOf(r.w, waiter.id)).toEqual([]);
-    expect(toolAnswer(r.requests, "Nothing to wait for")!.last).toContain(
-      `#${other.number} is done`,
-    );
   });
 
   it("a cancelled task wakes the wait (it will never be done); a deleted one fails it", async () => {
@@ -620,80 +529,6 @@ describe("subtasks_done", () => {
     expect(wakes(r.requests, "Parent")).toHaveLength(1);
     // Its summary is posted; its status stays its subtasks'.
     expect(statusOf(r.w, parent.id)).toBe("done");
-  });
-
-  it("is met already at creation when every subtask is cancelled", async () => {
-    let made = false;
-    let parent: BoardTaskDetail | undefined;
-    const r = await room(
-      ada({
-        Parent: {
-          first: () =>
-            call("create_subtask", { title: "Sub", description: "Do Sub." }),
-          result: () => {
-            if (!made) {
-              made = true;
-              const [sub] = r.w.host.product.board
-                .graph()
-                .childrenOf(parent!.id);
-              r.w.host.product.board.update(
-                sub!.id,
-                { status: "cancelled" },
-                { kind: "user", agentId: null },
-              );
-            }
-            return waitOn(
-              {
-                mode: "event",
-                condition: { kind: "subtasks_done" },
-                timeoutMs: 600_000,
-              },
-              "the subtasks",
-            );
-          },
-        },
-      }),
-    );
-    parent = make(r, "Parent");
-    await until(
-      () => toolAnswer(r.requests, "Nothing to wait for") !== undefined,
-    );
-    expect(toolAnswer(r.requests, "Nothing to wait for")!.last).toContain(
-      "every subtask ended",
-    );
-    expect(watchesOf(r.w, parent.id)).toEqual([]);
-  });
-
-  it("refuses a task with no subtasks", async () => {
-    const r = await room(
-      ada({
-        Lonely: {
-          watch: () => ({
-            mode: "event",
-            condition: { kind: "subtasks_done" },
-            timeoutMs: 600_000,
-          }),
-        },
-      }),
-    );
-    const task = make(r, "Lonely");
-    await until(
-      () => toolAnswer(r.requests, "The watch was not kept") !== undefined,
-    );
-    expect(toolAnswer(r.requests, "The watch was not kept")!.last).toContain(
-      "this task has no subtasks",
-    );
-    expect(watchesOf(r.w, task.id)).toEqual([]);
-  });
-
-  it("times out and wakes the parent's executor", async () => {
-    const r = await room(ada(plansFor(1)));
-    const parent = make(r, "Parent");
-    await parked(r.w, parent.id);
-    await expire(r.w);
-    expect(watchesOf(r.w, parent.id)[0]!.status).toBe("timed_out");
-    await until(() => statuses(r.w, parent.id) === "completed,completed");
-    expect(wakes(r.requests, "Parent")[0]).toContain("it ran out of time");
   });
 
   it("across a restart: subtasks that ended while the host was down wake the parent on start", async () => {

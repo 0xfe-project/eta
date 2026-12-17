@@ -1,5 +1,4 @@
-/** Test-only entry: fakes, storage contracts, and real-model smoke/config helpers. */
-export { type SelectedProvider, selectProvider } from "./eta-config";
+/** Test-only entry: fakes and storage contracts. */
 export {
   type FakeCompaction,
   fakeCompaction,
@@ -12,7 +11,6 @@ export {
   type FakeModelsOptions,
   type RecordedCall,
 } from "./fake-provider";
-export { type ModelSpec, type ProviderSpec, realModels } from "./real-models";
 export {
   storageContract,
   type StorageContractHandle,

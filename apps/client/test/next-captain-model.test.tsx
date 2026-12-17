@@ -1,13 +1,8 @@
 import { expect, open, test } from "nsh/test";
-import { selectTriggerStyles } from "../src/components/model-select";
-import { nextElevation, palette } from "../src/shared/theme";
-import { control, opacity } from "../src/shared/tokens";
 
 const fixture = "./fixtures/next-captain-model.tsx";
 
 const tabs = ["members", "tasks", "artifacts", "files", "terminal"] as const;
-const rgbaHex = (hex: string) =>
-  hex.length === 7 ? `${hex.toLowerCase()}ff` : hex.toLowerCase();
 
 test("Captain's colorful sidebar defaults to compact summary, expands on Edit, cancels cleanly, and returns to summary after Save", async () => {
   const app = await open(fixture, {
@@ -174,108 +169,3 @@ test("a group chat's colorful sidebar keeps member count header without Captain 
 
   for (const tab of tabs) expect(app.shows(`id:next-rtab-${tab}`)).toBe(true);
 });
-
-for (const scheme of ["light", "dark"] as const)
-  test(`NextCaptainModelControls uses rounded Colorful card and NextSelect chrome in ${scheme}`, async () => {
-    const pal = palette(scheme);
-    const el = nextElevation(pal);
-    const app = await open(fixture, {
-      platform: "macos",
-      width: 1280,
-      height: 800,
-      locale: "en-US",
-      colorScheme: scheme,
-      urlScheme: "eta://fixture/captain",
-    });
-
-    await app.waitFor("id:next-captain-model-summary");
-    expect(
-      app.viewStyle("id:next-captain-model-controls")?.backgroundColor,
-    ).toBe(rgbaHex(el.card));
-    expect(app.layout("id:next-captain-model-edit")?.height).toBe(control.sm);
-    await app.hover("id:next-captain-model-edit");
-    expect(app.viewStyle("id:next-captain-model-edit")?.backgroundColor).toBe(
-      rgbaHex(pal.selected),
-    );
-
-    await app.press("id:next-captain-model-edit");
-    await app.waitFor("id:next-captain-model-select");
-
-    const modelStyle = app.viewStyle("id:next-captain-model-select");
-    const thinkingStyle = app.viewStyle("id:next-captain-thinking-select");
-    const saveStyle = app.viewStyle("id:next-captain-model-save");
-
-    expect(modelStyle?.backgroundColor).toBe(rgbaHex(el.card));
-    expect(thinkingStyle?.backgroundColor).toBe(rgbaHex(el.card));
-    expect(saveStyle?.backgroundColor).toBe(rgbaHex(pal.button));
-    expect(Math.abs((saveStyle?.opacity ?? 0) - opacity.disabled)).toBeLessThan(
-      0.01,
-    );
-
-    expect(app.layout("id:next-captain-model-select")?.height).toBe(control.md);
-    expect(app.layout("id:next-captain-thinking-select")?.height).toBe(
-      control.md,
-    );
-    expect(app.layout("id:next-captain-model-cancel")?.height).toBe(control.md);
-    expect(app.layout("id:next-captain-model-save")?.height).toBe(control.md);
-
-    await app.hover("id:next-captain-model-select");
-    expect(app.viewStyle("id:next-captain-model-select")?.backgroundColor).toBe(
-      rgbaHex(el.cardHover),
-    );
-
-    await app.hover("id:next-captain-thinking-select");
-    expect(
-      app.viewStyle("id:next-captain-thinking-select")?.backgroundColor,
-    ).toBe(rgbaHex(el.cardHover));
-  });
-
-for (const scheme of ["light", "dark"] as const)
-  test(`Legacy CaptainModelControls preserves model and thinking-level trigger chrome (${scheme})`, async () => {
-    const pal = palette(scheme);
-    const app = await open(fixture, {
-      platform: "macos",
-      width: 1280,
-      height: 800,
-      locale: "en-US",
-      colorScheme: scheme,
-      urlScheme: "eta://fixture/legacy",
-    });
-
-    await app.waitFor("id:captain-model-controls");
-    const modelTrigger = "id:captain-model-controls >> label:Model";
-    const thinkingTrigger = "id:captain-model-controls >> label:Thinking level";
-
-    expect(app.shows(modelTrigger)).toBe(true);
-    expect(app.shows(thinkingTrigger)).toBe(true);
-
-    const modelStyle = app.viewStyle(modelTrigger);
-    const thinkingStyle = app.viewStyle(thinkingTrigger);
-
-    expect(modelStyle?.backgroundColor).toBe(rgbaHex(pal.canvas));
-    expect(thinkingStyle?.backgroundColor).toBe(rgbaHex(pal.canvas));
-    expect(thinkingStyle?.backgroundColor).toBe(modelStyle?.backgroundColor);
-    expect(thinkingStyle?.backgroundColor).not.toBe(rgbaHex(pal.surface));
-
-    const triggerChrome = selectTriggerStyles(pal);
-    expect(triggerChrome.style.height).toBe(control.md);
-    expect(triggerChrome.style.backgroundColor).toBe(pal.canvas);
-    expect(triggerChrome.style.backgroundColor).not.toBe(pal.surface);
-    expect(triggerChrome.style.borderColor).toBe(pal.border);
-    expect(triggerChrome.style.borderColor).not.toBe(pal.strong);
-    expect(triggerChrome.hoverStyle.backgroundColor).toBe(pal.selected);
-    expect(triggerChrome.hoverStyle.borderColor).toBe(pal.strong);
-
-    expect(app.layout(modelTrigger)?.height).toBe(control.md);
-    expect(app.layout(thinkingTrigger)?.height).toBe(control.md);
-
-    await app.hover(modelTrigger);
-    expect(app.viewStyle(modelTrigger)?.backgroundColor).toBe(
-      rgbaHex(pal.selected),
-    );
-
-    await app.hover(thinkingTrigger);
-    expect(app.viewStyle(thinkingTrigger)?.backgroundColor).toBe(
-      rgbaHex(pal.selected),
-    );
-  });

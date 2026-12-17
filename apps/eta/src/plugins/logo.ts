@@ -179,7 +179,7 @@ export interface LogoOptions {
 const RAW = "https://raw.githubusercontent.com";
 const MAX_MANIFEST = 64 * 1024;
 /** Lookups into a repository that run at once; the rest wait. */
-export const MAX_REPO_LOOKUPS = 4;
+const MAX_REPO_LOOKUPS = 4;
 /** A repository lookup that found nothing is not asked again for this long (a hit stays a day). */
 const MISS_MS = 60 * 60 * 1000;
 const GITHUB_REPO =

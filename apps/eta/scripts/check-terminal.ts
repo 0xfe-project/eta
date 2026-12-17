@@ -27,7 +27,7 @@ import process from "node:process";
  * so early calls fail with `unknown op: <target>.<action>` (see `scripts/upgrade-e2e/seed.ts`).
  * An op that is not mounted has not run, so retrying is safe.
  */
-export async function callUntilMounted<T>(
+async function callUntilMounted<T>(
   call: (target: string, action: string, args: unknown) => Promise<T>,
   target: string,
   action: string,

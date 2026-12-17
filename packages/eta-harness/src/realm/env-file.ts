@@ -42,6 +42,8 @@ const BLOCK = /^\/\/ eta:capability (\S+)\n([\s\S]*?)^\/\/ eta:end$/gm;
  */
 export class EnvFile {
   readonly #path: string;
+  readonly #lockRetries: number;
+  readonly #lockRetryDelayMs: number;
   #generated = "";
   #hand = "";
   #capabilitiesMeta = new Map<
@@ -49,8 +51,13 @@ export class EnvFile {
     { source: string; meta: CapabilityMeta }
   >();
 
-  constructor(path: string) {
+  constructor(
+    path: string,
+    options: { lockRetries?: number; lockRetryDelayMs?: number } = {},
+  ) {
     this.#path = path;
+    this.#lockRetries = options.lockRetries ?? 50;
+    this.#lockRetryDelayMs = options.lockRetryDelayMs ?? 100;
     this.#absorb(
       EnvFile.exists(path)
         ? readFileSync(path, "utf8")
@@ -274,8 +281,8 @@ export class EnvFile {
    */
   #withLock<T>(fn: () => T): T {
     const lockPath = `${this.#path}.lock`;
-    const maxRetries = 50;
-    const retryDelayMs = 100;
+    const maxRetries = this.#lockRetries;
+    const retryDelayMs = this.#lockRetryDelayMs;
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       try {

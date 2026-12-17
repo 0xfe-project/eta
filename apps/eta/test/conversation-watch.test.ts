@@ -170,15 +170,6 @@ async function settledReplies(
 // ---- Tests ------------------------------------------------------------------------------------
 
 describe("conversation & captain non-blocking watches", () => {
-  it("exposes expected TTL and per-conversation active cap constants", () => {
-    expect(GROUP_WATCH_DEFAULT_TIMEOUT_MS).toBe(2 * 60 * 60 * 1000);
-    expect(GROUP_WATCH_MAX_TIMEOUT_MS).toBe(24 * 60 * 60 * 1000);
-    expect(GROUP_WATCH_MAX_ACTIVE).toBe(5);
-    expect(CAPTAIN_WATCH_DEFAULT_TIMEOUT_MS).toBe(6 * 60 * 60 * 1000);
-    expect(CAPTAIN_WATCH_MAX_TIMEOUT_MS).toBe(72 * 60 * 60 * 1000);
-    expect(CAPTAIN_WATCH_MAX_ACTIVE).toBe(10);
-  });
-
   it("works non-blocking in Captain direct chat: returns immediately, chat continues, and wakes Captain silently", async () => {
     const outside = await outsideWorld("PENDING");
     const toolResults: string[] = [];

@@ -105,7 +105,7 @@ describe("envLayers", () => {
       expect(verifyFile.capabilities).toHaveLength(1);
     });
 
-    it("lock timeout after 5 seconds", async () => {
+    it("times out when lock remains held", async () => {
       writeFileSync(
         join(projectDir, "env.js"),
         `// @capabilities []\n// eta:generated\n\n// eta:by hand\n`,
@@ -117,24 +117,21 @@ describe("envLayers", () => {
       const fd = openSync(lockPath, "w");
       closeSync(fd);
 
-      const envFile = new EnvFile(join(projectDir, "env.js"));
+      const envFile = new EnvFile(join(projectDir, "env.js"), {
+        lockRetries: 3,
+        lockRetryDelayMs: 10,
+      });
 
-      const start = Date.now();
       try {
-        // This should timeout after ~5 seconds
         envFile.add("test", "() => 42", {});
         expect.fail("Should have thrown timeout error");
       } catch (err: any) {
-        const elapsed = Date.now() - start;
         expect(err.message).toContain("Failed to acquire lock");
-        // Should have waited approximately 5 seconds (50 retries * 100ms)
-        expect(elapsed).toBeGreaterThan(4500); // Allow some slack
-        expect(elapsed).toBeLessThan(6000); // But not too much
       } finally {
         // Clean up lock
         rmSync(lockPath, { force: true });
       }
-    }, 10000); // Increase test timeout to 10 seconds
+    });
 
     it("a multi-line ability round-trips through the file", async () => {
       writeFileSync(

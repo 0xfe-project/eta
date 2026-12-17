@@ -248,7 +248,7 @@ export function NextInsertTrigger(props: {
  * Inline mode (inside a user bubble) always separates rows from the message above;
  * standalone mode adds a hairline `c.border` divider only between subsequent rows.
  */
-export function insertedAdditionRowStyle(
+function insertedAdditionRowStyle(
   c: typeof light,
   opts: { inline: boolean; index: number },
 ): ViewStyle {

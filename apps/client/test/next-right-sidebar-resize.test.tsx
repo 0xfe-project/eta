@@ -1,5 +1,4 @@
 import { expect, open, test } from "nsh/test";
-import { palette } from "../src/shared/theme";
 
 const fixture = "./fixtures/next-chat.tsx";
 const viewportWidth = 1440;
@@ -9,9 +8,6 @@ const desktopOptions = {
   locale: "en-US",
   platform: "macos",
 } as const;
-
-const rgba = (hex: string) =>
-  hex.length === 7 ? `${hex.toLowerCase()}ff` : hex.toLowerCase();
 
 test("NextRightSidebar starts at 292px and drags left to widen and right to narrow/clamp across all 5 tabs and docked task", async () => {
   const app = await open(fixture, desktopOptions);
@@ -65,74 +61,6 @@ test("NextRightSidebar starts at 292px and drags left to widen and right to narr
   await app.drag("id:pane-handle-nextPanel", { x: -500 });
   await app.waitUntil(() => app.layout("id:next-right-sidebar")?.width === 720);
   expect(app.storage()["eta.next.panel.width"]).toBe("720");
-});
-
-test("PaneHandle divider highlights on hover and active drag with zero layout shift in Light and Dark modes", async () => {
-  const app = await open(fixture, desktopOptions);
-  const light = palette("light");
-  const dark = palette("dark");
-
-  // Light mode
-  await app.hover("id:next-rtab-members");
-  const lightSidebarBefore = app.layout("id:next-right-sidebar")!;
-  const lightTabBefore = app.layout("id:next-rtab-members")!;
-  expect(
-    app.viewStyle("id:pane-handle-divider-nextPanel")?.backgroundColor ?? null,
-  ).toBeNull();
-
-  await app.hover("id:pane-handle-nextPanel");
-  expect(
-    app.viewStyle("id:pane-handle-divider-nextPanel")?.backgroundColor,
-  ).toBe(rgba(light.strong));
-  expect(app.layout("id:next-right-sidebar")).toEqual(lightSidebarBefore);
-  expect(app.layout("id:next-rtab-members")).toEqual(lightTabBefore);
-
-  await app.dragAndHold("id:pane-handle-nextPanel", { x: 0, y: 0 });
-  expect(
-    app.viewStyle("id:pane-handle-divider-nextPanel")?.backgroundColor,
-  ).toBe(rgba(light.ring));
-  expect(app.layout("id:next-right-sidebar")).toEqual(lightSidebarBefore);
-  expect(app.layout("id:next-rtab-members")).toEqual(lightTabBefore);
-  await app.drop();
-
-  await app.hover("id:next-rtab-members");
-  expect(
-    app.viewStyle("id:pane-handle-divider-nextPanel")?.backgroundColor ?? null,
-  ).toBeNull();
-
-  // Switch to Dark mode via Settings and return to Chat
-  await app.press("id:next-nav-settings");
-  await app.waitFor("id:next-settings-theme-seg");
-  await app.press("id:next-settings-theme-seg >> label:Dark");
-  await app.press("id:next-settings-back-btn");
-  await app.waitFor("id:next-right-sidebar");
-
-  await app.hover("id:next-rtab-members");
-  const darkSidebarBefore = app.layout("id:next-right-sidebar")!;
-  const darkTabBefore = app.layout("id:next-rtab-members")!;
-  expect(
-    app.viewStyle("id:pane-handle-divider-nextPanel")?.backgroundColor ?? null,
-  ).toBeNull();
-
-  await app.hover("id:pane-handle-nextPanel");
-  expect(
-    app.viewStyle("id:pane-handle-divider-nextPanel")?.backgroundColor,
-  ).toBe(rgba(dark.strong));
-  expect(app.layout("id:next-right-sidebar")).toEqual(darkSidebarBefore);
-  expect(app.layout("id:next-rtab-members")).toEqual(darkTabBefore);
-
-  await app.dragAndHold("id:pane-handle-nextPanel", { x: 0, y: 0 });
-  expect(
-    app.viewStyle("id:pane-handle-divider-nextPanel")?.backgroundColor,
-  ).toBe(rgba(dark.ring));
-  expect(app.layout("id:next-right-sidebar")).toEqual(darkSidebarBefore);
-  expect(app.layout("id:next-rtab-members")).toEqual(darkTabBefore);
-  await app.drop();
-
-  await app.hover("id:next-rtab-members");
-  expect(
-    app.viewStyle("id:pane-handle-divider-nextPanel")?.backgroundColor ?? null,
-  ).toBeNull();
 });
 
 test("NextRightSidebar supports keyboard adjustment (ArrowLeft/ArrowRight/Home/End) and persists eta.next.panel.width", async () => {

@@ -15,7 +15,7 @@ const restDistance = 0.002;
 const restSpeed = 0.02;
 
 /** `x` brought into [-5, 5): how far a digit is from a wheel's position, the short way round. */
-export function wrap(x: number) {
+function wrap(x: number) {
   return ((((x + 5) % 10) + 10) % 10) - 5;
 }
 
@@ -23,7 +23,7 @@ const mod10 = (x: number) => ((x % 10) + 10) % 10;
 
 /** How many digits a wheel turns from `from` to `to`: forward (up) or backward (down) round the
  * ring, never the other way; 0 when they are the same. */
-export function turn(from: number, to: number, up: boolean) {
+function turn(from: number, to: number, up: boolean) {
   const forward = mod10(to - from);
   if (forward === 0) return 0;
   return up ? forward : forward - 10;
@@ -50,7 +50,7 @@ const resting = (spring: Spring, target: number) =>
 /** One digit of a rolling number: the wheel at `place` (0 for the ones), turning to `target` (a
  * digit count that keeps growing or shrinking as the wheel turns, not only 0–9) from `startAt`
  * on, and its presence (its width and opacity, 0 to 1) springing to `present`. */
-export interface Wheel {
+interface Wheel {
   place: number;
   roll: Spring;
   target: number;
@@ -62,7 +62,7 @@ export interface Wheel {
 }
 
 /** Wheels showing `value` at rest, the highest place first. */
-export function wheelsAt(value: number): Wheel[] {
+function wheelsAt(value: number): Wheel[] {
   const digits = String(value);
   return [...digits].map((digit, index) => {
     const d = Number(digit);
@@ -86,7 +86,7 @@ export function wheelsAt(value: number): Wheel[] {
  * from 0 as it grows; one it loses turns back to 0 as it shrinks, and stays in the list until
  * `roll` drops it.
  */
-export function retarget(
+function retarget(
   wheels: Wheel[],
   from: number,
   to: number,
@@ -124,7 +124,7 @@ export function retarget(
 
 /** The wheels advanced from `last` to `now` (milliseconds), and whether any still moves; a wheel
  * whose presence came to 0 is dropped. */
-export function roll(wheels: Wheel[], last: number, now: number) {
+function roll(wheels: Wheel[], last: number, now: number) {
   const dt = Math.min(Math.max(now - last, 0) / 1000, longestFrame);
   const steps = Math.ceil(dt / substep);
   let moving = false;

@@ -169,6 +169,56 @@ describe("what the plugin puts on the pipe", () => {
     expect(h.wire.descriptors()).toEqual([]);
     expect(h.wire.registry.hasState("providers")).toBe(false);
   });
+
+  it("does not hold up the calls behind a slow providers.logos lookup", async () => {
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    const h = await harness({
+      fetch: (async () => {
+        await opened;
+        return new Response("none", { status: 404 });
+      }) as unknown as typeof fetch,
+    });
+    await h.load();
+    h.wire.handle("sessions", "prompt", () => ({ result: "now" }));
+    const frames: ServerFrame[] = [];
+    const connection = createConnection(
+      { id: 1, send: (frame: ServerFrame) => frames.push(frame) },
+      { wire: h.wire, mounted: () => [] },
+    );
+    const call = (
+      target: string,
+      action: string,
+      requestId: string,
+      args?: unknown,
+    ) =>
+      JSON.stringify({
+        op: "call",
+        target,
+        action,
+        requestId,
+        ...(args === undefined ? {} : { args }),
+      });
+    const ids = () =>
+      frames
+        .filter((frame) => frame.type === "reply")
+        .map((frame) => (frame as { requestId: string }).requestId);
+
+    const first = connection.handle(
+      call("providers", "logos", "r1", {
+        sources: [{ key: "a", id: "openai" }],
+      }),
+    );
+    const second = connection.handle(call("sessions", "prompt", "r2"));
+    await Promise.race([second, new Promise((done) => setTimeout(done, 100))]);
+    expect(ids()).toEqual(["r2"]);
+
+    open();
+    await first;
+    await second;
+    expect(ids()).toEqual(["r2", "r1"]);
+    await h.unload();
+  });
 });
 
 describe("the config over the wire", () => {

@@ -5,7 +5,7 @@
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { thirdPartyNotices, thirdPartyPackages } from "../scripts/notices";
 import { tempDir } from "./support/host";
 
@@ -82,9 +82,12 @@ describe("thirdPartyPackages", () => {
 });
 
 describe("thirdPartyNotices", () => {
-  it("names what this repository's build carries", () => {
-    const notices = thirdPartyNotices(REPOSITORY);
+  let notices = "";
+  beforeAll(() => {
+    notices = thirdPartyNotices(REPOSITORY);
+  });
 
+  it("names what this repository's build carries", () => {
     expect(notices).toContain("## Eta Sans (font)");
     expect(notices).toContain("## npm packages in this build");
     expect(notices).toContain("### @botiverse/oar ");
@@ -94,8 +97,6 @@ describe("thirdPartyNotices", () => {
   it.runIf(process.platform === "linux" && process.arch === "x64")(
     "names the AGPL program and where its source is",
     () => {
-      const notices = thirdPartyNotices(REPOSITORY);
-
       expect(notices).toMatch(/### @searxng-js\/\S+ \S+\n\nLicense: AGPL/);
       expect(notices).toContain("https://github.com/searxng/searxng/tree/");
     },

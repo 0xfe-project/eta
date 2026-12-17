@@ -56,7 +56,7 @@ function memoryTargetArgs(
     : { scope: "agent", agentId: id };
 }
 
-export const memoryApi = {
+const memoryApi = {
   subscriptions: {
     settings: () => ({
       target: "memory",

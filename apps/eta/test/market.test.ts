@@ -4,10 +4,19 @@ import type { MarketEntry, MarketRejected } from "@eta/client-contracts";
  * reaches the network. The registry is the real one, so an install is the real git-source add.
  */
 import { Buffer } from "node:buffer";
-import { cp, mkdir, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import { githubProxy, normalizeProxy, viaProxy } from "../src/plugins/git";
 import {
@@ -50,8 +59,10 @@ async function git(dir: string, ...args: string[]): Promise<string> {
  * A repository with the fixture plugin under `sub`, and a Cursor-layout plugin (manifest in
  * `.cursor-plugin/`, a skill, a bundled agent in `agents/`, and unsupported `hooks`/`rules/`) under `cursor`.
  */
-async function repo(): Promise<{ url: string; sha: string }> {
-  const dir = await tempDir("eta-market-repo-");
+async function repo(persistent = false): Promise<{ url: string; sha: string }> {
+  const dir = persistent
+    ? await mkdtemp(join(tmpdir(), "eta-market-repo-"))
+    : await tempDir("eta-market-repo-");
   await git(dir, "init", "-q", "-b", "main");
   await git(dir, "config", "uploadpack.allowAnySHA1InWant", "true");
   await cp(FIXTURE, join(dir, "sub"), { recursive: true });
@@ -83,6 +94,11 @@ async function repo(): Promise<{ url: string; sha: string }> {
 
 let handler: (request: Request) => Response | Promise<Response>;
 let server: ReturnType<typeof Bun.serve>;
+let sharedRepo: { url: string; sha: string };
+
+beforeAll(async () => {
+  sharedRepo = await repo(true);
+});
 
 /** One source's catalog, flat: what most tests look at. */
 interface Flat {
@@ -98,6 +114,9 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await server.stop(true);
+});
+afterAll(async () => {
+  await rm(fileURLToPath(sharedRepo.url), { recursive: true, force: true });
 });
 
 const json = (body: unknown): Response =>
@@ -473,7 +492,7 @@ describe("the catalog", () => {
   });
 
   it("is an answer when the server is down, and leaves installed plugins alone", async () => {
-    const { url: repoUrl, sha } = await repo();
+    const { url: repoUrl, sha } = sharedRepo;
     handler = () =>
       json({
         plugins: [item({ ...sourceOf({ url: repoUrl, sha }) })],
@@ -491,7 +510,7 @@ describe("the catalog", () => {
 
 describe("installing from the catalog", () => {
   it("previews what the plugin runs, installs at the pinned commit, and marks it installed", async () => {
-    const { url, sha } = await repo();
+    const { url, sha } = sharedRepo;
     handler = () =>
       json({
         plugins: [item({ name: "hello-catalog", ...sourceOf({ url, sha }) })],
@@ -530,7 +549,7 @@ describe("installing from the catalog", () => {
   });
 
   it("resolves the repository's commit for an entry without a sha, and installs that commit", async () => {
-    const { url, sha } = await repo();
+    const { url, sha } = sharedRepo;
     handler = () =>
       json({
         metadata: { pluginRoot: "." },
@@ -634,7 +653,7 @@ describe("installing from the catalog", () => {
   });
 
   it("previews a Cursor-layout plugin: skills and bundled agents load, what is ignored is listed", async () => {
-    const { url, sha } = await repo();
+    const { url, sha } = sharedRepo;
     handler = () =>
       json({
         plugins: [
@@ -670,7 +689,7 @@ describe("installing from the catalog", () => {
   });
 
   it("does not install when the catalog moved to another commit since the user looked", async () => {
-    const { url, sha } = await repo();
+    const { url, sha } = sharedRepo;
     handler = () => json({ plugins: [item({ ...sourceOf({ url, sha }) })] });
     const m = await market();
     await m.market.setUrl(m.url);
@@ -684,7 +703,7 @@ describe("installing from the catalog", () => {
   });
 
   it("does not preview a plugin that is not in the catalog", async () => {
-    const { url, sha } = await repo();
+    const { url, sha } = sharedRepo;
     handler = () => json({ plugins: [item({ ...sourceOf({ url, sha }) })] });
     const m = await market();
     await m.market.setUrl(m.url);
@@ -909,7 +928,7 @@ describe("the GitHub proxy", () => {
   });
 
   it("shows no proxy in the preview of a repository that is not on GitHub", async () => {
-    const { url, sha } = await repo();
+    const { url, sha } = sharedRepo;
     handler = () => json({ plugins: [item({ ...sourceOf({ url, sha }) })] });
     const m = await market();
     m.raw.setProxy("https://p.test/");
@@ -1009,7 +1028,7 @@ describe("switching a source on and off", () => {
   });
 
   it("keeps an installed plugin installed when its source is switched off", async () => {
-    const { url, sha } = await repo();
+    const { url, sha } = sharedRepo;
     handler = () => json({ plugins: [item({ ...sourceOf({ url, sha }) })] });
     const m = await market();
     await m.market.setUrl(m.url);

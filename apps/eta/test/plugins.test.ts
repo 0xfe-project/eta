@@ -13,10 +13,13 @@ import type {
   McpServerView,
   PluginAuditView,
   PluginsSections,
+  PluginToolkitView,
   PluginView,
   SessionMcpServer,
 } from "@eta/client-contracts";
+import type { Database } from "bun:sqlite";
 import type { World } from "./support/world";
+import { Buffer } from "node:buffer";
 import {
   existsSync,
   readdirSync,
@@ -38,8 +41,20 @@ import { fileURLToPath } from "node:url";
 import { createRuntimeRegistry } from "@botiverse/oar";
 import { scriptedRuntime } from "@botiverse/oar/testing";
 import { createOarRuntimes } from "@eta/runtime-oar";
-import { describe, expect, it } from "vitest";
-import { databasePath, openDatabase } from "../src/db";
+import { afterEach, describe, expect, it } from "vitest";
+import { checkPlugins } from "../src/agents/create";
+import { AgentStore } from "../src/agents/store";
+import {
+  applyMigrations,
+  databasePath,
+  loadMigrations,
+  openDatabase,
+} from "../src/db";
+import { MachineStore } from "../src/machines/store";
+import { githubProxy } from "../src/plugins/git";
+import { PROXY_KEY } from "../src/plugins/market";
+import { Plugins } from "../src/plugins/service";
+import { SettingStore } from "../src/settings/store";
 import { connect, until } from "./support/client";
 import { tempDir, testHost } from "./support/host";
 import { call, say, scriptedModels } from "./support/models";
@@ -901,10 +916,12 @@ describe("a session on an external runtime", () => {
     expect(pluginServer(turns.at(-1)!).env?.HELLO_TEAM).toBe("new-team");
   });
 
-  it("reads config through the same tool, served over MCP", async () => {
+  it("reads config through the same tool, served over MCP, and omits unconfigured list_toolkits", async () => {
     let answer = "";
+    let listed: string[] = [];
     const { w } = await onClaude({
       turn: async (turn) => {
+        listed = await listHostTools(turn);
         answer = await callHostTool(turn, "get_plugin_config", {
           plugin: NAME,
         });
@@ -914,6 +931,8 @@ describe("a session on an external runtime", () => {
     await until(() => view(w).state === "ready");
     const agent = await enable(w, await w.agent("Cody", { runtime: "claude" }));
     await ask(w, await alone(w, agent), "hi");
+    expect(listed).toContain("get_plugin_config");
+    expect(listed).not.toContain("list_toolkits");
     const fields = fieldsOf(answer);
     expect(fields.team).toEqual({ level: "read", value: "ops" });
     expect(fields.plain_key).toEqual({ level: "value", value: PLAIN_KEY });
@@ -926,12 +945,12 @@ describe("a session on an external runtime", () => {
   });
 });
 
-/** One of eta's tools, the way Claude Code calls it: over the MCP server the session was given. */
-async function callHostTool(
+/** One request to eta's MCP server, from inside a turn of an external runtime. */
+async function hostToolRpc(
   turn: ScriptedTurn,
-  name: string,
-  args: Record<string, unknown>,
-): Promise<string> {
+  method: string,
+  params: Record<string, unknown>,
+): Promise<unknown> {
   const server = turn.options.mcpServers?.find((entry) => entry.name === "eta");
   if (server === undefined || !("url" in server))
     throw new Error("the session was not given eta's tools");
@@ -942,17 +961,31 @@ async function callHostTool(
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
     },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name, arguments: args },
-    }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
-  const reply = (await response.json()) as {
-    result: { content: { text?: string }[] };
+  return ((await response.json()) as { result: unknown }).result;
+}
+
+async function listHostTools(turn: ScriptedTurn): Promise<string[]> {
+  const result = (await hostToolRpc(turn, "tools/list", {})) as {
+    tools: { name: string }[];
   };
-  return reply.result.content.map((part) => part.text ?? "").join("");
+  return result.tools.map((one) => one.name);
+}
+
+/** One of eta's tools, the way Claude Code calls it: over the MCP server the session was given. */
+async function callHostTool(
+  turn: ScriptedTurn,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<string> {
+  const result = (await hostToolRpc(turn, "tools/call", {
+    name,
+    arguments: args,
+  })) as {
+    content: { text?: string }[];
+  };
+  return result.content.map((part) => part.text ?? "").join("");
 }
 
 /** The MCP handshake and one tool call, over stdio, the way a runtime would make them. */
@@ -1318,5 +1351,593 @@ describe("the plugins target", () => {
         undefined,
     );
     expect(views(w)).toEqual([]);
+  });
+
+  it("publishes the toolkits section and rejects unready @composio/* agents over the wire", async () => {
+    const w = await world();
+    w.client.subscribe("plugins");
+    await until(
+      () =>
+        w.client.section<PluginToolkitView[]>("plugins", "toolkits") !==
+        undefined,
+    );
+    expect(
+      w.client.section<PluginToolkitView[]>("plugins", "toolkits"),
+    ).toEqual([]);
+    const primaryId = w.host.db
+      .query<{ id: string }, []>(
+        "SELECT id FROM machine WHERE kind = 'primary'",
+      )
+      .get()?.id;
+    await expect(
+      w.client.call("agents", "create", {
+        name: "ExtAgent",
+        runtime: "claude",
+        machineId: primaryId,
+        plugins: ["@composio/gmail"],
+      }),
+    ).rejects.toThrow(/not connected or ready/);
+    const ext = await w.agent("ExtOk", { runtime: "claude", model: null });
+    await expect(
+      w.client.call("agents", "update", {
+        agentId: ext.id,
+        plugins: ["@composio/gmail"],
+      }),
+    ).rejects.toThrow(/not connected or ready/);
+  });
+});
+
+const PLUGIN_SCHEMA =
+  "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
+
+const cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  githubProxy.prefix = "";
+  for (const fn of cleanups.splice(0).reverse()) await fn();
+});
+
+async function runGit(dir: string, ...args: string[]): Promise<string> {
+  const child = Bun.spawn(["git", ...args], {
+    cwd: dir,
+    stdout: "pipe",
+    stderr: "pipe",
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@example.com",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@example.com",
+    },
+  });
+  const out = await new Response(child.stdout).text();
+  if ((await child.exited) !== 0)
+    throw new Error(await new Response(child.stderr).text());
+  return out.trim();
+}
+
+async function makePluginsEnv() {
+  const dataDir = await tempDir("eta-p12-");
+  const db = openDatabase(":memory:");
+  cleanups.push(() => db.close());
+  applyMigrations(db, loadMigrations());
+  const agents = new AgentStore(db);
+  const machines = new MachineStore(db);
+  machines.ensurePrimary({ name: "primary", home: "/home/u", os: "linux" });
+  const plugins = new Plugins({
+    db,
+    dataDir,
+    key: Buffer.alloc(32, 3),
+    agents,
+    machines,
+    hub: { onReady: () => {} } as never,
+    changed: () => {},
+    warn: () => {},
+  });
+  await mkdir(join(dataDir, "plugins"), { recursive: true });
+  return { dataDir, db, agents, machines, plugins };
+}
+
+const rowCount = (db: Database, table: string, where: string, value: string) =>
+  db
+    .query<{ n: number }, [string]>(
+      `SELECT COUNT(*) AS n FROM ${table} WHERE ${where} = ?`,
+    )
+    .get(value)!.n;
+
+describe("plugin rows saveSource & removeSource", () => {
+  it("updates rev on saveSource conflict and deletes plugin_config, plugin_agent_level and agent_plugin on removeSource", async () => {
+    const { db, agents, plugins } = await makePluginsEnv();
+    const ada = agents.create({ name: "Ada", model: "openai:gpt-5" });
+    const sha1 = "a".repeat(40);
+    const sha2 = "b".repeat(40);
+
+    plugins.rows.saveSource({
+      name: "demo",
+      repo: "https://example.com/r.git",
+      rev: sha1,
+      path: "",
+      sha: sha1,
+      ref: null,
+    });
+    plugins.rows.saveSource({
+      name: "demo",
+      repo: "https://example.com/r.git",
+      rev: "main",
+      path: "",
+      sha: sha2,
+      ref: "refs/heads/main",
+    });
+    expect(plugins.rows.source("demo")).toMatchObject({
+      rev: "main",
+      sha: sha2,
+      ref: "refs/heads/main",
+    });
+
+    plugins.rows.saveValues("demo", { api_key: "secret-123" });
+    plugins.rows.saveLevel("demo", "api_key", "none");
+    plugins.rows.setEnabled(ada.id, ["demo"]);
+    plugins.rows.setDisabled("demo", true);
+
+    plugins.rows.removeSource("demo");
+    expect(plugins.rows.source("demo")).toBeUndefined();
+    expect(rowCount(db, "plugin_config", "plugin", "demo")).toBe(0);
+    expect(rowCount(db, "plugin_agent_level", "plugin", "demo")).toBe(0);
+    expect(rowCount(db, "agent_plugin", "plugin", "demo")).toBe(0);
+    expect(rowCount(db, "plugin_disabled", "plugin", "demo")).toBe(0);
+    expect(plugins.rows.enabled(ada.id)).toEqual([]);
+    expect(plugins.skipped(ada.id)).toEqual([]);
+  });
+});
+
+describe("startup restore() respects plugins.githubProxy", () => {
+  it("loads stored plugins.githubProxy before plugins.start() restores missing git sources", async () => {
+    const dataDir = await tempDir("eta-proxy-boot-");
+    const dbPath = databasePath(dataDir);
+    const proxyPrefix = "http://127.0.0.1:1/px/";
+    const db = openDatabase(dbPath);
+    applyMigrations(db, loadMigrations());
+    new SettingStore(db).set(PROXY_KEY, proxyPrefix);
+    db.query(
+      `INSERT INTO plugin_source (name, repo, rev, path, sha, ref, added_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      "gh-plugin",
+      "https://github.com/acme/missing-plugin.git",
+      "main",
+      "",
+      "a".repeat(40),
+      "refs/heads/main",
+      Date.now(),
+    );
+    db.close();
+
+    // Ensure prefix starts empty before product startup.
+    githubProxy.prefix = "";
+    const warnings: string[] = [];
+    const host = await testHost({
+      dataDir,
+      warn: (message) => warnings.push(message),
+    });
+    cleanups.push(() => host.close());
+
+    expect(githubProxy.prefix).toBe(proxyPrefix);
+    // `fetchInto` only appends "(through the GitHub proxy)" if `githubProxy.prefix` was already set when `restore()` ran.
+    expect(
+      warnings.some(
+        (line) =>
+          line.includes("gh-plugin") &&
+          line.includes("(through the GitHub proxy)"),
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("local-vs-git @git collision & isServerPlugin foreign layouts", () => {
+  it("supports updating and removing a colliding <name>@git entry without wiping local config", async () => {
+    const { dataDir, agents, plugins } = await makePluginsEnv();
+    const ada = agents.create({ name: "Ada", model: "openai:gpt-5" });
+    const repoDir = await tempDir("eta-collide-repo-");
+    await runGit(repoDir, "init", "-q", "-b", "main");
+    await runGit(repoDir, "config", "uploadpack.allowAnySHA1InWant", "true");
+    await cp(FIXTURE, repoDir, { recursive: true });
+    await runGit(repoDir, "add", ".");
+    await runGit(repoDir, "commit", "-qm", "v1");
+    const sha1 = await runGit(repoDir, "rev-parse", "HEAD");
+
+    // Add from git first.
+    expect(await plugins.registry.add(`file://${repoDir}`, "main", "")).toBe(
+      "hello-plugin",
+    );
+    expect(plugins.registry.get("hello-plugin")?.source.kind).toBe("git");
+
+    // Now drop a local plugin with the same name and configure/enable it.
+    await cp(FIXTURE, join(dataDir, "plugins", "hello-plugin"), {
+      recursive: true,
+    });
+    await plugins.registry.refresh();
+    expect(plugins.registry.get("hello-plugin")?.source.kind).toBe("local");
+    const colliding = plugins.registry.get("hello-plugin@git");
+    expect(colliding).toMatchObject({
+      name: "hello-plugin@git",
+      source: { kind: "git", sha: sha1 },
+      problem: "another plugin is named hello-plugin",
+    });
+
+    plugins.rows.saveValues("hello-plugin", { api_key: "sk-local-keep" });
+    plugins.rows.setEnabled(ada.id, ["hello-plugin"]);
+
+    // Advance the git repo and update via the colliding `@git` name.
+    await writeFile(join(repoDir, "README.md"), "updated\n");
+    await runGit(repoDir, "add", ".");
+    await runGit(repoDir, "commit", "-qm", "v2");
+    const sha2 = await runGit(repoDir, "rev-parse", "HEAD");
+    await plugins.registry.update("hello-plugin@git");
+    expect(plugins.rows.source("hello-plugin")?.sha).toBe(sha2);
+
+    // Removing the local name must be refused; removing `@git` removes only the git source.
+    await expect(plugins.registry.remove("hello-plugin")).rejects.toThrow(
+      /not from git/,
+    );
+    await plugins.registry.remove("hello-plugin@git");
+    expect(plugins.registry.get("hello-plugin@git")).toBeUndefined();
+    expect(plugins.registry.get("hello-plugin")?.source.kind).toBe("local");
+    expect(plugins.rows.source("hello-plugin")).toBeUndefined();
+    // Local plugin's config and agent bindings stay intact.
+    expect(plugins.rows.values("hello-plugin")).toEqual({
+      api_key: "sk-local-keep",
+    });
+    expect(plugins.rows.enabled(ada.id)).toEqual(["hello-plugin"]);
+  });
+
+  it("loads local directories with package.json[eta-plugin] when .claude-plugin or .cursor-plugin manifest exists", async () => {
+    const { dataDir, plugins } = await makePluginsEnv();
+    for (const [dirName, manifestDir] of [
+      ["claude-both", ".claude-plugin"],
+      ["cursor-both", ".cursor-plugin"],
+    ] as const) {
+      const dir = join(dataDir, "plugins", dirName);
+      await mkdir(join(dir, manifestDir), { recursive: true });
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({ name: dirName, "eta-plugin": "./index.js" }),
+      );
+      await writeFile(
+        join(dir, manifestDir, "plugin.json"),
+        JSON.stringify({ name: dirName, description: "Dual layout" }),
+      );
+    }
+    await plugins.registry.refresh();
+    expect(plugins.registry.get("claude-both")?.plugin?.manifest.name).toBe(
+      "claude-both",
+    );
+    expect(plugins.registry.get("cursor-both")?.plugin?.manifest.name).toBe(
+      "cursor-both",
+    );
+  });
+});
+
+describe("granular checkPlugins, virtual skippedPlugins & setLevel stamp invalidation", () => {
+  it("reports distinct actionable errors for missing, invalid manifest, needs config, and unready Composio toolkits", async () => {
+    const { dataDir, plugins } = await makePluginsEnv();
+    // 1. Invalid manifest plugin
+    const brokenDir = join(dataDir, "plugins", "broken-plug");
+    await mkdir(brokenDir, { recursive: true });
+    await writeFile(join(brokenDir, "plugin.json"), "{not-json");
+    // 2. Needs configuring plugin
+    const cfgDir = join(dataDir, "plugins", "needs-cfg");
+    await mkdir(cfgDir, { recursive: true });
+    await writeFile(
+      join(cfgDir, "plugin.json"),
+      JSON.stringify({
+        $schema: PLUGIN_SCHEMA,
+        name: "needs-cfg",
+        extensions: {
+          "tech.0xfe.eta": {
+            config: {
+              token: { type: "string", title: "Token", required: true },
+            },
+          },
+        },
+      }),
+    );
+    await plugins.registry.refresh();
+    plugins.setVirtual({
+      owns: (name) => name.startsWith("@composio/"),
+      has: (name) => name === "@composio/gmail",
+      mcpSource: () => undefined,
+      identity: () => "sess-1",
+      demand: () => {},
+      refresh: () => {},
+      toolkitsFor: () => [],
+      secrets: () => [],
+      onChange: () => {},
+    });
+
+    expect(() => checkPlugins(plugins, undefined, ["nope"])).toThrow(
+      /not installed/,
+    );
+    expect(() => checkPlugins(plugins, undefined, ["broken-plug"])).toThrow(
+      /manifest is invalid/,
+    );
+    expect(() => checkPlugins(plugins, undefined, ["needs-cfg"])).toThrow(
+      /needs configuring/,
+    );
+    expect(() => checkPlugins(plugins, undefined, ["@composio/slack"])).toThrow(
+      /not connected or ready/,
+    );
+    expect(() =>
+      checkPlugins(plugins, undefined, ["@composio/gmail"]),
+    ).not.toThrow();
+  });
+
+  it("surfaces @composio/* virtual plugins in skippedPlugins only for remote daemon eta agents", async () => {
+    const { agents, machines, plugins } = await makePluginsEnv();
+    const fingerprint = "a".repeat(64);
+    const { code } = machines.enroll("remote-box");
+    const daemon = machines.exchange({
+      code,
+      fingerprint,
+      hostname: "remote-box",
+      home: "/home/remote",
+      os: "linux",
+    });
+    machines.approve(daemon.id, fingerprint);
+
+    plugins.setVirtual({
+      owns: (name) => name.startsWith("@composio/"),
+      has: (name) => name === "@composio/gmail",
+      mcpSource: (names) =>
+        names.includes("@composio/gmail")
+          ? {
+              name: "composio",
+              servers: {
+                composio: {
+                  type: "http",
+                  url: "https://composio.example/mcp",
+                },
+              },
+            }
+          : undefined,
+      identity: () => "sess-gmail",
+      demand: () => {},
+      refresh: () => {},
+      toolkitsFor: () => [],
+      secrets: () => [],
+      onChange: () => {},
+    });
+
+    const primaryEta = agents.create({
+      name: "PrimaryEta",
+      runtime: "eta",
+      model: "openai:gpt-5",
+    });
+    const externalClaude = agents.create({
+      name: "ExternalClaude",
+      runtime: "claude",
+      model: null,
+    });
+    const remoteDaemonClaude = agents.create({
+      name: "RemoteDaemonClaude",
+      runtime: "claude",
+      model: null,
+      machineId: daemon.id,
+    });
+    const remoteDaemonEta = agents.create({
+      name: "RemoteDaemon",
+      runtime: "eta",
+      model: "openai:gpt-5",
+      machineId: daemon.id,
+    });
+
+    for (const agent of [
+      primaryEta,
+      externalClaude,
+      remoteDaemonClaude,
+      remoteDaemonEta,
+    ])
+      plugins.rows.setEnabled(agent.id, ["@composio/gmail"]);
+
+    expect(plugins.skipped(primaryEta.id)).toEqual([]);
+    expect(plugins.mcpSourcesFor(primaryEta.id)).toHaveLength(1);
+
+    expect(plugins.skipped(externalClaude.id)).toEqual([]);
+    expect(plugins.toolkitServersFor(externalClaude.id)).toHaveLength(1);
+
+    expect(plugins.skipped(remoteDaemonClaude.id)).toEqual([]);
+    expect(plugins.toolkitServersFor(remoteDaemonClaude.id)).toHaveLength(1);
+
+    expect(plugins.skipped(remoteDaemonEta.id)).toEqual(["@composio/gmail"]);
+    expect(plugins.stampOf(remoteDaemonEta.id)).toBe("");
+  });
+
+  it("invalidates stampOf when setLevel modifies plugin_agent_level", async () => {
+    const { dataDir, agents, plugins } = await makePluginsEnv();
+    const dir = join(dataDir, "plugins", "secret-plug");
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, "plugin.json"),
+      JSON.stringify({
+        $schema: PLUGIN_SCHEMA,
+        name: "secret-plug",
+        extensions: {
+          "tech.0xfe.eta": {
+            config: {
+              api_key: {
+                type: "string",
+                title: "API Key",
+                required: true,
+                secret: true,
+                agent: "value",
+              },
+            },
+          },
+        },
+      }),
+    );
+    await plugins.registry.refresh();
+    plugins.configure("secret-plug", { api_key: "top-secret" });
+    const ada = agents.create({ name: "Ada", model: "openai:gpt-5" });
+    plugins.rows.setEnabled(ada.id, ["secret-plug"]);
+
+    const initial = plugins.stampOf(ada.id);
+    plugins.setLevel("secret-plug", "api_key", "none");
+    const lowered = plugins.stampOf(ada.id);
+    expect(lowered).not.toBe(initial);
+
+    plugins.setLevel("secret-plug", "api_key", "file");
+    const raised = plugins.stampOf(ada.id);
+    expect(raised).not.toBe(lowered);
+    expect(raised).not.toBe(initial);
+
+    // Restoring default matches the initial stamp again.
+    plugins.setLevel("secret-plug", "api_key", "value");
+    expect(plugins.stampOf(ada.id)).toBe(initial);
+  });
+});
+
+describe("bundledAgents on PluginView for local plugins", () => {
+  it("exposes bundled agents from native and Claude Code local plugins while keeping enabled agents separate", async () => {
+    const { dataDir, agents, plugins } = await makePluginsEnv();
+
+    // 1. Native local plugin with frontmatter & plain markdown agents
+    const nativeDir = join(dataDir, "plugins", "native-pack");
+    await mkdir(join(nativeDir, "agents"), { recursive: true });
+    await writeFile(
+      join(nativeDir, "plugin.json"),
+      JSON.stringify({
+        $schema: PLUGIN_SCHEMA,
+        name: "native-pack",
+        version: "1.0.0",
+        description: "Local pack",
+      }),
+    );
+    await writeFile(
+      join(nativeDir, "agents", "code-reviewer.md"),
+      [
+        "---",
+        "name: Code Reviewer",
+        "description: Reviews code for bugs and regressions.",
+        "tools: Read, Grep",
+        "---",
+        "",
+        "Carefully review pull requests and cite concrete risks.",
+      ].join("\n"),
+    );
+    await writeFile(
+      join(nativeDir, "agents", "docs-writer.md"),
+      "# Docs Writer\n\nWrites clear user guides.\n\nKeep examples concise.\n",
+    );
+
+    // 2. Claude Code layout plugin with custom manifest.agents path
+    const claudeDir = join(dataDir, "plugins", "claude-pack");
+    await mkdir(join(claudeDir, ".claude-plugin"), { recursive: true });
+    await mkdir(join(claudeDir, "agents"), { recursive: true });
+    await mkdir(join(claudeDir, "extra"), { recursive: true });
+    await writeFile(
+      join(claudeDir, ".claude-plugin", "plugin.json"),
+      JSON.stringify({
+        name: "claude-pack",
+        agents: ["./agents/", "./extra/triage.md"],
+      }),
+    );
+    await writeFile(
+      join(claudeDir, "agents", "qa-bot.md"),
+      "Verify edge cases before merging.",
+    );
+    await writeFile(
+      join(claudeDir, "extra", "triage.md"),
+      "---\nname: Issue Triage\ndescription: Categorizes incoming issues.\n---\n\nLabel and prioritize bug reports.",
+    );
+
+    // 3. Minimal plugin without agents/
+    const plainDir = join(dataDir, "plugins", "plain-pack");
+    await mkdir(plainDir, { recursive: true });
+    await writeFile(
+      join(plainDir, "plugin.json"),
+      JSON.stringify({ $schema: PLUGIN_SCHEMA, name: "plain-pack" }),
+    );
+
+    await plugins.registry.refresh();
+    const ada = agents.create({ name: "Ada", model: "openai:gpt-5" });
+    plugins.rows.setEnabled(ada.id, ["native-pack"]);
+
+    const byName = Object.fromEntries(
+      plugins.view().map((item) => [item.name, item]),
+    );
+
+    expect(byName["native-pack"]!.agents).toEqual([
+      { id: ada.id, name: "Ada" },
+    ]);
+    expect(byName["native-pack"]!.bundledAgents).toEqual([
+      {
+        id: "code-reviewer",
+        name: "Code Reviewer",
+        description: "Reviews code for bugs and regressions.",
+        path: "agents/code-reviewer.md",
+        instructions: "Carefully review pull requests and cite concrete risks.",
+      },
+      {
+        id: "docs-writer",
+        name: "Docs Writer",
+        description: "Writes clear user guides.",
+        path: "agents/docs-writer.md",
+        instructions:
+          "# Docs Writer\n\nWrites clear user guides.\n\nKeep examples concise.",
+      },
+    ]);
+
+    expect(byName["claude-pack"]!.reports).toEqual([]);
+    expect(byName["claude-pack"]!.bundledAgents).toEqual([
+      {
+        id: "qa-bot",
+        name: "Qa Bot",
+        description: "",
+        path: "agents/qa-bot.md",
+        instructions: "Verify edge cases before merging.",
+      },
+      {
+        id: "triage",
+        name: "Issue Triage",
+        description: "Categorizes incoming issues.",
+        path: "extra/triage.md",
+        instructions: "Label and prioritize bug reports.",
+      },
+    ]);
+
+    expect(byName["plain-pack"]!.bundledAgents).toEqual([]);
+  });
+
+  it("publishes bundledAgents over the live plugins wire target", async () => {
+    const dataDir = await tempDir("eta-p3-wire-");
+    const w = await world({ dataDir });
+    const pluginDir = join(dataDir, "plugins", "wire-agents");
+    await mkdir(join(pluginDir, "agents"), { recursive: true });
+    await writeFile(
+      join(pluginDir, "plugin.json"),
+      JSON.stringify({ $schema: PLUGIN_SCHEMA, name: "wire-agents" }),
+    );
+    await writeFile(
+      join(pluginDir, "agents", "helper.md"),
+      "---\nname: Helper\ndescription: Assists with tasks.\n---\n\nBe concise and accurate.",
+    );
+
+    await w.client.call("plugins", "recheck", {});
+    w.client.subscribe("plugins");
+    await until(() =>
+      (w.client.section<PluginView[]>("plugins", "list") ?? []).some(
+        (item) => item.name === "wire-agents",
+      ),
+    );
+    const list = w.client.section<PluginView[]>("plugins", "list") ?? [];
+    const wirePlugin = list.find((item) => item.name === "wire-agents")!;
+    expect(wirePlugin.bundledAgents).toEqual([
+      {
+        id: "helper",
+        name: "Helper",
+        description: "Assists with tasks.",
+        path: "agents/helper.md",
+        instructions: "Be concise and accurate.",
+      },
+    ]);
   });
 });

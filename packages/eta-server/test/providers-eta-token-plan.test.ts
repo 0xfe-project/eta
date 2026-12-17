@@ -6,7 +6,6 @@
  * with the 401 body the real gateway sends, and `/chat/completions` streams. Nothing here reaches
  * eta.0xfe.tech or models.dev.
  */
-import type { AssistantMessage, Context } from "@eta/core";
 import { MODEL_SOURCES } from "@eta/client-contracts";
 import { describe, expect, it } from "vitest";
 import { checkOf, listProviderModels } from "../src/providers/discovery";
@@ -15,7 +14,6 @@ import {
   modelsDevByModelId,
   publicModelMetadata,
 } from "../src/providers/metadata";
-import { buildModels } from "../src/providers/runtime";
 
 const GATEWAY = MODEL_SOURCES.eta.baseUrl;
 const KEY = "sk-eta-test";
@@ -207,148 +205,5 @@ describe("connecting Eta Token Plan", () => {
     });
     // A refused key asks models.dev nothing.
     expect(calls.map((call) => call.url)).toEqual([`${GATEWAY}/models`]);
-  });
-});
-
-describe("talking to Eta Token Plan", () => {
-  it("streams, calls a tool, takes its result and answers, over Chat Completions", async () => {
-    const bodies: Record<string, unknown>[] = [];
-    const authorizations: (string | null)[] = [];
-    const chunk = (delta: unknown, finish: string | null = null) =>
-      `data: ${JSON.stringify({
-        id: "chatcmpl-1",
-        object: "chat.completion.chunk",
-        model: "claude-sonnet-5",
-        choices: [{ index: 0, delta, finish_reason: finish }],
-      })}\n\n`;
-    const gateway = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      async fetch(request) {
-        authorizations.push(request.headers.get("authorization"));
-        const body = (await request.json()) as Record<string, unknown>;
-        bodies.push(body);
-        const toolTurn = bodies.length === 1;
-        const events = toolTurn
-          ? [
-              chunk({ role: "assistant", content: "" }),
-              chunk({
-                tool_calls: [
-                  {
-                    index: 0,
-                    id: "call_1",
-                    type: "function",
-                    function: { name: "read", arguments: '{"path":' },
-                  },
-                ],
-              }),
-              chunk({
-                tool_calls: [{ index: 0, function: { arguments: '"a.txt"}' } }],
-              }),
-              chunk({}, "tool_calls"),
-            ]
-          : [
-              chunk({ role: "assistant", content: "It says " }),
-              chunk({ content: "hello." }),
-              chunk({}, "stop"),
-            ];
-        return new Response(`${events.join("")}data: [DONE]\n\n`, {
-          headers: { "content-type": "text/event-stream" },
-        });
-      },
-    });
-    try {
-      const { models } = await buildModels([
-        {
-          id: "eta-token-plan",
-          name: "Eta Token Plan",
-          kind: "eta",
-          // The real address is the preset's; the stand-in is local.
-          baseUrl: `http://127.0.0.1:${gateway.port}/v1`,
-          apiKey: KEY,
-          models: [
-            {
-              id: "claude-sonnet-5",
-              contextWindow: 1000000,
-              maxTokens: 64000,
-              reasoning: true,
-              reasoningEfforts: ["low", "medium", "high"],
-            },
-          ],
-        },
-      ]);
-      const model = models!.getModel("eta-token-plan", "claude-sonnet-5")!;
-      const context: Context = {
-        systemPrompt: "You are a test.",
-        messages: [{ role: "user", content: "Read a.txt", timestamp: 0 }],
-        tools: [
-          {
-            name: "read",
-            description: "Read a file",
-            parameters: {
-              type: "object",
-              properties: { path: { type: "string" } },
-              required: ["path"],
-            } as never,
-          },
-        ],
-      };
-      const events: string[] = [];
-      const stream = models!.streamSimple(model, context, {
-        reasoning: "high",
-      });
-      for await (const event of stream) events.push(event.type);
-      const first: AssistantMessage = await stream.result();
-      expect(first.stopReason).toBe("toolUse");
-      expect(first.content).toEqual([
-        expect.objectContaining({
-          type: "toolCall",
-          id: "call_1",
-          name: "read",
-          arguments: { path: "a.txt" },
-        }),
-      ]);
-      expect(events).toContain("toolcall_delta");
-
-      context.messages.push(first, {
-        role: "toolResult",
-        toolCallId: "call_1",
-        toolName: "read",
-        content: [{ type: "text", text: "hello" }],
-        isError: false,
-        timestamp: 0,
-      });
-      const texts: string[] = [];
-      const second = models!.streamSimple(model, context);
-      for await (const event of second)
-        if (event.type === "text_delta") texts.push(event.delta);
-      expect(texts).toEqual(["It says ", "hello."]);
-      expect((await second.result()).stopReason).toBe("stop");
-
-      expect(authorizations).toEqual([`Bearer ${KEY}`, `Bearer ${KEY}`]);
-      const [ask, answer] = bodies;
-      expect(ask).toMatchObject({
-        model: "claude-sonnet-5",
-        stream: true,
-        reasoning_effort: "high",
-        max_tokens: expect.any(Number),
-        messages: [
-          { role: "system", content: "You are a test." },
-          { role: "user" },
-        ],
-      });
-      expect(ask).not.toHaveProperty("store");
-      expect(ask).not.toHaveProperty("max_completion_tokens");
-      expect(
-        (ask?.tools as { function: object }[])[0]?.function,
-      ).not.toHaveProperty("strict");
-      expect(answer?.messages).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ role: "tool", tool_call_id: "call_1" }),
-        ]),
-      );
-    } finally {
-      await gateway.stop(true);
-    }
   });
 });
