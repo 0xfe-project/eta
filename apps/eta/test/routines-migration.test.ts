@@ -182,3 +182,50 @@ describe("0067-routine-triggers", () => {
     },
   );
 });
+
+describe("0079-routine-execution", () => {
+  it("adds nullable execution_json column, preserves existing rows, and stores JSON payloads", () => {
+    const db = openDatabase(":memory:");
+    try {
+      applyMigrations(db, upTo("0079-routine-execution"));
+      db.exec(
+        "INSERT INTO routine (id, name, schedule, timezone, enabled, created_at, updated_at) VALUES ('r1', 'Digest', '{\"kind\":\"daily\",\"time\":\"09:00\"}', 'UTC', 1, 1, 2)",
+      );
+
+      applyMigrations(db, all);
+
+      const columns = db
+        .query<{ name: string }, []>("PRAGMA table_info(routine)")
+        .all()
+        .map((c) => c.name);
+      expect(columns).toContain("execution_json");
+      expect(
+        db
+          .query("SELECT id, execution_json FROM routine WHERE id = 'r1'")
+          .get(),
+      ).toEqual({ id: "r1", execution_json: null });
+
+      const scriptJson = JSON.stringify({
+        mode: "script",
+        script: "export async function run() {}",
+        budgets: { maxAiCalls: 5, maxWrites: 10, maxDurationMs: 60000 },
+      });
+      db.query("UPDATE routine SET execution_json = ? WHERE id = 'r1'").run(
+        scriptJson,
+      );
+      db.query(
+        "INSERT INTO routine (id, name, schedule, timezone, enabled, created_at, updated_at, execution_json) VALUES ('r2', 'Scripted', NULL, 'UTC', 1, 3, 3, ?)",
+      ).run(scriptJson);
+
+      expect(
+        db.query("SELECT id, execution_json FROM routine ORDER BY id").all(),
+      ).toEqual([
+        { id: "r1", execution_json: scriptJson },
+        { id: "r2", execution_json: scriptJson },
+      ]);
+      expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+});

@@ -436,7 +436,7 @@ export async function run() {
       t.w.host.product.board.list().some((x) => x.title === "Follow up task"),
     ).toBe(true);
 
-    // Close and reopen on the same dataDir -> SQLite migration 0078 persisted execution_json.
+    // Close and reopen on the same dataDir -> SQLite migration 0079 persisted execution_json.
     await t.w.client.close();
     await t.w.host.close();
     const reopened = await testHost({
