@@ -1,5 +1,6 @@
 import type {
   ArtifactView,
+  AttachmentView,
   BoardTaskView,
   CaptainOperationView,
   ChannelMessageMark,
@@ -24,6 +25,7 @@ import type { ShownPicture } from "../../../shared/picture-viewer-state";
 import type { light } from "../../../shared/theme";
 import {
   draftStatus,
+  isPictureType,
   publishedRefs,
   replyRunBlocks,
   savedArtifacts,
@@ -31,7 +33,7 @@ import {
   uniqueArtifactRefs,
   withRealmCalls,
 } from "@eta/client-contracts";
-import { pasteBlocksOf } from "@eta/client-contracts/composer-draft";
+import { fileSize, pasteBlocksOf } from "@eta/client-contracts/composer-draft";
 import { mentionLabel } from "@eta/client-contracts/composer-target";
 import {
   batch,
@@ -50,6 +52,7 @@ import {
 } from "nsh";
 import { createQuoteSelection } from "../../../app/quote-selection";
 import { uiText, useText } from "../../../i18n";
+import { AttachmentFiles } from "../../../services/attachment-files";
 import { follow, useHost } from "../../../services/host";
 import { PictureModes } from "../../../services/picture-mode";
 import {
@@ -175,7 +178,7 @@ export const AttachmentTileRefProbe = context<
 
 interface ResolvedAttachment {
   key: string;
-  kind: "artifact" | "task" | "draft";
+  kind: "artifact" | "task" | "draft" | "file";
   typeLabel: string;
   pillText: string;
   pillTone: "blue" | "green" | "warning" | "red" | "muted";
@@ -187,6 +190,29 @@ interface ResolvedAttachment {
   taskId?: string;
   draftMessage?: MessageView;
   draftPending?: boolean;
+  file?: AttachmentView;
+}
+
+function fileTypeBadge(
+  file: Pick<AttachmentView, "name" | "contentType">,
+): string {
+  const dot = file.name.lastIndexOf(".");
+  if (dot > 0 && dot < file.name.length - 1) {
+    const ext = file.name.slice(dot + 1).trim();
+    if (ext.length > 0 && ext.length <= 6 && /^[a-z0-9]+$/i.test(ext)) {
+      return ext.toUpperCase();
+    }
+  }
+  const slash = file.contentType.indexOf("/");
+  if (slash >= 0 && slash < file.contentType.length - 1) {
+    const sub =
+      file.contentType
+        .slice(slash + 1)
+        .split(";")[0]
+        ?.trim() ?? "";
+    if (sub.length > 0 && sub.length <= 8) return sub.toUpperCase();
+  }
+  return uiText("fileKind").toUpperCase();
 }
 
 function pillColors(
@@ -268,10 +294,15 @@ function AttachmentTile(props: {
   onMessageUpdated?: (message: MessageView) => void;
 }) {
   const host = useHost();
+  const attachmentFiles = AttachmentFiles();
   const c = colors();
   const text = useText();
   const busy = signal<"" | "confirm" | "discard">("");
   const isBusy = () => busy() !== "";
+  const isSavingFile = () =>
+    props.item.kind === "file" &&
+    props.item.file !== undefined &&
+    attachmentFiles?.busy() === props.item.file.id;
   const refProbe = AttachmentTileRefProbe();
   const probeKey = props.item.key;
   let mountedNode: ViewRef | null = null;
@@ -400,10 +431,19 @@ function AttachmentTile(props: {
     } else if (item.kind === "task") {
       const openId = item.taskId ?? item.task?.id;
       if (openId) props.onOpenTask(openId);
+    } else if (item.kind === "file" && item.file) {
+      void attachmentFiles?.save(item.file);
     }
   }
 
   const clickable = () => props.item.kind !== "draft";
+  const tileAccessibilityLabel = () =>
+    props.item.kind === "file" && props.item.file
+      ? uiText("saveFile", {
+          name: props.item.file.name,
+          size: fileSize(props.item.file.size),
+        })
+      : props.item.title;
   const pill = () => pillColors(props.item.pillTone, c());
   const tileStyles = () =>
     attachmentTileStyles(c(), {
@@ -416,7 +456,10 @@ function AttachmentTile(props: {
       ref={attachContextMenu}
       testID={`next-att-tile-${props.item.kind}`}
       role={clickable() ? "button" : undefined}
-      accessibilityLabel={props.item.title}
+      accessibilityLabel={tileAccessibilityLabel()}
+      accessibilityState={
+        props.item.kind === "file" ? { busy: isSavingFile() } : undefined
+      }
       onPress={clickable() ? handlePress : undefined}
       onContextMenu={
         clickable()
@@ -499,7 +542,13 @@ function AttachmentTile(props: {
         >
           <View style={{ ...row, gap: space[4], minWidth: 0 }}>
             <KubaiIcon
-              name={props.item.kind === "artifact" ? "artifact" : "tasks"}
+              name={
+                props.item.kind === "artifact"
+                  ? "artifact"
+                  : props.item.kind === "file"
+                    ? "file"
+                    : "tasks"
+              }
               sm
             />
             <NextText
@@ -552,10 +601,27 @@ function AttachmentTile(props: {
         <If
           when={props.item.kind === "draft" && props.item.draftPending}
           else={
-            <KubaiIcon
-              name={props.item.kind === "artifact" ? "external" : "right"}
-              sm
-            />
+            <If
+              when={isSavingFile()}
+              else={
+                <KubaiIcon
+                  name={
+                    props.item.kind === "artifact"
+                      ? "external"
+                      : props.item.kind === "file"
+                        ? "download"
+                        : "right"
+                  }
+                  sm
+                />
+              }
+            >
+              <NextSpinner
+                size={draftActionSpinnerSize}
+                tone="muted"
+                testID="next-att-file-saving"
+              />
+            </If>
           }
         >
           <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
@@ -2321,6 +2387,29 @@ export function NextMessageStream(props: {
         draftMessage: message,
         draftPending: !discarded,
       });
+    }
+
+    if (message.author === "agent" || message.author === "captain") {
+      const caption = (message.text ?? "").trim();
+      for (const file of attachedFilesOf(message)) {
+        if (isPictureType(file.contentType)) continue;
+        const sizeText = fileSize(file.size);
+        const subtitle = caption
+          ? `${sizeText} · ${caption}`
+          : file.contentType
+            ? `${sizeText} · ${file.contentType}`
+            : sizeText;
+        out.push({
+          key: `file:${message.id}:${file.id}`,
+          kind: "file",
+          typeLabel: text("nextFiles"),
+          pillText: fileTypeBadge(file),
+          pillTone: "muted",
+          title: file.name,
+          meta: subtitle,
+          file,
+        });
+      }
     }
 
     return out;

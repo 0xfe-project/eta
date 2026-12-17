@@ -292,6 +292,35 @@ export function createFileSaver() {
     };
     try {
       if (stopped()) return;
+      if (platform.os === "web") {
+        const browser = globalThis as {
+          document?: {
+            createElement: (tag: string) => {
+              href: string;
+              download: string;
+              click: () => void;
+              remove: () => void;
+            };
+            body?: {
+              appendChild: (node: unknown) => void;
+            };
+          };
+        };
+        if (browser.document && typeof URL.createObjectURL === "function") {
+          const blob = new Blob([bytes as Uint8Array<ArrayBuffer>], {
+            type: mime || "application/octet-stream",
+          });
+          const href = URL.createObjectURL(blob);
+          const link = browser.document.createElement("a");
+          link.href = href;
+          link.download = name;
+          browser.document.body?.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(href), 1000);
+          return { path: "", name, downloads: false };
+        }
+      }
       if (
         platform.os === "macos" ||
         platform.os === "windows" ||
