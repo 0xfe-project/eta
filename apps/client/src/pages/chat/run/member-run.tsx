@@ -487,10 +487,10 @@ export function MemberRun(props: {
                               ■
                             </Label>
                           </If>
-                          <Label variant="caption" tone="muted">
+                          <Label variant="caption" tone="muted" mono>
                             {uiText(runKinds[kind()].label)}
                           </Label>
-                          <Label variant="caption" weight={weight.regular}>
+                          <Label variant="caption" weight={weight.regular} mono>
                             {runDuration(duration())}
                           </Label>
                         </View>
@@ -522,7 +522,7 @@ export function MemberRun(props: {
             backgroundColor: c().selected,
           }}
         >
-          <Label variant="small" tone="muted" style={{ flex: 1 }}>
+          <Label variant="small" tone="muted" mono style={{ flex: 1 }}>
             {uiText("runReconnectStatus")}
           </Label>
           <Button
@@ -568,7 +568,12 @@ export function MemberRun(props: {
               body's last line, in plain ink. */}
           <If when={!props.taskRun && failure()}>
             {(reason) => (
-              <Label variant="small" tone="red" style={{ marginTop: space[8] }}>
+              <Label
+                variant="small"
+                tone="red"
+                mono
+                style={{ marginTop: space[8] }}
+              >
                 {`${uiText("runFailed")} · ${reason()}`}
               </Label>
             )}
@@ -578,7 +583,7 @@ export function MemberRun(props: {
               props.taskRun && !visible().length && transcript() && online()
             }
           >
-            <Label tone="muted" variant="small">
+            <Label tone="muted" variant="small" mono>
               {uiText("noRunRecords")}
             </Label>
           </If>
@@ -587,6 +592,7 @@ export function MemberRun(props: {
               <Label
                 variant="small"
                 tone="mutedInk"
+                mono
                 style={{ marginTop: visible().length ? space[8] : space[4] }}
               >
                 {reason()}
@@ -608,7 +614,7 @@ export function MemberRun(props: {
                 online()
               }
               else={
-                <Label tone="muted" variant="small">
+                <Label tone="muted" variant="small" mono>
                   {!target
                     ? uiText("noRunTranscript")
                     : host.state().missing[target]

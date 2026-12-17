@@ -27,7 +27,7 @@ export function TaskStepsBlock(props: { taskId: string }) {
   return (
     <If when={plan()}>
       <View style={{ ...grow, gap: space[4] }}>
-        <Label variant="caption" tone="muted">
+        <Label variant="caption" tone="muted" mono>
           {uiText("stepCount", {
             completed: plan()!.completed,
             total: plan()!.total,
@@ -57,6 +57,7 @@ export function TaskStepsBlock(props: { taskId: string }) {
                     <Label
                       variant="small"
                       tone={step().status === "cancelled" ? "muted" : "ink"}
+                      mono
                       lines={expanded() ? undefined : 1}
                       style={{ flex: 1, minWidth: 0 }}
                     >
@@ -75,7 +76,7 @@ export function TaskStepsBlock(props: { taskId: string }) {
                         cursor: "pointer",
                       }}
                     >
-                      <Label variant="caption" tone="muted">
+                      <Label variant="caption" tone="muted" mono>
                         {toggleLabel()}
                       </Label>
                     </View>
@@ -83,6 +84,7 @@ export function TaskStepsBlock(props: { taskId: string }) {
                       <Label
                         variant="caption"
                         tone="muted"
+                        mono
                         style={{ marginLeft: icon.sm + space[8] }}
                       >
                         {uiText("taskStepNoExecutionRecord")}

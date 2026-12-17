@@ -927,6 +927,7 @@ export function Message(props: {
                     <>
                       <View style={{ flex: 1 }} />
                       <Caption
+                        mono
                         style={{ color: c().faint }}
                         text={finishedCount()}
                       />
@@ -939,7 +940,7 @@ export function Message(props: {
                     align="flex-end"
                     // Tool names read as their step rows write them: not in capitals.
                     line={(text) => (
-                      <Label variant="caption" tone="faint" lines={1}>
+                      <Label variant="caption" tone="faint" mono lines={1}>
                         {text}
                       </Label>
                     )}
@@ -997,7 +998,7 @@ export function Message(props: {
                 <If
                   when={brief() && stepCount()}
                   else={
-                    <Label variant="caption" tone="muted" lines={1}>
+                    <Label variant="caption" tone="muted" mono lines={1}>
                       {stepCount()
                         ? liveCount()
                         : item().status === "queued"
@@ -1012,7 +1013,7 @@ export function Message(props: {
                     count={liveCount()}
                     steps={steps()}
                     line={(text) => (
-                      <Label variant="caption" tone="muted" lines={1}>
+                      <Label variant="caption" tone="muted" mono lines={1}>
                         {text}
                       </Label>
                     )}

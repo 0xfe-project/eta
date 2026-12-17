@@ -113,7 +113,7 @@ export function NextRunTimingBar(props: {
                     backgroundColor: runKinds[kind()].color,
                   }}
                 />
-                <NextText variant="caption" tone="muted">
+                <NextText variant="caption" tone="muted" mono>
                   {uiText(runKinds[kind()].label)}
                 </NextText>
                 <NextText variant="caption" tone="mutedInk" mono tabular>
@@ -274,12 +274,13 @@ export function NextTranscriptBlocks(props: {
                     <If when={hasArgs()}>
                       <View style={{ gap: space[4] }}>
                         <If when={props.showLabels}>
-                          <NextText variant="caption" tone="muted">
+                          <NextText variant="caption" tone="muted" mono>
                             {uiText("runInput")}
                           </NextText>
                         </If>
                         <NextMarkdown
                           variant="small"
+                          mono
                           text={{
                             text: fencedCode(
                               toolInputText(item().input),
@@ -292,7 +293,7 @@ export function NextTranscriptBlocks(props: {
                     <If when={output()}>
                       <View style={{ gap: space[4] }}>
                         <If when={props.showLabels}>
-                          <NextText variant="caption" tone="muted">
+                          <NextText variant="caption" tone="muted" mono>
                             {uiText("runOutput")}
                           </NextText>
                         </If>
@@ -310,7 +311,7 @@ export function NextTranscriptBlocks(props: {
                       </View>
                     </If>
                     <If when={!hasArgs() && !output() && props.showLabels}>
-                      <NextText variant="caption" tone="muted">
+                      <NextText variant="caption" tone="muted" mono>
                         {uiText("noRunDetails")}
                       </NextText>
                     </If>
@@ -348,7 +349,7 @@ export function NextTranscriptBlocks(props: {
                   }}
                 >
                   <KubaiIcon name={opened() ? "down" : "right"} sm />
-                  <NextText variant="caption" tone="muted">
+                  <NextText variant="caption" tone="muted" mono>
                     {uiText("runThinking")}
                   </NextText>
                 </View>
@@ -359,7 +360,7 @@ export function NextTranscriptBlocks(props: {
                       paddingBottom: space[12],
                     }}
                   >
-                    <NextText variant="small" tone="mutedInk">
+                    <NextText variant="small" tone="mutedInk" mono>
                       {item().text}
                     </NextText>
                   </View>
@@ -398,11 +399,11 @@ export function NextTranscriptBlocks(props: {
               }}
             >
               <If when={entryType === "summary" || entryType === "user"}>
-                <NextText variant="caption" tone="muted">
+                <NextText variant="caption" tone="muted" mono>
                   {uiText(entryType === "user" ? "runUser" : "runSummary")}
                 </NextText>
               </If>
-              <NextMarkdown variant="small" text={{ text: item().text }} />
+              <NextMarkdown variant="small" mono text={{ text: item().text }} />
             </View>
           );
         }}
@@ -653,7 +654,7 @@ export function NextProcessModal(props: {
         <If when={emptyNotice()}>
           {(msg) => (
             <View testID="next-process-empty">
-              <NextText variant="small" tone="muted">
+              <NextText variant="small" tone="muted" mono>
                 {msg()}
               </NextText>
             </View>
