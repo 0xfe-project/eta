@@ -32,6 +32,56 @@ test("idle member cards have uniform compact height with inline ctx and no lonel
   );
   expect(Math.abs(opusBox!.width - reviewerBox!.width)).toBeLessThanOrEqual(1);
   expect(Math.abs(opusBox!.width - executorBox!.width)).toBeLessThanOrEqual(1);
+  expect(opusBox!.width).toBeGreaterThanOrEqual(128);
+  expect(opusBox!.width).toBeLessThanOrEqual(132);
+
+  // Default 292px sidebar renders 2 columns side-by-side (Row 1: opus + reviewer, Row 2: executor)
+  expect(Math.abs(opusBox!.y - reviewerBox!.y)).toBeLessThanOrEqual(1);
+  expect(reviewerBox!.x).toBeGreaterThanOrEqual(
+    opusBox!.x + opusBox!.width + 7,
+  );
+  expect(executorBox!.y).toBeGreaterThanOrEqual(
+    opusBox!.y + opusBox!.height + 7,
+  );
+  expect(Math.abs(executorBox!.x - opusBox!.x)).toBeLessThanOrEqual(1);
+});
+
+test("dark mode default 292px sidebar renders 2 equal-width columns side-by-side", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+  });
+
+  await app.waitFor("id:next-member-card-opus");
+  await app.press("id:test-toggle-theme");
+  await app.waitFor("id:next-member-card-opus");
+  await app.waitFor("id:next-member-card-reviewer");
+  await app.waitFor("id:next-member-card-executor");
+
+  const darkOpus = app.layout("id:next-member-card-opus");
+  const darkReviewer = app.layout("id:next-member-card-reviewer");
+  const darkExecutor = app.layout("id:next-member-card-executor");
+  expect(darkOpus).toBeDefined();
+  expect(darkReviewer).toBeDefined();
+  expect(darkExecutor).toBeDefined();
+
+  expect(Math.abs(darkOpus!.y - darkReviewer!.y)).toBeLessThanOrEqual(1);
+  expect(darkReviewer!.x).toBeGreaterThanOrEqual(
+    darkOpus!.x + darkOpus!.width + 7,
+  );
+  expect(Math.abs(darkOpus!.width - darkReviewer!.width)).toBeLessThanOrEqual(
+    1,
+  );
+  expect(Math.abs(darkOpus!.width - darkExecutor!.width)).toBeLessThanOrEqual(
+    1,
+  );
+  expect(Math.abs(darkOpus!.x - darkExecutor!.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(darkOpus!.height - darkReviewer!.height)).toBeLessThanOrEqual(
+    1,
+  );
+  expect(darkOpus!.width).toBeGreaterThanOrEqual(128);
+  expect(darkOpus!.width).toBeLessThanOrEqual(132);
 });
 
 test("rapid tab switching keeps session subscriptions warm and async updates never blank cards or jump height", async () => {
