@@ -31,7 +31,7 @@ import {
   sameHostAddress,
   SavedHosts,
 } from "./src/app/saved-hosts";
-import { Workspace } from "./src/app/workspace";
+import { Workspace as MinimalistWorkspace } from "./src/app/workspace";
 import { canReturnToWorkspace, showsWorkspace } from "./src/app/workspace-gate";
 import {
   Button,
@@ -57,6 +57,8 @@ import { useModels } from "./src/components/model-select";
 import { NotificationHost } from "./src/components/notifications";
 import { settled } from "./src/components/pending";
 import { control, icon, space } from "./src/components/tokens";
+import { desktopWindow } from "./src/desktop/material";
+import { DesktopWindow, WindowBar } from "./src/desktop/window";
 import { createLanguagePreference, LanguageSettings, uiText } from "./src/i18n";
 import {
   NextClientUpdateNotice,
@@ -68,7 +70,7 @@ import {
 } from "./src/next/navigation/update-screens";
 import { NextWorkspaceSkeleton } from "./src/next/navigation/workspace-skeleton";
 import { NextLocalFileViewer, NextNotificationHost } from "./src/next/ui";
-import { NextWorkspace } from "./src/next/workspace";
+import { NextWorkspace as ColorfulWorkspace } from "./src/next/workspace";
 import { resumeComposerOutbox } from "./src/pages/chat/composer-draft";
 import { LocalFileViewer } from "./src/pages/chat/files/local-viewer";
 import { Connection, WorkspaceSkeleton } from "./src/pages/connection";
@@ -104,7 +106,7 @@ import {
   ProcessDetails,
 } from "./src/services/process-detail";
 import { createNotificationPreference } from "./src/services/system-notifications";
-import { isNextUiActive } from "./src/shared/appearance-types";
+import { isColorfulUiActive } from "./src/shared/appearance-types";
 import { link, workspaceLocation } from "./src/shared/routes";
 import {
   requestedTemplate,
@@ -210,6 +212,14 @@ function AppOnboarding(props: {
         />
       )}
     </If>
+  );
+}
+
+function DesktopApp() {
+  return (
+    <DesktopWindow>
+      <App />
+    </DesktopWindow>
   );
 }
 
@@ -466,8 +476,8 @@ function App() {
     settled: workspaceSettled(),
   });
   const c = () => palette(colorScheme(), paletteId(), flavor());
-  const nextDesktopUi = () =>
-    isNextUiActive({
+  const colorfulUi = () =>
+    isColorfulUiActive({
       layout: layout(),
       os: platform.os,
       uiVersion: uiVersion(),
@@ -487,8 +497,17 @@ function App() {
                           <Screen.Provider value={layout}>
                             <SafeArea
                               testID="app-safe-area"
-                              style={{ backgroundColor: c().canvas }}
+                              style={{
+                                backgroundColor: desktopWindow
+                                  ? undefined
+                                  : c().canvas,
+                              }}
                             >
+                              <If
+                                when={desktopWindow && !showsWorkspace(gate())}
+                              >
+                                <WindowBar />
+                              </If>
                               <If
                                 when={showsWorkspace(gate())}
                                 else={
@@ -515,7 +534,7 @@ function App() {
                                           host.state().status === "open"
                                         }
                                         backdrop={
-                                          nextDesktopUi() ? (
+                                          colorfulUi() ? (
                                             <NextWorkspaceSkeleton backdrop />
                                           ) : undefined
                                         }
@@ -530,7 +549,7 @@ function App() {
                                   >
                                     <Revealed>
                                       <If
-                                        when={nextDesktopUi()}
+                                        when={colorfulUi()}
                                         else={
                                           <WorkspaceSkeleton
                                             layout={layout()}
@@ -544,9 +563,9 @@ function App() {
                                 }
                               >
                                 <If
-                                  when={nextDesktopUi()}
+                                  when={colorfulUi()}
                                   else={
-                                    <Workspace
+                                    <MinimalistWorkspace
                                       layout={layout()}
                                       theme={theme()}
                                       onTheme={changeTheme}
@@ -576,7 +595,7 @@ function App() {
                                     />
                                   }
                                 >
-                                  <NextWorkspace
+                                  <ColorfulWorkspace
                                     layout={layout()}
                                     theme={theme()}
                                     onTheme={changeTheme}
@@ -617,7 +636,7 @@ function App() {
                               </If>
                               <If when={!forcedConnect()}>
                                 <If
-                                  when={nextDesktopUi()}
+                                  when={colorfulUi()}
                                   else={
                                     <HostRestartScreen
                                       onConnect={openConnection}
@@ -630,7 +649,7 @@ function App() {
                                 </If>
                               </If>
                               <If
-                                when={nextDesktopUi()}
+                                when={colorfulUi()}
                                 else={<ClientUpdateScreen />}
                               >
                                 <NextClientUpdateScreen />
@@ -644,7 +663,7 @@ function App() {
                                 }
                               >
                                 <If
-                                  when={nextDesktopUi()}
+                                  when={colorfulUi()}
                                   else={
                                     <View
                                       role="alert"
@@ -691,22 +710,19 @@ function App() {
                                 </If>
                               </If>
                               <If
-                                when={nextDesktopUi()}
+                                when={colorfulUi()}
                                 else={<ClientUpdateNotice />}
                               >
                                 <NextClientUpdateNotice />
                               </If>
                             </SafeArea>
-                            <If
-                              when={nextDesktopUi()}
-                              else={<NotificationHost />}
-                            >
+                            <If when={colorfulUi()} else={<NotificationHost />}>
                               <NextNotificationHost />
                             </If>
                             <ElementPickerOverlay />
                             {attachmentFiles.writer()}
                             <If
-                              when={nextDesktopUi()}
+                              when={colorfulUi()}
                               else={<LocalFileViewer layout={layout()} />}
                             >
                               <NextLocalFileViewer />
@@ -732,6 +748,6 @@ loadAppFonts()
     console.error("eta: the app font did not load", error),
   )
   .finally(() => {
-    mount(App);
+    mount(desktopWindow ? DesktopApp : App);
     completeAppFonts();
   });

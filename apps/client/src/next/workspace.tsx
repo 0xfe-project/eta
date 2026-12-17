@@ -36,6 +36,8 @@ import {
   setActiveIconVariant,
 } from "../app/appearance-preferences";
 import { NextEditorSkinScope } from "../app/editor-skin";
+import { desktopWindow } from "../desktop/material";
+import { WindowBar } from "../desktop/window";
 import { useText } from "../i18n";
 import { follow, useHost } from "../services/host";
 import { resolveNextResponsiveLayout } from "../shared/next-responsive";
@@ -514,9 +516,17 @@ export function NextWorkspace(props: NextWorkspaceProps) {
         testID="next-workspace"
         style={{
           ...grow,
-          backgroundColor: c().canvas,
+          backgroundColor: desktopWindow ? undefined : c().canvas,
         }}
       >
+        <If
+          when={
+            desktopWindow &&
+            (isPhone() || page() === "settings" || host.disconnected())
+          }
+        >
+          <WindowBar />
+        </If>
         <If when={host.disconnected()}>
           <NextReconnectingBanner
             onReconnect={() => host.reconnect()}

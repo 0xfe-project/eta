@@ -87,7 +87,7 @@ function Fixture() {
   const scenario = parseScenario();
   const host = createHost();
   const theme = signal<Theme>("system");
-  const uiVersion = signal<UiVersion>("next");
+  const uiVersion = signal<UiVersion>("colorful");
 
   const list = <T,>(items: T[]) => ({
     sections: { list: items },

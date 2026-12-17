@@ -127,11 +127,23 @@ const messages = {
   ],
   uiVersion: ["Interface style", "界面风格"],
   uiVersionHint: [
-    "Switch between the Colorful and Minimalist interfaces (available on desktop and web).",
-    "在多彩与简约界面之间切换，支持桌面端与 Web 端。",
+    "Switch between the Colorful and Minimalist interfaces.",
+    "在多彩与简约界面之间切换。",
   ],
-  uiVersionNext: ["Colorful", "多彩"],
-  uiVersionLegacy: ["Minimalist", "简约"],
+  uiVersionColorful: ["Colorful", "多彩"],
+  uiVersionMinimalist: ["Minimalist", "简约"],
+  minimizeWindow: ["Minimize", "最小化"],
+  maximizeWindow: ["Maximize", "最大化"],
+  restoreWindow: ["Restore window", "还原窗口"],
+  windowMaterial: ["Window transparency", "窗口透明效果"],
+  windowMaterialHint: [
+    "Use the system backdrop behind both sidebars. Turn off for solid colors.",
+    "左右侧栏使用系统背景材质，关闭后使用实色。",
+  ],
+  linuxMaterialHint: [
+    "Your compositor controls blur. Turn off for a solid background if text is hard to read.",
+    "背景模糊由桌面合成器控制。如果文字不清晰，可关闭此项切换为实色。",
+  ],
   iconVariant: ["Icon style", "图标风格"],
   iconVariantHint: [
     "Choose between colorful duotone, monochrome duotone, or pure monochrome line icons.",

@@ -53,7 +53,7 @@ export function mountNextFontPicker(mode: Mode) {
             chatRail={false}
             onChatRail={() => {}}
             onFonts={prefs.changeFonts}
-            uiVersion="next"
+            uiVersion="colorful"
             onUiVersion={() => {}}
           />
         </View>

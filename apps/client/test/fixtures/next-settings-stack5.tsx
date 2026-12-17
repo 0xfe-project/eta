@@ -785,7 +785,7 @@ function Stack5Fixture() {
               chatRail={true}
               onChatRail={() => {}}
               onFonts={() => {}}
-              uiVersion="next"
+              uiVersion="colorful"
               onUiVersion={() => {}}
               iconVariant="colorful"
               onIconVariant={() => {}}

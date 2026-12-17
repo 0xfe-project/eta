@@ -32,11 +32,24 @@ import {
   TASK_DRAFT_TIMEOUT_ACTIONS,
   TASK_DRAFT_TIMEOUT_MINUTES,
 } from "@eta/client-contracts";
-import { cleanup, colorScheme, effect, signal, untracked, View } from "nsh";
+import {
+  cleanup,
+  colorScheme,
+  effect,
+  platform,
+  signal,
+  untracked,
+  View,
+} from "nsh";
 import {
   iconVariantPreference,
   setActiveIconVariant,
 } from "../../../app/appearance-preferences";
+import {
+  desktopWindow,
+  setWindowTransparency,
+  transparentNavigation,
+} from "../../../desktop/material";
 import {
   formatLocale,
   languageChoices,
@@ -224,6 +237,25 @@ export function AppearanceSection(props: AppearanceSectionProps) {
               />
             }
           />
+          <If when={desktopWindow}>
+            <SetRow
+              divider
+              title={text("windowMaterial")}
+              description={text(
+                platform.os === "linux"
+                  ? "linuxMaterialHint"
+                  : "windowMaterialHint",
+              )}
+              trailing={
+                <SetToggle
+                  testID="settings-window-transparency"
+                  label={text("windowMaterial")}
+                  checked={transparentNavigation()}
+                  onChange={setWindowTransparency}
+                />
+              }
+            />
+          </If>
           <SetRow
             divider
             searchRowId="appearance-ui-version"
@@ -234,8 +266,8 @@ export function AppearanceSection(props: AppearanceSectionProps) {
                 testID="next-settings-ui-version-seg"
                 value={props.uiVersion}
                 options={[
-                  { value: "next", label: text("uiVersionNext") },
-                  { value: "legacy", label: text("uiVersionLegacy") },
+                  { value: "colorful", label: text("uiVersionColorful") },
+                  { value: "minimalist", label: text("uiVersionMinimalist") },
                 ]}
                 onChange={props.onUiVersion}
               />
