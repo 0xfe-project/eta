@@ -40,6 +40,7 @@ import {
   TRPC_PATH,
   WELL_KNOWN_HOST_PATH,
 } from "@eta/client-contracts";
+import { renderAccessPage } from "./access-page";
 import { CHANNEL_WEBHOOK_PREFIX } from "./channels/service";
 
 import { MCP_CALLBACK_PATH } from "./mcp/path";
@@ -222,6 +223,9 @@ function bearerToken(request: Request): string | undefined {
   return match?.[1];
 }
 
+const GATE_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'";
+
 const refuse = (status: number, message: string): Response =>
   new Response(message, {
     status,
@@ -230,6 +234,49 @@ const refuse = (status: number, message: string): Response =>
       "cache-control": "no-store",
     },
   });
+
+function hasPathPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+function isBrowserNavigation(
+  request: Request,
+  pathname: string,
+  isTrpcPath: boolean,
+): boolean {
+  if (request.method !== "GET") return false;
+  const accept = request.headers.get("accept");
+  if (accept === null || !accept.toLowerCase().includes("text/html")) {
+    return false;
+  }
+  if (
+    pathname === "/ws" ||
+    isTrpcPath ||
+    hasPathPrefix(pathname, "/_eta") ||
+    hasPathPrefix(pathname, "/attachments") ||
+    hasPathPrefix(pathname, "/artifacts")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function refuseHtmlGate(request: Request, invalidToken: boolean): Response {
+  return new Response(
+    renderAccessPage({
+      acceptLanguage: request.headers.get("accept-language"),
+      invalidToken,
+    }),
+    {
+      status: 401,
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "content-security-policy": GATE_CSP,
+      },
+    },
+  );
+}
 
 function normalizeOrigin(raw: string): string | undefined {
   try {
@@ -391,7 +438,11 @@ export function createAccess(options: AccessOptions): Access {
       // `X-Eta-Token`.
       const offered = url.searchParams.get("token");
       if (offered !== null && url.pathname !== "/ws" && !isTrpcPath) {
-        if (!matches(offered, gate.token)) return refuse(401, "unauthorized");
+        if (!matches(offered, gate.token)) {
+          return isBrowserNavigation(request, url.pathname, isTrpcPath)
+            ? refuseHtmlGate(request, true)
+            : refuse(401, "unauthorized");
+        }
         url.searchParams.delete("token");
         return new Response(null, {
           status: 303,
@@ -414,6 +465,9 @@ export function createAccess(options: AccessOptions): Access {
         matches(cookieOf(request, SECURE_COOKIE), gate.cookieDigest)
       ) {
         return undefined;
+      }
+      if (isBrowserNavigation(request, url.pathname, isTrpcPath)) {
+        return refuseHtmlGate(request, false);
       }
       return refuse(
         401,

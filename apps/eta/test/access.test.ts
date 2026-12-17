@@ -567,6 +567,183 @@ describe("the token gate", () => {
   });
 });
 
+describe("the HTML token gate page", () => {
+  const EXPECTED_CSP =
+    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'";
+
+  it("serves a self-contained bilingual Pure Graphite HTML gate for browser GETs without leaking host paths", async () => {
+    const dataDir = await tempDir("eta-secret-data-dir-");
+    const secretTokenFile = join(dataDir, "secret-token-file");
+    await writeFile(secretTokenFile, `${TOKEN}\n`, { mode: 0o600 });
+    const access = createAccess({
+      hostname: "0.0.0.0",
+      dataDir,
+      tokenFile: secretTokenFile,
+    });
+
+    const enRes = access.authorize(
+      new Request("http://eta.example/", {
+        headers: {
+          accept:
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "accept-language": "en-US,en;q=0.9",
+        },
+      }),
+    );
+    expect(enRes?.status).toBe(401);
+    expect(enRes?.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(enRes?.headers.get("cache-control")).toBe("no-store");
+    expect(enRes?.headers.get("content-security-policy")).toBe(EXPECTED_CSP);
+
+    const enHtml = await enRes!.text();
+    expect(new TextEncoder().encode(enHtml).byteLength).toBeLessThan(10_240);
+    expect(enHtml).toContain('<html lang="en-US">');
+    expect(enHtml).toContain("Normal security protection");
+    expect(enHtml).toContain("~/.eta/access-token");
+    expect(enHtml).toContain("%USERPROFILE%\\.eta\\access-token");
+    expect(enHtml).toContain(JSON.stringify(AUTH_SESSION_PATH));
+    expect(enHtml).not.toContain(dataDir);
+    expect(enHtml).not.toContain(secretTokenFile);
+    expect(enHtml).not.toContain(TOKEN);
+
+    const zhRes = access.authorize(
+      new Request("http://eta.example/workspace", {
+        headers: {
+          accept: "text/html",
+          "accept-language": "zh-CN,zh;q=0.9,en;q=0.8",
+        },
+      }),
+    );
+    expect(zhRes?.status).toBe(401);
+    expect(zhRes?.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    const zhHtml = await zhRes!.text();
+    expect(zhHtml).toContain('<html lang="zh-CN">');
+    expect(zhHtml).toContain("这是正常的安全保护");
+    expect(zhHtml).not.toContain(dataDir);
+    expect(zhHtml).not.toContain(secretTokenFile);
+    expect(zhHtml).not.toContain(TOKEN);
+  });
+
+  it("keeps returning 401 text/plain for non-HTML, non-GET, and excluded API/asset paths", async () => {
+    const access = createAccess({
+      hostname: "0.0.0.0",
+      dataDir: await tempDir(),
+      tokenFile: await tokenFile(),
+    });
+
+    const cases: Array<Request> = [
+      new Request("http://eta.example/", {
+        headers: { accept: "application/json" },
+      }),
+      new Request("http://eta.example/", {
+        method: "POST",
+        headers: { accept: "text/html" },
+      }),
+      new Request("http://eta.example/ws", {
+        headers: { accept: "text/html" },
+      }),
+      new Request("http://eta.example/trpc/health", {
+        headers: { accept: "text/html" },
+      }),
+      new Request("http://eta.example/_eta/status", {
+        headers: { accept: "text/html" },
+      }),
+      new Request("http://eta.example/attachments/file.png", {
+        headers: { accept: "text/html" },
+      }),
+      new Request("http://eta.example/artifacts/report.html", {
+        headers: { accept: "text/html" },
+      }),
+    ];
+
+    for (const req of cases) {
+      const res = access.authorize(req);
+      expect(res?.status).toBe(401);
+      expect(res?.headers.get("content-type")).toBe(
+        "text/plain; charset=utf-8",
+      );
+      expect(res?.headers.get("content-security-policy")).toBeNull();
+    }
+  });
+
+  it("renders the HTML gate with an inline invalid-token error for bad /?token= browser visits", async () => {
+    const host = await testHost({
+      webDir: await fakeWeb(),
+      tokenFile: await tokenFile(),
+    });
+    const origin = `http://127.0.0.1:${host.port}`;
+
+    const badBrowser = await fetch(`${origin}/?token=wrong-token`, {
+      headers: {
+        accept: "text/html",
+        "accept-language": "zh-CN",
+      },
+      redirect: "manual",
+    });
+    expect(badBrowser.status).toBe(401);
+    expect(badBrowser.headers.get("content-type")).toBe(
+      "text/html; charset=utf-8",
+    );
+    expect(badBrowser.headers.get("set-cookie")).toBeNull();
+    const html = await badBrowser.text();
+    expect(html).toContain('class="err on"');
+    expect(html).toContain("访问令牌无效");
+
+    // Non-browser /?token=wrong still gets plain text 401.
+    const badApi = await fetch(`${origin}/?token=wrong-token`, {
+      headers: { accept: "*/*" },
+      redirect: "manual",
+    });
+    expect(badApi.status).toBe(401);
+    expect(badApi.headers.get("content-type")).toBe(
+      "text/plain; charset=utf-8",
+    );
+    expect(await badApi.text()).toBe("unauthorized");
+  });
+
+  it("completes the browser HTML gate -> POST /auth/session -> clean reload flow end-to-end", async () => {
+    const host = await testHost({
+      webDir: await fakeWeb(),
+      tokenFile: await tokenFile(),
+    });
+    const origin = `http://127.0.0.1:${host.port}`;
+
+    // 1. Unauthenticated browser visit receives the HTML gate page.
+    const gateRes = await fetch(`${origin}/workspace`, {
+      headers: { accept: "text/html" },
+    });
+    expect(gateRes.status).toBe(401);
+    expect(gateRes.headers.get("content-type")).toBe(
+      "text/html; charset=utf-8",
+    );
+    const gateHtml = await gateRes.text();
+    expect(gateHtml).toContain(JSON.stringify(AUTH_SESSION_PATH));
+
+    // 2. Submitting the token via POST /auth/session returns 204 + session cookie.
+    const authRes = await fetch(`${origin}${AUTH_SESSION_PATH}`, {
+      method: "POST",
+      headers: {
+        origin,
+        "x-eta-token": TOKEN,
+      },
+    });
+    expect(authRes.status).toBe(204);
+    const cookie = (authRes.headers.get("set-cookie") ?? "")
+      .split(";")[0]
+      ?.trim();
+    expect(cookie).toBeTruthy();
+
+    // 3. Reloading the page with the cookie opens the app.
+    const reloadRes = await fetch(`${origin}/workspace`, {
+      headers: {
+        accept: "text/html",
+        cookie: cookie!,
+      },
+    });
+    expect(reloadRes.status).toBe(200);
+  });
+});
+
 describe("the token file", () => {
   it("is created with mode 0600 when missing, and kept between starts", async () => {
     const dir = await tempDir("eta-token-");
