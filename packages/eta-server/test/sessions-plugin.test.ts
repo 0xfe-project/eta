@@ -16,6 +16,7 @@ import type { CompactionSummarizer, KernelEvents } from "@eta/core";
 import type { SessionRuntime, SessionRuntimes } from "../src/runtimes";
 import { DEFAULT_COMPACTION_SETTINGS, kernelEmit, kernelOn } from "@eta/core";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
+import { sessionStateKV } from "@eta/harness";
 import { Context } from "cordis";
 import { describe, expect, it } from "vitest";
 import { SESSION_ACTIONS, sessionsPlugin } from "../src/bundled/sessions";
@@ -821,64 +822,6 @@ describe("a session that is only in the store", () => {
 });
 
 describe("the state a session carries between turns", () => {
-  it("sets, pauses, resumes and clears the goal, and starts the work when one is set", async () => {
-    const models = fakeModels([
-      assistantMessage({ content: [{ type: "text", text: "on it" }] }),
-    ]);
-    const h = await harness(models);
-    await h.load();
-    const { session } = (await h.call("sessions", "create", {
-      cwd: "/work/eta",
-    })) as { session: string };
-    const goalOf = () =>
-      h.state(`sessions.${session}`)?.sections.goal as
-        | { objective: string; status: string }
-        | undefined;
-
-    expect(goalOf()).toBeUndefined();
-    // A goal with no objective is refused rather than stored empty.
-    await expect(
-      h.call("sessions", "goal", { session, action: "set" }),
-    ).rejects.toThrow(/needs an objective/);
-    await expect(
-      h.call("sessions", "goal", { session, action: "wander" }),
-    ).rejects.toThrow(/set, pause, resume or clear/);
-
-    await h.call("sessions", "goal", {
-      session,
-      action: "set",
-      objective: "port the server",
-    });
-    expect(goalOf()).toMatchObject({
-      objective: "port the server",
-      status: "active",
-    });
-    // The goal is durable state, not a field on a frame: it is in the journal.
-    const log = () =>
-      h.manager.openSessions().find((open) => open.meta.id === session)?.session
-        .log;
-    expect(
-      log()
-        ?.graph.pathOldestFirst()
-        .some((entry) => entry.type === "goal"),
-    ).toBe(true);
-    // Setting it started the work, because "work on this" is an instruction.
-    await until(() => models.calls.length > 0);
-    await until(
-      () =>
-        h.manager.openSessions().find((open) => open.meta.id === session)
-          ?.session.runner.running === false,
-    );
-
-    await h.call("sessions", "goal", { session, action: "pause" });
-    expect(goalOf()?.status).toBe("paused");
-    await h.call("sessions", "goal", { session, action: "resume" });
-    expect(goalOf()?.status).toBe("active");
-    await h.call("sessions", "goal", { session, action: "clear" });
-    expect(goalOf()).toBeUndefined();
-    await h.unload();
-  });
-
   it("creates, updates, sets and removes tasks", async () => {
     const h = await harness();
     await h.load();
@@ -950,12 +893,13 @@ describe("the state a session carries between turns", () => {
     const open = () =>
       h.manager.openSessions().find((entry) => entry.meta.id === session)
         ?.session;
-    const stateKeys = () =>
-      (h.state(`sessions.${session}`)?.sections.state as { keys: string[] })
-        .keys;
+    const stateKeys = async () => {
+      const s = open()!;
+      return await sessionStateKV(s.log, s.journaling).keys();
+    };
 
     await h.call("sessions", "resync", { session });
-    expect(stateKeys()).toEqual([]);
+    expect(await stateKeys()).toEqual([]);
     await open()?.journaling.writeValues([
       {
         kind: "value",
@@ -965,12 +909,10 @@ describe("the state a session carries between turns", () => {
         value: "x",
       },
     ]);
-    await h.call("sessions", "resync", { session });
-    expect(stateKeys()).toEqual(["plan"]);
+    expect(await stateKeys()).toEqual(["plan"]);
     // Deleting it is the same door the model's own state tools use.
     await h.call("sessions", "stateDelete", { session, key: "plan" });
-    await h.call("sessions", "resync", { session });
-    expect(stateKeys()).toEqual([]);
+    expect(await stateKeys()).toEqual([]);
 
     // A question waiting for a human is answered (or dropped) through the wire.
     const asked = open()?.ask?.ask(

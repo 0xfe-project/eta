@@ -13,11 +13,9 @@
  * design, so the cache prefix stays intact.
  */
 
-import type { TaskService } from "@eta/core";
-import type { Context } from "cordis";
+import type { Kernel, TaskService } from "@eta/core";
 import type { CadenceConfig, CadenceState } from "./reminder/cadence";
 import { kernelOn } from "@eta/core";
-import { Service } from "cordis";
 import {
   createCadenceState,
   DEFAULT_REMINDER_INTERVAL,
@@ -36,18 +34,14 @@ export interface TaskReminderServiceOptions {
   /** Tool names that reset the cadence. Defaults to the step tools. */
   stepToolNames?: ReadonlySet<string>;
 }
-
-export class TaskReminderService extends Service {
-  static readonly provide = "taskReminder";
-
+export class TaskReminderService {
   private readonly tasks: TaskService;
   private readonly config: CadenceConfig;
   private readonly state: CadenceState = createCadenceState();
   private batchEvaluatedTurn = -1;
   private readonly offs: (() => boolean)[] = [];
 
-  constructor(ctx: Context, options: TaskReminderServiceOptions) {
-    super(ctx, "taskReminder");
+  constructor(ctx: Kernel["ctx"], options: TaskReminderServiceOptions) {
     this.tasks = options.tasks;
     this.config = {
       reminderInterval: options.reminderInterval ?? DEFAULT_REMINDER_INTERVAL,

@@ -24,9 +24,9 @@ const snapshot = (overrides: Partial<StateSnapshot> = {}): StateSnapshot => ({
     transcript: {
       messages: [{ entryId: "e1", seq: 1, at: 0, message: message("hello") }],
     },
-    metrics: { tokensPerSec: 0 },
+    rate: { tokensPerSec: 0 },
   },
-  revisions: { core: "r0", transcript: "t1", metrics: "0.0" },
+  revisions: { core: "r0", transcript: "t1", rate: "0.0" },
   ...overrides,
 });
 
@@ -60,13 +60,13 @@ describe("the state diff", () => {
   it("sends only the sections whose revision changed, and names no field", () => {
     const before = snapshot();
     const after = snapshot({
-      sections: { ...before.sections, metrics: { tokensPerSec: 42 } },
-      revisions: { ...before.revisions, metrics: "42.0" },
+      sections: { ...before.sections, rate: { tokensPerSec: 42 } },
+      revisions: { ...before.revisions, rate: "42.0" },
     });
     const patch = stateDiff(before.revisions, after);
     if (patch === undefined || patch === "full")
       throw new Error("expected a patch");
-    expect(Object.keys(patch.sections)).toEqual(["metrics"]);
+    expect(Object.keys(patch.sections)).toEqual(["rate"]);
     expect(patch.revisions).toEqual(after.revisions);
   });
 

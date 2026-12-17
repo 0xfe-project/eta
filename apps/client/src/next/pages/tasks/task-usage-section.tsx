@@ -1,4 +1,5 @@
 import type {
+  SessionViewSections,
   TaskRunUsage,
   TaskRunView,
   TaskTokenTotals,
@@ -197,9 +198,9 @@ export function NextTaskUsageSection(props: {
   const liveRate = () => {
     const sid = goingSessionId();
     if (!sid) return undefined;
-    const val = host.section<{ tokensPerSec?: number }>(
+    const val = host.section<SessionViewSections["rate"]>(
       `sessions.${sid}`,
-      "metrics",
+      "rate",
     )?.tokensPerSec;
     if (!val || !Number.isFinite(val)) return undefined;
     return Math.round(val * 10) / 10;

@@ -35,16 +35,6 @@ export {
   type GenerationObserver,
 } from "./kernel/generation";
 export {
-  ANTI_SPIN_LIMIT,
-  applyGoalEntries,
-  type GoalBlockedReason,
-  type GoalGate,
-  GoalService,
-  type GoalState,
-  type GoalStatus,
-  MAX_CONTINUATIONS,
-} from "./kernel/goal";
-export {
   Inbox,
   type InboxOptions,
   InvalidMessage,
@@ -132,8 +122,6 @@ export {
   type ContextPartStats,
   type Emit,
   type EntryEvents,
-  type GoalEvents,
-  type GoalStatusName,
   type InjectEvents,
   kernelEmit,
   type KernelEvents,

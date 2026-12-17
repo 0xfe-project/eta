@@ -14,9 +14,8 @@
  */
 import type { Context } from "cordis";
 import type { RunFailure } from "../kernel/failure";
-import type { GoalStatus } from "../kernel/goal";
 import type { UsageRow } from "../storage/types";
-import type { Entry, GoalPayload } from "./entries";
+import type { Entry } from "./entries";
 import type { JsonValue } from "./json";
 import type {
   AgentMessage,
@@ -26,17 +25,6 @@ import type {
 } from "./messages";
 import type { PersonaCard } from "./persona";
 import type { TaskChange } from "./tasks";
-
-export type GoalStatusName = "none" | GoalStatus;
-
-export interface GoalEvents {
-  /** Fires with every transition; `payload.kind` carries the action. */
-  "goal:changed": GoalPayload & {
-    statusBefore: GoalStatusName;
-    roundCount: number;
-  };
-  "goal:cleared": { objective: string | undefined };
-}
 
 export interface PersonaEvents {
   "persona:loaded": { card: PersonaCard };
@@ -378,7 +366,6 @@ export interface KernelEvents
     BackgroundEvents,
     CompactionEvents,
     EntryEvents,
-    GoalEvents,
     PersonaEvents,
     TaskEvents,
     TurnEvents,

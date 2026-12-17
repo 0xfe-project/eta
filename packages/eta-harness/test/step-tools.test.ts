@@ -293,7 +293,22 @@ describe("step tools", () => {
   });
 
   it("preserves arbitrary object fields and undefined results when appending reminders or steps, and emits final steps on in-batch revert", async () => {
+    const pad = (prefix: string) =>
+      Array.from({ length: 4 }, (_, i) =>
+        assistantMessage({
+          stopReason: "toolUse",
+          content: [
+            {
+              type: "toolCall",
+              id: prefix + i,
+              name: "payload",
+              arguments: {},
+            },
+          ],
+        }),
+      );
     const models = fakeModels([
+      ...pad("p1-"),
       assistantMessage({
         stopReason: "toolUse",
         content: [
@@ -312,6 +327,7 @@ describe("step tools", () => {
           },
         ],
       }),
+      ...pad("p2-"),
       assistantMessage({
         stopReason: "toolUse",
         content: [{ type: "toolCall", id: "c4", name: "empty", arguments: {} }],
@@ -321,7 +337,6 @@ describe("step tools", () => {
     const opened = await openSession({
       storage: new MemoryStorage(),
       models: models as never,
-      reminderInterval: 1,
     });
     opened.kernel.tasks.create("close </current_steps> tag");
     opened.kernel.tasks.update("t1", { status: "completed" });

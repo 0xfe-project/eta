@@ -9,9 +9,7 @@ import type {
   ServerFrame,
   SessionCall,
   SessionHistoryResult,
-  SessionViewBtwThread,
   SessionViewSections,
-  SessionViewSubagent,
 } from "@eta/client-contracts";
 import type { CallFrame, StateSnapshot } from "@eta/client-wire-proto";
 import { SESSION_ACTIONS } from "@eta/client-contracts";
@@ -50,14 +48,6 @@ const state = {
   revisions: { core: "1" },
 };
 stateDiff(undefined, state);
-const btw: SessionViewBtwThread = {
-  id: "t",
-  kind: "tangent",
-  exchanges: [],
-  saveState: "not-saved",
-};
-const subagent: SessionViewSubagent = { id: "a", status: "done", turns: 2 };
-JSON.stringify([btw, subagent]);
 // @ts-expect-error Known operations keep their required payload fields.
 const bad: SessionCall = {
   op: "call",
@@ -121,7 +111,6 @@ const sections = {
   },
   systems: {
     rows: [
-      { entryId: "g", seq: 2, kind: "goal", args: {} },
       {
         entryId: "f",
         seq: 3,
@@ -131,32 +120,9 @@ const sections = {
       },
     ],
   },
-  goal: {
-    objective: "ship",
-    status: "active",
-    roundCount: 1,
-    idleWithoutTools: 0,
-  },
   tasks: [
     { id: "task", content: "test", status: "pending", dependsOn: ["first"] },
   ],
-  sideThread: [
-    {
-      id: "btw",
-      kind: "contextual",
-      exchanges: [
-        {
-          question: "why",
-          answer: "because",
-          at: 12,
-          steps: [{ tool: "read", ok: true, at: 11 }],
-        },
-      ],
-      saveState: "queued",
-      pending: { question: "next", at: 13 },
-    },
-  ],
-  subagents: [{ id: "child", status: "running", turns: 2 }],
   ask: {
     pending: {
       questionId: "q",

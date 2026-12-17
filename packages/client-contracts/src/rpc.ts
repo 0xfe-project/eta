@@ -353,7 +353,6 @@ export const RPC_METHOD_KINDS = {
     history: "query",
     image: "query",
     search: "query",
-    goal: "mutation",
     taskCreate: "mutation",
     taskUpdate: "mutation",
     taskSet: "mutation",

@@ -192,13 +192,6 @@ export interface StoredTask extends Task {
   blocks?: string[];
 }
 
-export interface GoalState {
-  objective: string;
-  status: "active" | "paused" | "achieved";
-  roundCount: number;
-  idleWithoutTools: number;
-  blockedReason?: "question-pending";
-}
 export interface AskPayload {
   questionId: string;
   question: string;

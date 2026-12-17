@@ -175,8 +175,8 @@ export function storageContract(
           entry: {
             id: "g1",
             parentId: "m1",
-            type: "goal",
-            payload: { kind: "set", objective: "x" },
+            type: "btw",
+            payload: { note: "x" },
           },
         } as StorageWrite,
       ]);
@@ -197,8 +197,8 @@ export function storageContract(
           entry: {
             id: "g",
             parentId: "b",
-            type: "goal",
-            payload: { kind: "set", objective: "x" },
+            type: "btw",
+            payload: { note: "x" },
           },
         } as StorageWrite,
       ]);

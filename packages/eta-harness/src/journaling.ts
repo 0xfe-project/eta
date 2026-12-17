@@ -33,6 +33,7 @@ import type {
   AgentMessage,
   ConfigService,
   Emit,
+  Kernel,
   KernelConfig,
   StoredTask,
   TaskService,
@@ -52,10 +53,8 @@ import type {
   SessionLog,
 } from "@eta/core/session";
 import type { JsonValue, Usage, UsageRow, ValueWrite } from "@eta/core/storage";
-import type { Context } from "cordis";
 import { kernelEmit, kernelOn } from "@eta/core";
 import { emptyUsage, setValue, value } from "@eta/core/storage";
-import { Service } from "cordis";
 
 /**
  * The session's configuration, as a value. Namespaced outside `pi.*` on purpose:
@@ -129,10 +128,7 @@ function compactionId(): string {
   compactionCounter += 1;
   return `compaction-${compactionCounter.toString(36)}-${Date.now().toString(36)}`;
 }
-
-export class JournalingService extends Service {
-  static readonly provide = "journaling";
-
+export class JournalingService {
   readonly log: SessionLog | undefined;
   /** The configuration the journal last heard about. */
   private readonly config: ConfigService | undefined;
@@ -151,20 +147,11 @@ export class JournalingService extends Service {
   private compactionEpochValue = 0;
   /** The last totals the journal heard, mirrored so a view can read them synchronously. */
   private usageTotals: Usage = emptyUsage();
-  /** KV keys this session has written (the state panel's list, read without I/O). */
-  /**
-   * The keys written, *by namespace*. The journal writes values for its own bookkeeping
-   * (the session config, the branch tip) as well as for whoever used the value store, and a
-   * panel that lists "the state" wants the latter — so keeping the namespace is what lets
-   * the question be asked precisely.
-   */
-  private readonly valueKeys = new Map<string, Set<string>>();
   /** Runs whose failure is already an entry: one failed run, one record. */
   private readonly failedRuns = new Set<string>();
   private readonly offs: (() => boolean)[] = [];
 
-  constructor(ctx: Context, options: JournalingServiceOptions = {}) {
-    super(ctx, "journaling");
+  constructor(ctx: Kernel["ctx"], options: JournalingServiceOptions = {}) {
     this.log = options.journal;
     this.config = options.config;
     this.tasks = options.tasks;
@@ -240,7 +227,6 @@ export class JournalingService extends Service {
   private async enqueueValues(values: ValueWrite[]): Promise<void> {
     const log = this.log;
     if (log === undefined || values.length === 0) return;
-    this.noteWrites(values);
     const next = this.tail.then(async () => {
       try {
         // A failed value write must not consume the run's staged entries.
@@ -274,41 +260,6 @@ export class JournalingService extends Service {
   /** The session totals the journal last committed (synchronous, for the view). */
   get usage(): Usage {
     return this.usageTotals;
-  }
-
-  /**
-   * KV keys this session has written, plus whatever the caller loaded at open — every
-   * namespace, or one of them when a `namespace` is named.
-   */
-  valueNames(namespace?: string): string[] {
-    if (namespace !== undefined)
-      return [...(this.valueKeys.get(namespace) ?? [])].sort();
-    const all = new Set<string>();
-    for (const keys of this.valueKeys.values())
-      for (const key of keys) all.add(key);
-    return [...all].sort();
-  }
-
-  /** Seed the key list at open, so a session that wrote keys in an earlier life shows them. */
-  seedValueNames(keys: readonly string[], namespace?: string): void {
-    for (const key of keys) this.keysIn(namespace ?? "").add(key);
-  }
-
-  private noteWrites(values: readonly ValueWrite[]): void {
-    for (const write of values) {
-      if (write.kind !== "value") continue;
-      const keys = this.keysIn(write.namespace);
-      if (write.op === "set") keys.add(write.key);
-      else keys.delete(write.key);
-    }
-  }
-
-  private keysIn(namespace: string): Set<string> {
-    const existing = this.valueKeys.get(namespace);
-    if (existing !== undefined) return existing;
-    const created = new Set<string>();
-    this.valueKeys.set(namespace, created);
-    return created;
   }
 
   /**
