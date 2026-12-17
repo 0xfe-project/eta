@@ -1204,7 +1204,7 @@ function AgentMessageRow(props: {
             >
               <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
                 <KubaiIcon name="check" sm />
-                <NextText variant="small" tone="mutedInk">
+                <NextText variant="small" tone="mutedInk" mono>
                   {uiText("thinkingProcess")}
                 </NextText>
               </View>
@@ -1213,7 +1213,7 @@ function AgentMessageRow(props: {
                 else={
                   <>
                     <View style={{ flex: 1 }} />
-                    <NextText variant="caption" tone="muted" tabular>
+                    <NextText variant="caption" tone="muted" mono tabular>
                       {finishedCount()}
                     </NextText>
                   </>
@@ -1224,7 +1224,7 @@ function AgentMessageRow(props: {
                   steps={steps()}
                   align="flex-end"
                   line={(t) => (
-                    <NextText variant="caption" tone="muted" lines={1}>
+                    <NextText variant="caption" tone="muted" mono lines={1}>
                       {t}
                     </NextText>
                   )}
@@ -1281,7 +1281,7 @@ function AgentMessageRow(props: {
                 <If
                   when={brief() && stepCount() > 0}
                   else={
-                    <NextText variant="caption" tone="mutedInk" lines={1}>
+                    <NextText variant="caption" tone="mutedInk" mono lines={1}>
                       {stepCount()
                         ? liveCount()
                         : props.message.status === "queued"
@@ -1296,7 +1296,12 @@ function AgentMessageRow(props: {
                     count={liveCount()}
                     steps={steps()}
                     line={(t) => (
-                      <NextText variant="caption" tone="mutedInk" lines={1}>
+                      <NextText
+                        variant="caption"
+                        tone="mutedInk"
+                        mono
+                        lines={1}
+                      >
                         {t}
                       </NextText>
                     )}
@@ -1350,6 +1355,7 @@ function AgentMessageRow(props: {
                   variant="caption"
                   tone="mutedInk"
                   weight={weight.strong}
+                  mono
                 >
                   {uiText("stop")}
                 </NextText>

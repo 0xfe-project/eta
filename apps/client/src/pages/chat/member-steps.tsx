@@ -45,7 +45,7 @@ export function MemberStepsToggle(props: {
         cursor: "pointer",
       }}
     >
-      <Label variant="caption" tone={props.open ? "ink" : "muted"}>
+      <Label variant="caption" tone={props.open ? "ink" : "muted"} mono>
         {uiText("stepCount", { completed: count(), total: steps().length })}
       </Label>
     </View>
@@ -68,7 +68,7 @@ export function MemberStepsLedger(props: { session: string }) {
     >
       <If when={!online()}>
         <View style={{ ...row, gap: space[8] }}>
-          <Label variant="caption" tone="muted" style={{ flex: 1 }}>
+          <Label variant="caption" tone="muted" mono style={{ flex: 1 }}>
             {uiText("runReconnectStatus")}
           </Label>
           <Button
@@ -84,6 +84,7 @@ export function MemberStepsLedger(props: { session: string }) {
           <Label
             variant="small"
             tone="muted"
+            mono
             style={{ paddingVertical: space[4] }}
           >
             {host.state().missing[target()]
@@ -115,9 +116,16 @@ export function MemberStepsLedger(props: { session: string }) {
                   backgroundColor: c().canvas,
                 }}
               >
-                <Label variant="caption">{statuses[step().status].mark}</Label>
+                <Label variant="caption" mono>
+                  {statuses[step().status].mark}
+                </Label>
               </View>
-              <Label variant="small" lines={1} style={{ flex: 1, minWidth: 0 }}>
+              <Label
+                variant="small"
+                mono
+                lines={1}
+                style={{ flex: 1, minWidth: 0 }}
+              >
                 {step().content}
               </Label>
             </View>

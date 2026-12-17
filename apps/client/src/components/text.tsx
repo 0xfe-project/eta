@@ -25,6 +25,7 @@ export { Caption, Icon, Label, RowChevron } from "../ui/text";
 export function Markdown(props: {
   value?: string;
   document?: TextViewDocument;
+  mono?: boolean;
   streaming?: boolean;
   compactHeadings?: boolean;
   /** `small` text at its tight line height with `subtitle` headings, for a
@@ -111,7 +112,9 @@ export function Markdown(props: {
       }
       styles={{
         root: {
-          fontFamily: fontFamily(fonts().interface),
+          fontFamily: props.mono
+            ? monoFontFamily(fonts())
+            : fontFamily(fonts().interface),
           fontSize: body().size,
           lineHeight: props.dense ? body().line : body().prose,
           color: c().ink,

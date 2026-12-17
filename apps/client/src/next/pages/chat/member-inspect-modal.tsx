@@ -651,11 +651,17 @@ export function MemberInspectModal(props: {
                           <NextText
                             variant="small"
                             weight={weight.medium}
+                            mono
                             lines={1}
                           >
                             {bg().name}
                           </NextText>
-                          <NextText variant="caption" tone="muted" lines={1}>
+                          <NextText
+                            variant="caption"
+                            tone="muted"
+                            mono
+                            lines={1}
+                          >
                             {[
                               uiText(BG_TASK_STATUS_KEYS[bg().status]),
                               formatBackgroundElapsed(now() - bg().startedAt),
@@ -745,6 +751,7 @@ export function MemberInspectModal(props: {
                         <NextText
                           variant="caption"
                           tone="mutedInk"
+                          mono
                           style={{ flex: 1 }}
                         >
                           {st().content}
@@ -772,7 +779,7 @@ export function MemberInspectModal(props: {
                     ...nextElevation(c()).surfaceStyle,
                   }}
                 >
-                  <NextText variant="small" tone="muted">
+                  <NextText variant="small" tone="muted" mono>
                     {running()
                       ? uiText("waitingForAgent")
                       : uiText("noRunTranscript")}
