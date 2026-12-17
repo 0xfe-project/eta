@@ -423,6 +423,7 @@ export interface BoardTaskDetail extends BoardTaskView {
  * wrote because the subtasks moved has `reason: "subtasks"` (or `"all_cancelled"`).
  * `archived` and `unarchived` are the task put away and brought back (`archivedEntry`,
  * `unarchivedEntry`); like the graph's kinds they have no `body`.
+ * `watch` is an external wait (`wait_external`) lifecycle transition (`watchEntry`), also without `body`.
  */
 export type TaskActivityKind =
   | "created"
@@ -442,7 +443,8 @@ export type TaskActivityKind =
   | "parent"
   | "subtask"
   | "archived"
-  | "unarchived";
+  | "unarchived"
+  | "watch";
 
 /** What a `dependency` entry's `data` says, when it says it (see `TaskActivityKind`). */
 export interface TaskDependencyEntry {
@@ -595,6 +597,64 @@ export function unarchivedEntry(
         ? (data.cause as TaskActivityKind | "manual")
         : "manual",
     with: entryRef(data.with),
+  };
+}
+
+/** Lifecycle events recorded on a task's timeline for an external wait (`wait_external`). */
+export const TASK_WATCH_EVENTS = [
+  "parked",
+  "woken",
+  "timed_out",
+  "blocked",
+  "failed",
+  "cancelled",
+] as const;
+export type TaskWatchEvent = (typeof TASK_WATCH_EVENTS)[number];
+
+/** What a `watch` entry's `data` says (see `TaskActivityKind`). */
+export interface TaskWatchEntry {
+  event: TaskWatchEvent;
+  summary: string;
+  state: string;
+  mode?: TaskWatchMode | undefined;
+  phaseLabel?: string | undefined;
+  eventSummary?: string | undefined;
+  expiresAt?: number | undefined;
+  failures?: number | undefined;
+  error?: string | undefined;
+  wokeExecutor?: boolean | undefined;
+}
+
+const WATCH_MODES: readonly string[] = ["declarative", "esm", "event"];
+
+/** A `watch` entry's `data` read, or undefined when it is not one this reader knows. */
+export function watchEntry(
+  data: Record<string, unknown>,
+): TaskWatchEntry | undefined {
+  const event = data.event;
+  if (
+    typeof event !== "string" ||
+    !(TASK_WATCH_EVENTS as readonly string[]).includes(event)
+  )
+    return undefined;
+  if (typeof data.summary !== "string") return undefined;
+  return {
+    event: event as TaskWatchEvent,
+    summary: data.summary,
+    state: typeof data.state === "string" ? data.state : "",
+    mode:
+      typeof data.mode === "string" && WATCH_MODES.includes(data.mode)
+        ? (data.mode as TaskWatchMode)
+        : undefined,
+    phaseLabel:
+      typeof data.phaseLabel === "string" ? data.phaseLabel : undefined,
+    eventSummary:
+      typeof data.eventSummary === "string" ? data.eventSummary : undefined,
+    expiresAt: typeof data.expiresAt === "number" ? data.expiresAt : undefined,
+    failures: typeof data.failures === "number" ? data.failures : undefined,
+    error: typeof data.error === "string" ? data.error : undefined,
+    wokeExecutor:
+      typeof data.wokeExecutor === "boolean" ? data.wokeExecutor : undefined,
   };
 }
 

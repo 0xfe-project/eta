@@ -16,6 +16,7 @@ import type {
   TaskRefView,
   TaskRunChoices,
   TaskWaitView,
+  TaskWatchEntry,
   TaskWorkspaceMode,
 } from "@eta/client-contracts";
 /**
@@ -1421,6 +1422,17 @@ export class TaskBoard {
           ...(event.data === undefined ? {} : { data: event.data }),
         },
       );
+    });
+  }
+
+  /** Record a structured external-wait (`wait_external`) lifecycle transition on the timeline. */
+  watchEvent(taskId: string, data: TaskWatchEntry, runId?: string): void {
+    if (this.#deps.tasks.get(taskId) === undefined) return;
+    this.#commit(taskId, "changed", () => {
+      this.#deps.tasks.record(taskId, "watch", SYSTEM, {
+        ...(runId === undefined ? {} : { runId }),
+        data: data as unknown as Record<string, unknown>,
+      });
     });
   }
 

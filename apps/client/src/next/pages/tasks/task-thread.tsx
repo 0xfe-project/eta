@@ -17,6 +17,7 @@ import { resolveAgentAvatarSeed } from "../../../shared/etavatar";
 import { openArtifactInBrowser } from "../../../shared/preview-url";
 import {
   activityTarget,
+  activityTone,
   commentPreview,
   dependencyIcon,
   lineActor,
@@ -26,6 +27,7 @@ import {
   taskActivitySentence,
   taskThread,
   unseenCount,
+  watchIcon,
 } from "../../../shared/task-activity";
 import { isQuietCommentActivity } from "../../../shared/task-facts";
 import {
@@ -209,9 +211,23 @@ export function NextTaskTimeline(props: {
     const mark = () =>
       line.entry.kind === "dependency"
         ? dependencyIcon(line.entry)
-        : line.entry.kind === "artifact"
-          ? { name: "artifact" as const, tone: "muted" as const }
-          : undefined;
+        : line.entry.kind === "watch"
+          ? watchIcon(line.entry)
+          : line.entry.kind === "artifact"
+            ? { name: "artifact" as const, tone: "muted" as const }
+            : undefined;
+    const markName = (name: string) => {
+      switch (name) {
+        case "artifact":
+        case "refresh":
+        case "check":
+        case "warning":
+        case "close":
+          return name;
+        default:
+          return "tasks" as const;
+      }
+    };
     const parts = () => sentenceAround(line.entry);
     const target = () => activityTarget(line.entry);
     const gone = () => {
@@ -238,11 +254,7 @@ export function NextTaskTimeline(props: {
           </NextText>
           <If when={mark()}>
             {(glyph) => (
-              <KubaiIcon
-                name={glyph().name === "artifact" ? "artifact" : "tasks"}
-                sm
-                tone={glyph().tone === "red" ? "red" : "muted"}
-              />
+              <KubaiIcon name={markName(glyph().name)} sm tone={glyph().tone} />
             )}
           </If>
         </View>
@@ -260,7 +272,7 @@ export function NextTaskTimeline(props: {
             else={
               <NextText
                 variant="caption"
-                tone={line.entry.kind === "run_failed" ? "red" : "muted"}
+                tone={activityTone(line.entry)}
                 style={{ flexShrink: 1, minWidth: 0 }}
               >
                 {taskActivitySentence(line.entry)}

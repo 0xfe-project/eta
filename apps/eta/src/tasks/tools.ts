@@ -43,6 +43,7 @@ import {
   TASK_DRAFT_STATUSES,
   TASK_WORKSPACE_MODES,
   unarchivedEntry,
+  watchEntry,
 } from "@eta/client-contracts";
 import { defineTool, text, toKernelTool, toolError } from "@eta/harness";
 import { Type } from "typebox";
@@ -397,12 +398,51 @@ function reading(deps: TaskToolDeps) {
       : `Back on the board: something new happened on it (${read.cause}).`;
   };
 
+  /** A `watch` entry in words, from its structured data, for `get_task`. */
+  const watchSaid = (activity: TaskActivityView): string | null => {
+    if (activity.kind !== "watch") return null;
+    const read = watchEntry(activity.data);
+    if (read === undefined) return null;
+    const woke = read.wokeExecutor ? "; the executor is woken." : ".";
+    switch (read.event) {
+      case "parked": {
+        const until =
+          read.expiresAt === undefined
+            ? undefined
+            : new Date(read.expiresAt).toISOString();
+        if (read.mode === "event" && read.eventSummary) {
+          return `Waiting for ${read.eventSummary}: ${read.summary}${until === undefined ? "" : ` (until ${until} at the latest)`}.`;
+        }
+        const phase = read.phaseLabel ? `, ${read.phaseLabel}` : "";
+        const deadline =
+          until === undefined ? "" : `; until ${until} at the latest`;
+        return `Waiting on: ${read.summary} (now "${read.state}"${phase}${deadline}).`;
+      }
+      case "woken":
+        if (read.mode === "event") {
+          const phase = read.phaseLabel ? ` (${read.phaseLabel})` : "";
+          return `The wait on "${read.summary}" is over${phase}${woke}`;
+        }
+        return `The wait on "${read.summary}" ended in "${read.state}"${woke}`;
+      case "timed_out":
+        return `The wait on "${read.summary}" ran out of time${woke}`;
+      case "blocked":
+        return `The wait on "${read.summary}" ran out of time in "${read.state}", and it was set to block the task: it needs the user.`;
+      case "failed":
+        return `The wait on "${read.summary}" stopped: its checks failed ${read.failures ?? "?"} times in a row (${read.error ?? "no answer"})${woke}`;
+      case "cancelled":
+        return `The wait on "${read.summary}" was cancelled${woke}`;
+    }
+  };
+
   const entry = (activity: TaskActivityView): string => {
     const { data } = activity;
     const said =
       (activity.kind === "dependency"
         ? dependencySaid(data)
-        : (treeSaid(activity) ?? archiveSaid(activity))) ??
+        : (treeSaid(activity) ??
+          archiveSaid(activity) ??
+          watchSaid(activity))) ??
       activity.body ??
       (activity.kind === "status" || activity.kind === "title"
         ? `${String(data.from)} -> ${String(data.to)}`

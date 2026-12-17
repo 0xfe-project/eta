@@ -10,9 +10,11 @@ import {
   dependencyEntry,
   parentEntry,
   subtaskEntry,
+  watchEntry,
 } from "@eta/client-contracts";
 import { uiText } from "../i18n";
 import { problemReason } from "../services/problem-text";
+import { watchFutureTime } from "./task-facts";
 import { isActiveRunStatus } from "./task-runs";
 import { statusKeys, statusName } from "./task-status";
 
@@ -29,7 +31,91 @@ const activityKeys: Partial<
   run_nudged: "activityRunNudged",
   archived: "activityArchived",
   unarchived: "activityUnarchived",
+  watch: "activityWatchUpdated",
 };
+
+function formatWatchClock(at: number): string {
+  const d = new Date(at);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function formatWatchDeadline(expiresAt: number): string {
+  const clock = formatWatchClock(expiresAt);
+  const time =
+    expiresAt > Date.now()
+      ? `${clock} (${watchFutureTime(expiresAt, true)})`
+      : clock;
+  return uiText("activityWatchUntil", { time });
+}
+
+function watchSentence(entry: TaskActivityView): string | undefined {
+  const watch = watchEntry(entry.data);
+  if (!watch) return undefined;
+  const wokeSuffix = watch.wokeExecutor
+    ? ` · ${uiText("activityWatchExecutorWoken")}`
+    : "";
+  switch (watch.event) {
+    case "parked": {
+      const deadline =
+        watch.expiresAt !== undefined
+          ? formatWatchDeadline(watch.expiresAt)
+          : undefined;
+      if (watch.mode === "event" && watch.eventSummary) {
+        return deadline
+          ? uiText("activityWatchParkedEvent", {
+              what: watch.eventSummary,
+              summary: watch.summary,
+              detail: deadline,
+            })
+          : uiText("activityWatchParkedEventBare", {
+              what: watch.eventSummary,
+              summary: watch.summary,
+            });
+      }
+      const parts = [
+        watch.state ? `"${watch.state}"` : undefined,
+        watch.phaseLabel,
+        deadline,
+      ].filter((part): part is string => !!part);
+      return parts.length > 0
+        ? uiText("activityWatchParked", {
+            summary: watch.summary,
+            detail: parts.join(", "),
+          })
+        : uiText("activityWatchParkedBare", { summary: watch.summary });
+    }
+    case "woken": {
+      const base =
+        watch.mode === "event"
+          ? watch.phaseLabel
+            ? uiText("activityWatchWokenEventPhase", {
+                summary: watch.summary,
+                phase: watch.phaseLabel,
+              })
+            : uiText("activityWatchWokenEvent", { summary: watch.summary })
+          : uiText("activityWatchWoken", {
+              summary: watch.summary,
+              state: watch.state,
+            });
+      return `${base}${wokeSuffix}`;
+    }
+    case "timed_out":
+      return `${uiText("activityWatchTimedOut", { summary: watch.summary })}${wokeSuffix}`;
+    case "blocked":
+      return uiText("activityWatchBlocked", {
+        summary: watch.summary,
+        state: watch.state,
+      });
+    case "failed":
+      return `${uiText("activityWatchFailed", {
+        summary: watch.summary,
+        count: watch.failures ?? 0,
+        error: watch.error || uiText("activityWatchNoAnswer"),
+      })}${wokeSuffix}`;
+    case "cancelled":
+      return `${uiText("activityWatchCancelled", { summary: watch.summary })}${wokeSuffix}`;
+  }
+}
 
 /** A stopped or failed turn says why in its sentence, one line, not under it. */
 function inlineBody(entry: TaskActivityView): boolean {
@@ -172,6 +258,10 @@ export function taskActivitySentence(
     return uiText(
       entry.data.to ? "activityConversation" : "activityConversationRemoved",
     );
+  if (entry.kind === "watch") {
+    const sentence = watchSentence(entry);
+    if (sentence) return sentence;
+  }
   if (entry.kind === "created") return uiText("activityCreated");
   if (entry.kind === "comment") return uiText("activityCommented");
   return uiText(activityKeys[entry.kind] ?? "activityChanged");
@@ -251,6 +341,7 @@ const standalone = new Set<TaskActivityView["kind"]>([
   "artifact",
   "run_failed",
   "dependency",
+  "watch",
 ]);
 
 /** Never a line: the description already says who made the task, and a queued run is said below. */
@@ -321,6 +412,38 @@ export function dependencyIcon(entry: TaskActivityView) {
   if (edge.action === "removed" || edge.action === "deleted")
     return { name: "linkBreak" as const, tone: "muted" as const };
   return { name: "link" as const, tone: "muted" as const };
+}
+
+/** A watch line's mark: waiting, woken, timed out, blocked/failed, or cancelled. */
+export function watchIcon(entry: TaskActivityView) {
+  const watch = watchEntry(entry.data);
+  if (!watch) return undefined;
+  switch (watch.event) {
+    case "parked":
+      return { name: "refresh" as const, tone: "blue" as const };
+    case "woken":
+      return { name: "check" as const, tone: "green" as const };
+    case "timed_out":
+      return { name: "warning" as const, tone: "warning" as const };
+    case "blocked":
+    case "failed":
+      return { name: "warning" as const, tone: "red" as const };
+    case "cancelled":
+      return { name: "close" as const, tone: "muted" as const };
+  }
+}
+
+/** Text tone for a compact timeline activity line. */
+export function activityTone(
+  entry: TaskActivityView,
+): "red" | "warning" | "muted" {
+  if (entry.kind === "run_failed") return "red";
+  if (entry.kind === "watch") {
+    const watch = watchEntry(entry.data);
+    if (watch?.event === "blocked" || watch?.event === "failed") return "red";
+    if (watch?.event === "timed_out") return "warning";
+  }
+  return "muted";
 }
 
 /** Who a run's events read as when the host wrote them: the task's maker. */

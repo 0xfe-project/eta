@@ -173,5 +173,17 @@ describe("external wait wire views, live push, and cancelWatch", () => {
         r.last.includes("HANDOFF: verify the deploy once ready."),
       ),
     ).toBe(true);
+    expect(
+      w.host.product.board
+        .activity(task.id)
+        .some(
+          (entry) =>
+            entry.kind === "watch" &&
+            entry.body === null &&
+            entry.data.event === "cancelled" &&
+            entry.data.summary === "Deploy #42" &&
+            entry.data.wokeExecutor === true,
+        ),
+    ).toBe(true);
   });
 });

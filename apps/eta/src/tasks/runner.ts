@@ -775,14 +775,20 @@ export class TaskRunner implements TaskRuns {
     const ended = this.#cancelWatch(task.id, "Cancelled by the user.");
     if (ended === undefined)
       throw new Error("this task has no active external wait");
-    const system: TaskActor = { kind: "system", agentId: null };
-    this.#deps.board.comment(
+    const willWake =
+      workable(task.status) && !this.#deps.board.isParent(task.id);
+    this.#deps.board.watchEvent(
       task.id,
-      `The wait on "${ended.summary}" was cancelled; the executor is woken.`,
-      system,
-      { deliver: false },
+      {
+        event: "cancelled",
+        summary: ended.summary,
+        state: ended.currentState,
+        mode: ended.mode,
+        wokeExecutor: willWake,
+      },
+      ended.runId ?? undefined,
     );
-    if (workable(task.status) && !this.#deps.board.isParent(task.id)) {
+    if (willWake) {
       const text = wakeMessageOf(task, ended, "cancelled");
       this.#hand({ taskId: task.id, agentId: null }, { text }, true);
     }
@@ -1402,13 +1408,21 @@ export class TaskRunner implements TaskRuns {
       throw error;
     }
     live.watch = watch.id;
-    this.#deps.board.comment(
+    this.#deps.board.watchEvent(
       task.id,
-      watch.mode === "event"
-        ? `Waiting for ${eventSummaryOf(eventWatchOf(watch.spec))}: ${summary} (until ${clock(watch.expiresAt)} at the latest).`
-        : `Waiting on: ${summary} (now "${watch.currentState}"${watch.phaseLabel === null ? "" : `, ${watch.phaseLabel}`}; until ${clock(watch.expiresAt)} at the latest).`,
-      { kind: "system", agentId: null },
-      { deliver: false },
+      {
+        event: "parked",
+        summary,
+        state: watch.currentState,
+        mode: watch.mode,
+        ...(watch.phaseLabel === null ? {} : { phaseLabel: watch.phaseLabel }),
+        ...(watch.mode === "event"
+          ? { eventSummary: eventSummaryOf(eventWatchOf(watch.spec)) }
+          : {}),
+        expiresAt: watch.expiresAt,
+        wokeExecutor: false,
+      },
+      run.id,
     );
     watches.poke();
     return { kind: "parked", watch, warnings };
@@ -1433,7 +1447,20 @@ export class TaskRunner implements TaskRuns {
     };
     if (end === "timed_out" && onTimeout === "block") {
       const said = `The wait on "${watch.summary}" ran out of time in "${watch.currentState}", and it was set to block the task: it needs the user.`;
-      this.#deps.board.comment(task.id, said, system, { deliver: false });
+      this.#deps.board.watchEvent(
+        task.id,
+        {
+          event: "blocked",
+          summary: watch.summary,
+          state: watch.currentState,
+          mode: watch.mode,
+          ...(watch.phaseLabel === null
+            ? {}
+            : { phaseLabel: watch.phaseLabel }),
+          wokeExecutor: false,
+        },
+        watch.runId ?? undefined,
+      );
       if (workable(task.status) && !this.#deps.board.isParent(task.id))
         this.#deps.board.update(task.id, { status: "blocked" }, system);
       this.#post(task, executor, said, [], []);
@@ -1493,18 +1520,43 @@ export class TaskRunner implements TaskRuns {
     watch: TaskWatchRecord,
     end: WatchEnding["end"],
   ): void {
-    const system: TaskActor = { kind: "system", agentId: null };
-    this.#deps.board.comment(
+    const wokeExecutor = this.#deps.board.isParent(task.id)
+      ? task.status !== "cancelled"
+      : workable(task.status);
+    this.#deps.board.watchEvent(
       task.id,
       end === "woken"
-        ? watch.mode === "event"
-          ? `The wait on "${watch.summary}" is over${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}; the executor is woken.`
-          : `The wait on "${watch.summary}" ended in "${watch.currentState}"; the executor is woken.`
+        ? {
+            event: "woken",
+            summary: watch.summary,
+            state: watch.currentState,
+            mode: watch.mode,
+            ...(watch.phaseLabel === null
+              ? {}
+              : { phaseLabel: watch.phaseLabel }),
+            wokeExecutor,
+          }
         : end === "timed_out"
-          ? `The wait on "${watch.summary}" ran out of time; the executor is woken.`
-          : `The wait on "${watch.summary}" stopped: its checks failed ${watch.consecutiveFailures} times in a row (${watch.lastError ?? "no answer"}). The executor is woken.`,
-      system,
-      { deliver: false },
+          ? {
+              event: "timed_out",
+              summary: watch.summary,
+              state: watch.currentState,
+              mode: watch.mode,
+              ...(watch.phaseLabel === null
+                ? {}
+                : { phaseLabel: watch.phaseLabel }),
+              wokeExecutor,
+            }
+          : {
+              event: "failed",
+              summary: watch.summary,
+              state: watch.currentState,
+              mode: watch.mode,
+              failures: watch.consecutiveFailures,
+              ...(watch.lastError === null ? {} : { error: watch.lastError }),
+              wokeExecutor,
+            },
+      watch.runId ?? undefined,
     );
   }
 
