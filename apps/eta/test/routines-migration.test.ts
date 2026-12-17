@@ -183,11 +183,11 @@ describe("0067-routine-triggers", () => {
   );
 });
 
-describe("0079-routine-execution", () => {
+describe("0080-routine-execution", () => {
   it("adds nullable execution_json column, preserves existing rows, and stores JSON payloads", () => {
     const db = openDatabase(":memory:");
     try {
-      applyMigrations(db, upTo("0079-routine-execution"));
+      applyMigrations(db, upTo("0080-routine-execution"));
       db.exec(
         "INSERT INTO routine (id, name, schedule, timezone, enabled, created_at, updated_at) VALUES ('r1', 'Digest', '{\"kind\":\"daily\",\"time\":\"09:00\"}', 'UTC', 1, 1, 2)",
       );
