@@ -1,6 +1,7 @@
 import type { QQBot } from "@satorijs/adapter-qq";
 import type { Reply, Route } from "./direct-inbox";
 import { Buffer } from "node:buffer";
+import { escapeMarkup } from "./direct-inbox";
 
 // Satori 4.14.1 reads author.id. The C2C API also emits user_openid without id.
 export function qqEvent(event: MessageEvent) {
@@ -51,7 +52,7 @@ export function qqReply(
     async rich(content) {
       await bot.internal.sendPrivateMessage(sender, {
         msg_type: 2,
-        markdown: { content },
+        markdown: { content: escapeMarkup(content) },
         ...reserve(),
       });
     },
@@ -76,7 +77,7 @@ export function qqReply(
       };
       await bot.internal.sendPrivateMessage(sender, {
         msg_type: 2,
-        markdown: { content },
+        markdown: { content: escapeMarkup(content) },
         keyboard,
         ...reserve(),
       });

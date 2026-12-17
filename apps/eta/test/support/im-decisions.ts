@@ -1,7 +1,24 @@
 import type { World } from "./world";
-import { expect } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
 import { until } from "./client";
 import { call, say, scriptedModels } from "./models";
+export function watchTyping() {
+  const start = vi.spyOn(globalThis, "setInterval");
+  const stop = vi.spyOn(globalThis, "clearInterval");
+  onTestFinished(() => {
+    start.mockRestore();
+    stop.mockRestore();
+  });
+  return async () => {
+    const timers = start.mock.calls.flatMap((args, i) =>
+      args[1] === 4000 ? [start.mock.results[i]!.value] : [],
+    );
+    expect(timers.length).toBeGreaterThan(0);
+    await until(() =>
+      timers.every((t) => stop.mock.calls.some(([id]) => id === t)),
+    );
+  };
+}
 export function reportModel() {
   return scriptedModels((r) => {
     if (r.lastRole === "toolResult") return say("ok");
@@ -16,6 +33,55 @@ export function reportModel() {
       });
     return say("received");
   });
+}
+export function choiceModel() {
+  return scriptedModels((r) =>
+    r.lastRole === "toolResult"
+      ? say("chosen")
+      : call(
+          "ask_user",
+          {
+            question: "Colour?",
+            options: [{ title: "red" }, { title: "blue" }],
+          },
+          "colour",
+        ),
+  );
+}
+export async function checkChoice(
+  w: World,
+  requests: ReturnType<typeof choiceModel>["requests"],
+  send: (id: string, text: string) => void,
+  ready: () => boolean,
+  click: (i: number, denied: boolean, wrong: boolean) => void,
+  count: () => number,
+) {
+  const tick = async (fn: () => boolean) =>
+    until(
+      async () => {
+        await w.host.product.channels.tick();
+        return fn();
+      },
+      4000,
+      () => JSON.stringify([requests.length, count()]),
+    );
+  send("question", "paint");
+  await tick(ready);
+  const before = count();
+  click(0, true, false);
+  click(1, false, true);
+  send("barrier", "/help");
+  await tick(() => count() >= before + 1);
+  expect(requests).toHaveLength(1);
+  click(2, false, false);
+  await tick(() => requests.length === 2 && count() >= before + 3);
+  expect(requests[1]?.last).toContain("red");
+  const answered = count();
+  click(3, false, false);
+  send("replay", "/help");
+  await tick(() => count() > answered);
+  expect(count()).toBe(answered + 1);
+  expect(requests).toHaveLength(2);
 }
 export function decisionModel() {
   return scriptedModels((r) => {

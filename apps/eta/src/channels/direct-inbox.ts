@@ -11,6 +11,12 @@ import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { ChannelAuthError, ChannelSenderNotReachableError } from "./adapter";
 import { media } from "./direct-files";
 
+export function escapeMarkup(text: string) {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
 export interface Contact {
   name?: string | undefined;
   avatar?: string | undefined;

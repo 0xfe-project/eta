@@ -16,6 +16,7 @@ import { QQBot } from "@satorijs/adapter-qq";
 import { SlackBot } from "@satorijs/adapter-slack";
 import { ChannelAuthError } from "./adapter";
 import { formFor, media } from "./direct-files";
+import { escapeMarkup } from "./direct-inbox";
 
 import { qqEvent, qqHeartbeat, qqReply } from "./qq";
 import { slackEvents } from "./slack";
@@ -620,7 +621,8 @@ export function dingStream({
     }
     return {
       available: () => true,
-      rich: (text) => post("sampleMarkdown", { title: "Eta", text }),
+      rich: (text) =>
+        post("sampleMarkdown", { title: "Eta", text: escapeMarkup(text) }),
       send: (content) => post("sampleText", { content }),
       async file(file, caption) {
         const image = file.contentType.startsWith("image/");

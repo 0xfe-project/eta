@@ -3,6 +3,7 @@ import type { DirectInput } from "./direct";
 import type { Command, Press, Reply, Route } from "./direct-inbox";
 import { ChannelAuthError } from "./adapter";
 import { media, mediaUrl } from "./direct-files";
+import { escapeMarkup } from "./direct-inbox";
 
 interface SlackFrame {
   type: string;
@@ -201,11 +202,10 @@ export function slackEvents(
           });
         },
         async rich(text) {
-          const markup = text
-            .replaceAll("&", "&amp;")
-            .replaceAll("<", "&lt;")
-            .replaceAll(">", "&gt;")
-            .replace(/\*\*([^*\n]+)\*\*/g, "*$1*");
+          const markup = escapeMarkup(text).replace(
+            /\*\*([^*\n]+)\*\*/g,
+            "*$1*",
+          );
           await bot.internal.chatPostMessage(bot.config.botToken, {
             channel,
             text: markup,

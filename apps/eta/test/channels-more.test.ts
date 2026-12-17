@@ -9,6 +9,7 @@ import {
   checkTranscripts,
   decisionModel,
   reportModel,
+  watchTyping,
 } from "./support/im-decisions";
 import { accounts, imFixture } from "./support/im-fixture";
 import { picture, sample, transfer } from "./support/im-media";
@@ -329,6 +330,7 @@ for (const platform of ["line", "teams", "whatsapp"] as const)
       enabled: true,
     });
     await channels.tick();
+    const stopped = watchTyping();
     await f.emit(platform, "question", "paint");
     await channels.tick();
     await until(
@@ -348,6 +350,7 @@ for (const platform of ["line", "teams", "whatsapp"] as const)
     await until(() => f.sent.some((r) => r.text.includes("Chose")), 3000);
     expect(requests[1]?.last).toContain("blue");
     expect(f.sent).toHaveLength(3);
+    await stopped();
   });
 it("resolves allowed profiles, accepts DingTalk recognition and reuses pending from native menus", async () => {
   const { f, start } = await setup();
@@ -462,10 +465,18 @@ it("lets the agent read a received Matrix file and send its bytes back", async (
   const target = { kind: "group", id: group.id } as const;
   const text = "**<b>&**";
   await channels.reply(target, to, text);
+  expect(f.sent.at(-1)).toMatchObject({
+    ref: "doc",
+    recipient: "!one:example.org",
+  });
   expect(f.markup).toEqual(["<strong>&lt;b&gt;&amp;</strong>"]);
   f.flags.rejectRich = true;
   await channels.reply(target, to, text);
-  expect(f.sent.at(-1)?.text).toBe(text);
+  expect(f.sent.at(-1)).toMatchObject({
+    ref: "doc",
+    recipient: "!one:example.org",
+    text,
+  });
 });
 it("stores private documents, uploads the original bytes and reports unavailable delivery", async () => {
   const { f, start, dataDir } = await setup();
@@ -736,6 +747,29 @@ it("routes five private transports through the host and commits cursors across r
       f.sent.some((r) => r.text === text && r.platform === platform),
       platform,
     ).toBe(platform !== "line");
+  }
+  for (const platform of ["dingtalk", "teams", "whatsapp"] as const) {
+    const text = "**<b>&**";
+    const senderId = accounts[platform][1];
+    const to = {
+      channelId: ids.get(platform)!,
+      senderId,
+      chat: platform === "teams" ? teamsRef : "same",
+    };
+    const addr = {
+      platform,
+      recipient: platform === "teams" ? "dm" : senderId,
+      ...(platform !== "dingtalk" ? { ref: "same" } : {}),
+    };
+    await readers.reply(target, to, text);
+    expect(f.sent.at(-1)).toMatchObject({
+      ...addr,
+      text: platform === "whatsapp" ? "*<b>&*" : "**&lt;b&gt;&amp;**",
+    });
+    f.flags.rejectRich = true;
+    await readers.reply(target, to, text);
+    f.flags.rejectRich = false;
+    expect(f.sent.at(-1)).toMatchObject({ ...addr, text });
   }
   for (const platform of platforms) {
     const result = await readers.push(

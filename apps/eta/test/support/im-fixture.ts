@@ -221,11 +221,21 @@ export function imFixture(callback: string, second = false) {
           : req.headers.get("authorization") !== `Bearer ${token}`
       )
         return json({}, { status: 401 });
+      if (
+        flags.rejectRich &&
+        (body.msgKey === "sampleMarkdown" ||
+          body.textFormat === "markdown" ||
+          body.text?.body === "*<b>&*")
+      )
+        return json({ error: { code: 400 } }, { status: 400 });
       if (path.endsWith("/oToMessages/batchSend")) {
         sent.push({
           path,
           platform: "dingtalk",
-          text: JSON.parse(body.msgParam).content ?? body.msgKey,
+          text:
+            JSON.parse(body.msgParam).content ??
+            JSON.parse(body.msgParam).text ??
+            body.msgKey,
           recipient: body.userIds[0],
         });
         return json({ processQueryKey: "sent" });

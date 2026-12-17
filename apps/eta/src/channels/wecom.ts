@@ -2,9 +2,10 @@ import type { DirectInput } from "./direct";
 import type { connectDirect } from "./direct-network";
 import { Buffer } from "node:buffer";
 import { createDecipheriv } from "node:crypto";
-
 import { ChannelAuthError } from "./adapter";
+
 import { media } from "./direct-files";
+import { escapeMarkup } from "./direct-inbox";
 import { openSocket } from "./direct-socket";
 interface Resource {
   url: string;
@@ -76,7 +77,9 @@ export async function openWeCom(
           post({ msgtype: "markdown", markdown: { content } });
         return {
           available: () => true,
-          send,
+          // Long connections have no text frame. Retry rejected formatting as literal Markdown.
+          rich: (text) => send(escapeMarkup(text)),
+          send: (text) => send(escapeMarkup(text).replaceAll("**", "\\*\\*")),
           card: (text, buttons) =>
             post({
               msgtype: "template_card",

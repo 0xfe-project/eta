@@ -5,6 +5,7 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { ChannelAuthError } from "./adapter";
 import { media } from "./direct-files";
+import { escapeMarkup } from "./direct-inbox";
 
 interface SigningKey {
   kid: string;
@@ -109,7 +110,7 @@ export async function teamsEndpoint(
       rich: (text) =>
         post({
           textFormat: "markdown",
-          text: text.replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
+          text: escapeMarkup(text),
         }),
       send: (text) => post({ textFormat: "plain", text }),
       async file(file, caption) {
