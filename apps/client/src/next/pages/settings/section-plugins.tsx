@@ -3,7 +3,7 @@ import { signal, View } from "nsh";
 import { uiText } from "../../../i18n";
 import { usePluginMarketSettings } from "../../../shared/plugin-market-settings";
 import { row } from "../../../shared/theme";
-import { space, weight } from "../../../shared/tokens";
+import { space } from "../../../shared/tokens";
 import { Modal, NextEmptyState, NextListSkeleton, NextText } from "../../ui";
 import { NextSpinner } from "../chat/process-step";
 import {
@@ -20,7 +20,6 @@ import {
 
 const modalWidth = 480;
 const confirmModalWidth = 420;
-const proxyHintWidth = 580;
 
 export function PluginsSettingsSection(props: {
   onNavigatePlugins?: () => void;
@@ -28,7 +27,26 @@ export function PluginsSettingsSection(props: {
   const ctrl = usePluginMarketSettings();
   const addOpen = signal(false);
   const keyModalOpen = signal(false);
+  const proxyExpandedOverride = signal(false);
   const removeTarget = signal<MarketSource | undefined>(undefined);
+
+  const proxyExpanded = () =>
+    proxyExpandedOverride() ||
+    Boolean(ctrl.savedProxy()) ||
+    Boolean(ctrl.proxyError());
+
+  function toggleProxySection(enabled: boolean) {
+    if (enabled) {
+      proxyExpandedOverride.set(true);
+      return;
+    }
+    proxyExpandedOverride.set(false);
+    if (ctrl.savedProxy()) {
+      void ctrl.clearProxy();
+    } else {
+      ctrl.setProxyDraft("");
+    }
+  }
 
   function openAddModal() {
     ctrl.sourceName.set("");
@@ -92,6 +110,7 @@ export function PluginsSettingsSection(props: {
             <SetButton
               testID="next-plugins-open-page-btn"
               label={uiText("pluginsOpenPage")}
+              tone="quiet"
               icon="external"
               onPress={props.onNavigatePlugins}
             />
@@ -194,7 +213,7 @@ export function PluginsSettingsSection(props: {
                   }
                   description={
                     needsKey()
-                      ? uiText("composioSourceNeedsKey")
+                      ? uiText("composioKeyHint")
                       : !isComposio() && item().name
                         ? item().url
                         : undefined
@@ -208,47 +227,82 @@ export function PluginsSettingsSection(props: {
                           tone="muted"
                         />
                       </If>
-                      <If when={isComposio()}>
-                        <SetButton
-                          testID="next-plugins-composio-row-key-btn"
-                          label={
-                            ctrl.hasKey()
-                              ? uiText("composioKeyChange")
-                              : uiText("composioKeySetup")
-                          }
-                          tone={needsKey() ? "primary" : "secondary"}
-                          disabled={
-                            ctrl.hasKey() === undefined || ctrl.isBusy()
-                          }
-                          onPress={openKeyModal}
-                        />
-                      </If>
-                      <SetToggle
-                        testID={`next-plugins-source-toggle-${idx()}`}
-                        label={uiText("pluginsSourceEnabled", {
-                          name: sourceTitle(),
-                        })}
-                        checked={item().enabled}
-                        disabled={ctrl.isBusy() || needsKey()}
-                        onChange={(enabled) =>
-                          void ctrl.toggleSource(item().url, enabled)
+                      <If
+                        when={isComposio()}
+                        else={
+                          <>
+                            <SetToggle
+                              testID={`next-plugins-source-toggle-${idx()}`}
+                              label={uiText("pluginsSourceEnabled", {
+                                name: sourceTitle(),
+                              })}
+                              checked={item().enabled}
+                              disabled={ctrl.isBusy()}
+                              onChange={(enabled) =>
+                                void ctrl.toggleSource(item().url, enabled)
+                              }
+                            />
+                            <SetButton
+                              testID={`next-plugins-source-remove-${idx()}`}
+                              label={uiText("pluginsRemove")}
+                              accessibilityLabel={uiText(
+                                "pluginsRemoveSource",
+                                {
+                                  name: sourceTitle(),
+                                },
+                              )}
+                              tone="quiet"
+                              busy={ctrl.pendingAction() === removeAction()}
+                              disabled={ctrl.isBusy()}
+                              onPress={() => {
+                                ctrl.sourceError.set("");
+                                removeTarget.set(item());
+                              }}
+                            />
+                          </>
                         }
-                      />
-                      <If when={!isComposio()}>
-                        <SetButton
-                          testID={`next-plugins-source-remove-${idx()}`}
-                          label={uiText("pluginsRemove")}
-                          accessibilityLabel={uiText("pluginsRemoveSource", {
-                            name: sourceTitle(),
-                          })}
-                          tone="quiet"
-                          busy={ctrl.pendingAction() === removeAction()}
-                          disabled={ctrl.isBusy()}
-                          onPress={() => {
-                            ctrl.sourceError.set("");
-                            removeTarget.set(item());
-                          }}
-                        />
+                      >
+                        <If
+                          when={ctrl.hasKey() === true}
+                          else={
+                            <SetButton
+                              testID="next-plugins-composio-setup-btn"
+                              label={uiText("composioKeySetup")}
+                              tone="primary"
+                              disabled={
+                                ctrl.hasKey() === undefined || ctrl.isBusy()
+                              }
+                              onPress={openKeyModal}
+                            />
+                          }
+                        >
+                          <SetButton
+                            testID="next-plugins-composio-change-btn"
+                            label={uiText("composioKeyChange")}
+                            tone="quiet"
+                            disabled={ctrl.isBusy()}
+                            onPress={openKeyModal}
+                          />
+                          <SetButton
+                            testID="next-plugins-composio-clear-btn"
+                            label={uiText("composioKeyClear")}
+                            tone="danger"
+                            busy={ctrl.pendingAction() === "keyClear"}
+                            disabled={ctrl.isBusy()}
+                            onPress={() => void ctrl.clearComposioKey()}
+                          />
+                          <SetToggle
+                            testID={`next-plugins-source-toggle-${idx()}`}
+                            label={uiText("pluginsSourceEnabled", {
+                              name: sourceTitle(),
+                            })}
+                            checked={item().enabled}
+                            disabled={ctrl.isBusy()}
+                            onChange={(enabled) =>
+                              void ctrl.toggleSource(item().url, enabled)
+                            }
+                          />
+                        </If>
                       </If>
                     </View>
                   }
@@ -267,77 +321,12 @@ export function PluginsSettingsSection(props: {
         {(msg) => <SetStatusBanner tone="green" text={msg()} />}
       </If>
 
-      <If when={ctrl.hasComposio()}>
-        <SetSection
-          testID="next-plugins-composio-section"
-          title={uiText("composioKeyTitle")}
-        >
-          <SetRow
-            title={uiText("composioKeyTitle")}
-            titleBadge={
-              <If
-                when={ctrl.hasKey() === undefined}
-                else={
-                  <SetPill
-                    testID="next-plugins-composio-key-status"
-                    label={
-                      ctrl.hasKey()
-                        ? uiText("composioKeySet")
-                        : uiText("composioKeyNone")
-                    }
-                    tone={ctrl.hasKey() ? "green" : "warning"}
-                  />
-                }
-              >
-                <NextSpinner
-                  testID="next-plugins-composio-key-loading"
-                  tone="muted"
-                />
-              </If>
-            }
-            description={uiText("composioKeyHint")}
-            trailing={
-              <If
-                when={ctrl.hasKey() === true}
-                else={
-                  <SetButton
-                    testID="next-plugins-composio-setup-btn"
-                    label={uiText("composioKeySetup")}
-                    tone="primary"
-                    disabled={ctrl.hasKey() === undefined || ctrl.isBusy()}
-                    onPress={openKeyModal}
-                  />
-                }
-              >
-                <View style={{ ...row, gap: space[8] }}>
-                  <SetButton
-                    testID="next-plugins-composio-change-btn"
-                    label={uiText("composioKeyChange")}
-                    tone="secondary"
-                    disabled={ctrl.isBusy()}
-                    onPress={openKeyModal}
-                  />
-                  <SetButton
-                    testID="next-plugins-composio-clear-btn"
-                    label={uiText("composioKeyClear")}
-                    tone="danger"
-                    busy={ctrl.pendingAction() === "keyClear"}
-                    disabled={ctrl.isBusy()}
-                    onPress={() => void ctrl.clearComposioKey()}
-                  />
-                </View>
-              </If>
-            }
-          />
-        </SetSection>
+      <If when={!keyModalOpen() ? ctrl.keyError() : ""}>
+        {(msg) => <SetStatusBanner tone="red" text={msg()} />}
+      </If>
 
-        <If when={!keyModalOpen() ? ctrl.keyError() : ""}>
-          {(msg) => <SetStatusBanner tone="red" text={msg()} />}
-        </If>
-
-        <If when={ctrl.noticeFor("key")}>
-          {(msg) => <SetStatusBanner tone="green" text={msg()} />}
-        </If>
+      <If when={ctrl.noticeFor("key")}>
+        {(msg) => <SetStatusBanner tone="green" text={msg()} />}
       </If>
 
       <If when={ctrl.settings()}>
@@ -345,97 +334,78 @@ export function PluginsSettingsSection(props: {
           testID="next-plugins-network-section"
           title={uiText("pluginsNetworkCacheTitle")}
         >
-          <View
-            style={{
-              paddingHorizontal: space[16],
-              paddingVertical: space[12],
-              gap: space[12],
-            }}
-          >
-            <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
-              <NextText variant="body" weight={weight.medium}>
-                {uiText("pluginsProxyTitle")}
-              </NextText>
-              <SetPill
-                testID="next-plugins-proxy-status"
-                label={
-                  ctrl.savedProxy()
-                    ? uiText("pluginsProxyEnabled")
-                    : uiText("pluginsProxyDisabled")
-                }
-                tone={ctrl.savedProxy() ? "green" : "muted"}
+          <SetRow
+            title={uiText("pluginsProxyTitle")}
+            description={uiText("pluginsProxyHint")}
+            trailing={
+              <SetToggle
+                testID="next-plugins-proxy-toggle"
+                label={uiText("pluginsProxyTitle")}
+                checked={proxyExpanded()}
+                disabled={ctrl.isBusy()}
+                onChange={toggleProxySection}
               />
-            </View>
-            <View style={{ ...row, maxWidth: proxyHintWidth }}>
-              <NextText
-                variant="small"
-                tone="muted"
-                style={{ flex: 1, minWidth: 0 }}
-              >
-                {uiText("pluginsProxyHint")}
-              </NextText>
-            </View>
-            <View style={{ ...row, gap: space[8] }}>
-              <SetInput
-                testID="next-plugins-proxy-input"
-                label={uiText("pluginsProxy")}
-                value={ctrl.proxyDraft()}
-                placeholder="https://mirror.example.com"
-                mono
-                invalid={Boolean(ctrl.proxyError())}
-                onChange={ctrl.setProxyDraft}
-                onSubmit={() => void ctrl.saveProxy()}
-                style={{ flex: 1, minWidth: 0 }}
-              />
-              <If when={ctrl.savedProxy()}>
-                <SetButton
-                  testID="next-plugins-proxy-clear"
-                  label={uiText("clear")}
-                  tone="quiet"
-                  busy={
-                    ctrl.pendingAction() === "proxySave" && ctrl.clearingProxy()
-                  }
-                  disabled={ctrl.isBusy()}
-                  onPress={() => void ctrl.clearProxy()}
+            }
+          />
+          <If when={proxyExpanded()}>
+            <View
+              style={{
+                paddingHorizontal: space[16],
+                paddingBottom: space[12],
+                gap: space[8],
+              }}
+            >
+              <View style={{ ...row, gap: space[8] }}>
+                <SetInput
+                  testID="next-plugins-proxy-input"
+                  label={uiText("pluginsProxy")}
+                  value={ctrl.proxyDraft()}
+                  placeholder="https://mirror.example.com"
+                  mono
+                  invalid={Boolean(ctrl.proxyError())}
+                  onChange={ctrl.setProxyDraft}
+                  onSubmit={() => void ctrl.saveProxy()}
+                  style={{ flex: 1, minWidth: 0 }}
                 />
+                <SetButton
+                  testID="next-plugins-proxy-save"
+                  label={uiText("save")}
+                  tone="primary"
+                  busy={
+                    ctrl.pendingAction() === "proxySave" &&
+                    !ctrl.clearingProxy()
+                  }
+                  disabled={
+                    (!ctrl.proxyDirty() &&
+                      !(
+                        ctrl.pendingAction() === "proxySave" &&
+                        !ctrl.clearingProxy()
+                      )) ||
+                    (ctrl.isBusy() &&
+                      !(
+                        ctrl.pendingAction() === "proxySave" &&
+                        !ctrl.clearingProxy()
+                      ))
+                  }
+                  onPress={() => void ctrl.saveProxy()}
+                />
+              </View>
+              <If when={ctrl.proxyError()}>
+                {(msg) => (
+                  <NextText variant="caption" tone="red">
+                    {msg()}
+                  </NextText>
+                )}
               </If>
-              <SetButton
-                testID="next-plugins-proxy-save"
-                label={uiText("save")}
-                tone="primary"
-                busy={
-                  ctrl.pendingAction() === "proxySave" && !ctrl.clearingProxy()
-                }
-                disabled={
-                  (!ctrl.proxyDirty() &&
-                    !(
-                      ctrl.pendingAction() === "proxySave" &&
-                      !ctrl.clearingProxy()
-                    )) ||
-                  (ctrl.isBusy() &&
-                    !(
-                      ctrl.pendingAction() === "proxySave" &&
-                      !ctrl.clearingProxy()
-                    ))
-                }
-                onPress={() => void ctrl.saveProxy()}
-              />
+              <If when={ctrl.noticeFor("proxy")}>
+                {(msg) => (
+                  <NextText variant="caption" tone="green">
+                    {msg()}
+                  </NextText>
+                )}
+              </If>
             </View>
-            <If when={ctrl.proxyError()}>
-              {(msg) => (
-                <NextText variant="caption" tone="red">
-                  {msg()}
-                </NextText>
-              )}
-            </If>
-            <If when={ctrl.noticeFor("proxy")}>
-              {(msg) => (
-                <NextText variant="caption" tone="green">
-                  {msg()}
-                </NextText>
-              )}
-            </If>
-          </View>
+          </If>
 
           <If when={ctrl.canClearCache()}>
             <SetRow

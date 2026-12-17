@@ -58,6 +58,16 @@ const RUNTIME_LABELS: Readonly<Record<string, string>> = {
   dsh: "DeepSeek Harness",
   factory: "Factory Droid",
   kimi: "Kimi Code",
+  muse: "Muse Code",
+  bottega: "Bottega",
+  "minimax-code": "MiniMax Code",
+  bub: "Bub",
+  cybion: "Cybion",
+  dim: "Dim",
+  fx: "fx",
+  morph: "Mister Morph",
+  oi: "oi",
+  vibe: "Mistral Vibe",
   gemini: "Gemini",
 };
 

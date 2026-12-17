@@ -196,6 +196,16 @@ test("a runtime that cannot run here is offered after the ones that can", async 
     "DeepSeek Harness",
     "Factory Droid",
     "Kimi Code",
+    "Muse Code",
+    "Bottega",
+    "MiniMax Code",
+    "Bub",
+    "Cybion",
+    "Dim",
+    "fx",
+    "Mister Morph",
+    "oi",
+    "Mistral Vibe",
     "Codex",
     "Not signed in",
     "OpenCode",
@@ -264,10 +274,11 @@ test("Antigravity uses agy acp --login and its one-colour mark", async () => {
   );
 });
 
-test("all 13 built-in OAR runtimes have labels, logos, and expected login commands", async () => {
+test("all 23 built-in and community OAR runtimes have labels, logos, and expected login commands", async () => {
   const oarIds = AGENT_RUNTIMES.filter((id) => id !== "eta");
-  expect(oarIds).toHaveLength(13);
+  expect(oarIds).toHaveLength(23);
   expect(oarIds).not.toContain("cursor");
+  expect(oarIds).not.toContain("pi-durable");
   expect(Object.keys(BUILTIN_RUNTIME_LABELS).sort()).toEqual(
     [...oarIds].sort(),
   );
@@ -299,6 +310,28 @@ test("all 13 built-in OAR runtimes have labels, logos, and expected login comman
   expect(runtimeLogo("acp.custom", "Kimi Code")).toBe(
     runtimeLogo("kimi", "Kimi Code"),
   );
+  expect(runtimeLogo("acp.custom", "Muse Code")).toBe(
+    runtimeLogo("muse", "Muse Code"),
+  );
+  expect(runtimeLogo("acp.custom", "Bottega")).toBe(
+    runtimeLogo("bottega", "Bottega"),
+  );
+  expect(runtimeLogo("acp.custom", "mcode")).toBe(
+    runtimeLogo("minimax-code", "MiniMax Code"),
+  );
+  expect(runtimeLogo("acp.custom", "Bub")).toBe(runtimeLogo("bub", "Bub"));
+  expect(runtimeLogo("acp.custom", "Cybion")).toBe(
+    runtimeLogo("cybion", "Cybion"),
+  );
+  expect(runtimeLogo("acp.custom", "dima")).toBe(runtimeLogo("dim", "Dim"));
+  expect(runtimeLogo("acp.custom", "fx")).toBe(runtimeLogo("fx", "fx"));
+  expect(runtimeLogo("acp.custom", "Mister Morph")).toBe(
+    runtimeLogo("morph", "Mister Morph"),
+  );
+  expect(runtimeLogo("acp.custom", "oi")).toBe(runtimeLogo("oi", "oi"));
+  expect(runtimeLogo("acp.custom", "Mistral Vibe")).toBe(
+    runtimeLogo("vibe", "Mistral Vibe"),
+  );
 
   expect(LOGIN_COMMANDS.qoder).toBe("qodercli login");
   expect(LOGIN_COMMANDS.codebuddy).toBe("codebuddy");
@@ -306,6 +339,16 @@ test("all 13 built-in OAR runtimes have labels, logos, and expected login comman
   expect(LOGIN_COMMANDS.dsh).toBeUndefined();
   expect(LOGIN_COMMANDS.factory).toBe("droid");
   expect(LOGIN_COMMANDS.kimi).toBe("kimi login");
+  expect(LOGIN_COMMANDS.muse).toBe("muse login");
+  expect(LOGIN_COMMANDS.bottega).toBeUndefined();
+  expect(LOGIN_COMMANDS["minimax-code"]).toBe("mcode login");
+  expect(LOGIN_COMMANDS.bub).toBeUndefined();
+  expect(LOGIN_COMMANDS.cybion).toBeUndefined();
+  expect(LOGIN_COMMANDS.dim).toBe("dima --auth-setup");
+  expect(LOGIN_COMMANDS.fx).toBeUndefined();
+  expect(LOGIN_COMMANDS.morph).toBeUndefined();
+  expect(LOGIN_COMMANDS.oi).toBeUndefined();
+  expect(LOGIN_COMMANDS.vibe).toBe("vibe --setup");
 
   const editor = await open("./fixtures/runtimes.tsx", {
     width: 1440,

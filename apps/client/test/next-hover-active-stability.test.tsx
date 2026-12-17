@@ -130,12 +130,13 @@ for (const scheme of ["light", "dark"] as const) {
       await app.press(target);
       const afterList = app.layout("role:tablist")!;
       const afterTabs = capture(app, rtabSelectors);
+      const inset = scheme === "dark" ? 3 : 2;
       expect(Math.abs(afterList.y - beforeList.y)).toBeLessThan(TOLERANCE_PX);
       expect(Math.abs(afterList.height - beforeList.height)).toBeLessThan(
         TOLERANCE_PX,
       );
       expect(
-        Math.abs(afterTabs[rtabSelectors[0]!]!.x - afterList.x),
+        Math.abs(afterTabs[rtabSelectors[0]!]!.x - (afterList.x + inset)),
       ).toBeLessThan(TOLERANCE_PX);
       for (const sel of rtabSelectors) {
         expect(Math.abs(afterTabs[sel]!.y - beforeTabs[sel]!.y)).toBeLessThan(
@@ -156,13 +157,19 @@ for (const scheme of ["light", "dark"] as const) {
       for (let i = 1; i < rtabSelectors.length; i += 1) {
         const prev = afterTabs[rtabSelectors[i - 1]!]!;
         const curr = afterTabs[rtabSelectors[i]!]!;
-        expect(Math.abs(curr.x - (prev.x + prev.width) - 4)).toBeLessThan(
+        expect(Math.abs(curr.x - (prev.x + prev.width) - 2)).toBeLessThan(
           TOLERANCE_PX,
         );
       }
       const lastTab = afterTabs[rtabSelectors[rtabSelectors.length - 1]!]!;
-      expect(lastTab.x + lastTab.width).toBeLessThan(
-        afterList.x + afterList.width - 12,
+      expect(
+        Math.abs(
+          lastTab.x + lastTab.width - (afterList.x + afterList.width - inset),
+        ),
+      ).toBeLessThan(TOLERANCE_PX);
+      const sidebar = app.layout("id:next-right-sidebar")!;
+      expect(afterList.x + afterList.width).toBeLessThanOrEqual(
+        sidebar.x + sidebar.width - 12 + TOLERANCE_PX,
       );
       const other = rtabSelectors.find((s) => s !== target)!;
       expect(afterTabs[target]!.width).toBeGreaterThan(

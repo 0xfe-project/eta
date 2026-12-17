@@ -83,6 +83,7 @@ const composerFontSize = 13;
 export function NextTaskDetailPane(props: {
   taskId: string;
   isBoard: boolean;
+  phone?: boolean;
   onClose: () => void;
   onOpenInChat: (conversationId: string | null, taskId: string) => void;
   onOpenModal: () => void;
@@ -176,13 +177,15 @@ export function NextTaskDetailPane(props: {
         <View
           testID="next-task-detail-pane"
           style={{
-            width: detailPaneWidth,
-            flexShrink: 0,
+            width: props.phone ? undefined : detailPaneWidth,
+            flex: props.phone ? 1 : undefined,
+            flexShrink: props.phone ? undefined : 0,
             minHeight: 0,
             backgroundColor: c().canvas,
-            borderLeftWidth: border.hair,
+            borderLeftWidth: props.phone ? 0 : border.hair,
             borderColor: c().border,
-            boxShadow: props.isBoard ? [...shadowSet().boardDetail] : [],
+            boxShadow:
+              !props.phone && props.isBoard ? [...shadowSet().boardDetail] : [],
           }}
         >
           <View
@@ -258,12 +261,16 @@ export function NextTaskDetailPane(props: {
           <View
             testID="next-task-detail-pane"
             style={{
-              width: detailPaneWidth,
-              flexShrink: 0,
+              width: props.phone ? undefined : detailPaneWidth,
+              flex: props.phone ? 1 : undefined,
+              flexShrink: props.phone ? undefined : 0,
               backgroundColor: c().canvas,
-              borderLeftWidth: border.hair,
+              borderLeftWidth: props.phone ? 0 : border.hair,
               borderColor: c().border,
-              boxShadow: props.isBoard ? [...shadowSet().boardDetail] : [],
+              boxShadow:
+                !props.phone && props.isBoard
+                  ? [...shadowSet().boardDetail]
+                  : [],
               position: "relative",
               overflow: "hidden",
               zIndex: layer.sticky,

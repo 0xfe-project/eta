@@ -14,6 +14,7 @@ import { createServer } from "node:http";
 import process from "node:process";
 import {
   antigravityRuntime,
+  bottegaRuntime,
   codebuddyRuntime,
   createRuntimeRegistry,
   defaultRuntimes,
@@ -21,10 +22,21 @@ import {
   dshRuntime,
   factoryRuntime,
   kimiRuntime,
+  museRuntime,
   qoderRuntime,
   ResumeCwdError,
   UnsupportedOptionError,
 } from "@botiverse/oar";
+import {
+  createBubRuntime,
+  createCybionRuntime,
+  createDimRuntime,
+  createFxRuntime,
+  createMiniMaxCodeRuntime,
+  createMorphRuntime,
+  createOiRuntime,
+  createVibeRuntime,
+} from "@botiverse/oar/community";
 import { scriptedRuntime } from "@botiverse/oar/testing";
 import {
   HOST_MCP_TOKEN_ENV,
@@ -34,7 +46,11 @@ import {
 } from "@eta/runtime-kit";
 import { MemorySessionStore, SessionManager } from "@eta/server";
 import { describe, expect, it } from "vitest";
-import { createOarRuntimes, RUNTIME_IDS } from "../src/index";
+import {
+  createDefaultOarRegistry,
+  createOarRuntimes,
+  RUNTIME_IDS,
+} from "../src/index";
 
 const tick = async (ms = 20) =>
   await new Promise((resolve) => setTimeout(resolve, ms));
@@ -63,6 +79,13 @@ const SPELLED: Record<string, string> = {
   dsh: "mcp__eta__echo",
   factory: "eta___echo",
   kimi: "mcp__eta__echo",
+  muse: "mcp__eta__echo",
+  "minimax-code": "mcp__eta__echo",
+  bub: "mcp__eta__echo",
+  dim: "mcp__eta__echo",
+  fx: "mcp__eta__echo",
+  oi: "mcp__eta__echo",
+  vibe: "mcp__eta__echo",
 };
 
 /** The runtimes that call every MCP tool through one tool of their own, and what it answers. */
@@ -208,6 +231,150 @@ function asReal(id: string, scripted: Runtime): Runtime {
         return await scripted.session(installation, options, context);
       },
     };
+  if (id === "muse")
+    return {
+      ...scripted,
+      refusedSessionOptions: museRuntime.refusedSessionOptions,
+      manualCompaction: museRuntime.manualCompaction,
+    };
+  if (id === "bottega")
+    return {
+      ...scripted,
+      refusedSessionOptions: bottegaRuntime.refusedSessionOptions,
+      manualCompaction: bottegaRuntime.manualCompaction,
+      session: async (installation, options, context) => {
+        if ((options.mcpServers?.length ?? 0) > 0)
+          throw new UnsupportedOptionError(
+            "mcpServers",
+            "bottega refuses mcpServers",
+          );
+        if ((options.launchArgs?.length ?? 0) > 0)
+          throw new UnsupportedOptionError(
+            "launchArgs",
+            "bottega refuses launchArgs",
+          );
+        return await scripted.session(installation, options, context);
+      },
+    };
+  if (id === "minimax-code") {
+    const real = createMiniMaxCodeRuntime();
+    return {
+      ...scripted,
+      refusedSessionOptions: real.refusedSessionOptions,
+      manualCompaction: real.manualCompaction,
+      session: async (installation, options, context) => {
+        if (options.appendSystemPrompt?.trim() === "")
+          throw new UnsupportedOptionError(
+            "appendSystemPrompt",
+            "MiniMax Code requires non-empty appended instructions",
+          );
+        for (const server of options.mcpServers ?? []) {
+          const creds = "type" in server ? server.headers : server.env;
+          if (creds !== undefined && Object.keys(creds).length > 0)
+            throw new UnsupportedOptionError(
+              "mcpServers",
+              "MiniMax Code refuses MCP entries with credentials",
+            );
+        }
+        return await scripted.session(installation, options, context);
+      },
+    };
+  }
+  if (id === "fx") {
+    const real = createFxRuntime();
+    return {
+      ...scripted,
+      refusedSessionOptions: real.refusedSessionOptions,
+      manualCompaction: real.manualCompaction,
+      session: async (installation, options, context) => {
+        if (
+          options.appendSystemPrompt !== undefined &&
+          options.resume !== undefined
+        )
+          throw new UnsupportedOptionError(
+            "appendSystemPrompt",
+            "fx keeps instructions from create and refuses appendSystemPrompt on resume",
+          );
+        if (options.appendSystemPrompt?.trim() === "")
+          throw new UnsupportedOptionError(
+            "appendSystemPrompt",
+            "fx refuses blank instructions",
+          );
+        for (const server of options.mcpServers ?? []) {
+          const creds = "type" in server ? server.headers : server.env;
+          if (creds !== undefined && Object.keys(creds).length > 0)
+            throw new UnsupportedOptionError(
+              "mcpServers",
+              "fx refuses MCP entries with credentials",
+            );
+        }
+        return await scripted.session(installation, options, context);
+      },
+    };
+  }
+  if (id === "bub" || id === "dim" || id === "oi" || id === "vibe") {
+    const real =
+      id === "bub"
+        ? createBubRuntime()
+        : id === "dim"
+          ? createDimRuntime()
+          : id === "oi"
+            ? createOiRuntime()
+            : createVibeRuntime();
+    return {
+      ...scripted,
+      refusedSessionOptions: real.refusedSessionOptions,
+      manualCompaction: real.manualCompaction,
+      session: async (installation, options, context) => {
+        if (options.appendSystemPrompt !== undefined)
+          throw new UnsupportedOptionError(
+            "appendSystemPrompt",
+            `${id} refuses appendSystemPrompt`,
+          );
+        if (id === "oi" && options.effort !== undefined)
+          throw new UnsupportedOptionError(
+            "effort",
+            "oi does not report confirmed effort over ACP",
+          );
+        for (const server of options.mcpServers ?? []) {
+          const creds = "type" in server ? server.headers : server.env;
+          if (creds !== undefined && Object.keys(creds).length > 0)
+            throw new UnsupportedOptionError(
+              "mcpServers",
+              `${id} refuses MCP entries with credentials`,
+            );
+        }
+        return await scripted.session(installation, options, context);
+      },
+    };
+  }
+  if (id === "cybion" || id === "morph") {
+    const real =
+      id === "cybion"
+        ? createCybionRuntime({
+            baseUrl: "https://cybion.example",
+            apiKey: "cyb_test",
+          })
+        : createMorphRuntime();
+    return {
+      ...scripted,
+      refusedSessionOptions: real.refusedSessionOptions,
+      manualCompaction: real.manualCompaction,
+      session: async (installation, options, context) => {
+        if (options.appendSystemPrompt !== undefined)
+          throw new UnsupportedOptionError(
+            "appendSystemPrompt",
+            `${id} refuses appendSystemPrompt`,
+          );
+        if ((options.mcpServers?.length ?? 0) > 0)
+          throw new UnsupportedOptionError(
+            "mcpServers",
+            `${id} refuses mcpServers`,
+          );
+        return await scripted.session(installation, options, context);
+      },
+    };
+  }
   return scripted;
 }
 
@@ -249,19 +416,48 @@ async function run(managed: ManagedSession, prompt: string) {
   return await managed.session.runner.run();
 }
 
-const REFUSES_APPEND = new Set(["codebuddy", "devin", "kimi"]);
-const KEEPS_APPEND = new Set(["grok", "factory"]);
-const BRIDGES_MCP = new Set(["antigravity", "devin"]);
+const REFUSES_APPEND = new Set([
+  "codebuddy",
+  "devin",
+  "kimi",
+  "bub",
+  "cybion",
+  "dim",
+  "morph",
+  "oi",
+  "vibe",
+]);
+const KEEPS_APPEND = new Set(["grok", "factory", "fx"]);
+const BRIDGES_MCP = new Set([
+  "antigravity",
+  "devin",
+  "minimax-code",
+  "bub",
+  "dim",
+  "fx",
+  "oi",
+  "vibe",
+]);
+const NO_MCP = new Set(["bottega", "morph", "cybion"]);
 
 describe("defaultRuntimes alignment", () => {
-  it("exposes all 13 OAR defaultRuntimes and excludes cursor", () => {
+  it("exposes all 15 built-in OAR defaultRuntimes plus all 8 community runtimes (23 total), excluding cursor and pi-durable", () => {
     const defaultIds = defaultRuntimes
       .list()
       .map((runtime) => runtime.id)
       .sort();
-    expect(defaultIds).toHaveLength(13);
+    expect(defaultIds).toHaveLength(15);
     expect(defaultIds).not.toContain("cursor");
-    expect([...RUNTIME_IDS].sort()).toEqual(defaultIds);
+    expect(defaultIds).not.toContain("pi-durable");
+
+    const registryIds = createDefaultOarRegistry()
+      .list()
+      .map((runtime) => runtime.id)
+      .sort();
+    expect(registryIds).toHaveLength(23);
+    expect(registryIds).not.toContain("cursor");
+    expect(registryIds).not.toContain("pi-durable");
+    expect([...RUNTIME_IDS].sort()).toEqual(registryIds);
   });
 });
 
@@ -304,7 +500,11 @@ describe.each(RUNTIME_IDS)("%s, scripted", (id) => {
     } else {
       expect(turns[0]!.options.appendSystemPrompt).toContain("You are Probe.");
     }
-    expect(turns[0]!.options.mcpServers).toHaveLength(1);
+    if (NO_MCP.has(id)) {
+      expect(turns[0]!.options.mcpServers).toBeUndefined();
+    } else {
+      expect(turns[0]!.options.mcpServers).toHaveLength(1);
+    }
     if (BRIDGES_MCP.has(id)) {
       expect(turns[0]!.options.mcpServers?.[0]).not.toHaveProperty("env");
       expect(turns[0]!.options.mcpServers?.[0]).not.toHaveProperty("headers");
@@ -1480,5 +1680,139 @@ describe("new built-in OAR runtime quirks (qoder, codebuddy, devin, dsh, factory
         ),
     ).toBe(true);
     await manager.closeAll();
+  });
+
+  it("detects signed-out muse via authStatus even when listModels succeeds", async () => {
+    const catalog = createOarRuntimes({
+      registry: createRuntimeRegistry([
+        {
+          ...scriptedRuntime({ id: "muse", turn: (turn) => turn.say("ok") }),
+          listModels: async () => ({
+            kind: "ok",
+            models: [{ id: "llama-m", default: true }],
+          }),
+          authStatus: async () => ({
+            kind: "logged_out",
+            source: "muse serve account/read",
+          }),
+        },
+      ]),
+    }).catalog;
+
+    const listed = (await catalog.list(true)).find(
+      (entry) => entry.id === "muse",
+    );
+    expect(listed).toMatchObject({
+      id: "muse",
+      label: "Muse Code",
+      status: "unauthenticated",
+      detail: "is not signed in",
+      models: [{ id: "llama-m", default: true }],
+    });
+  });
+
+  it("bridges host tools on minimax-code and omits blank agentPrompt", async () => {
+    const turns: ScriptedTurn[] = [];
+    const manager = new SessionManager({
+      store: new MemorySessionStore(),
+      modelsFor: () => {
+        throw new Error("an eta model was asked for");
+      },
+      runtimes: createOarRuntimes({
+        registry: createRuntimeRegistry([
+          asReal(
+            "minimax-code",
+            scriptedRuntime({
+              id: "minimax-code",
+              turn: async (turn) => {
+                turns.push(turn);
+                await turn.tool("mcp__eta__echo", "{}", () => "echoed");
+                turn.say("mcode ok");
+              },
+            }),
+          ),
+        ]),
+      }),
+      agentPromptFor: () => "   ",
+      sessionTools: () => [echo],
+    });
+
+    const created = await manager.create({
+      cwd: "/work",
+      runtime: "minimax-code",
+    });
+    expect((await run(created, "hello")).status).toBe("completed");
+    expect(turns[0]!.options.appendSystemPrompt).toBeUndefined();
+    expect(turns[0]!.options.mcpServers).toHaveLength(1);
+    expect(turns[0]!.options.mcpServers?.[0]).not.toHaveProperty("headers");
+    expect(turns[0]!.options.env).toMatchObject({
+      [HOST_MCP_URL_ENV]: expect.stringMatching(/^http:\/\/127\.0\.0\.1:/),
+      [HOST_MCP_TOKEN_ENV]: expect.any(String),
+    });
+    expect(
+      created.session.journaling
+        .transcript()
+        .some(
+          (message) =>
+            message.role === "toolResult" && message.toolName === "echo",
+        ),
+    ).toBe(true);
+    await manager.closeAll();
+  });
+
+  it("omits effort on oi even when thinkingLevel is set", async () => {
+    const turns: ScriptedTurn[] = [];
+    const manager = new SessionManager({
+      store: new MemorySessionStore(),
+      modelsFor: () => {
+        throw new Error("an eta model was asked for");
+      },
+      runtimes: createOarRuntimes({
+        registry: createRuntimeRegistry([
+          asReal(
+            "oi",
+            scriptedRuntime({
+              id: "oi",
+              turn: (turn) => {
+                turns.push(turn);
+                turn.say("oi ok");
+              },
+            }),
+          ),
+        ]),
+      }),
+    });
+
+    const created = await manager.create({ cwd: "/work", runtime: "oi" });
+    created.session.kernel.config.update({ thinkingLevel: "medium" });
+    expect((await run(created, "hello")).status).toBe("completed");
+    expect(turns[0]!.options.effort).toBeUndefined();
+    await manager.closeAll();
+  });
+
+  it("gates cybion installation on CYBION_BASE_URL and CYBION_API_KEY", async () => {
+    const prevUrl = process.env.CYBION_BASE_URL;
+    const prevKey = process.env.CYBION_API_KEY;
+    try {
+      delete process.env.CYBION_BASE_URL;
+      delete process.env.CYBION_API_KEY;
+      const cybion = createDefaultOarRegistry().require("cybion");
+      expect(await cybion.installation?.()).toMatchObject({
+        kind: "unsupported",
+        code: "dependency_missing",
+      });
+
+      process.env.CYBION_BASE_URL = "https://cybion.example";
+      process.env.CYBION_API_KEY = "cyb_test_secret";
+      expect(await cybion.installation?.()).toMatchObject({
+        kind: "available",
+        via: "bundled",
+      });
+    } finally {
+      if (prevUrl === undefined) delete process.env.CYBION_BASE_URL;
+      else process.env.CYBION_BASE_URL = prevUrl;
+      if (prevKey === undefined) delete process.env.CYBION_API_KEY;
+      else process.env.CYBION_API_KEY = prevKey;
+    }
   });
 });

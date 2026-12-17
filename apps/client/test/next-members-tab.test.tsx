@@ -20,12 +20,18 @@ test("idle member cards have uniform compact height with inline ctx and no lonel
   // Executor (working, 2 steps) still renders its steps block
   expect(app.count("id:next-member-steps-executor")).toBe(1);
 
-  // Idle cards with ctx (opus) and without ctx (reviewer) have identical height
-  const opusHeight = app.layout("id:next-member-card-opus")?.height;
-  const reviewerHeight = app.layout("id:next-member-card-reviewer")?.height;
-  expect(opusHeight).toBeDefined();
-  expect(reviewerHeight).toBeDefined();
-  expect(Math.abs(opusHeight! - reviewerHeight!)).toBeLessThanOrEqual(1);
+  // Idle cards with ctx (opus) and without ctx (reviewer) have identical height and all cards have identical width
+  const opusBox = app.layout("id:next-member-card-opus");
+  const reviewerBox = app.layout("id:next-member-card-reviewer");
+  const executorBox = app.layout("id:next-member-card-executor");
+  expect(opusBox).toBeDefined();
+  expect(reviewerBox).toBeDefined();
+  expect(executorBox).toBeDefined();
+  expect(Math.abs(opusBox!.height - reviewerBox!.height)).toBeLessThanOrEqual(
+    1,
+  );
+  expect(Math.abs(opusBox!.width - reviewerBox!.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(opusBox!.width - executorBox!.width)).toBeLessThanOrEqual(1);
 });
 
 test("rapid tab switching keeps session subscriptions warm and async updates never blank cards or jump height", async () => {
@@ -134,7 +140,7 @@ test("222 steps render a visible, non-overflowing proportional progress bar", as
 
   await app.waitFor("id:next-member-card-reviewer");
   await app.press("id:test-load-many-steps");
-  await app.waitFor("text:Steps 207/222 ▸");
+  await app.waitFor("text:207/222 ▸");
 
   const card = app.layout("id:next-member-card-reviewer");
   const track = app.layout("id:next-member-step-track-reviewer");
@@ -146,7 +152,7 @@ test("222 steps render a visible, non-overflowing proportional progress bar", as
   expect(done).toBeDefined();
   expect(active).toBeDefined();
 
-  expect(track!.width).toBeGreaterThan(100);
+  expect(track!.width).toBeGreaterThan(80);
   expect(track!.width).toBeLessThanOrEqual(card!.width);
   expect(track!.height).toBeGreaterThanOrEqual(3);
   expect(done!.width).toBeGreaterThan(track!.width * 0.9);

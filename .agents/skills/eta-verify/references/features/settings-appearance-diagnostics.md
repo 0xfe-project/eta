@@ -19,12 +19,12 @@ bun run --cwd apps/client test test/next-font-picker.test.tsx
 bun run --cwd apps/client test test/diagnostics-settings.test.tsx
 ```
 
-- Toggle theme, `chatWidth`, `iconVariant`, and `uiVersion` (Colorful ↔ Minimalist), reload, and confirm `Storage` keys and active shell persist.
+- Toggle theme, `chatWidth`, `iconVariant`, `eta.messages.pictures` (`Expanded` default vs `Compact`), and `uiVersion` (Colorful ↔ Minimalist), reload, and confirm `Storage` keys and active shell persist.
 - Exercise `NextFontPicker` list/manual fallback; in Diagnostics → Data, run DB check + manual backup and verify `.sqlite`/`.json`/`.config.json` files under `$HOME/.eta/backups/`.
 - Export a diagnostics bundle and verify `config.json` values are scrubbed.
 
 ## Gotchas
 
-- `eta.appearance.uiVersion` defaults to `"legacy"`, and Next UI never activates on `< 600px` viewports or iOS/Android.
+- `eta.appearance.uiVersion` defaults to `"legacy"`, `eta.messages.pictures` defaults to `"expanded"`, and Next UI never activates on `< 600px` viewports or iOS/Android.
 - `NextFontPicker` switches to manual input if native or browser Local Font Access enumeration is denied or unsupported.
 - `eta-host restore` and `eta-host reset` require the host stopped; diagnostics bundles omit `eta.sqlite` and `config.json` values.

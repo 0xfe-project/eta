@@ -186,10 +186,11 @@ export interface HostOptions {
   /** Whether this host starts El Capitan. Tests that are not about Captain leave it off. */
   captain?: boolean;
   /**
-   * The external agent runtimes (Claude Code, Codex, OpenCode, Pi, Antigravity, Grok Build,
-   * Qwen Code, Qoder, CodeBuddy Code, Devin, DeepSeek Harness, Factory Droid, Kimi Code)
-   * agents may run on: oar's, on this machine, by default. A test hands in scripted ones; `false`
-   * runs none.
+   * The external agent runtimes (built-in and community OAR runtimes: Claude Code, Codex, OpenCode,
+   * Pi, Antigravity, Grok Build, Qwen Code, Qoder, CodeBuddy Code, Devin, DeepSeek Harness, Factory
+   * Droid, Kimi Code, Muse Code, Bottega, MiniMax Code, Bub, Cybion, Dim, fx, Mister Morph, oi,
+   * Mistral Vibe) agents may run on: oar's, on this machine, by default. A test hands in scripted
+   * ones; `false` runs none.
    */
   runtimes?: ListedRuntimes | false;
   /**

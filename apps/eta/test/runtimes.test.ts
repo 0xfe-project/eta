@@ -25,6 +25,7 @@ import {
   createRuntimeRegistry,
   qoderRuntime,
 } from "@botiverse/oar";
+import { createMiniMaxCodeRuntime } from "@botiverse/oar/community";
 import { scriptedRuntime } from "@botiverse/oar/testing";
 import { AGENT_RUNTIMES } from "@eta/client-contracts";
 import { createOarRuntimes, RUNTIME_IDS } from "@eta/runtime-oar";
@@ -94,6 +95,89 @@ async function callHostTool(
   };
 }
 
+/** Call one of eta's tools through the credential-free stdio MCP bridge + `SessionOptions.env`. */
+async function callBridgedHostTool(
+  turn: ScriptedTurn,
+  name: string,
+  args: Record<string, unknown>,
+  clientInfo: { name: string; version: string } = {
+    name: "bridge-test",
+    version: "1.0.0",
+  },
+): Promise<string> {
+  const server = turn.options.mcpServers?.find((entry) => entry.name === "eta");
+  if (server === undefined || "type" in server)
+    throw new Error("expected stdio MCP bridge for eta");
+  if (
+    ("env" in server && server.env !== undefined) ||
+    ("headers" in server && server.headers !== undefined)
+  ) {
+    throw new Error("expected credential-free stdio MCP bridge for eta");
+  }
+  const childEnv: Record<string, string | undefined> = {
+    ...process.env,
+  };
+  for (const [key, value] of Object.entries(turn.options.env ?? {})) {
+    if (value === null) delete childEnv[key];
+    else if (value !== undefined) childEnv[key] = value;
+  }
+  const child = spawn(server.command, [...(server.args ?? [])], {
+    env: childEnv,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const lines: Record<string, unknown>[] = [];
+  const waiters: ((msg: Record<string, unknown>) => void)[] = [];
+  const decoder = new TextDecoder();
+  let buffer = "";
+  child.stdout.on("data", (chunk: Uint8Array) => {
+    buffer += decoder.decode(chunk, { stream: true });
+    for (let nl = buffer.indexOf("\n"); nl >= 0; nl = buffer.indexOf("\n")) {
+      const line = buffer.slice(0, nl).trim();
+      buffer = buffer.slice(nl + 1);
+      if (line === "") continue;
+      const parsed = JSON.parse(line) as Record<string, unknown>;
+      const waiter = waiters.shift();
+      if (waiter !== undefined) waiter(parsed);
+      else lines.push(parsed);
+    }
+  });
+  const next = async () =>
+    lines.shift() ??
+    (await new Promise<Record<string, unknown>>((resolve) =>
+      waiters.push(resolve),
+    ));
+  child.stdin.write(
+    `${JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo,
+      },
+    })}\n`,
+  );
+  await next();
+  child.stdin.write(
+    `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
+  );
+  child.stdin.write(
+    `${JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name, arguments: args },
+    })}\n`,
+  );
+  const reply = (await next()) as {
+    result: { content: { text: string }[] };
+  };
+  child.stdin.end();
+  await new Promise((resolve) => child.once("exit", resolve));
+  return reply.result.content.map((part) => part.text).join("");
+}
+
 /** A group of the agent alone, in its own workspace. */
 async function alone(w: World, agent: AgentView) {
   const conversation = await w.group(
@@ -146,7 +230,7 @@ describe("an agent's runtime", () => {
     };
     // Every runtime eta knows is listed, whatever this machine has: none is hidden.
     expect([...AGENT_RUNTIMES]).toEqual(["eta", ...RUNTIME_IDS]);
-    expect(RUNTIME_IDS).toHaveLength(13);
+    expect(RUNTIME_IDS).toHaveLength(23);
     expect(runtimes.map((runtime) => runtime.id).sort()).toEqual(
       [...RUNTIME_IDS].sort(),
     );
@@ -224,6 +308,73 @@ describe("an agent's runtime", () => {
       details: {
         artifactId: artifacts()[0]!.id,
         title: "Qoder Page",
+        version: 1,
+        files: 1,
+      },
+    });
+  });
+
+  it("runs a minimax-code agent end-to-end through OAR with bridged host tools", async () => {
+    const minimax = createMiniMaxCodeRuntime();
+    const scripted = scriptedRuntime({
+      id: "minimax-code",
+      turn: async (turn) => {
+        const args = {
+          path: "site",
+          title: "MiniMax Page",
+        };
+        await turn.tool(
+          "mcp__eta__publish_artifact",
+          JSON.stringify(args),
+          async () =>
+            await callBridgedHostTool(turn, "publish_artifact", args, {
+              name: "minimax-code",
+              version: "1.0.0",
+            }),
+        );
+        turn.say("minimax published");
+      },
+    });
+    const w = await world({
+      runtimes: createOarRuntimes({
+        registry: createRuntimeRegistry([
+          {
+            ...scripted,
+            refusedSessionOptions: minimax.refusedSessionOptions,
+            manualCompaction: minimax.manualCompaction,
+          },
+        ]),
+      }),
+    });
+    const agent = await w.agent("MiniMax", { runtime: "minimax-code" });
+    const project = await w.project();
+    await mkdir(join(project.path, "site"), { recursive: true });
+    await writeFile(
+      join(project.path, "site", "index.html"),
+      "<h1>minimax</h1>",
+    );
+    const group = await w.group(project.id, [agent.id]);
+    await w.watch(group.id);
+    w.client.subscribe("artifacts");
+    const sent = await w.send(group.id, "publish the site", {
+      mentions: [agent.id],
+    });
+    const done = await w.settled(group.id, sent.replies[0]!.id);
+    expect(done.status).toBe("done");
+    expect(done.text).toBe("minimax published");
+
+    const artifacts = () =>
+      w.client.section<ArtifactView[]>("artifacts", "list") ?? [];
+    await until(() => artifacts().length === 1);
+    const activity = (done.data as { activity: ToolActivity[] }).activity;
+    expect(activity).toHaveLength(1);
+    expect(activity[0]).toMatchObject({
+      name: "publish_artifact",
+      input: { path: "site", title: "MiniMax Page" },
+      status: "completed",
+      details: {
+        artifactId: artifacts()[0]!.id,
+        title: "MiniMax Page",
         version: 1,
         files: 1,
       },
@@ -579,11 +730,6 @@ describe("eta's tools, called by an agent on Antigravity through the stdio MCP b
     const scripted = scriptedRuntime({
       id: "antigravity",
       turn: async (turn) => {
-        const server = turn.options.mcpServers?.find(
-          (entry) => entry.name === "eta",
-        );
-        if (server === undefined || "type" in server)
-          throw new Error("expected stdio MCP bridge for eta");
         const args = {
           path: "site",
           title: "Bridge Page",
@@ -592,74 +738,11 @@ describe("eta's tools, called by an agent on Antigravity through the stdio MCP b
         await turn.tool(
           "mcp_eta_publish_artifact",
           JSON.stringify(args),
-          async () => {
-            const childEnv: Record<string, string | undefined> = {
-              ...process.env,
-            };
-            for (const [key, value] of Object.entries(turn.options.env ?? {})) {
-              if (value === null) delete childEnv[key];
-              else if (value !== undefined) childEnv[key] = value;
-            }
-            const child = spawn(server.command, [...(server.args ?? [])], {
-              env: childEnv,
-              stdio: ["pipe", "pipe", "pipe"],
-            });
-            const lines: Record<string, unknown>[] = [];
-            const waiters: ((msg: Record<string, unknown>) => void)[] = [];
-            const decoder = new TextDecoder();
-            let buffer = "";
-            child.stdout.on("data", (chunk: Uint8Array) => {
-              buffer += decoder.decode(chunk, { stream: true });
-              for (
-                let nl = buffer.indexOf("\n");
-                nl >= 0;
-                nl = buffer.indexOf("\n")
-              ) {
-                const line = buffer.slice(0, nl).trim();
-                buffer = buffer.slice(nl + 1);
-                if (line === "") continue;
-                const parsed = JSON.parse(line) as Record<string, unknown>;
-                const waiter = waiters.shift();
-                if (waiter !== undefined) waiter(parsed);
-                else lines.push(parsed);
-              }
-            });
-            const next = async () =>
-              lines.shift() ??
-              (await new Promise<Record<string, unknown>>((resolve) =>
-                waiters.push(resolve),
-              ));
-            child.stdin.write(
-              `${JSON.stringify({
-                jsonrpc: "2.0",
-                id: 1,
-                method: "initialize",
-                params: {
-                  protocolVersion: "2025-06-18",
-                  capabilities: {},
-                  clientInfo: { name: "agy", version: "1.5.16" },
-                },
-              })}\n`,
-            );
-            await next();
-            child.stdin.write(
-              `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
-            );
-            child.stdin.write(
-              `${JSON.stringify({
-                jsonrpc: "2.0",
-                id: 2,
-                method: "tools/call",
-                params: { name: "publish_artifact", arguments: args },
-              })}\n`,
-            );
-            const reply = (await next()) as {
-              result: { content: { text: string }[] };
-            };
-            child.stdin.end();
-            await new Promise((resolve) => child.once("exit", resolve));
-            return reply.result.content.map((part) => part.text).join("");
-          },
+          async () =>
+            await callBridgedHostTool(turn, "publish_artifact", args, {
+              name: "agy",
+              version: "1.5.16",
+            }),
         );
         turn.say("published via bridge");
       },

@@ -272,7 +272,8 @@ export function collectPendingChatDecisions(params: {
 
 /**
  * Resolves the virtualized list index for a target message ID or sequence number, including
- * consecutive agent cards folded into a group's `cardMessages` and synthetic tail rows.
+ * consecutive agent cards folded into a group's `cardMessages`, grouped `mediaMessages`,
+ * and synthetic tail rows.
  */
 export function findStreamEntryIndex(
   entries: readonly FoldedTimelineMessage[],
@@ -282,7 +283,8 @@ export function findStreamEntryIndex(
     const byId = entries.findIndex(
       (entry) =>
         entry.primary.id === target.messageId ||
-        entry.cardMessages.some((m) => m.id === target.messageId),
+        entry.cardMessages.some((m) => m.id === target.messageId) ||
+        entry.mediaMessages.some((m) => m.id === target.messageId),
     );
     if (byId >= 0) return byId;
   }
@@ -290,7 +292,8 @@ export function findStreamEntryIndex(
     return entries.findIndex(
       (entry) =>
         entry.primary.seq === target.seq ||
-        entry.cardMessages.some((m) => m.seq === target.seq),
+        entry.cardMessages.some((m) => m.seq === target.seq) ||
+        entry.mediaMessages.some((m) => m.seq === target.seq),
     );
   }
   return -1;

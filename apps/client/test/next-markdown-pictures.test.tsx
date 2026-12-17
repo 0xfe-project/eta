@@ -16,7 +16,7 @@ const rgbaHex = (hex: string) =>
 const attachmentRequests = (app: App) =>
   app.requests().filter((request) => request.url.includes("/attachments/"));
 
-test("NextMarkdown defaults to compact picture chips, supports live PictureModes switching, and opens NextPictureLightbox", async () => {
+test("NextMarkdown defaults to expanded picture cards, supports live PictureModes switching, and opens NextPictureLightbox", async () => {
   const app = await open(fixture, {
     platform: "web",
     width: 1200,
@@ -25,13 +25,10 @@ test("NextMarkdown defaults to compact picture chips, supports live PictureModes
     network,
   });
 
-  // 1. Default PictureModes === "compact": inline Next picture chips, 0 expanded cards, deduplicated fetches.
-  await app.waitUntil(() => app.count("id:next-picture-chip") === 4);
+  // 1. Default PictureModes === "expanded": expanded picture cards, 0 compact chips, deduplicated fetches.
+  await app.waitUntil(() => app.count("id:picture-card") === 4);
   await app.waitUntil(() => attachmentRequests(app).length === 2);
-  expect(app.count("id:picture-card")).toBe(0);
-  expect(app.viewStyle("id:next-picture-chip >> nth=0")?.backgroundColor).toBe(
-    rgbaHex(light.selected),
-  );
+  expect(app.count("id:next-picture-chip")).toBe(0);
 
   const urls = attachmentRequests(app)
     .map((r) => r.url)
@@ -41,20 +38,11 @@ test("NextMarkdown defaults to compact picture chips, supports live PictureModes
     "http://example.invalid/attachments/p2",
   ]);
   expect(app.shows("text:spec.pdf")).toBe(true);
-  expect(app.shows("text:diagram.png")).toBe(true);
-  expect(app.shows("text:before.png")).toBe(true);
-  expect(app.shows("text:after.png")).toBe(true);
+  expect(app.shows("text:before.png · 2.0 KB")).toBe(true);
+  expect(app.shows("text:after.png · 3.0 KB")).toBe(true);
 
-  // Hovering compact picture chip opens Next picture preview tooltip.
-  await app.hover("label:View picture diagram.png");
-  await app.waitFor("id:next-picture-preview");
-
-  // Clicking compact chip opens NextPictureLightbox with 0 extra HTTP GETs and Prev/Next/Close.
-  // In headless TextView, multiple inline custom spans share the line, so press the left edge of the first attachment chip,
-  // or press the standalone follow-up chip directly.
-  await app.press("label:View picture before.png · 2.0 KB >> nth=0", {
-    position: { x: 8, y: 12 },
-  });
+  // Clicking expanded card opens NextPictureLightbox with 0 extra HTTP GETs and Prev/Next/Close.
+  await app.press("label:View picture before.png · 2.0 KB >> nth=0");
   await app.waitFor("id:next-picture-lightbox");
   await app.waitFor("id:picture-stage");
   await app.waitFor("text:2 / 3 · before.png · 2.0 KB");
@@ -67,43 +55,53 @@ test("NextMarkdown defaults to compact picture chips, supports live PictureModes
   await app.press("label:Close");
   await app.waitUntil(() => !app.shows("id:next-picture-lightbox"));
 
-  // Standalone follow-up chip and Markdown image chip also open NextPictureLightbox.
+  // 2. Live switch to "compact": cards disappear, compact inline chips appear with hover preview.
+  await app.press("id:test-pictures-compact");
+  await app.waitUntil(() => app.count("id:next-picture-chip") === 4);
+  expect(app.count("id:picture-card")).toBe(0);
+  expect(app.viewStyle("id:next-picture-chip >> nth=0")?.backgroundColor).toBe(
+    rgbaHex(light.selected),
+  );
+  expect(app.shows("text:diagram.png")).toBe(true);
+  expect(app.shows("text:before.png")).toBe(true);
+  expect(app.shows("text:after.png")).toBe(true);
+
+  await app.hover("label:View picture diagram.png");
+  await app.waitFor("id:next-picture-preview");
+
+  // In headless TextView, multiple inline custom spans share the line, so press the left edge of the first attachment chip,
+  // or press the standalone follow-up chip directly.
+  await app.press("label:View picture before.png · 2.0 KB >> nth=0", {
+    position: { x: 8, y: 12 },
+  });
+  await app.waitFor("id:next-picture-lightbox");
+  await app.waitFor("text:2 / 3 · before.png · 2.0 KB");
+  await app.press("label:Close");
+  await app.waitUntil(() => !app.shows("id:next-picture-lightbox"));
+
   await app.press("label:View picture before.png · 2.0 KB >> nth=1");
   await app.waitFor("id:next-picture-lightbox");
   await app.waitFor("text:before.png · 2.0 KB");
   await app.press("label:Close");
   await app.waitUntil(() => !app.shows("id:next-picture-lightbox"));
 
-  // 2. Live switch to "expanded": compact chips disappear, expanded cards appear.
+  // 3. Live switch back to "expanded": compact chips disappear, expanded cards return.
   await app.press("id:test-pictures-expanded");
   await app.waitUntil(() => app.count("id:picture-card") === 4);
   expect(app.count("id:next-picture-chip")).toBe(0);
-  expect(app.shows("text:before.png · 2.0 KB")).toBe(true);
-  expect(app.shows("text:after.png · 3.0 KB")).toBe(true);
-
-  await app.press("label:View picture before.png · 2.0 KB >> nth=0");
-  await app.waitFor("id:next-picture-lightbox");
-  await app.waitFor("text:2 / 3 · before.png · 2.0 KB");
-  await app.press("label:Close");
-  await app.waitUntil(() => !app.shows("id:next-picture-lightbox"));
-
-  // 3. Live switch back to "compact": cards disappear, compact chips return.
-  await app.press("id:test-pictures-compact");
-  await app.waitUntil(() => app.count("id:next-picture-chip") === 4);
-  expect(app.count("id:picture-card")).toBe(0);
 });
 
-test("NextMarkdown honors persisted PictureModes 'expanded' setting on startup", async () => {
+test("NextMarkdown honors persisted PictureModes 'compact' setting on startup", async () => {
   const app = await open(fixture, {
     platform: "web",
     width: 1200,
     height: 800,
     locale: "en-US",
     network,
-    storage: { "eta.messages.pictures": "expanded" },
+    storage: { "eta.messages.pictures": "compact" },
   });
 
-  await app.waitUntil(() => app.count("id:picture-card") === 4);
-  expect(app.count("id:next-picture-chip")).toBe(0);
+  await app.waitUntil(() => app.count("id:next-picture-chip") === 4);
+  expect(app.count("id:picture-card")).toBe(0);
   expect(app.shows("text:spec.pdf")).toBe(true);
 });

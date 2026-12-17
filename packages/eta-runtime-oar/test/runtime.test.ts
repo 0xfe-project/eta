@@ -1038,6 +1038,16 @@ describe("a session on an external runtime", () => {
     "dsh",
     "factory",
     "kimi",
+    "muse",
+    "bottega",
+    "minimax-code",
+    "bub",
+    "cybion",
+    "dim",
+    "fx",
+    "morph",
+    "oi",
+    "vibe",
   ] as const)(
     "publishes a root context pair from %s through the shared OAR channel",
     async (runtimeId) => {

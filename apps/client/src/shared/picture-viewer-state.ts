@@ -3,6 +3,8 @@ export interface ViewedPicture {
   key: string;
   /** "image.png · 24.6 KB", or "PNG · 84 KB" for a picture with no name. */
   caption: string;
+  /** Optional message caption from `send_file` (distinct from file metadata `caption`). */
+  description?: string;
   /** What `<Image>` shows, once it has it. */
   src: () => string | undefined;
   failed: () => boolean;

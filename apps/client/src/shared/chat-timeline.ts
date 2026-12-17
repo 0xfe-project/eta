@@ -1,9 +1,14 @@
-import type { ChannelMessageMark, MessageView } from "@eta/client-contracts";
+import type {
+  AttachmentView,
+  ChannelMessageMark,
+  MessageView,
+} from "@eta/client-contracts";
 import type { HistoryWindow } from "./history-window";
 import {
   captainProposalOf,
   isCaptainOutcome,
   isHiddenFromQueue,
+  isPictureType,
   publishedRefs,
   savedArtifacts,
   savedSteps,
@@ -11,6 +16,7 @@ import {
   uniqueArtifactRefs,
 } from "@eta/client-contracts";
 import { uiText } from "../i18n";
+import { reviewItemsOf } from "./captain-review";
 import { shownRows } from "./history-window";
 import { activeReply } from "./member-status";
 
@@ -159,11 +165,104 @@ export function systemNoticeText(
   }
 }
 
-/** A timeline entry whose consecutive same-agent card-only rows are folded into `cardMessages`. */
+/** A timeline entry whose consecutive same-agent card-only rows and image `send_file` rows are folded. */
 export interface FoldedTimelineMessage {
   primary: MessageView;
   cardMessages: MessageView[];
   cardOnly: boolean;
+  mediaMessages: MessageView[];
+  mediaOnly: boolean;
+}
+
+/** A Legacy timeline entry whose consecutive same-agent `send_file` image rows are grouped. */
+export interface GroupedTimelineRow {
+  primary: MessageView;
+  mediaMessages: MessageView[];
+  mediaOnly: boolean;
+}
+
+/** Extracts `data.attachments` from a message row safely. */
+export function attachedFilesOf(
+  message: Pick<MessageView, "data">,
+): AttachmentView[] {
+  return Array.isArray(message.data?.attachments)
+    ? (message.data.attachments as AttachmentView[])
+    : [];
+}
+
+/**
+ * Whether `message` is a finished `send_file` image message from an agent or Captain
+ * containing only image attachment(s) (with optional caption text) and no steps/artifacts.
+ */
+export function isImageSendFileMessage(message: MessageView): boolean {
+  if (!isAgentOrCaptain(message)) return false;
+  if (message.kind !== "message") return false;
+  if (activeReply(message.status) || message.status === "failed") return false;
+  if (!isFoldTarget(message)) return false;
+  if (reviewItemsOf(message).length > 0) return false;
+  const files = attachedFilesOf(message);
+  if (
+    files.length === 0 ||
+    !files.every((file) => isPictureType(file.contentType))
+  ) {
+    return false;
+  }
+  const data = message.data ?? {};
+  if (typeof data.captainAssignmentId === "string") return false;
+  if (savedSteps({ thinking: message.thinking ?? "", data }).length > 0) {
+    return false;
+  }
+  if (savedArtifacts(data).length > 0) return false;
+  return true;
+}
+
+function isMediaFoldTarget(message: MessageView): boolean {
+  if (!isAgentOrCaptain(message)) return false;
+  if (message.kind !== "message") return false;
+  if (!isFoldTarget(message)) return false;
+  if (reviewItemsOf(message).length > 0) return false;
+  if (isCardOnlyMessage(message)) return false;
+  if (attachedFilesOf(message).length > 0) return false;
+  return true;
+}
+
+function resolveMediaTargets(
+  messages: readonly MessageView[],
+): Map<string, string> {
+  const targetByMediaId = new Map<string, string>();
+  for (let i = 0; i < messages.length; i += 1) {
+    const m = messages[i]!;
+    if (!isImageSendFileMessage(m) || !m.rootMessageId) continue;
+    let matchedId: string | undefined;
+    for (let j = i - 1; j >= 0; j -= 1) {
+      const candidate = messages[j]!;
+      if (
+        isMediaFoldTarget(candidate) &&
+        sameAgentAuthor(candidate, m) &&
+        candidate.rootMessageId === m.rootMessageId
+      ) {
+        matchedId = candidate.id;
+        break;
+      }
+    }
+    if (matchedId === undefined) {
+      for (let j = i + 1; j < messages.length; j += 1) {
+        const candidate = messages[j]!;
+        if (
+          isMediaFoldTarget(candidate) &&
+          sameAgentAuthor(candidate, m) &&
+          candidate.rootMessageId === m.rootMessageId
+        ) {
+          matchedId = candidate.id;
+          break;
+        }
+      }
+    }
+    if (matchedId !== undefined) {
+      targetByMediaId.set(m.id, matchedId);
+    }
+  }
+  return targetByMediaId;
 }
 
 function isAgentOrCaptain(message: Pick<MessageView, "author">): boolean {
@@ -271,8 +370,8 @@ function canFoldLegacyCardOnto(
 
 /**
  * Folds card-only messages (`task_draft`, `task_card`, artifact-only) onto their owning turn
- * message when `data.turnMessageId` is present, or onto the immediately preceding same-agent
- * message when turn lineage does not conflict.
+ * message and groups consecutive `send_file` image messages from the same agent turn (`rootMessageId`)
+ * into a unified `mediaMessages` tray attached to the reply (or standalone media turn).
  */
 export function foldConsecutiveAgentCards(
   messages: readonly MessageView[],
@@ -283,13 +382,72 @@ export function foldConsecutiveAgentCards(
       targetById.set(message.id, message);
     }
   }
+  const mediaTargetById = resolveMediaTargets(messages);
 
   const groups: FoldedTimelineMessage[] = [];
   const groupByPrimaryId = new Map<string, FoldedTimelineMessage>();
   const pendingByTurnId = new Map<string, MessageView[]>();
+  const pendingMediaByTargetId = new Map<string, MessageView[]>();
   const cardGroupByTurnKey = new Map<string, FoldedTimelineMessage>();
+  const mediaGroupByKey = new Map<string, FoldedTimelineMessage>();
 
   for (const message of messages) {
+    if (isImageSendFileMessage(message)) {
+      const targetId = mediaTargetById.get(message.id);
+      if (targetId !== undefined) {
+        const targetGroup = groupByPrimaryId.get(targetId);
+        if (targetGroup) {
+          targetGroup.mediaMessages.push(message);
+        } else {
+          const list = pendingMediaByTargetId.get(targetId);
+          if (list) list.push(message);
+          else pendingMediaByTargetId.set(targetId, [message]);
+        }
+        continue;
+      }
+
+      if (message.rootMessageId) {
+        const key = `${message.author}\0${message.agentId ?? ""}\0${message.rootMessageId}`;
+        const existing = mediaGroupByKey.get(key);
+        if (existing) {
+          existing.mediaMessages.push(message);
+          continue;
+        }
+        const group: FoldedTimelineMessage = {
+          primary: message,
+          cardMessages: [message],
+          cardOnly: false,
+          mediaMessages: [message],
+          mediaOnly: true,
+        };
+        groups.push(group);
+        mediaGroupByKey.set(key, group);
+        groupByPrimaryId.set(message.id, group);
+        continue;
+      }
+
+      const prev = groups.at(-1);
+      if (
+        prev?.mediaOnly &&
+        sameAgentAuthor(prev.primary, message) &&
+        prev.primary.rootMessageId === null
+      ) {
+        prev.mediaMessages.push(message);
+        continue;
+      }
+
+      const group: FoldedTimelineMessage = {
+        primary: message,
+        cardMessages: [message],
+        cardOnly: false,
+        mediaMessages: [message],
+        mediaOnly: true,
+      };
+      groups.push(group);
+      groupByPrimaryId.set(message.id, group);
+      continue;
+    }
+
     const cardOnly = isCardOnlyMessage(message);
     const turnId = cardOnly ? turnMessageIdOf(message) : undefined;
 
@@ -321,6 +479,8 @@ export function foldConsecutiveAgentCards(
         primary: message,
         cardMessages: [message],
         cardOnly: true,
+        mediaMessages: [],
+        mediaOnly: false,
       };
       groups.push(group);
       cardGroupByTurnKey.set(key, group);
@@ -336,10 +496,15 @@ export function foldConsecutiveAgentCards(
       }
     }
 
+    const pendingMedia = pendingMediaByTargetId.get(message.id);
+    if (pendingMedia) pendingMediaByTargetId.delete(message.id);
+
     const group: FoldedTimelineMessage = {
       primary: message,
       cardMessages: [message],
       cardOnly,
+      mediaMessages: pendingMedia ? [...pendingMedia] : [],
+      mediaOnly: false,
     };
     const pending = pendingByTurnId.get(message.id);
     if (pending) {
@@ -348,6 +513,86 @@ export function foldConsecutiveAgentCards(
     }
     groups.push(group);
     if (isFoldTarget(message)) {
+      groupByPrimaryId.set(message.id, group);
+    }
+  }
+  return groups;
+}
+
+/**
+ * Groups consecutive `send_file` image messages from the same agent turn (`rootMessageId`)
+ * onto their owning reply (or standalone media turn) for Legacy UI while leaving task drafts,
+ * task cards, and artifact rows separate.
+ */
+export function groupConsecutiveAgentImages(
+  messages: readonly MessageView[],
+): GroupedTimelineRow[] {
+  const mediaTargetById = resolveMediaTargets(messages);
+  const groups: GroupedTimelineRow[] = [];
+  const groupByPrimaryId = new Map<string, GroupedTimelineRow>();
+  const pendingMediaByTargetId = new Map<string, MessageView[]>();
+  const mediaGroupByKey = new Map<string, GroupedTimelineRow>();
+
+  for (const message of messages) {
+    if (isImageSendFileMessage(message)) {
+      const targetId = mediaTargetById.get(message.id);
+      if (targetId !== undefined) {
+        const targetGroup = groupByPrimaryId.get(targetId);
+        if (targetGroup) {
+          targetGroup.mediaMessages.push(message);
+        } else {
+          const list = pendingMediaByTargetId.get(targetId);
+          if (list) list.push(message);
+          else pendingMediaByTargetId.set(targetId, [message]);
+        }
+        continue;
+      }
+
+      if (message.rootMessageId) {
+        const key = `${message.author}\0${message.agentId ?? ""}\0${message.rootMessageId}`;
+        const existing = mediaGroupByKey.get(key);
+        if (existing) {
+          existing.mediaMessages.push(message);
+          continue;
+        }
+        const group: GroupedTimelineRow = {
+          primary: message,
+          mediaMessages: [message],
+          mediaOnly: true,
+        };
+        groups.push(group);
+        mediaGroupByKey.set(key, group);
+        continue;
+      }
+
+      const prev = groups.at(-1);
+      if (
+        prev?.mediaOnly &&
+        sameAgentAuthor(prev.primary, message) &&
+        prev.primary.rootMessageId === null
+      ) {
+        prev.mediaMessages.push(message);
+        continue;
+      }
+
+      groups.push({
+        primary: message,
+        mediaMessages: [message],
+        mediaOnly: true,
+      });
+      continue;
+    }
+
+    const pendingMedia = pendingMediaByTargetId.get(message.id);
+    if (pendingMedia) pendingMediaByTargetId.delete(message.id);
+
+    const group: GroupedTimelineRow = {
+      primary: message,
+      mediaMessages: pendingMedia ? [...pendingMedia] : [],
+      mediaOnly: false,
+    };
+    groups.push(group);
+    if (isMediaFoldTarget(message)) {
       groupByPrimaryId.set(message.id, group);
     }
   }

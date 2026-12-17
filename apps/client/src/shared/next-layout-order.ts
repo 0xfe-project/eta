@@ -6,6 +6,7 @@ export type SidebarUtilityNavId =
   | "tasks"
   | "routines"
   | "plugins"
+  | "market"
   | "usage";
 
 export type SidebarNavBucket = "pinned" | "more";
@@ -30,7 +31,7 @@ export const DEFAULT_SIDEBAR_NAV_LAYOUT: {
   readonly more: readonly SidebarUtilityNavId[];
 } = {
   pinned: ["pending", "tasks"],
-  more: ["routines", "plugins", "usage"],
+  more: ["routines", "plugins", "market", "usage"],
 };
 
 export const DEFAULT_RIGHT_TAB_ORDER: readonly RightTabId[] = [
@@ -46,6 +47,7 @@ const SIDEBAR_NAV_IDS: ReadonlySet<string> = new Set<SidebarUtilityNavId>([
   "tasks",
   "routines",
   "plugins",
+  "market",
   "usage",
 ]);
 

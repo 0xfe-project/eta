@@ -28,6 +28,7 @@ export const LineRoom = context<() => number>(() => 0);
 export interface EditorPicture {
   key: string;
   caption: string;
+  description?: string;
   src: () => string | undefined;
   failed: () => boolean;
 }

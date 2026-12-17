@@ -6,15 +6,23 @@ import type {
   PluginResults,
 } from "@eta/client-contracts";
 import type { MarketPreviewTarget } from "./market-preview-modal";
-import { cleanup, effect, lifecycle, signal, untracked, View } from "nsh";
+import type { NextLogoAsk } from "./plugin-logo";
+import {
+  cleanup,
+  effect,
+  lifecycle,
+  signal,
+  untracked,
+  View,
+  windowSize,
+} from "nsh";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { openExternalLink } from "../../../shared/browsers";
+import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import { settled } from "../../../shared/pending";
 import {
-  avatarFill,
-  avatarInitial,
   buildMarketShelfItems,
   collectMarketSourceNames,
   composioAddErrorText,
@@ -50,10 +58,14 @@ import {
   NextText,
 } from "../../ui";
 import { MarketPreviewModal } from "./market-preview-modal";
+import { NextPluginLogo, primeNextLogos } from "./plugin-logo";
 
 // design-value: concept v73 .mkt-col max-width is 1120px, 4-column shelf, 32px monogram logo
 const marketMaxWidth = 1120;
 const shelfColumns = 4;
+const tabletShelfBreakpoint = 960;
+const tabletShelfColumns = 2;
+const phoneShelfColumns = 1;
 const logoSize = 32;
 const initialLimit = 48;
 // design-value: confirmation modal width
@@ -331,11 +343,36 @@ export function MarketScene(props: {
   const updatedAt = () => oldestCatalogUpdate(props.catalog);
   const diagnostics = () => marketCatalogDiagnostics(props.catalog);
 
+  const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
+  const activeColumns = () =>
+    windowSize().width < NEXT_PHONE_WIDTH
+      ? phoneShelfColumns
+      : windowSize().width < tabletShelfBreakpoint
+        ? tabletShelfColumns
+        : shelfColumns;
   const allItems = () => buildMarketShelfItems(props.catalog);
   const filteredItems = () =>
     filterMarketShelfItems(allItems(), sourceFilter(), props.query);
   const visibleItems = () => filteredItems().slice(0, limit());
-  const rows = () => chunkRows(visibleItems(), shelfColumns);
+  const rows = () => chunkRows(visibleItems(), activeColumns());
+
+  effect(() => {
+    const items = visibleItems();
+    const asks: NextLogoAsk[] = [];
+    for (const cur of items) {
+      if (cur.kind === "composio") {
+        asks.push({ composio: cur.toolkit.slug });
+      } else if (cur.entry.repo !== "" && cur.entry.unsupported === null) {
+        asks.push({
+          repo: cur.entry.repo,
+          ref: cur.entry.rev ?? "HEAD",
+          path: cur.entry.path,
+          homepage: cur.entry.homepage ?? null,
+        });
+      }
+    }
+    if (asks.length > 0) untracked(() => void primeNextLogos(host, asks));
+  });
 
   const filterTabs = () => [
     { value: "__all__", label: isZh() ? "全部" : "All" },
@@ -353,7 +390,7 @@ export function MarketScene(props: {
             width: "100%",
             maxWidth: marketMaxWidth,
             alignSelf: "center",
-            paddingHorizontal: space[24],
+            paddingHorizontal: isPhone() ? space[12] : space[24],
             paddingTop: space[12],
             paddingBottom: space[40],
             gap: space[16],
@@ -760,6 +797,7 @@ export function MarketScene(props: {
                               minWidth: 0,
                               ...nextElevation(c()).surfaceStyle,
                               borderRadius: radius.lg,
+                              borderCurve: "continuous",
                               padding: space[16],
                               justifyContent: "space-between",
                               gap: space[12],
@@ -783,26 +821,67 @@ export function MarketScene(props: {
                                     minWidth: 0,
                                   }}
                                 >
-                                  <View
-                                    style={{
-                                      width: logoSize,
-                                      height: logoSize,
-                                      borderRadius: radius.lg,
-                                      ...nextElevation(c()).cardStyle,
-                                      alignItems: "center",
-                                      justifyContent: "center",
-                                      flexShrink: 0,
-                                    }}
-                                  >
-                                    <NextText
-                                      variant="small"
-                                      weight={weight.bold}
-                                      mono
-                                      style={{ color: avatarFill(name()) }}
-                                    >
-                                      {avatarInitial(name())}
-                                    </NextText>
-                                  </View>
+                                  <NextPluginLogo
+                                    name={name()}
+                                    size={logoSize}
+                                    composio={
+                                      item().kind === "composio"
+                                        ? (
+                                            item() as {
+                                              kind: "composio";
+                                              toolkit: ComposioToolkit;
+                                            }
+                                          ).toolkit.slug
+                                        : null
+                                    }
+                                    homepage={
+                                      item().kind === "git"
+                                        ? (
+                                            item() as {
+                                              kind: "git";
+                                              entry: MarketEntry;
+                                            }
+                                          ).entry.homepage
+                                        : null
+                                    }
+                                    repo={
+                                      item().kind === "git" &&
+                                      (
+                                        item() as {
+                                          kind: "git";
+                                          entry: MarketEntry;
+                                        }
+                                      ).entry.repo !== "" &&
+                                      (
+                                        item() as {
+                                          kind: "git";
+                                          entry: MarketEntry;
+                                        }
+                                      ).entry.unsupported === null
+                                        ? {
+                                            repo: (
+                                              item() as {
+                                                kind: "git";
+                                                entry: MarketEntry;
+                                              }
+                                            ).entry.repo,
+                                            ref:
+                                              (
+                                                item() as {
+                                                  kind: "git";
+                                                  entry: MarketEntry;
+                                                }
+                                              ).entry.rev ?? "HEAD",
+                                            path: (
+                                              item() as {
+                                                kind: "git";
+                                                entry: MarketEntry;
+                                              }
+                                            ).entry.path,
+                                          }
+                                        : null
+                                    }
+                                  />
                                   <View style={{ flex: 1, minWidth: 0 }}>
                                     <NextText
                                       variant="small"
@@ -904,9 +983,15 @@ export function MarketScene(props: {
                                     backgroundColor: c().selectedSoft,
                                   }}
                                   style={{
-                                    paddingVertical: space[2],
-                                    paddingHorizontal: space[8],
-                                    borderRadius: radius.md,
+                                    paddingVertical: isPhone()
+                                      ? space[4]
+                                      : space[2],
+                                    paddingHorizontal: isPhone()
+                                      ? space[12]
+                                      : space[8],
+                                    borderRadius: isPhone()
+                                      ? radius.pill
+                                      : radius.md,
                                     backgroundColor:
                                       compConnected() ||
                                       compAdded() ||
@@ -963,7 +1048,10 @@ export function MarketScene(props: {
                     <Each
                       of={Array.from(
                         {
-                          length: Math.max(0, shelfColumns - rowItems().length),
+                          length: Math.max(
+                            0,
+                            activeColumns() - rowItems().length,
+                          ),
                         },
                         (_, i) => i,
                       )}

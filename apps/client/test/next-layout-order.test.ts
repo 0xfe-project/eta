@@ -48,17 +48,17 @@ describe("normalizeSidebarNavLayout", () => {
       ),
     ).toEqual({
       pinned: ["tasks", "plugins"],
-      more: ["usage", "routines", "pending"],
+      more: ["usage", "routines", "pending", "market"],
     });
 
     expect(normalizeSidebarNavLayout({ pinned: ["usage"] })).toEqual({
       pinned: ["usage", "pending", "tasks"],
-      more: ["routines", "plugins"],
+      more: ["routines", "plugins", "market"],
     });
 
     expect(normalizeSidebarNavLayout({ more: ["pending"] })).toEqual({
       pinned: ["tasks"],
-      more: ["pending", "routines", "plugins", "usage"],
+      more: ["pending", "routines", "plugins", "market", "usage"],
     });
   });
 
@@ -70,7 +70,7 @@ describe("normalizeSidebarNavLayout", () => {
       }),
     ).toEqual({
       pinned: ["tasks", "plugins", "pending"],
-      more: ["usage", "routines"],
+      more: ["usage", "routines", "market"],
     });
   });
 
@@ -78,20 +78,20 @@ describe("normalizeSidebarNavLayout", () => {
     expect(
       normalizeSidebarNavLayout({
         pinned: [],
-        more: ["pending", "tasks", "routines", "plugins", "usage"],
+        more: ["pending", "tasks", "routines", "plugins", "market", "usage"],
       }),
     ).toEqual({
       pinned: [],
-      more: ["pending", "tasks", "routines", "plugins", "usage"],
+      more: ["pending", "tasks", "routines", "plugins", "market", "usage"],
     });
 
     expect(
       normalizeSidebarNavLayout({
-        pinned: ["pending", "tasks", "routines", "plugins", "usage"],
+        pinned: ["pending", "tasks", "routines", "plugins", "market", "usage"],
         more: [],
       }),
     ).toEqual({
-      pinned: ["pending", "tasks", "routines", "plugins", "usage"],
+      pinned: ["pending", "tasks", "routines", "plugins", "market", "usage"],
       more: [],
     });
 
@@ -105,7 +105,7 @@ describe("moveSidebarNavItem", () => {
   test("reorders items within pinned and within more purely", () => {
     const start = {
       pinned: ["pending", "tasks"] as SidebarUtilityNavId[],
-      more: ["routines", "plugins", "usage"] as SidebarUtilityNavId[],
+      more: ["routines", "plugins", "market", "usage"] as SidebarUtilityNavId[],
     };
     const snapshot = {
       pinned: [...start.pinned],
@@ -115,7 +115,7 @@ describe("moveSidebarNavItem", () => {
     const reorderedPinned = moveSidebarNavItem(start, "tasks", "pinned", 0);
     expect(reorderedPinned).toEqual({
       pinned: ["tasks", "pending"],
-      more: ["routines", "plugins", "usage"],
+      more: ["routines", "plugins", "market", "usage"],
     });
     expect(start).toEqual(snapshot);
 
@@ -127,26 +127,26 @@ describe("moveSidebarNavItem", () => {
     );
     expect(reorderedMore).toEqual({
       pinned: ["tasks", "pending"],
-      more: ["routines", "usage", "plugins"],
+      more: ["routines", "usage", "plugins", "market"],
     });
   });
 
   test("moves items between pinned and more, supporting empty buckets and clamped indexes", () => {
     const start = {
       pinned: ["pending", "tasks"] as SidebarUtilityNavId[],
-      more: ["routines", "plugins", "usage"] as SidebarUtilityNavId[],
+      more: ["routines", "plugins", "market", "usage"] as SidebarUtilityNavId[],
     };
 
     const pinnedToMore = moveSidebarNavItem(start, "tasks", "more", 1);
     expect(pinnedToMore).toEqual({
       pinned: ["pending"],
-      more: ["routines", "tasks", "plugins", "usage"],
+      more: ["routines", "tasks", "plugins", "market", "usage"],
     });
 
     const emptyPinned = moveSidebarNavItem(pinnedToMore, "pending", "more", 0);
     expect(emptyPinned).toEqual({
       pinned: [],
-      more: ["pending", "routines", "tasks", "plugins", "usage"],
+      more: ["pending", "routines", "tasks", "plugins", "market", "usage"],
     });
 
     const restoredPinned = moveSidebarNavItem(
@@ -157,7 +157,7 @@ describe("moveSidebarNavItem", () => {
     );
     expect(restoredPinned).toEqual({
       pinned: ["plugins"],
-      more: ["pending", "routines", "tasks", "usage"],
+      more: ["pending", "routines", "tasks", "market", "usage"],
     });
 
     // Empty the more bucket completely and then move an item back into more
@@ -166,11 +166,11 @@ describe("moveSidebarNavItem", () => {
       allPinned = moveSidebarNavItem(allPinned, id, "pinned", 99);
     }
     expect(allPinned.more).toEqual([]);
-    expect(allPinned.pinned).toHaveLength(5);
+    expect(allPinned.pinned).toHaveLength(6);
 
     const backToMore = moveSidebarNavItem(allPinned, "usage", "more", 0);
     expect(backToMore.more).toEqual(["usage"]);
-    expect(backToMore.pinned).toHaveLength(4);
+    expect(backToMore.pinned).toHaveLength(5);
   });
 });
 
@@ -229,13 +229,13 @@ describe("normalizeRightTabOrder & moveRightTab", () => {
     expect(
       isDefaultSidebarNavLayout({
         pinned: ["pending", "tasks"],
-        more: ["routines", "plugins", "usage"],
+        more: ["routines", "plugins", "market", "usage"],
       }),
     ).toBe(true);
     expect(
       isDefaultSidebarNavLayout({
         pinned: ["tasks", "pending"],
-        more: ["routines", "plugins", "usage"],
+        more: ["routines", "plugins", "market", "usage"],
       }),
     ).toBe(false);
   });
@@ -245,18 +245,19 @@ describe("synchronous drop target math helpers", () => {
   test("resolveSidebarNavDrop handles pinned reorder, More header target, expanded More slots, and promotion out of More", () => {
     const layout = {
       pinned: ["pending", "tasks"] as SidebarUtilityNavId[],
-      more: ["routines", "plugins", "usage"] as SidebarUtilityNavId[],
+      more: ["routines", "plugins", "market", "usage"] as SidebarUtilityNavId[],
     };
     const pinnedFrames = new Map<SidebarUtilityNavId, Bounds>([
       ["pending", box(0, 0, 216, 26)],
       ["tasks", box(0, 27, 216, 26)],
     ]);
     const moreHeaderFrame = box(0, 54, 216, 26);
-    const moreListFrame = box(0, 81, 216, 80);
+    const moreListFrame = box(0, 81, 216, 108);
     const moreFrames = new Map<SidebarUtilityNavId, Bounds>([
       ["routines", box(8, 0, 208, 26)],
       ["plugins", box(8, 27, 208, 26)],
-      ["usage", box(8, 54, 208, 26)],
+      ["market", box(8, 54, 208, 26)],
+      ["usage", box(8, 81, 208, 26)],
     ]);
 
     // Drag pending past tasks midpoint (27 + 13 = 40) -> reorder to index 1
@@ -339,7 +340,7 @@ describe("synchronous drop target math helpers", () => {
     const promoteEmptyPinned = resolveSidebarNavDrop({
       layout: {
         pinned: [],
-        more: ["pending", "tasks", "routines", "plugins", "usage"],
+        more: ["pending", "tasks", "routines", "plugins", "market", "usage"],
       },
       draggedId: "plugins",
       sourceBucket: "more",

@@ -18,6 +18,7 @@ import type { Page } from "../shared/routes";
 import type { SettingsSectionId } from "../shared/settings-sections";
 import type { ImportedBotDraft } from "../shared/templates/local-import";
 import type { Layout } from "../shared/theme";
+import type { PhoneTabId } from "./navigation/phone-tab-bar";
 import type { NextActionId } from "./navigation/search-palette";
 import {
   cleanup,
@@ -35,6 +36,7 @@ import {
   setActiveIconVariant,
 } from "../app/appearance-preferences";
 import { NextEditorSkinScope } from "../app/editor-skin";
+import { useText } from "../i18n";
 import { follow, useHost } from "../services/host";
 import { resolveNextResponsiveLayout } from "../shared/next-responsive";
 import { link, workspaceLocation } from "../shared/routes";
@@ -43,8 +45,12 @@ import { bindSystemNotifications } from "../shared/system-notifications";
 import { openAgentChat } from "../shared/templates/agent-chat";
 import { pluginBundledAgentDraft } from "../shared/templates/gallery-helpers";
 import { requestedTemplate } from "../shared/templates/link";
-import { colors, grow, row } from "../shared/theme";
+import { colors, focusRing, grow, nextElevation, row } from "../shared/theme";
+import { border, control, radius, space, weight } from "../shared/tokens";
 import { NextClientUpdateNotice } from "./navigation/client-update-notice";
+import { NextPhoneChatList } from "./navigation/phone-chat-list";
+import { NextPhoneMorePage } from "./navigation/phone-more-page";
+import { NextPhoneTabBar } from "./navigation/phone-tab-bar";
 import { NextReconnectingBanner } from "./navigation/reconnecting-banner";
 import { NextSearchPalette } from "./navigation/search-palette";
 import { NextSidebar } from "./navigation/sidebar";
@@ -58,7 +64,7 @@ import { NextTaskRunConfirm } from "./pages/tasks/task-run-confirm";
 import { NextTasksPage } from "./pages/tasks/tasks-page";
 import { NextTemplateGallery } from "./pages/templates/template-gallery";
 import { UsagePage } from "./pages/usage";
-import { ArtifactPreviewModal } from "./ui";
+import { ArtifactPreviewModal, KubaiIcon, NextText } from "./ui";
 
 export interface NextWorkspaceProps {
   layout: Layout;
@@ -98,11 +104,15 @@ export interface NextWorkspaceProps {
 export function NextWorkspace(props: NextWorkspaceProps) {
   const host = useHost();
   const c = colors();
+  const text = useText();
   const start = workspaceLocation();
   const page = signal<Page>(start.page === "onboard" ? "chat" : start.page);
   const previousPage = signal<Page>("chat");
   const settingsSection = signal<SettingsSectionId>("appearance");
   const conversation = signal(start.conversation);
+  const phoneChatOpen = signal(
+    Boolean(start.conversation) || start.page === "captain",
+  );
   const dockedTask = signal("");
   const focusedTask = signal("");
   const chatFocus = signal<ChatFocusTarget | undefined>(undefined);
@@ -132,10 +142,14 @@ export function NextWorkspace(props: NextWorkspaceProps) {
       narrowSidebarExpanded: narrowSidebarExpanded(),
       narrowRightDrawerOpen: false,
     });
+  const isPhone = () => responsive().phone;
 
   effect(() => {
     if (!responsive().narrowLeftSidebar && narrowSidebarExpanded()) {
       narrowSidebarExpanded.set(false);
+    }
+    if (!isPhone() && page() === "more") {
+      page.set("chat");
     }
   });
 
@@ -341,6 +355,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     const isCaptain =
       id === resolvedCaptainId() || host.conversation(id)?.kind === "captain";
     if (isCaptain) {
+      phoneChatOpen.set(true);
       page.set("captain");
       link("captain");
       return;
@@ -350,6 +365,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
       previous.push(conversation());
     }
     conversation.set(id);
+    phoneChatOpen.set(true);
     page.set("chat");
     link("chat", id);
   }
@@ -358,8 +374,18 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     rememberPlace("task", taskId);
     if (conversationId) conversation.set(conversationId);
     dockedTask.set(taskId);
+    phoneChatOpen.set(true);
     page.set("chat");
     link("chat", conversation() || undefined);
+  }
+
+  function selectPhoneTab(tab: PhoneTabId) {
+    if (tab === "chat") {
+      phoneChatOpen.set(false);
+      navigate("chat");
+      return;
+    }
+    navigate(tab);
   }
 
   const focusedInbox = signal("");
@@ -438,6 +464,24 @@ export function NextWorkspace(props: NextWorkspaceProps) {
       ? resolvedCaptainId()
       : conversation() || resolvedCaptainId();
 
+  const showPhoneChatList = () =>
+    isPhone() && page() === "chat" && !phoneChatOpen();
+  const showPhoneChatDetail = () =>
+    isPhone() &&
+    ((page() === "chat" && phoneChatOpen()) || page() === "captain");
+  const isPhoneMoreSubpage = () =>
+    isPhone() &&
+    (page() === "routines" ||
+      page() === "plugins" ||
+      page() === "market" ||
+      page() === "usage");
+  const showPhoneTabBar = () =>
+    isPhone() &&
+    !showPhoneChatDetail() &&
+    page() !== "settings" &&
+    !isPhoneMoreSubpage();
+  const pendingCount = () => host.list("inbox").length;
+
   return (
     <NextEditorSkinScope>
       <View
@@ -454,6 +498,44 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           />
         </If>
 
+        <If when={isPhoneMoreSubpage()}>
+          <View
+            testID="next-phone-subpage-bar"
+            style={{
+              ...row,
+              height: control.touch,
+              paddingHorizontal: space[8],
+              backgroundColor: c().canvas,
+              borderBottomWidth: border.hair,
+              borderColor: nextElevation(c()).railBorder,
+              flexShrink: 0,
+            }}
+          >
+            <View
+              testID="next-phone-subpage-back"
+              role="button"
+              focusable
+              accessibilityLabel={text("back")}
+              onPress={() => navigate("more")}
+              hoverStyle={{ backgroundColor: c().selectedSoft }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                ...row,
+                height: control.touch,
+                paddingHorizontal: space[8],
+                gap: space[4],
+                borderRadius: radius.md,
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon name="back" sm />
+              <NextText variant="small" weight={weight.medium}>
+                {text("more")}
+              </NextText>
+            </View>
+          </View>
+        </If>
+
         <View
           style={{
             ...row,
@@ -462,7 +544,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             minHeight: 0,
           }}
         >
-          <If when={page() !== "settings"}>
+          <If when={!isPhone() && page() !== "settings"}>
             <NextSidebar
               page={page()}
               selectedConversation={conversation()}
@@ -479,12 +561,42 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             />
           </If>
 
-          <If when={page() === "chat" || page() === "captain"}>
+          <If when={showPhoneChatList()}>
+            <NextPhoneChatList
+              onOpenCaptain={() => {
+                phoneChatOpen.set(true);
+                navigate("captain");
+              }}
+              onSelectConversation={selectConversation}
+              onCreateGroup={() => newGroup.set(true)}
+              onSearch={() => searching.set(true)}
+            />
+          </If>
+
+          <If when={isPhone() && page() === "more"}>
+            <NextPhoneMorePage onNavigate={navigate} />
+          </If>
+
+          <If
+            when={
+              (!isPhone() && (page() === "chat" || page() === "captain")) ||
+              showPhoneChatDetail()
+            }
+          >
             <NextChatPage
               conversationId={activeChatConversation()}
               chatWidth={props.chatWidth}
               dockedTaskId={dockedTask()}
               focusMessage={chatFocus()}
+              phone={isPhone()}
+              onBack={
+                isPhone()
+                  ? () => {
+                      phoneChatOpen.set(false);
+                      navigate("chat");
+                    }
+                  : undefined
+              }
               captainMode={
                 page() === "captain" ||
                 (!conversation() && Boolean(resolvedCaptainId()))
@@ -494,7 +606,10 @@ export function NextWorkspace(props: NextWorkspaceProps) {
               }
               onRetryCaptain={() => void openCaptain()}
               onDockedTaskChange={dockedTask.set}
-              onNavigateCaptain={() => navigate("captain")}
+              onNavigateCaptain={() => {
+                phoneChatOpen.set(true);
+                navigate("captain");
+              }}
               onNewConversation={() => newGroup.set(true)}
               onPending={openPending}
             />
@@ -523,9 +638,23 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           <If when={page() === "plugins"}>
             <View style={{ ...grow, backgroundColor: c().canvas }}>
               <PluginsPage
+                mode="local"
                 onSettings={() => openSettings("plugins")}
-                initialScene={pluginsIntent()?.scene}
+                onOpenMarket={() => navigate("market")}
                 initialPlugin={pluginsIntent()?.plugin}
+                onImportAgent={openPluginAgent}
+              />
+            </View>
+          </If>
+          <If when={page() === "market"}>
+            <View style={{ ...grow, backgroundColor: c().canvas }}>
+              <PluginsPage
+                mode="market"
+                onSettings={() => openSettings("plugins")}
+                onOpenInstalled={(name) => {
+                  pluginsIntent.set({ scene: "local", plugin: name });
+                  navigate("plugins");
+                }}
                 onImportAgent={openPluginAgent}
               />
             </View>
@@ -562,6 +691,14 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             />
           </If>
         </View>
+
+        <If when={showPhoneTabBar()}>
+          <NextPhoneTabBar
+            page={page()}
+            pendingCount={pendingCount()}
+            onSelect={selectPhoneTab}
+          />
+        </If>
 
         <If when={!props.updateNoticeManaged}>
           <NextClientUpdateNotice />

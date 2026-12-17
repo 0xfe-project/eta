@@ -24,6 +24,16 @@ export const BUILTIN_RUNTIME_LABELS: Readonly<
   dsh: "DeepSeek Harness",
   factory: "Factory Droid",
   kimi: "Kimi Code",
+  muse: "Muse Code",
+  bottega: "Bottega",
+  "minimax-code": "MiniMax Code",
+  bub: "Bub",
+  cybion: "Cybion",
+  dim: "Dim",
+  fx: "fx",
+  morph: "Mister Morph",
+  oi: "oi",
+  vibe: "Mistral Vibe",
 };
 
 /** Why a runtime cannot be picked, in a few words. */
@@ -74,6 +84,10 @@ export const LOGIN_COMMANDS: Partial<Record<string, string>> = {
   devin: "devin auth login",
   factory: "droid",
   kimi: "kimi login",
+  muse: "muse login",
+  "minimax-code": "mcode login",
+  dim: "dima --auth-setup",
+  vibe: "vibe --setup",
 };
 
 /**

@@ -1,6 +1,9 @@
-import type { AttachmentView } from "@eta/client-contracts";
+import type { AttachmentView, MessageView } from "@eta/client-contracts";
 import type { QueryClient } from "tanstack-query-nsh";
-import type { ViewedPicture } from "../components/picture-viewer";
+import type {
+  ShownPicture,
+  ViewedPicture,
+} from "../shared/picture-viewer-state";
 import type { HostAddress } from "./host";
 import { isPictureType } from "@eta/client-contracts";
 import { cleanup, effect, platform, signal, untracked } from "nsh";
@@ -13,6 +16,7 @@ import {
 } from "../api/eta-query";
 import { queryKeys } from "../api/keys";
 import { useTransport } from "../api/transport";
+import { attachedFilesOf } from "../shared/chat-timeline";
 import { useHost } from "./host";
 
 // The pictures among the attachments, as something `<Image>` shows, by host and attachment id (an
@@ -246,4 +250,48 @@ export function useAttachmentPictures() {
       },
     };
   };
+}
+
+/**
+ * Resolves grouped `send_file` image messages into `ShownPicture` entries, preserving each
+ * message's caption text in `description` and deduplicating by attachment ID.
+ */
+export function resolveMediaPictures(
+  messages: readonly MessageView[],
+  ofFile:
+    | ((
+        file: Pick<AttachmentView, "id" | "name" | "size">,
+      ) => ViewedPicture & { load: () => void })
+    | undefined,
+  cache: Map<string, ShownPicture>,
+): ShownPicture[] {
+  const out: ShownPicture[] = [];
+  const seen = new Set<string>();
+  for (const msg of messages) {
+    const desc = (msg.text ?? "").trim() || undefined;
+    for (const file of attachedFilesOf(msg)) {
+      if (!isPictureType(file.contentType)) continue;
+      if (seen.has(file.id)) continue;
+      seen.add(file.id);
+      let picture = cache.get(file.id);
+      if (!picture) {
+        const resolved = ofFile?.(file);
+        picture = {
+          key: file.id,
+          name: file.name,
+          caption: resolved?.caption ?? `${file.name} · ${fileSize(file.size)}`,
+          ...(desc !== undefined ? { description: desc } : {}),
+          src: resolved?.src ?? (() => undefined),
+          failed: resolved?.failed ?? (() => false),
+          load: resolved?.load ?? (() => {}),
+        };
+        cache.set(file.id, picture);
+      } else if (picture.description !== desc) {
+        picture = { ...picture, description: desc };
+        cache.set(file.id, picture);
+      }
+      out.push(picture);
+    }
+  }
+  return out;
 }

@@ -133,6 +133,7 @@ export function UsageLeaderboards(props: {
       style={{
         ...el().surfaceStyle,
         borderRadius: radius.lg,
+        borderCurve: "continuous",
         overflow: "hidden",
       }}
     >
@@ -143,7 +144,7 @@ export function UsageLeaderboards(props: {
           justifyContent: "space-between",
           gap: space[8],
           flexWrap: "wrap",
-          paddingHorizontal: space[16],
+          paddingHorizontal: compactRows() ? space[12] : space[16],
           paddingVertical: space[12],
           borderBottomWidth: border.hair,
           borderColor: c().border,
