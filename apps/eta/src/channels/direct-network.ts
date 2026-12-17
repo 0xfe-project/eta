@@ -4,6 +4,7 @@ import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { egressFor, pinToAddress } from "@searxng-js/sex-egress";
 import { proxyFor } from "../web/egress";
 import { ChannelAuthError } from "./adapter";
+import { KookConnectionError } from "./direct";
 
 const domains = { feishu: "feishu.cn", kook: "kookapp.cn" };
 const streams: Record<
@@ -28,21 +29,32 @@ export async function connectDirect(
   headers: Record<string, string>,
   input: DirectInput,
 ) {
-  const url = new URL(raw);
+  const url = URL.parse(raw);
   if (
+    !url ||
     url.protocol !== "wss:" ||
     url.username ||
     url.password ||
+    (platform === "kook" && url.hash) ||
     url.port ||
     !streams[platform](url.hostname)
-  )
+  ) {
+    if (platform === "kook") {
+      if (url && !streams.kook(url.hostname))
+        throw new KookConnectionError("host");
+      if (url?.port) throw new KookConnectionError("port");
+      throw new KookConnectionError("address");
+    }
     throw new Error("Unexpected event address");
+  }
   url.protocol = "https:";
   const proxy = proxyFor(url.href);
-  const [address] = await egressFor(input.privateNetwork ?? false).resolve(
-    url,
-    !!proxy,
-  );
+  const [address] = await egressFor(input.privateNetwork ?? false)
+    .resolve(url, !!proxy)
+    .catch((error) => {
+      if (platform === "kook") throw new KookConnectionError("resolution");
+      throw error;
+    });
   const pinned = address && !proxy ? pinToAddress(url, address) : undefined;
   const target = pinned?.url ?? url;
   target.protocol = "wss:";
@@ -205,7 +217,11 @@ export function directHttp(
         policy.denied?.(response.status, data, host))
     ) {
       const error = new ChannelAuthError(
-        `${DIRECT_PLATFORMS[platform].name} rejected the credentials.`,
+        platform === "kook" && path.startsWith("/gateway/")
+          ? "KOOK gateway rejected authentication. Check Bot Token access."
+          : platform === "kook" && path === "/user/me"
+            ? "KOOK Bot ID lookup rejected authentication. Check Bot Token access."
+            : `${DIRECT_PLATFORMS[platform].name} rejected the credentials.`,
       );
       fail(error);
       throw error;

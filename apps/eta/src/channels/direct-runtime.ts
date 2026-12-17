@@ -4,7 +4,8 @@ import type { ChannelSession } from "./adapter";
 import type { DirectInput } from "./direct";
 import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { Context, Universal } from "@koishijs/core";
-import { ChannelAuthError } from "./adapter";
+import { ChannelAuthError, ChannelTimeoutError } from "./adapter";
+import { KookConnectionError } from "./direct";
 import {
   lineEndpoint,
   openCallback,
@@ -65,6 +66,9 @@ function streamReader(
     const account = input.accountId!;
     const ctx = new Context();
 
+    let stage: "gateway" | "handshake" | "hello" | "identity" | "stream" =
+      "gateway";
+    let helloTimer: ReturnType<typeof setTimeout> | undefined;
     let failure: Error | undefined;
     const inbox = directInbox(platform, input, () => failure, fail);
     let closed = false;
@@ -72,10 +76,17 @@ function streamReader(
     const ready = Promise.withResolvers<void>();
     function fail(error?: unknown) {
       if (failure || closed) return;
-      failure =
-        error instanceof ChannelAuthError
-          ? error
-          : new Error(`${spec.name} connection interrupted`);
+      if (
+        error instanceof ChannelAuthError ||
+        error instanceof KookConnectionError
+      )
+        failure = error;
+      else if (platform === "kook")
+        failure = new KookConnectionError(
+          stage,
+          error instanceof ChannelTimeoutError,
+        );
+      else failure = new Error(`${spec.name} connection interrupted`);
       ready.resolve();
     }
     ctx.set("http", directHttp(platform, input, ws, fail));
@@ -88,6 +99,10 @@ function streamReader(
       input,
       closed: () => closed,
       connected: () => !!socket,
+      onHello() {
+        clearTimeout(helloTimer);
+        stage = "identity";
+      },
       fail,
     });
     const { bot } = driver;
@@ -95,6 +110,7 @@ function streamReader(
     inbox.profiles(driver.lookup);
     async function ws(url: string, headers: Record<string, string>) {
       if (failure) throw failure;
+      stage = "handshake";
       const raw = await connect(platform, url, headers, input);
       if (closed) {
         raw.close();
@@ -131,6 +147,11 @@ function streamReader(
         const raw = await stream.prepare();
         raw.addEventListener("open", () => {
           if (closed) return;
+          if (platform === "kook") {
+            stage = "hello";
+            // KOOK requires a HELLO within six seconds of opening the socket.
+            helloTimer = setTimeout(timeout, 6000);
+          }
           // Forward just the socket methods the adapters consume, catching async decoder errors.
           stream.socket = {
             send: (data: string) => raw.send(driver.outgoing?.(data) ?? data),
@@ -207,7 +228,10 @@ function streamReader(
           message.transcript,
         );
     });
-    const deadline = setTimeout(fail, 30000);
+    function timeout() {
+      fail(new ChannelTimeoutError("Connection timed out"));
+    }
+    const deadline = setTimeout(timeout, 30000);
     input.signal?.addEventListener("abort", close, { once: true });
     try {
       input.signal?.throwIfAborted();
@@ -215,10 +239,12 @@ function streamReader(
       await ready.promise;
       if (failure) throw failure;
       if (!bot.selfId) throw new Error("Missing bot identity");
+      stage = "stream";
     } catch (error) {
       close();
       throw error;
     } finally {
+      clearTimeout(helloTimer);
       clearTimeout(deadline);
     }
     return { close, ...inbox.session, ...inbox.routed };

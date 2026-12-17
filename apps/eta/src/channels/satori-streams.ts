@@ -15,6 +15,7 @@ import { LarkBot } from "@satorijs/adapter-lark";
 import { QQBot } from "@satorijs/adapter-qq";
 import { SlackBot } from "@satorijs/adapter-slack";
 import { ChannelAuthError } from "./adapter";
+import { KookConnectionError } from "./direct";
 import { formFor, media } from "./direct-files";
 import { escapeMarkup } from "./direct-inbox";
 
@@ -56,6 +57,7 @@ interface Options {
   secret: string;
   closed: () => boolean;
   connected: () => boolean;
+  onHello: () => void;
   fail: (error?: unknown) => void;
 }
 const connection = {
@@ -344,6 +346,7 @@ export function feishuStream({
 }
 
 export function kookStream({
+  onHello,
   press,
   input,
   ctx,
@@ -365,6 +368,17 @@ export function kookStream({
     // Satori drops type 4 before dispatch. Reuse its media decoder and preserve the attachment metadata.
     frame(event) {
       const packet = JSON.parse(event.data);
+      // Satori starts login on every HELLO, including failures. Only pass a successful HELLO on.
+      if (packet.s === 1) {
+        const code = packet.d?.code;
+        if (code === 40101 || code === 40102)
+          throw new ChannelAuthError(
+            "KOOK HELLO rejected authentication. Check the Bot Token.",
+          );
+        if (code === 40103) throw new KookConnectionError("expired");
+        if (code !== 0) throw new KookConnectionError("hello");
+        onHello();
+      }
       if (
         packet.s === 0 &&
         packet.d?.type === 255 &&
@@ -385,7 +399,7 @@ export function kookStream({
       return new MessageEvent("message", { data: JSON.stringify(packet) });
     },
     online() {
-      if (!bot.selfId) return false;
+      if (!bot.selfId) throw new KookConnectionError("identity");
       if (bot.selfId !== account)
         throw new ChannelAuthError("KOOK Bot ID does not match this token.");
       return true;
