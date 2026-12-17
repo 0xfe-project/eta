@@ -1,4 +1,12 @@
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+} from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 
@@ -125,6 +133,134 @@ export function cargoLockVersionsOf(
   }
   flush();
   return versions;
+}
+
+/** Default shared `sccache` directory across local eta git worktrees. */
+export function defaultSccacheDir(homeDir = homedir()): string {
+  return join(homeDir, ".cache", "eta-sccache");
+}
+
+interface DetectLlvmArOptions {
+  which?: (bin: string) => string | null;
+  listDir?: (dir: string) => string[];
+  isExecutable?: (path: string) => boolean;
+}
+
+function defaultWhich(bin: string): string | null {
+  return typeof Bun !== "undefined" ? Bun.which(bin) : null;
+}
+
+function defaultListDir(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+function defaultIsExecutable(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Finds `llvm-ar` on Linux for `wasm32-unknown-unknown` builds, checking `PATH`
+ * first and falling back to versioned LLVM directories (`/usr/lib/llvm-*` and
+ * `/usr/bin/llvm-ar-*`) ordered highest version first.
+ */
+export function detectLinuxLlvmAr(
+  options: DetectLlvmArOptions = {},
+): string | undefined {
+  const which = options.which ?? defaultWhich;
+  const listDir = options.listDir ?? defaultListDir;
+  const isExecutable = options.isExecutable ?? defaultIsExecutable;
+
+  const fromPath = which("llvm-ar");
+  if (fromPath) return fromPath;
+
+  const llvmDirs = listDir("/usr/lib")
+    .map((name) => {
+      const match = /^llvm-(\d+)$/.exec(name);
+      return match ? { name, version: Number(match[1]) } : null;
+    })
+    .filter(
+      (entry): entry is { name: string; version: number } => entry !== null,
+    )
+    .sort((a, b) => b.version - a.version);
+
+  for (const { name } of llvmDirs) {
+    const candidate = `/usr/lib/${name}/bin/llvm-ar`;
+    if (isExecutable(candidate)) return candidate;
+  }
+
+  const versionedBins = listDir("/usr/bin")
+    .map((name) => {
+      const match = /^llvm-ar-(\d+)$/.exec(name);
+      return match ? { name, version: Number(match[1]) } : null;
+    })
+    .filter(
+      (entry): entry is { name: string; version: number } => entry !== null,
+    )
+    .sort((a, b) => b.version - a.version);
+
+  for (const { name } of versionedBins) {
+    const candidate = `/usr/bin/${name}`;
+    if (isExecutable(candidate)) return candidate;
+  }
+
+  return undefined;
+}
+
+interface ResolveNshClientEnvOptions extends DetectLlvmArOptions {
+  env?: NodeJS.ProcessEnv;
+  target?: string;
+  platform?: NodeJS.Platform;
+  homeDir?: string;
+}
+
+/**
+ * Resolves the child environment for spawning `nsh` commands, wiring local
+ * `sccache` defaults across git worktrees outside CI and auto-detecting
+ * `llvm-ar` for Linux web targets when unset.
+ */
+export function resolveNshClientEnv(
+  options: ResolveNshClientEnvOptions = {},
+): NodeJS.ProcessEnv {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const homeDir = options.homeDir ?? homedir();
+  const which = options.which ?? defaultWhich;
+  const next: NodeJS.ProcessEnv = { ...env };
+
+  if (!isCiEnvironment(env)) {
+    if (env.RUSTC_WRAPPER === undefined && which("sccache")) {
+      next.RUSTC_WRAPPER = "sccache";
+      if (!env.SCCACHE_DIR?.trim()) {
+        next.SCCACHE_DIR = defaultSccacheDir(homeDir);
+      }
+    }
+  }
+
+  if (
+    platform === "linux" &&
+    options.target === "web" &&
+    !env.AR_wasm32_unknown_unknown?.trim()
+  ) {
+    const llvmAr = detectLinuxLlvmAr({
+      which,
+      listDir: options.listDir,
+      isExecutable: options.isExecutable,
+    });
+    if (llvmAr) {
+      next.AR_wasm32_unknown_unknown = llvmAr;
+    }
+  }
+
+  return next;
 }
 
 /** Ensures Cargo did not resolve multiple copies of critical HarmonyOS crates. */
