@@ -13,9 +13,12 @@ import {
   assertUniqueHarmonyosCargoCrates,
   cargoLockVersionsOf,
   defaultClientTestJobs,
+  defaultSccacheDir,
+  detectLinuxLlvmAr,
   HARMONYOS_RUNNER_LOCK_FILE,
   isCiEnvironment,
   resolveNshClientArgs,
+  resolveNshClientEnv,
   seedHarmonyosRunnerCargoLock,
 } from "../nsh-client-args";
 
@@ -149,12 +152,20 @@ describe("nsh-client argument resolution", () => {
       ),
     ) as {
       tasks: {
-        typecheck: { inputs?: string[] };
+        typecheck: { inputs?: string[]; passThroughEnv?: string[] };
         test: { inputs?: string[]; passThroughEnv?: string[] };
       };
     };
 
-    expect(turbo.tasks.test.passThroughEnv).toContain("CI");
+    for (const envKey of [
+      "CI",
+      "RUSTC_WRAPPER",
+      "SCCACHE_*",
+      "AR_wasm32_unknown_unknown",
+    ]) {
+      expect(turbo.tasks.typecheck.passThroughEnv).toContain(envKey);
+      expect(turbo.tasks.test.passThroughEnv).toContain(envKey);
+    }
     expect(turbo.tasks.typecheck.inputs).toContain("$TURBO_ROOT$/.nsh_version");
     expect(turbo.tasks.typecheck.inputs).toContain(
       "$TURBO_ROOT$/scripts/nsh-client-args.ts",
@@ -163,6 +174,137 @@ describe("nsh-client argument resolution", () => {
     expect(turbo.tasks.test.inputs).toContain(
       "$TURBO_ROOT$/scripts/nsh-client-args.ts",
     );
+  });
+});
+
+describe("nsh-client environment resolution", () => {
+  it("auto-wires local sccache and default SCCACHE_DIR when CI is unset", () => {
+    const env = resolveNshClientEnv({
+      env: {},
+      platform: "darwin",
+      homeDir: "/home/tester",
+      which: (bin) => (bin === "sccache" ? "/usr/local/bin/sccache" : null),
+    });
+    expect(env.RUSTC_WRAPPER).toBe("sccache");
+    expect(env.SCCACHE_DIR).toBe(defaultSccacheDir("/home/tester"));
+  });
+
+  it("preserves explicit SCCACHE_DIR, RUSTC_WRAPPER custom/opt-out, and missing sccache", () => {
+    const explicitDir = resolveNshClientEnv({
+      env: { SCCACHE_DIR: "/custom/sccache" },
+      platform: "darwin",
+      which: (bin) => (bin === "sccache" ? "/usr/local/bin/sccache" : null),
+    });
+    expect(explicitDir.RUSTC_WRAPPER).toBe("sccache");
+    expect(explicitDir.SCCACHE_DIR).toBe("/custom/sccache");
+
+    const optOut = resolveNshClientEnv({
+      env: { RUSTC_WRAPPER: "" },
+      platform: "darwin",
+      which: (bin) => (bin === "sccache" ? "/usr/local/bin/sccache" : null),
+    });
+    expect(optOut.RUSTC_WRAPPER).toBe("");
+    expect(optOut.SCCACHE_DIR).toBeUndefined();
+
+    const customWrapper = resolveNshClientEnv({
+      env: { RUSTC_WRAPPER: "/opt/bin/custom-wrapper" },
+      platform: "darwin",
+      which: (bin) => (bin === "sccache" ? "/usr/local/bin/sccache" : null),
+    });
+    expect(customWrapper.RUSTC_WRAPPER).toBe("/opt/bin/custom-wrapper");
+    expect(customWrapper.SCCACHE_DIR).toBeUndefined();
+
+    const missing = resolveNshClientEnv({
+      env: {},
+      platform: "darwin",
+      which: () => null,
+    });
+    expect(missing.RUSTC_WRAPPER).toBeUndefined();
+    expect(missing.SCCACHE_DIR).toBeUndefined();
+  });
+
+  it("leaves RUSTC_WRAPPER and SCCACHE_DIR untouched in CI", () => {
+    for (const env of [{ CI: "1" }, { CI: "true" }]) {
+      const resolved = resolveNshClientEnv({
+        env,
+        platform: "linux",
+        which: (bin) => (bin === "sccache" ? "/usr/bin/sccache" : null),
+      });
+      expect(resolved.RUSTC_WRAPPER).toBeUndefined();
+      expect(resolved.SCCACHE_DIR).toBeUndefined();
+    }
+  });
+
+  it("detects llvm-ar on PATH first, then highest versioned /usr/lib or /usr/bin candidate", () => {
+    expect(
+      detectLinuxLlvmAr({
+        which: (bin) => (bin === "llvm-ar" ? "/usr/local/bin/llvm-ar" : null),
+        listDir: () => ["llvm-20"],
+        isExecutable: () => true,
+      }),
+    ).toBe("/usr/local/bin/llvm-ar");
+
+    expect(
+      detectLinuxLlvmAr({
+        which: () => null,
+        listDir: (dir) =>
+          dir === "/usr/lib" ? ["llvm-14", "llvm-20", "llvm-18"] : [],
+        isExecutable: (path) =>
+          path === "/usr/lib/llvm-18/bin/llvm-ar" ||
+          path === "/usr/lib/llvm-20/bin/llvm-ar",
+      }),
+    ).toBe("/usr/lib/llvm-20/bin/llvm-ar");
+
+    expect(
+      detectLinuxLlvmAr({
+        which: () => null,
+        listDir: (dir) =>
+          dir === "/usr/bin" ? ["llvm-ar-15", "llvm-ar-19", "other"] : [],
+        isExecutable: (path) => path === "/usr/bin/llvm-ar-19",
+      }),
+    ).toBe("/usr/bin/llvm-ar-19");
+
+    expect(
+      detectLinuxLlvmAr({
+        which: () => null,
+        listDir: () => [],
+        isExecutable: () => false,
+      }),
+    ).toBeUndefined();
+  });
+
+  it("wires AR_wasm32_unknown_unknown only for Linux web builds when unset", () => {
+    const linuxWeb = resolveNshClientEnv({
+      env: {},
+      platform: "linux",
+      target: "web",
+      which: (bin) => (bin === "llvm-ar" ? "/usr/bin/llvm-ar" : null),
+    });
+    expect(linuxWeb.AR_wasm32_unknown_unknown).toBe("/usr/bin/llvm-ar");
+
+    const explicitAr = resolveNshClientEnv({
+      env: { AR_wasm32_unknown_unknown: "/custom/llvm-ar" },
+      platform: "linux",
+      target: "web",
+      which: (bin) => (bin === "llvm-ar" ? "/usr/bin/llvm-ar" : null),
+    });
+    expect(explicitAr.AR_wasm32_unknown_unknown).toBe("/custom/llvm-ar");
+
+    const linuxDesktop = resolveNshClientEnv({
+      env: {},
+      platform: "linux",
+      target: "linux",
+      which: (bin) => (bin === "llvm-ar" ? "/usr/bin/llvm-ar" : null),
+    });
+    expect(linuxDesktop.AR_wasm32_unknown_unknown).toBeUndefined();
+
+    const macWeb = resolveNshClientEnv({
+      env: {},
+      platform: "darwin",
+      target: "web",
+      which: (bin) => (bin === "llvm-ar" ? "/usr/bin/llvm-ar" : null),
+    });
+    expect(macWeb.AR_wasm32_unknown_unknown).toBeUndefined();
   });
 });
 
