@@ -1,0 +1,1567 @@
+import type { ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import process from "node:process";
+import { parseArgs } from "node:util";
+
+type ThemeMode = "light" | "dark";
+type UiMode = "legacy" | "next";
+type SeedPreset = "none" | "basic" | "rich";
+
+interface ViewportSpec {
+  width: number;
+  height: number;
+  label: string;
+}
+
+interface ShotSpec {
+  name: string;
+  route: string;
+  viewport: ViewportSpec;
+  theme: ThemeMode;
+  ui: UiMode;
+}
+
+interface CliConfig {
+  webDir: string;
+  outDir: string;
+  shots: ShotSpec[];
+  scale: number;
+  seed: SeedPreset;
+  ui: UiMode;
+  html: boolean;
+  title: string;
+  fullPage: boolean;
+  waitMs: number;
+  port: number;
+  timeoutMs: number;
+  keepHome: boolean;
+}
+
+interface SeedSummary {
+  projectId?: string;
+  conversationId?: string;
+  agentIds: string[];
+  taskIds: string[];
+  routineId?: string;
+}
+
+interface CapturedShot {
+  index: number;
+  file: string;
+  name: string;
+  route: string;
+  url: string;
+  width: number;
+  height: number;
+  scale: number;
+  theme: ThemeMode;
+  ui: UiMode;
+  bytes: number;
+}
+
+interface PlaywrightPage {
+  goto: (
+    url: string,
+    options?: { waitUntil?: "load" | "domcontentloaded"; timeout?: number },
+  ) => Promise<unknown>;
+  setViewportSize: (size: { width: number; height: number }) => Promise<void>;
+  emulateMedia: (options: {
+    colorScheme?: "light" | "dark";
+    reducedMotion?: "reduce" | "no-preference";
+  }) => Promise<void>;
+  waitForFunction: (
+    fn: string | (() => boolean),
+    arg?: unknown,
+    options?: { timeout?: number },
+  ) => Promise<unknown>;
+  waitForTimeout: (ms: number) => Promise<void>;
+  screenshot: (options: {
+    path: string;
+    fullPage?: boolean;
+  }) => Promise<Uint8Array>;
+  evaluate: <R = unknown>(
+    fn: string | ((arg: never) => R),
+    arg?: unknown,
+  ) => Promise<R>;
+  locator: (selector: string) => {
+    first: () => {
+      isVisible: (options?: { timeout?: number }) => Promise<boolean>;
+      click: (options?: { timeout?: number }) => Promise<void>;
+    };
+  };
+}
+
+interface PlaywrightContext {
+  addInitScript: (
+    fn: (entries: Record<string, string>) => void,
+    arg: Record<string, string>,
+  ) => Promise<void>;
+  newPage: () => Promise<PlaywrightPage>;
+  close: () => Promise<void>;
+}
+
+interface PlaywrightBrowser {
+  newContext: (options: {
+    viewport: { width: number; height: number };
+    deviceScaleFactor: number;
+    colorScheme: ThemeMode;
+    reducedMotion: "reduce";
+    locale: string;
+  }) => Promise<PlaywrightContext>;
+  close: () => Promise<void>;
+}
+
+interface PlaywrightChromium {
+  launch: (options?: {
+    headless?: boolean;
+    executablePath?: string;
+    args?: string[];
+  }) => Promise<PlaywrightBrowser>;
+}
+
+interface PlaywrightLike {
+  chromium?: PlaywrightChromium;
+  default?: { chromium?: PlaywrightChromium };
+}
+
+const REPO_ROOT = resolve(import.meta.dir, "../../../..");
+const DEFAULT_WEB_DIR = resolve(REPO_ROOT, "apps/client/dist/Eta");
+const HOST_ENTRY = resolve(REPO_ROOT, "apps/eta/src/main.ts");
+
+const VIEWPORT_PRESETS: Record<string, ViewportSpec> = {
+  desktop: { width: 1280, height: 800, label: "1280x800" },
+  wide: { width: 1440, height: 900, label: "1440x900" },
+  tablet: { width: 1024, height: 768, label: "1024x768" },
+  phone: { width: 390, height: 844, label: "390x844" },
+};
+
+const KNOWN_ROUTES = new Set([
+  "chat",
+  "tasks",
+  "routines",
+  "plugins",
+  "market",
+  "usage",
+  "settings",
+  "captain",
+  "pending",
+  "more",
+  "onboard",
+]);
+
+const ONBOARDING_STORAGE_KEY = "eta.onboarding.steps";
+const ONBOARDING_STORAGE_VALUE = JSON.stringify([
+  "appearance",
+  "model",
+  "agents",
+]);
+const UI_VERSION_STORAGE_KEY = "eta.appearance.uiVersion";
+
+function logInfo(message: string): void {
+  process.stdout.write(`${message}\n`);
+}
+
+function logError(message: string): void {
+  process.stderr.write(`${message}\n`);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function usageText(): string {
+  return [
+    "Usage: bun .agents/skills/eta-screenshot/scripts/capture-ui.ts [options]",
+    "",
+    "Boot an isolated Eta host against a built web bundle, optionally seed",
+    "sample workspace data via WS RPC, capture screenshots with Playwright,",
+    "and optionally generate a single-page index.html gallery for publish_artifact.",
+    "",
+    "Options:",
+    `  --web-dir <dir>      Built web directory (default: ${DEFAULT_WEB_DIR})`,
+    "  --out <dir>          Output directory (default: /tmp/eta-shots/capture-<ts>)",
+    "  --routes <csv>       Routes to capture (default: chat)",
+    "                       Examples: chat,tasks,settings or /settings?settings=update",
+    "  --widths <csv>       Viewports (default: 1280x800)",
+    "                       Presets: desktop, wide, tablet, phone, WxH, or width",
+    "  --themes <csv>       Themes: light, dark, or light,dark (default: light,dark)",
+    "  --shots <csv>        Explicit shot list overriding --routes:",
+    "                       name:route[@WxH][@light|dark][@legacy|next]",
+    "                       Example: chat-dark:/chat@1280x800@dark,tasks-m:tasks@phone@light",
+    "  --ui <legacy|next>   Default UI shell version (default: legacy)",
+    "  --scale <number>     Device scale factor (default: 2)",
+    "  --seed <preset>      Seed preset: none | basic | rich (default: basic)",
+    "  --html               Generate self-contained <out>/index.html for publish_artifact",
+    '  --title <text>       HTML gallery title (default: "Eta UI Captures")',
+    "  --full-page          Capture full scrollable page instead of viewport",
+    "  --wait-ms <ms>       Extra settle wait after ready check (default: 400)",
+    "  --port <number>      Host port, 0 for ephemeral free port (default: 0)",
+    "  --timeout-ms <ms>    Startup & render timeout in ms (default: 30000)",
+    "  --keep-home          Keep temporary isolated HOME directory on exit",
+    "  -h, --help           Show this help message",
+    "",
+  ].join("\n");
+}
+
+function failCli(message: string): never {
+  logError(`error: ${message}\n\n${usageText()}`);
+  process.exit(1);
+}
+
+function splitCsv(raw: string): string[] {
+  return raw
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function parseViewport(raw: string): ViewportSpec {
+  const token = raw.trim().toLowerCase();
+  const preset = VIEWPORT_PRESETS[token];
+  if (preset) return preset;
+
+  const pairMatch = /^(\d+)x(\d+)$/.exec(token);
+  if (pairMatch) {
+    const width = Number(pairMatch[1]);
+    const height = Number(pairMatch[2]);
+    if (width < 200 || height < 200 || width > 4096 || height > 4096) {
+      failCli(`viewport dimensions out of range: ${raw}`);
+    }
+    return { width, height, label: `${width}x${height}` };
+  }
+
+  if (/^\d+$/.test(token)) {
+    const width = Number(token);
+    if (width < 200 || width > 4096) {
+      failCli(`viewport width out of range: ${raw}`);
+    }
+    const height =
+      width >= 1400 ? 900 : width >= 1200 ? 800 : width >= 600 ? 768 : 844;
+    return { width, height, label: `${width}x${height}` };
+  }
+
+  failCli(
+    `invalid viewport "${raw}" (expected desktop, wide, tablet, phone, WxH, or width)`,
+  );
+}
+
+function parseTheme(raw: string): ThemeMode {
+  const token = raw.trim().toLowerCase();
+  if (token === "light" || token === "dark") return token;
+  failCli(`invalid theme "${raw}" (expected light or dark)`);
+}
+
+function parseUiMode(raw: string): UiMode {
+  const token = raw.trim().toLowerCase();
+  if (token === "legacy" || token === "next") return token;
+  failCli(`invalid --ui value "${raw}" (expected legacy or next)`);
+}
+
+function parseSeedPreset(raw: string): SeedPreset {
+  const token = raw.trim().toLowerCase();
+  if (token === "none" || token === "basic" || token === "rich") return token;
+  failCli(`invalid --seed value "${raw}" (expected none, basic, or rich)`);
+}
+
+function parsePositiveNumber(raw: string, flag: string): number {
+  const value = Number(raw.trim());
+  if (!Number.isFinite(value) || value <= 0) {
+    failCli(`${flag} must be a positive number, got "${raw}"`);
+  }
+  return value;
+}
+
+function parseNonNegativeInt(raw: string, flag: string): number {
+  const value = Number(raw.trim());
+  if (!Number.isInteger(value) || value < 0) {
+    failCli(`${flag} must be a non-negative integer, got "${raw}"`);
+  }
+  return value;
+}
+
+function normalizeRoute(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "/";
+  if (trimmed.startsWith("/")) {
+    return trimmed === "/chat" ? "/" : trimmed;
+  }
+  const [head, ...rest] = trimmed.split("?");
+  const query = rest.length > 0 ? `?${rest.join("?")}` : "";
+  if (head === "chat" || head === "") return `/${query}`;
+  if (KNOWN_ROUTES.has(head)) return `/${head}${query}`;
+  return `/${trimmed}`;
+}
+
+function routeSlug(route: string): string {
+  if (route === "/" || route.startsWith("/?")) return "chat";
+  return (
+    route
+      .replace(/^\/+/, "")
+      .replace(/[^a-z0-9]+/gi, "-")
+      .replace(/^-+|-+$/g, "")
+      .toLowerCase() || "page"
+  );
+}
+
+function sanitizeSlug(name: string): string {
+  return (
+    name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "shot"
+  );
+}
+
+function buildShots(options: {
+  routesRaw?: string;
+  shotsRaw?: string;
+  widthsRaw?: string;
+  themesRaw?: string;
+  defaultUi: UiMode;
+}): ShotSpec[] {
+  const viewports = splitCsv(options.widthsRaw ?? "1280x800").map(
+    parseViewport,
+  );
+  const themes = splitCsv(options.themesRaw ?? "light,dark").map(parseTheme);
+  if (viewports.length === 0) failCli("--widths produced no viewports");
+  if (themes.length === 0) failCli("--themes produced no themes");
+
+  const result: ShotSpec[] = [];
+  if (options.shotsRaw !== undefined && options.shotsRaw.trim() !== "") {
+    for (const entry of splitCsv(options.shotsRaw)) {
+      const colonIdx = entry.indexOf(":");
+      const explicitName =
+        colonIdx > 0 ? entry.slice(0, colonIdx).trim() : undefined;
+      const specBody =
+        colonIdx > 0 ? entry.slice(colonIdx + 1).trim() : entry.trim();
+      const parts = specBody
+        .split("@")
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (parts.length === 0) failCli(`empty shot spec "${entry}"`);
+
+      const route = normalizeRoute(parts[0]!);
+      let explicitViewport: ViewportSpec | undefined;
+      let explicitTheme: ThemeMode | undefined;
+      let explicitUi: UiMode | undefined;
+
+      for (const modifier of parts.slice(1)) {
+        const lower = modifier.toLowerCase();
+        if (lower === "light" || lower === "dark") {
+          explicitTheme = lower;
+        } else if (lower === "legacy" || lower === "next") {
+          explicitUi = lower;
+        } else {
+          explicitViewport = parseViewport(modifier);
+        }
+      }
+
+      const targetViewports = explicitViewport ? [explicitViewport] : viewports;
+      const targetThemes = explicitTheme ? [explicitTheme] : themes;
+      const ui = explicitUi ?? options.defaultUi;
+      const multi = targetViewports.length * targetThemes.length > 1;
+
+      for (const viewport of targetViewports) {
+        for (const theme of targetThemes) {
+          const baseName = explicitName ?? routeSlug(route);
+          const name = multi
+            ? `${baseName}-${viewport.label}-${theme}`
+            : baseName;
+          result.push({ name, route, viewport, theme, ui });
+        }
+      }
+    }
+    return result;
+  }
+
+  const routes = splitCsv(options.routesRaw ?? "chat").map(normalizeRoute);
+  if (routes.length === 0) failCli("--routes produced no routes");
+  for (const route of routes) {
+    for (const viewport of viewports) {
+      for (const theme of themes) {
+        result.push({
+          name: `${routeSlug(route)}-${viewport.label}-${theme}`,
+          route,
+          viewport,
+          theme,
+          ui: options.defaultUi,
+        });
+      }
+    }
+  }
+  return result;
+}
+
+function defaultOutDir(): string {
+  const stamp = new Date()
+    .toISOString()
+    .replace(/[:.]/g, "-")
+    .replace("T", "_")
+    .slice(0, 19);
+  return `/tmp/eta-shots/capture-${stamp}`;
+}
+
+function parseCli(argv: string[]): CliConfig {
+  let values: {
+    "web-dir"?: string;
+    out?: string;
+    routes?: string;
+    widths?: string;
+    themes?: string;
+    shots?: string;
+    ui?: string;
+    scale?: string;
+    seed?: string;
+    html?: boolean;
+    title?: string;
+    "full-page"?: boolean;
+    "wait-ms"?: string;
+    port?: string;
+    "timeout-ms"?: string;
+    "keep-home"?: boolean;
+    help?: boolean;
+  };
+  try {
+    ({ values } = parseArgs({
+      args: argv,
+      strict: true,
+      allowPositionals: false,
+      options: {
+        "web-dir": { type: "string" },
+        out: { type: "string" },
+        routes: { type: "string" },
+        widths: { type: "string" },
+        themes: { type: "string" },
+        shots: { type: "string" },
+        ui: { type: "string" },
+        scale: { type: "string" },
+        seed: { type: "string" },
+        html: { type: "boolean", default: false },
+        title: { type: "string" },
+        "full-page": { type: "boolean", default: false },
+        "wait-ms": { type: "string" },
+        port: { type: "string" },
+        "timeout-ms": { type: "string" },
+        "keep-home": { type: "boolean", default: false },
+        help: { type: "boolean", short: "h", default: false },
+      },
+    }));
+  } catch (error) {
+    failCli(errorMessage(error));
+  }
+
+  if (values.help) {
+    process.stdout.write(usageText());
+    process.exit(0);
+  }
+
+  const webDir = resolve(values["web-dir"]?.trim() || DEFAULT_WEB_DIR);
+  const indexPath = join(webDir, "index.html");
+  if (!existsSync(indexPath)) {
+    failCli(
+      [
+        `built web bundle not found at ${indexPath}`,
+        "Build it first using warm caches:",
+        '  eval "$(nshvm env)" && nshvm use && export NSH_HOME="${NSH_HOME:-$HOME/.nsh}"',
+        '  AR_BIN="$(command -v llvm-ar || { ls /usr/bin/llvm-ar-[0-9]* /usr/lib/llvm-*/bin/llvm-ar 2>/dev/null || true; } | sort -V | tail -n1)"',
+        '  RUSTC_WRAPPER="$(command -v sccache || true)" AR_wasm32_unknown_unknown="$AR_BIN" bun run --cwd apps/client package:web',
+      ].join("\n"),
+    );
+  }
+
+  const outDir = resolve(values.out?.trim() || defaultOutDir());
+  const ui = parseUiMode(values.ui ?? "legacy");
+  const seed = parseSeedPreset(values.seed ?? "basic");
+  const scale =
+    values.scale !== undefined
+      ? parsePositiveNumber(values.scale, "--scale")
+      : 2;
+  if (scale > 4) failCli(`--scale must be <= 4, got ${scale}`);
+  const waitMs =
+    values["wait-ms"] !== undefined
+      ? parseNonNegativeInt(values["wait-ms"], "--wait-ms")
+      : 400;
+  const port =
+    values.port !== undefined ? parseNonNegativeInt(values.port, "--port") : 0;
+  if (port > 65_535) failCli(`--port must be <= 65535, got ${port}`);
+  const timeoutMs =
+    values["timeout-ms"] !== undefined
+      ? parsePositiveNumber(values["timeout-ms"], "--timeout-ms")
+      : 30_000;
+
+  const shots = buildShots({
+    routesRaw: values.routes,
+    shotsRaw: values.shots,
+    widthsRaw: values.widths,
+    themesRaw: values.themes,
+    defaultUi: ui,
+  });
+
+  return {
+    webDir,
+    outDir,
+    shots,
+    scale,
+    seed,
+    ui,
+    html: values.html ?? false,
+    title: values.title?.trim() || "Eta UI Captures",
+    fullPage: values["full-page"] ?? false,
+    waitMs,
+    port,
+    timeoutMs,
+    keepHome: values["keep-home"] ?? false,
+  };
+}
+
+function listPlaywrightModuleCandidates(): string[] {
+  const candidates: string[] = [];
+  const envOverride = process.env.PLAYWRIGHT_MODULE?.trim();
+  if (envOverride) candidates.push(resolve(envOverride));
+
+  candidates.push("playwright-core", "playwright");
+
+  const home = homedir();
+  const bunCacheDir = join(home, ".bun", "install", "cache");
+  if (existsSync(bunCacheDir)) {
+    const cached = readdirSync(bunCacheDir)
+      .filter((entry) => entry.startsWith("playwright-core"))
+      .sort()
+      .reverse();
+    for (const entry of cached) {
+      const idx = join(bunCacheDir, entry, "index.js");
+      if (existsSync(idx)) candidates.push(idx);
+    }
+  }
+
+  const npxDir = join(home, ".npm", "_npx");
+  if (existsSync(npxDir)) {
+    for (const entry of readdirSync(npxDir)) {
+      const idx = join(
+        npxDir,
+        entry,
+        "node_modules",
+        "playwright-core",
+        "index.js",
+      );
+      if (existsSync(idx)) candidates.push(idx);
+    }
+  }
+
+  const sysTmp = tmpdir();
+  if (existsSync(sysTmp)) {
+    for (const entry of readdirSync(sysTmp)) {
+      if (!entry.startsWith("bunx-") || !entry.includes("playwright")) continue;
+      const idx = join(
+        sysTmp,
+        entry,
+        "node_modules",
+        "playwright-core",
+        "index.js",
+      );
+      if (existsSync(idx)) candidates.push(idx);
+    }
+  }
+
+  return [...new Set(candidates)];
+}
+
+async function loadChromium(): Promise<PlaywrightChromium> {
+  const errors: string[] = [];
+  for (const specifier of listPlaywrightModuleCandidates()) {
+    try {
+      const loaded = (await import(specifier)) as PlaywrightLike;
+      const chromium = loaded.chromium ?? loaded.default?.chromium;
+      if (chromium) return chromium;
+    } catch (error) {
+      errors.push(`${specifier}: ${errorMessage(error)}`);
+    }
+  }
+  throw new Error(
+    [
+      "could not load playwright-core or playwright.",
+      "Run via `bunx -p playwright-core bun .agents/skills/eta-screenshot/scripts/capture-ui.ts ...` or set PLAYWRIGHT_MODULE.",
+      `Tried: ${errors.slice(0, 4).join("; ")}`,
+    ].join("\n"),
+  );
+}
+
+function findChromiumExecutable(): string | undefined {
+  const explicit = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?.trim();
+  if (explicit && existsSync(explicit)) return explicit;
+
+  const browserRoots = [
+    process.env.PLAYWRIGHT_BROWSERS_PATH?.trim(),
+    join(homedir(), ".cache", "ms-playwright"),
+    join(homedir(), "Library", "Caches", "ms-playwright"),
+  ].filter((item): item is string => Boolean(item && existsSync(item)));
+
+  const hits: { path: string; mtimeMs: number }[] = [];
+  for (const root of browserRoots) {
+    for (const entry of readdirSync(root)) {
+      if (
+        !entry.startsWith("chromium-") &&
+        !entry.startsWith("chromium_headless_shell-")
+      ) {
+        continue;
+      }
+      const dir = join(root, entry);
+      const candidates = [
+        join(dir, "chrome-linux64", "chrome"),
+        join(dir, "chrome-linux", "chrome"),
+        join(dir, "chrome-headless-shell-linux64", "chrome-headless-shell"),
+        join(dir, "chrome-headless-shell-linux", "chrome-headless-shell"),
+        join(
+          dir,
+          "chrome-mac-arm64",
+          "Google Chrome for Testing.app",
+          "Contents",
+          "MacOS",
+          "Google Chrome for Testing",
+        ),
+        join(
+          dir,
+          "chrome-mac",
+          "Chromium.app",
+          "Contents",
+          "MacOS",
+          "Chromium",
+        ),
+      ];
+      for (const candidate of candidates) {
+        if (existsSync(candidate)) {
+          hits.push({ path: candidate, mtimeMs: statSync(candidate).mtimeMs });
+        }
+      }
+    }
+  }
+
+  hits.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  if (hits.length > 0) return hits[0]!.path;
+
+  const systemBins = [
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/usr/bin/google-chrome",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  ];
+  return systemBins.find((bin) => existsSync(bin));
+}
+
+async function launchChromium(
+  chromium: PlaywrightChromium,
+): Promise<PlaywrightBrowser> {
+  const launchArgs = [
+    "--no-sandbox",
+    "--disable-dev-shm-usage",
+    "--disable-gpu-sandbox",
+  ];
+  try {
+    return await chromium.launch({ headless: true, args: launchArgs });
+  } catch (initialError) {
+    const fallbackExecutable = findChromiumExecutable();
+    if (!fallbackExecutable) throw initialError;
+    return await chromium.launch({
+      headless: true,
+      executablePath: fallbackExecutable,
+      args: launchArgs,
+    });
+  }
+}
+
+async function startIsolatedHost(options: {
+  shotHome: string;
+  nshHome: string;
+  port: number;
+  webDir: string;
+  timeoutMs: number;
+}): Promise<{ child: ChildProcess; port: number; stderrLines: string[] }> {
+  const child = spawn(
+    "bun",
+    [
+      HOST_ENTRY,
+      "--port",
+      String(options.port),
+      "--host",
+      "127.0.0.1",
+      "--web-dir",
+      options.webDir,
+      "--no-llm",
+      "--no-web",
+    ],
+    {
+      cwd: REPO_ROOT,
+      env: {
+        ...process.env,
+        HOME: options.shotHome,
+        NSH_HOME: options.nshHome,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+
+  const stderrLines: string[] = [];
+  const stdoutDecoder = new TextDecoder();
+  const stderrDecoder = new TextDecoder();
+  let stdoutBuf = "";
+  let stderrBuf = "";
+  let resolvedPort: number | undefined;
+  let exitInfo: string | undefined;
+
+  child.stdout?.on("data", (chunk: Uint8Array) => {
+    stdoutBuf += stdoutDecoder.decode(chunk, { stream: true });
+    const lines = stdoutBuf.split(/\r?\n/);
+    stdoutBuf = lines.pop() ?? "";
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("{")) continue;
+      try {
+        const parsed = JSON.parse(trimmed) as { port?: unknown };
+        if (typeof parsed.port === "number" && parsed.port > 0) {
+          resolvedPort = parsed.port;
+        }
+      } catch {
+        // Ignore non-JSON log lines.
+      }
+    }
+  });
+
+  child.stderr?.on("data", (chunk: Uint8Array) => {
+    stderrBuf += stderrDecoder.decode(chunk, { stream: true });
+    const lines = stderrBuf.split(/\r?\n/);
+    stderrBuf = lines.pop() ?? "";
+    for (const line of lines) {
+      if (line.trim()) {
+        stderrLines.push(line);
+        if (stderrLines.length > 60) stderrLines.shift();
+      }
+    }
+  });
+
+  child.once("exit", (code, signal) => {
+    exitInfo = `code=${code ?? "null"} signal=${signal ?? "null"}`;
+  });
+
+  const deadline = Date.now() + options.timeoutMs;
+  while (Date.now() < deadline) {
+    if (exitInfo !== undefined) {
+      throw new Error(
+        `isolated host exited early (${exitInfo}):\n${stderrLines.join("\n")}`,
+      );
+    }
+    if (resolvedPort !== undefined) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${resolvedPort}/up`, {
+          signal: AbortSignal.timeout(2_000),
+        });
+        if (res.ok) {
+          return { child, port: resolvedPort, stderrLines };
+        }
+      } catch {
+        // Host listener still warming up.
+      }
+    }
+    await Bun.sleep(50);
+  }
+
+  throw new Error(
+    `timed out waiting for isolated host on /up:\n${stderrLines.join("\n")}`,
+  );
+}
+
+async function stopChildProcess(
+  child: ChildProcess | undefined,
+): Promise<void> {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise<void>((resolveStop) => {
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // Process already exited.
+      }
+      resolveStop();
+    }, 3_000);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolveStop();
+    });
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      clearTimeout(timer);
+      resolveStop();
+    }
+  });
+}
+
+interface WireRpcClient {
+  call: <T = unknown>(
+    target: string,
+    action: string,
+    args?: unknown,
+  ) => Promise<T>;
+  close: () => void;
+}
+
+async function connectWireRpc(
+  port: number,
+  timeoutMs: number,
+): Promise<WireRpcClient> {
+  const url = `ws://127.0.0.1:${port}/ws`;
+  const socket = new WebSocket(url);
+  const pending = new Map<
+    string,
+    { resolve: (value: unknown) => void; reject: (err: Error) => void }
+  >();
+  let nextId = 1;
+  let helloReceived = false;
+
+  await new Promise<void>((resolveHello, rejectHello) => {
+    const timer = setTimeout(() => {
+      rejectHello(new Error(`timed out waiting for WS hello at ${url}`));
+    }, timeoutMs);
+
+    socket.addEventListener("error", () => {
+      clearTimeout(timer);
+      rejectHello(new Error(`WS connection failed at ${url}`));
+    });
+
+    socket.addEventListener("message", (event) => {
+      let frame: {
+        type?: string;
+        requestId?: string;
+        ok?: boolean;
+        result?: unknown;
+        error?: string;
+      };
+      try {
+        frame = JSON.parse(String(event.data)) as typeof frame;
+      } catch {
+        return;
+      }
+      if (frame.type === "hello" && !helloReceived) {
+        helloReceived = true;
+        clearTimeout(timer);
+        resolveHello();
+        return;
+      }
+      if (frame.type === "reply" && typeof frame.requestId === "string") {
+        const waiter = pending.get(frame.requestId);
+        if (!waiter) return;
+        pending.delete(frame.requestId);
+        if (frame.ok) waiter.resolve(frame.result);
+        else waiter.reject(new Error(frame.error ?? "wire call failed"));
+      }
+    });
+  });
+
+  return {
+    call<T = unknown>(
+      target: string,
+      action: string,
+      args?: unknown,
+    ): Promise<T> {
+      const requestId = `shot-${nextId++}`;
+      const frame = {
+        op: "call",
+        target,
+        action,
+        ...(args === undefined ? {} : { args }),
+        requestId,
+      };
+      return new Promise<T>((resolveCall, rejectCall) => {
+        const timer = setTimeout(() => {
+          pending.delete(requestId);
+          rejectCall(new Error(`wire call timeout: ${target}.${action}`));
+        }, timeoutMs);
+        pending.set(requestId, {
+          resolve: (value) => {
+            clearTimeout(timer);
+            resolveCall(value as T);
+          },
+          reject: (err) => {
+            clearTimeout(timer);
+            rejectCall(err);
+          },
+        });
+        socket.send(JSON.stringify(frame));
+      });
+    },
+    close() {
+      for (const [id, waiter] of pending) {
+        waiter.reject(new Error(`wire closed before reply to ${id}`));
+      }
+      pending.clear();
+      socket.close();
+    },
+  };
+}
+
+async function seedHostData(
+  wire: WireRpcClient,
+  shotHome: string,
+  preset: SeedPreset,
+): Promise<SeedSummary> {
+  const summary: SeedSummary = { agentIds: [], taskIds: [] };
+  if (preset === "none") return summary;
+
+  const demoProjectPath = join(shotHome, "workspace", "demo-project");
+  mkdirSync(demoProjectPath, { recursive: true });
+  const { project } = await wire.call<{ project: { id: string } }>(
+    "projects",
+    "create",
+    { path: demoProjectPath, name: "demo-project" },
+  );
+  summary.projectId = project.id;
+
+  const { agent: ada } = await wire.call<{ agent: { id: string } }>(
+    "agents",
+    "create",
+    {
+      name: "Ada",
+      model: "demo:claude-sonnet",
+      instructions: "Frontend and design systems engineer.",
+    },
+  );
+  const { agent: lin } = await wire.call<{ agent: { id: string } }>(
+    "agents",
+    "create",
+    {
+      name: "Lin",
+      model: "demo:gpt-5",
+      instructions: "Backend and protocol reviewer.",
+    },
+  );
+  summary.agentIds.push(ada.id, lin.id);
+
+  const { conversation } = await wire.call<{ conversation: { id: string } }>(
+    "conversations",
+    "create",
+    {
+      projectId: project.id,
+      agentIds: [ada.id, lin.id],
+      stewardId: null,
+      name: "Design Review",
+    },
+  );
+  summary.conversationId = conversation.id;
+
+  const sampleMessages = [
+    "Review the Pure Graphite surface contrast and compact spacing across desktop and phone viewports.",
+    [
+      "Checklist for this capture:",
+      "- Desktop (`1280x800`) and Phone (`390x844`) layouts",
+      "- Light and dark `prefers-color-scheme` themes",
+      "- No onboarding modal blocking the main workspace",
+    ].join("\n"),
+    "All visual tokens verified against `apps/client/src/shared/theme.ts`.",
+  ];
+  for (const text of sampleMessages) {
+    await wire.call("conversations", "send", {
+      conversationId: conversation.id,
+      text,
+      mentions: [],
+      mode: "queue",
+    });
+  }
+
+  if (preset === "rich") {
+    const { tasks } = await wire.call<{ tasks: Array<{ id: string }> }>(
+      "tasks",
+      "create",
+      {
+        conversationId: conversation.id,
+        status: "backlog",
+        workspace: "local",
+        tasks: [
+          {
+            title: "Audit responsive member grid breakpoints",
+            description:
+              "Confirm equal-width cards on desktop and compact rows on mobile.",
+            assignee: ada.id,
+          },
+          {
+            title: "Smoke-test capture-ui.ts CLI presets",
+            description:
+              "Verify WS seeding, theme switching, and HTML gallery output.",
+            assignee: lin.id,
+          },
+          {
+            title: "Verify Pure Graphite contrast tokens",
+            description:
+              "Check AA contrast ratios in light and dark appearance modes.",
+            assignee: ada.id,
+          },
+        ],
+      },
+    );
+    summary.taskIds = tasks.map((t) => t.id);
+    if (summary.taskIds[1]) {
+      await wire.call("tasks", "update", {
+        taskId: summary.taskIds[1],
+        status: "in_review",
+      });
+    }
+    if (summary.taskIds[2]) {
+      await wire.call("tasks", "update", {
+        taskId: summary.taskIds[2],
+        status: "done",
+      });
+    }
+
+    const { routine } = await wire.call<{ routine: { id: string } }>(
+      "routines",
+      "create",
+      {
+        name: "Daily UI Triage",
+        brief: "Summarize visual diffs and pending client checks.",
+        schedule: { kind: "daily", time: "09:00" },
+        timezone: "UTC",
+        enabled: true,
+      },
+    );
+    summary.routineId = routine.id;
+  }
+
+  return summary;
+}
+
+function resolveTargetUrl(
+  port: number,
+  route: string,
+  conversationId?: string,
+): string {
+  const base = `http://127.0.0.1:${port}`;
+  const url = new URL(route, base);
+  if (
+    conversationId &&
+    url.pathname === "/" &&
+    !url.searchParams.has("conversation")
+  ) {
+    url.searchParams.set("conversation", conversationId);
+  }
+  return url.href;
+}
+
+function storageInitEntries(ui: UiMode): Record<string, string> {
+  const base: Record<string, string> = {
+    [ONBOARDING_STORAGE_KEY]: ONBOARDING_STORAGE_VALUE,
+    [UI_VERSION_STORAGE_KEY]: ui,
+  };
+  // Pre-seed both unprefixed and confirmed nsh web appId storage prefix.
+  const entries: Record<string, string> = {};
+  for (const prefix of ["", "nsh:dev.eta.client:"]) {
+    for (const [k, v] of Object.entries(base)) {
+      entries[`${prefix}${k}`] = v;
+    }
+  }
+  return entries;
+}
+
+async function dismissOnboardingIfOpen(page: PlaywrightPage): Promise<void> {
+  const skipLabels = ["Skip for now", "Skip", "Get started", "Close"];
+  for (const label of skipLabels) {
+    try {
+      const btn = page.locator(`button:has-text("${label}")`).first();
+      if (await btn.isVisible({ timeout: 250 })) {
+        await btn.click({ timeout: 1_000 });
+        await page.waitForTimeout(250);
+        return;
+      }
+    } catch {
+      // No matching onboarding control visible.
+    }
+  }
+}
+
+async function waitForAppReady(
+  page: PlaywrightPage,
+  timeoutMs: number,
+  waitMs: number,
+  expectedText?: string,
+): Promise<void> {
+  await page.waitForFunction(
+    `(() => {
+      const app = document.getElementById("app");
+      if (!app || app.classList.contains("nsh-hidden")) return false;
+      const status = document.getElementById("status");
+      if (status && !status.hidden) return false;
+      const text = (document.body?.innerText ?? "").trim();
+      if (text.length < 20) return false;
+      if (/^(Loading|Connecting to host)\\.{0,3}$/i.test(text)) return false;
+      if (text.includes("Loading artifacts")) return false;
+      return true;
+    })()`,
+    undefined,
+    { timeout: timeoutMs },
+  );
+  if (expectedText) {
+    try {
+      await page.waitForFunction(
+        `(document.body?.innerText ?? "").includes(${JSON.stringify(expectedText)})`,
+        undefined,
+        { timeout: Math.min(timeoutMs, 6_000) },
+      );
+    } catch {
+      // Proceed cleanly even if the route layout omits the seeded text.
+    }
+  }
+  await page.evaluate(
+    "document.fonts ? document.fonts.ready.then(() => true) : true",
+  );
+  await page.evaluate(
+    "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+  );
+  if (waitMs > 0) await page.waitForTimeout(waitMs);
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function renderHtmlGallery(options: {
+  title: string;
+  shots: CapturedShot[];
+  seed: SeedPreset;
+  elapsedMs: number;
+}): string {
+  const routes = [...new Set(options.shots.map((shot) => shot.route))];
+  const cards = options.shots
+    .map(
+      (shot) => `
+      <figure class="card" data-route="${escapeHtml(shot.route)}" data-theme="${shot.theme}">
+        <button class="shot-btn" type="button" data-src="./${escapeHtml(shot.file)}" data-caption="${escapeHtml(shot.name)} (${shot.width}x${shot.height} ${shot.theme}, ${shot.ui})">
+          <img src="./${escapeHtml(shot.file)}" alt="${escapeHtml(shot.name)}" loading="lazy" />
+        </button>
+        <figcaption>
+          <div class="cap-top">
+            <strong>${escapeHtml(shot.name)}</strong>
+            <span class="badge">${shot.theme}</span>
+          </div>
+          <div class="cap-meta">
+            <span>${escapeHtml(shot.route)}</span>
+            <span>${shot.width}x${shot.height}@${shot.scale}x</span>
+            <span>${shot.ui}</span>
+            <span>${Math.round(shot.bytes / 1024)} KB</span>
+          </div>
+        </figcaption>
+      </figure>`,
+    )
+    .join("\n");
+
+  const routeButtons = [
+    `<button type="button" class="pill active" data-filter-route="all">All routes (${options.shots.length})</button>`,
+    ...routes.map(
+      (route) =>
+        `<button type="button" class="pill" data-filter-route="${escapeHtml(route)}">${escapeHtml(route)}</button>`,
+    ),
+  ].join("");
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(options.title)}</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --border: #dfe3ea;
+      --fg: #14171c;
+      --muted: #5d6675;
+      --accent: #2563eb;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111317;
+        --surface: #191c22;
+        --border: #2a2f3a;
+        --fg: #f0f3f7;
+        --muted: #98a2b3;
+        --accent: #60a5fa;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.45;
+      padding: 24px;
+    }
+    header {
+      max-width: 1440px;
+      margin: 0 auto 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    h1 { margin: 0; font-size: 20px; font-weight: 650; }
+    .meta { color: var(--muted); font-size: 13px; }
+    .filters {
+      max-width: 1440px;
+      margin: 0 auto 20px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .pill {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .pill.active {
+      border-color: var(--accent);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .grid {
+      max-width: 1440px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      margin: 0;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .card.hidden { display: none; }
+    .shot-btn {
+      border: 0;
+      padding: 0;
+      margin: 0;
+      background: transparent;
+      cursor: zoom-in;
+      display: block;
+      width: 100%;
+    }
+    .shot-btn img {
+      display: block;
+      width: 100%;
+      height: auto;
+      max-height: 460px;
+      object-fit: contain;
+      background: #0d0f12;
+    }
+    figcaption {
+      padding: 10px 14px;
+      border-top: 1px solid var(--border);
+    }
+    .cap-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    .badge {
+      font-size: 11px;
+      padding: 1px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .cap-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    dialog {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 0;
+      background: var(--surface);
+      color: var(--fg);
+      max-width: 94vw;
+      max-height: 92vh;
+    }
+    dialog::backdrop { background: rgba(0, 0, 0, 0.72); }
+    .dlg-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .dlg-img {
+      display: block;
+      max-width: 92vw;
+      max-height: 82vh;
+      object-fit: contain;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>${escapeHtml(options.title)}</h1>
+      <div class="meta">${options.shots.length} capture(s) · seed=${options.seed} · ${Math.round(options.elapsedMs / 100) / 10}s</div>
+    </div>
+  </header>
+  <div class="filters">
+    ${routeButtons}
+    <button type="button" class="pill active" data-filter-theme="all">All themes</button>
+    <button type="button" class="pill" data-filter-theme="light">light</button>
+    <button type="button" class="pill" data-filter-theme="dark">dark</button>
+  </div>
+  <main class="grid">
+    ${cards}
+  </main>
+  <dialog id="lightbox">
+    <div class="dlg-bar">
+      <span id="dlg-caption"></span>
+      <button type="button" class="pill" id="dlg-close">Close</button>
+    </div>
+    <img class="dlg-img" id="dlg-img" src="" alt="" />
+  </dialog>
+  <script>
+    (() => {
+      let activeRoute = "all";
+      let activeTheme = "all";
+      const cards = [...document.querySelectorAll(".card")];
+      function applyFilters() {
+        for (const card of cards) {
+          const okRoute = activeRoute === "all" || card.dataset.route === activeRoute;
+          const okTheme = activeTheme === "all" || card.dataset.theme === activeTheme;
+          card.classList.toggle("hidden", !(okRoute && okTheme));
+        }
+      }
+      for (const btn of document.querySelectorAll("[data-filter-route]")) {
+        btn.addEventListener("click", () => {
+          activeRoute = btn.dataset.filterRoute || "all";
+          for (const b of document.querySelectorAll("[data-filter-route]")) b.classList.toggle("active", b === btn);
+          applyFilters();
+        });
+      }
+      for (const btn of document.querySelectorAll("[data-filter-theme]")) {
+        btn.addEventListener("click", () => {
+          activeTheme = btn.dataset.filterTheme || "all";
+          for (const b of document.querySelectorAll("[data-filter-theme]")) b.classList.toggle("active", b === btn);
+          applyFilters();
+        });
+      }
+      const dialog = document.getElementById("lightbox");
+      const dlgImg = document.getElementById("dlg-img");
+      const dlgCaption = document.getElementById("dlg-caption");
+      document.getElementById("dlg-close").addEventListener("click", () => dialog.close());
+      dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
+      for (const btn of document.querySelectorAll(".shot-btn")) {
+        btn.addEventListener("click", () => {
+          dlgImg.src = btn.dataset.src || "";
+          dlgCaption.textContent = btn.dataset.caption || "";
+          dialog.showModal();
+        });
+      }
+    })();
+  </script>
+</body>
+</html>
+`;
+}
+
+async function main(): Promise<void> {
+  const startedAt = Date.now();
+  const config = parseCli(process.argv.slice(2));
+  mkdirSync(config.outDir, { recursive: true });
+
+  const shotHome = mkdtempSync(join(tmpdir(), "eta-capture-home-"));
+  const preservedNshHome =
+    process.env.NSH_HOME?.trim() || join(homedir(), ".nsh");
+
+  let child: ChildProcess | undefined;
+  let wire: WireRpcClient | undefined;
+  let browser: PlaywrightBrowser | undefined;
+
+  const cleanupAll = async (): Promise<void> => {
+    await browser?.close().catch(() => {});
+    browser = undefined;
+    wire?.close();
+    wire = undefined;
+    await stopChildProcess(child);
+    child = undefined;
+    if (!config.keepHome) {
+      rmSync(shotHome, { recursive: true, force: true });
+    }
+  };
+
+  const onSignal = (signal: string) => {
+    void cleanupAll().finally(() => {
+      process.stderr.write(`\n[capture-ui] aborted by ${signal}\n`);
+      process.exit(130);
+    });
+  };
+  process.once("SIGINT", () => onSignal("SIGINT"));
+  process.once("SIGTERM", () => onSignal("SIGTERM"));
+
+  try {
+    const chromium = await loadChromium();
+    const host = await startIsolatedHost({
+      shotHome,
+      nshHome: preservedNshHome,
+      port: config.port,
+      webDir: config.webDir,
+      timeoutMs: config.timeoutMs,
+    });
+    child = host.child;
+
+    wire = await connectWireRpc(host.port, config.timeoutMs);
+    const seeded = await seedHostData(wire, shotHome, config.seed);
+
+    browser = await launchChromium(chromium);
+
+    const captured: CapturedShot[] = [];
+    for (const [idx, shot] of config.shots.entries()) {
+      const context = await browser.newContext({
+        viewport: {
+          width: shot.viewport.width,
+          height: shot.viewport.height,
+        },
+        deviceScaleFactor: config.scale,
+        colorScheme: shot.theme,
+        reducedMotion: "reduce",
+        locale: "en-US",
+      });
+      try {
+        await context.addInitScript((entries: Record<string, string>) => {
+          for (const [k, v] of Object.entries(entries)) {
+            try {
+              window.localStorage.setItem(k, v);
+            } catch {
+              // Ignore restricted storage contexts.
+            }
+          }
+        }, storageInitEntries(shot.ui));
+
+        const page = await context.newPage();
+        const targetUrl = resolveTargetUrl(
+          host.port,
+          shot.route,
+          seeded.conversationId,
+        );
+        await page.goto(targetUrl, {
+          waitUntil: "domcontentloaded",
+          timeout: config.timeoutMs,
+        });
+        const expectedText =
+          config.seed !== "none" &&
+          (shot.route === "/" || shot.route.startsWith("/?")) &&
+          shot.viewport.width >= 600
+            ? "Pure Graphite"
+            : undefined;
+        await waitForAppReady(
+          page,
+          config.timeoutMs,
+          config.waitMs,
+          expectedText,
+        );
+        if (config.seed === "none") {
+          await dismissOnboardingIfOpen(page);
+        }
+
+        const fileName = `${String(idx + 1).padStart(2, "0")}-${sanitizeSlug(shot.name)}.png`;
+        const outPath = join(config.outDir, fileName);
+        const buffer = await page.screenshot({
+          path: outPath,
+          fullPage: config.fullPage,
+        });
+
+        const entry: CapturedShot = {
+          index: idx + 1,
+          file: fileName,
+          name: shot.name,
+          route: shot.route,
+          url: targetUrl,
+          width: shot.viewport.width,
+          height: shot.viewport.height,
+          scale: config.scale,
+          theme: shot.theme,
+          ui: shot.ui,
+          bytes: buffer.byteLength,
+        };
+        captured.push(entry);
+        logInfo(
+          `[capture-ui] ${entry.file} (${entry.width}x${entry.height}@${entry.scale}x ${entry.theme} ${entry.ui}, ${Math.round(entry.bytes / 1024)} KB)`,
+        );
+      } finally {
+        await context.close();
+      }
+    }
+
+    const elapsedMs = Date.now() - startedAt;
+    const manifest = {
+      title: config.title,
+      webDir: config.webDir,
+      outDir: config.outDir,
+      seed: config.seed,
+      seeded,
+      elapsedMs,
+      shots: captured,
+    };
+    writeFileSync(
+      join(config.outDir, "manifest.json"),
+      `${JSON.stringify(manifest, null, 2)}\n`,
+    );
+
+    if (config.html) {
+      const html = renderHtmlGallery({
+        title: config.title,
+        shots: captured,
+        seed: config.seed,
+        elapsedMs,
+      });
+      writeFileSync(join(config.outDir, "index.html"), html);
+      logInfo(
+        `[capture-ui] gallery written: ${join(config.outDir, "index.html")}`,
+      );
+    }
+
+    logInfo(
+      `[capture-ui] captured ${captured.length} shot(s) in ${(elapsedMs / 1000).toFixed(1)}s -> ${config.outDir}`,
+    );
+  } finally {
+    await cleanupAll();
+  }
+}
+
+void main().catch((error) => {
+  logError(`[capture-ui] error: ${errorMessage(error)}`);
+  process.exit(1);
+});
