@@ -1,5 +1,6 @@
 export { ActionItem, ActionMenu, Button, Field } from "./controls";
 export { Compact } from "./density";
+export { Disclosure } from "./disclosure";
 export { Header } from "./header";
 export {
   CompactSkeleton,

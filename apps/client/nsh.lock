@@ -48,6 +48,21 @@
       "checksum": "sha256-aa596bb52ca98e55d104b6691f071078f30cfb3bc6f33f96f8952b2f0935f1e6",
       "dir": "nsh-fonts/0.3.0",
       "module": "nsh-fonts"
+    },
+    {
+      "name": "nsh-ui-sdk",
+      "version": "0.11.0",
+      "source": "git+https://github.com/realmorrisliu/nsh-ui-sdk?rev=648d829e1bfaf96109163317ca74e5b9277afd1b",
+      "commit": "648d829e1bfaf96109163317ca74e5b9277afd1b",
+      "dir": "github.com/realmorrisliu/nsh-ui-sdk/648d829e1bfa",
+      "exports": {
+        "nsh-ui-sdk": "src/index.tsx",
+        "nsh-ui-sdk/agent": "src/agent/index.tsx",
+        "nsh-ui-sdk/behaviors": "src/behaviors/index.ts",
+        "nsh-ui-sdk/observe": "src/observe/index.ts",
+        "nsh-ui-sdk/primitives": "src/primitives/index.ts",
+        "nsh-ui-sdk/testing": "src/testing/index.ts"
+      }
     }
   ]
 }
