@@ -143,7 +143,7 @@ it("restores the original approval after restart and ignores replayed choices", 
   await channels.tick();
   await until(
     () => f.cards.length === 1 && f.sent.some((r) => r.text === "drafted"),
-    3500,
+    undefined,
     () => JSON.stringify(f.sent),
   );
   const [accept, discard] = f.cards[0]!;
@@ -224,7 +224,7 @@ it("delivers finish_task after host restart to the initiating room, never the ne
   await channels.tick();
   await until(
     () => f.sent.some((r) => r.text === "ok"),
-    5000,
+    undefined,
     () => JSON.stringify(requests.map((r) => r.last.slice(-150))),
   );
   const task = w.host.db
@@ -345,7 +345,7 @@ for (const platform of ["line", "teams", "whatsapp"] as const)
     await f.emit(platform, "press2", blue!);
     await f.emit(platform, "press3", red!);
     await channels.tick();
-    await until(() => f.sent.some((r) => r.text.includes("Chose")), 3000);
+    await until(() => f.sent.some((r) => r.text.includes("Chose")));
     expect(requests[1]?.last).toContain("blue");
     expect(f.sent).toHaveLength(3);
     await stopped();
@@ -384,7 +384,7 @@ it("resolves allowed profiles, accepts DingTalk recognition and reuses pending f
         .some(
           (r) => r.text.includes(platform) && r.text.includes("transcription"),
         );
-    }, 3500);
+    }, undefined);
     const profile = await channels.senderAvatar(channel.id, sender);
     expect(profile.name, platform).toBe("Alice");
     if (platform === "matrix" || platform === "line")
@@ -445,7 +445,7 @@ it("lets the agent read a received Matrix file and send its bytes back", async (
     () =>
       f.sent.some((r) => r.text === "done") ||
       f.sent.some((r) => r.text === "missing"),
-    5000,
+    undefined,
     () => JSON.stringify(requests.map((r) => r.last.slice(-230))),
   );
   expect(requests[1]?.last.replace(/\s/g, "")).toContain(
@@ -854,7 +854,7 @@ it("routes five private transports through the host and commits cursors across r
     await f.emit(platform, "same", "duplicate");
     expect(await f.emit(platform, "cmd", "/help")).toBe(200);
   }
-  await until(() => f.acks.length >= 8, 3000);
+  await until(() => f.acks.length >= 8);
   await channels.tick();
   const delivered = () =>
     f.sent.filter(
@@ -943,13 +943,13 @@ it("routes five private transports through the host and commits cursors across r
     return channels
       .list()
       .some((row) => row.platform === "dingtalk" && row.status === "error");
-  }, 3000);
+  });
   advance();
   await channels.tick();
   expect(f.connected()).toBe(true);
   await f.emit("dingtalk", "cmd", "/help");
   await f.emit("dingtalk", "reconnect", "/help");
-  await until(() => f.acks.includes("reconnect"), 3000);
+  await until(() => f.acks.includes("reconnect"));
   await channels.tick();
   expect(delivered()).toHaveLength(11);
   await f.emit("line", "renewed", "/pending");
@@ -963,7 +963,7 @@ it("routes five private transports through the host and commits cursors across r
   const lastSync = f.since.length;
   w.client.close();
   await w.host.close();
-  await until(() => !f.connected(), 3000);
+  await until(() => !f.connected());
   const second = await start();
   const readers = second.host.product.channels;
   await readers.tick();
@@ -1045,7 +1045,7 @@ it("routes five private transports through the host and commits cursors across r
     await f.emit(p, "cmd", "/help");
     await f.emit(p, "fresh", "/help");
   }
-  await until(() => f.acks.includes("fresh"), 3000);
+  await until(() => f.acks.includes("fresh"));
   await readers.tick();
   expect(delivered()).toHaveLength(16);
   const project = await second.project();
@@ -1059,10 +1059,10 @@ it("routes five private transports through the host and commits cursors across r
   await readers.tick();
   for (const platform of platforms)
     await f.emit(platform, "routed", `group target ${platform}`);
-  await until(() => f.acks.includes("routed"), 3000);
+  await until(() => f.acks.includes("routed"));
   await readers.tick();
   const routed = () => second.rows(group.id).filter((row) => row.data.channel);
-  await until(() => routed().length === 5, 3000);
+  await until(() => routed().length === 5);
   for (const platform of platforms) {
     const row = routed().find((item) =>
       item.text.includes(`group target ${platform}`),
@@ -1074,7 +1074,7 @@ it("routes five private transports through the host and commits cursors across r
     });
   }
   for (const id of ids.values()) await readers.setEnabled(id, false);
-  await until(() => !f.connected(), 3000);
+  await until(() => !f.connected());
   await expect(fetch(`${callback}/up`)).rejects.toThrow();
   f.flags.bad = true;
   for (const id of ids.values()) await readers.setEnabled(id, true);
@@ -1296,11 +1296,11 @@ it("isolates two accounts of each transport on one host, including after disabli
       );
       await fixture.emit(platform, `help${suffix}`, "/help");
     }
-    await until(() => fixture.acks.includes(`help${suffix}`), 3000);
+    await until(() => fixture.acks.includes(`help${suffix}`));
   };
   const verify = async (side: (typeof sides)[number], suffix: string) => {
     const { fixture, id, target } = side;
-    await until(() => rows(id).length >= (suffix ? 10 : 5), 3000);
+    await until(() => rows(id).length >= (suffix ? 10 : 5));
     expect(rows(id)).toHaveLength(suffix ? 10 : 5);
     for (const platform of platforms) {
       const [accountId, senderId] = fixture.ids[platform];
@@ -1342,7 +1342,7 @@ it("isolates two accounts of each transport on one host, including after disabli
   const count = f.sent.length;
   for (const platform of platforms)
     await channels.setEnabled(ids.get(f.ids[platform][0])!, false);
-  await until(() => !f.connected(), 3000);
+  await until(() => !f.connected());
   for (const platform of ["line", "whatsapp", "teams"] as const)
     expect(await f.emit(platform, "late", "/help")).toBe(404);
   await f.emit("matrix", "late", "/help");

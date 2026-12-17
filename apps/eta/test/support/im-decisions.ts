@@ -120,7 +120,7 @@ export async function checkTranscripts(
         await channels.tick();
         return fn();
       },
-      5000,
+      undefined,
       () => JSON.stringify([sent, requests.map((r) => r.last.slice(-90))]),
     );
   await send("start", "make drafts");

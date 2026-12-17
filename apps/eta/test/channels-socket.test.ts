@@ -508,7 +508,7 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
             await channels.tick();
             return sent.some((r) => r.text === text);
           },
-          5000,
+          undefined,
           () => JSON.stringify(sent),
         );
       emit(account, "A", "create");
