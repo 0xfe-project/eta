@@ -3,11 +3,15 @@ import type {
   ChannelPlatform,
   ChannelPlatformDescriptor,
   ChannelResults,
+  ChannelView,
+  TimelineSection,
 } from "@eta/client-contracts";
-import type { useHost } from "../services/host";
-import { signal, untracked } from "nsh";
+import { directPlatform } from "@eta/client-contracts";
+import { computed, signal, untracked } from "nsh";
 import { uiText } from "../i18n";
+import { useHost } from "../services/host";
 import { platformName, useChannelPlatforms } from "./channel-model";
+import { channelMarkOf } from "./chat-timeline";
 
 type Profile = ChannelResults["senderAvatar"];
 type Host = ReturnType<typeof useHost>;
@@ -65,7 +69,12 @@ export function channelSenderProfile(
   platform: ChannelPlatform,
   senderId: string,
 ): () => Profile | null {
-  if (platform !== "telegram" && platform !== "discord") return () => null;
+  if (
+    platform !== "telegram" &&
+    platform !== "discord" &&
+    !directPlatform(platform)
+  )
+    return () => null;
   let byKey = keptProfiles.get(host);
   if (byKey === undefined) {
     byKey = new Map();
@@ -126,6 +135,59 @@ export function useChannelAccountName() {
       id,
       platforms().find((item) => item.id === id),
     );
+}
+
+/** One row per allowed sender on each bound channel, including silent senders. */
+export function useChannelAccounts(props: {
+  conversationId: string;
+  captain?: boolean;
+}) {
+  const host = useHost();
+  const accountName = useChannelAccountName();
+  const names = computed(() => {
+    const found = new Map<string, string>();
+    const timeline = host.section<TimelineSection>(
+      `conversations.${props.conversationId}`,
+      "timeline",
+    );
+    for (const message of timeline?.messages ?? []) {
+      const mark = channelMarkOf(message);
+      if (mark && mark.senderName !== "" && mark.senderName !== mark.senderId)
+        found.set(`${mark.channelId}\n${mark.senderId}`, mark.senderName);
+    }
+    return found;
+  });
+  return computed(() =>
+    host
+      .list<ChannelView>("channels")
+      .filter(({ target }) =>
+        props.captain
+          ? target.kind === "captain"
+          : target.kind === "group" && target.id === props.conversationId,
+      )
+      .flatMap((channel) =>
+        [...new Set(channel.allowedSenders)].map((senderId) => {
+          const { id: channelId, platform } = channel;
+          const key = `${channelId}\n${senderId}`;
+          return {
+            key,
+            channelId,
+            platform,
+            senderId,
+            name: () =>
+              channelSenderName(
+                host,
+                channelId,
+                platform,
+                senderId,
+                names().get(key),
+                channel.senderNames[senderId],
+                accountName(platform),
+              ),
+          };
+        }),
+      ),
+  );
 }
 
 function stripTrailingSenderId(

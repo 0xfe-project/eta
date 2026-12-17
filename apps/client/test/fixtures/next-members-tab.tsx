@@ -2,6 +2,7 @@ import type {
   AgentView,
   BoardTaskView,
   CaptainIdentitySection,
+  ChannelView,
   ContextReading,
   ConversationSummary,
   MemberView,
@@ -9,7 +10,8 @@ import type {
 } from "@eta/client-contracts";
 import type { Wire } from "@eta/client-contracts/wire";
 import type { NextRightTab } from "../../src/next/pages/chat/right-sidebar";
-import { mount, signal, View } from "nsh";
+import { CHANNEL_PLATFORMS } from "@eta/client-contracts";
+import { mount, signal, UrlScheme, View } from "nsh";
 import { NextRightSidebar } from "../../src/next/pages/chat/right-sidebar";
 import { NextText } from "../../src/next/ui";
 import { createHost, Host } from "../../src/services/host";
@@ -51,6 +53,60 @@ function Fixture() {
     revisions: {},
     version: 0,
   });
+
+  const scenario = UrlScheme.url()?.split("/").at(-1);
+  const captain = scenario === "captain";
+  const channel = (
+    id: string,
+    platform: string,
+    allowedSenders: string[],
+    group = "conv-eta",
+  ) =>
+    ({
+      id,
+      platform,
+      allowedSenders,
+      senderNames: {},
+      target: { kind: "group", id: group, name: group },
+    }) as ChannelView;
+  const accounts = [
+    channel("primary", "slack", ["U1", "U2", "U2"]),
+    { ...channel("second", "slack", ["U1"]), senderNames: { U1: "Pinned" } },
+    channel("wechat", "weixin", ["ann@im.wechat"]),
+    channel("elsewhere", "telegram", ["42"], "conv-other"),
+    { ...channel("captain", "discord", ["99"]), target: { kind: "captain" } },
+  ];
+  const channels =
+    scenario === "logos"
+      ? CHANNEL_PLATFORMS.map((p) => channel(p, p, ["user"]))
+      : scenario === "accounts" || captain
+        ? accounts
+        : [];
+  const calls = signal<string[]>([]);
+  let finishAvatar: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finishAvatar = resolve;
+  });
+  const written = (senderId: string, senderName: string) => ({
+    author: "system",
+    data: {
+      channel: {
+        platform: "slack",
+        channelId: "primary",
+        senderId,
+        senderName,
+      },
+    },
+  });
+  function rebind() {
+    host.state.update((state) => ({
+      ...state,
+      targets: {
+        ...state.targets,
+        channels: list([channel("primary", "slack", ["U1"], "conv-other")]),
+      },
+    }));
+  }
 
   const membersSignal = signal<MemberView[]>([
     { agentId: "opus", sessionId: "sess-opus", lastSeq: 2, status: "idle" },
@@ -128,9 +184,18 @@ function Fixture() {
     targets: {
       ...s.targets,
       conversations: list([conv]),
+      channels: list(channels),
       "conversations.conv-eta": {
         sections: {
           members: { list: membersSignal() },
+          timeline: {
+            messages: [
+              written("U1", "Ann"),
+              written("U2", "Old"),
+              written("U2", "Latest"),
+              written("U2", "U2"),
+            ],
+          },
           info: {
             id: "conv-eta",
             kind: "group",
@@ -197,7 +262,24 @@ function Fixture() {
     },
   }));
 
-  host.call = async () => ({}) as never;
+  host.call = (async (_target: string, action: string, args: unknown) => {
+    if (action !== "senderAvatar") return {};
+    const { channelId, senderId } = args as {
+      channelId: string;
+      senderId: string;
+    };
+    calls.update((all) => [...all, channelId + ":" + senderId]);
+    if (channelId === "primary") {
+      if (senderId === "U2") throw new Error("profile unavailable");
+      await pending;
+      return {
+        name: "Platform",
+        image:
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+      };
+    }
+    return { name: channelId === "second" ? "Other" : null, image: null };
+  }) as typeof host.call;
   host.subscriptionWire.set({
     subscribe(target: string) {
       if (target.startsWith("sessions.")) subCount.update((n) => n + 1);
@@ -409,6 +491,13 @@ function Fixture() {
                 <NextText>Load member tasks</NextText>
               </View>
             </View>
+            <View testID="test-avatar" onPress={() => finishAvatar()}>
+              <NextText>Load avatar</NextText>
+            </View>
+            <View testID="test-rebind" onPress={rebind}>
+              <NextText>Rebind</NextText>
+            </View>
+            <NextText>{"asked:" + calls().join(",")}</NextText>
             <View testID="test-sub-counts">
               <NextText>{`subs:${subCount()} unsubs:${unsubCount()}`}</NextText>
             </View>
@@ -421,7 +510,8 @@ function Fixture() {
             conversationName={
               conversationIdSignal() === "conv-eta" ? "eta" : "other"
             }
-            isGroup={true}
+            captain={captain}
+            isGroup={!captain}
             archived={false}
             stewardId="opus"
             members={membersSignal()}

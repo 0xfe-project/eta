@@ -8,12 +8,17 @@ import type {
   SessionCompaction,
   StoredTask,
 } from "@eta/client-contracts";
-import { Canvas, signal, View } from "nsh";
+import { Canvas, Image, signal, View } from "nsh";
 import { paneWidth } from "../../../app/pane-width";
 import { uiText, useText } from "../../../i18n";
 import { onlyOnMachineNote } from "../../../services/agent-machine";
 import { followSession, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
+import {
+  channelSenderProfile,
+  PLATFORM_LOGO_SOURCES,
+  useChannelAccounts,
+} from "../../../shared/channel-message";
 import {
   contextUsagePercent,
   isActiveRun,
@@ -1047,6 +1052,48 @@ function MemberCard(props: {
   );
 }
 
+function ChannelAccountFace(props: {
+  channelId: string;
+  senderId: string;
+  platform: string;
+}) {
+  const host = useHost();
+  const failed = signal(false);
+  const photo = () =>
+    channelSenderProfile(
+      host,
+      props.channelId,
+      props.platform,
+      props.senderId,
+    )()?.image;
+  const logo = () => PLATFORM_LOGO_SOURCES[props.platform];
+  const image = () => (failed() ? null : photo());
+  return (
+    <If
+      when={image() || logo()}
+      else={<KubaiIcon name="chat" size={cardAvatarSize} tone="muted" />}
+    >
+      {(src) => (
+        <Image
+          testID={image() ? "next-channel-photo" : "next-channel-logo"}
+          src={src()}
+          placeholder={image() ? logo() : undefined}
+          fadeDuration={0}
+          onError={() => {
+            if (image()) failed.set(true);
+          }}
+          style={{
+            width: cardAvatarSize,
+            height: cardAvatarSize,
+            borderRadius: radius.pill,
+            flexShrink: 0,
+          }}
+        />
+      )}
+    </If>
+  );
+}
+
 /**
  * Right-sidebar Members tab matching concept v73:
  * - Header bar with member count and "+ 邀请成员" button
@@ -1091,6 +1138,7 @@ export function NextMembersTab(props: {
     return Math.floor((w - space[8] * (cols - 1)) / cols);
   };
 
+  const accounts = useChannelAccounts(props);
   const regularMembers = () =>
     filterRegularMembers(props.members, {
       captainAgentId: host.captain()?.id,
@@ -1251,6 +1299,43 @@ export function NextMembersTab(props: {
                     />
                   )}
                 </Each>
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
+
+      <If when={accounts().length > 0}>
+        <View
+          testID="next-channel-accounts"
+          style={{
+            gap: space[8],
+            paddingTop: space[8],
+            paddingHorizontal: space[2],
+          }}
+        >
+          <NextText variant="caption" tone="muted">
+            {uiText("socialAccounts")}
+          </NextText>
+          <Each of={accounts()} key={(item) => item.key}>
+            {(item) => (
+              <View
+                testID={`next-channel-account:${item().channelId}:${item().senderId}`}
+                style={{ ...row, gap: space[8], paddingVertical: space[4] }}
+              >
+                <ChannelAccountFace
+                  channelId={item().channelId}
+                  senderId={item().senderId}
+                  platform={item().platform}
+                />
+                <NextText
+                  variant="small"
+                  weight={weight.medium}
+                  lines={1}
+                  style={{ flex: 1, minWidth: 0 }}
+                >
+                  {item().name()}
+                </NextText>
               </View>
             )}
           </Each>

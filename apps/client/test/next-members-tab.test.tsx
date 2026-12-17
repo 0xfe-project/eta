@@ -232,3 +232,70 @@ test("member cards exclude in_review and blocked tasks and cap in_progress tasks
   expect(texts).not.toContain("Second review task excluded");
   expect(texts).not.toContain("Blocked task excluded");
 });
+
+function members(scenario: string) {
+  return open(fixture, {
+    width: 1280,
+    height: 1000,
+    locale: "en-US",
+    urlScheme: `eta://fixture/${scenario}`,
+  });
+}
+const first = "id:next-channel-account:primary:U1";
+const second = "id:next-channel-account:second:U1";
+
+test("each allowed sender gets one row per channel, with independent names and avatars", async () => {
+  const app = await members("accounts");
+  expect(app.shows("text:3 members")).toBe(true);
+  expect(app.shows("text:Social accounts")).toBe(true);
+  expect(app.count("id:next-channel-logo")).toBe(4);
+  expect(app.shows(`${first} >> text:Ann`)).toBe(true);
+  expect(app.shows("id:next-channel-account:primary:U2 >> text:Latest")).toBe(
+    true,
+  );
+  expect(app.shows("text:WeChat account")).toBe(true);
+  expect(app.shows("text:asked:primary:U1,primary:U2,second:U1")).toBe(true);
+  await app.press("id:test-avatar");
+  await app.waitFor(`${first} >> id:next-channel-photo`);
+  expect(app.shows(`${first} >> text:Platform`)).toBe(true);
+  expect(app.shows(`${second} >> text:Pinned`)).toBe(true);
+  expect(app.shows(`${second} >> id:next-channel-logo`)).toBe(true);
+  expect(app.count("id:next-channel-logo")).toBe(3);
+});
+
+test("a failed avatar image returns to the logo without losing its profile name", async () => {
+  const app = await members("accounts");
+  await app.failImages("data:image/png;*");
+  await app.press("id:test-avatar");
+  await app.waitFor(`${first} >> text:Platform`);
+  await app.waitFor(`${first} >> id:next-channel-logo`);
+  expect(app.count("id:next-channel-photo")).toBe(0);
+});
+
+test("a conversation switch and channel rebind replace the visible list", async () => {
+  const app = await members("accounts");
+  await app.press("id:test-switch-conversation");
+  await app.waitFor("text:Telegram account");
+  expect(app.shows(first)).toBe(false);
+  await app.press("id:test-avatar");
+  expect(app.count("id:next-channel-photo")).toBe(0);
+  await app.press("id:test-rebind");
+  await app.waitFor(`${first} >> text:Platform`);
+  expect(app.shows("text:Telegram account")).toBe(false);
+  expect(app.shows(second)).toBe(false);
+});
+
+test("an unbound group has no section and Captain has only its own accounts", async () => {
+  const app = await members("none");
+  expect(app.shows("id:next-channel-accounts")).toBe(false);
+  expect(app.shows("text:asked:")).toBe(true);
+  const captain = await members("captain");
+  expect(captain.shows("text:Discord account")).toBe(true);
+  expect(captain.shows("text:asked:captain:99")).toBe(true);
+  expect(captain.count("id:next-channel-logo")).toBe(1);
+});
+
+test("all thirteen built-in accounts have a fallback logo", async () => {
+  const app = await members("logos");
+  expect(app.count("id:next-channel-logo")).toBe(13);
+});
