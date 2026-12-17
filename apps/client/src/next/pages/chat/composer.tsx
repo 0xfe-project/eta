@@ -111,6 +111,8 @@ function NextComposerBody(
       .join("、"),
   );
 
+  const everyoneActive = () => input.target().kind === "everyone";
+
   const shownSending = () => props.sending ?? input.queuing();
 
   return (
@@ -227,6 +229,45 @@ function NextComposerBody(
             >
               {text("nextSendTo")}
             </NextText>
+
+            <View
+              testID="next-recipient-everyone"
+              role="button"
+              accessibilityLabel={text("everyone")}
+              accessibilityState={{ selected: everyoneActive() }}
+              onPress={() => input.setStickyEveryone(!everyoneActive())}
+              hoverStyle={
+                everyoneActive()
+                  ? undefined
+                  : { backgroundColor: nextElevation(c()).cardHover }
+              }
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                ...row,
+                gap: space[4],
+                paddingVertical: space[2],
+                paddingLeft: space[4],
+                paddingRight: space[8],
+                borderRadius: radius.md,
+                ...(everyoneActive()
+                  ? nextElevation(c()).cardStyle
+                  : nextElevation(c()).surfaceStyle),
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon
+                name={everyoneActive() ? "check" : "plus"}
+                sm
+                tone={everyoneActive() ? "blue" : undefined}
+              />
+              <NextText
+                variant="caption"
+                tone={everyoneActive() ? "ink" : "muted"}
+                weight={weight.medium}
+              >
+                {text("everyone")}
+              </NextText>
+            </View>
 
             <Each of={props.members} key={(m) => m.agentId}>
               {(member) => {

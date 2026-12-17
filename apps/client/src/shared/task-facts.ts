@@ -5,11 +5,12 @@ import type {
   BoardTaskView,
   ProjectView,
   TaskActivityView,
+  TaskUsageBrief,
   TaskWatchDetailView,
   TaskWatchSummaryView,
 } from "@eta/client-contracts";
 import { TASK_STATUSES } from "@eta/client-contracts";
-import { localizedText, uiText } from "../i18n";
+import { formatLocale, localizedText, uiText } from "../i18n";
 import { clock } from "../services/host";
 import { formatElapsed, taskExecutorId, taskStatusLabel } from "./chat-helpers";
 import { reportedTaskTokens } from "./usage-format";
@@ -455,6 +456,12 @@ const BOARD_STATUS_ORDER: readonly BoardTaskStatus[] = [
   "blocked",
 ];
 
+/** The board's quiet lanes after the core four: parked, and dropped. */
+const BOARD_TAIL_STATUS_ORDER: readonly BoardTaskStatus[] = [
+  "backlog",
+  "cancelled",
+];
+
 /** Groups filtered tasks by status or by parent task. */
 export function groupBoardTasks(
   visible: readonly BoardTaskView[],
@@ -510,9 +517,11 @@ export function buildBoardColumns(
   visible: readonly BoardTaskView[],
   showDone: boolean,
 ): TaskBoardColumn[] {
-  const statuses: BoardTaskStatus[] = showDone
-    ? [...BOARD_STATUS_ORDER, "done"]
-    : [...BOARD_STATUS_ORDER];
+  const statuses: BoardTaskStatus[] = [
+    ...BOARD_STATUS_ORDER,
+    ...(showDone ? (["done"] as const) : []),
+    ...BOARD_TAIL_STATUS_ORDER,
+  ];
   return statuses.map((status) => ({
     key: status,
     label: taskStatusLabel(status),
@@ -601,4 +610,90 @@ export function taskBlockReason(
   const cancelled = task.waitingOn?.find((w) => w.state === "cancelled");
   if (cancelled) return `#${cancelled.number} ${cancelled.title}`;
   return "";
+}
+
+/* ------------------------------------------------------------------ shared status helpers */
+
+/** The palette keys a status speaks in, where a board, a list or a progress bar tones by it. */
+const taskStatusTones = {
+  backlog: "faint",
+  todo: "ink",
+  in_progress: "blue",
+  in_review: "warning",
+  blocked: "red",
+  done: "green",
+  cancelled: "muted",
+} as const satisfies Record<BoardTaskStatus, string>;
+
+/**
+ * A subtask's segment in its parent's progress bar: what is not started yet stays grey.
+ * `c` is the palette (`colors()`), read by key.
+ */
+export function boardProgressColor(
+  status: BoardTaskStatus,
+  c: Readonly<Record<string, string>>,
+) {
+  return status === "todo" || status === "backlog" || status === "cancelled"
+    ? c.strong
+    : c[taskStatusTones[status]];
+}
+
+/* ------------------------------------------------------------------ usage hover lines */
+
+/** The exact count, grouped: 2 431 906. */
+function exactTokens(count: number): string {
+  return count.toLocaleString(formatLocale());
+}
+
+function runsSummary(group: { runs: number; runsWithoutData: number }): string {
+  const runs =
+    group.runs === 1
+      ? uiText("usageRun")
+      : uiText("usageRuns", { count: group.runs });
+  return group.runsWithoutData && group.runsWithoutData < group.runs
+    ? uiText("usageRunsWithout", { runs, count: group.runsWithoutData })
+    : runs;
+}
+
+/** "in 1.2M · out 98.1k · cache 1.1M", with the exact counts. */
+function usageBreakdownExact(
+  totals: NonNullable<TaskUsageBrief["tokens"]>,
+): string {
+  return uiText("usageBreakdown", {
+    input: exactTokens(totals.input),
+    output: exactTokens(totals.output),
+    cache: exactTokens(totals.cacheRead + totals.cacheWrite),
+  });
+}
+
+/**
+ * What a card's usage line says a task used: its own runs, or for a parent (which does no work
+ * itself) its subtasks' together. Undefined when none of them ran, or from a host that does not
+ * say.
+ */
+export function taskUsageBrief(
+  task: Pick<BoardTaskView, "subtasks" | "usage" | "usageWithSubtasks">,
+): { brief: TaskUsageBrief; withSubtasks: boolean } | undefined {
+  if (task.subtasks?.total && task.usageWithSubtasks)
+    return { brief: task.usageWithSubtasks, withSubtasks: true };
+  return task.usage ? { brief: task.usage, withSubtasks: false } : undefined;
+}
+
+/**
+ * The lines of a card's usage hover, as the simple shell says them: the exact total and runs
+ * (with the runs without data), the split, then the models.
+ */
+export function taskUsageHintLines(
+  brief: TaskUsageBrief | null | undefined,
+): string[] {
+  if (!brief) return [];
+  const reported = reportedTaskTokens(brief.tokens, brief.runs);
+  if (!reported) return [uiText("usageNoData"), runsSummary(brief)];
+  return [
+    `${uiText("usageExact", { count: exactTokens(reported.total) })} · ${runsSummary(brief)}`,
+    usageBreakdownExact(reported),
+    ...(brief.model
+      ? [brief.models > 1 ? `${brief.model} +${brief.models - 1}` : brief.model]
+      : []),
+  ];
 }

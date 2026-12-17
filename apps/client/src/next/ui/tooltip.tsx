@@ -45,3 +45,47 @@ export function nextHintTooltip(
     </BaseTooltip>
   );
 }
+
+/**
+ * A hover tooltip of a few short lines (a usage breakdown, a hint list).
+ * Returns `undefined` when there is nothing to say.
+ */
+export function nextLinesTooltip(
+  lines: readonly string[],
+  options?: {
+    placement?: "top" | "bottom" | "left" | "right";
+    align?: "start" | "center" | "end";
+    delay?: number;
+  },
+): JSX.Element | undefined {
+  if (!lines.length) return undefined;
+  const c = colors();
+  const el = () => nextElevation(c());
+  return (
+    <BaseTooltip
+      delay={options?.delay ?? tooltipDelay}
+      placement={options?.placement ?? "bottom"}
+      align={options?.align ?? "center"}
+      offset={space[4]}
+      margin={space[8]}
+      style={{
+        ...el().popoverStyle,
+        borderRadius: radius.md,
+        borderWidth: border.hair,
+        borderColor: el().isDark ? el().popoverBorder : c().border,
+        paddingHorizontal: space[8],
+        paddingVertical: space[4],
+        gap: space[2],
+        pointerEvents: "none",
+      }}
+    >
+      <Each of={lines}>
+        {(line) => (
+          <NextText variant="caption" tone="ink" lines={1}>
+            {line()}
+          </NextText>
+        )}
+      </Each>
+    </BaseTooltip>
+  );
+}

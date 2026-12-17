@@ -1,5 +1,6 @@
 import type {
   MachinePathContent,
+  MachineView,
   ProjectFileContent,
   ProjectFileEntry,
 } from "@eta/client-contracts";
@@ -18,6 +19,7 @@ import {
   untracked,
   View,
 } from "nsh";
+import { FileDialogs } from "nsh-file-dialogs";
 import { TextView } from "nsh/base";
 import { useQuery } from "tanstack-query-nsh";
 import { projectsApi } from "../../api/domains/projects";
@@ -27,6 +29,7 @@ import { LocalFiles, pathPreviewSupport } from "../../services/local-files";
 import { baseName, parentPath } from "../../services/local-target";
 import { problemText } from "../../services/problem-text";
 import { openLinkOrPickBrowser } from "../../shared/browsers";
+import { onThisMachine } from "../../shared/diagnostics-format";
 import {
   fileIconUrl,
   formatFileSize,
@@ -863,6 +866,46 @@ export function NextFilePreviewModal(props: {
 
   const shownPath = () => where()?.path ?? activePath();
   const fileName = () => baseName(shownPath()) || shownPath();
+
+  // The file as its own machine spells it: a read from the machine (`where`) is absolute already;
+  // a project file read by content needs the project's folder joined in front, in its separator.
+  const revealedPath = (): string | undefined => {
+    const at = where();
+    if (at) return at.path;
+    const project = host.projects().find((item) => item.id === projectId());
+    if (!project) return undefined;
+    const windows = project.path.includes("\\");
+    const base = windows
+      ? project.path.replace(/[\\/]+$/, "")
+      : project.path.replace(/\/+$/, "");
+    const rest = activePath();
+    if (!rest) return base;
+    return `${base}${windows ? "\\" : "/"}${rest.replaceAll("/", windows ? "\\" : "/")}`;
+  };
+
+  // Only a file on this machine's own disk can the file manager here show: the dialog runs where
+  // the client runs, and a project on a daemon or SSH machine keeps its files elsewhere.
+  const revealable = () => {
+    if (!FileDialogs.available() || !onThisMachine(host.address()))
+      return false;
+    if (listing()) return false;
+    const machineId =
+      where()?.machine ??
+      host.projects().find((item) => item.id === projectId())?.machineId;
+    if (!machineId) return false;
+    const machine = host
+      .list<MachineView>("machines")
+      .find((item) => item.id === machineId);
+    return machine?.kind === "primary";
+  };
+  const reveal = () => {
+    const path = revealedPath();
+    if (!path) return;
+    void FileDialogs.reveal(path).catch(() =>
+      showToast({ title: uiText("fileRevealFailed"), tone: "red" }),
+    );
+  };
+
   const subtitle = () =>
     formatFilePreviewSubtitle({
       where: where(),
@@ -957,6 +1000,26 @@ export function NextFilePreviewModal(props: {
           >
             <KubaiIcon name="copy" sm />
           </View>
+          <If when={revealable() && !listing()}>
+            <View
+              testID="next-file-reveal-btn"
+              role="button"
+              accessibilityLabel={uiText("fileRevealSystem")}
+              onPress={reveal}
+              hoverStyle={{ backgroundColor: el().cardHover }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                width: control.sm,
+                height: control.sm,
+                borderRadius: radius.md,
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon name="external" sm />
+            </View>
+          </If>
           <If when={props.onMention}>
             <View
               testID="next-file-mention-btn"

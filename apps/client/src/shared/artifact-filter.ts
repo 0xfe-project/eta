@@ -184,7 +184,7 @@ const startOfDay = (at: number) => {
   ).getTime();
 };
 
-export function dayGroup(at: number, now = Date.now()): DayGroup {
+function dayGroup(at: number, now = Date.now()): DayGroup {
   const today = startOfDay(now);
   if (at >= today) return "today";
   if (at >= startOfDay(today - 1)) return "yesterday";

@@ -39,6 +39,7 @@ import {
   row,
 } from "../../shared/theme";
 import {
+  border,
   control,
   icon,
   layer,
@@ -71,6 +72,8 @@ const resultsMaxHeight = 440;
 const searchInputFontSize = 15;
 const rowAvatarSize = 20;
 const snippetBeforeDesktop = 10;
+// design-value: the indexing note's 2px progress bar (the legacy palette's mark width)
+const noteMarkHeight = 2;
 
 export interface NextSearchPaletteHandlers {
   onGroup: (id: string) => void;
@@ -142,6 +145,16 @@ function nextActions(): PaletteAction<NextActionId>[] {
       id: "machines",
       title: localizedText("Settings · Machines", "设置 · 机器"),
       words: localizedText("机器 daemon", "machines daemon"),
+    },
+    {
+      id: "new-task",
+      title: localizedText("New task", "新建任务"),
+      words: localizedText("新建任务 create task", "new task create"),
+    },
+    {
+      id: "new-group",
+      title: localizedText("New group", "新建群组"),
+      words: localizedText("新建群组 create group chat", "new group chat"),
     },
   ];
 }
@@ -283,6 +296,22 @@ function PaletteRow(props: {
               query={props.query}
               weight={weight.medium}
             />
+            <If when={item.group.archived}>
+              <View
+                testID="next-search-row-archived"
+                style={{
+                  paddingHorizontal: space[4],
+                  borderWidth: border.hair,
+                  borderColor: c().border,
+                  borderRadius: radius.sm,
+                  flexShrink: 0,
+                }}
+              >
+                <NextText variant="caption" tone="muted">
+                  {localizedText("Archived", "已归档")}
+                </NextText>
+              </View>
+            </If>
             <NextText variant="caption" tone="faint" mono tabular>
               {relativeTime(
                 Math.max(item.group.lastMessageAt ?? 0, item.group.updatedAt),
@@ -354,6 +383,11 @@ function PaletteRow(props: {
               >
                 {convName}
               </NextText>
+              <If when={item.hit.archived}>
+                <NextText variant="caption" tone="faint">
+                  {localizedText("Archived", "已归档")}
+                </NextText>
+              </If>
               <NextText variant="caption" tone="faint" mono tabular>
                 {relativeTime(item.hit.createdAt)}
               </NextText>
@@ -952,6 +986,98 @@ export function NextSearchPalette(
                     weight={weight.medium}
                   >
                     {uiText("retry")}
+                  </NextText>
+                </View>
+              </View>
+            </If>
+            <If when={wantsMessages() && search.phase() === "long"}>
+              <View
+                testID="next-search-note-too-long"
+                style={{
+                  paddingHorizontal: space[16],
+                  paddingVertical: space[4],
+                }}
+              >
+                <NextText variant="caption" tone="muted">
+                  {uiText("searchTooLong")}
+                </NextText>
+              </View>
+            </If>
+            <If
+              when={
+                wantsMessages() && query() !== ""
+                  ? search.indexing()
+                  : undefined
+              }
+            >
+              {(progress) => (
+                <View
+                  testID="next-search-note-indexing"
+                  style={{
+                    ...row,
+                    gap: space[8],
+                    paddingHorizontal: space[16],
+                    paddingVertical: space[8],
+                  }}
+                >
+                  <View
+                    style={{
+                      width: space[64],
+                      height: noteMarkHeight,
+                      backgroundColor: c().border,
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: `${Math.min(100, (progress().indexed / Math.max(1, progress().total)) * 100)}%`,
+                        height: "100%",
+                        backgroundColor: c().ink,
+                      }}
+                    />
+                  </View>
+                  <NextText
+                    variant="caption"
+                    tone="muted"
+                    lines={1}
+                    style={{ flex: 1 }}
+                  >
+                    {`${uiText("searchIndexing")} · ${progress().indexed.toLocaleString()} / ${progress().total.toLocaleString()}`}
+                  </NextText>
+                </View>
+              )}
+            </If>
+            <If when={scope() === "messages" && search.stalled()}>
+              <View
+                testID="next-search-note-stalled"
+                style={{
+                  ...row,
+                  justifyContent: "space-between",
+                  gap: space[8],
+                  paddingHorizontal: space[16],
+                  paddingVertical: space[4],
+                }}
+              >
+                <NextText
+                  variant="caption"
+                  tone="muted"
+                  lines={1}
+                  style={{ flex: 1 }}
+                >
+                  {uiText("searchUnfinished", { query: query() })}
+                </NextText>
+                <View
+                  testID="next-search-keep-searching"
+                  role="button"
+                  accessibilityLabel={uiText("keepSearching")}
+                  onPress={() => search.next()}
+                  style={{ cursor: "pointer", flexShrink: 0 }}
+                >
+                  <NextText
+                    variant="caption"
+                    tone="blue"
+                    weight={weight.medium}
+                  >
+                    {uiText("keepSearching")}
                   </NextText>
                 </View>
               </View>
