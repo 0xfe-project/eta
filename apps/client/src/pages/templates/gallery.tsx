@@ -264,6 +264,17 @@ export function TemplateGallery(props: TemplateGalleryProps) {
           item.status === "offline",
       );
 
+  /**
+   * The machine an import will be pinned to: the explicit choice when there is one, otherwise the
+   * primary (or first) machine for external runtimes, which the host requires to be pinned.
+   */
+  const effectiveMachineId = () => {
+    const selected = machineId();
+    if (selected) return selected;
+    if (!isExternalRuntime(runtime())) return null;
+    return preferredMachineId(machines());
+  };
+
   const runtimeList = () => [
     ...new Set<AgentRuntime>([
       ...AGENT_RUNTIMES,
@@ -307,7 +318,10 @@ export function TemplateGallery(props: TemplateGalleryProps) {
   };
 
   const canCreate = () =>
-    !busy() && (runtime() !== "eta" || Boolean(chosenModel()));
+    !busy() &&
+    (runtime() === "eta"
+      ? Boolean(chosenModel())
+      : Boolean(effectiveMachineId()));
 
   const existingNames = () =>
     new Set(host.people().map((item) => item.name.trim().toLowerCase()));
@@ -388,12 +402,7 @@ export function TemplateGallery(props: TemplateGalleryProps) {
     runtime.set(nextRuntime);
     model.set(nextModel);
     thinkingLevel.set(draft?.thinkingLevel ?? null);
-    machineId.set(
-      draft?.machineId ??
-        (isExternalRuntime(nextRuntime)
-          ? preferredMachineId(machines())
-          : null),
-    );
+    machineId.set(draft?.machineId ?? null);
     persona.set(draft?.persona ?? "");
     selectedPlugins.set([...new Set(preselected)]);
     pendingPlugins.set([...new Set(waiting)]);
@@ -423,10 +432,6 @@ export function TemplateGallery(props: TemplateGalleryProps) {
   function chooseRuntime(next: AgentRuntime) {
     if (runtime() === next) return;
     runtime.set(next);
-    if (isExternalRuntime(next) && machineId() === null) {
-      const preferred = preferredMachineId(machines());
-      if (preferred) machineId.set(preferred);
-    }
     model.set("");
   }
 
@@ -504,17 +509,9 @@ export function TemplateGallery(props: TemplateGalleryProps) {
     untracked(() => applyEntry(current));
   });
 
-  // Auto-bind the primary/only machine when an external runtime is active and no machine is pinned yet.
-  effect(() => {
-    if (isExternalRuntime(runtime()) && machineId() === null) {
-      const preferred = preferredMachineId(machines());
-      if (preferred) machineId.set(preferred);
-    }
-  });
-
   // Probe external runtimes when the host supports it.
   effect(() => {
-    const machine = machineId();
+    const machine = effectiveMachineId();
     if (!host.can("agents.runtimes")) {
       installedRuntimes.set([]);
       return;
@@ -637,6 +634,7 @@ export function TemplateGallery(props: TemplateGalleryProps) {
         ready.has(pluginName),
       );
       const trimmedPersona = persona().trim();
+      const pinnedMachineId = effectiveMachineId();
       const args: AgentArgs["create"] = {
         name: agentName,
         instructions: renderedInstructions(entry),
@@ -644,7 +642,7 @@ export function TemplateGallery(props: TemplateGalleryProps) {
         ...(chosenRuntime !== "eta" ? { runtime: chosenRuntime } : {}),
         ...(trimmedPersona ? { persona: trimmedPersona } : {}),
         ...(thinkingLevel() ? { thinkingLevel: thinkingLevel() } : {}),
-        ...(machineId() ? { machineId: machineId() } : {}),
+        ...(pinnedMachineId ? { machineId: pinnedMachineId } : {}),
         ...(plugins.length ? { plugins } : {}),
         avatarSeed: avatarSeedFor(template.id),
       };
@@ -1308,31 +1306,24 @@ export function TemplateGallery(props: TemplateGalleryProps) {
               style={fieldStyle()}
             />
           </If>
-          <If
-            when={
-              machines().length > 1 ||
-              isExternalRuntime(runtime()) ||
-              Boolean(machineId())
-            }
-          >
+          <If when={machines().length > 1 || Boolean(effectiveMachineId())}>
             <Label variant="small" weight={weight.strong}>
               {uiText("runsOn")}
             </Label>
             <ActionMenu
               label={uiText("runsOn")}
               value={
-                machines().find((item) => item.id === machineId())?.name ??
-                machineId() ??
-                (isExternalRuntime(runtime())
-                  ? localizedText("Choose a machine", "选择机器")
-                  : uiText("followProject"))
+                machines().find((item) => item.id === effectiveMachineId())
+                  ?.name ??
+                effectiveMachineId() ??
+                uiText("followProject")
               }
               triggerStyle={fieldStyle()}
             >
               <If when={!isExternalRuntime(runtime())}>
                 <ActionItem
                   label={uiText("followProject")}
-                  checked={!machineId()}
+                  checked={!effectiveMachineId()}
                   onSelect={() => machineId.set(null)}
                 />
               </If>
@@ -1340,7 +1331,7 @@ export function TemplateGallery(props: TemplateGalleryProps) {
                 {(item) => (
                   <ActionItem
                     label={item().name}
-                    checked={machineId() === item().id}
+                    checked={effectiveMachineId() === item().id}
                     onSelect={() => machineId.set(item().id)}
                   />
                 )}
