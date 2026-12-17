@@ -15,6 +15,7 @@ import {
   computed,
   effect,
   Overlay,
+  safeArea,
   signal,
   untracked,
   View,
@@ -59,6 +60,7 @@ import {
   shownMessageIds,
   waitsForOf,
 } from "../../../shared/outbox";
+import { screenInsets } from "../../../shared/safe-area";
 import {
   colors,
   fill,
@@ -145,9 +147,21 @@ export function NextChatPage(props: {
       setDesktopPanelOpen(!desktopPanelOpen());
     }
   }
+  const surfaceInsets = screenInsets();
+  const drawerInsets = () => {
+    const root = safeArea();
+    const surface = surfaceInsets();
+    return {
+      top: Math.max(root.top, surface.top),
+      right: Math.max(root.right, surface.right),
+      bottom: Math.max(root.bottom, surface.bottom),
+      left: Math.max(root.left, surface.left),
+    };
+  };
   const drawerWidth = () =>
     Math.min(
-      Math.max(paneWidth("nextPanel"), drawerTargetWidth),
+      Math.max(paneWidth("nextPanel"), drawerTargetWidth) +
+        drawerInsets().right,
       Math.max(minRightDrawerWidth, windowSize().width - space[48]),
     );
   const localDockedTaskId = signal(props.dockedTaskId ?? "");
@@ -671,7 +685,7 @@ export function NextChatPage(props: {
     }
   }
 
-  const renderRightSidebar = (drawer?: boolean) => (
+  const renderRightSidebar = (mode?: "drawer" | "sheet") => (
     <NextRightSidebar
       tab={rightTab()}
       onTabChange={(next) => {
@@ -679,10 +693,15 @@ export function NextChatPage(props: {
         rightTab.set(next);
       }}
       captain={isCaptainConversation()}
-      drawer={drawer}
-      onCloseDrawer={
-        drawer ? () => narrowRightDrawerOpen.set(false) : undefined
+      drawer={Boolean(mode)}
+      insets={
+        mode === "drawer"
+          ? drawerInsets
+          : mode === "sheet"
+            ? () => ({ ...drawerInsets(), top: 0 })
+            : undefined
       }
+      onCloseDrawer={mode ? () => narrowRightDrawerOpen.set(false) : undefined}
       conversationId={props.conversationId}
       conversationName={conversation()?.name ?? text("chat")}
       isGroup={(info()?.kind ?? conversation()?.kind) === "group"}
@@ -990,7 +1009,7 @@ export function NextChatPage(props: {
                       overflow: "hidden",
                     }}
                   >
-                    {renderRightSidebar(true)}
+                    {renderRightSidebar("drawer")}
                   </View>
                 </View>
               </Overlay>
@@ -1000,7 +1019,7 @@ export function NextChatPage(props: {
               testID="next-right-sidebar-sheet"
               onClose={() => narrowRightDrawerOpen.set(false)}
             >
-              {renderRightSidebar(true)}
+              {renderRightSidebar("sheet")}
             </NextBottomSheet>
           </If>
         </If>
