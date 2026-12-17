@@ -199,15 +199,30 @@ describe("a task run", () => {
     });
     context.room = r;
     const bob = await r.w.agent("Bob");
-    const next = await r.w.group(r.project.id, [r.ada.id, bob.id], "second");
+    const hydrogen = await r.w.agent("Hydrogen", {
+      runtime: "antigravity",
+      model: "antigravity:gemini-4-hydrogen",
+    });
+    const codex = await r.w.agent("Codex", {
+      runtime: "codex",
+      model: null,
+    });
+    const next = await r.w.group(
+      r.project.id,
+      [r.ada.id, bob.id, hydrogen.id, codex.id],
+      "second",
+    );
     const outside = await r.w.group(r.project.id, [bob.id], "private");
     nextGroup = next.id;
     outsideGroup = outside.id;
     taskId = make(r, "read group").id;
     await until(() => reviewed(r.w, taskId));
     expect(results[0]).toContain("Conversation: login");
+    expect(results[0]).toContain("Ada (you, steward) [fake:fake-model]");
     expect(results[1]).toContain("Conversation: second");
-    expect(results[1]).toContain("Bob");
+    expect(results[1]).toContain(
+      "Members: Ada (you, steward) [fake:fake-model], Bob [fake:fake-model], Hydrogen [antigravity · gemini-4-hydrogen], Codex [codex]",
+    );
     expect(results[1]).not.toContain("Conversation: login");
     expect(results[2]).toContain("not a member");
     expect(results[2]).not.toContain("private");

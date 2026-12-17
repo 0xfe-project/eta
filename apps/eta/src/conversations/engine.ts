@@ -1339,12 +1339,14 @@ export class Engine {
     const steward = conversation.stewardId;
     const participants = this.#conversations.participants(conversationId);
     const members = participants.map((participant) => {
-      const name = this.#agents.get(participant.agentId)?.name ?? "(deleted)";
+      const agent = this.#agents.get(participant.agentId);
+      const name = agent?.name ?? "(deleted)";
       const marks = [
         participant.agentId === me ? "you" : undefined,
         participant.agentId === steward ? "steward" : undefined,
       ].filter((mark) => mark !== undefined);
-      return marks.length === 0 ? name : `${name} (${marks.join(", ")})`;
+      const role = marks.length === 0 ? "" : ` (${marks.join(", ")})`;
+      return `${name}${role}${memberTag(agent)}`;
     });
     const described = this.#policies
       .of(conversation.kind)
@@ -2165,6 +2167,20 @@ function stampOf(agent: AgentRecord): string {
 function unanswered(running: Running): string {
   const where = running.machine.remote ? ` on ${running.machine.name}` : "";
   return `${running.agent}${where} did not stop when asked, so it was stopped here.`;
+}
+
+function memberTag(agent: AgentRecord | undefined): string {
+  if (agent === undefined) return "";
+  const runtime = agent.runtime !== "eta" ? agent.runtime : undefined;
+  const rawModel = agent.model?.trim() || undefined;
+  const model =
+    rawModel !== undefined &&
+    runtime !== undefined &&
+    rawModel.startsWith(`${runtime}:`)
+      ? rawModel.slice(runtime.length + 1)
+      : rawModel;
+  const parts = [runtime, model].filter((part) => part !== undefined);
+  return parts.length === 0 ? "" : ` [${parts.join(" · ")}]`;
 }
 
 function nameIn(
