@@ -135,6 +135,7 @@ export function mention(options: {
     null,
   );
   let editor: EtaEditorHandle | undefined;
+  let mentionOpen = false;
   const lastKeys = { mention: 0, task: 0 };
   const choices = () => menu()?.items ?? [];
   const selected = () => Math.min(index(), Math.max(0, choices().length - 1));
@@ -157,7 +158,12 @@ export function mention(options: {
       if (!state?.active) continue;
       if (key === "mention") {
         options.onFiles?.();
-        options.onSkills?.();
+        if (!mentionOpen) {
+          mentionOpen = true;
+          options.onSkills?.();
+        }
+      } else {
+        mentionOpen = false;
       }
       const built = buildMenu({
         text: `${key === "mention" ? "@" : "#"}${state.query ?? ""}`,
@@ -202,6 +208,7 @@ export function mention(options: {
       }
       return;
     }
+    mentionOpen = false;
     menu.set(null);
     missed.set(null);
   }

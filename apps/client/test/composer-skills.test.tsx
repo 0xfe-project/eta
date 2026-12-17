@@ -47,3 +47,35 @@ test("Legacy UI composer surfaces session skills under @ with zh-CN badge and in
   await app.press("label:发送");
   await app.waitFor("text:SENT:Run /deploy-check");
 });
+
+test("reopening @ after skills change on host refetches without per-keystroke storms", async () => {
+  const app = await open(fixture, {
+    platform: "macos",
+    width: 900,
+    height: 640,
+    locale: "en-US",
+  });
+
+  await app.waitFor("id:next-composer-input");
+  await app.type("id:next-composer-input", "@");
+  await app.waitFor("text:/deploy-check");
+  await app.waitFor("text:CALLS:1");
+
+  // Typing a query while @ stays open must not trigger per-keystroke refetches.
+  await app.type("id:next-composer-input", "dep");
+  await app.waitFor("text:/deploy-check");
+  await app.waitFor("text:CALLS:1");
+
+  // Close @, mutate skills on host, then reopen @ -> stale-while-revalidate surfaces new skill.
+  await app.keyboard.press("escape");
+  await app.press("id:add-skill");
+  await app.type("id:next-composer-input", " @");
+  await app.waitFor("text:CALLS:2");
+  await app.waitFor("text:/hotfix-release");
+  await app.waitFor("text:Ship an urgent hotfix");
+
+  await app.press("label:/hotfix-release");
+  await app.waitFor("id:next-composer-send-btn");
+  await app.press("id:next-composer-send-btn");
+  await app.waitFor("text:SENT:@dep /hotfix-release");
+});

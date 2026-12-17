@@ -1,6 +1,5 @@
 import type {
   AttachmentView,
-  ConversationResults,
   MemberView,
   MessageView,
   ProjectResults,
@@ -8,7 +7,7 @@ import type {
 } from "@eta/client-contracts";
 import type { DocNode } from "@eta/client-contracts/composer-doc";
 import type { PasteRange } from "@eta/client-contracts/composer-draft";
-import type { MenuItem, MenuSkill } from "@eta/client-contracts/composer-menu";
+import type { MenuItem } from "@eta/client-contracts/composer-menu";
 import type {
   ComposerTarget,
   StickyTarget,
@@ -23,6 +22,11 @@ import {
   mentionLabel,
 } from "@eta/client-contracts/composer-target";
 import { computed, effect, signal, untracked } from "nsh";
+import { useQuery } from "tanstack-query-nsh";
+import { conversationsApi } from "../api/domains/conversations";
+import { useEtaQueryClientAccessor } from "../api/eta-query";
+import { queryKeys } from "../api/keys";
+import { useTransport } from "../api/transport";
 import {
   attachment,
   chatText,
@@ -141,22 +145,23 @@ export function createChatInput(options: ChatInputOptions) {
       });
   }
 
-  const skills = signal<MenuSkill[]>([]);
-  let skillsAsked = false;
+  const transport = useTransport();
+  const getQueryClient = useEtaQueryClientAccessor();
+  const skillsEnabled = signal(false);
+  const skillsQuery = useQuery(() =>
+    conversationsApi.queries.skills(transport, conversationId, {
+      enabled: skillsEnabled(),
+    }),
+  );
+  const skills = computed(() => skillsQuery.data()?.skills ?? []);
   function askSkills() {
-    if (skillsAsked) return;
-    skillsAsked = true;
-    void host
-      .call<ConversationResults["skills"]>(
-        "conversations",
-        "skills",
-        { conversationId },
-        { silent: true },
-      )
-      .then((result) => skills.set(result.skills))
-      .catch(() => {
-        skillsAsked = false;
-      });
+    if (!skillsEnabled()) {
+      skillsEnabled.set(true);
+      return;
+    }
+    void untracked(getQueryClient).invalidateQueries({
+      queryKey: queryKeys.conversations.skills(conversationId),
+    });
   }
 
   function describe(item: MenuItem) {

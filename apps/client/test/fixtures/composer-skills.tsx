@@ -11,6 +11,19 @@ function Fixture() {
   host.state.update((state) => ({ ...state, status: "open" }));
   const mode = signal<"next" | "legacy">("next");
   const sent = signal("");
+  const skillsCallCount = signal(0);
+  let hostSkills = [
+    {
+      name: "deploy-check",
+      description: "Verify production release readiness",
+      source: "project",
+    },
+    {
+      name: "review-pr",
+      description: "Inspect pull request diffs for regressions",
+      source: "plugin",
+    },
+  ];
   Object.assign(host, {
     agent: (id: string) => ({ id, name: id }),
     tasks: () => [],
@@ -19,20 +32,8 @@ function Fixture() {
         return { files: ["README.md"] };
       }
       if (target === "conversations" && action === "skills") {
-        return {
-          skills: [
-            {
-              name: "deploy-check",
-              description: "Verify production release readiness",
-              source: "project",
-            },
-            {
-              name: "review-pr",
-              description: "Inspect pull request diffs for regressions",
-              source: "plugin",
-            },
-          ],
-        };
+        skillsCallCount.set(skillsCallCount() + 1);
+        return { skills: hostSkills };
       }
       if (target === "conversations" && action === "send") {
         sent.set(`SENT:${String(args.text)}`);
@@ -69,7 +70,24 @@ function Fixture() {
           >
             <Text>Legacy</Text>
           </View>
+          <View
+            testID="add-skill"
+            role="button"
+            onPress={() => {
+              hostSkills = [
+                ...hostSkills,
+                {
+                  name: "hotfix-release",
+                  description: "Ship an urgent hotfix",
+                  source: "project",
+                },
+              ];
+            }}
+          >
+            <Text>AddSkill</Text>
+          </View>
         </View>
+        <Text testID="skills-calls">{`CALLS:${skillsCallCount()}`}</Text>
         <Text testID="sent-result">{sent()}</Text>
         <View style={{ flex: 1, justifyContent: "flex-end" }}>
           <If
