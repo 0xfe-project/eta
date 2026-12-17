@@ -125,7 +125,7 @@ export function captainSessionTools(
     const listConversations = defineTool({
       name: "list_conversations",
       description:
-        "List conversations with project, kind, archive state, member ids and last sequence.",
+        "List conversations with project, kind, archive state, member ids, stewardId and last sequence.",
       parameters: Type.Object({}),
       execute() {
         return text(
@@ -136,6 +136,7 @@ export function captainSessionTools(
               kind: conversation.kind,
               projectId: conversation.projectId,
               archived: conversation.archived,
+              stewardId: conversation.stewardId,
               members: deps.conversations
                 .participants(conversation.id)
                 .map((member) => member.agentId),
@@ -510,7 +511,7 @@ export function captainSessionTools(
       name: "propose_group",
       description: [
         "Propose a new group conversation. Nothing is created yet: the proposal appears as a card in this conversation, and only the user's confirmation creates the group (adding the directory as a project first when it is not one). Every proposal needs that confirmation.",
-        "Before proposing, call list_conversations: if a suitable group already exists, use it with dispatch_task or assign_in_group instead. A group with the same name in the same project is a conflict; the error returns that group's conversationId.",
+        "Before proposing, call list_conversations: if a suitable group already exists, use it with dispatch_task or assign_in_group instead, or manage its members/steward directly with add_group_members, remove_group_member, and set_group_steward. A group with the same name in the same project is a conflict; the error returns that group's conversationId.",
         "Directory: give projectId for an existing project, or path (absolute) plus optional machineId (default: the primary machine) for a directory that must already exist on that machine, e.g. a repository you just cloned. An agent's own workspace or an archived project is refused.",
         "memberIds needs at least one agent and must not include you. stewardId is the member who takes messages that name nobody: one of memberIds, or null for none; left out, it is the first member. Nobody is ever added to a group for that.",
         "Several groups can be proposed in one turn; each gets its own card. Do not wait for the decision: once everything is proposed, end your turn. For each proposal the user confirms or rejects, a message in this conversation tells you the outcome and, if created, the new group's conversationId; then dispatch tasks there with dispatch_task or coordinate with assign_in_group.",
@@ -556,6 +557,96 @@ export function captainSessionTools(
             return toolError(
               `Conflict: ${error.message}. Use that group with dispatch_task or assign_in_group, or propose a different name.`,
             );
+          return toolError(
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+      },
+    });
+
+    const addGroupMembers = defineTool({
+      name: "add_group_members",
+      description:
+        "Add one or more non-Captain agents (by id or name) to an existing non-archived group conversation.",
+      parameters: Type.Object({
+        conversationId: Type.String({
+          description: "The existing group conversation id.",
+        }),
+        agentIds: Type.Array(Type.String(), {
+          minItems: 1,
+          description: "Agent ids or names to add to the group.",
+        }),
+      }),
+      execute: async (args) => {
+        try {
+          const result = await deps.service.addGroupMembers(args);
+          const memberNames = result.conversation.participants
+            .map((p) => deps.agents.get(p.agentId)?.name ?? p.agentId)
+            .join(", ");
+          return text(
+            `Added ${result.added} member(s) to "${result.conversation.name}" (${result.conversation.id}); members: ${memberNames}.`,
+            result,
+          );
+        } catch (error) {
+          return toolError(
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+      },
+    });
+
+    const removeGroupMember = defineTool({
+      name: "remove_group_member",
+      description:
+        "Remove a non-Captain member (by id or name) from an existing non-archived group conversation. Cannot remove the last remaining regular member; clears steward if the removed member was steward.",
+      parameters: Type.Object({
+        conversationId: Type.String({
+          description: "The existing group conversation id.",
+        }),
+        agentId: Type.String({
+          description: "Agent id or name of the current member to remove.",
+        }),
+      }),
+      execute: async (args) => {
+        try {
+          const result = await deps.service.removeGroupMember(args);
+          const memberNames = result.conversation.participants
+            .map((p) => deps.agents.get(p.agentId)?.name ?? p.agentId)
+            .join(", ");
+          return text(
+            `Removed ${result.agentId} from "${result.conversation.name}" (${result.conversation.id}); members: ${memberNames}.`,
+            result,
+          );
+        } catch (error) {
+          return toolError(
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+      },
+    });
+
+    const setGroupSteward = defineTool({
+      name: "set_group_steward",
+      description:
+        "Change an existing non-archived group conversation's steward to a current non-Captain member (by id or name).",
+      parameters: Type.Object({
+        conversationId: Type.String({
+          description: "The existing group conversation id.",
+        }),
+        agentId: Type.String({
+          minLength: 1,
+          description:
+            "Agent id or name of a current non-Captain member to make steward.",
+        }),
+      }),
+      execute: async (args) => {
+        try {
+          const result = await deps.service.setGroupSteward(args);
+          return text(
+            `Set steward of "${result.conversation.name}" (${result.conversation.id}) to ${result.stewardId}.`,
+            result,
+          );
+        } catch (error) {
           return toolError(
             error instanceof Error ? error.message : String(error),
           );
@@ -1717,6 +1808,9 @@ export function captainSessionTools(
       assign,
       dispatchTask,
       proposeGroup,
+      addGroupMembers,
+      removeGroupMember,
+      setGroupSteward,
       listModels,
       listPersonaCards,
       proposeAgent,
