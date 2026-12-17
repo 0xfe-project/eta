@@ -31,6 +31,7 @@ import { uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
 import {
   activityTarget,
+  activityTone,
   commentPreview,
   dependencyIcon,
   resolveActivityTarget,
@@ -40,6 +41,7 @@ import {
   taskActivitySentence,
   taskThread,
   unseenCount,
+  watchIcon,
 } from "../../shared/task-activity";
 import { taskMoment } from "./facts";
 
@@ -180,9 +182,11 @@ export function TaskActivity(props: {
     const mark = () =>
       line.entry.kind === "dependency"
         ? dependencyIcon(line.entry)
-        : line.entry.kind === "artifact"
-          ? { name: "appWindow" as const, tone: "muted" as const }
-          : undefined;
+        : line.entry.kind === "watch"
+          ? watchIcon(line.entry)
+          : line.entry.kind === "artifact"
+            ? { name: "appWindow" as const, tone: "muted" as const }
+            : undefined;
     const run = () => runOf(line.entry);
     const parts = () => sentenceAround(line.entry);
     /** An artifact deleted since says so; a task gone is only no longer a link. */
@@ -223,7 +227,7 @@ export function TaskActivity(props: {
             else={
               <Label
                 variant="caption"
-                tone={line.entry.kind === "run_failed" ? "red" : "muted"}
+                tone={activityTone(line.entry)}
                 style={{ flexShrink: 1, minWidth: 0 }}
               >
                 {taskActivitySentence(line.entry)}

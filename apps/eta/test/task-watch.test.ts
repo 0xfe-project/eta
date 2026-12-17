@@ -298,8 +298,14 @@ describe("wait_external parks the run and frees its slot", () => {
     expect(
       r.w.host.product.board
         .activity(a.id)
-        .some((entry) =>
-          entry.body?.startsWith("Waiting on: the staging deploy"),
+        .some(
+          (entry) =>
+            entry.kind === "watch" &&
+            entry.body === null &&
+            entry.data.event === "parked" &&
+            entry.data.summary === "the staging deploy" &&
+            entry.data.state === "pending" &&
+            typeof entry.data.expiresAt === "number",
         ),
     ).toBe(true);
 
@@ -322,6 +328,20 @@ describe("wait_external parks the run and frees its slot", () => {
     expect(woke).toContain("READY v42");
     expect(woke).toContain("HANDOFF: smoke-test the deploy, then report.");
     expect(statusOf(r.w, a.id)).toBe("in_review");
+    // Structured woken watch event was recorded on the timeline.
+    expect(
+      r.w.host.product.board
+        .activity(a.id)
+        .some(
+          (entry) =>
+            entry.kind === "watch" &&
+            entry.body === null &&
+            entry.data.event === "woken" &&
+            entry.data.summary === "the staging deploy" &&
+            entry.data.state === "ready" &&
+            entry.data.wokeExecutor === true,
+        ),
+    ).toBe(true);
     // Reviewed, A lets C go.
     await until(() => statuses(r.w, c.id) === "completed");
   });

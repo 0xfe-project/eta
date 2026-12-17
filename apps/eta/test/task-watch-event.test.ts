@@ -200,8 +200,14 @@ describe("reply", () => {
     expect(
       r.w.host.product.board
         .activity(task.id)
-        .some((entry) =>
-          entry.body?.startsWith("Waiting for a reply from Bea: the event"),
+        .some(
+          (entry) =>
+            entry.kind === "watch" &&
+            entry.body === null &&
+            entry.data.event === "parked" &&
+            entry.data.mode === "event" &&
+            entry.data.eventSummary === "a reply from Bea" &&
+            typeof entry.data.expiresAt === "number",
         ),
     ).toBe(true);
 
