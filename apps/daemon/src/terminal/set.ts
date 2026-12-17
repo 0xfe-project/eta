@@ -106,6 +106,7 @@ function tail(text: string, room: number): string {
 export class TerminalSet {
   readonly #options: TerminalSetOptions;
   readonly #terms = new Map<string, Live>();
+  readonly #pendingExits = new Set<Promise<void>>();
   #disposed = false;
 
   constructor(options: TerminalSetOptions) {
@@ -138,7 +139,7 @@ export class TerminalSet {
     };
     this.#terms.set(terminalId, live);
     try {
-      live.pty = await openPty(
+      const pty = await openPty(
         {
           file: shell.file,
           args: shell.args,
@@ -151,6 +152,13 @@ export class TerminalSet {
         },
         this.#options.windowsPty,
       );
+      live.pty = pty;
+      if (pty.settled !== undefined) {
+        const tracked = pty.settled.finally(() => {
+          this.#pendingExits.delete(tracked);
+        });
+        this.#pendingExits.add(tracked);
+      }
     } catch (error) {
       this.#terms.delete(terminalId);
       throw error;
@@ -215,6 +223,14 @@ export class TerminalSet {
   dispose(): void {
     this.#disposed = true;
     for (const id of [...this.#terms.keys()]) this.close(id);
+  }
+
+  /** End every shell and wait for their processes and ConPTY workers to exit. */
+  async disposeAsync(): Promise<void> {
+    this.dispose();
+    if (this.#pendingExits.size > 0) {
+      await Promise.allSettled([...this.#pendingExits]);
+    }
   }
 
   #running(terminalId: string): Live | undefined {

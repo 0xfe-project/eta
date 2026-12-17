@@ -13,7 +13,9 @@ export default defineConfig({
     // under a second, but `bun run check` runs every package's tests at once, and on a loaded
     // machine a tighter timeout cuts off tests that are only slow.
     testTimeout: process.platform === "win32" ? 60_000 : 20_000,
-    // Git setup and Windows EBUSY cleanup in beforeEach/afterEach can exceed Vitest's 10s hook default under `bun run check`.
-    ...(process.platform === "win32" ? { hookTimeout: 60_000 } : {}),
+    // Git setup, ConPTY teardown, and Windows EBUSY cleanup can contend when many workers run at once.
+    ...(process.platform === "win32"
+      ? { hookTimeout: 60_000, maxWorkers: 2 }
+      : {}),
   },
 });

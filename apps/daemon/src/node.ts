@@ -608,7 +608,7 @@ export class DaemonNode {
 
   /** Close the sessions and let go of the files. */
   async close(): Promise<void> {
-    this.#terminals.dispose();
+    await this.#terminals.disposeAsync();
     for (const fiber of this.#fibers.splice(0).reverse()) await fiber.dispose();
     await this.#manager.closeAll();
     await this.#mcp.close();
