@@ -650,8 +650,120 @@ function conversationTools(
             ? nameOf(row.data.assignee)
             : assignee;
         return text(
-          `Drafted "${args.title}" for the user to confirm${later ? "; once confirmed it waits in the backlog until the user starts it, and" : ";"} it will run in ${workspace === "worktree" ? "a git worktree" : "the project directory"}${base === undefined ? "" : ` based on ${base}`}${resolvedAssignee === undefined ? "" : `, executed by ${resolvedAssignee}`}.`,
-          { messageId: row.id },
+          `Drafted "${args.title}" (draftId: ${row.id}) for the user to confirm${later ? "; once confirmed it waits in the backlog until the user starts it, and" : ";"} it will run in ${workspace === "worktree" ? "a git worktree" : "the project directory"}${base === undefined ? "" : ` based on ${base}`}${resolvedAssignee === undefined ? "" : `, executed by ${resolvedAssignee}`}.`,
+          { messageId: row.id, draftId: row.id },
+        );
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  });
+
+  const editDraft = defineTool({
+    name: "edit_draft_task",
+    label: "edit_draft_task",
+    description:
+      "Review and update an existing pending task draft in this conversation in-place before " +
+      "the user confirms it. Only the fields you pass change; editing a draft never confirms or " +
+      "creates a task on the board. Omit `draftId` when there is only one pending draft in this " +
+      "conversation; if multiple pending drafts exist, pass `draftId` to pick which one.",
+    parameters: Type.Object({
+      draftId: Type.Optional(
+        Type.String({
+          description:
+            "Message ID of the pending task draft to edit. Omit when there is only one pending draft in this conversation.",
+        }),
+      ),
+      title: Type.Optional(
+        Type.String({
+          description: "Updated short title for this piece of work",
+        }),
+      ),
+      goal: Type.Optional(Type.String({ description: "Updated goal section" })),
+      decided: Type.Optional(
+        Type.String({ description: "Updated decided section" }),
+      ),
+      acceptance: Type.Optional(
+        Type.String({ description: "Updated acceptance criteria section" }),
+      ),
+      description: Type.Optional(
+        Type.String({
+          description:
+            "Full replacement markdown description (overrides goal/decided/acceptance if set)",
+        }),
+      ),
+      status: Type.Optional(
+        Type.Union(
+          TASK_DRAFT_STATUSES.map((status) => Type.Literal(status)),
+          {
+            description:
+              "Where the task goes once the user confirms it: `todo` or `backlog`.",
+          },
+        ),
+      ),
+      workspace: workspaceParameter,
+      base: Type.Optional(
+        Type.String({
+          description:
+            "Updated branch name, commit, or `#N` naming another task (empty string clears it).",
+        }),
+      ),
+      assignee: Type.Optional(
+        Type.String({
+          description: `Updated agent this work is for, by name or id (empty string clears it so the proposer executes it).${ASSIGNEE_PARALLEL_NOTE}`,
+        }),
+      ),
+      dependsOn: dependsOnParameter,
+      parent: parentParameter,
+    }),
+    async execute(args) {
+      try {
+        let messageId = args.draftId?.trim();
+        if (!messageId) {
+          const pending = board
+            .pendingDrafts()
+            .filter((d) => d.conversationId === who.conversationId);
+          if (pending.length === 0)
+            return toolError("no pending task draft in this conversation");
+          if (pending.length > 1) {
+            const choices = pending
+              .map(
+                (d) =>
+                  `- ${d.id}: "${String((d.data as { title?: unknown }).title ?? "")}"`,
+              )
+              .join("\n");
+            return toolError(
+              `Multiple pending task drafts exist in this conversation; specify \`draftId\` to choose one:\n${choices}`,
+            );
+          }
+          messageId = pending[0]!.id;
+        }
+        const workspace =
+          args.workspace === undefined
+            ? undefined
+            : await workspaceFor(who.conversationId, args.workspace);
+        const { draftId: _draftId, workspace: _ws, ...rest } = args;
+        const row = board.editDraft({
+          conversationId: who.conversationId,
+          messageId,
+          edits: {
+            ...rest,
+            ...(workspace === undefined ? {} : { workspace }),
+          },
+        });
+        const data = row.data as {
+          title?: unknown;
+          status?: unknown;
+          workspace?: unknown;
+          base?: unknown;
+          assignee?: unknown;
+        };
+        const resolvedAssignee =
+          typeof data.assignee === "string" ? nameOf(data.assignee) : undefined;
+        const later = data.status === "backlog";
+        return text(
+          `Updated draft "${String(data.title ?? "")}" (draftId: ${row.id}) for the user to confirm${later ? "; once confirmed it waits in the backlog until the user starts it, and" : ";"} it will run in ${data.workspace === "worktree" ? "a git worktree" : "the project directory"}${typeof data.base === "string" ? ` based on ${data.base}` : ""}${resolvedAssignee === undefined ? "" : `, executed by ${resolvedAssignee}`}.`,
+          { messageId: row.id, draftId: row.id },
         );
       } catch (error) {
         return failure(error);
@@ -863,6 +975,7 @@ function conversationTools(
   const none = (): undefined => undefined;
   return [
     toKernelTool(draft, none),
+    toKernelTool(editDraft, none),
     toKernelTool(list, none),
     toKernelTool(get, none),
     toKernelTool(create, none),

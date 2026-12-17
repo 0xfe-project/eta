@@ -4,6 +4,7 @@
  * error the model can read.
  */
 import type {
+  BoardTaskDetail,
   BoardTaskView,
   TaskActivityView,
   TaskCardData,
@@ -11,12 +12,15 @@ import type {
 import type { KernelTool } from "@eta/core";
 import { describe, expect, it } from "vitest";
 import { taskKey } from "../src/session-owner";
+import { SettingStore } from "../src/settings/store";
+import { TaskDraftExpirer } from "../src/tasks/draft-timeout";
 import { until } from "./support/client";
 import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
 const TOOLS = [
   "draft_task",
+  "edit_draft_task",
   "list_tasks",
   "get_task",
   "create_task",
@@ -53,6 +57,7 @@ describe("the task tools", () => {
     await until(() => requests.length === 2);
     expect(requests[1]!.tools).not.toContain("create_task");
     expect(requests[1]!.tools).not.toContain("draft_task");
+    expect(requests[1]!.tools).not.toContain("edit_draft_task");
   });
 
   it("make, read, change and comment on tasks as the agent, in its conversation", async () => {
@@ -884,5 +889,300 @@ describe("the task tools", () => {
         "capability/role/model fit rather than load-balancing or round-robining",
       );
     }
+  });
+
+  it("lets a second agent edit a pending draft in-place before user confirmation, without creating a task", async () => {
+    const { models } = scriptedModels(() => say("ok"));
+    const w = await world({ models, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const bola = await w.agent("Bola");
+    const outsider = await w.agent("Outsider");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id, bola.id], "review-flow");
+    await w.watch(group.id);
+
+    const toolsFor = (agentId: string, conversationId = group.id) =>
+      new Map(
+        w.host.product.sessionHooks
+          .sessionTools({
+            meta: {
+              id: `conv-${agentId}-${conversationId}`,
+              createdAt: 0,
+              cwd: project.path,
+              agentId,
+              conversationId,
+            },
+            session: undefined as never,
+          })
+          .map((tool) => [tool.name, tool] as const),
+      );
+    const callTool = async (
+      map: Map<string, KernelTool>,
+      name: string,
+      args: Record<string, unknown>,
+    ) => {
+      const result = (await map.get(name)!.execute(args, {
+        turn: 1,
+        toolCallId: `${name}-1`,
+        signal: new AbortController().signal,
+        toolContext: {},
+      })) as {
+        content: { text: string }[];
+        details?: Record<string, unknown>;
+        isError?: boolean;
+      };
+      return {
+        text: result.content.map((block) => block.text).join(""),
+        details: result.details,
+        isError: result.isError === true,
+      };
+    };
+
+    const adaTools = toolsFor(ada.id);
+    const bolaTools = toolsFor(bola.id);
+
+    // Seed tasks #1 (parent) and #2 (dependency) to validate parent/dependsOn on edit.
+    const parentTask = w.host.product.board.create(
+      {
+        title: "Stage 1",
+        status: "backlog",
+        workspace: "local",
+        conversationId: group.id,
+      },
+      { kind: "agent", agentId: ada.id },
+    );
+    const depTask = w.host.product.board.create(
+      { title: "Prereq", workspace: "local", conversationId: group.id },
+      { kind: "agent", agentId: ada.id },
+    );
+
+    // 1. Agent A (Ada) creates a draft; draftId is returned in text and details.
+    const drafted = await callTool(adaTools, "draft_task", {
+      title: "Initial title",
+      goal: "Initial goal",
+      decided: "Initial decided",
+      acceptance: "Initial acceptance",
+      workspace: "local",
+    });
+    expect(drafted.isError).toBe(false);
+    const draftId = String(drafted.details?.draftId ?? "");
+    expect(draftId).not.toBe("");
+    expect(drafted.text).toContain(`draftId: ${draftId}`);
+
+    await until(() => w.rows(group.id).some((r) => r.id === draftId));
+    const beforeRow = w.rows(group.id).find((r) => r.id === draftId)!;
+    expect(beforeRow.kind).toBe("task_draft");
+
+    // 2. Agent B (Bola) edits the single pending draft omitting draftId.
+    const editedOmitted = await callTool(bolaTools, "edit_draft_task", {
+      title: "Reviewed title",
+      goal: "Reviewed goal",
+    });
+    expect(editedOmitted.isError).toBe(false);
+    expect(editedOmitted.text).toContain(`draftId: ${draftId}`);
+
+    // No board task was created by editing.
+    expect(w.host.product.board.list()).toHaveLength(2);
+
+    // 3. Agent B edits with explicit draftId, updating remaining fields & resolving assignee/parent/dependsOn.
+    const editedExplicit = await callTool(bolaTools, "edit_draft_task", {
+      draftId,
+      acceptance: "Reviewed acceptance",
+      assignee: "Bola",
+      status: "backlog",
+      base: `#${depTask.number}`,
+      parent: `#${parentTask.number}`,
+      dependsOn: [{ task: `#${depTask.number}`, requireDone: true }],
+    });
+    expect(editedExplicit.isError).toBe(false);
+    expect(editedExplicit.text).toContain("executed by Bola");
+
+    // Invalid assignee (non-member) is refused.
+    const badAssignee = await callTool(bolaTools, "edit_draft_task", {
+      draftId,
+      assignee: outsider.name,
+    });
+    expect(badAssignee.isError).toBe(true);
+    expect(badAssignee.text).toContain("not a member");
+
+    // The draft row was updated in-place and bumped revision for connected clients.
+    await until(
+      () =>
+        (w.rows(group.id).find((r) => r.id === draftId)?.revision ?? 0) ===
+        beforeRow.revision + 2,
+    );
+    const afterRow = w.rows(group.id).find((r) => r.id === draftId)!;
+    expect(afterRow.kind).toBe("task_draft");
+    expect(afterRow.revision).toBe(beforeRow.revision + 2);
+    expect(afterRow.data).toMatchObject({
+      title: "Reviewed title",
+      status: "backlog",
+      assignee: bola.id,
+      base: `eta/task-${depTask.number}`,
+      parentId: parentTask.id,
+      dependsOn: [{ taskId: depTask.id, requireDone: true }],
+    });
+    expect(String(afterRow.data.description)).toContain(
+      "## Goal\n\nReviewed goal",
+    );
+    expect(String(afterRow.data.description)).toContain(
+      "## Decided\n\nInitial decided",
+    );
+    expect(String(afterRow.data.description)).toContain(
+      "## Acceptance criteria\n\nReviewed acceptance",
+    );
+
+    // 4. User confirms the edited draft -> creates task with Agent B's updated fields.
+    const confirmed = (await w.client.call("tasks", "confirmDraft", {
+      conversationId: group.id,
+      messageId: draftId,
+    })) as { task: BoardTaskDetail };
+    expect(confirmed.task).toMatchObject({
+      title: "Reviewed title",
+      status: "backlog",
+      assigneeAgentId: bola.id,
+      parentId: parentTask.id,
+      workspace: { base: `eta/task-${depTask.number}` },
+    });
+    expect(confirmed.task.description).toContain("## Goal\n\nReviewed goal");
+    expect(confirmed.task.description).toContain(
+      "## Acceptance criteria\n\nReviewed acceptance",
+    );
+  });
+
+  it("requires explicit draftId when multiple pending drafts exist and rejects non-pending or cross-conversation drafts", async () => {
+    const { models } = scriptedModels(() => say("ok"));
+    const w = await world({ models, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const bola = await w.agent("Bola");
+    const project = await w.project();
+    const group1 = await w.group(project.id, [ada.id, bola.id], "g1");
+    const group2 = await w.group(project.id, [ada.id, bola.id], "g2");
+
+    const toolsFor = (agentId: string, conversationId: string) =>
+      new Map(
+        w.host.product.sessionHooks
+          .sessionTools({
+            meta: {
+              id: `conv-${agentId}-${conversationId}`,
+              createdAt: 0,
+              cwd: project.path,
+              agentId,
+              conversationId,
+            },
+            session: undefined as never,
+          })
+          .map((tool) => [tool.name, tool] as const),
+      );
+    const callTool = async (
+      map: Map<string, KernelTool>,
+      name: string,
+      args: Record<string, unknown>,
+    ) => {
+      const result = (await map.get(name)!.execute(args, {
+        turn: 1,
+        toolCallId: `${name}-1`,
+        signal: new AbortController().signal,
+        toolContext: {},
+      })) as {
+        content: { text: string }[];
+        details?: Record<string, unknown>;
+        isError?: boolean;
+      };
+      return {
+        text: result.content.map((block) => block.text).join(""),
+        details: result.details,
+        isError: result.isError === true,
+      };
+    };
+
+    const adaG1 = toolsFor(ada.id, group1.id);
+    const bolaG1 = toolsFor(bola.id, group1.id);
+    const bolaG2 = toolsFor(bola.id, group2.id);
+
+    const d1 = await callTool(adaG1, "draft_task", {
+      title: "First draft",
+      goal: "g1",
+      acceptance: "a1",
+      workspace: "local",
+    });
+    const d2 = await callTool(adaG1, "draft_task", {
+      title: "Second draft",
+      goal: "g2",
+      acceptance: "a2",
+      workspace: "local",
+    });
+    const id1 = String(d1.details?.draftId ?? "");
+    const id2 = String(d2.details?.draftId ?? "");
+
+    // Multiple pending drafts -> omitting draftId returns an error listing both IDs & titles.
+    const ambiguous = await callTool(bolaG1, "edit_draft_task", {
+      title: "Ambiguous",
+    });
+    expect(ambiguous.isError).toBe(true);
+    expect(ambiguous.text).toContain(id1);
+    expect(ambiguous.text).toContain("First draft");
+    expect(ambiguous.text).toContain(id2);
+    expect(ambiguous.text).toContain("Second draft");
+
+    // Cross-conversation edit is rejected.
+    const crossConv = await callTool(bolaG2, "edit_draft_task", {
+      draftId: id1,
+      title: "Wrong conv",
+    });
+    expect(crossConv.isError).toBe(true);
+    expect(crossConv.text).toContain("no such task draft");
+
+    // Confirmed draft cannot be edited.
+    await w.client.call("tasks", "confirmDraft", {
+      conversationId: group1.id,
+      messageId: id1,
+    });
+    const confirmedEdit = await callTool(bolaG1, "edit_draft_task", {
+      draftId: id1,
+      title: "After confirm",
+    });
+    expect(confirmedEdit.isError).toBe(true);
+    expect(confirmedEdit.text).toContain("already confirmed");
+
+    // Discarded draft cannot be edited.
+    await w.client.call("tasks", "discardDraft", {
+      conversationId: group1.id,
+      messageId: id2,
+    });
+    const discardedEdit = await callTool(bolaG1, "edit_draft_task", {
+      draftId: id2,
+      title: "After discard",
+    });
+    expect(discardedEdit.isError).toBe(true);
+    expect(discardedEdit.text).toContain("already discarded");
+
+    // Expired draft cannot be edited.
+    const d3 = await callTool(adaG1, "draft_task", {
+      title: "Expiring draft",
+      goal: "g3",
+      acceptance: "a3",
+      workspace: "local",
+    });
+    const id3 = String(d3.details?.draftId ?? "");
+    const row3 = w.host.product.board
+      .pendingDrafts()
+      .find((d) => d.id === id3)!;
+    await w.client.call("tasks", "setSettings", {
+      draftTimeout: { enabled: true, minutes: 5, action: "discard" },
+    });
+    const expirer = new TaskDraftExpirer({
+      board: w.host.product.board,
+      settings: new SettingStore(w.host.db),
+      timer: false,
+      now: () => row3.createdAt + 10 * 60 * 1000,
+    });
+    expect(expirer.sweep()).toEqual([id3]);
+    const expiredEdit = await callTool(bolaG1, "edit_draft_task", {
+      draftId: id3,
+      title: "After expiry",
+    });
+    expect(expiredEdit.isError).toBe(true);
+    expect(expiredEdit.text).toContain("expired");
   });
 });

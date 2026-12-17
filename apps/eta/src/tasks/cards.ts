@@ -80,6 +80,21 @@ export interface ConfirmFields {
   status?: BoardTaskStatus | undefined;
 }
 
+/** Partial edits an agent in the conversation may apply to a pending draft. */
+export interface EditDraftInput {
+  title?: string | undefined;
+  goal?: string | undefined;
+  decided?: string | undefined;
+  acceptance?: string | undefined;
+  description?: string | undefined;
+  workspace?: TaskWorkspaceMode | undefined;
+  status?: TaskDraftStatus | undefined;
+  base?: string | undefined;
+  assignee?: string | undefined;
+  dependsOn?: { taskId: string; requireDone: boolean }[] | undefined;
+  parentId?: string | null | undefined;
+}
+
 export interface TaskCardsDeps {
   db: Database;
   tasks: TaskStore;
@@ -149,6 +164,50 @@ function preservedExtra(data: Record<string, unknown>): TaskCardExtra {
     taskNumber:
       typeof data.taskNumber === "number" ? data.taskNumber : undefined,
   };
+}
+
+function updateDraftDescription(
+  current: string,
+  edits: Pick<
+    EditDraftInput,
+    "goal" | "decided" | "acceptance" | "description"
+  >,
+): string {
+  if (edits.description !== undefined) return edits.description;
+  if (
+    edits.goal === undefined &&
+    edits.decided === undefined &&
+    edits.acceptance === undefined
+  )
+    return current;
+  const match =
+    /^## Goal\n\n([\s\S]*?)\n\n## Decided\n\n([\s\S]*?)\n\n## Acceptance criteria\n\n([\s\S]*?)(?:\n\n(Source: [\s\S]*))?$/.exec(
+      current,
+    );
+  if (match !== null) {
+    const goal = edits.goal !== undefined ? edits.goal.trim() : match[1]!;
+    const decided =
+      edits.decided !== undefined ? edits.decided.trim() : match[2]!;
+    const acceptance =
+      edits.acceptance !== undefined ? edits.acceptance.trim() : match[3]!;
+    const source = match[4];
+    const parts = [
+      `## Goal\n\n${goal}`,
+      `## Decided\n\n${decided}`,
+      `## Acceptance criteria\n\n${acceptance}`,
+    ];
+    if (source !== undefined) parts.push(source);
+    return parts.join("\n\n");
+  }
+  const parts: string[] = [];
+  if (edits.goal !== undefined) parts.push(`## Goal\n\n${edits.goal.trim()}`);
+  if (edits.decided !== undefined)
+    parts.push(`## Decided\n\n${edits.decided.trim()}`);
+  if (edits.acceptance !== undefined)
+    parts.push(`## Acceptance criteria\n\n${edits.acceptance.trim()}`);
+  return current.trim() === ""
+    ? parts.join("\n\n")
+    : `${current.trim()}\n\n${parts.join("\n\n")}`;
 }
 
 export class TaskCards {
@@ -231,6 +290,100 @@ export class TaskCards {
       agentId: input.agentId,
       data: { ...data },
     });
+  }
+
+  /**
+   * Update a pending draft in-place before the user confirms or discards it.
+   *
+   * Only a draft that is still waiting in the same conversation may be edited; confirmed,
+   * discarded, and expired drafts are refused. Editing never confirms or creates a task.
+   */
+  editDraft(input: {
+    conversationId: string;
+    messageId: string;
+    edits: EditDraftInput;
+  }): MessageView {
+    const { conversations, timeline } = this.#deps;
+    const row = timeline.get(input.messageId);
+    if (
+      row === undefined ||
+      row.conversationId !== input.conversationId ||
+      (row.kind !== "task_draft" && row.kind !== "task_card")
+    )
+      throw new Error("no such task draft");
+    if (row.kind === "task_card")
+      throw new Error("that draft was already confirmed");
+    const draft = row.data as unknown as TaskDraftData;
+    if (draft.discarded) {
+      throw new Error(
+        draft.autoHandled === "timeout"
+          ? "that draft has expired"
+          : "that draft was already discarded",
+      );
+    }
+
+    const title =
+      input.edits.title === undefined ? draft.title : input.edits.title.trim();
+    if (title === "") throw new Error("a task needs a title");
+
+    const scope = assigneeScopeFor(input.conversationId, conversations);
+    const nextAssignee =
+      input.edits.assignee !== undefined
+        ? resolveAssignee(input.edits.assignee, this.#deps.agents, scope)
+        : draft.assignee;
+    if (
+      nextAssignee === undefined &&
+      row.agentId !== null &&
+      this.#deps.agents.get(row.agentId)?.systemRole === "captain"
+    )
+      throw new Error(CAPTAIN_ASSIGNEE_ERROR);
+    const conversation = conversations.get(input.conversationId);
+    const project =
+      conversation === undefined
+        ? undefined
+        : this.#deps.projects.get(conversation.projectId);
+    const executor = this.#deps.agents.get(nextAssignee ?? row.agentId ?? "");
+    if (executor !== undefined && project !== undefined)
+      checkExternalAgentProject(executor, project, this.#deps.machines);
+
+    const description = updateDraftDescription(draft.description, input.edits);
+    const status = input.edits.status ?? draft.status;
+    const nextBase =
+      input.edits.base !== undefined
+        ? input.edits.base === ""
+          ? undefined
+          : input.edits.base
+        : draft.base;
+    const nextDependsOn =
+      input.edits.dependsOn !== undefined
+        ? input.edits.dependsOn.length === 0
+          ? undefined
+          : input.edits.dependsOn
+        : draft.dependsOn;
+    const nextParentId =
+      input.edits.parentId !== undefined
+        ? input.edits.parentId === null
+          ? undefined
+          : input.edits.parentId
+        : draft.parentId;
+
+    const next: TaskDraftData = {
+      ...draft,
+      title,
+      description,
+      workspace: input.edits.workspace ?? draft.workspace,
+      ...(status === undefined ? {} : { status }),
+    };
+    if (nextBase === undefined) delete next.base;
+    else next.base = nextBase;
+    if (nextAssignee === undefined) delete next.assignee;
+    else next.assignee = nextAssignee;
+    if (nextDependsOn === undefined) delete next.dependsOn;
+    else next.dependsOn = nextDependsOn;
+    if (nextParentId === undefined) delete next.parentId;
+    else next.parentId = nextParentId;
+
+    return timeline.setData(row.id, { ...next })!;
   }
 
   /**

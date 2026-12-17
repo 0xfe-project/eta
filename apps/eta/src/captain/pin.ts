@@ -17,6 +17,7 @@ import type { OpenSession } from "@eta/harness";
  */
 export const CAPTAIN_WITHHELD_TOOL_NAMES = [
   "draft_task",
+  "edit_draft_task",
   "list_tasks",
   "get_task",
   "create_task",
