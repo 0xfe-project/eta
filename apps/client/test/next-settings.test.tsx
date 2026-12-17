@@ -1,6 +1,55 @@
+import { CHANNEL_PLATFORMS } from "@eta/client-contracts";
 import { expect, open, test } from "nsh/test";
 
 const fixture = "./fixtures/next-settings.tsx";
+
+test("configured channels keep one platform logo per account and their row controls", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 1400,
+    locale: "zh-CN",
+  });
+  await app.press("id:next-settings-nav-channels");
+  await app.waitFor("id:next-settings-channels");
+  for (const id of ["ch-1", ...CHANNEL_PLATFORMS]) {
+    const row = `id:next-channel-row-${id}`;
+    const platform = id === "ch-1" ? "telegram" : id;
+    const logo = `${row} >> id:next-settings-channel-logo-${platform}`;
+    expect(app.count(logo)).toBe(1);
+    expect(app.layout(logo)).toMatchObject({ width: 24, height: 24 });
+    for (const action of ["toggle", "edit", "delete"]) {
+      expect(app.shows(`${row} >> id:next-channel-${action}-${id}`)).toBe(true);
+    }
+  }
+  expect(app.texts().join(" ")).toContain("Offline");
+});
+
+test("long channel names stay between the logo and controls on a phone", async () => {
+  const app = await open(fixture, { width: 390, height: 844, locale: "zh-CN" });
+  await app.press("id:next-settings-nav-channels");
+  await app.waitFor("id:next-channel-row-ch-1");
+  const name = app.layout(
+    "text:Partner Support and Customer Operations North America",
+  )!;
+  const logo = app.layout(
+    "id:next-channel-row-ch-1 >> id:next-settings-channel-logo-telegram",
+  )!;
+  const toggle = app.layout("id:next-channel-toggle-ch-1")!;
+  expect(logo.x + logo.width).toBeLessThan(name.x);
+  expect(name.x + name.width).toBeLessThan(toggle.x);
+});
+
+test("the empty channel list still offers Add channel", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 820,
+    urlScheme: "eta://fixture/empty",
+  });
+  await app.press("id:next-settings-nav-channels");
+  await app.waitFor("id:next-settings-channels-empty");
+  await app.press("id:next-channels-add-btn");
+  await app.waitFor("id:next-channel-modal");
+});
 
 test("NextSettingsPage renders 17 sections, live search, UI version toggle, all 7 CRUD modals, Network & Archived", async () => {
   const app = await open(fixture, {
@@ -62,7 +111,9 @@ test("NextSettingsPage renders 17 sections, live search, UI version toggle, all 
   // 6. CRUD Flow 5: Chat Channels
   await app.press("id:next-settings-nav-channels");
   await app.waitFor("id:next-settings-channels");
-  expect(app.texts()).toContain("eta-alerts-bot");
+  expect(app.texts()).toContain(
+    "Partner Support and Customer Operations North America",
+  );
   await app.press("id:next-channels-add-btn");
   await app.waitFor("id:next-channel-modal");
   await app.press("label:取消");

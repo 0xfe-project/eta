@@ -7,10 +7,11 @@ import type {
 } from "@eta/client-contracts";
 import type { TargetChoice } from "../../../shared/channel-model";
 import { directPlatform } from "@eta/client-contracts/channels";
-import { signal, View } from "nsh";
+import { Image, signal, View } from "nsh";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
+import { PLATFORM_LOGO_SOURCES } from "../../../shared/channel-message";
 import {
   addArgs,
   addProblem,
@@ -34,8 +35,14 @@ import {
   useChannelPlatforms,
 } from "../../../shared/channel-model";
 import { row } from "../../../shared/theme";
-import { space } from "../../../shared/tokens";
-import { Modal, NextEmptyState, NextListSkeleton } from "../../ui";
+import { avatar, space, weight } from "../../../shared/tokens";
+import {
+  KubaiIcon,
+  Modal,
+  NextEmptyState,
+  NextListSkeleton,
+  NextText,
+} from "../../ui";
 import {
   SetButton,
   SetFormField,
@@ -369,32 +376,27 @@ export function ChannelsSection() {
               <SetRow
                 testID={`next-channel-row-${ch().id}`}
                 divider={idx() > 0}
-                title={ch().name}
-                titleBadge={
-                  <SetPill
-                    label={uiText(statusLabel[ch().status])}
-                    tone={statusTone(ch().status)}
-                  />
+                leading={
+                  <If
+                    when={PLATFORM_LOGO_SOURCES[ch().platform]}
+                    else={
+                      <KubaiIcon name="chat" size={avatar.md} tone="muted" />
+                    }
+                  >
+                    {(src) => (
+                      <Image
+                        testID={`next-settings-channel-logo-${ch().platform}`}
+                        src={src()}
+                        fadeDuration={0}
+                        style={{
+                          width: avatar.md,
+                          height: avatar.md,
+                          flexShrink: 0,
+                        }}
+                      />
+                    )}
+                  </If>
                 }
-                description={(() => {
-                  const target = ch().target;
-                  const targetName =
-                    target.kind === "group" ? target.name : "Captain";
-                  const allowText = ch().allowedSenders.length
-                    ? ch().allowedSenders.join(", ")
-                    : lang() === "zh"
-                      ? "未设白名单"
-                      : "No allowlist";
-                  return [
-                    platformName(ch().platform, descriptorOf(ch().platform)),
-                    ch().accountId,
-                    targetName,
-                    allowText,
-                    ch().lastError ? `⚠ ${ch().lastError}` : undefined,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ");
-                })()}
                 trailing={
                   <View style={{ ...row, gap: space[8] }}>
                     <SetToggle
@@ -422,7 +424,47 @@ export function ChannelsSection() {
                     />
                   </View>
                 }
-              />
+              >
+                <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                  <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
+                    <NextText
+                      variant="body"
+                      weight={weight.medium}
+                      style={{ maxWidth: "100%", paddingRight: space[4] }}
+                    >
+                      {ch().name}
+                    </NextText>
+                    <SetPill
+                      label={uiText(statusLabel[ch().status])}
+                      tone={statusTone(ch().status)}
+                    />
+                  </View>
+                  <NextText variant="small" tone="muted" lines={2}>
+                    {(() => {
+                      const target = ch().target;
+                      const targetName =
+                        target.kind === "group" ? target.name : "Captain";
+                      const allowText = ch().allowedSenders.length
+                        ? ch().allowedSenders.join(", ")
+                        : lang() === "zh"
+                          ? "未设白名单"
+                          : "No allowlist";
+                      return [
+                        platformName(
+                          ch().platform,
+                          descriptorOf(ch().platform),
+                        ),
+                        ch().accountId,
+                        targetName,
+                        allowText,
+                        ch().lastError ? `⚠ ${ch().lastError}` : undefined,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ");
+                    })()}
+                  </NextText>
+                </View>
+              </SetRow>
             )}
           </Each>
         </If>
