@@ -7,12 +7,13 @@ import type {
   RoutineSummary,
   RoutineTriggerMode,
   TriggerCatalogItem,
+  TriggerProviderStatus,
 } from "@eta/client-contracts";
 import type { RoutineTriggerKind } from "../../../shared/routines/automations";
 import type { TriggerConfigField } from "../../../shared/routines/trigger-config";
 import { HOURLY_STEPS } from "@eta/client-contracts";
 import { effect, signal, untracked, View } from "nsh";
-import { Input } from "nsh/base";
+import { TimeField as BaseTimeField, Input } from "nsh/base";
 import { formatLocale, uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
@@ -29,7 +30,11 @@ import {
   validatePollingInterval,
   validateTriggerSelection,
 } from "../../../shared/routines/automations";
-import { upcomingTimes } from "../../../shared/routines/schedule";
+import {
+  providerLabel,
+  timeZones,
+  upcomingTimes,
+} from "../../../shared/routines/schedule";
 import {
   enumSelectionValue,
   initialTriggerConfigState,
@@ -61,6 +66,7 @@ import {
 } from "../../../shared/tokens";
 import {
   CaptainBloomAvatar,
+  KubaiIcon,
   Modal,
   NextSelect,
   NextStatusBanner,
@@ -80,13 +86,14 @@ const formTextareaMinHeight = 100;
 // design-value: concept v73 .day-pill is 30x28px
 const dayPillWidth = 30;
 const dayPillHeight = 28;
-// design-value: concept v73 time input width is 92px, cron input width is 140px
-const timeInputWidth = 92;
+// design-value: concept v73 cron input width is 140px
 const cronInputWidth = 140;
-// design-value: timezone & polling inputs inside schedule/trigger blocks
-const timezoneInputWidth = 152;
+// design-value: timezone & polling selects inside schedule/trigger blocks
+const timezoneSelectWidth = 184;
 const pollingInputWidth = 96;
 const multilineTriggerFieldHeight = 76;
+// The segment-edited time field: wide enough for the 12-hour clock's AM/PM segment.
+const timeFieldWidth = 124;
 // design-value: concept v73 surface-box padding inside modal is 12px 14px
 const boxPadY = 12;
 const boxPadX = 14;
@@ -104,11 +111,75 @@ const WEEKDAY_PILLS: readonly { day: number; zh: string; en: string }[] = [
   { day: 0, zh: "日", en: "S" },
 ];
 
+/**
+ * The schedule's time of day, edited a segment at a time like the classic shell's time field:
+ * hour and minute (and AM/PM on the 12-hour clock) with the clock glyph at the end.
+ */
+function NextTimeField(props: {
+  accessibilityLabel: string;
+  value: string;
+  hourCycle: "h12" | "h23";
+  testID?: string;
+  onChange: (value: string) => void;
+}) {
+  const c = colors();
+  const fonts = Fonts();
+  const type = textFaces();
+  return (
+    <View
+      testID={props.testID}
+      style={{
+        ...row,
+        height: control.md,
+        width: timeFieldWidth,
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: space[4],
+        paddingHorizontal: space[8],
+        borderWidth: border.hair,
+        borderColor: c().border,
+        borderRadius: radius.lg,
+        backgroundColor: c().canvas,
+      }}
+    >
+      <BaseTimeField
+        accessibilityLabel={props.accessibilityLabel}
+        value={props.value}
+        hourCycle={props.hourCycle}
+        onChange={({ value }) => props.onChange(value)}
+        style={{ ...row }}
+        renderSegment={(entry) => (
+          <NextText
+            variant="small"
+            tone="ink"
+            tabular
+            style={
+              entry.segment === "period" ? { marginLeft: space[4] } : undefined
+            }
+          >
+            {entry.label}
+          </NextText>
+        )}
+        separatorStyle={{
+          fontFamily: fontFamily(fonts().interface, nextSansFont),
+          ...textStyle(type("small")),
+          color: c().ink,
+        }}
+      />
+      <KubaiIcon name="routines" sm tone="muted" />
+    </View>
+  );
+}
+
 export function RuleEditorModal(props: {
   routine: RoutineSummary | null;
   onClose: () => void;
   onSaved: (id: string) => void;
   onDeleted: (id: string) => void;
+  /** Opens the Plugins page (a trigger provider erroring out). */
+  onOpenPlugins?: () => void;
+  /** Opens the Plugins settings section (a provider needing a key, rejected or disabled). */
+  onOpenPluginSettings?: () => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -160,6 +231,7 @@ export function RuleEditorModal(props: {
 
   // Event trigger catalog state
   const catalogTriggers = signal<TriggerCatalogItem[]>([]);
+  const catalogProviders = signal<TriggerProviderStatus[]>([]);
   const catalogLoading = signal(false);
   const catalogLoaded = signal(false);
   const catalogError = signal("");
@@ -286,6 +358,9 @@ export function RuleEditorModal(props: {
       if (seq !== catalogSeq) return;
       const items = Array.isArray(result.triggers) ? result.triggers : [];
       catalogTriggers.set(items);
+      catalogProviders.set(
+        Array.isArray(result.providers) ? result.providers : [],
+      );
       catalogLoaded.set(true);
 
       const matched = items.find(
@@ -523,6 +598,20 @@ export function RuleEditorModal(props: {
 
   const triggerSources = () => triggerCatalogSources(catalogTriggers());
 
+  /** Providers that cannot run right now: all of them when the catalog is empty, else the selected one. */
+  const providerIssues = () => {
+    if (!usesTrigger() || !catalogLoaded() || catalogError()) return [];
+    const nonReady = catalogProviders().filter(
+      (item) => item.status !== "ready",
+    );
+    if (catalogTriggers().length === 0) return nonReady;
+    if (!triggerProvider()) return [];
+    return nonReady.filter((item) => item.provider === triggerProvider());
+  };
+
+  const zoneOptions = () =>
+    timeZones(timezone()).map((zone) => ({ value: zone, label: zone }));
+
   const eventsForSource = () =>
     catalogTriggers().filter(
       (item) =>
@@ -712,17 +801,12 @@ export function RuleEditorModal(props: {
                     onChange={freq.set}
                   />
                   <If when={freq() === "daily" || freq() === "weekly"}>
-                    <Input
+                    <NextTimeField
                       testID="next-auto-time-input"
                       accessibilityLabel={uiText("time")}
                       value={time()}
-                      placeholder="09:00"
-                      onChange={({ value }) => time.set(value)}
-                      focusStyle={{ borderColor: c().strong }}
-                      style={{
-                        ...monoInputStyle(),
-                        width: timeInputWidth,
-                      }}
+                      hourCycle={formatLocale() === "zh-CN" ? "h23" : "h12"}
+                      onChange={time.set}
                     />
                   </If>
                   <If when={freq() === "cron"}>
@@ -740,17 +824,13 @@ export function RuleEditorModal(props: {
                     />
                   </If>
                 </View>
-                <Input
-                  testID="next-auto-timezone-input"
-                  accessibilityLabel={uiText("autoTimezoneLabel")}
+                <NextSelect
+                  testID="next-auto-timezone-select"
+                  label={uiText("autoTimezoneLabel")}
                   value={timezone()}
-                  placeholder="UTC"
-                  onChange={({ value }) => timezone.set(value)}
-                  focusStyle={{ borderColor: c().strong }}
-                  style={{
-                    ...monoInputStyle(),
-                    width: timezoneInputWidth,
-                  }}
+                  options={zoneOptions()}
+                  onChange={timezone.set}
+                  minWidth={timezoneSelectWidth}
                 />
               </View>
 
@@ -920,6 +1000,110 @@ export function RuleEditorModal(props: {
                   </NextText>
                 </View>
               </If>
+
+              <Each of={providerIssues()} key={(item) => item.provider}>
+                {(item) => {
+                  const name = () => providerLabel(item().provider);
+                  const settingsAction = () =>
+                    props.onOpenPluginSettings ?? props.onOpenPlugins;
+                  const pluginsAction = () =>
+                    props.onOpenPlugins ?? props.onOpenPluginSettings;
+                  const detail = () => {
+                    switch (item().status) {
+                      case "needs_key":
+                        return {
+                          title: uiText("triggerProviderNeedsKey", {
+                            provider: name(),
+                          }),
+                          description: uiText("triggerProviderNeedsKeyHint"),
+                          onAction: settingsAction(),
+                          actionLabel: settingsAction()
+                            ? uiText("triggerOpenPluginSettings")
+                            : "",
+                        };
+                      case "key_rejected":
+                        return {
+                          title: uiText("triggerProviderKeyRejected", {
+                            provider: name(),
+                          }),
+                          description:
+                            item().error?.trim() ||
+                            uiText("triggerProviderKeyRejectedHint"),
+                          onAction: settingsAction(),
+                          actionLabel: settingsAction()
+                            ? uiText("triggerOpenPluginSettings")
+                            : "",
+                        };
+                      case "disabled":
+                        return {
+                          title: uiText("triggerProviderDisabled", {
+                            provider: name(),
+                          }),
+                          description: uiText("triggerProviderDisabledHint"),
+                          onAction: settingsAction(),
+                          actionLabel: settingsAction()
+                            ? uiText("triggerOpenPluginSettings")
+                            : "",
+                        };
+                      case "error":
+                        return {
+                          title: uiText("triggerProviderError", {
+                            provider: name(),
+                          }),
+                          description:
+                            item().error?.trim() ||
+                            uiText("triggerProviderErrorHint"),
+                          onAction: pluginsAction(),
+                          actionLabel: pluginsAction()
+                            ? uiText("openPlugins")
+                            : "",
+                        };
+                      default:
+                        return null;
+                    }
+                  };
+                  return (
+                    <If when={detail()}>
+                      {(info) => (
+                        <View
+                          testID={`next-auto-provider-warning-${item().provider}`}
+                          style={{
+                            gap: space[4],
+                            paddingVertical: space[8],
+                            paddingHorizontal: space[12],
+                            borderRadius: radius.lg,
+                            backgroundColor: c().warningFill,
+                          }}
+                        >
+                          <View style={{ gap: space[2] }}>
+                            <NextText
+                              variant="small"
+                              tone="warningInk"
+                              weight={weight.strong}
+                            >
+                              {info().title}
+                            </NextText>
+                            <NextText variant="caption" tone="warningInk">
+                              {info().description}
+                            </NextText>
+                          </View>
+                          <If when={info().actionLabel}>
+                            <View style={{ ...row }}>
+                              <AutoButton
+                                testID={`next-auto-provider-open-${item().provider}`}
+                                label={info().actionLabel}
+                                variant="secondary"
+                                compact
+                                onPress={() => info().onAction?.()}
+                              />
+                            </View>
+                          </If>
+                        </View>
+                      )}
+                    </If>
+                  );
+                }}
+              </Each>
 
               <If when={!catalogLoading() && catalogTriggers().length > 0}>
                 <View style={{ gap: space[12] }}>

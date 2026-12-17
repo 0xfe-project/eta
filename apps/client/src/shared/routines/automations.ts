@@ -8,6 +8,7 @@ import type {
   RoutineSummary,
   RoutineTrigger,
   RoutineTriggerMode,
+  RoutineTriggerView,
   RunListing,
   RunStatus,
   RunView,
@@ -16,7 +17,14 @@ import type {
 } from "@eta/client-contracts";
 import type { TriggerConfigField } from "./trigger-config";
 import { formatLocale, localizedText, uiText } from "../../i18n";
-import { clockTime, scheduleLabel, shortDate } from "./schedule";
+import {
+  clockDistance,
+  clockTime,
+  feedTime,
+  runAgo,
+  scheduleLabel,
+  shortDate,
+} from "./schedule";
 import {
   buildTriggerConfigPayload,
   validateTriggerField,
@@ -96,6 +104,82 @@ export function routineTriggerHasError(
   routine: Pick<RoutineInfo, "enabled" | "trigger">,
 ): boolean {
   return Boolean(routine.enabled && routine.trigger?.status === "error");
+}
+
+/** Tone of a duty roster row's next-run status line: red only for a live trigger error. */
+export type RoutineNextStatusTone = "red" | "muted";
+
+/**
+ * A duty roster row's status line for an enabled routine: the next scheduled run ("in 5
+ * minutes"), or, for a schedule-less event trigger, its live state (error, disabled, its last
+ * event, or listening). The caller shows nothing for paused routines.
+ */
+export function routineNextStatus(
+  routine: Pick<RoutineInfo, "enabled" | "nextRunAt" | "schedule" | "trigger">,
+): { text: string; tone: RoutineNextStatusTone } | null {
+  if (!routine.enabled) return null;
+  if (routine.nextRunAt) {
+    return {
+      text: uiText("nextWithCount", {
+        clockDistance: clockDistance(routine.nextRunAt),
+      }),
+      tone: "muted",
+    };
+  }
+  const trigger = routine.trigger ?? null;
+  if (routine.schedule === null && trigger) {
+    if (trigger.status === "error") {
+      return { text: uiText("triggerErrorSummary"), tone: "red" };
+    }
+    if (trigger.status === "disabled") {
+      return { text: uiText("triggerStatusDisabled"), tone: "muted" };
+    }
+    if (trigger.lastEventAt) {
+      return {
+        text: uiText("triggerLastEvent", {
+          ago: runAgo(trigger.lastEventAt),
+        }),
+        tone: "muted",
+      };
+    }
+    return { text: uiText("triggerListeningShort"), tone: "muted" };
+  }
+  return { text: uiText("noUpcomingRun"), tone: "muted" };
+}
+
+/**
+ * One routine row's trigger observation caption: what the provider has seen, per its kind —
+ * a web monitor's checks and changes, a file watch's paths and events, others' checks and
+ * events. Empty while the trigger has nothing to say yet.
+ */
+export function routineTriggerObservation(trigger: RoutineTriggerView): string {
+  const checked = () =>
+    trigger.lastCheckedAt != null
+      ? uiText("triggerLastCheckedAt", {
+          time: feedTime(trigger.lastCheckedAt),
+        })
+      : null;
+  const event = (changed: boolean) =>
+    trigger.lastEventAt
+      ? uiText(changed ? "triggerLastChangeAt" : "triggerLastEventAt", {
+          time: feedTime(trigger.lastEventAt),
+        })
+      : uiText(changed ? "triggerNoChangesYet" : "triggerNoEventsYet");
+  const watched = () =>
+    trigger.watchedCount != null
+      ? trigger.watchedCount === 1
+        ? uiText("triggerWatchedPathsCount", { count: 1 })
+        : uiText("triggerWatchedPathsCountPlural", {
+            count: trigger.watchedCount,
+          })
+      : uiText("triggerNotWatching");
+  if (trigger.provider === "web-monitor") {
+    return [checked(), event(true)].filter(Boolean).join(" · ");
+  }
+  if (trigger.provider === "file-watch") {
+    return [watched(), event(false)].filter(Boolean).join(" · ");
+  }
+  return [checked(), event(false)].filter(Boolean).join(" · ");
 }
 
 /** Human-readable explanation text for why Captain cannot currently run routines. */
