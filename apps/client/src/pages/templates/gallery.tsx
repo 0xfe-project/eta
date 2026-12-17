@@ -12,7 +12,11 @@ import type { ScrollRef } from "nsh";
 import type { GalleryEntry } from "../../shared/templates/gallery-helpers";
 import type { ImportedBotDraft } from "../../shared/templates/local-import";
 import type { AgentTemplate } from "../../shared/templates/template";
-import { AGENT_RUNTIMES, THINKING_LEVELS } from "@eta/client-contracts";
+import {
+  AGENT_RUNTIMES,
+  isExternalRuntime,
+  THINKING_LEVELS,
+} from "@eta/client-contracts";
 import {
   cleanup,
   computed,
@@ -51,6 +55,7 @@ import {
 import { localizedText, uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
+import { preferredMachineId } from "../../shared/agent-runtimes";
 import { templates, templateSource } from "../../shared/templates/catalog";
 import {
   avatarSeedFor,
@@ -383,7 +388,12 @@ export function TemplateGallery(props: TemplateGalleryProps) {
     runtime.set(nextRuntime);
     model.set(nextModel);
     thinkingLevel.set(draft?.thinkingLevel ?? null);
-    machineId.set(draft?.machineId ?? null);
+    machineId.set(
+      draft?.machineId ??
+        (isExternalRuntime(nextRuntime)
+          ? preferredMachineId(machines())
+          : null),
+    );
     persona.set(draft?.persona ?? "");
     selectedPlugins.set([...new Set(preselected)]);
     pendingPlugins.set([...new Set(waiting)]);
@@ -413,6 +423,10 @@ export function TemplateGallery(props: TemplateGalleryProps) {
   function chooseRuntime(next: AgentRuntime) {
     if (runtime() === next) return;
     runtime.set(next);
+    if (isExternalRuntime(next) && machineId() === null) {
+      const preferred = preferredMachineId(machines());
+      if (preferred) machineId.set(preferred);
+    }
     model.set("");
   }
 
@@ -488,6 +502,14 @@ export function TemplateGallery(props: TemplateGalleryProps) {
     }
     if (current.template.id === appliedId) return;
     untracked(() => applyEntry(current));
+  });
+
+  // Auto-bind the primary/only machine when an external runtime is active and no machine is pinned yet.
+  effect(() => {
+    if (isExternalRuntime(runtime()) && machineId() === null) {
+      const preferred = preferredMachineId(machines());
+      if (preferred) machineId.set(preferred);
+    }
   });
 
   // Probe external runtimes when the host supports it.
@@ -1286,7 +1308,13 @@ export function TemplateGallery(props: TemplateGalleryProps) {
               style={fieldStyle()}
             />
           </If>
-          <If when={machines().length > 1 || Boolean(machineId())}>
+          <If
+            when={
+              machines().length > 1 ||
+              isExternalRuntime(runtime()) ||
+              Boolean(machineId())
+            }
+          >
             <Label variant="small" weight={weight.strong}>
               {uiText("runsOn")}
             </Label>
@@ -1295,15 +1323,19 @@ export function TemplateGallery(props: TemplateGalleryProps) {
               value={
                 machines().find((item) => item.id === machineId())?.name ??
                 machineId() ??
-                uiText("followProject")
+                (isExternalRuntime(runtime())
+                  ? localizedText("Choose a machine", "选择机器")
+                  : uiText("followProject"))
               }
               triggerStyle={fieldStyle()}
             >
-              <ActionItem
-                label={uiText("followProject")}
-                checked={!machineId()}
-                onSelect={() => machineId.set(null)}
-              />
+              <If when={!isExternalRuntime(runtime())}>
+                <ActionItem
+                  label={uiText("followProject")}
+                  checked={!machineId()}
+                  onSelect={() => machineId.set(null)}
+                />
+              </If>
               <Each of={machines()} key={(item) => item.id}>
                 {(item) => (
                   <ActionItem
