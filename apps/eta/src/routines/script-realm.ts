@@ -87,7 +87,7 @@ export interface ExecuteRoutineScriptInput {
   routineName: string;
   timezone: string;
   script: string;
-  hasCheck: boolean;
+  hasCheck?: boolean;
   declaredWrites: readonly RoutineScriptWrite[];
   budgets: NormalizedRoutineScriptBudgets;
   previousRunAt?: number | undefined;
@@ -486,8 +486,9 @@ function cutUtf8Bytes(
 const CHECK_DRIVER = [
   'import * as userMod from "eta:routine-user";',
   'import { routine } from "eta:routine";',
-  'if (typeof userMod.check !== "function") throw new Error("check function is not exported");',
-  "export default await userMod.check(routine.ctx);",
+  'export default typeof userMod.check === "function"',
+  "  ? { hasCheck: true, result: await userMod.check(routine.ctx) }",
+  "  : { hasCheck: false };",
 ].join("\n");
 
 const RUN_DRIVER = [
@@ -1471,8 +1472,8 @@ export async function executeRoutineScript(
     let matchedCount = 0;
     let matchedPreview: unknown[] = [];
 
-    if (input.hasCheck) {
-      const checkOut = await runStage(
+    if (input.hasCheck !== false) {
+      const checkEnvelope = (await runStage(
         "check",
         CHECK_DRIVER,
         "routine-check-driver.mjs",
@@ -1489,48 +1490,51 @@ export async function executeRoutineScript(
           triggerEvents: input.triggerEvents ?? null,
           dryRun,
         },
-      );
-      if (
-        typeof checkOut !== "object" ||
-        checkOut === null ||
-        Array.isArray(checkOut) ||
-        typeof (checkOut as { trigger?: unknown }).trigger !== "boolean"
-      ) {
-        throw new Error(
-          "check(ctx) must return an object { trigger: boolean, payload?: unknown }",
-        );
-      }
-      const res = checkOut as { trigger: boolean; payload?: unknown };
-      triggered = res.trigger;
-      payload = res.payload ?? null;
-      ({ matchedCount, matchedPreview } = summarizeMatched(payload));
+      )) as { hasCheck?: boolean; result?: unknown } | null;
+      if (checkEnvelope?.hasCheck === true) {
+        const checkOut = checkEnvelope.result;
+        if (
+          typeof checkOut !== "object" ||
+          checkOut === null ||
+          Array.isArray(checkOut) ||
+          typeof (checkOut as { trigger?: unknown }).trigger !== "boolean"
+        ) {
+          throw new Error(
+            "check(ctx) must return an object { trigger: boolean, payload?: unknown }",
+          );
+        }
+        const res = checkOut as { trigger: boolean; payload?: unknown };
+        triggered = res.trigger;
+        payload = res.payload ?? null;
+        ({ matchedCount, matchedPreview } = summarizeMatched(payload));
 
-      if (!triggered) {
-        const outcome: RunOutcome = { status: "no_news" };
-        const durationMs = now() - startedAt;
-        return {
-          outcome,
-          durationMs,
-          aiCalls,
-          writes,
-          effects: allEffects,
-          ...(dryRun
-            ? {
-                dryRun: {
-                  ok: true,
-                  durationMs,
-                  summary: {
-                    triggered: false,
-                    matchedCount: 0,
-                    matchedPreview: [],
-                    plannedAiCalls,
-                    proposedWrites,
-                    proposedOutcome: { status: "no_news" },
+        if (!triggered) {
+          const outcome: RunOutcome = { status: "no_news" };
+          const durationMs = now() - startedAt;
+          return {
+            outcome,
+            durationMs,
+            aiCalls,
+            writes,
+            effects: allEffects,
+            ...(dryRun
+              ? {
+                  dryRun: {
+                    ok: true,
+                    durationMs,
+                    summary: {
+                      triggered: false,
+                      matchedCount: 0,
+                      matchedPreview: [],
+                      plannedAiCalls,
+                      proposedWrites,
+                      proposedOutcome: { status: "no_news" },
+                    },
                   },
-                },
-              }
-            : {}),
-        };
+                }
+              : {}),
+          };
+        }
       }
     }
 
