@@ -708,6 +708,7 @@ export function SetSelect<T extends string>(props: {
   disabled?: boolean;
   busy?: boolean;
   fullWidth?: boolean;
+  freezeOrderWhileOpen?: boolean;
   testID?: string;
 }) {
   return <NextSelect {...props} />;

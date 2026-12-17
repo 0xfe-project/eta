@@ -55,4 +55,9 @@ export const queryKeys = {
     skills: (conversationId: string) =>
       ["conversations", "skills", conversationId] as const,
   },
+  agents: {
+    all: ["agents"] as const,
+    runtimes: (machineId: string | null | undefined) =>
+      ["agents", "runtimes", machineId || null] as const,
+  },
 };

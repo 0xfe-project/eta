@@ -43,14 +43,39 @@ export function NextSelect<T extends string>(props: {
   maxHeight?: number;
   align?: "start" | "center" | "end";
   placement?: "top" | "bottom" | "left" | "right";
+  freezeOrderWhileOpen?: boolean;
   testID?: string;
   popupTestID?: string;
 }) {
   const c = colors();
   const el = () => nextElevation(c());
   const open = signal(false);
+  const frozenOrder = signal<readonly T[] | undefined>(undefined);
   const triggerWidth = signal<number | undefined>(undefined);
   const availableHeight = signal<number | undefined>(undefined);
+
+  function setOpen(next: boolean) {
+    if (next) {
+      if (props.freezeOrderWhileOpen) {
+        frozenOrder.set(props.options.map((opt) => opt.value));
+      }
+    } else {
+      frozenOrder.set(undefined);
+    }
+    open.set(next);
+  }
+
+  const displayedOptions = () => {
+    const order = frozenOrder();
+    if (!order || !open()) return [...props.options];
+    const rank = new Map<T, number>();
+    order.forEach((value, idx) => rank.set(value, idx));
+    return [...props.options].sort((a, b) => {
+      const ra = rank.get(a.value) ?? Number.MAX_SAFE_INTEGER;
+      const rb = rank.get(b.value) ?? Number.MAX_SAFE_INTEGER;
+      return ra - rb;
+    });
+  };
 
   const selectedOption = () =>
     props.options.find((opt) => opt.value === props.value);
@@ -122,7 +147,7 @@ export function NextSelect<T extends string>(props: {
       align={props.align ?? "start"}
       onOpenChange={(next) => {
         if (inactive() && next) return;
-        open.set(next);
+        setOpen(next);
       }}
       onPosition={(event) => {
         availableHeight.set(event.available.height);
@@ -145,7 +170,7 @@ export function NextSelect<T extends string>(props: {
         style={{ maxHeight: listMaxHeight() }}
         contentStyle={{ gap: space[2] }}
       >
-        <Each of={[...props.options]} key={(item) => item.value}>
+        <Each of={displayedOptions()} key={(item) => item.value}>
           {(opt) => {
             const selected = () => opt().value === props.value;
             return (
@@ -159,7 +184,7 @@ export function NextSelect<T extends string>(props: {
                 onPress={() => {
                   if (opt().disabled) return;
                   props.onChange(opt().value);
-                  open.set(false);
+                  setOpen(false);
                 }}
                 hoverStyle={
                   opt().disabled
