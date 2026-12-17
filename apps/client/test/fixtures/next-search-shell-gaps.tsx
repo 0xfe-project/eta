@@ -197,7 +197,7 @@ function Fixture() {
               chatRail={false}
               onChatRail={() => {}}
               onFonts={() => {}}
-              uiVersion="next"
+              uiVersion="colorful"
               onUiVersion={() => {}}
               onConnect={() => {}}
             />
