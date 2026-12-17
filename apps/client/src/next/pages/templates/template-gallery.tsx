@@ -306,16 +306,26 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
     editingInstructions.set(false);
     submitError.set("");
     pickError.set("");
-    runtime.set(entry.draft?.runtime ?? "eta");
+    const nextRuntime: AgentRuntime = entry.draft?.runtime ?? "eta";
+    runtime.set(nextRuntime);
     machineId.set(
-      entry.draft?.machineId !== undefined
-        ? (entry.draft.machineId ?? "")
-        : (preferredMachineId(machines()) ?? ""),
+      entry.draft?.machineId ??
+        (isExternalRuntime(nextRuntime) || entry.draft?.machineId === undefined
+          ? (preferredMachineId(machines()) ?? "")
+          : ""),
     );
     model.set(entry.draft?.model ?? "");
     thinkingLevel.set(entry.draft?.thinkingLevel ?? null);
     selectedPlugins.set(defaultPluginsFor(entry));
   }
+
+  // Auto-bind the primary/only machine when an external runtime is active and no machine is pinned yet.
+  effect(() => {
+    if (isExternalRuntime(runtime()) && !machineId()) {
+      const preferred = preferredMachineId(machines());
+      if (preferred) machineId.set(preferred);
+    }
+  });
 
   // Initialize synchronously for the first render and keep synced with reactive props/filters.
   const firstEntry = chosen();
@@ -1261,16 +1271,23 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                             value={machineId()}
                             fullWidth
                             options={[
-                              {
-                                value: "",
-                                label: localizedText("Default", "默认"),
-                              },
+                              ...(isExternalRuntime(runtime())
+                                ? []
+                                : [
+                                    {
+                                      value: "",
+                                      label: localizedText("Default", "默认"),
+                                    },
+                                  ]),
                               ...machines().map((m) => ({
                                 value: m.id,
                                 label: m.name,
                               })),
                             ]}
-                            onChange={(v) => machineId.set(v)}
+                            onChange={(v) => {
+                              if (isExternalRuntime(runtime()) && !v) return;
+                              machineId.set(v);
+                            }}
                           />
                         </View>
                       </If>
@@ -1298,6 +1315,10 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                           onChange={(next) => {
                             runtime.set(next);
                             model.set("");
+                            if (isExternalRuntime(next) && !machineId()) {
+                              const preferred = preferredMachineId(machines());
+                              if (preferred) machineId.set(preferred);
+                            }
                             thinkingLevel.set(
                               keptLevel(
                                 agentThinking(next, "", {

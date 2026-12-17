@@ -1,6 +1,7 @@
 import type {
   AgentRuntimeInfo,
   AgentView,
+  MachineView,
   PluginBundledAgentView,
   PluginView,
 } from "@eta/client-contracts";
@@ -8,6 +9,7 @@ import type { ImportedBotDraft } from "../../src/shared/templates/local-import";
 import { host as nshHost, mount, signal, Storage, Text, View } from "nsh";
 import { Button } from "../../src/components";
 import { NotificationHost } from "../../src/components/notifications";
+import { NextTemplateGallery } from "../../src/next/pages/templates/template-gallery";
 import { TemplateGallery } from "../../src/pages/templates/gallery";
 import { openAgentChat } from "../../src/shared/templates/agent-chat";
 import { pluginBundledAgentDraft } from "../../src/shared/templates/gallery-helpers";
@@ -89,7 +91,53 @@ const externalRuntimes: AgentRuntimeInfo[] = [
       { id: "sonnet", name: "Sonnet", default: true, efforts: ["low", "high"] },
     ],
   },
+  {
+    id: "codex",
+    label: "Codex",
+    status: "available",
+    models: [
+      {
+        id: "gpt-5.4",
+        name: "GPT-5.4",
+        default: true,
+        efforts: ["low", "high"],
+      },
+    ],
+  },
+  {
+    id: "antigravity",
+    label: "Antigravity",
+    status: "available",
+    models: [
+      {
+        id: "ag-1",
+        name: "Antigravity",
+        default: true,
+        efforts: ["low", "high"],
+      },
+    ],
+  },
 ];
+
+const singleMachine: MachineView = {
+  id: "m-primary",
+  name: "studio",
+  kind: "primary",
+  status: "online",
+  fingerprint: null,
+  home: null,
+  os: "linux",
+  maxActiveRuns: 2,
+  createdAt: 1,
+  lastSeenAt: 1,
+  version: null,
+  platform: "linux-x64",
+  install: null,
+  protocol: null,
+  updateError: null,
+  tailnetNode: null,
+  build: null,
+};
 
 const presetDrafts: Record<string, ImportedBotDraft> = {
   "plugin-ready": pluginBundledAgentDraft("slack-tools", slackBundledAgent),
@@ -115,6 +163,23 @@ const presetDrafts: Record<string, ImportedBotDraft> = {
     thinkingLevel: "high",
     plugins: ["slack-tools"],
   },
+  "codex-unpinned": {
+    sourceKind: "json",
+    filename: "codex-bot.json",
+    template: {
+      id: "local-codex-bot",
+      name: "Codex Bot",
+      category: "Local",
+      summary: "Runs on Codex.",
+      owns: [],
+      doesNotOwn: [],
+      needsApproval: [],
+      instructions: "Ship clean patches.",
+      recommendedPlugins: [],
+    },
+    runtime: "codex",
+    machineId: null,
+  },
 };
 
 // The template gallery over a host with one model, `source:model`. Storage `phone` opens the
@@ -124,6 +189,7 @@ const presetDrafts: Record<string, ImportedBotDraft> = {
 // Claude Code, and `existing` seeds an existing agent of that name.
 function Fixture(props: {
   phone: boolean;
+  next: boolean;
   initial?: string;
   draft?: ImportedBotDraft;
   models: boolean;
@@ -131,6 +197,7 @@ function Fixture(props: {
   chatFail: boolean;
   plugins: boolean;
   external: boolean;
+  machines: number;
   existing?: string;
 }) {
   const host = createHost();
@@ -179,6 +246,15 @@ function Fixture(props: {
         revisions: {},
         sections: { list: existingAgents },
       },
+      ...(props.machines > 0
+        ? {
+            machines: {
+              version: 1,
+              revisions: {},
+              sections: { list: [singleMachine] },
+            },
+          }
+        : {}),
       plugins: {
         version: 1,
         revisions: {},
@@ -270,18 +346,37 @@ function Fixture(props: {
         <Text>{`Created: ${created()}`}</Text>
         <Text>{`Opened: ${opened()}`}</Text>
         <Text>{`Market: ${marketOpened() ? "open" : "closed"}`}</Text>
-        <TemplateGallery
-          phone={props.phone}
-          initialId={activeInitial()}
-          initialDraft={activeDraft()}
-          onClose={noop}
-          onCreated={(agent) => {
-            created.set(`${agent.id}@${agent.homeProjectId}`);
-            void openAgentChat(host, agent).then((id) => opened.set(id ?? ""));
-          }}
-          onModelServices={noop}
-          onOpenMarket={() => marketOpened.set(true)}
-        />
+        {props.next ? (
+          <NextTemplateGallery
+            initialId={activeInitial()}
+            initialDraft={activeDraft()}
+            onClose={noop}
+            onCreated={(agent) => {
+              created.set(`${agent.id}@${agent.homeProjectId}`);
+              void openAgentChat(host, agent).then((id) =>
+                opened.set(id ?? ""),
+              );
+            }}
+            onModelServices={noop}
+            onOpenMarket={() => marketOpened.set(true)}
+            onOpenPlugins={noop}
+          />
+        ) : (
+          <TemplateGallery
+            phone={props.phone}
+            initialId={activeInitial()}
+            initialDraft={activeDraft()}
+            onClose={noop}
+            onCreated={(agent) => {
+              created.set(`${agent.id}@${agent.homeProjectId}`);
+              void openAgentChat(host, agent).then((id) =>
+                opened.set(id ?? ""),
+              );
+            }}
+            onModelServices={noop}
+            onOpenMarket={() => marketOpened.set(true)}
+          />
+        )}
         <NotificationHost />
       </View>
     </Host.Provider>
@@ -290,6 +385,7 @@ function Fixture(props: {
 
 void Promise.all([
   Storage.getItem("phone"),
+  Storage.getItem("next"),
   Storage.getItem("initial"),
   Storage.getItem("draft"),
   Storage.getItem("models"),
@@ -297,10 +393,12 @@ void Promise.all([
   Storage.getItem("chat"),
   Storage.getItem("plugins"),
   Storage.getItem("external"),
+  Storage.getItem("machines"),
   Storage.getItem("existing"),
 ]).then(
   ([
     phone,
+    next,
     initial,
     draft,
     models,
@@ -308,11 +406,13 @@ void Promise.all([
     chat,
     plugins,
     external,
+    machines,
     existing,
   ]) =>
     mount(() => (
       <Fixture
         phone={phone === "1"}
+        next={next === "1"}
         initial={initial || undefined}
         draft={draft ? presetDrafts[draft] : undefined}
         models={models !== "0"}
@@ -320,6 +420,7 @@ void Promise.all([
         chatFail={chat === "fail"}
         plugins={plugins === "1"}
         external={external === "1"}
+        machines={machines ? Number(machines) : 0}
         existing={existing || undefined}
       />
     )),
