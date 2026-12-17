@@ -44,6 +44,10 @@ import type { MachineRecord } from "./machines/store";
 import type { Tailscale } from "./machines/tailscale";
 import type { FileWatchFn, FileWatchFs } from "./routines/file-watch-triggers";
 import type { RssFetch } from "./routines/rss-triggers";
+import type {
+  RoutineHttpFetch,
+  RoutineScriptRuntimeDeps,
+} from "./routines/script-realm";
 import type { WebMonitorFetch } from "./routines/web-monitor-triggers";
 import type { SearchTiming } from "./search/service";
 import type { SessionHooks } from "./session-hooks";
@@ -169,6 +173,9 @@ import { routinesPlugin } from "./routines/plugin";
 import { RssTriggerProvider } from "./routines/rss-triggers";
 import { INTERRUPTED, RoutineRunner } from "./routines/runner";
 import { Scheduler } from "./routines/scheduler";
+import { auditRoutineScript } from "./routines/script-ast";
+import { verifyRoutineScript } from "./routines/script-gate";
+import { executeRoutineScript } from "./routines/script-realm";
 import { RoutineService } from "./routines/service";
 import { RoutineStore } from "./routines/store";
 import { TriggerHub } from "./routines/triggers";
@@ -217,6 +224,16 @@ import { Web } from "./web/service";
 import { syncWebSearchSession, webSessionTools } from "./web/tools";
 import { widgetSessionTools } from "./widget/tools";
 
+/** Test-only overrides for Code-First scripted routines (`execution.mode = "script"`). */
+interface RoutineScriptTuning {
+  httpFetch?: RoutineHttpFetch | undefined;
+  allowPrivateNetwork?: boolean | undefined;
+  githubToken?: RoutineScriptRuntimeDeps["githubToken"] | undefined;
+  githubProbe?: RoutineScriptRuntimeDeps["githubProbe"] | undefined;
+  now?: (() => number) | undefined;
+  onConsole?: ((level: string, line: string) => void) | undefined;
+}
+
 /** What a test sets to move time by hand; a real host leaves all of it alone. */
 export interface RoutinesOptions {
   /** The clock, in epoch milliseconds. Everything the routines record or compute reads it. */
@@ -235,6 +252,8 @@ export interface RoutinesOptions {
   maxPendingPerRoutine?: number;
   /** Maximum events merged into a single routine run prompt. */
   maxBatch?: number;
+  /** Test tuning for Code-First scripted routine execution & TLA+/TLC gate. */
+  script?: RoutineScriptTuning;
 }
 
 /** Test-only overrides for `Composio` REST/WebSocket trigger integration. */
@@ -609,6 +628,14 @@ export function createProduct(options: {
     engine?: Engine;
     channels?: ChannelService;
   } = {};
+  let currentPrivateNetwork: PrivateNetworkConfig | undefined;
+  let scriptRuntimeDeps: RoutineScriptRuntimeDeps | undefined;
+  const requireScriptDeps = (): RoutineScriptRuntimeDeps => {
+    if (scriptRuntimeDeps === undefined) {
+      throw new Error("scripted routine runtime is not initialized yet");
+    }
+    return scriptRuntimeDeps;
+  };
   const routineStatus = (): RoutinesStatus => {
     const identity = captainOn ? made.captain?.identity() : undefined;
     if (identity === undefined)
@@ -630,6 +657,22 @@ export function createProduct(options: {
       : { eventTtlMs: options.routines.eventTtlMs }),
     changed: routinesChanged,
     warn,
+    executeScript: async (input) => {
+      const ast = auditRoutineScript(input.execution);
+      const res = await executeRoutineScript(requireScriptDeps(), {
+        routineId: input.routine.id,
+        routineName: input.routine.name,
+        timezone: input.routine.timezone,
+        script: input.execution.script,
+        hasCheck: ast.hasCheck,
+        declaredWrites: ast.declaredWrites,
+        budgets: ast.budgets,
+        previousRunAt: input.previousRunAt,
+        triggerEvents: input.triggerEvents,
+        signal: input.signal,
+      });
+      return res.outcome;
+    },
     captain: {
       status: routineStatus,
       model: () => made.captain?.identity()?.model ?? undefined,
@@ -928,6 +971,17 @@ export function createProduct(options: {
     store: routines,
     scheduler,
     triggers: triggerHub,
+    verifyScript: async (input) =>
+      await verifyRoutineScript({
+        ...(input.routineId === undefined
+          ? {}
+          : { routineId: input.routineId }),
+        ...(input.name === undefined ? {} : { routineName: input.name }),
+        trigger: input.trigger,
+        execution: input.execution,
+        runtimeDeps: requireScriptDeps(),
+        dryRunLiveAi: input.dryRunLiveAi,
+      }),
     now,
     changed: routinesChanged,
   });
@@ -2045,6 +2099,36 @@ export function createProduct(options: {
   });
   const artifactRoutes = createArtifactRoutes(artifacts);
   const attachmentRoutes = createAttachmentRoutes(attachments);
+  scriptRuntimeDeps = {
+    board,
+    conversations,
+    agents,
+    artifacts,
+    captain: () => made.captain,
+    models: () => running?.models,
+    defaultModel: () => made.captain?.identity()?.model ?? undefined,
+    githubToken:
+      options.routines?.script?.githubToken ??
+      (() => {
+        let saved: ReturnType<typeof savedToken>;
+        try {
+          saved = savedToken(dataDir);
+        } catch {
+          saved = undefined;
+        }
+        return hostGithubToken(process.env, saved);
+      }),
+    transport: () => {
+      const primary = machines.primary();
+      return primary === undefined ? undefined : transport(primary);
+    },
+    privateNetwork: () => currentPrivateNetwork,
+    allowPrivateNetwork: options.routines?.script?.allowPrivateNetwork,
+    httpFetch: options.routines?.script?.httpFetch,
+    githubProbe: options.routines?.script?.githubProbe,
+    now: options.routines?.script?.now ?? now,
+    onConsole: options.routines?.script?.onConsole,
+  };
 
   const taskAsks = new TaskAsks({
     tasks: taskRows,
@@ -2371,6 +2455,7 @@ export function createProduct(options: {
     remote: router,
     endpoints: [hub.endpoint],
     setPrivateNetwork: (privateNetwork) => {
+      currentPrivateNetwork = privateNetwork;
       rssTriggers.setPrivateNetwork(privateNetwork);
       webMonitorTriggers.setPrivateNetwork(privateNetwork);
       channels.setPrivateNetwork(privateNetwork);

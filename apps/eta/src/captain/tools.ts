@@ -1785,6 +1785,41 @@ export function captainSessionTools(
       },
     );
 
+    const executionSchema = Type.Union(
+      [
+        Type.Object({ mode: Type.Literal("prompt") }),
+        Type.Object({
+          mode: Type.Literal("script"),
+          script: Type.String({
+            description:
+              'ESM source importing { routine } from "eta:routine" and/or { ai } from "eta:ai".',
+          }),
+          budgets: Type.Optional(
+            Type.Object({
+              maxAiCalls: Type.Optional(Type.Integer({ minimum: 0 })),
+              maxWrites: Type.Optional(Type.Integer({ minimum: 0 })),
+              maxDurationMs: Type.Optional(Type.Integer({ minimum: 1000 })),
+            }),
+          ),
+          writes: Type.Optional(Type.Array(Type.String())),
+          tlaSpec: Type.Optional(
+            Type.Object({
+              tla: Type.String(),
+              cfg: Type.Optional(Type.String()),
+            }),
+          ),
+          workflowGraph: Type.Optional(
+            Type.Record(Type.String(), Type.Unknown()),
+          ),
+          triggerTarget: Type.Optional(Type.String()),
+        }),
+      ],
+      {
+        description:
+          'Execution mode: default "prompt" (Captain session) or Code-First "script" (verified by TLA+/TLC + AST + dry-run gate).',
+      },
+    );
+
     const listTriggers = defineTool({
       name: "list_triggers",
       description:
@@ -1841,6 +1876,7 @@ export function captainSessionTools(
               name: routine.name,
               schedule: routine.schedule,
               trigger: routines.store.triggerView(routine.id) ?? null,
+              executionMode: routine.execution?.mode ?? "prompt",
               timezone: routine.timezone,
               enabled: routine.enabled,
               brief: routines.store.brief(routine.id),
@@ -1878,6 +1914,7 @@ export function captainSessionTools(
           }),
         ),
         trigger: Type.Optional(Type.Union([triggerSchema, Type.Null()])),
+        execution: Type.Optional(Type.Union([executionSchema, Type.Null()])),
         timezone: Type.String(),
       }),
       execute: async (args) => {
@@ -1889,6 +1926,9 @@ export function captainSessionTools(
               brief: args.brief,
               schedule: args.schedule ?? null,
               ...(args.trigger === undefined ? {} : { trigger: args.trigger }),
+              ...(args.execution === undefined
+                ? {}
+                : { execution: args.execution }),
               timezone: args.timezone,
             },
             await proposalOrigin(),
@@ -1915,6 +1955,7 @@ export function captainSessionTools(
         brief: Type.Optional(Type.String()),
         schedule: Type.Optional(Type.Union([schedule, Type.Null()])),
         trigger: Type.Optional(Type.Union([triggerSchema, Type.Null()])),
+        execution: Type.Optional(Type.Union([executionSchema, Type.Null()])),
         timezone: Type.Optional(Type.String()),
         enabled: Type.Optional(Type.Boolean()),
       }),

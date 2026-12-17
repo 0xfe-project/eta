@@ -47,6 +47,7 @@ export function infoOf(deps: ViewDeps, routine: RoutineRecord): RoutineInfo {
     name: routine.name,
     schedule: routine.schedule,
     trigger: store.triggerView(routine.id) ?? null,
+    ...(routine.execution === null ? {} : { execution: routine.execution }),
     timezone: routine.timezone,
     enabled: routine.enabled,
     nextRunAt:

@@ -7,8 +7,10 @@
  * and trigger hub are told to look again, and the wire learns of the change.
  */
 import type {
+  RoutineExecution,
   RoutineSchedule,
   RoutineTrigger,
+  ScriptVerificationReport,
   TriggerCatalogItem,
   TriggerProviderStatus,
 } from "@eta/client-contracts";
@@ -22,6 +24,7 @@ import type { TriggerHub } from "./triggers";
 import { Buffer } from "node:buffer";
 import { isDeepStrictEqual } from "node:util";
 import { checkSchedule, checkTimezone, parseSchedule } from "./schedule";
+import { parseExecutionInput, ScriptGateError } from "./script-gate";
 
 /** What a routine may be made of, so a brief cannot be a book and a name cannot be a paragraph. */
 const MAX_NAME = 100;
@@ -40,6 +43,8 @@ export interface RoutineFieldsInput {
   schedule?: unknown;
   /** Untrusted: read by `parseTrigger`, or null/undefined for schedule-only routines. */
   trigger?: unknown;
+  /** Untrusted: read by `parseExecutionInput`, or null/undefined for Captain prompt mode. */
+  execution?: unknown;
   timezone: string;
 }
 
@@ -48,13 +53,23 @@ export interface CheckedFields {
   brief: string;
   schedule: RoutineSchedule | null;
   trigger: RoutineTrigger | null;
+  execution: RoutineExecution | null;
   timezone: string;
 }
+
+type VerifyRoutineScriptFn = (input: {
+  routineId?: string;
+  name?: string;
+  trigger?: RoutineTrigger | null;
+  execution: RoutineExecution;
+  dryRunLiveAi?: boolean;
+}) => Promise<ScriptVerificationReport>;
 
 export interface RoutineServiceDeps {
   store: RoutineStore;
   scheduler: Scheduler;
   triggers?: TriggerHub | undefined;
+  verifyScript?: VerifyRoutineScriptFn | undefined;
   now: () => number;
   /** Say that a routine's state moved (and the list, always). */
   changed: (routineId: string) => void;
@@ -90,6 +105,7 @@ export class RoutineService {
       input.trigger === undefined || input.trigger === null
         ? null
         : parseTrigger(input.trigger, this.#deps.triggers);
+    const execution = parseExecutionInput(input.execution);
     if (schedule === null && trigger === null)
       throw new Error("a routine needs a schedule or a trigger");
     const timezone = input.timezone.trim();
@@ -100,6 +116,7 @@ export class RoutineService {
       brief: briefOf(input.brief),
       schedule,
       trigger,
+      execution,
       timezone,
     };
   }
@@ -116,6 +133,35 @@ export class RoutineService {
     });
   }
 
+  async verifyScript(input: {
+    routineId?: string | undefined;
+    name?: string | undefined;
+    trigger?: unknown;
+    execution: unknown;
+    dryRunLiveAi?: boolean | undefined;
+  }): Promise<ScriptVerificationReport> {
+    const execution = parseExecutionInput(input.execution);
+    if (execution === null || execution.mode !== "script") {
+      throw new TypeError('verifyScript requires execution.mode === "script"');
+    }
+    const trigger =
+      input.trigger === undefined || input.trigger === null
+        ? null
+        : parseTrigger(input.trigger, this.#deps.triggers);
+    if (this.#deps.verifyScript === undefined) {
+      throw new Error("script verification is not configured on this host");
+    }
+    return await this.#deps.verifyScript({
+      ...(input.routineId === undefined ? {} : { routineId: input.routineId }),
+      ...(input.name === undefined ? {} : { name: input.name }),
+      trigger,
+      execution,
+      ...(input.dryRunLiveAi === undefined
+        ? {}
+        : { dryRunLiveAi: input.dryRunLiveAi }),
+    });
+  }
+
   async create(
     input: RoutineFieldsInput & { enabled?: boolean },
   ): Promise<RoutineRecord> {
@@ -127,8 +173,28 @@ export class RoutineService {
         enabled,
       });
     }
+    let execution = fields.execution;
+    if (execution?.mode === "script") {
+      if (this.#deps.verifyScript === undefined) {
+        throw new Error("script verification is not configured on this host");
+      }
+      const report = await this.#deps.verifyScript({
+        name: fields.name,
+        trigger: fields.trigger,
+        execution,
+      });
+      if (!report.ok) {
+        throw new ScriptGateError(report.errors.join("\n"), report);
+      }
+      execution = {
+        ...execution,
+        budgets: report.ast.budgets,
+        writes: report.ast.declaredWrites,
+      };
+    }
     const routine = this.#deps.store.create({
       ...fields,
+      execution,
       enabled,
     });
     this.created?.(routine.id);
@@ -190,7 +256,6 @@ export class RoutineService {
 
     const brief = patch.brief === undefined ? undefined : briefOf(patch.brief);
     const enabledAfter = patch.enabled ?? before.enabled;
-
     let prevalidated = false;
     if (trigger !== undefined && trigger !== null) {
       await this.#deps.triggers?.validateTrigger({
@@ -213,10 +278,50 @@ export class RoutineService {
       prevalidated = true;
     }
 
+    const requestedExecution =
+      patch.execution === undefined
+        ? undefined
+        : parseExecutionInput(patch.execution);
+    let storedExecution = requestedExecution;
+    const effectiveExecution =
+      requestedExecution === undefined ? before.execution : requestedExecution;
+    const effectiveTrigger: RoutineTrigger | null =
+      trigger === undefined
+        ? previousTrigger === undefined
+          ? null
+          : triggerOfRecord(previousTrigger)
+        : trigger;
+
+    if (
+      effectiveExecution?.mode === "script" &&
+      (requestedExecution !== undefined ||
+        (!before.enabled && enabledAfter) ||
+        trigger !== undefined)
+    ) {
+      if (this.#deps.verifyScript === undefined) {
+        throw new Error("script verification is not configured on this host");
+      }
+      const report = await this.#deps.verifyScript({
+        routineId: before.id,
+        name: patch.name === undefined ? before.name : nameOf(patch.name),
+        trigger: effectiveTrigger,
+        execution: effectiveExecution,
+      });
+      if (!report.ok) {
+        throw new ScriptGateError(report.errors.join("\n"), report);
+      }
+      storedExecution = {
+        ...effectiveExecution,
+        budgets: report.ast.budgets,
+        writes: report.ast.declaredWrites,
+      };
+    }
+
     this.#deps.store.update(before.id, {
       ...(patch.name === undefined ? {} : { name: nameOf(patch.name) }),
       ...(schedule === undefined ? {} : { schedule }),
       ...(trigger === undefined ? {} : { trigger }),
+      ...(storedExecution === undefined ? {} : { execution: storedExecution }),
       ...(timezone === undefined ? {} : { timezone }),
       ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
     });

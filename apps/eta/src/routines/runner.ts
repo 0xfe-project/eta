@@ -34,6 +34,7 @@
  *   when the runner is attached.
  */
 import type {
+  RoutineScriptExecution,
   RoutinesStatus,
   RunTrigger,
   RunOutcome as SessionOutcome,
@@ -55,6 +56,7 @@ import { basename, dirname, join } from "node:path";
 import { kernelOn } from "@eta/core";
 import { ownerOf, routineKey } from "../session-owner";
 import { nudgePrompt, revisionPrompt, runPrompt } from "./prompts";
+import { normalizeScriptBudgets } from "./script-ast";
 import { routineTools } from "./tools";
 
 /** What a run says when the process died under it. */
@@ -116,6 +118,15 @@ export interface RoutineCaptain {
   reported: (routine: RoutineRecord, run: RunRecord) => Promise<void>;
 }
 
+export type ExecuteRoutineScriptFn = (input: {
+  routine: RoutineRecord;
+  run: RunRecord;
+  execution: RoutineScriptExecution;
+  previousRunAt?: number | undefined;
+  triggerEvents?: PromptTriggerBatch | undefined;
+  signal: AbortSignal;
+}) => Promise<RunOutcome>;
+
 export interface RunnerOptions {
   store: RoutineStore;
   captain: RoutineCaptain;
@@ -126,6 +137,7 @@ export interface RunnerOptions {
   /** How long one revision of a brief may take. */
   reviseTimeoutMs?: number | undefined;
   eventTtlMs?: number | undefined;
+  executeScript?: ExecuteRoutineScriptFn | undefined;
   /** Say that a routine's state moved. */
   changed: (routineId: string) => void;
   /** Called after a run finishes and its slot is free (used by `TriggerHub` to drain queued events). */
@@ -152,6 +164,7 @@ export class RoutineRunner {
   readonly #timeoutMs: number;
   readonly #reviseTimeoutMs: number;
   readonly #eventTtlMs: number | undefined;
+  readonly #executeScript: ExecuteRoutineScriptFn | undefined;
   readonly #changed: RunnerOptions["changed"];
   #onRunFinished: RunnerOptions["onRunFinished"];
   readonly #warn: (message: string) => void;
@@ -174,6 +187,7 @@ export class RoutineRunner {
     this.#timeoutMs = options.timeoutMs ?? RUN_TIMEOUT_MS;
     this.#reviseTimeoutMs = options.reviseTimeoutMs ?? REVISE_TIMEOUT_MS;
     this.#eventTtlMs = options.eventTtlMs;
+    this.#executeScript = options.executeScript;
     this.#changed = options.changed;
     this.#onRunFinished = options.onRunFinished;
     this.#warn = options.warn;
@@ -340,6 +354,15 @@ export class RoutineRunner {
     run: RunRecord,
     triggerEvents?: PromptTriggerBatch,
   ): Promise<void> {
+    if (routine.execution?.mode === "script") {
+      await this.#executeScriptRun(
+        routine,
+        run,
+        routine.execution,
+        triggerEvents,
+      );
+      return;
+    }
     const active: Active = {};
     this.#active.set(run.id, active);
     let outcome: RunOutcome;
@@ -481,6 +504,86 @@ export class RoutineRunner {
     if (sessionId !== undefined) await this.#putAway(sessionId);
     const keepTriggerEventsPending =
       stopped() === "closing" ||
+      (outcome.status === "failed" && outcome.error === INTERRUPTED);
+    const ended = this.#store.finishRun(run.id, outcome, {
+      keepTriggerEventsPending,
+      ...(this.#eventTtlMs === undefined
+        ? {}
+        : { eventTtlMs: this.#eventTtlMs }),
+    });
+    this.#changed(routine.id);
+    if (ended?.status === "sent")
+      await this.#captain.reported(routine, ended).catch((error: unknown) => {
+        this.#warn(
+          `[eta] routine ${routine.id}: the report could not be announced: ${messageOf(error)}`,
+        );
+      });
+    if (!this.#closing) this.#onRunFinished?.(routine.id);
+  }
+
+  async #executeScriptRun(
+    routine: RoutineRecord,
+    run: RunRecord,
+    execution: RoutineScriptExecution,
+    triggerEvents?: PromptTriggerBatch,
+  ): Promise<void> {
+    let outcome: RunOutcome;
+    if (this.#executeScript === undefined) {
+      outcome = {
+        status: "failed",
+        error: "Script execution engine is not configured on this host.",
+      };
+    } else {
+      const budgets = normalizeScriptBudgets(execution.budgets).budgets;
+      const limitMs = Math.min(budgets.maxDurationMs, this.#timeoutMs);
+      const controller = new AbortController();
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort(
+          new Error(
+            `The run took longer than ${describeLimit(limitMs)} and was stopped.`,
+          ),
+        );
+      }, limitMs);
+      const abort = () => controller.abort(new Error(INTERRUPTED));
+      this.#aborts.add(abort);
+      try {
+        const previous = this.#store
+          .runs(routine.id, 2)
+          .find((other) => other.id !== run.id);
+        outcome = await this.#executeScript({
+          routine,
+          run,
+          execution,
+          previousRunAt: previous?.startedAt,
+          triggerEvents,
+          signal: controller.signal,
+        });
+        if (this.#closing) {
+          outcome = { status: "failed", error: INTERRUPTED };
+        } else if (timedOut && outcome.status === "failed") {
+          outcome = {
+            status: "failed",
+            error: `The run took longer than ${describeLimit(limitMs)} and was stopped.`,
+          };
+        }
+      } catch (error) {
+        outcome = {
+          status: "failed",
+          error: this.#closing
+            ? INTERRUPTED
+            : timedOut
+              ? `The run took longer than ${describeLimit(limitMs)} and was stopped.`
+              : messageOf(error),
+        };
+      } finally {
+        clearTimeout(timer);
+        this.#aborts.delete(abort);
+      }
+    }
+    const keepTriggerEventsPending =
+      this.#closing ||
       (outcome.status === "failed" && outcome.error === INTERRUPTED);
     const ended = this.#store.finishRun(run.id, outcome, {
       keepTriggerEventsPending,
