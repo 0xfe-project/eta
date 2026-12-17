@@ -728,7 +728,6 @@ function MemberCard(props: {
                     : "ctx —"}
               </NextText>
               <NextText
-                testID={`next-member-tools-${props.member.agentId}`}
                 variant="caption"
                 tone="faint"
                 mono

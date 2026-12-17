@@ -347,7 +347,7 @@ export function NextFilesTab(props: {
               >
                 <View
                   role="button"
-                  accessibilityLabel={props.project.name}
+                  accessibilityLabel={props.project?.name ?? ""}
                   onPress={() => openDirectory("")}
                   hoverStyle={{ backgroundColor: el().cardHover }}
                   focusVisibleStyle={focusRing(c())}
@@ -360,7 +360,7 @@ export function NextFilesTab(props: {
                   }}
                 >
                   <NextText variant="caption" tone="muted" lines={1}>
-                    {props.project.name}
+                    {props.project?.name ?? ""}
                   </NextText>
                 </View>
                 <Each of={crumbs()} key={(crumb) => crumb.path}>

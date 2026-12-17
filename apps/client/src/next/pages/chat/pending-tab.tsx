@@ -4,7 +4,7 @@ import type {
   InteractionView,
   RoutineSummary,
 } from "@eta/client-contracts";
-import { Each, If, View } from "nsh";
+import { View } from "nsh";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";

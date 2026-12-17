@@ -1263,7 +1263,7 @@ function AgentMessageRow(props: {
           <View testID={`next-captain-note-${props.message.id}`}>
             <NextMarkdown
               text={{
-                text: note(),
+                text: note() || "",
                 mentions: props.mentionRefs,
                 files: [],
               }}
@@ -1718,7 +1718,7 @@ function AgentMessageRow(props: {
           testID={`next-cards-folded-${props.message.id}`}
           style={{ gap: space[1] }}
         >
-          <Each of={props.attachments} key={(att) => att().key}>
+          <Each of={props.attachments} key={(att) => att.key}>
             {(att) => {
               const open = (event?: {
                 modifiers?: {
@@ -1729,19 +1729,21 @@ function AgentMessageRow(props: {
                 };
               }) => {
                 const item = att();
-                if (item.kind === "artifact" && item.artifact) {
+                const artifact =
+                  item.kind === "artifact" ? item.artifact : undefined;
+                if (artifact) {
                   if (isBrowserPickerModifier(event?.modifiers)) {
                     void host.action(() =>
                       openArtifactInBrowser(
                         host,
-                        item.artifact.id,
+                        artifact.id,
                         item.artifactVersion,
                         { modifiers: event?.modifiers },
                       ),
                     );
                     return;
                   }
-                  props.onOpenArtifact(item.artifact, item.artifactVersion);
+                  props.onOpenArtifact(artifact, item.artifactVersion);
                 } else if (item.kind === "task") {
                   const openId = item.taskId ?? item.task?.id;
                   if (openId) props.onOpenTask(openId);
@@ -1766,7 +1768,7 @@ function AgentMessageRow(props: {
                   style={{
                     ...row,
                     gap: space[8],
-                    paddingVertical: space[6],
+                    paddingVertical: space[4],
                     paddingHorizontal: space[8],
                     borderRadius: radius.md,
                     ...(att().kind === "gone"

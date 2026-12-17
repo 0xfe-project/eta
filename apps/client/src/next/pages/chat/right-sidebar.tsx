@@ -644,7 +644,6 @@ export function NextRightSidebar(props: {
             archived={props.archived}
             stewardId={props.stewardId}
             projectMachineId={props.project?.machineId}
-            captain={props.captain}
             members={props.members}
             tasks={props.tasks}
             onOpenTask={props.onSelectTask}

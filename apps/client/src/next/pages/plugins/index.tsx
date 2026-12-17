@@ -1,6 +1,7 @@
 import type {
   MarketCatalog,
   PluginBundledAgentView,
+  PluginView,
 } from "@eta/client-contracts";
 import { cleanup, effect, signal, untracked, View, windowSize } from "nsh";
 import { Input } from "nsh/base";
@@ -71,7 +72,8 @@ export function PluginsPage(props: {
   const internalScene = signal<PluginScene>(
     props.mode ?? props.initialScene ?? "local",
   );
-  const scene = () => props.mode ?? internalScene();
+  // The workspace pins market to its own page; the plugins page switches local/skills in place.
+  const scene = () => (props.mode === "market" ? "market" : internalScene());
   const selectedPlugin = signal(props.initialPlugin ?? "");
   let lastInitialScene = props.initialScene;
   let lastInitialPlugin = props.initialPlugin;
@@ -463,7 +465,7 @@ export function PluginsPage(props: {
               testID="next-plugins-scene-seg"
               value={scene() === "skills" ? "skills" : "local"}
               options={sceneOptions()}
-              onChange={scene.set}
+              onChange={internalScene.set}
             />
             <If when={scene() === "skills"}>
               <View

@@ -1,5 +1,5 @@
 import type { ChannelView, TimelineSection } from "@eta/client-contracts";
-import { Each, If, Image, View } from "nsh";
+import { Image, View } from "nsh";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import {

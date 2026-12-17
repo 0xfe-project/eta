@@ -890,7 +890,7 @@ export function NextFilePreviewModal(props: {
       return false;
     if (listing()) return false;
     const machineId =
-      where()?.machine.id ??
+      where()?.machine ??
       host.projects().find((item) => item.id === projectId())?.machineId;
     if (!machineId) return false;
     const machine = host

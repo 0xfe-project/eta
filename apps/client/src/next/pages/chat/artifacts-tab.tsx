@@ -519,7 +519,7 @@ export function NextArtifactsTab(props: {
                       tone="muted"
                       weight={weight.medium}
                     >
-                      {row().group ? dayGroupLabel(row().group) : ""}
+                      {row().group ? dayGroupLabel(row().group!) : ""}
                     </NextText>
                   </View>
                 </If>
