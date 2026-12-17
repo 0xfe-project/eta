@@ -28,7 +28,7 @@ import {
 } from "./settings-primitives";
 
 /** Pick which inline setup resolves a `needs_config` plugin (fields vs stdio `missingEnv`). */
-export function pluginSetupModal(item: PluginView): "configure" | "servers" {
+function pluginSetupModal(item: PluginView): "configure" | "servers" {
   const needsFields = item.fields.some(
     (field) => (field.required && !field.set) || field.issue !== null,
   );
