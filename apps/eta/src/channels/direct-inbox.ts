@@ -197,6 +197,7 @@ export function directInbox(
     context: Route,
     files?: ChannelMessage["files"],
     avatar?: string,
+    transcript = false,
   ) {
     if (!id || typeof id !== "string" || failure()) return;
     if (typeof text !== "string" || (!text.trim() && !files?.length)) return;
@@ -212,7 +213,7 @@ export function directInbox(
     // Slack consumes slash commands before they reach message.im.
     const typed =
       platform === "slack" ? text.trim().replace(/^!/, "/") : text.trim();
-    const match = /^\/(\w{1,32})(?:\s([\s\S]*))?$/.exec(typed);
+    const match = !transcript && /^\/(\w{1,32})(?:\s([\s\S]*))?$/.exec(typed);
     queue.push({
       kind: "message",
       id,

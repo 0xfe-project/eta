@@ -204,6 +204,7 @@ function streamReader(
           message.route,
           message.files,
           session.event.user?.avatar,
+          message.transcript,
         );
     });
     const deadline = setTimeout(fail, 30000);

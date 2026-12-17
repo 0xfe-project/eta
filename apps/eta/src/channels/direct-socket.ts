@@ -18,6 +18,7 @@ interface Stream {
     text: string,
     route: Route,
     files?: Files,
+    transcript?: boolean,
   ) => void;
   heartbeat: (interval: number, beat: () => void) => void;
 }
@@ -56,10 +57,19 @@ export async function openSocket<Frame>(
       clearInterval(timer);
       timer = setInterval(guard, interval, beat);
     },
-    receive(id, sender, text, route, files) {
+    receive(id, sender, text, route, files, transcript) {
       if (!connected || typeof sender !== "string" || !spec.sender.test(sender))
         return;
-      inbox.receive(id, sender, text, sender, route, files);
+      inbox.receive(
+        id,
+        sender,
+        text,
+        sender,
+        route,
+        files,
+        undefined,
+        transcript,
+      );
     },
   });
   function fail(error?: unknown) {

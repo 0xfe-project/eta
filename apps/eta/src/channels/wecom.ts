@@ -233,6 +233,7 @@ export async function openWeCom(
               : (body.text?.content ?? ""),
             { thread: id, expires: Date.now() + 86400000 },
             files,
+            body.msgtype === "voice",
           );
         },
       };

@@ -34,7 +34,13 @@ interface StreamDriver {
     senderId: string,
     messageId: string,
   ) =>
-    | { id?: string; text: string; route: Route; files?: Files | undefined }
+    | {
+        id?: string;
+        text: string;
+        route: Route;
+        files?: Files | undefined;
+        transcript?: boolean;
+      }
     | undefined;
   bind: Bind;
   lookup?: Lookup;
@@ -494,7 +500,7 @@ export function dingStream({
   // Stream authenticates the app key. Do not request the directory of other internal apps.
   bot.getLogin = async () => bot.toJSON();
 
-  const pending = new Map<string, Files>();
+  const pending = new Map<string, Files | string>();
   const clear = () =>
     clearTimeout(
       (bot as unknown as { refreshTokenTimer: ReturnType<typeof setTimeout> })
@@ -526,8 +532,10 @@ export function dingStream({
           data.msgtype === "audio" &&
           typeof data.content?.recognition === "string"
         ) {
+          pending.set(data.msgId, data.content.recognition);
+          if (pending.size > 256) pending.delete(pending.keys().next().value!);
           data.msgtype = "text";
-          data.text = { content: data.content.recognition };
+          data.text = { content: " " };
           frame.data = JSON.stringify(data);
           event = new MessageEvent("message", { data: JSON.stringify(frame) });
         }
@@ -584,14 +592,18 @@ export function dingStream({
       return event;
     },
     parse(session, _sender, id) {
-      const files = pending.get(id);
+      const payload = pending.get(id);
       pending.delete(id);
       return {
-        text: (session.elements ?? [])
-          .map((element) => element.attrs.content)
-          .join(""),
+        text:
+          typeof payload === "string"
+            ? payload
+            : (session.elements ?? [])
+                .map((element) => element.attrs.content)
+                .join(""),
         route: {},
-        files,
+        transcript: typeof payload === "string",
+        files: typeof payload === "string" ? undefined : payload,
       };
     },
   };

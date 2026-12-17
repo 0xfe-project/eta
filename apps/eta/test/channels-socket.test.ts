@@ -4,10 +4,11 @@ import { Buffer } from "node:buffer";
 import { createCipheriv } from "node:crypto";
 import { WsClient as QQSocket } from "@satorijs/adapter-qq";
 import { WsClient as SlackSocket } from "@satorijs/adapter-slack";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import * as network from "../src/channels/direct-network";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
+import { checkTranscripts, decisionModel } from "./support/im-decisions";
 import { download, picture, sample, transfer } from "./support/im-media";
 import { world } from "./support/world";
 
@@ -24,9 +25,10 @@ const fixtures = {
 };
 
 for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
-  it(`${platform} isolates private replies, commands, reconnect and replay`, async ({
-    onTestFinished,
-  }) => {
+  it.each([
+    "isolates private replies, commands, reconnect and replay",
+    ...(platform === "wecom" ? ["transcripts"] : []),
+  ])(`${platform} %s`, async (scenario) => {
     const accepted =
       platform === "qq"
         ? vi.spyOn(QQSocket.prototype, "accept")
@@ -233,7 +235,10 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
             sent.push({
               account: ws.data,
               to: senderId,
-              text: msg.body.markdown?.content ?? msg.body.msgtype,
+              text:
+                msg.body.markdown?.content ??
+                msg.body.template_card?.main_title.desc ??
+                msg.body.msgtype,
               ref:
                 msg.cmd === "aibot_send_msg"
                   ? msg.body.chatid
@@ -273,11 +278,13 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
       spy.mockRestore();
       server.stop(true);
     });
+    const { models, requests } = decisionModel();
     let now = 100000;
     const dataDir = await tempDir();
     const start = () =>
       world({
         dataDir,
+        ...(scenario === "transcripts" ? { models } : {}),
         captain: true,
         tasks: { runs: false },
         channels: {
@@ -293,7 +300,15 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
       });
     const w = await start();
     const channels = w.host.product.channels;
-    const target = { kind: "captain" } as const;
+    const group =
+      scenario === "transcripts"
+        ? await w.group((await w.project({ path: await tempDir() })).id, [
+            (await w.agent("Ada")).id,
+          ])
+        : undefined;
+    const target = group
+      ? { kind: "group" as const, id: group.id }
+      : ({ kind: "captain" } as const);
     const { conversationId } = (await w.client.call(
       "captain",
       "direct",
@@ -363,12 +378,12 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
             msgtype:
               id === "image"
                 ? "image"
-                : id === "voice"
+                : id.startsWith("voice")
                   ? "voice"
                   : id === "file"
                     ? "file"
                     : "text",
-            voice: { content: "voice transcript" },
+            voice: { content: text || "voice transcript" },
             file: {
               url: "https://work.weixin.qq.com/plan",
               aeskey: key.toString("base64"),
@@ -459,6 +474,17 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
           content: text,
         },
       });
+    }
+    if (group) {
+      await w.watch(group.id);
+      await checkTranscripts(
+        w,
+        group.id,
+        (id, text) => emit(accounts[0]!, id, text),
+        sent,
+        requests,
+      );
+      return;
     }
     for (const account of accounts) {
       emit(account, "self", "ignore", "U00000000");

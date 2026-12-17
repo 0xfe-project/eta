@@ -5,6 +5,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import * as network from "../src/channels/direct-network";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
+import { checkTranscripts, decisionModel } from "./support/im-decisions";
 import { accounts, imFixture } from "./support/im-fixture";
 import { picture, sample, transfer } from "./support/im-media";
 import { call, say, scriptedModels } from "./support/models";
@@ -78,6 +79,34 @@ async function setup(models?: ReturnType<typeof scriptedModels>["models"]) {
   };
 }
 
+it("dingTalk treats recognized decisions as conversation text", async () => {
+  const { models, requests } = decisionModel();
+  const { f, start } = await setup(models);
+  const w = await start();
+  const channels = w.host.product.channels;
+  const p = await w.project({ path: await tempDir() });
+  const g = await w.group(p.id, [(await w.agent("Ada")).id]);
+  await w.watch(g.id);
+  const [accountId, sender] = accounts.dingtalk;
+  await channels.add({
+    platform: "dingtalk",
+    accountId,
+    name: "test",
+    token: f.credential("dingtalk"),
+    allowedSenders: [sender],
+    target: { kind: "group", id: g.id },
+    enabled: true,
+  });
+  await channels.tick();
+  await checkTranscripts(
+    w,
+    g.id,
+    (id, text) =>
+      f.emit("dingtalk", id, text, id.startsWith("voice") ? "voice" : "ok"),
+    f.sent,
+    requests,
+  );
+});
 it("restores the original approval after restart and ignores replayed choices", async () => {
   const { models } = scriptedModels((r) =>
     r.index === 0
