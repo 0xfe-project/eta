@@ -1,4 +1,6 @@
 import { expect, open, test } from "nsh/test";
+import { decodeAvatarSeed, SHAPES } from "../src/shared/etavatar";
+import { templates } from "../src/shared/templates/catalog";
 import { avatarSeedFor } from "../src/shared/templates/gallery-helpers";
 
 // The template gallery: search and categories narrow the list, a template opens to what it does and
@@ -82,7 +84,9 @@ test("Import sends atomic avatarSeed and passes AgentView to onCreated", async (
     'agents.create {"name":"Harbor","instructions":"You are Harbor, account specialist for Acme.',
   );
   expect(sent).toContain('"model":"source:model"');
-  expect(sent).toContain('"avatarSeed":"account-specialist"');
+  expect(sent).toContain(
+    `"avatarSeed":"${avatarSeedFor("account-specialist")}"`,
+  );
   // A placeholder left empty stays in the instructions, to fill in later.
   expect(sent).toContain("{CHIEF}");
   // No second fire-and-forget agents.update call.
@@ -358,8 +362,21 @@ test("importing a local file via file picker loads frontmatter Markdown and impo
   );
 });
 
+test("catalog templates show every shape about as often, each with a face of its own", () => {
+  const faces = templates.map((template) =>
+    decodeAvatarSeed(avatarSeedFor(template.id)),
+  );
+  const perShape = SHAPES.map(
+    (shape) => faces.filter((face) => face.shape === shape.id).length,
+  );
+  expect(Math.max(...perShape) - Math.min(...perShape)).toBeLessThanOrEqual(1);
+  expect(new Set(faces.map((face) => `${face.shape}:${face.color}`)).size).toBe(
+    templates.length,
+  );
+});
+
 test("imported template avatar seeds stay within the host's rules", () => {
-  expect(avatarSeedFor("pr-reviewer")).toBe("pr-reviewer");
+  expect(avatarSeedFor("my-own-bot")).toBe("my-own-bot");
   expect(avatarSeedFor("plugin:@composio/github:pr-guard")).toMatch(
     /^plugin--composio-github-pr-guard-[a-z0-9]+$/,
   );
