@@ -1,6 +1,8 @@
 import type { ChannelView } from "@eta/client-contracts";
 import type { Platform } from "./support/im-fixture";
 import { Buffer } from "node:buffer";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import * as network from "../src/channels/direct-network";
 import { until } from "./support/client";
@@ -24,6 +26,7 @@ async function setup(models?: ReturnType<typeof scriptedModels>["models"]) {
   });
   const callback = `http://127.0.0.1:${port.port}`;
   vi.stubEnv("ETA_CHANNEL_CALLBACK_PORT", String(port.port));
+  vi.stubEnv("AZURE_FEDERATED_TOKEN_FILE", undefined);
   await port.stop(true);
   const f = imFixture(callback);
   const other = imFixture(callback, true);
@@ -478,6 +481,195 @@ it("lets the agent read a received Matrix file and send its bytes back", async (
     text,
   });
 });
+async function federatedIdentity(dir: string, assertion = "fixture-assertion") {
+  const [client, tenant] = accounts.teams[0].split(":");
+  const path = join(dir, "workload.jwt");
+  await writeFile(path, `${assertion}\n`);
+  vi.stubEnv("AZURE_CLIENT_ID", client);
+  vi.stubEnv("AZURE_TENANT_ID", tenant);
+  vi.stubEnv("AZURE_FEDERATED_TOKEN_FILE", path);
+  return path;
+}
+const signedFile = "?TempAuth=fixture-signature";
+const cutoff = Date.UTC(2027, 2, 1);
+it.each([
+  {
+    label: "secret alone",
+    query: "",
+    time: cutoff - 1,
+    identity: "none",
+    delivery: "blocked",
+  },
+  {
+    label: "empty signature",
+    query: "?tempauth=",
+    time: cutoff - 1,
+    identity: "none",
+    delivery: "blocked",
+  },
+  {
+    label: "signed fallback without identity",
+    query: signedFile,
+    time: cutoff - 1,
+    identity: "none",
+    delivery: "signed",
+  },
+  {
+    label: "signed fallback on exchange failure",
+    query: signedFile,
+    time: cutoff - 1,
+    identity: "invalid",
+    delivery: "signed",
+  },
+  {
+    label: "prefer identity over signature",
+    query: signedFile,
+    time: cutoff - 1,
+    identity: "valid",
+    delivery: "bearer",
+  },
+  {
+    label: "SharePoint denies a bearer on a signed URL",
+    query: signedFile,
+    time: cutoff - 1,
+    identity: "valid",
+    delivery: "denied",
+  },
+  {
+    label: "signature at cutoff",
+    query: signedFile,
+    time: cutoff,
+    identity: "none",
+    delivery: "blocked",
+  },
+  {
+    label: "other bot",
+    query: "",
+    time: cutoff,
+    identity: "other",
+    delivery: "blocked",
+  },
+  {
+    label: "federated identity after cutoff",
+    query: "",
+    time: cutoff + 1,
+    identity: "valid",
+    delivery: "bearer",
+  },
+])("teams files with $label", async ({ query, time, identity, delivery }) => {
+  const { f, start, dataDir } = await setup();
+  const w = await start();
+  const channels = w.host.product.channels;
+  const target = { kind: "captain" } as const;
+  const { conversationId } = (await w.client.call("captain", "direct", {})) as {
+    conversationId: string;
+  };
+  await w.watch(conversationId);
+  const [accountId, sender] = accounts.teams;
+  const channel = await channels.add({
+    platform: "teams",
+    accountId,
+    name: "teams",
+    token: f.credential("teams"),
+    allowedSenders: [sender],
+    target,
+    enabled: true,
+  });
+  await channels.tick();
+  // Start with a real attachment and a pending offer, then rotate the file credential.
+  const path = await federatedIdentity(dataDir);
+  await f.emit("teams", "original", "original", "file");
+  const row = await transfer(w, dataDir, conversationId, channel.id, false);
+  const [file] = row.data.attachments as { id: string; name: string }[];
+  const original = join(
+    dataDir,
+    "attachments",
+    conversationId,
+    `${file!.id}-${file!.name}`,
+  );
+  expect(f.fileCredentials).toEqual(["federated"]);
+  expect(f.fileRequests).toHaveLength(1);
+  expect(f.offers).toHaveLength(1);
+  const { fileId } = f.offers[0]!.content.acceptContext;
+  if (identity === "none") vi.stubEnv("AZURE_FEDERATED_TOKEN_FILE", undefined);
+  if (identity === "invalid") await writeFile(path, "expired-assertion");
+  if (identity === "other") vi.stubEnv("AZURE_CLIENT_ID", "other-bot");
+  f.flags.fileQuery = query;
+  f.flags.denyFiles = delivery === "denied";
+  const clock = vi.spyOn(Date, "now").mockReturnValue(time);
+  onTestFinished(() => {
+    clock.mockRestore();
+  });
+  await f.emit("teams", "incoming", "second document", "file");
+  await channels.tick();
+  const incoming = () =>
+    w.rows(conversationId).find((r) => r.text.includes("second document"));
+  await vi.waitFor(() => expect(incoming()).toBeDefined());
+  expect(await f.emit("teams", "consent", fileId)).toBe(200);
+  await vi.waitFor(() =>
+    expect(f.sent.at(-1)).toMatchObject({
+      recipient: "dm",
+      ref: "original",
+      text: expect.stringContaining(sample.name),
+    }),
+  );
+  expect(await f.emit("teams", "consent", fileId)).toBe(403);
+  expect(f.fileCredentials.slice(1)).toEqual(
+    identity === "valid"
+      ? ["federated", "federated"]
+      : identity === "invalid"
+        ? ["invalid", "invalid"]
+        : [],
+  );
+  if (delivery === "blocked" || delivery === "denied") {
+    expect(f.fileRequests.slice(1)).toMatchObject(
+      delivery === "denied"
+        ? [
+            { path: "/teams-plan", auth: true },
+            { path: "/onedrive", auth: true },
+          ]
+        : [],
+    );
+    expect(f.fileCards).toHaveLength(0);
+    expect(incoming()!.text).toContain("file credential");
+    expect(f.sent).toContainEqual(
+      expect.objectContaining({
+        ref: "incoming",
+        text: expect.stringContaining("file credential"),
+      }),
+    );
+    expect(f.sent.at(-1)!.text).toContain("original in Eta");
+  } else {
+    const auth = delivery === "bearer";
+    expect(f.fileRequests.slice(1)).toMatchObject([
+      { path: "/teams-plan", auth },
+      { path: "/onedrive", auth, range: "bytes 0-6/7", bytes: sample.bytes },
+    ]);
+    expect(f.fileCards).toHaveLength(1);
+    const [saved] = incoming()!.data.attachments as {
+      id: string;
+      name: string;
+    }[];
+    expect(
+      await readFile(
+        join(
+          dataDir,
+          "attachments",
+          conversationId,
+          `${saved!.id}-${saved!.name}`,
+        ),
+      ),
+    ).toEqual(sample.bytes);
+  }
+  expect(await readFile(original)).toEqual(sample.bytes);
+  expect(JSON.stringify(f.sent)).not.toContain("fixture-signature");
+  await f.emit("teams", "still-chatting", "/help");
+  await channels.tick();
+  expect(f.sent.at(-1)).toMatchObject({
+    recipient: "dm",
+    ref: "still-chatting",
+  });
+});
 it("stores private documents, uploads the original bytes and reports unavailable delivery", async () => {
   const { f, start, dataDir } = await setup();
   const w = await start();
@@ -499,6 +691,7 @@ it("stores private documents, uploads the original bytes and reports unavailable
       enabled: true,
     });
     await channels.tick();
+    if (platform === "teams") await federatedIdentity(dataDir);
     await f.emit(platform, "media", "note", "file");
     const immediate = platform !== "line" && platform !== "teams";
     const row = await transfer(
@@ -532,12 +725,16 @@ it("stores private documents, uploads the original bytes and reports unavailable
           declineContext: { fileId },
         },
       });
-      expect(f.fileRequests).toMatchObject([{ path: "/plan", auth: true }]);
+      expect(f.fileCredentials).toEqual(["federated"]);
+      expect(f.fileRequests).toMatchObject([
+        { path: "/teams-plan", auth: true },
+      ]);
       for (const kind of ["denied", "wrong-room", "tenant", "group", "invalid"])
         expect(await f.emit("teams", "consent", fileId, kind)).toBe(403);
       expect(f.fileRequests).toHaveLength(1);
       expect(await f.emit("teams", "consent", fileId)).toBe(200);
       await until(() => f.fileCards.length === 1);
+      expect(f.fileCredentials).toEqual(["federated", "federated"]);
       expect(f.fileRequests[1]).toEqual({
         path: "/onedrive",
         auth: true,

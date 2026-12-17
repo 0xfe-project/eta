@@ -83,6 +83,7 @@ import { blockedHere, privateNetworkAccessOf, proxyFor } from "../web/egress";
 import {
   ChannelAuthError,
   ChannelConflictError,
+  ChannelFileAuthError,
   ChannelFileUnavailableError,
   ChannelRateLimitedError,
   ChannelSenderNotReachableError,
@@ -976,10 +977,14 @@ export class ChannelService {
             this.#options.allowPrivateNetwork === true
               ? true
               : this.#privateNetwork,
-          fileNotSent: (file) =>
-            phrase(record.language, "fileNotSent", {
-              file: nameOf(file, MAX_NAME),
-            }),
+          fileNotSent: (file, authorizationFailed) =>
+            phrase(
+              record.language,
+              authorizationFailed ? "fileUploadAuth" : "fileNotSent",
+              {
+                file: nameOf(file, MAX_NAME),
+              },
+            ),
           retainedChats: (sender) =>
             this.#options.retainedChats?.(reader.id, sender),
           allowed: (sender) =>
@@ -1088,8 +1093,22 @@ export class ChannelService {
       }
       const conversationId = await this.#conversationOf(record.target);
       // Only now, with the sender let in and the target open, is anything downloaded.
-      const { images, notes } = await fetchImages(message);
+      const { images, notes, fileAuthFailed } = await fetchImages(message);
       if (reader.abort.signal.aborted) return;
+      if (fileAuthFailed) {
+        const notice = phrase(record.language, "fileDownloadAuth");
+        notes.push(`[${notice}]`);
+        await this.#enqueue(reader, () =>
+          this.#sendParts(
+            reader,
+            session,
+            message.senderId,
+            [notice],
+            message.chat,
+          ),
+        );
+        if (reader.abort.signal.aborted) return;
+      }
       await this.#write(reader, record, message, conversationId, {
         text: [...notes, message.text].filter((line) => line !== "").join("\n"),
         images,
@@ -2153,9 +2172,12 @@ function httpResponse(status: number, bytes: Uint8Array, headers: Headers) {
  * The pictures of a message, fetched. One the platform will not give (or that is too large) is
  * left out and said so in `notes`, in the fixed words the adapter chose; any other failure throws.
  */
-async function fetchImages(
-  message: ChannelMessage,
-): Promise<{ images: ChannelFile[]; notes: string[] }> {
+async function fetchImages(message: ChannelMessage): Promise<{
+  images: ChannelFile[];
+  notes: string[];
+  fileAuthFailed: boolean;
+}> {
+  let fileAuthFailed = false;
   const images: ChannelFile[] = [];
   const notes: string[] = [];
   for (const image of message.images ?? []) {
@@ -2174,7 +2196,11 @@ async function fetchImages(
   for (const load of files.slice(0, MAX_ATTACHMENTS)) {
     try {
       images.push(await load(MAX_ATTACHMENT_BYTES));
-    } catch {
+    } catch (error) {
+      if (error instanceof ChannelFileAuthError) {
+        fileAuthFailed = true;
+        continue;
+      }
       notes.push(
         "[Attachment unavailable, expired or over the file size limit.]",
       );
@@ -2182,7 +2208,7 @@ async function fetchImages(
   }
   if (files.length > MAX_ATTACHMENTS)
     notes.push("[Too many attachments. Remaining files skipped.]");
-  return { images, notes };
+  return { images, notes, fileAuthFailed };
 }
 
 /** The record that a block of words or a file reached a sender. */

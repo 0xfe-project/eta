@@ -261,7 +261,7 @@ export interface ChannelAdapter {
     signal?: AbortSignal;
     privateNetwork?: import("@searxng-js/sex-egress").PrivateNetworkAccess;
     allowed?: (sender: string) => boolean;
-    fileNotSent?: (name: string) => string;
+    fileNotSent?: (name: string, authorizationFailed?: boolean) => string;
     retainedChats?: (sender: string) => ReadonlySet<string> | undefined;
     token: string;
     /** The channel's gateway address, for a platform that has one. */
@@ -301,6 +301,9 @@ export class ChannelFileUnavailableError extends Error {
     this.name = "ChannelFileUnavailableError";
   }
 }
+
+/** A file request needs separate credentials. The chat session remains valid. */
+export class ChannelFileAuthError extends Error {}
 
 /** The platform says another reader holds this account (Telegram's 409). */
 export class ChannelConflictError extends Error {

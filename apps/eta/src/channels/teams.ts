@@ -2,6 +2,8 @@ import type { DirectInput } from "./direct";
 import type { directInbox } from "./direct-inbox";
 import { Buffer } from "node:buffer";
 import { createHash, createPublicKey, verify } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import process from "node:process";
 import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { ChannelAuthError } from "./adapter";
 import { media } from "./direct-files";
@@ -27,7 +29,12 @@ export async function teamsEndpoint(
   const [app, tenant] = input.accountId!.split(":") as [string, string];
   let bearer = "";
   let expires = 0;
-  async function acquire(resource: string) {
+  async function acquire(
+    resource: string,
+    credential:
+      | { client_secret: string }
+      | { client_assertion_type: string; client_assertion: string },
+  ) {
     const response = await input.http(
       `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`,
       {
@@ -35,7 +42,7 @@ export async function teamsEndpoint(
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
           client_id: app,
-          client_secret: input.token,
+          ...credential,
           scope: `${resource}/.default`,
           grant_type: "client_credentials",
         }).toString(),
@@ -55,7 +62,7 @@ export async function teamsEndpoint(
   }
   async function authorize() {
     if (Date.now() < expires) return bearer;
-    const token = await acquire(issuer);
+    const token = await acquire(issuer, { client_secret: input.token });
     expires = token.expires;
     bearer = token.auth;
     return bearer;
@@ -72,11 +79,26 @@ export async function teamsEndpoint(
     if (!keys.length) throw new Error("Missing Bot Connector keys");
     return keys;
   }
-  const filesApi = teamsFiles(
-    input,
-    tenant,
-    async (origin) => (await acquire(origin)).auth,
-  );
+  // A projected workload identity belongs to one bot. Read the current assertion
+  // for each exchange so rotation doesn't require restarting the reader.
+  const filesApi = teamsFiles(input, tenant, async (origin) => {
+    const path = process.env.AZURE_FEDERATED_TOKEN_FILE;
+    if (
+      !path ||
+      process.env.AZURE_CLIENT_ID?.toLowerCase() !== app ||
+      process.env.AZURE_TENANT_ID?.toLowerCase() !== tenant
+    )
+      return;
+    const assertion = (await readFile(path, "utf8")).trim();
+    if (!assertion) return;
+    return (
+      await acquire(origin, {
+        client_assertion_type:
+          "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+        client_assertion: assertion,
+      })
+    ).auth;
+  });
   inbox.connect((sender, id, route) => {
     const path = `${route.endpoint!}v3/conversations/${encodeURIComponent(route.room!)}/activities${id ? `/${encodeURIComponent(route.thread!)}` : ""}`;
     async function post(body: object) {

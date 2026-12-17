@@ -1,5 +1,6 @@
 import type { ChannelFile } from "./adapter";
 import type { DirectInput } from "./direct";
+import { ChannelFileAuthError } from "./adapter";
 import { media, mediaUrl } from "./direct-files";
 
 const sharepoint = /^[\w-]+\.sharepoint\.com$/;
@@ -20,7 +21,7 @@ interface Decision {
 export function teamsFiles(
   input: DirectInput,
   tenant: string,
-  authorize: (resource: string) => Promise<string>,
+  authorize: (resource: string) => Promise<string | undefined>,
 ) {
   const pending = new Map<
     string,
@@ -47,18 +48,25 @@ export function teamsFiles(
     if (fileTenant && fileTenant.toLowerCase() !== tenant)
       throw new Error("Unexpected Teams file tenant");
     const resource = new URL(mediaUrl(url, sharepoint));
-    try {
-      return await authorize(resource.origin);
-    } catch (error) {
-      // Microsoft permits signed URLs during the file authentication transition.
-      if (
-        Date.now() < Date.UTC(2027, 2, 1) &&
-        resource.searchParams.get("tempauth")
-      )
-        return;
-      throw error;
+    const auth = await authorize(resource.origin).catch(() => {
+      input.warn(
+        "Teams file token request failed. Check the bot's federated identity.",
+      );
+    });
+    if (auth) return auth;
+    // Only a signed URL can be used without a bearer during the transition.
+    if (Date.now() < Date.UTC(2027, 2, 1)) {
+      for (const [key, value] of resource.searchParams)
+        if (key.toLowerCase() === "tempauth" && value.trim()) return;
     }
+    throw new ChannelFileAuthError();
   }
+  const fileHttp: DirectInput["http"] = async (url, init) => {
+    const response = await input.http(url, init);
+    if (response.status === 401 || response.status === 403)
+      throw new ChannelFileAuthError();
+    return response;
+  };
   async function offer(
     sender: string,
     room: string,
@@ -123,7 +131,7 @@ export function teamsFiles(
       const auth = await fileToken(info.uploadUrl, info.tenantId);
       if (!input.allowed?.(sender)) return;
       const size = file.bytes.length;
-      const result = await input.http(info.uploadUrl, {
+      const result = await fileHttp(info.uploadUrl, {
         method: "PUT",
         headers: {
           ...(auth ? { Authorization: auth } : {}),
@@ -146,7 +154,7 @@ export function teamsFiles(
             },
           ],
         });
-    } catch {
+    } catch (error) {
       input.warn(
         "Teams file delivery failed. Check SharePoint authorization and file permissions.",
       );
@@ -154,8 +162,10 @@ export function teamsFiles(
         await post({
           textFormat: "plain",
           text:
-            input.fileNotSent?.(file.name) ??
-            "File unavailable. Open it in Eta.",
+            input.fileNotSent?.(
+              file.name,
+              error instanceof ChannelFileAuthError,
+            ) ?? "File unavailable. Open it in Eta.",
         });
     }
   }
@@ -166,7 +176,7 @@ export function teamsFiles(
     return async (limit: number) => {
       const auth = await fileToken(content.downloadUrl, content.tenantId);
       return media(
-        input.http,
+        fileHttp,
         sharepoint,
         () => content.downloadUrl,
         name,

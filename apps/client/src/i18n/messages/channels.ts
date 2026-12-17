@@ -220,12 +220,12 @@ export const channelsMessages = {
     "我的 Microsoft Teams 机器人",
   ],
   channelTokenHintTeams: [
-    "Single tenant personal bot. Forward only /im/teams/<app ID:tenant ID> over HTTPS to ETA_CHANNEL_CALLBACK_PORT. Use lowercase IDs.",
-    "使用单租户个人机器人。仅将 HTTPS 路径 /im/teams/<应用 ID:租户 ID> 转发到 ETA_CHANNEL_CALLBACK_PORT。ID 使用小写。",
+    "Single tenant personal bot. Forward only /im/teams/<app ID:tenant ID> over HTTPS to ETA_CHANNEL_CALLBACK_PORT. Use lowercase IDs. The client secret is for chat only. For files, configure a federated credential on the same bot and set AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_FEDERATED_TOKEN_FILE on the host.",
+    "使用单租户个人机器人。仅将 HTTPS 路径 /im/teams/<应用 ID:租户 ID> 转发到 ETA_CHANNEL_CALLBACK_PORT。ID 使用小写。客户端密钥仅供聊天。文件收发需在同一机器人上配置联合身份凭据，并在宿主设置 AZURE_CLIENT_ID、AZURE_TENANT_ID 和 AZURE_FEDERATED_TOKEN_FILE。",
   ],
   channelSendersHintTeams: [
-    "Use the Teams sender ID starting with 29:. Enable supportsFiles. OneDrive uploads require personal chat consent and File.ReadWriteSelected.User. Starting March 1, 2027, Teams rejects file tokens obtained with a client secret.",
-    "填写以 29: 开头的 Teams 发送者 ID。开启 supportsFiles。OneDrive 上传需私聊同意和 File.ReadWriteSelected.User 权限。2027 年 3 月 1 日起，文件令牌不再支持客户端密钥。",
+    "Use the Teams sender ID starting with 29:. Enable supportsFiles. Uploads require consent. Add File.ReadWriteSelected.User starting January 15, 2027. Publish by March 1, 2027, when the signed URL fallback ends.",
+    "填写以 29: 开头的 Teams 发送者 ID。开启 supportsFiles。上传需要私聊同意。自 2027 年 1 月 15 日起可添加 File.ReadWriteSelected.User 权限，须在 2027 年 3 月 1 日前发布。届时停止使用临时签名链接回退。",
   ],
   channelSenderPlaceholderTeams: ["29:…", "29:…"],
   channelSenderInvalidTeams: [

@@ -55,6 +55,7 @@ export function imFixture(callback: string, second = false) {
       declineContext: { fileId: string };
     };
   }[] = [];
+  const fileCredentials: string[] = [];
   const fileRequests: {
     path: string;
     auth: boolean;
@@ -91,6 +92,8 @@ export function imFixture(callback: string, second = false) {
     bad: false,
     offline: false,
     rejectRich: false,
+    fileQuery: "",
+    denyFiles: false,
   };
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -123,11 +126,7 @@ export function imFixture(callback: string, second = false) {
       }
       if (path.endsWith("/789"))
         return json({ url: "https://lookaside.fbsbx.com/plan" });
-      if (
-        path === "/onedrive" ||
-        (path === "/plan" &&
-          req.headers.get("authorization") === "Bearer file-token")
-      ) {
+      if (path === "/onedrive" || path === "/teams-plan") {
         const auth = req.headers.get("authorization") === "Bearer file-token";
         fileRequests.push({
           path,
@@ -135,8 +134,15 @@ export function imFixture(callback: string, second = false) {
           range: req.headers.get("content-range"),
           bytes: Buffer.from(await req.arrayBuffer()),
         });
-        if (path === "/plan") return download();
-        if (req.method !== "PUT" || !auth) return json({}, { status: 403 });
+        if (flags.denyFiles) return json({}, { status: 403 });
+        if (
+          !auth &&
+          (req.headers.has("authorization") ||
+            url.searchParams.get("TempAuth") !== "fixture-signature")
+        )
+          return json({}, { status: 401 });
+        if (path === "/teams-plan" && req.method === "GET") return download();
+        if (req.method !== "PUT") return json({}, { status: 403 });
         return json({}, { status: 201 });
       }
       if (path.endsWith("/plan") || path.endsWith("/content"))
@@ -228,14 +234,33 @@ export function imFixture(callback: string, second = false) {
           data: [{ id: number, display_phone_number: "+15551111111" }],
         });
       if (path.endsWith("/token")) {
-        const scope = new URLSearchParams(await req.text()).get("scope");
-        return json({
-          access_token:
-            scope === "https://fixture.sharepoint.com/.default"
-              ? "file-token"
-              : token,
-          expires_in: 3600,
-        });
+        const params = new URLSearchParams(await req.text());
+        const scope = params.get("scope");
+        if (
+          path !== `/${tenant}/oauth2/v2.0/token` ||
+          params.get("client_id") !== app ||
+          params.get("grant_type") !== "client_credentials"
+        )
+          return json({}, { status: 400 });
+        if (
+          scope === `${issuer}/.default` &&
+          params.get("client_secret") === token &&
+          !params.has("client_assertion")
+        )
+          return json({ access_token: token, expires_in: 3600 });
+        if (scope === "https://fixture.sharepoint.com/.default") {
+          const kind = params.has("client_secret")
+            ? "secret"
+            : params.get("client_assertion_type") ===
+                  "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" &&
+                params.get("client_assertion") === "fixture-assertion"
+              ? "federated"
+              : "invalid";
+          fileCredentials.push(kind);
+          if (kind === "federated")
+            return json({ access_token: "file-token", expires_in: 3600 });
+        }
+        return json({}, { status: 401 });
       }
       if (path.endsWith("/openidconfiguration"))
         return json({ jwks_uri: metadata, issuer });
@@ -582,7 +607,7 @@ export function imFixture(callback: string, second = false) {
                 uploadUrl:
                   kind === "unsafe"
                     ? "https://example.org/onedrive"
-                    : "https://fixture.sharepoint.com/onedrive",
+                    : `https://fixture.sharepoint.com/onedrive${flags.fileQuery}`,
               },
             },
           }
@@ -620,7 +645,7 @@ export function imFixture(callback: string, second = false) {
                     "application/vnd.microsoft.teams.file.download.info",
                   name: "plan.pdf",
                   content: {
-                    downloadUrl: "https://fixture.sharepoint.com/plan",
+                    downloadUrl: `https://fixture.sharepoint.com/teams-plan${flags.fileQuery}`,
                   },
                 },
               ],
@@ -640,6 +665,7 @@ export function imFixture(callback: string, second = false) {
     server,
     cards,
     offers,
+    fileCredentials,
     fileRequests,
     fileCards,
     typing,
