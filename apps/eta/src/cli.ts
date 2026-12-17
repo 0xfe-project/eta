@@ -11,6 +11,7 @@ export const RUN_OPTIONS = {
   port: { type: "string", default: "8787" },
   host: { type: "string", default: "127.0.0.1" },
   "web-dir": { type: "string" },
+  "data-dir": { type: "string" },
   "token-file": { type: "string" },
   "allow-origin": { type: "string", multiple: true },
   "public-url": { type: "string" },
@@ -50,6 +51,7 @@ Flags:
   --host <addr>           interface to bind, default 127.0.0.1; tailscale is this computer's
                           tailnet address. Anything beyond loopback asks for a token
   --web-dir <dir>         built web to serve instead of the page inside this file
+  --data-dir <dir>        data directory (or ETA_DATA_DIR; default $HOME/.eta)
   --token-file <path>     turn the token gate on with this file (created if missing)
   --allow-origin <o>      another page origin that may open the socket, repeatable
   --public-url <url>      the address the browser reaches this host at
@@ -64,7 +66,7 @@ Flags:
   --no-web                do not give agents web_search
   --searxng-url <url>     the SearXNG web_search asks
 
-The data directory is $HOME/.eta.
+The data directory is $HOME/.eta unless --data-dir or ETA_DATA_DIR is set.
 `;
 
 /** What the parser said, without its advice about `--`; the usage is printed after it. */
