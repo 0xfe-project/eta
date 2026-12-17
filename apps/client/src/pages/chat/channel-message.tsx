@@ -12,7 +12,7 @@ import { useHost } from "../../services/host";
 import { channelMessageParts } from "../../shared/channel-message";
 import { channelMarkOf } from "../../shared/chat-timeline";
 import { replyBlockGap } from "./message";
-import { accountName, senderName, SocialFace } from "./social-face";
+import { senderName, SocialFace, useAccountName } from "./social-face";
 
 export { channelMarkOf };
 
@@ -34,6 +34,7 @@ export function ChannelMessage(props: {
 }) {
   const c = colors();
   const host = useHost();
+  const accountName = useAccountName();
   const parts = () => channelMessageParts(props.item.text, props.mark);
   const name = () => {
     const { channelId, platform, senderId } = props.mark;
