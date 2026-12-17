@@ -283,6 +283,7 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
           const saved = saveBoardSettings(settings, {
             archiveAfterDays: raw.archiveAfterDays,
             reactToResults: raw.reactToResults,
+            captainAcceptance: raw.captainAcceptance,
             autoAnswerAsks: raw.autoAnswerAsks,
             draftTimeout: raw.draftTimeout,
           });

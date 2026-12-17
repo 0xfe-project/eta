@@ -99,3 +99,16 @@ test("NextSettingsPage renders 17 sections, live search, UI version toggle, all 
   await app.waitFor("id:next-delete-archived-task-modal");
   await app.press("label:取消");
 });
+
+test("Captain acceptance is available in task follow-up", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 820,
+    locale: "zh-CN",
+  });
+  await app.waitFor("id:next-settings-nav-tasks");
+  await app.press("id:next-settings-nav-tasks");
+  await app.waitFor("label:由 Captain 验收任务");
+  await app.press("label:由 Captain 验收任务");
+  await app.waitFor('text:tasks.setSettings {"captainAcceptance":true}');
+});

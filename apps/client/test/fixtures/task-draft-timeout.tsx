@@ -9,6 +9,7 @@ const kept: TaskBoardSettings = {
   archiveAfterDays: 7,
   autoAnswerAsks: false,
   reactToResults: false,
+  captainAcceptance: false,
   draftTimeout: { enabled: false, minutes: 10, action: "discard" },
 };
 

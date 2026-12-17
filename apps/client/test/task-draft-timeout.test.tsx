@@ -74,3 +74,9 @@ test("is in Chinese too", async () => {
   expect(app.texts()).toContain("任务草稿");
   expect(app.texts()).toContain("丢弃草稿");
 });
+
+test("the Captain acceptance toggle submits just the selected reviewer", async () => {
+  const app = await openIt();
+  await app.press("label:Let Captain review and accept tasks");
+  await app.waitFor('text:Sent: tasks.setSettings {"captainAcceptance":true}');
+});
