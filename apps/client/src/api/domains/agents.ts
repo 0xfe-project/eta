@@ -8,7 +8,7 @@ import {
 } from "../../shared/agent-runtimes";
 import { queryKeys } from "../keys";
 
-export const RUNTIMES_STALE_TIME_MS = 60_000;
+const RUNTIMES_STALE_TIME_MS = 60_000;
 
 export const agentsApi = {
   queries: {
