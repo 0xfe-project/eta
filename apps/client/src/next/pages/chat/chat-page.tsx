@@ -26,6 +26,7 @@ import {
   setDesktopPanelOpen,
 } from "../../../app/desktop-panel";
 import { paneWidth } from "../../../app/pane-width";
+import { desktopWindow } from "../../../desktop/material";
 import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -735,10 +736,14 @@ export function NextChatPage(props: {
           ...row,
           ...grow,
           alignItems: "stretch",
-          backgroundColor: c().canvas,
+          backgroundColor:
+            desktopWindow && responsive().rightSidebarInline
+              ? undefined
+              : c().canvas,
         }}
       >
         <View
+          testID="next-chat-canvas"
           style={{
             ...grow,
             backgroundColor: c().canvas,

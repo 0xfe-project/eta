@@ -26,7 +26,7 @@ function Fixture() {
   const host = createHost();
   const savedHosts = createSavedHosts({ syncLegacy: false });
   const theme = signal<Theme>("light");
-  const uiVersion = signal<UiVersion>("next");
+  const uiVersion = signal<UiVersion>("colorful");
   const iconVariant = signal<IconVariant>("colorful");
 
   savedHosts.remember({ origin: "http://127.0.0.1:4242" });

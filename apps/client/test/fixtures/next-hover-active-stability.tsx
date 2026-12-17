@@ -25,7 +25,7 @@ function Fixture() {
   const host = createHost();
   const savedHosts = createSavedHosts({ syncLegacy: false });
   const theme = signal<Theme>("system");
-  const uiVersion = signal<UiVersion>("next");
+  const uiVersion = signal<UiVersion>("colorful");
 
   const list = <T,>(items: T[]) => ({
     sections: { list: items },

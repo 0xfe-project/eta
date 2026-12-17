@@ -30,6 +30,7 @@ import {
 import { isAvailable as desktopAvailable, Menu } from "nsh/desktop";
 import { paneWidth } from "../../../app/pane-width";
 import { PaneHandle } from "../../../app/split-pane";
+import { navigationFill } from "../../../desktop/material";
 import { useText } from "../../../i18n";
 import {
   isDefaultRightTabOrder,
@@ -475,7 +476,9 @@ export function NextRightSidebar(props: {
         width: props.drawer ? "100%" : paneWidth("nextPanel"),
         height: props.drawer ? "100%" : undefined,
         flexShrink: 0,
-        backgroundColor: el().recessed,
+        backgroundColor: props.drawer
+          ? el().recessed
+          : navigationFill(el().recessed),
         borderLeftWidth: !props.drawer && el().isDark ? border.hair : 0,
         borderColor: el().railBorder,
         paddingTop: topInset(),

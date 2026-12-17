@@ -41,6 +41,11 @@ import {
 import { flavors, paletteIds } from "../../components/palettes";
 import { ToggleSwitch } from "../../components/toggle-switch";
 import { control, icon, space } from "../../components/tokens";
+import {
+  desktopWindow,
+  setWindowTransparency,
+  transparentNavigation,
+} from "../../desktop/material";
 import { languageChoices, LanguageSettings, uiText, useText } from "../../i18n";
 import { pictureModes, PictureModes } from "../../services/picture-mode";
 import { processDetails, ProcessDetails } from "../../services/process-detail";
@@ -89,8 +94,8 @@ const widthLabels = {
   wide: "full",
 } as const;
 const uiVersionLabels = {
-  next: "uiVersionNext",
-  legacy: "uiVersionLegacy",
+  colorful: "uiVersionColorful",
+  minimalist: "uiVersionMinimalist",
 } as const;
 const processDetailLabels = {
   brief: "processBrief",
@@ -692,12 +697,25 @@ export function Appearance(
         phone={props.phone}
         set={props.onChatRail}
       />
+      <If when={desktopWindow && props.showUiVersion}>
+        <ToggleRow
+          title={text("windowMaterial")}
+          hint={text(
+            platform.os === "linux"
+              ? "linuxMaterialHint"
+              : "windowMaterialHint",
+          )}
+          phone={props.phone}
+          checked={transparentNavigation()}
+          set={setWindowTransparency}
+        />
+      </If>
       <If when={props.showUiVersion && props.uiVersion && props.onUiVersion}>
         <ChoiceRow
           title={text("uiVersion")}
           hint={text("uiVersionHint")}
           phone={props.phone}
-          choices={["next", "legacy"] as const}
+          choices={["colorful", "minimalist"] as const}
           value={props.uiVersion!}
           name={(version) => text(uiVersionLabels[version])}
           set={props.onUiVersion!}

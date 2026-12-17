@@ -24,9 +24,11 @@ import type {
 import type { Page } from "../../shared/routes";
 import type { KubaiIconName } from "../ui/kubai-icon";
 import { cleanup, Overlay, PanResponder, signal, View } from "nsh";
-import { isAvailable as desktopAvailable, Menu } from "nsh/desktop";
+import { isAvailable as desktopAvailable, Menu, titleBar } from "nsh/desktop";
 import { paneWidth } from "../../app/pane-width";
 import { PaneHandle } from "../../app/split-pane";
+import { desktopWindow, navigationFill } from "../../desktop/material";
+import { WindowBar } from "../../desktop/window";
 import { uiText, useText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
@@ -56,6 +58,7 @@ import {
   layer,
   opacity,
   radius,
+  sizes,
   space,
   weight,
 } from "../../shared/tokens";
@@ -76,7 +79,7 @@ import {
 } from "./group-actions";
 import { NextHostSwitcher } from "./host-switcher";
 
-// design-value: collapsed desktop rail width for NextSidebar
+// design-value: collapsed rail width without window controls
 const collapsedRailWidth = 56;
 // design-value: numeric pill badge height matching concept v73 .num-badge
 const numBadgeHeight = 16;
@@ -663,7 +666,7 @@ function CollapsedGroupRow(props: {
   );
 }
 
-export function NextSidebar(props: {
+interface SidebarProps {
   page: Page;
   selectedConversation: string;
   collapsed: boolean;
@@ -676,7 +679,9 @@ export function NextSidebar(props: {
   onSwitchHost?: (address: HostAddress) => void;
   onAddHost: () => void;
   onManageHosts: () => void;
-}) {
+}
+
+export function NextSidebar(props: SidebarProps) {
   const c = colors();
   const text = useText();
   const host = useHost();
@@ -973,45 +978,70 @@ export function NextSidebar(props: {
     );
   }
 
+  const embedded = () => desktopWindow && !host.disconnected();
+  const railWidth = () =>
+    desktopWindow ? Math.max(sizes.rail, titleBar().left) : collapsedRailWidth;
+  const actions = () => (
+    <View
+      style={{
+        ...row,
+        flex: 1,
+        justifyContent: props.collapsed ? "center" : "flex-start",
+      }}
+    >
+      <If when={!props.collapsed}>
+        <NextHostSwitcher
+          onSwitchHost={props.onSwitchHost}
+          onAddHost={props.onAddHost}
+          onManageHosts={props.onManageHosts}
+        />
+        <View style={{ flex: 1 }} />
+        <If when={desktopWindow && props.onSearch}>
+          <SidebarIconBtn
+            testID="next-sidebar-search-btn"
+            icon="search"
+            label={text("searchConversations")}
+            onPress={() => props.onSearch?.()}
+          />
+        </If>
+      </If>
+      <SidebarIconBtn
+        testID="next-sidebar-collapse-btn"
+        icon="sidebar"
+        label={text(props.collapsed ? "expandSidebar" : "collapseSidebar")}
+        onPress={props.onToggleCollapse}
+      />
+    </View>
+  );
+
   return (
     <View
       testID="next-desktop-sidebar"
       style={{
         position: "relative",
-        width: props.collapsed ? collapsedRailWidth : paneWidth("sidebar"),
+        width: props.collapsed ? railWidth() : paneWidth("sidebar"),
         height: "100%",
         flexShrink: 0,
-        backgroundColor: el().recessed,
-        borderRightWidth: el().isDark ? border.hair : 0,
+        backgroundColor: navigationFill(el().recessed),
+        borderRightWidth: !desktopWindow && el().isDark ? border.hair : 0,
         borderColor: el().railBorder,
         padding: space[8],
+        paddingTop: embedded() ? 0 : space[8],
         gap: space[8],
       }}
     >
-      {/* Top bar: ETA wordmark + collapse button */}
-      <View
-        style={{
-          ...row,
-          justifyContent: props.collapsed ? "center" : "space-between",
-          padding: space[2],
-          flexShrink: 0,
-        }}
-      >
-        <If when={!props.collapsed}>
-          <NextHostSwitcher
-            onSwitchHost={props.onSwitchHost}
-            onAddHost={props.onAddHost}
-            onManageHosts={props.onManageHosts}
-          />
-        </If>
-        <SidebarIconBtn
-          testID="next-sidebar-collapse-btn"
-          icon="sidebar"
-          label={text(props.collapsed ? "expandSidebar" : "collapseSidebar")}
-          onPress={props.onToggleCollapse}
-        />
-      </View>
-
+      <If when={embedded()}>
+        <View style={{ marginHorizontal: -space[8], flexShrink: 0 }}>
+          <WindowBar embedded rail={props.collapsed}>
+            <If when={!props.collapsed}>{actions()}</If>
+          </WindowBar>
+        </View>
+      </If>
+      <If when={!embedded() || props.collapsed}>
+        <View style={{ ...row, padding: space[2], flexShrink: 0 }}>
+          {actions()}
+        </View>
+      </If>
       {/* Captain status card (status + last reply only) */}
       <View
         testID="next-captain-card"
@@ -1032,7 +1062,9 @@ export function NextSidebar(props: {
           paddingVertical: space[8],
           paddingHorizontal: props.collapsed ? space[4] : space[8],
           borderRadius: radius.lg,
-          ...el().cardStyle,
+          ...(desktopWindow
+            ? { backgroundColor: c().selectedSoft }
+            : el().cardStyle),
           flexShrink: 0,
           cursor: "pointer",
         }}
@@ -1265,7 +1297,7 @@ export function NextSidebar(props: {
             {text("nextGroupsHeader")}
           </NextText>
           <View style={{ ...row, gap: space[2] }}>
-            <If when={props.onSearch}>
+            <If when={!desktopWindow && props.onSearch}>
               <SidebarIconBtn
                 testID="next-sidebar-search-btn"
                 icon="search"

@@ -614,7 +614,7 @@ function Fixture(props: FixtureConfig) {
                 chatRail={true}
                 onChatRail={() => {}}
                 onFonts={() => {}}
-                uiVersion="next"
+                uiVersion="colorful"
                 onUiVersion={() => {}}
                 iconVariant="colorful"
                 onIconVariant={() => {}}

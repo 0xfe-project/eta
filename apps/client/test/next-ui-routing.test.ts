@@ -1,47 +1,75 @@
 import { expect, test } from "nsh/test";
-import { isNextUiActive } from "../src/shared/appearance-types";
+import { isColorfulUiActive } from "../src/shared/appearance-types";
 
-test("Next UI activates across desktop, tablet, phone, and mobile OS when uiVersion === 'next'", () => {
+test("Colorful is available on every layout and platform", () => {
   expect(
-    isNextUiActive({ layout: "desktop", os: "web", uiVersion: "next" }),
+    isColorfulUiActive({ layout: "desktop", os: "web", uiVersion: "colorful" }),
   ).toBe(true);
   expect(
-    isNextUiActive({ layout: "desktop", os: "macos", uiVersion: "next" }),
+    isColorfulUiActive({
+      layout: "desktop",
+      os: "macos",
+      uiVersion: "colorful",
+    }),
   ).toBe(true);
   expect(
-    isNextUiActive({ layout: "desktop", os: "linux", uiVersion: "next" }),
+    isColorfulUiActive({
+      layout: "desktop",
+      os: "linux",
+      uiVersion: "colorful",
+    }),
   ).toBe(true);
   expect(
-    isNextUiActive({ layout: "desktop", os: "windows", uiVersion: "next" }),
+    isColorfulUiActive({
+      layout: "desktop",
+      os: "windows",
+      uiVersion: "colorful",
+    }),
   ).toBe(true);
   expect(
-    isNextUiActive({ layout: "tablet", os: "web", uiVersion: "next" }),
+    isColorfulUiActive({ layout: "tablet", os: "web", uiVersion: "colorful" }),
   ).toBe(true);
   expect(
-    isNextUiActive({ layout: "tablet", os: "macos", uiVersion: "next" }),
+    isColorfulUiActive({
+      layout: "tablet",
+      os: "macos",
+      uiVersion: "colorful",
+    }),
   ).toBe(true);
   expect(
-    isNextUiActive({ layout: "phone", os: "web", uiVersion: "next" }),
+    isColorfulUiActive({ layout: "phone", os: "web", uiVersion: "colorful" }),
   ).toBe(true);
   expect(
-    isNextUiActive({ layout: "desktop", os: "ios", uiVersion: "next" }),
+    isColorfulUiActive({ layout: "desktop", os: "ios", uiVersion: "colorful" }),
   ).toBe(true);
   expect(
-    isNextUiActive({ layout: "tablet", os: "ios", uiVersion: "next" }),
+    isColorfulUiActive({ layout: "tablet", os: "ios", uiVersion: "colorful" }),
   ).toBe(true);
   expect(
-    isNextUiActive({ layout: "desktop", os: "android", uiVersion: "next" }),
+    isColorfulUiActive({
+      layout: "desktop",
+      os: "android",
+      uiVersion: "colorful",
+    }),
   ).toBe(true);
 });
 
-test("Legacy UI stays active when uiVersion is 'legacy'", () => {
+test("Minimalist stays active when selected", () => {
   expect(
-    isNextUiActive({ layout: "desktop", os: "web", uiVersion: "legacy" }),
+    isColorfulUiActive({
+      layout: "desktop",
+      os: "web",
+      uiVersion: "minimalist",
+    }),
   ).toBe(false);
   expect(
-    isNextUiActive({ layout: "phone", os: "web", uiVersion: "legacy" }),
+    isColorfulUiActive({ layout: "phone", os: "web", uiVersion: "minimalist" }),
   ).toBe(false);
   expect(
-    isNextUiActive({ layout: "desktop", os: "ios", uiVersion: "legacy" }),
+    isColorfulUiActive({
+      layout: "desktop",
+      os: "ios",
+      uiVersion: "minimalist",
+    }),
   ).toBe(false);
 });

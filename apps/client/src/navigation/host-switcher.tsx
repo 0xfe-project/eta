@@ -11,6 +11,7 @@ import { colors, Icon, Label, row } from "../components";
 import { canHover, MenuFrame, MenuRow } from "../components/menu";
 import { StatusDot } from "../components/status-dot";
 import { control, icon, space, weight } from "../components/tokens";
+import { floatingMaterial } from "../desktop/material";
 import { uiText } from "../i18n";
 import { useHost } from "../services/host";
 
@@ -62,6 +63,7 @@ export function HostSwitcher(props: {
         borderWidth: 1,
         borderColor: c().strong,
         backgroundColor: c().canvas,
+        ...floatingMaterial(c().canvas, c().ink),
       }}
       trigger={
         <View

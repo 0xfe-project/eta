@@ -19,6 +19,7 @@
     "restoreBounds": true
   },
   "capabilities": {
+    "windows": { "kinds": ["normal"], "levels": ["normal"], "max": 2 },
     "network": {
       "hosts": ["*"]
     },

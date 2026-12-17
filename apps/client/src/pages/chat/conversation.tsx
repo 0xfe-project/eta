@@ -611,7 +611,10 @@ export function Conversation(props: {
     // Paths in its text are its project's.
     <FileScope.Provider value={() => info()?.projectId ?? summary()?.projectId}>
       <View style={{ ...row, ...grow, alignItems: "stretch" }}>
-        <View style={grow}>
+        <View
+          testID="conversation-canvas"
+          style={{ ...grow, backgroundColor: c().canvas }}
+        >
           <Header
             title={title()}
             layout={props.layout}

@@ -239,7 +239,7 @@ function makeUsageResult(
 function Fixture() {
   const host = createHost();
   const theme = signal<Theme>("light");
-  const uiVersion = signal<UiVersion>("next");
+  const uiVersion = signal<UiVersion>("colorful");
 
   let freshCount = 0;
   let webhookInfo: WebhookTriggerInfo = {

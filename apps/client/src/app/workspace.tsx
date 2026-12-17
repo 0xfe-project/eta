@@ -38,6 +38,8 @@ import { colors, fill, grow, keyboardShown, row, sizes } from "../components";
 import { useModels } from "../components/model-select";
 import { fadeIn, motion, passing, pushed } from "../components/motion";
 import { SystemNotifications } from "../components/system-notifications";
+import { desktopWindow } from "../desktop/material";
+import { WindowBar } from "../desktop/window";
 import { ChatList } from "../navigation/chat-list";
 import { link, workspaceLocation } from "../navigation/location";
 import { PhoneNavigation } from "../navigation/phone-tabs";
@@ -751,6 +753,14 @@ export function Workspace(props: {
   );
   const workspace = () => (
     <View style={grow}>
+      <If
+        when={
+          desktopWindow &&
+          (props.layout !== "desktop" || settings() || host.disconnected())
+        }
+      >
+        <WindowBar />
+      </If>
       <SystemNotifications
         captain={() => captain()}
         onOpen={openNotification}
@@ -777,6 +787,7 @@ export function Workspace(props: {
             onConversation={open}
             onCreate={() => newGroup.set(true)}
             onArchived={leaveArchived}
+            onSearch={() => searching.set(true)}
             collapsed={collapsed()}
             onToggle={() => collapsed.set(!collapsed())}
             onSwitchHost={props.onSwitchHost}
@@ -792,6 +803,7 @@ export function Workspace(props: {
           />
         </If>
         <View
+          testID="workspace-content"
           accessibilityElementsHidden={props.layout !== "phone" && !!settings()}
           importantForAccessibility={
             props.layout !== "phone" && settings()
@@ -802,6 +814,15 @@ export function Workspace(props: {
             ...row,
             ...grow,
             alignItems: "stretch",
+            // On desktop the conversation paints its own canvas. Keep the
+            // window backdrop visible behind the adjacent context panel.
+            backgroundColor:
+              desktopWindow &&
+              props.layout === "desktop" &&
+              (page() === "chat" || page() === "captain") &&
+              (conversationVisible() || captain())
+                ? undefined
+                : c().canvas,
             ...pane.style(),
             display: props.layout !== "phone" && settings() ? "none" : "flex",
             visibility:
@@ -1098,6 +1119,9 @@ export function Workspace(props: {
   );
   return (
     <If when={waitingForHost()} else={workspace()}>
+      <If when={desktopWindow}>
+        <WindowBar />
+      </If>
       <PhoneHostSetup
         noModel={!models().length}
         hostName={host.address()?.origin}

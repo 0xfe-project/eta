@@ -14,6 +14,7 @@ import type {
 import type { KubaiIconName } from "../ui/kubai-icon";
 import { cleanup, effect, keymap, Overlay, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import { floatingMaterial } from "../../desktop/material";
 import { localizedText, uiText } from "../../i18n";
 import { follow, relativeTime, useHost } from "../../services/host";
 import { highlightParts } from "../../shared/artifact-filter";
@@ -654,6 +655,7 @@ export function NextSearchPalette(
             width: paletteWidth,
             maxWidth: "100%",
             ...nextElevation(c()).popoverStyle,
+            ...floatingMaterial(nextElevation(c()).popover, c().ink),
             borderRadius: radius.lg,
             overflow: "hidden",
             ...lift.style(),

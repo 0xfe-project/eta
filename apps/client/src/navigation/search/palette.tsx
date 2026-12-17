@@ -38,6 +38,7 @@ import {
   space,
   weight,
 } from "../../components/tokens";
+import { floatingMaterial } from "../../desktop/material";
 import { localizedText, uiText, useText } from "../../i18n";
 import { highlightParts } from "../../pages/chat/artifacts/filter";
 import { statusName, TaskGlyph, tones } from "../../pages/tasks/status";
@@ -596,6 +597,7 @@ export function SearchPalette(
       overPhoneNavigation={phone()}
       modalFocus
       blurBackdrop={props.layout === "desktop"}
+      panelStyle={phone() ? undefined : floatingMaterial(c().canvas, c().ink)}
       width={dialogWidth.lg}
       height={phone() ? "100%" : undefined}
       top={paletteTop}
