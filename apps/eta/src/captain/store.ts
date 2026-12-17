@@ -851,7 +851,7 @@ export class CaptainStore {
       .query(
         `UPDATE captain_review
             SET status = ?, error = ?, updated_at = ?, next_attempt_at = ?
-          WHERE id = ? AND status IN ('pending', 'running')`,
+          WHERE id = ? AND status IN ('pending', 'running', 'failed')`,
       )
       .run(status, error, now, status === "failed" ? now + delay : 0, id);
   }

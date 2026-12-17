@@ -101,6 +101,10 @@ test("reviewKindMeta and reviewToneColor resolve tones and fallback", () => {
   });
   expect(reviewToneColor("danger")).toBe("red");
 
+  expect(reviewKindMeta("task_in_review")).toEqual({
+    label: "reviewTaskInReview",
+    tone: "neutral",
+  });
   expect(reviewKindMeta("unknown_kind")).toEqual({
     label: "reviewOther",
     tone: "neutral",

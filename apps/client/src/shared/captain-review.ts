@@ -27,6 +27,7 @@ const kinds: Record<string, CaptainReviewKindMeta> = {
   task_run_offline: { label: "reviewOffline", tone: "danger" },
   task_run_stuck: { label: "reviewStuck", tone: "danger" },
   task_stalled: { label: "reviewTaskStalled", tone: "attention" },
+  task_in_review: { label: "reviewTaskInReview", tone: "neutral" },
   task_blocked: { label: "reviewTaskBlocked", tone: "attention" },
   task_failure: { label: "reviewFailure", tone: "danger" },
   task_failure_non_retryable: { label: "reviewFailureFinal", tone: "danger" },

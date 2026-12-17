@@ -571,6 +571,21 @@ export function TasksSection() {
               />
             }
           />
+          <If when={settings()?.captainAcceptance !== undefined}>
+            <SetRow
+              divider
+              title={uiText("captainAcceptance")}
+              description={uiText("captainAcceptanceHint")}
+              trailing={
+                <SetToggle
+                  label={uiText("captainAcceptance")}
+                  checked={settings()?.captainAcceptance === true}
+                  disabled={saving()}
+                  onChange={(v) => void savePatch({ captainAcceptance: v })}
+                />
+              }
+            />
+          </If>
           <SetRow
             divider
             title={uiText("taskAsksMakerFirst")}

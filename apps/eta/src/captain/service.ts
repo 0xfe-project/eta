@@ -1,6 +1,5 @@
 import type {
   BoardTaskDetail,
-  BoardTaskView,
   CaptainAssignmentView,
   CaptainIdentitySection,
   CaptainIdentityView,
@@ -50,10 +49,9 @@ import { checkModel } from "../agents/model";
 import { agentHome } from "../agents/store";
 import { modelThinkingFromLevels, settleLevel } from "../agents/thinking";
 import { summaryOf } from "../conversations/views";
-import { conversationOf, ownerOf, taskKey } from "../session-owner";
+import { conversationOf, ownerOf } from "../session-owner";
 import { assigneeScopeFor, resolveAssignee } from "../tasks/assignee";
 import { taskCardData } from "../tasks/cards";
-import { isActive } from "../tasks/status";
 import { CAPTAIN_KIND, captainConversations } from "./policy";
 import { CaptainProposals } from "./proposals";
 import { agentProposals, listPersonaCards } from "./propose-agent";
@@ -61,6 +59,7 @@ import { groupProposals } from "./propose-group";
 import { routineProposals } from "./propose-routine";
 import { redactJson, redactText } from "./redact";
 import { MAX_CAPTAIN_REVIEW_ATTEMPTS } from "./store";
+import { taskReviewKey } from "./supervisor";
 
 const GLOBAL_PROMPT_ID = "global";
 /** Who a base prompt version is credited to when the host moved it to a newer default. */
@@ -90,6 +89,7 @@ export interface CaptainServiceDeps {
    */
   home: string;
   store: CaptainStore;
+  captainAcceptance: () => boolean;
   audit: CaptainAudit;
   agents: AgentStore;
   machines: MachineStore;
@@ -178,7 +178,6 @@ export interface CaptainOperationRequest {
 }
 
 export interface CaptainReviewSnapshot {
-  tasks?: readonly BoardTaskView[];
   inbox?: readonly InteractionView[];
   settings?: CaptainSettingsView;
 }
@@ -1543,16 +1542,28 @@ export class CaptainService {
     const settings = snapshot.settings ?? this.#deps.store.settings();
     const byConversation = new Map<string, CaptainAssignmentView[]>();
     for (const assignment of this.#deps.store.assignments(100)) {
-      if (assignment.status === "cancelled") continue;
+      // Board tasks are reviewed by status entry. Only chat assignments have a reply.
+      if (
+        assignment.status === "cancelled" ||
+        !assignment.targets.some((t) => t.replyId !== null)
+      )
+        continue;
       const group = byConversation.get(assignment.conversationId) ?? [];
       group.push(assignment);
       byConversation.set(assignment.conversationId, group);
     }
-    const tasks = snapshot.tasks ?? this.#deps.board.list();
     const inbox = (snapshot.inbox ?? this.#deps.inbox.list()).filter(
       (item) => item.status === "pending",
     );
 
+    // Relay task questions even when the group has no chat assignments.
+    const pendingAssignments = new Set<string>();
+    for (const item of inbox) {
+      const owner = this.assignmentForInbox(item);
+      if (owner === undefined) continue;
+      this.#ensureAssignmentInboxReview(item, owner.assignmentId);
+      pendingAssignments.add(owner.assignmentId);
+    }
     for (const [conversationId, assignments] of byConversation) {
       const conversation = this.#deps.conversations.get(conversationId);
       if (conversation === undefined) continue;
@@ -1564,10 +1575,26 @@ export class CaptainService {
         ]),
       );
       const activityBaseline = Math.max(fromSeq, ...assignmentSeq.values());
-      const hasNew = conversation.lastSeq > activityBaseline;
+      // A steward notice, another task's report or a later chat is not an answer.
+      const replies = assignments.flatMap((a) =>
+        a.targets.flatMap((t) => {
+          const reply =
+            t.replyId === null ? undefined : this.#deps.timeline.get(t.replyId);
+          return reply === undefined ? [] : [reply];
+        }),
+      );
+      const hasNew = replies.some(
+        (reply) =>
+          reply.seq > activityBaseline && reply.seq <= conversation.lastSeq,
+      );
+      if (
+        !hasNew &&
+        fromSeq >= activityBaseline &&
+        conversation.lastSeq !== fromSeq
+      )
+        continue;
       const activity = this.#deps.timeline.memberActivity(conversation.id);
       const allAssignmentIds = assignments.map((assignment) => assignment.id);
-      const assignmentIdSet = new Set(allAssignmentIds);
       const newAssignmentIds = assignments
         .filter(
           (assignment) => (assignmentSeq.get(assignment.id) ?? 0) > fromSeq,
@@ -1587,45 +1614,14 @@ export class CaptainService {
       )
         continue;
 
-      const waiting = targets.some(
-        (agentId) => activity.get(agentId)?.status === "waiting_for_input",
+      if (allAssignmentIds.some((id) => pendingAssignments.has(id))) continue;
+      const blocked = replies.some(
+        (reply) => reply.seq > fromSeq && reply.status === "waiting_for_input",
       );
-      const relatedTasks = tasks.filter(
-        (task) =>
-          task.captainAssignmentId !== null &&
-          task.captainAssignmentId !== undefined &&
-          assignmentIdSet.has(task.captainAssignmentId),
-      );
-      const taskBusy = relatedTasks.some(
-        (task) =>
-          isActive(task.status) || this.#deps.runs.openOf(task.id).length > 0,
-      );
-      if (taskBusy) continue;
-
-      const scopes = new Set([
-        conversation.id,
-        ...relatedTasks.map((task) => taskKey(task.id)),
-      ]);
-      const pendingInbox = inbox.filter(
-        (item) =>
-          item.conversationId !== null && scopes.has(item.conversationId),
-      );
-      const assignedInbox: InteractionView[] = [];
-      for (const item of pendingInbox) {
-        const owner = this.assignmentForInbox(item);
-        if (owner !== undefined) {
-          this.#ensureAssignmentInboxReview(item, owner.assignmentId);
-          assignedInbox.push(item);
-        }
-      }
-      // Each assigned Inbox has its own relay review. Do not also file a generic
-      // "assignment blocked" review for the same waiting state.
-      if (assignedInbox.length > 0) continue;
-
-      const blocked =
-        waiting || relatedTasks.some((task) => task.status === "blocked");
       const throughSeq = conversation.lastSeq;
-      const last = this.#deps.timeline.latest(conversation.id);
+      const last =
+        replies.sort((a, b) => b.seq - a.seq)[0] ??
+        this.#deps.timeline.latest(conversation.id);
       const silentFor =
         Date.now() -
         (last?.updatedAt ??
@@ -1649,7 +1645,7 @@ export class CaptainService {
         checkpointSeq: throughSeq,
         body:
           kind === "assignment_blocked"
-            ? `Captain work in “${conversation.name}” is blocked: ${waiting ? "an assigned agent is waiting for input" : "a task needs a decision"}.`
+            ? `Captain work in “${conversation.name}” is blocked: an assigned agent is waiting for input.`
             : kind === "assignment_settled"
               ? `Captain work in “${conversation.name}” has new activity and all assigned agents are idle.`
               : `Captain work in “${conversation.name}” has had no new activity for ${settings.stuckMinutes} minutes and all assigned agents are idle; it may have stopped silently.`,
@@ -1667,7 +1663,7 @@ export class CaptainService {
               activity.get(agentId)?.status ?? "idle",
             ]),
           ),
-          taskIds: relatedTasks.map((task) => task.id),
+          taskIds: [],
           inboxIds: [],
           lastSeq: last?.seq ?? throughSeq,
           lastAuthor: last?.author ?? null,
@@ -1742,20 +1738,45 @@ export class CaptainService {
       );
   }
 
+  /** Recheck at delivery and acceptance: the task may have moved while Captain was busy. */
+  currentTaskReview(review: CaptainReviewRecord): boolean {
+    if (
+      review.taskId === null ||
+      (review.kind !== "task_blocked" && review.kind !== "task_in_review")
+    )
+      return true;
+    const task = this.#deps.tasks.get(review.taskId);
+    const status = review.kind === "task_blocked" ? "blocked" : "in_review";
+    return (
+      task?.status === status &&
+      !task.archivedAt &&
+      taskReviewKey(this.#deps.board, task.id, status) === review.dedupeKey
+    );
+  }
+
+  captainAcceptance(): boolean {
+    return this.#deps.captainAcceptance();
+  }
+
   async #deliverReviews(): Promise<void> {
     const candidates = this.#deps.store.pendingReviews(50);
     if (candidates.length === 0) return;
+    const { identity } = await this.ensure();
+    const director = await this.conversation();
     const pending: CaptainReviewRecord[] = [];
     let chars = 0;
     for (const review of candidates) {
       if (pending.length >= REVIEW_BATCH_MAX) break;
+      if (!this.currentTaskReview(review)) {
+        this.store.finishReview(review.id, "completed");
+        continue;
+      }
       const cost = reviewLine(review).length;
       if (pending.length > 0 && chars + cost > REVIEW_PROMPT_CHARS) break;
       pending.push(review);
       chars += cost;
     }
-    const { identity } = await this.ensure();
-    const director = await this.conversation();
+    if (pending.length === 0) return;
     const captainStatus = this.#deps.timeline
       .memberActivity(director.conversationId)
       .get(identity.agentId)?.status;
@@ -1777,7 +1798,7 @@ export class CaptainService {
       this.#deps.store.beginReviews(ids);
       const sent = await this.#deps.engine.send({
         conversationId: director.conversationId,
-        text: reviewPrompt(pending),
+        text: reviewPrompt(pending, this.captainAcceptance()),
         author: "system",
         // Marks the row as a review for renderers; the reviews themselves stay in the text.
         data: { captainReview: { reviewIds: ids } },
@@ -1825,12 +1846,22 @@ export class CaptainService {
   }
 }
 
-function reviewPrompt(reviews: readonly CaptainReviewRecord[]): string {
+function reviewPrompt(
+  reviews: readonly CaptainReviewRecord[],
+  acceptance: boolean,
+): string {
   return [
     "<captain-review>",
     "The platform Supervisor queued the following observations. This turn was not started by the user.",
     "Inspect the referenced conversations, tasks, runs and Inbox before deciding what happened.",
     "Idle does not mean success. Verify completion, report blocked work, and silently ignore anything that is still running.",
+    ...(reviews.some((r) => r.kind === "task_in_review")
+      ? [
+          acceptance
+            ? "For each task_in_review, call captain_read_task, compare the deliverables and test evidence against the requirements, and inspect supporting artifacts as needed. Only if verified, use update_task_fields with status done. If incomplete or uncertain, leave it in review and explain the gaps. Parents derive status from their children."
+            : "For task_in_review, observe only: acceptance belongs to the user or creator. Do not change its status, post comments or repeat a success notification.",
+        ]
+      : []),
     "For assignment_inbox, call relay_inbox_to_user. Do not answer the assigned agent's question directly.",
     "For inbox_decision, use data.userDecision. If the user chose none or canceled, either write none back or relay the question again; otherwise write the decision back with answer_inbox.",
     "",

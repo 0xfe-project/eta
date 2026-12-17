@@ -431,6 +431,7 @@ export const chatMessages = {
   reviewOffline: ["Machine offline", "机器离线"],
   reviewStuck: ["Run stuck", "运行卡住"],
   reviewTaskStalled: ["Task stalled", "任务停滞"],
+  reviewTaskInReview: ["Ready for review", "任务待验收"],
   reviewTaskBlocked: ["Task blocked", "任务阻塞"],
   reviewFailure: ["Task failure", "任务失败"],
   reviewFailureFinal: ["Unrecoverable failure", "不可恢复失败"],

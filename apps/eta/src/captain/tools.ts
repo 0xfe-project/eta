@@ -262,6 +262,25 @@ export function captainSessionTools(
       },
     });
 
+    // Manual commands keep their existing permissions. During a Supervisor turn an approval
+    // belongs to a specific submission read by this reply, never a previous or concurrent one.
+    const inspections = new Map<
+      string,
+      { replyId: string; updatedAt: number }
+    >();
+    const reviewTurn = () => {
+      if (meta.conversationId !== captain.conversationId) return undefined;
+      const reply = deps.timeline
+        .active(meta.conversationId)
+        .find(
+          (row) => row.agentId === captain.agentId && row.status === "working",
+        );
+      if (!reply) return undefined;
+      const reviews = deps.service.store
+        .runningReviews()
+        .filter((r) => r.replyId === reply.id);
+      return reviews.length ? { replyId: reply.id, reviews } : undefined;
+    };
     const readTask = defineTool({
       name: "captain_read_task",
       description:
@@ -270,6 +289,12 @@ export function captainSessionTools(
       execute(args) {
         const task = deps.board.find(args.taskId);
         if (task === undefined) return toolError("No such task.");
+        const turn = reviewTurn();
+        if (turn && task.status === "in_review")
+          inspections.set(task.id, {
+            replyId: turn.replyId,
+            updatedAt: task.updatedAt,
+          });
         return text(
           json({
             task: redactValue(deps.board.detail(task.id)),
@@ -743,6 +768,30 @@ export function captainSessionTools(
         try {
           const task = deps.board.find(args.taskId);
           if (task === undefined) return toolError("No such task.");
+          if (args.status === "done") {
+            const turn = reviewTurn();
+            if (turn) {
+              const review = turn.reviews.find(
+                (r) => r.kind === "task_in_review" && r.taskId === task.id,
+              );
+              if (
+                !deps.service.captainAcceptance() ||
+                !review ||
+                !deps.service.currentTaskReview(review)
+              )
+                return toolError(
+                  "This review cannot accept the task. Leave it for the user or creator.",
+                );
+              const read = inspections.get(task.id);
+              if (
+                read?.replyId !== turn.replyId ||
+                read.updatedAt !== task.updatedAt
+              )
+                return toolError(
+                  "Read the current submission with captain_read_task and verify the evidence before accepting.",
+                );
+            }
+          }
           const archived = archivedNotice.before(task.id);
           const updated = deps.board.update(
             task.id,

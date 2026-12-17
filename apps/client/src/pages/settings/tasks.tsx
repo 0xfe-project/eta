@@ -34,12 +34,17 @@ export function TaskSettings(props: { phone?: boolean }) {
   const reacting = () =>
     host.section<TaskBoardSettings>("tasks", "settings")?.reactToResults ===
     true;
-  async function setReacting(value: boolean) {
+  const acceptance = () =>
+    host.section<TaskBoardSettings>("tasks", "settings")?.captainAcceptance;
+  async function setReviewer(
+    patch: Pick<
+      Partial<TaskBoardSettings>,
+      "reactToResults" | "captainAcceptance"
+    >,
+  ) {
     if (saving()) return;
     saving.set(true);
-    await host.action(() =>
-      host.call("tasks", "setSettings", { reactToResults: value }),
-    );
+    await host.action(() => host.call("tasks", "setSettings", patch));
     saving.set(false);
   }
   const autoAnswer = () =>
@@ -141,9 +146,29 @@ export function TaskSettings(props: { phone?: boolean }) {
             label={uiText("reactToResults")}
             checked={reacting()}
             disabled={saving()}
-            onChange={(checked) => void setReacting(checked)}
+            onChange={(checked) =>
+              void setReviewer({ reactToResults: checked })
+            }
           />
         </View>
+        <If when={acceptance() !== undefined}>
+          <View style={rowStyle}>
+            <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+              <Label>{uiText("captainAcceptance")}</Label>
+              <Label variant="small" tone="muted">
+                {uiText("captainAcceptanceHint")}
+              </Label>
+            </View>
+            <ToggleSwitch
+              label={uiText("captainAcceptance")}
+              checked={acceptance() === true}
+              disabled={saving()}
+              onChange={(checked) =>
+                void setReviewer({ captainAcceptance: checked })
+              }
+            />
+          </View>
+        </If>
         <View
           style={{
             ...row,

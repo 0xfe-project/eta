@@ -22,6 +22,7 @@ const ARCHIVE_AFTER_SETTING = "tasks.archiveAfterDays";
 
 /** The setting's key: whether `finish_task` wakes the task's maker (a boolean; off when never set). */
 const REACT_TO_RESULTS_SETTING = "tasks.reactToResults";
+const CAPTAIN_ACCEPTANCE_SETTING = "tasks.captainAcceptance";
 /** The setting's key: true lets a task's maker answer its executor's questions first; off by default. */
 const AUTO_ANSWER_ASKS_SETTING = "tasks.autoAnswerAsks";
 /** The setting's key: a `TaskDraftTimeout`; off, 10 minutes, discard when never set. */
@@ -92,12 +93,15 @@ export function boardSettings(
 ): TaskBoardSettings {
   const stored = settings.get(ARCHIVE_AFTER_SETTING);
   const reactToResults = settings.get(REACT_TO_RESULTS_SETTING) === true;
+  const captainAcceptance =
+    !reactToResults && settings.get(CAPTAIN_ACCEPTANCE_SETTING) === true;
   const autoAnswerAsks = settings.get(AUTO_ANSWER_ASKS_SETTING) === true;
   const draftTimeout = draftTimeoutOf(settings.get(DRAFT_TIMEOUT_SETTING));
   if (stored === null)
     return {
       archiveAfterDays: null,
       reactToResults,
+      captainAcceptance,
       autoAnswerAsks,
       draftTimeout,
     };
@@ -106,6 +110,7 @@ export function boardSettings(
       ? (stored as TaskArchiveDays)
       : DEFAULT_TASK_ARCHIVE_DAYS,
     reactToResults,
+    captainAcceptance,
     autoAnswerAsks,
     draftTimeout,
   };
@@ -117,6 +122,7 @@ export function saveBoardSettings(
   input: {
     archiveAfterDays?: unknown;
     reactToResults?: unknown;
+    captainAcceptance?: unknown;
     autoAnswerAsks?: unknown;
     draftTimeout?: unknown;
   },
@@ -129,6 +135,15 @@ export function saveBoardSettings(
           draftTimeoutOf(settings.get(DRAFT_TIMEOUT_SETTING)),
           input.draftTimeout,
         );
+  if (
+    input.captainAcceptance !== undefined &&
+    typeof input.captainAcceptance !== "boolean"
+  )
+    throw new Error("captainAcceptance is true or false");
+  if (input.captainAcceptance === true && input.reactToResults === true)
+    throw new Error(
+      "captainAcceptance and reactToResults are mutually exclusive",
+    );
   if (
     input.reactToResults !== undefined &&
     typeof input.reactToResults !== "boolean"
@@ -154,8 +169,15 @@ export function saveBoardSettings(
       );
     settings.set(ARCHIVE_AFTER_SETTING, days);
   }
-  if (input.reactToResults !== undefined)
-    settings.set(REACT_TO_RESULTS_SETTING, input.reactToResults);
+  // A single toggle switches reviewers, including calls from older clients. Disable first.
+  if (input.reactToResults === true || input.captainAcceptance === false)
+    settings.set(CAPTAIN_ACCEPTANCE_SETTING, false);
+  if (input.captainAcceptance === true || input.reactToResults === false)
+    settings.set(REACT_TO_RESULTS_SETTING, false);
+  if (input.reactToResults === true)
+    settings.set(REACT_TO_RESULTS_SETTING, true);
+  if (input.captainAcceptance === true)
+    settings.set(CAPTAIN_ACCEPTANCE_SETTING, true);
   if (input.autoAnswerAsks !== undefined)
     settings.set(AUTO_ANSWER_ASKS_SETTING, input.autoAnswerAsks);
   if (draftTimeout !== undefined)
