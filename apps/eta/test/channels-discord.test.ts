@@ -165,7 +165,7 @@ function discord(token = TOKEN) {
   >();
   const state = {
     url: "wss://gateway.discord.gg",
-    resumeUrl: "wss://resume.discord.gg",
+    resumeUrl: "wss://gateway-us-east1-b.discord.gg",
     heartbeatMs: 20,
     /** False: heartbeats get no ack. */
     ack: true,
@@ -527,6 +527,18 @@ describe("adding a Discord channel", () => {
 });
 
 describe("reading", () => {
+  it.each(["url", "resumeUrl"] as const)(
+    "refuses an unrelated Discord %s host",
+    async (key) => {
+      const t = await setup();
+      t.gw.state[key] = "wss://gateway.discord.gg.invalid";
+      const channel = await t.add();
+      await t.channels.tick();
+      expect(t.view(channel.id).status).toBe("error");
+      expect(t.gw.sockets).toHaveLength(key === "url" ? 0 : 1);
+    },
+  );
+
   it("asks for the Gateway with the bot token and DIRECT_MESSAGES only, a standard intent", async () => {
     const t = await setup();
     const channel = await t.add();
@@ -726,7 +738,7 @@ describe("keeping the connection", () => {
     t.gw.push(dm(2, ANN, "while away"));
     await until(() => t.gw.sockets.length === 2);
     expect(t.gw.sockets[1]!.url).toBe(
-      "wss://resume.discord.gg/?v=10&encoding=json",
+      "wss://gateway-us-east1-b.discord.gg/?v=10&encoding=json",
     );
     await written(t, 2);
     expect(t.gw.resumes).toEqual([

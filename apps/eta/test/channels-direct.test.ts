@@ -14,6 +14,7 @@ import {
   transfer,
   upload,
 } from "./support/im-media";
+import { localGateway } from "./support/im-socket";
 import { world } from "./support/world";
 
 // Independent wire fixture for a single-part Feishu protobuf event.
@@ -80,7 +81,7 @@ it.each(cases)("embedded reader %s", async (scenario) => {
       if (path.endsWith("/plan")) return download();
       if (path === "/callback/ws/endpoint")
         return ok({
-          URL: "wss://open.feishu.cn/cli_test",
+          URL: "wss://msg-frontier.feishu.cn/cli_test",
           ClientConfig: { PingInterval: 30 },
         });
       if (path.endsWith("/face"))
@@ -137,14 +138,8 @@ it.each(cases)("embedded reader %s", async (scenario) => {
     },
   });
   const base = `127.0.0.1:${server.port}`;
-  const spy = vi
-    .spyOn(network, "connectDirect")
-    .mockImplementation(
-      async (_platform, url, headers) =>
-        new WebSocket(`ws://${base}${new URL(url).pathname}`, { headers }),
-    );
+  const hosts = localGateway(() => server.port!);
   onTestFinished(() => {
-    spy.mockRestore();
     server.stop(true);
   });
   let now = 100000;
@@ -212,6 +207,7 @@ it.each(cases)("embedded reader %s", async (scenario) => {
     null,
   ]);
   expect(sockets.size).toBe(3);
+  expect(hosts).toContain("msg-frontier.feishu.cn");
   function feishu(
     id: string,
     text: string,
@@ -477,6 +473,16 @@ it.each(cases)("embedded reader %s", async (scenario) => {
         : { type: 1, chat_code: "dm41", content: text },
     );
   }
+  hosts.length = 0;
+  sockets.get("cli_test")!.close();
+  await until(async () => {
+    await channels.tick();
+    return channels.list().find((row) => row.id === f)?.status === "error";
+  }, 3000);
+  now += 1000;
+  await channels.tick();
+  expect(hosts).toContain("msg-frontier.feishu.cn");
+  expect(sockets.has("cli_test")).toBe(true);
   sockets.get("41")!.close();
   await until(() => !sockets.has("41"), 3000);
   await until(async () => {
@@ -511,9 +517,11 @@ it.each(cases)("embedded reader %s", async (scenario) => {
   await until(() => sockets.size === 0, 3000);
   w.client.close();
   await w.host.close();
+  hosts.length = 0;
   const second = await start();
   const restored = second.host.product.channels;
   await restored.tick();
+  expect(hosts).toContain("msg-frontier.feishu.cn");
   await restored.reply(
     target,
     { channelId: f, senderId: "ou_ann", chat: "same" },
@@ -579,11 +587,20 @@ it("rejects non-platform or insecure event addresses before dialing", async () =
     ).rejects.toThrow("Unexpected");
 });
 
-it("keeps QQ, WeCom and Slack sockets on their own secure gateways", async () => {
+it("keeps QQ, WeCom, Slack and DingTalk sockets on their own secure gateways", async () => {
   const input = { token: "fixture", http: vi.fn(), warn: vi.fn() };
-  for (const platform of ["qq", "slack", "wecom"] as const) {
+  await expect(
+    network.connectDirect(
+      "slack",
+      "wss://wss-somethiing.slack.com/",
+      {},
+      input,
+    ),
+  ).rejects.toThrow("Unexpected");
+  for (const platform of ["qq", "slack", "wecom", "dingtalk"] as const) {
     for (const url of [
       "wss://127.0.0.1/",
+      "wss://wss-open-connection.dingtalk.com.invalid/",
       "wss://wss.slack.com.invalid/",
       "wss://openws.work.weixin.qq.com:8080/",
       "ws://api.bot.qq.com/",

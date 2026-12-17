@@ -5,7 +5,6 @@ import { createCipheriv } from "node:crypto";
 import { WsClient as QQSocket } from "@satorijs/adapter-qq";
 import { WsClient as SlackSocket } from "@satorijs/adapter-slack";
 import { expect, it, onTestFinished, vi } from "vitest";
-import * as network from "../src/channels/direct-network";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
 import {
@@ -17,6 +16,7 @@ import {
   watchTyping,
 } from "./support/im-decisions";
 import { download, picture, sample, transfer } from "./support/im-media";
+import { localGateway } from "./support/im-socket";
 import { world } from "./support/world";
 
 const fixtures = {
@@ -70,6 +70,9 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
         cipher.final(),
       ]);
     }
+    let slackHost =
+      scenario === "threads" ? "wss-primary.slack.com" : "wss.slack.com";
+    let qqHost = "api.bot.qq.com";
     const envelopes: string[] = [];
     const beats: unknown[] = [];
     const send = (ws: ServerWebSocket<string>, data: unknown) =>
@@ -170,7 +173,7 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
           if (app)
             return Response.json({
               ok: true,
-              url: `wss://wss.slack.com/${account}`,
+              url: `wss://${slackHost}/${account}`,
             });
           if (rejectRich && body.mrkdwn)
             return Response.json({ ok: false, error: "invalid_blocks" });
@@ -193,7 +196,7 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
         if (path === "/users/@me")
           return Response.json({ id: "U00000000", username: "bot" });
         if (path === "/gateway")
-          return Response.json({ url: `wss://api.bot.qq.com/${account}` });
+          return Response.json({ url: `wss://${qqHost}/${account}` });
         if (path.endsWith("/files")) {
           if (body.file_name === sample.name || body.file_name === picture.name)
             uploaded.push(Buffer.from(body.file_data, "base64"));
@@ -287,14 +290,12 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
       },
     });
     const base = `127.0.0.1:${server.port}`;
-    const spy = vi
-      .spyOn(network, "connectDirect")
-      .mockImplementation(
-        async (_platform, url) =>
-          new WebSocket(`ws://${base}${new URL(url).pathname}`),
-      );
+    const hosts = localGateway(() => server.port!);
+    const gateway = () =>
+      ({ slack: slackHost, qq: qqHost, wecom: "openws.work.weixin.qq.com" })[
+        platform
+      ];
     onTestFinished(() => {
-      spy.mockRestore();
       server.stop(true);
     });
     const { models, requests } =
@@ -353,6 +354,7 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
     const ids = new Map<string, string>();
     for (const account of accounts) ids.set(account, await add(account));
     await channels.tick();
+    expect(hosts).toContain(gateway());
     expect(channels.list().map((row) => row.status)).toEqual([
       "connected",
       "connected",
@@ -775,6 +777,9 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
     );
 
     const count = sent.filter((row) => row.text.includes("/pending")).length;
+    hosts.length = 0;
+    slackHost = "wss-111.slack.com";
+    qqHost = "api.sgroup.qq.com";
     sockets.get(first)!.close();
     await until(async () => {
       await channels.tick();
@@ -782,6 +787,7 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
     }, 3000);
     now += 10000;
     await channels.tick();
+    expect(hosts).toContain(gateway());
     await channels.reply(target, { channelId, senderId, chat: "same" }, "late");
     if (platform === "qq") {
       expect(sent.some((r) => r.text === "late")).toBe(false);
@@ -838,9 +844,12 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
     await until(() => !sockets.size, 3000);
     w.client.close();
     await w.host.close();
+    hosts.length = 0;
+    slackHost = "wss-backup.slack.com";
     const second = await start();
     const restored = second.host.product.channels;
     await restored.tick();
+    expect(hosts).toContain(gateway());
     const other = accounts[1]!;
     await restored.reply(
       target,

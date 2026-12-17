@@ -4,7 +4,6 @@ import { Buffer } from "node:buffer";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
-import * as network from "../src/channels/direct-network";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
 import {
@@ -15,6 +14,7 @@ import {
 } from "./support/im-decisions";
 import { accounts, imFixture } from "./support/im-fixture";
 import { picture, sample, transfer } from "./support/im-media";
+import { localGateway } from "./support/im-socket";
 import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
@@ -32,16 +32,11 @@ async function setup(models?: ReturnType<typeof scriptedModels>["models"]) {
   const other = imFixture(callback, true);
   const base = (second: boolean) =>
     `127.0.0.1:${(second ? other : f).server.port}`;
-  const spy = vi
-    .spyOn(network, "connectDirect")
-    .mockImplementation(
-      async (_, url) =>
-        new WebSocket(
-          `ws://${base(new URL(url).searchParams.get("ticket") === other.token)}/connect`,
-        ),
-    );
+  localGateway(
+    (url) =>
+      (url.searchParams.get("ticket") === other.token ? other : f).server.port!,
+  );
   onTestFinished(() => {
-    spy.mockRestore();
     vi.unstubAllEnvs();
     void f.server.stop(true);
     void other.server.stop(true);
