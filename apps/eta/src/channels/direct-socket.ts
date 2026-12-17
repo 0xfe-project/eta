@@ -1,15 +1,23 @@
 import type { ChannelSession } from "./adapter";
 import type { DirectInput } from "./direct";
-import type { Reply } from "./direct-inbox";
+import type { Files } from "./direct-files";
+import type { directInbox as Inbox, Route } from "./direct-inbox";
 import type { connectDirect } from "./direct-network";
 import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { ChannelAuthError } from "./adapter";
 import { directInbox } from "./direct-inbox";
 
 interface Stream {
+  connect: ReturnType<typeof Inbox>["connect"];
   send: (frame: unknown) => void;
   ready: () => void;
-  receive: (id: string, sender: string, text: string, reply: Reply) => void;
+  receive: (
+    id: string,
+    sender: string,
+    text: string,
+    route: Route,
+    files?: Files,
+  ) => void;
   heartbeat: (interval: number, beat: () => void) => void;
 }
 
@@ -34,6 +42,7 @@ export async function openSocket<Frame>(
   let connected = false;
   const inbox = directInbox(platform, input, () => failure, fail);
   const handler = protocol({
+    connect: inbox.connect,
     send(frame) {
       socket.send(JSON.stringify(frame));
     },
@@ -45,10 +54,10 @@ export async function openSocket<Frame>(
       clearInterval(timer);
       timer = setInterval(guard, interval, beat);
     },
-    receive(id, sender, text, reply) {
+    receive(id, sender, text, route, files) {
       if (!connected || typeof sender !== "string" || !spec.sender.test(sender))
         return;
-      inbox.receive(id, sender, text, sender, reply);
+      inbox.receive(id, sender, text, sender, route, files);
     },
   });
   function fail(error?: unknown) {

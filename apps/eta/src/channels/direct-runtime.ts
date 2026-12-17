@@ -64,7 +64,7 @@ function streamReader(
     const spec = DIRECT_PLATFORMS[platform];
     const account = input.accountId!;
     const ctx = new Context();
-    const chats = new Map<string, string>();
+
     let failure: Error | undefined;
     const inbox = directInbox(platform, input, () => failure, fail);
     let closed = false;
@@ -83,11 +83,13 @@ function streamReader(
       ctx,
       account,
       secret: input.token,
+      input,
       closed: () => closed,
       connected: () => !!socket,
       fail,
     });
     const { bot } = driver;
+    inbox.connect(driver.bind, driver.push);
     async function ws(url: string, headers: Record<string, string>) {
       if (failure) throw failure;
       const raw = await connect(platform, url, headers, input);
@@ -190,19 +192,15 @@ function streamReader(
       const senderId = session.userId;
       if (!spec.sender.test(senderId)) return;
       const message = driver.parse(session, senderId, session.messageId);
-      if (
-        message &&
+      if (message)
         inbox.receive(
           message.id ?? session.messageId,
           senderId,
           message.text,
           session.event.user?.name,
-          message.reply,
-        ) &&
-        driver.send &&
-        input.allowed?.(senderId)
-      )
-        chats.set(senderId, session.channelId);
+          message.route,
+          message.files,
+        );
     });
     const deadline = setTimeout(fail, 30000);
     input.signal?.addEventListener("abort", close, { once: true });
@@ -218,31 +216,6 @@ function streamReader(
     } finally {
       clearTimeout(deadline);
     }
-    const send = driver.send;
-    if (!send) return { close, ...inbox.session, ...inbox.routed };
-    return {
-      close,
-      ...inbox.session,
-      send: async (to, text, buttons, chat) => {
-        if (
-          closed ||
-          failure ||
-          buttons?.length ||
-          chat ||
-          !input.allowed?.(to)
-        )
-          throw new Error(
-            `${spec.name} direct text only. Check allowed senders.`,
-          );
-        const original = chats.get(to);
-        try {
-          await send(to, text, original);
-        } catch {
-          throw new Error(
-            `${spec.name} could not send the message. Check bot permissions.`,
-          );
-        }
-      },
-    };
+    return { close, ...inbox.session, ...inbox.routed };
   };
 }

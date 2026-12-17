@@ -10,6 +10,7 @@ import { Context } from "@koishijs/core";
 import { adaptSessions, LineBot } from "@satorijs/adapter-line";
 import { decodeSession, WhatsAppAdapter } from "@satorijs/adapter-whatsapp";
 import { ChannelAuthError } from "./adapter";
+import { formFor, media } from "./direct-files";
 import { directInbox } from "./direct-inbox";
 import { directHttp } from "./direct-network";
 
@@ -151,6 +152,16 @@ export const lineEndpoint: Endpoint = async (input, inbox, ctx, fail, port) => {
   // Satori core 4.6 creates user lazily through the selfId setter.
   bot.selfId = account;
   await bot.getLogin();
+  const reply = (sender: string) => ({
+    available: () => true,
+    async send(text: string) {
+      await bot.internal.pushMessage({
+        to: sender,
+        messages: [{ type: "text", text }],
+      });
+    },
+  });
+  inbox.connect(reply, reply);
   if (bot.selfId !== account)
     throw new ChannelAuthError("LINE bot user ID does not match this token.");
   return async (request) => {
@@ -168,7 +179,7 @@ export const lineEndpoint: Endpoint = async (input, inbox, ctx, fail, port) => {
       if (
         event.type !== "message" ||
         event.mode !== "active" ||
-        event.message.type !== "text" ||
+        !["text", "image", "file"].includes(event.message.type) ||
         event.source.type !== "user" ||
         event.source.userId === account
       )
@@ -184,15 +195,31 @@ export const lineEndpoint: Endpoint = async (input, inbox, ctx, fail, port) => {
         !DIRECT_PLATFORMS.line.sender.test(sender)
       )
         continue;
-      inbox.receive(session.messageId, sender, event.message.text, sender, {
-        available: () => true,
-        async send(text) {
-          await bot.internal.pushMessage({
-            to: sender,
-            messages: [{ type: "text", text }],
-          });
-        },
-      });
+      const m = event.message;
+      const file = m.type === "file" ? m : undefined;
+      inbox.receive(
+        session.messageId,
+        sender,
+        m.type === "text" ? m.text : "",
+        sender,
+        {},
+        m.type === "text"
+          ? []
+          : [
+              media(
+                input.http,
+                /^api-data\.line\.me$/,
+                () =>
+                  `https://api-data.line.me/v2/bot/message/${encodeURIComponent(
+                    m.id,
+                  )}/content`,
+                file?.fileName ?? "",
+                undefined,
+                () => `Bearer ${token}`,
+                Number(file?.fileSize),
+              ),
+            ],
+      );
     }
     return new Response("ok");
   };
@@ -231,6 +258,49 @@ export const whatsAppEndpoint: Endpoint = async (input, inbox, ctx, fail) => {
     throw new ChannelAuthError(
       "WhatsApp phone number ID is not on this business account.",
     );
+  inbox.connect((sender, id, route) => {
+    const base = {
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: sender,
+      context: { message_id: id },
+    } as const;
+    return {
+      available: () => Date.now() < route.expires!,
+      async send(text) {
+        await bot.internal.sendMessage(phone, {
+          ...base,
+          type: "text",
+          text: { body: text },
+        });
+      },
+      async file(file, caption) {
+        const uploaded = await bot.internal.uploadMedia(
+          phone,
+          formFor(file, {
+            messaging_product: "whatsapp",
+            type: file.contentType,
+          }),
+        );
+        if (!uploaded.id || Date.now() >= route.expires!)
+          throw new Error("WhatsApp media unavailable");
+        const data = { id: uploaded.id, caption };
+        const document = { ...data, filename: file.name };
+        if (file.contentType.startsWith("image/"))
+          await bot.internal.sendMessage(phone, {
+            ...base,
+            type: "image",
+            image: data,
+          });
+        else
+          await bot.internal.sendMessage(phone, {
+            ...base,
+            type: "document",
+            document,
+          });
+      },
+    };
+  });
   const self = bot.user?.name?.replace(/\D/g, "");
   return async (request) => {
     if (request.method === "GET") {
@@ -276,7 +346,9 @@ export const whatsAppEndpoint: Endpoint = async (input, inbox, ctx, fail) => {
         for (const message of value.messages ?? []) {
           const sender = message.from;
           if (
-            message.type !== "text" ||
+            (message.type !== "text" &&
+              message.type !== "image" &&
+              message.type !== "document") ||
             "group_id" in message ||
             "group_id" in value ||
             sender === self ||
@@ -286,6 +358,17 @@ export const whatsAppEndpoint: Endpoint = async (input, inbox, ctx, fail) => {
             continue;
           const contact = value.contacts?.find((c) => c.wa_id === sender);
           if (!contact) continue;
+          const resource =
+            message.type === "document"
+              ? message.document
+              : message.type === "image"
+                ? message.image
+                : undefined;
+          const body =
+            message.type === "text"
+              ? message.text.body
+              : (resource?.caption ?? "");
+          // The embedded bot has no public asset server. Decode the envelope and defer the media lookup.
           const [session] = await decodeSession(
             bot as unknown as Parameters<typeof decodeSession>[0],
             {
@@ -293,7 +376,11 @@ export const whatsAppEndpoint: Endpoint = async (input, inbox, ctx, fail) => {
               changes: [
                 {
                   ...change,
-                  value: { ...value, messages: [message], contacts: [contact] },
+                  value: {
+                    ...value,
+                    messages: [{ ...message, type: "text", text: { body } }],
+                    contacts: [contact],
+                  },
                 },
               ],
             },
@@ -309,22 +396,28 @@ export const whatsAppEndpoint: Endpoint = async (input, inbox, ctx, fail) => {
           inbox.receive(
             session.messageId,
             sender,
-            message.text.body,
+            body,
             session.event.user?.name,
-            {
-              available: () => Date.now() < session.timestamp + 86400000,
-              async send(text) {
-                const payload = {
-                  messaging_product: "whatsapp",
-                  recipient_type: "individual",
-                  to: sender,
-                  context: { message_id: message.id },
-                  type: "text",
-                  text: { body: text },
-                } as const;
-                await bot.internal.sendMessage(phone, payload);
-              },
-            },
+            { expires: session.timestamp + 86400000 },
+            resource
+              ? [
+                  media(
+                    input.http,
+                    /^lookaside\.fbsbx\.com$/,
+                    async () =>
+                      (
+                        await bot.internal.getMedia(
+                          encodeURIComponent(resource.id),
+                        )
+                      ).url,
+                    message.type === "document"
+                      ? (message.document?.filename ?? "")
+                      : "",
+                    resource.mime_type,
+                    () => `Bearer ${systemToken}`,
+                  ),
+                ]
+              : [],
           );
         }
       }

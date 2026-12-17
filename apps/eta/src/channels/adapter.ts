@@ -26,6 +26,7 @@ export interface ChannelMessage {
   /** What the sender wrote: the text, or the caption of a picture (empty when there is none). */
   text: string;
   /** Pictures the sender sent. Not downloaded yet: the service fetches them once the sender is let in. */
+  files?: ((limit: number) => Promise<ChannelFile>)[] | undefined;
   images?: ChannelImage[] | undefined;
   /** Set when the text is a `/command`: its name (no slash, no bot suffix) and what follows it. */
   command?: { name: string; args: string } | undefined;

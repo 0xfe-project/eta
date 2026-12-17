@@ -1,5 +1,6 @@
 import type { QQBot } from "@satorijs/adapter-qq";
-import type { Reply } from "./direct-inbox";
+import type { Reply, Route } from "./direct-inbox";
+import { Buffer } from "node:buffer";
 
 // Satori 4.14.1 reads author.id. The C2C API also emits user_openid without id.
 export function qqEvent(event: MessageEvent) {
@@ -20,18 +21,40 @@ export function qqReply(
   bot: Pick<QQBot, "internal">,
   sender: string,
   id: string,
-  timestamp: number,
+  route: Route,
+  save: () => void,
 ): Reply {
-  let count = 0;
-  // Match the Tencent SDK passive limiter. Never fall back to proactive delivery.
+  function reserve() {
+    if ((route.count ?? 0) >= 4 || Date.now() >= route.expires!)
+      throw new Error("QQ reply expired");
+    route.count = (route.count ?? 0) + 1;
+    save();
+    return { msg_id: id, msg_seq: route.count };
+  }
   return {
-    available: () => count < 4 && Date.now() < timestamp + 3600000,
+    available: () => (route.count ?? 0) < 4 && Date.now() < route.expires!,
     async send(content) {
       await bot.internal.sendPrivateMessage(sender, {
         msg_type: 0,
         content,
-        msg_id: id,
-        msg_seq: ++count,
+        ...reserve(),
+      });
+    },
+    async file(file, caption) {
+      if (file.bytes.length > 5 * 1024 * 1024)
+        throw new Error("QQ direct upload limit");
+      const upload = await bot.internal.sendFilePrivate(sender, {
+        file_type: /^image\/(?:png|jpeg)$/.test(file.contentType) ? 1 : 4,
+        file_name: file.name,
+        file_data: Buffer.from(file.bytes).toString("base64"),
+        srv_send_msg: false,
+      });
+      if (!upload.file_info) throw new Error("QQ upload failed");
+      await bot.internal.sendPrivateMessage(sender, {
+        msg_type: 7,
+        media: { file_info: upload.file_info },
+        content: caption,
+        ...reserve(),
       });
     },
   };

@@ -1,6 +1,8 @@
 import type { SlackBot } from "@satorijs/adapter-slack";
-import type { Reply } from "./direct-inbox";
+import type { DirectInput } from "./direct";
+import type { Reply, Route } from "./direct-inbox";
 import { ChannelAuthError } from "./adapter";
+import { media, mediaUrl } from "./direct-files";
 
 interface SlackFrame {
   type: string;
@@ -20,6 +22,13 @@ interface SlackFrame {
       channel: string;
       ts: string;
       blocks?: unknown[];
+      files?: {
+        name: string;
+        mimetype: string;
+        size: number;
+        url_private: string;
+        url_private_download?: string;
+      }[];
       thread_ts?: string;
       text: string;
     };
@@ -31,6 +40,7 @@ interface SlackFrame {
 export function slackEvents(
   bot: Pick<SlackBot, "internal" | "config" | "selfId">,
   account: string,
+  input: DirectInput,
 ) {
   const pending = new Map<string, SlackFrame["payload"]>();
   const rejected = () =>
@@ -62,7 +72,7 @@ export function slackEvents(
         event.channel_type !== "im" ||
         !/^D[A-Z0-9]+$/.test(event.channel) ||
         event.bot_id ||
-        event.subtype ||
+        (event.subtype && event.subtype !== "file_share") ||
         event.user === bot.selfId ||
         !event.ts
       ) {
@@ -75,7 +85,13 @@ export function slackEvents(
         // Satori expects blocks and looks up a quoted message if thread_ts is set.
         frame.payload = {
           ...frame.payload,
-          event: { ...event, blocks: event.blocks ?? [], thread_ts: event.ts },
+          event: {
+            ...event,
+            subtype: undefined,
+            files: [],
+            blocks: event.blocks ?? [],
+            thread_ts: event.ts,
+          },
         };
       }
       return new MessageEvent("message", { data: JSON.stringify(frame) });
@@ -86,7 +102,31 @@ export function slackEvents(
       pending.delete(key);
       if (!payload) return;
       const { event, event_id: id } = payload;
-      const reply: Reply = {
+      return {
+        id,
+        event,
+        route: {
+          room: channel,
+          ...(event.thread_ts ? { thread: event.thread_ts } : {}),
+        },
+        files: event.files?.map((f) =>
+          media(
+            input.http,
+            /^files\.slack\.com$/,
+            () => f.url_private_download ?? f.url_private,
+            f.name,
+            f.mimetype,
+            () => `Bearer ${bot.config.botToken}`,
+            f.size,
+          ),
+        ),
+      };
+    },
+    bind(_sender: string, _id: string, route: Route): Reply {
+      const channel = route.room!;
+      const thread = route.thread ? { thread_ts: route.thread } : {};
+      const auth = `Bearer ${bot.config.botToken}`;
+      return {
         available: () => true,
         async send(text) {
           await bot.internal.chatPostMessage(bot.config.botToken, {
@@ -95,11 +135,56 @@ export function slackEvents(
             mrkdwn: false,
             unfurl_links: false,
             unfurl_media: false,
-            ...(event.thread_ts ? { thread_ts: event.thread_ts } : {}),
+            ...thread,
           });
         },
+        async file(file, caption) {
+          const data = await input.http(
+            "https://slack.com/api/files.getUploadURLExternal",
+            {
+              method: "POST",
+              headers: {
+                Authorization: auth,
+                "Content-Type": "application/x-www-form-urlencoded",
+              },
+              body: new URLSearchParams({
+                filename: file.name,
+                length: String(file.bytes.length),
+              }).toString(),
+            },
+          );
+          const upload = JSON.parse(data.text);
+          if (!upload.ok || !upload.file_id)
+            throw new Error("Slack upload unavailable");
+          const bytes = await input.http(
+            mediaUrl(upload.upload_url, /^files\.slack\.com$/),
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/octet-stream" },
+              body: file.bytes,
+            },
+          );
+          if (bytes.status !== 200) throw new Error("Slack upload failed");
+          const result = await input.http(
+            "https://slack.com/api/files.completeUploadExternal",
+            {
+              method: "POST",
+              headers: {
+                Authorization: auth,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                files: [{ id: upload.file_id, title: file.name }],
+                channel_id: channel,
+                initial_comment: caption,
+                ...thread,
+              }),
+            },
+          );
+          if (!JSON.parse(result.text).ok)
+            throw new Error("Slack share failed");
+        },
       };
-      return { id, event, reply };
     },
   };
 }

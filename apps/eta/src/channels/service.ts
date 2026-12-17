@@ -73,6 +73,11 @@ import type { ChannelDecisions, Prompt, PromptIn } from "./decisions";
 import type { GroupMember } from "./members";
 import type { ChannelRecord, ChannelStore, StoredTarget } from "./store";
 import { Buffer } from "node:buffer";
+import {
+  directPlatform,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS,
+} from "@eta/client-contracts";
 import { AppError, safeFetch } from "@searxng-js/sex-egress";
 import { blockedHere, privateNetworkAccessOf, proxyFor } from "../web/egress";
 import {
@@ -1559,7 +1564,24 @@ export class ChannelService {
         send(to.senderId, file, (lead + caption).trimEnd(), to.chat),
       ),
     );
-    if (failure === undefined) this.#delivered(block, to);
+    if (failure !== undefined && directPlatform(record.platform)) {
+      await this.#enqueue(reader, () =>
+        this.#sendParts(
+          reader,
+          session,
+          to.senderId,
+          [
+            lead +
+              phrase(record.language, "fileNotSent", {
+                file: nameOf(file.name, MAX_NAME),
+              }),
+          ],
+          to.chat,
+        ),
+      );
+    }
+    if (failure === undefined || directPlatform(record.platform))
+      this.#delivered(block, to);
     return failure === undefined
       ? { sent: true, via: adapter.name }
       : { sent: false, failed: true, reason: failure };
@@ -1730,6 +1752,7 @@ export class ChannelService {
         await said("fileNotSent");
         return "none";
       },
+      except,
     );
   }
 
@@ -2053,6 +2076,18 @@ async function fetchImages(
       notes.push(`[${error.message}]`);
     }
   }
+  const files = message.files ?? [];
+  for (const load of files.slice(0, MAX_ATTACHMENTS)) {
+    try {
+      images.push(await load(MAX_ATTACHMENT_BYTES));
+    } catch {
+      notes.push(
+        "[Attachment unavailable, expired or over the file size limit.]",
+      );
+    }
+  }
+  if (files.length > MAX_ATTACHMENTS)
+    notes.push("[Too many attachments. Remaining files skipped.]");
   return { images, notes };
 }
 

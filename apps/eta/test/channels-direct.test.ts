@@ -2,8 +2,11 @@ import type { ChannelView } from "@eta/client-contracts";
 import type { ServerWebSocket } from "bun";
 import { Buffer } from "node:buffer";
 import { expect, it, vi } from "vitest";
+import { media } from "../src/channels/direct-files";
 import * as network from "../src/channels/direct-network";
 import { until } from "./support/client";
+import { tempDir } from "./support/host";
+import { download, sample, transfer, upload } from "./support/im-media";
 import { world } from "./support/world";
 
 // Independent wire fixture for a single-part Feishu protobuf event.
@@ -40,6 +43,7 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
     body: Record<string, string>;
     authorization: string;
   }[] = [];
+  const uploads: unknown[] = [];
   const requests: string[] = [];
   let acks = 0;
   const server = Bun.serve<string>({
@@ -52,6 +56,15 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
       requests.push(path);
       const authorization = req.headers.get("authorization") ?? "";
       const ok = (data: unknown) => Response.json({ code: 0, data });
+      if (path.endsWith("/asset/create") || path.endsWith("/im/v1/files")) {
+        uploads.push(await upload(req));
+        return ok(
+          path.endsWith("/files")
+            ? { file_key: "new-file" }
+            : { url: "https://img.kookapp.cn/new-file" },
+        );
+      }
+      if (path.endsWith("/plan")) return download();
       if (path === "/callback/ws/endpoint")
         return ok({
           URL: "wss://open.feishu.cn/cli_test",
@@ -105,7 +118,9 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
     server.stop(true);
   });
   let now = 100000;
+  const dataDir = await tempDir();
   const w = await world({
+    dataDir,
     captain: true,
     tasks: { runs: false },
     channels: {
@@ -166,11 +181,15 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
         event: {
           sender: { sender_type: "user", sender_id: { open_id: sender } },
           message: {
-            message_type: "text",
+            message_type: text === "media" ? "file" : "text",
             message_id: id,
             chat_type,
             chat_id: "oc_chat",
-            content: JSON.stringify({ text }),
+            content: JSON.stringify(
+              text === "media"
+                ? { file_key: "plan", file_name: sample.name }
+                : { text },
+            ),
           },
         },
       }),
@@ -191,10 +210,15 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
           channel_type,
           target_id: account,
           author_id: sender,
-          type: 1,
+          type: text === "media" ? 4 : 1,
           msg_id: id,
           content: text,
           extra: {
+            attachments: {
+              url: "https://img.kookapp.cn/plan",
+              name: sample.name,
+              size: 7,
+            },
             code: `dm${account}`,
             author: { id: sender, username: "Ann" },
           },
@@ -257,6 +281,16 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
     ["Bot fixture-42", { chat_code: "dm42", type: 1, content: "plain <text>" }],
   ]);
   expect(replies[0]?.path).toContain("receive_id_type=chat_id");
+  feishu("skip", "media", "ou_other");
+  feishu("file", "media");
+  await transfer(w, dataDir, conversationId, f);
+  kook("41", "file", "media");
+  await transfer(w, dataDir, conversationId, k);
+  expect(requests.filter((r) => r.endsWith("/plan"))).toHaveLength(2);
+  expect(uploads).toEqual([sample, sample]);
+  expect(sent.filter((e) => e.body.content?.includes("report"))).toHaveLength(
+    2,
+  );
   sockets.get("41")!.close();
   await until(() => !sockets.has("41"), 3000);
   await until(async () => {
@@ -291,6 +325,42 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
   await until(() => sockets.size === 0, 3000);
 });
 
+it("bounds downloads and never gives credentials to an unexpected host", async () => {
+  const http = vi.fn(async () => ({
+    status: 200,
+    bytes: sample.bytes,
+    text: "",
+    headers: new Headers(),
+  }));
+  const load = (url: string, size?: number) =>
+    media(
+      http,
+      /^files\.slack\.com$/,
+      () => url,
+      "plan.pdf",
+      undefined,
+      () => "Bearer private",
+      size,
+    )(6);
+  for (const url of [
+    "http://files.slack.com/a",
+    "https://127.0.0.1/a",
+    "https://files.slack.com@localhost/a",
+    "https://files.slack.com:8443/a",
+  ])
+    await expect(load(url)).rejects.toThrow("Unexpected media address");
+  const url = "https://files.slack.com/a?sig=private";
+  await expect(load(url, 7)).rejects.toThrow("File too large");
+  expect(http).not.toHaveBeenCalled();
+  await expect(load(url)).rejects.toThrow("Attachment download failed");
+  http.mockResolvedValueOnce({
+    status: 410,
+    bytes: sample.bytes,
+    text: "private",
+    headers: new Headers(),
+  });
+  await expect(load(url)).rejects.toThrow(/^Attachment download failed$/);
+});
 it("rejects non-platform or insecure event addresses before dialing", async () => {
   const input = { token: "test", http: vi.fn(), warn: vi.fn() };
   for (const url of [

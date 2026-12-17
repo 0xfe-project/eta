@@ -1,11 +1,14 @@
 import type { ChannelView } from "@eta/client-contracts";
 import type { ServerWebSocket } from "bun";
 import { Buffer } from "node:buffer";
+import { createCipheriv } from "node:crypto";
 import { WsClient as QQSocket } from "@satorijs/adapter-qq";
 import { WsClient as SlackSocket } from "@satorijs/adapter-slack";
 import { expect, it, vi } from "vitest";
 import * as network from "../src/channels/direct-network";
 import { until } from "./support/client";
+import { tempDir } from "./support/host";
+import { download, sample, transfer } from "./support/im-media";
 import { world } from "./support/world";
 
 const fixtures = {
@@ -43,6 +46,14 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
       ref: string;
       seq?: number;
     }[] = [];
+    const uploaded: Buffer[] = [];
+    const key = Buffer.alloc(32, 5);
+    const cipher = createCipheriv("aes-256-cbc", key, key.subarray(0, 16));
+    cipher.setAutoPadding(false);
+    const encrypted = Buffer.concat([
+      cipher.update(Buffer.concat([sample.bytes, Buffer.alloc(25, 25)])),
+      cipher.final(),
+    ]);
     const envelopes: string[] = [];
     const beats: unknown[] = [];
     const send = (ws: ServerWebSocket<string>, data: unknown) =>
@@ -53,6 +64,12 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
       async fetch(req, server) {
         const path = new URL(req.url).pathname;
         if (server.upgrade(req, { data: path.slice(1) })) return;
+        if (path === "/plan")
+          return download(platform === "wecom" ? encrypted : sample.bytes);
+        if (path === "/upload") {
+          uploaded.push(Buffer.from(await req.arrayBuffer()));
+          return new Response("ok");
+        }
         const auth = req.headers.get("authorization") ?? "";
         const body = (
           req.method === "POST" &&
@@ -60,6 +77,10 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
             ? await req.json()
             : {}
         ) as {
+          file_data: string;
+          file_name: string;
+          initial_comment: string;
+          channel_id: string;
           clientSecret: string;
           appId: string;
           content: string;
@@ -77,6 +98,19 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
           );
           if (!accounts.includes(account))
             return Response.json({ ok: false, error: "invalid_auth" });
+          if (path.endsWith("/files.getUploadURLExternal"))
+            return Response.json({
+              ok: true,
+              upload_url: "https://files.slack.com/upload",
+              file_id: "f",
+            });
+          if (path.endsWith("/files.completeUploadExternal"))
+            sent.push({
+              account,
+              to: body.channel_id,
+              text: body.initial_comment,
+              ref: body.thread_ts,
+            });
           if (path.endsWith("/auth.test"))
             return Response.json({
               ok: true,
@@ -111,6 +145,11 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
           return Response.json({ id: "U00000000", username: "bot" });
         if (path === "/gateway")
           return Response.json({ url: `wss://api.bot.qq.com/${account}` });
+        if (path.endsWith("/files")) {
+          if (body.file_name === sample.name)
+            uploaded.push(Buffer.from(body.file_data, "base64"));
+          return Response.json({ file_info: "new" });
+        }
         if (path.startsWith("/v2/users/")) {
           sent.push({
             account,
@@ -142,11 +181,20 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
             if (ok) sockets.set(ws.data, ws);
             send(ws, { headers: msg.headers, errcode: ok ? 0 : 40013 });
           }
+          if (msg.cmd?.startsWith("aibot_upload_media_")) {
+            if (msg.body.base64_data)
+              uploaded.push(Buffer.from(msg.body.base64_data, "base64"));
+            send(ws, {
+              headers: msg.headers,
+              errcode: 0,
+              body: { upload_id: "upload", media_id: "file" },
+            });
+          }
           if (msg.cmd === "aibot_respond_msg") {
             sent.push({
               account: ws.data,
               to: senderId,
-              text: msg.body.markdown.content,
+              text: msg.body.markdown?.content ?? msg.body.msgtype,
               ref: msg.headers.req_id,
             });
             send(ws, { headers: msg.headers, errcode: 0 });
@@ -184,7 +232,9 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
       server.stop(true);
     });
     let now = 100000;
+    const dataDir = await tempDir();
     const w = await world({
+      dataDir,
       captain: true,
       tasks: { runs: false },
       channels: {
@@ -249,7 +299,12 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
             msgid: id,
             aibotid: account,
             chattype: group ? "group" : "single",
-            msgtype: "text",
+            msgtype: id === "file" ? "file" : "text",
+            file: {
+              url: "https://work.weixin.qq.com/plan",
+              aeskey: key.toString("base64"),
+              filename: sample.name,
+            },
             from: { userid: user === "U00000000" ? account : user },
             text: { content: text },
           },
@@ -272,6 +327,18 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
               ts: `1234.${Array.from(id)
                 .map((char) => char.charCodeAt(0))
                 .join("")}`,
+              ...(id === "file"
+                ? {
+                    subtype: "file_share",
+                    files: [
+                      {
+                        url_private: "https://files.slack.com/plan",
+                        name: sample.name,
+                        mimetype: sample.contentType,
+                      },
+                    ],
+                  }
+                : {}),
               thread_ts: id,
               user,
               text,
@@ -287,6 +354,17 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
         d: {
           id,
           timestamp: new Date().toISOString(),
+          ...(id === "file"
+            ? {
+                attachments: [
+                  {
+                    url: "https://multimedia.nt.qq.com/plan",
+                    filename: sample.name,
+                    content_type: "file",
+                  },
+                ],
+              }
+            : {}),
           author: { user_openid: user },
           content: text,
         },
@@ -376,6 +454,13 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
         2,
       );
     }
+    emit(first, "file", "note");
+    const row = await transfer(w, dataDir, conversationId, channelId);
+    expect(row.text).toContain("note");
+    expect(uploaded).toEqual([sample.bytes]);
+    expect(sent.find((r) => r.text === "report")?.ref).toBe(
+      platform === "wecom" ? `req-${first}file` : "file",
+    );
     const count = sent.filter((row) => row.text.includes("/pending")).length;
     sockets.get(first)!.close();
     await until(async () => {

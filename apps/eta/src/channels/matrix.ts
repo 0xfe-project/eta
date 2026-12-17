@@ -1,9 +1,11 @@
 import type { ClientEvent } from "@satorijs/adapter-matrix";
 import type { ChannelSession } from "./adapter";
 import type { DirectInput } from "./direct";
+import { Buffer } from "node:buffer";
 import { Context } from "@koishijs/core";
 import { adaptSession, MatrixBot } from "@satorijs/adapter-matrix";
 import { ChannelAuthError, ChannelSenderNotReachableError } from "./adapter";
+import { media } from "./direct-files";
 import { directInbox } from "./direct-inbox";
 import { directHttp } from "./direct-network";
 
@@ -131,6 +133,48 @@ export async function openMatrix(input: DirectInput): Promise<ChannelSession> {
       )
     );
   }
+  inbox.connect((sender, id, route) => {
+    const room = route.room!;
+    const path = encodeURIComponent(room);
+    async function check() {
+      if (!(await privateRoom(room, sender)))
+        throw new ChannelSenderNotReachableError(
+          encryptedRooms.has(room)
+            ? encrypted
+            : "Matrix room is no longer private.",
+        );
+    }
+    return {
+      available: () => !encryptedRooms.has(room),
+      async send(text) {
+        await check();
+        await bot.internal.sendTextMessage(path, text, id);
+      },
+      async file(file, caption) {
+        await check();
+        const uri = await bot.internal.uploadFile(
+          encodeURIComponent(file.name),
+          Buffer.from(file.bytes),
+          file.contentType,
+        );
+        if (!uri?.startsWith("mxc://")) throw new Error("Matrix upload failed");
+        await check();
+        await bot.http.put(
+          `${api}/rooms/${path}/send/m.room.message/${crypto.randomUUID()}`,
+          {
+            msgtype: file.contentType.startsWith("image/")
+              ? "m.image"
+              : "m.file",
+            body: caption || file.name,
+            filename: file.name,
+            url: uri,
+            info: { mimetype: file.contentType, size: file.bytes.length },
+            "m.relates_to": { "m.in_reply_to": { event_id: id } },
+          },
+        );
+      },
+    };
+  });
   async function baseline() {
     return JSON.stringify({
       since: (await sync()).next_batch,
@@ -166,12 +210,15 @@ export async function openMatrix(input: DirectInput): Promise<ChannelSession> {
           const body = event.content as {
             msgtype?: string;
             body?: string;
+            filename?: string;
+            url?: string;
+            info?: { mimetype?: string; size?: number };
             "m.relates_to"?: { rel_type?: string };
           };
           if (
             event.type !== "m.room.message" ||
             !("msgtype" in body) ||
-            body.msgtype !== "m.text" ||
+            !["m.text", "m.image", "m.file"].includes(body.msgtype ?? "") ||
             typeof body.body !== "string" ||
             body["m.relates_to"]?.rel_type === "m.replace"
           )
@@ -185,22 +232,38 @@ export async function openMatrix(input: DirectInput): Promise<ChannelSession> {
           });
           if (!session?.messageId || session.userId !== event.sender) continue;
           const sender = session.userId;
-          inbox.receive(session.messageId, sender, body.body, sender, {
-            available: () => true,
-            async send(text) {
-              if (!(await privateRoom(room, sender)))
-                throw new ChannelSenderNotReachableError(
-                  encryptedRooms.has(room)
-                    ? encrypted
-                    : "Matrix room is no longer private.",
-                );
-              await bot.internal.sendTextMessage(
-                encodeURIComponent(room),
-                text,
-                event.event_id,
-              );
-            },
-          });
+          const file = body.msgtype !== "m.text";
+          const mxc = /^mxc:\/\/([^/]+)\/([\w-]+)$/.exec(body.url ?? "");
+          inbox.receive(
+            session.messageId,
+            sender,
+            file && (!body.filename || body.filename === body.body)
+              ? ""
+              : body.body,
+            sender,
+            { room },
+            file
+              ? [
+                  media(
+                    input.http,
+                    /./,
+                    () => {
+                      if (!mxc)
+                        throw new Error("Invalid Matrix content address");
+                      return `${
+                        bot.endpoint
+                      }/client/v1/media/download/${encodeURIComponent(
+                        mxc[1]!,
+                      )}/${mxc[2]}`;
+                    },
+                    body.filename ?? body.body,
+                    body.info?.mimetype,
+                    () => `Bearer ${input.token}`,
+                    body.info?.size,
+                  ),
+                ]
+              : [],
+          );
         }
       }
       if (failure) throw failure;

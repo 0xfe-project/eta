@@ -83,7 +83,10 @@ const policies: Record<HttpPlatform, Policy> = {
   },
   line: { host: (host) => host === "api.line.me", denied: forbidden },
   whatsapp: { host: (host) => host === "graph.facebook.com", denied: invalid },
-  dingtalk: { host: (host) => host === "api.dingtalk.com", denied: invalid },
+  dingtalk: {
+    host: (host) => host === "api.dingtalk.com" || host === "oapi.dingtalk.com",
+    denied: invalid,
+  },
   slack: {
     failed: (data) => !data.ok,
     host: (host) => host === "slack.com",
@@ -160,6 +163,8 @@ export function directHttp(
       throw new Error("Unexpected API address");
     for (const [key, value] of Object.entries(options.params ?? {}))
       url.searchParams.set(key, value);
+    const form =
+      options.data instanceof FormData ? new Response(options.data) : undefined;
     const response = await input.http(url.href, {
       method,
       headers: {
@@ -168,14 +173,19 @@ export function directHttp(
           : { "Content-Type": "application/json" }),
         ...headers,
         ...options.headers,
+        ...(form ? { "Content-Type": form.headers.get("content-type")! } : {}),
       },
       ...(options.data === undefined
         ? {}
         : {
             body:
-              typeof options.data === "string"
+              options.data instanceof Uint8Array
                 ? options.data
-                : JSON.stringify(options.data),
+                : form
+                  ? new Uint8Array(await form.arrayBuffer())
+                  : typeof options.data === "string"
+                    ? options.data
+                    : JSON.stringify(options.data),
           }),
     });
     if (response.status === 404 && policy.emptyOnMissing?.(path))
@@ -218,8 +228,8 @@ export function directHttp(
           data,
         })
       ).data,
-    post: async (path: string, data: unknown) =>
-      (await request("POST", path, { data })).data,
+    post: async (path: string, data: unknown, options?: Request) =>
+      (await request("POST", path, { ...options, data })).data,
     ws: (url: string, options?: Config) => ws(url, options?.headers ?? {}),
   });
 }

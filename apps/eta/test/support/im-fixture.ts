@@ -1,6 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import { Buffer } from "node:buffer";
 import { createHmac, generateKeyPairSync, sign } from "node:crypto";
+import { download, upload } from "./im-media";
 const room = "!one:example.org";
 const person = "@alice:example.org";
 const serviceUrl = "https://smba.trafficmanager.net/amer/";
@@ -44,6 +45,7 @@ export function imFixture(callback: string, second = false) {
   const phone = ids.whatsapp[1];
   const issuer = "https://api.botframework.com";
   const metadata = "https://login.botframework.com/v1/.well-known/keys";
+  const uploads: unknown[] = [];
   const sent: {
     platform: Platform;
     path: string;
@@ -84,6 +86,26 @@ export function imFixture(callback: string, second = false) {
       const url = new URL(req.url);
       const path = decodeURIComponent(url.pathname);
       if (flags.bad) return json({ error: "fixture-denied" }, { status: 401 });
+      if (path.endsWith("/messageFiles/download"))
+        return json({ downloadUrl: "https://media.dingtalk.com/plan" });
+      if (path.endsWith("/789"))
+        return json({ url: "https://lookaside.fbsbx.com/plan" });
+      if (path.endsWith("/plan") || path.endsWith("/content"))
+        return download();
+      if (path.endsWith("/media/v3/upload")) {
+        uploads.push({
+          name: url.searchParams.get("filename"),
+          contentType: req.headers.get("content-type"),
+          bytes: Buffer.from(await req.arrayBuffer()),
+        });
+        return json({ content_uri: "mxc://example.org/new" });
+      }
+      if (path.endsWith("/media/upload") || path.endsWith(`/${number}/media`)) {
+        uploads.push(
+          await upload(req, path.endsWith("/media") ? "file" : "media"),
+        );
+        return json({ media_id: "new", id: "new" });
+      }
       if (path.endsWith("/oauth2/accessToken"))
         return json({ accessToken: token, expireIn: 7200 });
       if (path.endsWith("/connections/open"))
@@ -159,7 +181,7 @@ export function imFixture(callback: string, second = false) {
         sent.push({
           path,
           platform: "dingtalk",
-          text: JSON.parse(body.msgParam).content,
+          text: JSON.parse(body.msgParam).content ?? body.msgKey,
           recipient: body.userIds[0],
         });
         return json({ processQueryKey: "sent" });
@@ -187,7 +209,7 @@ export function imFixture(callback: string, second = false) {
         sent.push({
           path,
           platform: "whatsapp",
-          text: body.text.body,
+          text: body.text?.body ?? body.document.caption,
           recipient: body.to,
           ref: body.context.message_id,
         });
@@ -213,6 +235,7 @@ export function imFixture(callback: string, second = false) {
     kind = "ok",
   ) {
     const [account, peer] = ids[platform];
+    const file = kind === "file";
     const group = kind === "group";
     const wrong = kind === "wrong";
     const own = kind === "self";
@@ -234,7 +257,8 @@ export function imFixture(callback: string, second = false) {
             senderStaffId: denied ? "another" : peer,
             senderNick: "Alice",
             conversationType: group ? "2" : "1",
-            msgtype: "text",
+            msgtype: file ? "file" : "text",
+            content: { downloadCode: "code", fileName: "plan.pdf" },
             text: { content: text },
             createAt: Date.now(),
           }),
@@ -249,7 +273,14 @@ export function imFixture(callback: string, second = false) {
         event_id: id,
         sender: own ? self : secondRoom ? "@other:example.org" : peer,
         origin_server_ts: Date.now(),
-        content: { msgtype: "m.text", body: text },
+        content: file
+          ? {
+              msgtype: "m.file",
+              body: text,
+              filename: "plan.pdf",
+              url: "mxc://example.org/plan",
+            }
+          : { msgtype: "m.text", body: text },
       });
       return 200;
     }
@@ -269,7 +300,9 @@ export function imFixture(callback: string, second = false) {
                   type: group ? "group" : "user",
                   userId: own ? account : denied ? `U${"c".repeat(32)}` : peer,
                 },
-                message: { type: "text", id, text },
+                message: file
+                  ? { type: "file", id, fileName: "plan.pdf", fileSize: 7 }
+                  : { type: "text", id, text },
               },
             ]
           : [],
@@ -305,7 +338,13 @@ export function imFixture(callback: string, second = false) {
                       id,
                       from,
                       timestamp: String(now - (kind === "expired" ? 86401 : 0)),
-                      type: "text",
+                      type: file ? "document" : "text",
+                      document: {
+                        id: "789",
+                        mime_type: "application/pdf",
+                        filename: "plan.pdf",
+                        caption: text,
+                      },
                       text: { body: text },
                       ...(group ? { group_id: "group" } : {}),
                     },
@@ -355,6 +394,18 @@ export function imFixture(callback: string, second = false) {
       serviceUrl: kind === "url" ? "https://example.org/" : serviceUrl,
       from: { id: own ? `28:${app}` : denied ? "29:other" : peer },
       id,
+      ...(file
+        ? {
+            attachments: [
+              {
+                contentType:
+                  "application/vnd.microsoft.teams.file.download.info",
+                name: "plan.pdf",
+                content: { downloadUrl: "https://fixture.sharepoint.com/plan" },
+              },
+            ],
+          }
+        : {}),
       text,
     });
     return (
@@ -367,6 +418,7 @@ export function imFixture(callback: string, second = false) {
   }
   return {
     server,
+    uploads,
     ids,
     token,
     credential: (platform: Platform) =>

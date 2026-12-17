@@ -6,9 +6,11 @@ import * as network from "../src/channels/direct-network";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
 import { accounts, imFixture } from "./support/im-fixture";
+import { sample, transfer } from "./support/im-media";
+import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
-async function setup() {
+async function setup(models?: ReturnType<typeof scriptedModels>["models"]) {
   const port = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -40,6 +42,7 @@ async function setup() {
   const start = () =>
     world({
       dataDir,
+      ...(models ? { models } : {}),
       captain: true,
       tasks: { runs: false },
       channels: {
@@ -67,6 +70,7 @@ async function setup() {
     f,
     other,
     callback,
+    dataDir,
     start,
     advance: () => {
       now += 10000;
@@ -74,6 +78,96 @@ async function setup() {
   };
 }
 
+it("lets the agent read a received Matrix file and send its bytes back", async () => {
+  const { models, requests } = scriptedModels((request) => {
+    const path = /\[attachment: (.+?) \(application\/pdf,/.exec(
+      request.transcript.join("\n"),
+    )?.[1];
+    if (!path) return say("missing");
+    if (!request.index)
+      return call("esmrun", {
+        script: `import fs from "node:fs/promises";console.log(await fs.readFile(${JSON.stringify(path)},"hex"))`,
+      });
+    if (request.index === 1)
+      return call("send_file", { path, caption: "returned" });
+    return say("done");
+  });
+  const { f, start } = await setup(models);
+  const w = await start();
+  const channels = w.host.product.channels;
+  const project = await w.project({ path: await tempDir() });
+  const agent = await w.agent("Ada");
+  const group = await w.group(project.id, [agent.id], "media");
+  await w.watch(group.id);
+  const [accountId, sender] = accounts.matrix;
+  await channels.add({
+    platform: "matrix",
+    accountId,
+    name: "matrix",
+    token: f.token,
+    allowedSenders: [sender],
+    target: { kind: "group", id: group.id },
+    enabled: true,
+    mirror: true,
+  });
+  await channels.tick();
+  await f.emit("matrix", "doc", "note", "file");
+  await channels.tick();
+  await until(
+    () =>
+      f.sent.some((r) => r.text === "done") ||
+      f.sent.some((r) => r.text === "missing"),
+    5000,
+    () => JSON.stringify(requests.map((r) => r.last.slice(-230))),
+  );
+  expect(requests[1]?.last.replace(/\s/g, "")).toContain(
+    sample.bytes.toString("hex"),
+  );
+  expect(f.uploads).toHaveLength(1);
+  expect(f.uploads[0]).toEqual(sample);
+});
+it("stores private documents, uploads the original bytes and reports unavailable delivery", async () => {
+  const { f, start, dataDir } = await setup();
+  const w = await start();
+  const channels = w.host.product.channels;
+  const target = { kind: "captain" } as const;
+  const { conversationId } = (await w.client.call("captain", "direct", {})) as {
+    conversationId: string;
+  };
+  await w.watch(conversationId);
+  for (const platform of Object.keys(accounts) as Platform[]) {
+    const [accountId, sender] = accounts[platform];
+    const channel = await channels.add({
+      platform,
+      accountId,
+      name: platform,
+      token: f.credential(platform),
+      allowedSenders: [sender],
+      target,
+      enabled: true,
+    });
+    await channels.tick();
+    await f.emit(platform, "media", "note", "file");
+    const supported = platform !== "line" && platform !== "teams";
+    const row = await transfer(
+      w,
+      dataDir,
+      conversationId,
+      channel.id,
+      supported,
+    );
+    if (["matrix", "whatsapp", "teams"].includes(platform))
+      expect(row.text).toContain("note");
+    expect(
+      f.sent.some(
+        (r) =>
+          r.platform === platform &&
+          (supported ? r.text === "report" : r.text.includes(sample.name)),
+      ),
+    ).toBe(true);
+  }
+  expect(f.uploads).toEqual([sample, sample, sample]);
+});
 it("routes five private transports through the host and commits cursors across restart", async () => {
   const { f, callback, start, advance } = await setup();
   const w = await start();

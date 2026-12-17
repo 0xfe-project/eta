@@ -1,10 +1,24 @@
 import type { DirectPlatform } from "@eta/client-contracts";
-import type { ChannelMessage, ChannelSession } from "./adapter";
+import type { ChannelFile, ChannelMessage, ChannelSession } from "./adapter";
 import type { DirectInput } from "./direct";
 import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { ChannelAuthError, ChannelSenderNotReachableError } from "./adapter";
 
+export interface Route {
+  room?: string;
+  thread?: string;
+  endpoint?: string;
+  expires?: number;
+  count?: number;
+}
+export type Bind = (
+  sender: string,
+  id: string,
+  route: Route,
+  save: () => void,
+) => Reply;
 export interface Reply {
+  file?: (file: ChannelFile, caption: string) => Promise<void>;
   available: () => boolean;
   send: (text: string) => Promise<void>;
 }
@@ -18,6 +32,12 @@ export function directInbox(
   const spec = DIRECT_PLATFORMS[platform];
   // The public reference is the message ID. Only this reader knows its reply context.
   const replies = new Map<string, { sender: string; reply: Reply }>();
+  let bind: Bind;
+  let push: ((sender: string) => Reply) | undefined;
+  function connect(factory: Bind, proactive?: (sender: string) => Reply) {
+    bind = factory;
+    push = proactive;
+  }
   function route(sender: string, id?: string) {
     const entry =
       id === undefined
@@ -26,6 +46,7 @@ export function directInbox(
             .find((item) => item.sender === sender)
         : replies.get(id);
     if (entry?.sender === sender && entry.reply.available()) return entry.reply;
+    if (id === undefined && !entry) return push?.(sender);
   }
   const queue: ChannelMessage[] = [];
   const recent: string[] = input.cursor ? JSON.parse(input.cursor) : [];
@@ -34,10 +55,11 @@ export function directInbox(
     senderId: string,
     text: string,
     senderName = senderId,
-    reply?: Reply,
+    context: Route,
+    files?: ChannelMessage["files"],
   ) {
     if (!id || typeof id !== "string" || failure()) return;
-    if (typeof text !== "string" || !text.trim()) return;
+    if (typeof text !== "string" || (!text.trim() && !files?.length)) return;
 
     if (recent.includes(id)) return;
     if (queue.length >= 256) {
@@ -57,9 +79,10 @@ export function directInbox(
       cursor: JSON.stringify(recent),
       senderId,
       senderName,
-      ...(reply ? { chat: id } : {}),
+      chat: id,
+      files,
       text,
-      ...(match
+      ...(match && !files?.length
         ? {
             command: {
               name: match[1]!.toLowerCase(),
@@ -68,7 +91,8 @@ export function directInbox(
           }
         : {}),
     });
-    if (reply && input.allowed?.(senderId)) {
+    if (input.allowed?.(senderId)) {
+      const reply = bind(senderId, id, context, () => {});
       replies.set(id, { sender: senderId, reply });
       if (replies.size > 256) replies.delete(replies.keys().next().value!);
     }
@@ -89,8 +113,22 @@ export function directInbox(
     answer: async () => {},
     clearButtons: async () => {},
   };
-  const routed: Pick<ChannelSession, "send" | "canReach"> = {
+  const routed: Pick<ChannelSession, "send" | "canReach" | "sendFile"> = {
     canReach: (to) => !failure() && !!route(to),
+    async sendFile(to, file, caption, chat) {
+      if (failure() || !input.allowed?.(to))
+        throw new Error("Direct recipient unavailable");
+      const reply = route(to, chat);
+      if (!reply?.file)
+        throw new ChannelSenderNotReachableError(
+          `${spec.name} cannot deliver this file.`,
+        );
+      try {
+        await reply.file(file, caption);
+      } catch {
+        throw new Error(`${spec.name} could not deliver the attachment.`);
+      }
+    },
     async send(to, text, buttons, chat) {
       if (failure() || buttons?.length || !input.allowed?.(to))
         throw new Error(`${spec.name} requires an allowed direct recipient.`);
@@ -113,5 +151,6 @@ export function directInbox(
       }
     },
   };
-  return { receive, session, routed };
+  if (platform === "line") delete routed.sendFile;
+  return { receive, session, routed, connect };
 }

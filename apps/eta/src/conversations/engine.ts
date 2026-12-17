@@ -1240,6 +1240,15 @@ export class Engine {
       path: input.path,
       base: here ? project.path : undefined,
     });
+    // The local attachment path prefixes the user-visible name with a storage UUID.
+    const original = this.#attachments.get(file.name.slice(0, 36));
+    if (
+      original?.conversationId === conversation.id &&
+      this.#attachments.pathOf(original) === input.path
+    ) {
+      file.name = original.name;
+      file.contentType = original.contentType;
+    }
     const caption = input.caption.trim();
     const saved = await this.#attachments.save(
       { conversationId: conversation.id },

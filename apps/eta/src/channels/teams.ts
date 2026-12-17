@@ -4,6 +4,7 @@ import { Buffer } from "node:buffer";
 import { createPublicKey, verify } from "node:crypto";
 import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { ChannelAuthError } from "./adapter";
+import { media } from "./direct-files";
 
 interface SigningKey {
   kid: string;
@@ -62,6 +63,48 @@ export async function teamsEndpoint(
     if (!keys.length) throw new Error("Missing Bot Connector keys");
     return keys;
   }
+  inbox.connect((_sender, id, route) => {
+    const path = route.endpoint!;
+    async function post(body: object) {
+      const reply = await input.http(path, {
+        method: "POST",
+        headers: {
+          Authorization: await authorize(),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          type: "message",
+          replyToId: route.thread,
+          ...body,
+        }),
+      });
+      if (reply.status === 401 || reply.status === 403)
+        throw new ChannelAuthError("Teams denied the bot permission to reply.");
+      if (reply.status < 200 || reply.status >= 300)
+        throw new Error("Teams reply failed");
+    }
+    return {
+      available: () => true,
+      send: (text) => post({ textFormat: "plain", text }),
+      async file(file, caption) {
+        if (!/^image\/(?:png|jpeg|gif)$/.test(file.contentType))
+          throw new Error("Teams OneDrive requires a file token");
+        await post({
+          textFormat: "plain",
+          text: caption,
+          attachments: [
+            {
+              name: file.name,
+              contentType: file.contentType,
+              contentUrl: `data:${file.contentType};base64,${Buffer.from(
+                file.bytes,
+              ).toString("base64")}`,
+            },
+          ],
+        });
+      },
+    };
+  });
   let keys = await discover();
   let refreshed = Date.now();
   return async (req: Request) => {
@@ -132,7 +175,7 @@ export async function teamsEndpoint(
       activity.id &&
       activity.from?.role !== "bot" &&
       DIRECT_PLATFORMS.teams.sender.test(sender) &&
-      typeof activity.text === "string"
+      (typeof activity.text === "string" || Array.isArray(activity.attachments))
     ) {
       const path = `${url.replace(
         /\/?$/,
@@ -140,35 +183,47 @@ export async function teamsEndpoint(
       )}v3/conversations/${encodeURIComponent(
         conversation.id,
       )}/activities/${encodeURIComponent(activity.id)}`;
+      const files = (activity.attachments ?? [])
+        .filter(
+          (a: { contentType: string }) =>
+            a.contentType?.startsWith("image/") ||
+            a.contentType ===
+              "application/vnd.microsoft.teams.file.download.info",
+        )
+        .map(
+          (a: {
+            contentType: string;
+            contentUrl: string;
+            name: string;
+            content?: { downloadUrl: string };
+          }) => {
+            if (a.contentType.startsWith("image/"))
+              return async (limit: number) => {
+                const auth = await authorize();
+                return media(
+                  input.http,
+                  /^(smba\.trafficmanager\.net|[\w-]+\.asm\.skype\.com)$/,
+                  () => a.contentUrl,
+                  a.name,
+                  a.contentType,
+                  () => auth,
+                )(limit);
+              };
+            return media(
+              input.http,
+              /^[\w-]+\.sharepoint\.com$/,
+              () => a.content!.downloadUrl,
+              a.name,
+            );
+          },
+        );
       inbox.receive(
         JSON.stringify([conversation.id, activity.id]),
         sender,
-        activity.text,
+        activity.text ?? "",
         activity.from.name,
-        {
-          available: () => true,
-          async send(text) {
-            const reply = await input.http(path, {
-              method: "POST",
-              headers: {
-                Authorization: await authorize(),
-                "content-type": "application/json",
-              },
-              body: JSON.stringify({
-                type: "message",
-                textFormat: "plain",
-                text,
-                replyToId: activity.id,
-              }),
-            });
-            if (reply.status === 401 || reply.status === 403)
-              throw new ChannelAuthError(
-                "Teams denied the bot permission to reply.",
-              );
-            if (reply.status < 200 || reply.status >= 300)
-              throw new Error("Teams reply failed");
-          },
-        },
+        { endpoint: path, thread: activity.id, room: conversation.id },
+        files,
       );
     }
     return new Response(null, { status: 200 });
