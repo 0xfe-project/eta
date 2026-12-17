@@ -12,7 +12,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import process from "node:process";
 
 export interface Identity {
   /** The primary's address, `http(s)://host:port`. */
@@ -22,11 +23,17 @@ export interface Identity {
 }
 
 /**
- * Where the daemon keeps its own things: inside the one root, in a directory of its own. There is
- * no flag and no environment variable — `$HOME` decides the root and this is where the daemon
- * sits in it, next to the host's files rather than in a tree of its own.
+ * Where the daemon keeps its own things: inside `ETA_DATA_DIR/daemon` when set, otherwise
+ * `$HOME/.eta/daemon`.
  */
-export const defaultDataDir = (): string => join(homedir(), ".eta", "daemon");
+export const defaultDataDir = (
+  env: Record<string, string | undefined> = process.env,
+): string => {
+  const envDir = env.ETA_DATA_DIR?.trim();
+  return envDir !== undefined && envDir !== ""
+    ? join(resolve(envDir), "daemon")
+    : join(homedir(), ".eta", "daemon");
+};
 
 /** Where it kept them while it had a tree of its own. Read only to refuse to start on it. */
 export const legacyDataDir = (): string => join(homedir(), ".eta-daemon");
