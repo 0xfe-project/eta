@@ -131,12 +131,21 @@ const V2_PRESET_TO_SHAPE: Record<string, ShapeId> = {
   onee: "onigiri",
 };
 
-function fnv1a(input: string): number {
+/**
+ * FNV-1a, finished with murmur3's `fmix32` so every character reaches the low bits a shape is
+ * picked from: without it, the shape of a seed depends only on the low four bits of each character.
+ */
+function hashSeed(input: string): number {
   let h = 2166136261;
   for (let i = 0; i < input.length; i++) {
     h ^= input.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
   return h >>> 0;
 }
 
@@ -169,7 +178,7 @@ export function decodeAvatarSeed(seed?: string | null): {
       return { shape: V2_PRESET_TO_SHAPE[parts[2]!] ?? DEFAULT_SHAPE, color };
     }
   }
-  const h = fnv1a(seed);
+  const h = hashSeed(seed);
   const shape = SHAPES[h % SHAPES.length]!.id;
   const color =
     RANDOM_COLORS[Math.floor(h / SHAPES.length) % RANDOM_COLORS.length]!.id;
