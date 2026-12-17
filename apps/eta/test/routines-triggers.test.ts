@@ -448,6 +448,7 @@ describe("triggerHub catalog, lifecycle, and error isolation", () => {
       "eta-events:task.status.changed",
       "file-watch:FILE_CHANGED",
       "rss:RSS_NEW_ITEM",
+      "watch:WATCH_CONDITION_MET",
       "web-monitor:WEB_CONTENT_CHANGED",
       "webhook:HTTP_POST",
     ]);
@@ -460,6 +461,10 @@ describe("triggerHub catalog, lifecycle, and error isolation", () => {
     });
     expect(catalog.providers).toContainEqual({
       provider: "rss",
+      status: "ready",
+    });
+    expect(catalog.providers).toContainEqual({
+      provider: "watch",
       status: "ready",
     });
     expect(catalog.providers).toContainEqual({
