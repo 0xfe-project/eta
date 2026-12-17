@@ -1,6 +1,8 @@
 /** Public plugin contracts. Runtime services and module loading belong to the host. */
 import type { CallFrame, StateSnapshot } from "@eta/client-wire-proto";
 
+export type * from "./channels";
+
 /** What a handler is given besides the call. */
 export interface OpContext {
   /** Send a frame to the client that called. */

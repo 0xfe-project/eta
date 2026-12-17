@@ -1,7 +1,7 @@
 export const channelsMessages = {
   channelsHint: [
-    "Direct messages to a Telegram, WeChat or Discord bot, written into a group or Captain's conversation",
-    "给 Telegram、微信或 Discord bot 的私聊，写进一个群或 Captain 主对话",
+    "Messages from your chat bots, written into a group or Captain's conversation",
+    "把聊天机器人收到的消息写进群或 Captain 主对话",
   ],
   channelsAdd: ["Add channel", "添加渠道"],
   channelsLoading: ["Loading chat channels", "正在读取即时通讯渠道"],
@@ -11,8 +11,8 @@ export const channelsMessages = {
   ],
   channelsEmptyTitle: ["No chat channels", "还没有即时通讯渠道"],
   channelsEmptyHint: [
-    "A channel lets the people on its allow list message a Telegram, WeChat or Discord bot and have the message written into a group or Captain's conversation.",
-    "渠道让白名单里的人给 Telegram、微信或 Discord bot 发私聊，消息会写进一个群或 Captain 主对话。",
+    "Connect a bot so messages from people on its allow list appear in a group or Captain's conversation.",
+    "连接聊天机器人，把白名单用户发来的消息写进群或 Captain 主对话。",
   ],
   channelTargetCaptain: ["Captain's conversation", "Captain 主对话"],
   channelRowTarget: ["Writes to {{target}}", "写入 {{target}}"],
@@ -41,10 +41,15 @@ export const channelsMessages = {
   channelStatusError: ["Error", "出错"],
   channelStatusConflict: ["Conflict", "冲突"],
   channelStatusTargetUnavailable: ["Target unavailable", "目标不可用"],
+  channelStatusPluginMissing: ["Plugin unavailable", "插件不可用"],
+  channelHintPluginMissing: [
+    "Install or enable this channel's plugin on the host to reconnect.",
+    "在 host 上安装或启用此渠道的插件，即可重新连接。",
+  ],
   channelStatusDisabled: ["Off", "已停用"],
   channelHintNeedsReauth: [
-    "Needs reauthorization: edit the channel and enter a new token.",
-    "需要重新授权：编辑渠道并更新 token。",
+    "Edit the channel and update its sign-in details to reconnect.",
+    "请编辑渠道并更新认证信息以重新连接。",
   ],
   channelHintConflict: [
     "Another program is using the same bot.",
@@ -62,6 +67,24 @@ export const channelsMessages = {
   channelPlatform: ["Platform", "平台"],
   channelName: ["Name", "名称"],
   channelNamePlaceholder: ["For example: My Telegram", "例如：我的 Telegram"],
+  channelNamePlaceholderPlugin: ["For example: Team bot", "例如：团队机器人"],
+  channelConfigHint: [
+    "Required. Saved on the host and never shown here again.",
+    "必填。保存在 host 上，之后不会在此显示。",
+  ],
+  channelConfigKeep: [
+    "Leave blank to keep the saved value.",
+    "留空表示保留已保存的值。",
+  ],
+  channelSendersHintPlugin: [
+    "Add senders by their stable platform ID, not their display name.",
+    "请填写发送者在平台上的固定 ID，而不是显示名。",
+  ],
+  channelSenderPlaceholderPlugin: ["Sender ID", "发送者 ID"],
+  channelSenderInvalidPlugin: [
+    "A sender ID cannot contain spaces or control characters.",
+    "发送者 ID 不能包含空格或控制字符。",
+  ],
   channelToken: ["Bot token", "Bot token"],
   channelTokenHint: [
     "From @BotFather. It is sealed on the host and never shown again.",
@@ -243,6 +266,11 @@ export const channelsMessages = {
   channelGuildsHint: [
     "Also answers when an allowed sender @-mentions the bot in a server channel. Turn on Message Content Intent for the bot in the Discord Developer Portal first: without it Discord disconnects the bot, direct messages included. The reply goes to the channel and everyone there sees it, so use this only in a private server.",
     "允许名单里的人在服务器频道里 @ 机器人时，机器人也会回答。需要先在 Discord 开发者后台为机器人打开 Message Content Intent，否则 Discord 会断开机器人的连接，私信也一并不能用。回复会发在频道里，频道里所有人都看得到，只建议用在私人服务器。",
+  ],
+  channelGuildsPlugin: ["Answer in group chats", "在群聊里回答"],
+  channelGuildsHintPlugin: [
+    "Replies in a group chat are visible to everyone there, not just the allowed sender.",
+    "群聊中的回复对群内所有人可见，不仅限于白名单发送者。",
   ],
   channelEnableNow: ["Enable now", "立即启用"],
   channelEnableNeedsSenders: [

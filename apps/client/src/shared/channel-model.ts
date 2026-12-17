@@ -2,6 +2,7 @@ import type {
   ChannelArgs,
   ChannelLanguage,
   ChannelPlatform,
+  ChannelPlatformDescriptor,
   ChannelStatus,
   ChannelTarget,
   ChannelTargetInput,
@@ -10,57 +11,91 @@ import type {
   WeixinLoginFailure,
   WeixinLoginView,
 } from "@eta/client-contracts";
-import type { uiText } from "../i18n";
+import { CHANNEL_PLATFORMS } from "@eta/client-contracts";
 import { WireError } from "@eta/client-contracts/wire";
+import { uiText } from "../i18n";
+import { clientMessages } from "../i18n/messages";
+import { useHost } from "../services/host";
 import { problemText } from "../services/problem-text";
 
 type MessageKey = Parameters<typeof uiText>[0];
 
-/** The platforms a channel can be on, in the order the form offers them. */
-export const platforms: ChannelPlatform[] = ["telegram", "weixin", "discord"];
+type Builtin = (typeof CHANNEL_PLATFORMS)[number];
 
-/** What each platform is called. */
-export const platformLabel = {
+const builtinLabel = {
   telegram: "channelPlatformTelegram",
   weixin: "channelPlatformWeixin",
   discord: "channelPlatformDiscord",
-} as const satisfies Record<ChannelPlatform, MessageKey>;
+} as const satisfies Record<Builtin, MessageKey>;
+
+/** Hosts predating the catalog support only the three original platforms. */
+const legacyPlatforms: ChannelPlatformDescriptor[] = CHANNEL_PLATFORMS.map(
+  (id) => ({
+    id,
+    label: clientMessages[builtinLabel[id]][0],
+    guilds: id === "discord",
+  }),
+);
+
+export function useChannelPlatforms() {
+  const host = useHost();
+  return (): readonly ChannelPlatformDescriptor[] =>
+    host.section<ChannelPlatformDescriptor[]>("channels", "platforms") ??
+    legacyPlatforms;
+}
+
+export function isBuiltinPlatform(id: string): id is Builtin {
+  return Object.hasOwn(builtinLabel, id);
+}
+
+export function platformName(
+  id: string,
+  descriptor?: ChannelPlatformDescriptor,
+): string {
+  return isBuiltinPlatform(id)
+    ? uiText(builtinLabel[id])
+    : (descriptor?.label ?? id);
+}
 
 /** The words of the form that depend on the platform. */
-export const platformText = {
+const words = {
   namePlaceholder: {
     telegram: "channelNamePlaceholder",
     weixin: "channelNamePlaceholderWeixin",
     discord: "channelNamePlaceholderDiscord",
+    plugin: "channelNamePlaceholderPlugin",
   },
   tokenHint: {
     telegram: "channelTokenHint",
     weixin: "channelTokenHintWeixin",
     discord: "channelTokenHintDiscord",
+    plugin: "channelConfigHint",
   },
   sendersHint: {
     telegram: "channelSendersHint",
     weixin: "channelSendersHintWeixin",
     discord: "channelSendersHintDiscord",
+    plugin: "channelSendersHintPlugin",
   },
   senderPlaceholder: {
     telegram: "channelSenderPlaceholder",
     weixin: "channelSenderPlaceholderWeixin",
     discord: "channelSenderPlaceholderDiscord",
+    plugin: "channelSenderPlaceholderPlugin",
   },
-} as const satisfies Record<string, Record<ChannelPlatform, MessageKey>>;
+} as const satisfies Record<string, Record<Builtin | "plugin", MessageKey>>;
 
-/** What the host calls a platform in the name of the group it makes: the same in every language. */
-export const groupPrefix = {
-  telegram: "Telegram",
-  weixin: "WeChat",
-  discord: "Discord",
-} as const satisfies Record<ChannelPlatform, string>;
+export function platformText(
+  key: keyof typeof words,
+  id: ChannelPlatform,
+): MessageKey {
+  return words[key][isBuiltinPlatform(id) ? id : "plugin"];
+}
 
 /** The gateway a WeChat channel starts with: where the QR login hands out tokens. */
 export const DEFAULT_WEIXIN_BASE_URL = "https://ilinkai.weixin.qq.com";
 
-/** The label of each status: all seven the host can report. */
+/** The label of each status the host can report. */
 export const statusLabel = {
   connecting: "channelStatusConnecting",
   connected: "channelStatusConnected",
@@ -68,6 +103,7 @@ export const statusLabel = {
   error: "channelStatusError",
   conflict: "channelStatusConflict",
   target_unavailable: "channelStatusTargetUnavailable",
+  plugin_missing: "channelStatusPluginMissing",
   disabled: "channelStatusDisabled",
 } as const satisfies Record<ChannelStatus, MessageKey>;
 
@@ -76,6 +112,7 @@ const statusHint = {
   needs_reauth: "channelHintNeedsReauth",
   conflict: "channelHintConflict",
   target_unavailable: "channelHintTargetUnavailable",
+  plugin_missing: "channelHintPluginMissing",
 } as const satisfies Partial<Record<ChannelStatus, MessageKey>>;
 
 export function hintFor(status: ChannelStatus): MessageKey | undefined {
@@ -91,6 +128,7 @@ export function needsAttention(channel: ChannelView): boolean {
     (channel.status === "needs_reauth" ||
       channel.status === "error" ||
       channel.status === "conflict" ||
+      channel.status === "plugin_missing" ||
       channel.status === "target_unavailable")
   );
 }
@@ -114,6 +152,7 @@ export function statusTone(
     case "connected":
       return "green";
     case "conflict":
+    case "plugin_missing":
     case "target_unavailable":
       return "warning";
     case "needs_reauth":
@@ -212,23 +251,30 @@ const senderFormat = {
     problem: "channelSenderInvalidWeixin",
   },
   discord: { format: /^\d{17,20}$/, problem: "channelSenderInvalidDiscord" },
-} as const satisfies Record<
-  ChannelPlatform,
-  { format: RegExp; problem: MessageKey }
->;
+} as const satisfies Record<Builtin, { format: RegExp; problem: MessageKey }>;
 
 /**
- * A Telegram user id is a number, a Discord user id a number of 17 to 20 digits, a WeChat user id ends in `@im.wechat`. Several can be pasted at
- * once, split by commas, spaces or lines; one that is not an id refuses them all, and one already
- * on the list is not added twice.
+ * Built-ins accept pasted lists. For plugins, each line is one opaque platform ID;
+ * only the host's adapter can check its platform-specific format.
  */
 export function addSenders(
   senders: readonly string[],
   input: string,
   platform: ChannelPlatform = "telegram",
 ): { senders: string[]; problem?: MessageKey } {
-  const ids = input.split(/[\s,;，；]+/).filter((item) => item !== "");
-  const { format, problem } = senderFormat[platform];
+  const builtin = isBuiltinPlatform(platform);
+  const ids = builtin
+    ? input.split(/[\s,;，；]+/).filter(Boolean)
+    : input
+        .split(/\r?\n/)
+        .map((id) => id.trim())
+        .filter(Boolean);
+  const { format, problem } = builtin
+    ? senderFormat[platform]
+    : {
+        format: /^[^\s\p{Cc}]+$/u,
+        problem: "channelSenderInvalidPlugin" as const,
+      };
   if (ids.some((id) => !format.test(id)))
     return { senders: [...senders], problem };
   return { senders: [...new Set([...senders, ...ids])] };
@@ -257,9 +303,9 @@ function namesOf(
   senders: readonly string[],
   names: Readonly<Record<string, string>>,
 ): Record<string, string> {
-  const kept: Record<string, string> = {};
+  const kept: Record<string, string> = Object.create(null);
   for (const id of senders) {
-    const name = names[id]?.trim();
+    const name = Object.hasOwn(names, id) ? names[id]?.trim() : undefined;
     if (name) kept[id] = name;
   }
   return kept;
@@ -275,22 +321,7 @@ function sameNames(
   );
 }
 
-export interface AddForm {
-  /** Absent is Telegram. */
-  platform?: ChannelPlatform | undefined;
-  /** The gateway address, for WeChat only; empty is the default. */
-  baseUrl?: string | undefined;
-  name: string;
-  token: string;
-  senders: readonly string[];
-  /** The names typed for some of `senders`, by id. */
-  senderNames?: Readonly<Record<string, string>> | undefined;
-  target: TargetChoice;
-  language: ChannelLanguage;
-  /** Absent is off. */
-  mirror?: boolean | undefined;
-  /** Discord only; absent is off. */
-  guilds?: boolean | undefined;
+interface AddForm extends EditForm {
   enabled: boolean;
 }
 
@@ -301,7 +332,11 @@ export function addProblem(form: AddForm): MessageKey | undefined {
 export function addReady(form: AddForm): boolean {
   return (
     form.name.trim() !== "" &&
-    form.token.trim() !== "" &&
+    (form.platform.fields === undefined
+      ? form.token.trim() !== ""
+      : form.platform.fields.every(
+          ({ key }) => configValue(form.config, key).trim() !== "",
+        )) &&
     addProblem(form) === undefined &&
     (!form.enabled || canEnable(form.senders))
   );
@@ -309,25 +344,29 @@ export function addReady(form: AddForm): boolean {
 
 export function addArgs(form: AddForm): ChannelArgs["add"] {
   const target = targetInput(form.target);
-  const platform = form.platform ?? "telegram";
-  const baseUrl = platform === "weixin" ? form.baseUrl?.trim() : undefined;
+  const { platform } = form;
+  const baseUrl = platform.id === "weixin" ? form.baseUrl?.trim() : undefined;
   const senderNames = namesOf(form.senders, form.senderNames ?? {});
   return {
-    platform,
+    platform: platform.id,
     name: form.name.trim(),
-    token: form.token.trim(),
+    ...(platform.fields
+      ? { config: configPatch(platform.fields, form.config) }
+      : { token: form.token.trim() }),
     allowedSenders: [...form.senders],
     ...(Object.keys(senderNames).length > 0 ? { senderNames } : {}),
     ...(baseUrl ? { baseUrl } : {}),
     ...(target ? { target } : {}),
     language: form.language,
     ...(form.mirror ? { mirror: true } : {}),
-    ...(platform === "discord" && form.guilds ? { guilds: true } : {}),
+    ...(platform.guilds && form.guilds ? { guilds: true } : {}),
     enabled: form.enabled,
   };
 }
 
-export interface EditForm {
+interface EditForm {
+  platform: ChannelPlatformDescriptor;
+  config?: Readonly<Record<string, string>>;
   name: string;
   /** The gateway address, for WeChat only; empty keeps the saved one. */
   baseUrl?: string | undefined;
@@ -340,6 +379,22 @@ export interface EditForm {
   language: ChannelLanguage;
   mirror?: boolean | undefined;
   guilds?: boolean | undefined;
+}
+
+export function configValue(values: EditForm["config"], key: string): string {
+  return values && Object.hasOwn(values, key) ? values[key]! : "";
+}
+
+function configPatch(
+  fields: NonNullable<ChannelPlatformDescriptor["fields"]>,
+  values: EditForm["config"],
+) {
+  const patch: Record<string, string> = Object.create(null);
+  for (const { key } of fields) {
+    const value = configValue(values, key);
+    if (value.trim() !== "") patch[key] = value;
+  }
+  return patch;
 }
 
 export function editProblem(
@@ -357,7 +412,9 @@ export function updateArgs(
   form: EditForm,
 ): ChannelArgs["update"] | undefined {
   const name = form.name.trim();
-  const token = form.token.trim();
+  const fields = form.platform.fields;
+  const config = fields && configPatch(fields, form.config);
+  const token = fields ? "" : form.token.trim();
   const target = targetInput(form.target);
   const baseUrl =
     channel.platform === "weixin" ? form.baseUrl?.trim() : undefined;
@@ -371,7 +428,9 @@ export function updateArgs(
     ...(name !== "" && name !== channel.name ? { name } : {}),
     ...(baseUrl && baseUrl !== channel.baseUrl ? { baseUrl } : {}),
     ...(token !== "" ? { token } : {}),
-    ...(form.senders.join(",") !== channel.allowedSenders.join(",")
+    ...(config && Object.keys(config).length > 0 ? { config } : {}),
+    ...(form.senders.length !== channel.allowedSenders.length ||
+    form.senders.some((id, index) => id !== channel.allowedSenders[index])
       ? { allowedSenders: [...form.senders] }
       : {}),
     ...(names && !sameNames(names, saved) ? { senderNames: names } : {}),
@@ -380,7 +439,7 @@ export function updateArgs(
     ...(form.mirror !== undefined && form.mirror !== channel.mirror
       ? { mirror: form.mirror }
       : {}),
-    ...(channel.platform === "discord" &&
+    ...(form.platform.guilds &&
     form.guilds !== undefined &&
     form.guilds !== channel.guilds
       ? { guilds: form.guilds }

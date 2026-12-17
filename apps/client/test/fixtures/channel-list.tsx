@@ -1,5 +1,5 @@
 import type { ChannelView } from "@eta/client-contracts";
-import { mount, UrlScheme, View } from "nsh";
+import { mount, signal, Text, UrlScheme, View } from "nsh";
 import { ChannelSettings } from "../../src/pages/settings/channels/channel-list";
 import { createHost, Host } from "../../src/services/host";
 
@@ -35,6 +35,7 @@ const channel = (patch: Partial<ChannelView>): ChannelView => ({
 function Fixture() {
   const host = createHost();
   const scenario = UrlScheme.url()?.split("/").at(-1) ?? "unreachable";
+  const action = signal("");
   const wechat =
     scenario === "twins"
       ? channel({
@@ -52,13 +53,31 @@ function Fixture() {
     allowedSenders: ["42"],
     senderNames: {},
   });
+  const missing = channel({
+    name: "Office bot",
+    platform: "sample.office",
+    status: "plugin_missing",
+    allowedSenders: ["user-x"],
+    senderNames: {},
+  });
+  if (scenario === "missing")
+    Object.assign(host, {
+      call: async (_target: string, op: string, args: unknown) => {
+        action.set(`${op} ${JSON.stringify(args)}`);
+        return {};
+      },
+    });
   host.state.update((s) => ({
     ...s,
     status: "open",
+    ops: ["channels.setEnabled", "channels.update", "channels.remove"],
     targets: {
       ...s.targets,
       channels: {
-        sections: { list: [wechat, bot] },
+        sections:
+          scenario === "missing"
+            ? { list: [missing], platforms: [] }
+            : { list: [wechat, bot] },
         revisions: {},
         version: 0,
       },
@@ -75,6 +94,7 @@ function Fixture() {
           onAddClose={noop}
           onNetwork={noop}
         />
+        <Text>{action()}</Text>
       </View>
     </Host.Provider>
   );

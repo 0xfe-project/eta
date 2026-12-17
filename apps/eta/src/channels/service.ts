@@ -53,24 +53,26 @@ import type {
   ChannelLanguage,
   ChannelMessageMark,
   ChannelPlatform,
+  ChannelPlatformDescriptor,
   ChannelTargetInput,
   ChannelView,
   PrivateNetworkConfig,
 } from "@eta/client-contracts";
-import type { PrivateNetworkAccess } from "@searxng-js/sex-egress";
 import type {
-  ChannelAdapter,
+  ChannelAdapterRegistration,
   ChannelCallback,
   ChannelCommand,
-  ChannelContextTokens,
   ChannelFile,
   ChannelHttp,
   ChannelMessage,
   ChannelPoll,
-  ChannelSession,
-} from "./adapter";
+  ChannelPluginSession as ReaderSession,
+} from "@eta/plugin-sdk";
+import type { PrivateNetworkAccess } from "@searxng-js/sex-egress";
+import type { ChannelAdapter, ChannelContextTokens } from "./adapter";
 import type { ChannelDecisions, Prompt, PromptIn } from "./decisions";
 import type { GroupMember } from "./members";
+import type { RegisteredAdapter } from "./registered-adapter";
 import type { ChannelRecord, ChannelStore, StoredTarget } from "./store";
 import { Buffer } from "node:buffer";
 import { AppError, safeFetch } from "@searxng-js/sex-egress";
@@ -80,11 +82,13 @@ import {
   ChannelConflictError,
   ChannelFileUnavailableError,
   ChannelRateLimitedError,
+  ChannelRouteDeniedError,
   ChannelSenderNotReachableError,
   ChannelTimeoutError,
 } from "./adapter";
 import { memberCommands } from "./members";
 import { phrase } from "./phrases";
+import { credential, pluginAdapter, pluginError } from "./registered-adapter";
 import { WeixinLogin } from "./weixin-login";
 
 const DEFAULT_TIMEOUT_MS = 45_000;
@@ -114,6 +118,9 @@ const USER_AGENT = "eta (+https://github.com/0xfe-project/eta)";
 const MAX_TOAST = 200;
 /** The longest description a command in a platform's menu has (Telegram: 256). */
 const MAX_COMMAND_DESCRIPTION = 256;
+
+/** HTTP path prefix for inbound channel webhooks (`/webhooks/channels/:channelId`). */
+export const CHANNEL_WEBHOOK_PREFIX = "/webhooks/channels/";
 
 /**
  * The bot's command menu. `/start`, which a platform sends when a person first opens the bot, answers like `/help`.
@@ -205,10 +212,24 @@ type Standing =
   | "conflict"
   | "target_unavailable";
 
+interface Destination {
+  channelId: string;
+  senderId: string;
+  chat?: string | undefined;
+}
+
+interface Audience {
+  reader: Reader;
+  record: ChannelRecord;
+  session: ReaderSession;
+  to: Destination;
+}
+
 interface Reader {
   id: string;
+  adapter: RegisteredAdapter;
   abort: AbortController;
-  session: ChannelSession | undefined;
+  session: ReaderSession | undefined;
   standing: Standing;
   error: string | null;
   failures: number;
@@ -237,10 +258,22 @@ export type ChannelFileOutcome =
   | { sent: true; via: string }
   | { sent: false; failed: boolean; reason: string };
 
+interface ReplyOrigin {
+  to: Destination;
+  outcome: ChannelFileOutcome;
+}
+
+type NotSent = Extract<ChannelFileOutcome, { sent: false }>;
+const skipped = (reason: string): NotSent => ({
+  sent: false,
+  failed: false,
+  reason,
+});
+
 export class ChannelService {
   readonly #options: ChannelServiceOptions;
   readonly #store: ChannelStore;
-  readonly #adapters: ReadonlyMap<string, ChannelAdapter>;
+  readonly #adapters: Map<string, RegisteredAdapter>;
   readonly #now: () => number;
   readonly #timed: boolean;
   readonly #readers = new Map<string, Reader>();
@@ -269,9 +302,12 @@ export class ChannelService {
   constructor(options: ChannelServiceOptions) {
     this.#options = options;
     this.#store = options.store;
-    this.#adapters = new Map(
-      options.adapters.map((adapter) => [adapter.platform, adapter]),
-    );
+    this.#adapters = new Map();
+    for (const adapter of options.adapters) {
+      if (this.#adapters.has(adapter.platform))
+        throw new Error(`Duplicate channel platform: ${adapter.platform}`);
+      this.#adapters.set(adapter.platform, adapter);
+    }
     this.#now = options.now ?? Date.now;
     this.#timed = options.timer ?? true;
     this.weixinLogin = new WeixinLogin({
@@ -282,6 +318,31 @@ export class ChannelService {
   }
 
   /* ---------------------------------------------------------------- views */
+
+  platforms(): ChannelPlatformDescriptor[] {
+    return Array.from(this.#adapters.values(), (adapter) => ({
+      id: adapter.platform,
+      label: adapter.name,
+      guilds: adapter.guilds === true,
+      ...(adapter.fields === undefined ? {} : { fields: adapter.fields }),
+    }));
+  }
+
+  register(registration: ChannelAdapterRegistration): () => void {
+    const adapter = pluginAdapter(registration);
+    const id = adapter.platform;
+    if (this.#adapters.has(id))
+      throw new Error(`Duplicate channel platform: ${id}`);
+    this.#adapters.set(id, adapter);
+    this.#sync();
+    this.#options.changed();
+    return () => {
+      if (this.#adapters.get(id) !== adapter) return;
+      this.#adapters.delete(id);
+      this.#sync();
+      this.#options.changed();
+    };
+  }
 
   list(): ChannelView[] {
     return this.#store.list().map((record) => this.#view(record));
@@ -320,7 +381,11 @@ export class ChannelService {
       guilds: record.guilds,
       enabled: record.enabled,
       tokenSet: true,
-      status: !record.enabled ? "disabled" : (reader?.standing ?? "connecting"),
+      status: !record.enabled
+        ? "disabled"
+        : !this.#adapters.has(record.platform)
+          ? "plugin_missing"
+          : (reader?.standing ?? "connecting"),
       lastMessageAt: record.lastMessageAt,
       lastError: record.enabled
         ? (reader?.error ?? reader?.sendError ?? reader?.menuNote ?? null)
@@ -350,7 +415,8 @@ export class ChannelService {
   async add(input: {
     platform: string;
     name: string;
-    token: string;
+    token?: string | undefined;
+    config?: Readonly<Record<string, string>> | undefined;
     allowedSenders: readonly string[];
     senderNames?: Readonly<Record<string, string>> | undefined;
     target: ChannelTargetInput | undefined;
@@ -366,7 +432,7 @@ export class ChannelService {
     if (input.enabled && allowedSenders.length === 0)
       throw new Error("Add at least one sender before enabling the channel");
     const name = this.#name(input.name);
-    const token = adapter.parseToken(input.token);
+    const token = credential(adapter, input.token, input.config);
     const baseUrl = this.#baseUrl(adapter, input.baseUrl);
     const guilds = this.#guilds(adapter, input.guilds);
     const given =
@@ -381,7 +447,7 @@ export class ChannelService {
       }),
     };
     const record = this.#store.create({
-      platform: adapter.platform as ChannelPlatform,
+      platform: adapter.platform,
       name,
       token,
       allowedSenders,
@@ -403,6 +469,7 @@ export class ChannelService {
     patch: {
       name?: string | undefined;
       token?: string | undefined;
+      config?: Readonly<Record<string, string>> | undefined;
       allowedSenders?: readonly string[] | undefined;
       senderNames?: Readonly<Record<string, string>> | undefined;
       target?: ChannelTargetInput | undefined;
@@ -430,8 +497,6 @@ export class ChannelService {
             allowedSenders ?? current.allowedSenders,
             patch.senderNames ?? current.senderNames,
           );
-    const token =
-      patch.token === undefined ? undefined : adapter.parseToken(patch.token);
     const target =
       patch.target === undefined
         ? undefined
@@ -444,6 +509,15 @@ export class ChannelService {
     // An address it already has is not a change, so it does not start the reader over.
     const baseUrl = given === current.baseUrl ? undefined : given;
     const guilds = this.#guilds(adapter, patch.guilds);
+    const previous =
+      patch.config !== undefined && adapter.fields !== undefined
+        ? this.#store.token(id)
+        : undefined;
+    const next =
+      patch.token === undefined && patch.config === undefined
+        ? undefined
+        : credential(adapter, patch.token, patch.config, previous);
+    const token = next === previous ? undefined : next;
     const record = this.#store.update(id, {
       ...(patch.name === undefined ? {} : { name: this.#name(patch.name) }),
       ...(token === undefined ? {} : { token }),
@@ -460,16 +534,13 @@ export class ChannelService {
       this.#drop(id);
       this.#forgetAvatars(id);
     }
-    // A new target has other members, a new language other words, and the server channels are asked
-    // for (the intents, the command contexts) when the reader connects: it connects again.
+    // Menu, target and server-channel changes take effect on a fresh reader, even during a poll.
     else if (
       target !== undefined ||
       (language !== undefined && language !== current.language) ||
       (guilds !== undefined && guilds !== current.guilds)
-    ) {
-      const reader = this.#readers.get(id);
-      if (reader !== undefined) this.#release(reader);
-    }
+    )
+      this.#drop(id);
     this.#sync();
     this.#options.changed();
     return this.#view(record);
@@ -507,7 +578,8 @@ export class ChannelService {
     senderId: string,
   ): Promise<{ image: string | null; name: string | null }> {
     const record = this.#existing(channelId);
-    const adapter = this.#adapter(record.platform);
+    const adapter = this.#adapters.get(record.platform);
+    if (adapter === undefined) return { image: null, name: null };
     // The form asks about a sender it has just typed, before the list is saved.
     adapter.parseSender(senderId);
     if (adapter.avatar === undefined && adapter.displayName === undefined)
@@ -574,7 +646,7 @@ export class ChannelService {
       if (key.startsWith(`${channelId}\n`)) this.#avatars.delete(key);
   }
 
-  #adapter(platform: string): ChannelAdapter {
+  #adapter(platform: string): RegisteredAdapter {
     const adapter = this.#adapters.get(platform);
     if (adapter === undefined) throw new Error(`unknown platform: ${platform}`);
     return adapter;
@@ -610,7 +682,7 @@ export class ChannelService {
 
   /** `baseUrl` from untrusted JSON: the address as the platform wants it; a platform with no address refuses one. */
   #baseUrl(
-    adapter: ChannelAdapter,
+    adapter: RegisteredAdapter,
     raw: string | undefined,
   ): string | undefined {
     if (adapter.parseBaseUrl === undefined) {
@@ -623,7 +695,7 @@ export class ChannelService {
 
   /** `guilds` from untrusted JSON: a platform that has no server channels refuses it being turned on. */
   #guilds(
-    adapter: ChannelAdapter,
+    adapter: RegisteredAdapter,
     raw: boolean | undefined,
   ): boolean | undefined {
     if (raw === true && adapter.guilds !== true)
@@ -639,7 +711,7 @@ export class ChannelService {
     return name;
   }
 
-  #senders(adapter: ChannelAdapter, raw: readonly string[]): string[] {
+  #senders(adapter: RegisteredAdapter, raw: readonly string[]): string[] {
     const senders = [
       ...new Set(raw.map((sender) => adapter.parseSender(sender))),
     ];
@@ -656,7 +728,7 @@ export class ChannelService {
     allowed: readonly string[],
     raw: Readonly<Record<string, string>> | undefined,
   ): Record<string, string> {
-    const names: Record<string, string> = {};
+    const names: Record<string, string> = Object.create(null);
     for (const [id, given] of Object.entries(raw ?? {})) {
       if (!allowed.includes(id)) continue;
       const name = given.trim();
@@ -818,16 +890,68 @@ export class ChannelService {
     );
   }
 
+  /**
+   * Route an inbound HTTP webhook request (`/webhooks/channels/:channelId`) to the active
+   * channel session's optional `webhook` hook. Returns `undefined` for unrelated paths.
+   */
+  async route(request: Request): Promise<Response | undefined> {
+    const pathname = new URL(request.url).pathname;
+    if (!pathname.startsWith(CHANNEL_WEBHOOK_PREFIX)) return undefined;
+    const rawId = pathname.slice(CHANNEL_WEBHOOK_PREFIX.length);
+    if (rawId === "" || rawId.includes("/"))
+      return new Response("Not found", {
+        status: 404,
+        headers: { "cache-control": "no-store" },
+      });
+    let channelId: string;
+    try {
+      channelId = decodeURIComponent(rawId);
+    } catch {
+      return new Response("Bad request", {
+        status: 400,
+        headers: { "cache-control": "no-store" },
+      });
+    }
+    const reader = this.#readers.get(channelId);
+    const handler = reader?.session?.webhook;
+    if (handler === undefined)
+      return new Response("Channel webhook not active", {
+        status: 404,
+        headers: { "cache-control": "no-store" },
+      });
+    try {
+      const response = await handler(request);
+      if (!(response instanceof Response))
+        return new Response("Invalid webhook response", {
+          status: 502,
+          headers: { "cache-control": "no-store" },
+        });
+      return response;
+    } catch (error) {
+      const token = this.#store.token(channelId);
+      const message = error instanceof Error ? error.message : String(error);
+      this.#options.warn(
+        `[eta] channel ${channelId} webhook: ${token === undefined ? message : scrub(message, token)}`,
+      );
+      return new Response("Webhook handler failed", {
+        status: 502,
+        headers: { "cache-control": "no-store" },
+      });
+    }
+  }
+
   /** A reader for each enabled channel, and none for the others. */
   #sync(): void {
     if (!this.#started) return;
     const enabled = new Set<string>();
     for (const record of this.#store.list()) {
-      if (!record.enabled) continue;
+      const adapter = this.#adapters.get(record.platform);
+      if (!record.enabled || adapter === undefined) continue;
       enabled.add(record.id);
       if (this.#readers.has(record.id)) continue;
       const reader: Reader = {
         id: record.id,
+        adapter,
         abort: new AbortController(),
         session: undefined,
         standing: "connecting",
@@ -848,17 +972,18 @@ export class ChannelService {
 
   #drop(id: string): void {
     const reader = this.#readers.get(id);
+    this.#readers.delete(id);
     if (reader !== undefined) {
       reader.abort.abort();
       this.#release(reader);
     }
-    this.#readers.delete(id);
   }
 
   /** Forget a reader's session, and let go of what it holds open: the next step connects again. */
   #release(reader: Reader): void {
-    reader.session?.close?.();
+    const session = reader.session;
     reader.session = undefined;
+    session?.close?.();
   }
 
   async #run(reader: Reader): Promise<void> {
@@ -894,32 +1019,40 @@ export class ChannelService {
           "The saved token cannot be read on this host; enter it again",
         );
       if (reader.session === undefined) {
-        const session = await this.#adapter(record.platform).open({
+        const adapter = reader.adapter;
+        const session = await adapter.open({
           token,
           baseUrl: record.baseUrl ?? undefined,
           guilds: record.guilds,
           cursor: record.cursor,
-          contextTokens: this.#contextTokens(reader.id, token),
+          signal: reader.abort.signal,
+          contextTokens:
+            adapter.fields === undefined
+              ? this.#contextTokens(reader.id, token)
+              : undefined,
           http: this.#httpFor(reader),
           warn: (message) =>
             this.#options.warn(
               `[eta] channel ${reader.id}: ${scrub(message, token)}`,
             ),
         });
-        const adapter = this.#adapter(record.platform);
-        const { commands, left } = this.#menuOf(record, adapter.maxCommands);
-        try {
-          await session.setCommands(commands);
-        } catch (error) {
-          // The session is not kept, so what it holds open (a connection) is let go now.
+        if (reader.abort.signal.aborted) {
           session.close?.();
-          throw error;
+          return;
         }
-        reader.menuNote =
-          left === 0
-            ? null
-            : `The command menu holds ${adapter.maxCommands} commands: ${left} group member(s) have none`;
         reader.session = session;
+        if (
+          adapter.commandMenu !== false &&
+          session.setCommands !== undefined
+        ) {
+          const { commands, left } = this.#menuOf(record, adapter);
+          await session.setCommands(commands);
+          if (reader.abort.signal.aborted) return;
+          reader.menuNote =
+            left === 0
+              ? null
+              : `The command menu holds ${adapter.maxCommands} commands: ${left} group member(s) have none`;
+        }
       }
       let cursor = record.cursor;
       if (cursor === null) {
@@ -929,14 +1062,8 @@ export class ChannelService {
       }
       const poll = await reader.session.poll(cursor);
       if (reader.abort.signal.aborted) return;
-      await this.#receive(
-        reader,
-        reader.session,
-        record.platform,
-        poll,
-        outcome,
-      );
-      this.#settle(reader, "connected", null);
+      await this.#receive(reader, reader.session, poll, outcome);
+      if (!reader.abort.signal.aborted) this.#settle(reader, "connected", null);
     } catch (error) {
       if (reader.abort.signal.aborted) return;
       this.#fail(reader, error, token);
@@ -968,8 +1095,7 @@ export class ChannelService {
   /** Writes what a poll returned; `outcome.touched` says a message was written or dropped. */
   async #receive(
     reader: Reader,
-    session: ChannelSession,
-    platform: ChannelPlatform,
+    session: ReaderSession,
     poll: ChannelPoll,
     outcome: { touched: boolean },
   ): Promise<void> {
@@ -979,29 +1105,50 @@ export class ChannelService {
       const record = this.#store.get(reader.id);
       if (record === undefined || !record.enabled) return;
       outcome.touched = true;
-      if (!record.allowedSenders.includes(message.senderId)) {
+      if (
+        !record.allowedSenders.includes(message.senderId) ||
+        (message.chat !== undefined && !record.guilds)
+      ) {
         this.#store.recordDropped(reader.id, message.cursor);
         continue;
       }
       if (message.kind === "callback") {
-        await this.#pressed(reader, session, record, message);
-        this.#store.setCursor(reader.id, message.cursor);
+        if (reader.adapter.buttons !== false)
+          await this.#pressed(reader, session, record, message);
+        if (!reader.abort.signal.aborted)
+          this.#store.setCursor(reader.id, message.cursor);
         continue;
       }
       // A menu command the platform wants answered: only a sender let in is, in the channel's language.
       const commandId = message.callbackId;
-      if (commandId !== undefined)
+      if (commandId !== undefined && session.answer !== undefined)
         await this.#safely(reader, "acknowledging a command", () =>
-          session.answer(commandId, phrase(record.language, "commandSeen")),
+          session.answer!(
+            commandId,
+            phrase(record.language, "commandSeen"),
+            () =>
+              this.#canRespond(
+                reader,
+                session,
+                record.target,
+                message.senderId,
+                message.chat,
+              ),
+          ),
         );
       if (message.command !== undefined) {
         await this.#command(reader, session, record, message);
-        this.#store.setCursor(reader.id, message.cursor);
+        if (!reader.abort.signal.aborted)
+          this.#store.setCursor(reader.id, message.cursor);
         continue;
       }
       const conversationId = await this.#conversationOf(record.target);
+      if (reader.abort.signal.aborted) return;
       // Only now, with the sender let in and the target open, is anything downloaded.
-      const { images, notes } = await fetchImages(message);
+      const { images, notes } = await fetchImages(
+        message,
+        reader.adapter.fields !== undefined,
+      );
       if (reader.abort.signal.aborted) return;
       await this.#write(reader, record, message, conversationId, {
         text: [...notes, message.text].filter((line) => line !== "").join("\n"),
@@ -1021,9 +1168,11 @@ export class ChannelService {
     conversationId: string,
     input: { text: string; images: ChannelFile[]; mentions: readonly string[] },
   ): Promise<void> {
+    if (reader.abort.signal.aborted) return;
     // The name the user gave comes before the one the platform reports.
-    const senderName =
-      record.senderNames[message.senderId] ?? message.senderName;
+    const senderName = Object.hasOwn(record.senderNames, message.senderId)
+      ? record.senderNames[message.senderId]!
+      : message.senderName;
     // With no name but the id (WeChat's default, or a Telegram sender with no name) the id is written bare.
     const sender =
       senderName === message.senderId || senderName.trim() === ""
@@ -1051,23 +1200,21 @@ export class ChannelService {
         },
       },
     });
-    this.#store.recordMessage(reader.id, message.cursor);
+    if (!reader.abort.signal.aborted)
+      this.#store.recordMessage(reader.id, message.cursor);
   }
 
   /** The bot's command menu for a channel: the built-in commands, then one for each member of its group that fits. */
   #menuOf(
     record: ChannelRecord,
-    max: number,
+    adapter: RegisteredAdapter,
   ): { commands: ChannelCommand[]; left: number } {
     const members =
       record.target.kind === "group"
         ? memberCommands(this.#options.members(record.target.id))
         : [];
-    const builtIn = commandsIn(
-      record.language,
-      this.#adapter(record.platform).buttons !== false,
-    );
-    const room = Math.max(0, max - builtIn.length);
+    const builtIn = commandsIn(record.language, adapter.buttons !== false);
+    const room = Math.max(0, adapter.maxCommands - builtIn.length);
     return {
       commands: [
         ...builtIn,
@@ -1088,7 +1235,7 @@ export class ChannelService {
    */
   async #toMember(
     reader: Reader,
-    session: ChannelSession,
+    session: ReaderSession,
     record: ChannelRecord,
     message: ChannelMessage,
     command: { name: string; args: string },
@@ -1101,6 +1248,7 @@ export class ChannelService {
       await this.#say(
         reader,
         session,
+        record.target,
         message.senderId,
         phrase(record.language, "memberGone"),
         undefined,
@@ -1112,6 +1260,7 @@ export class ChannelService {
       await this.#say(
         reader,
         session,
+        record.target,
         message.senderId,
         phrase(record.language, "memberUsage", { alias: named.alias }),
         undefined,
@@ -1129,12 +1278,12 @@ export class ChannelService {
   /** A command from a listed sender: answered here, written nowhere. */
   async #command(
     reader: Reader,
-    session: ChannelSession,
+    session: ReaderSession,
     record: ChannelRecord,
     message: ChannelMessage,
   ): Promise<void> {
     const name = message.command?.name;
-    const buttons = this.#adapter(record.platform).buttons !== false;
+    const buttons = reader.adapter.buttons !== false;
     if (
       message.command !== undefined &&
       name?.startsWith("to_") === true &&
@@ -1151,6 +1300,7 @@ export class ChannelService {
         await this.#say(
           reader,
           session,
+          record.target,
           message.senderId,
           phrase(record.language, "nothingWaiting"),
           undefined,
@@ -1161,6 +1311,7 @@ export class ChannelService {
         await this.#say(
           reader,
           session,
+          record.target,
           message.senderId,
           said.text,
           said.buttons,
@@ -1184,6 +1335,7 @@ export class ChannelService {
       await this.#say(
         reader,
         session,
+        record.target,
         message.senderId,
         told,
         undefined,
@@ -1205,6 +1357,7 @@ export class ChannelService {
       await this.#say(
         reader,
         session,
+        record.target,
         message.senderId,
         told,
         undefined,
@@ -1216,12 +1369,13 @@ export class ChannelService {
     await this.#say(
       reader,
       session,
+      record.target,
       message.senderId,
       [
         ...(known
           ? []
           : [phrase(record.language, "noCommand", { name: name ?? "" }), ""]),
-        ...(this.#adapter(record.platform).commandMenu === false
+        ...(reader.adapter.commandMenu === false
           ? [phrase(record.language, "noMenu"), ""]
           : []),
         phrase(record.language, "commands"),
@@ -1245,11 +1399,20 @@ export class ChannelService {
   /** A button press from a listed sender, for the conversation the channel writes into. */
   async #pressed(
     reader: Reader,
-    session: ChannelSession,
+    session: ReaderSession,
     record: ChannelRecord,
     press: ChannelCallback,
   ): Promise<void> {
     const conversationId = await this.#conversationOf(record.target);
+    const permitted = () =>
+      this.#canRespond(
+        reader,
+        session,
+        record.target,
+        press.senderId,
+        press.chat,
+      );
+    if (!permitted()) return;
     let told: string;
     try {
       told = await this.#options.decisions.decide(
@@ -1260,22 +1423,46 @@ export class ChannelService {
     } catch (error) {
       told = error instanceof Error ? error.message : String(error);
     }
-    await this.#safely(reader, "acknowledging a button", () =>
-      session.answer(press.callbackId, told.slice(0, MAX_TOAST)),
-    );
-    await this.#safely(reader, "taking buttons off a message", () =>
-      session.clearButtons(press.senderId, press.messageRef),
+    if (session.answer !== undefined && permitted())
+      await this.#safely(reader, "acknowledging a button", () =>
+        session.answer!(press.callbackId, told.slice(0, MAX_TOAST), permitted),
+      );
+    if (session.clearButtons !== undefined && permitted())
+      await this.#safely(reader, "taking buttons off a message", () =>
+        session.clearButtons!(press.senderId, press.messageRef),
+      );
+  }
+
+  #canRespond(
+    reader: Reader,
+    session: ReaderSession,
+    target: StoredTarget,
+    senderId: string,
+    chat?: string,
+  ): boolean {
+    if (
+      reader.abort.signal.aborted ||
+      this.#readers.get(reader.id) !== reader ||
+      reader.session !== session
+    )
+      return false;
+    const record = this.#store.get(reader.id);
+    return (
+      record?.enabled === true &&
+      routeRefusal(record, target, senderId, chat) === undefined
     );
   }
 
   async #say(
     reader: Reader,
-    session: ChannelSession,
+    session: ReaderSession,
+    target: StoredTarget,
     to: string,
     text: string,
     buttons?: Prompt["buttons"],
     chat?: string | undefined,
   ): Promise<void> {
+    if (!this.#canRespond(reader, session, target, to, chat)) return;
     await this.#safely(reader, "sending a message", () =>
       session.send(to, text, buttons, chat),
     );
@@ -1292,12 +1479,19 @@ export class ChannelService {
       if (record === undefined || !record.enabled || session === undefined)
         continue;
       if (!sameTarget(record.target, target)) continue;
-      const buttons = this.#adapter(record.platform).buttons !== false;
+      const buttons = reader.adapter.buttons !== false;
       const said = prompt(record.language, buttons, !buttons);
       for (const sender of record.allowedSenders) {
         // A sender the platform cannot reach yet is left out, not a failure.
         if (session.canReach?.(sender) === false) continue;
-        await this.#say(reader, session, sender, said.text, said.buttons);
+        await this.#say(
+          reader,
+          session,
+          target,
+          sender,
+          said.text,
+          said.buttons,
+        );
       }
     }
   }
@@ -1316,23 +1510,20 @@ export class ChannelService {
    * group of one agent, the words go as they are. A `block` names these words (the reply's id and
    * what part of it): once they are sent, `mirror` does not send the same block to this sender again.
    */
-  reply(
+  async reply(
     target: StoredTarget,
-    to: { channelId: string; senderId: string; chat?: string | undefined },
+    to: Destination,
     text: string,
     speaker?: string,
     block?: string,
-  ): Promise<void> {
+  ): Promise<ChannelFileOutcome> {
     const audience = this.#audience(target, to);
-    if (typeof audience === "string") return Promise.resolve();
-    const { reader, record, session } = audience;
-    const parts = this.#pieces(record, target, text, speaker);
-    if (parts.length === 0) return Promise.resolve();
-    return this.#enqueue(reader, () =>
-      this.#sendParts(reader, session, to.senderId, parts, to.chat),
-    ).then((failure) => {
-      if (failure === undefined) this.#delivered(block, to);
-    });
+    if (typeof audience === "string") return skipped(audience);
+    const parts = this.#pieces(audience.record, target, text, speaker);
+    if (parts.length === 0) return skipped("there is nothing to send");
+    const failure = await this.#sendParts(audience, parts);
+    if (failure === undefined) this.#delivered(block, to);
+    return failure ?? { sent: true, via: audience.reader.adapter.name };
   }
 
   /**
@@ -1362,10 +1553,7 @@ export class ChannelService {
   }
 
   /** Why `reply`, `sendFile` and `push` cannot reach this sender now, or undefined when they can. */
-  unreachable(
-    target: StoredTarget,
-    to: { channelId: string; senderId: string },
-  ): string | undefined {
+  unreachable(target: StoredTarget, to: Destination): string | undefined {
     const audience = this.#audience(target, to);
     return typeof audience === "string" ? audience : undefined;
   }
@@ -1391,7 +1579,11 @@ export class ChannelService {
 
   /** What a listed sender is called: the name the user gave, else the platform's, else the id. */
   async nameOf(channelId: string, senderId: string): Promise<string> {
-    const given = this.#store.get(channelId)?.senderNames[senderId];
+    const names = this.#store.get(channelId)?.senderNames;
+    const given =
+      names !== undefined && Object.hasOwn(names, senderId)
+        ? names[senderId]
+        : undefined;
     if (given !== undefined) return given;
     return (await this.senderAvatar(channelId, senderId)).name ?? senderId;
   }
@@ -1438,30 +1630,17 @@ export class ChannelService {
   /**
    * A message that answers nothing, to one listed sender's direct chat: what Captain sends on its
    * own. It is sent under the conditions of `reply` and in its queue, and `speaker` names the
-   * sender of the words the same way. Unlike `reply`, what became of it is the answer: sent, or why
-   * not (the platform's refusal is also the channel's `lastError`). Never throws.
+   * sender of the words the same way. Never throws.
    */
-  async push(
+  push(
     target: StoredTarget,
-    to: { channelId: string; senderId: string },
+    { channelId, senderId }: { channelId: string; senderId: string },
     text: string,
     speaker?: string,
     block?: string,
   ): Promise<ChannelFileOutcome> {
-    const audience = this.#audience(target, to);
-    if (typeof audience === "string")
-      return { sent: false, failed: false, reason: audience };
-    const { reader, record, session } = audience;
-    const parts = this.#pieces(record, target, text, speaker);
-    if (parts.length === 0)
-      return { sent: false, failed: false, reason: "there is nothing to send" };
-    const failure = await this.#enqueue(reader, () =>
-      this.#sendParts(reader, session, to.senderId, parts),
-    );
-    if (failure === undefined) this.#delivered(block, to);
-    return failure === undefined
-      ? { sent: true, via: this.#adapter(record.platform).name }
-      : { sent: false, failed: true, reason: failure };
+    // A proactive message always goes to the direct chat, even if its caller holds a group mark.
+    return this.reply(target, { channelId, senderId }, text, speaker, block);
   }
 
   /** A text in the messages the platform takes, each with the speaker's name in front when there is one. */
@@ -1477,9 +1656,15 @@ export class ChannelService {
   /** A text in the messages the platform takes, each starting with `lead`. */
   #split(record: ChannelRecord, lead: string, text: string): string[] {
     const adapter = this.#adapter(record.platform);
-    return (
-      adapter.pieces?.(text, lead, adapter.maxText) ??
-      splitText(text, adapter.maxText - lead.length).map((part) => lead + part)
+    if (adapter.pieces !== undefined)
+      return adapter.pieces(text, lead, adapter.maxText);
+    // Leave room for a complete Unicode character, even on a plugin with a tiny text limit.
+    const prefix =
+      lead.length <= adapter.maxText - 2
+        ? lead
+        : lead.slice(0, adapter.maxText - 2).replace(/[\uD800-\uDBFF]$/, "");
+    return splitText(text, adapter.maxText - prefix.length).map(
+      (part) => prefix + part,
     );
   }
 
@@ -1495,7 +1680,7 @@ export class ChannelService {
    */
   async sendFile(
     target: StoredTarget,
-    to: { channelId: string; senderId: string; chat?: string | undefined },
+    to: Destination,
     file: ChannelFile,
     caption: string,
     speaker?: string,
@@ -1514,9 +1699,8 @@ export class ChannelService {
         phrase(record.language, "fileUnsupported", {
           file: nameOf(file.name, MAX_NAME),
         });
-      await this.#enqueue(reader, () =>
-        this.#sendParts(reader, session, to.senderId, [notice], to.chat),
-      );
+      const failure = await this.#sendParts(audience, [notice]);
+      if (failure !== undefined) return failure;
       // The line said where the file is; `mirror` does not say it again.
       this.#delivered(block, to);
       return {
@@ -1526,14 +1710,12 @@ export class ChannelService {
       };
     }
     const failure = await this.#enqueue(reader, () =>
-      this.#deliver(reader, "file", () =>
+      this.#deliver(audience, "file", () =>
         send(to.senderId, file, (lead + caption).trimEnd(), to.chat),
       ),
     );
     if (failure === undefined) this.#delivered(block, to);
-    return failure === undefined
-      ? { sent: true, via: adapter.name }
-      : { sent: false, failed: true, reason: failure };
+    return failure ?? { sent: true, via: adapter.name };
   }
 
   /**
@@ -1549,18 +1731,18 @@ export class ChannelService {
     block: string,
     text: string,
     speaker?: string,
+    origin?: ReplyOrigin,
   ): Promise<number> {
     return await this.#mirror(
       target,
       block,
-      async (reader, record, session, to) => {
-        const parts = this.#pieces(record, target, text, speaker);
+      async (audience) => {
+        const parts = this.#pieces(audience.record, target, text, speaker);
         if (parts.length === 0) return "none";
-        const failure = await this.#enqueue(reader, () =>
-          this.#sendParts(reader, session, to, parts, undefined, true),
-        );
+        const failure = await this.#sendParts(audience, parts, true);
         return failure === undefined ? "sent" : "none";
       },
+      origin,
     );
   }
 
@@ -1575,6 +1757,7 @@ export class ChannelService {
     file: ChannelFile,
     caption: string,
     speaker?: string,
+    origin?: ReplyOrigin,
   ): Promise<number> {
     return await this.#mirrorFile(
       target,
@@ -1583,6 +1766,7 @@ export class ChannelService {
       () => Promise.resolve(file),
       caption,
       speaker,
+      origin,
     );
   }
 
@@ -1609,15 +1793,13 @@ export class ChannelService {
         : await this.#mirror(
             target,
             `${messageId}:text`,
-            async (reader, record, session, to) => {
+            async (audience) => {
               const parts = this.#split(
-                record,
+                audience.record,
                 "",
-                `${this.#byline(record, from)}\n${text}`,
+                `${this.#byline(audience.record, from)}\n${text}`,
               );
-              const failure = await this.#enqueue(reader, () =>
-                this.#sendParts(reader, session, to, parts, undefined, true),
-              );
+              const failure = await this.#sendParts(audience, parts, true);
               return failure === undefined ? "sent" : "none";
             },
             except,
@@ -1656,84 +1838,81 @@ export class ChannelService {
     load: () => Promise<ChannelFile>,
     caption: string,
     speaker: string | undefined,
-    except?: string,
+    origin?: string | ReplyOrigin,
     byline?: (record: ChannelRecord) => string,
   ): Promise<number> {
     return await this.#mirror(
       target,
       block,
-      async (reader, record, session, to) => {
+      async (audience) => {
+        const { reader, record, session, to } = audience;
         const lead = this.#lead(target, speaker) + (byline?.(record) ?? "");
         const name = nameOf(fileName, MAX_NAME);
         const said = (key: "fileUnsupported" | "fileNotSent") =>
-          this.#enqueue(reader, () =>
-            this.#sendParts(
-              reader,
-              session,
-              to,
-              [lead + phrase(record.language, key, { file: name })],
-              undefined,
-              true,
-            ),
+          this.#sendParts(
+            audience,
+            [lead + phrase(record.language, key, { file: name })],
+            true,
           );
         const send = session.sendFile;
         if (send === undefined) {
-          await said("fileUnsupported");
-          return "noted";
+          return (await said("fileUnsupported")) === undefined
+            ? "noted"
+            : "none";
         }
         let file: ChannelFile;
         try {
           file = await load();
         } catch {
           // Gone from the host: nothing to send, and trying again would not bring it back.
-          await said("fileNotSent");
-          return "noted";
+          return (await said("fileNotSent")) === undefined ? "noted" : "none";
         }
         const failure = await this.#enqueue(reader, () =>
           this.#deliver(
-            reader,
+            audience,
             "file",
-            () => send(to, file, (lead + caption).trimEnd()),
+            () => send(to.senderId, file, (lead + caption).trimEnd()),
             true,
           ),
         );
         if (failure === undefined) return "sent";
-        await said("fileNotSent");
+        if (failure.failed) await said("fileNotSent");
         return "none";
       },
+      origin,
     );
   }
 
   async #mirror(
     target: StoredTarget,
     block: string,
-    send: (
-      reader: Reader,
-      record: ChannelRecord,
-      session: ChannelSession,
-      to: string,
-    ) => Promise<"sent" | "noted" | "none">,
-    except?: string,
+    send: (audience: Audience) => Promise<"sent" | "noted" | "none">,
+    origin?: string | ReplyOrigin,
   ): Promise<number> {
     const counts = await Promise.all(
       [...this.#readers.values()].map(async (reader) => {
         let sent = 0;
-        if (reader.id === except) return sent;
+        // An inbound user message is never mirrored to its own platform account.
+        if (reader.id === origin) return sent;
+        const reply =
+          typeof origin === "object" && origin.to.channelId === reader.id
+            ? origin
+            : undefined;
         const record = this.#store.get(reader.id);
         if (record === undefined || !record.mirror) return sent;
         for (const senderId of record.allowedSenders) {
-          const to = { channelId: reader.id, senderId };
+          // Only a provider failure may fall back to the originator's DM. Keep its
+          // original chat as an authorization constraint through the queued send.
+          const original = reply?.to.senderId === senderId ? reply : undefined;
+          if (original && (original.outcome.sent || !original.outcome.failed))
+            continue;
+          const to = original?.to ?? { channelId: reader.id, senderId };
           if (this.#told.has(told(block, to))) continue;
           const audience = this.#audience(target, to);
-          if (typeof audience === "string") break;
+          if (typeof audience === "string") continue;
           // A sender the platform cannot reach yet is skipped: it is not the channel's failure.
           if (audience.session.canReach?.(senderId) === false) continue;
-          const outcome = await send(
-            audience.reader,
-            audience.record,
-            audience.session,
-            senderId,
-          );
+          const outcome = await send(audience);
           if (outcome !== "none") this.#delivered(block, to);
           if (outcome === "sent") sent += 1;
         }
@@ -1755,14 +1934,11 @@ export class ChannelService {
   }
 
   /** Who an agent's words or file may go to: the sender's reader, connected, or why there is none. */
-  #audience(
-    target: StoredTarget,
-    to: { channelId: string; senderId: string },
-  ):
-    | { reader: Reader; record: ChannelRecord; session: ChannelSession }
-    | string {
+  #audience(target: StoredTarget, to: Destination): Audience | string {
     const reader = this.#readers.get(to.channelId);
     const record = this.#store.get(to.channelId);
+    if (record?.enabled && !this.#adapters.has(record.platform))
+      return "the channel plugin is not installed";
     if (reader === undefined || record === undefined || !record.enabled)
       return "the channel is off";
     if (reader.standing === "needs_reauth")
@@ -1770,18 +1946,21 @@ export class ChannelService {
     const session = reader.session;
     if (session === undefined || reader.standing !== "connected")
       return "the channel is not connected right now";
-    if (!sameTarget(record.target, target))
-      return "the channel no longer writes into this conversation";
-    if (!record.allowedSenders.includes(to.senderId))
-      return "the sender is no longer on the channel's list";
-    return { reader, record, session };
+    return (
+      routeRefusal(record, target, to.senderId, to.chat) ?? {
+        reader,
+        record,
+        session,
+        to,
+      }
+    );
   }
 
   /** The session a sender can be spoken to through now, or undefined: the conditions of `reply`. */
   #sessionFor(
     target: StoredTarget,
-    to: { channelId: string; senderId: string },
-  ): ChannelSession | undefined {
+    to: Destination,
+  ): ReaderSession | undefined {
     const audience = this.#audience(target, to);
     return typeof audience === "string" ? undefined : audience.session;
   }
@@ -1883,54 +2062,78 @@ export class ChannelService {
     });
   }
 
-  async #sendParts(
-    reader: Reader,
-    session: ChannelSession,
-    to: string,
+  #sendParts(
+    audience: Audience,
     parts: readonly string[],
-    chat?: string | undefined,
-    skipUnreachable = false,
-  ): Promise<string | undefined> {
-    return await this.#deliver(
-      reader,
-      "reply",
-      async () => {
-        for (const part of parts) {
-          if (reader.abort.signal.aborted) return;
-          await session.send(to, part, undefined, chat);
-        }
-      },
-      skipUnreachable,
-    );
+    mirror = false,
+  ): Promise<NotSent | undefined> {
+    const { reader, session, to } = audience;
+    return this.#enqueue(reader, async () => {
+      for (const part of parts) {
+        const failure = await this.#deliver(
+          audience,
+          "reply",
+          () =>
+            session.send(
+              to.senderId,
+              part,
+              undefined,
+              mirror ? undefined : to.chat,
+            ),
+          mirror,
+        );
+        if (failure !== undefined) return failure;
+      }
+      return undefined;
+    });
   }
 
   /**
    * Run one send. A platform's refusal becomes the reader's `sendError` (the token cut out), is
    * warned about, and is returned; a send that works clears an earlier one. Never throws. With
-   * `skipUnreachable` (what is sent on eta's own initiative), a sender the platform cannot reach
-   * yet is only returned as not sent: it is not the channel's error and is not warned about.
+   * `mirror`, a sender the platform cannot reach is skipped, not a channel error.
    */
   async #deliver(
-    reader: Reader,
+    audience: Audience,
     noun: "reply" | "file",
     work: () => Promise<void>,
-    skipUnreachable = false,
-  ): Promise<string | undefined> {
-    let failure: string | undefined;
+    mirror = false,
+  ): Promise<NotSent | undefined> {
+    const { reader, session, record, to } = audience;
+    let failure: NotSent | undefined;
     try {
+      // A queue entry can outlive its authorization or even its session.
+      const current = this.#audience(record.target, to);
+      if (typeof current === "string") return skipped(current);
+      if (
+        current.session !== session ||
+        current.reader !== reader ||
+        reader.abort.signal.aborted
+      )
+        return skipped("the channel was stopped");
+      if (mirror && !current.record.mirror)
+        return skipped("channel mirroring is off");
+      if (mirror && session.canReach?.(to.senderId) === false)
+        return skipped("the sender cannot be reached yet");
       await work();
+      if (reader.abort.signal.aborted)
+        return skipped("the channel was stopped");
       if (reader.sendError === null) return undefined;
       reader.sendError = null;
     } catch (error) {
-      if (reader.abort.signal.aborted) return "the channel was stopped";
-      if (skipUnreachable && error instanceof ChannelSenderNotReachableError)
-        return "the sender cannot be reached yet";
-      failure = scrub(
+      if (reader.abort.signal.aborted)
+        return skipped("the channel was stopped");
+      if (error instanceof ChannelRouteDeniedError)
+        return skipped(error.message);
+      if (mirror && error instanceof ChannelSenderNotReachableError)
+        return skipped("the sender cannot be reached yet");
+      const reason = scrub(
         error instanceof Error ? error.message : String(error),
         this.#store.token(reader.id),
       ).slice(0, MAX_ERROR);
+      failure = { sent: false, failed: true, reason };
       reader.sendError =
-        `${noun === "reply" ? "Reply" : "File"} not sent: ${failure}`.slice(
+        `${noun === "reply" ? "Reply" : "File"} not sent: ${reason}`.slice(
           0,
           MAX_ERROR,
         );
@@ -1949,6 +2152,7 @@ export class ChannelService {
     work: () => Promise<unknown>,
   ): Promise<void> {
     try {
+      if (reader.abort.signal.aborted) return;
       await work();
     } catch (error) {
       if (reader.abort.signal.aborted) return;
@@ -1999,6 +2203,21 @@ export class ChannelService {
   }
 }
 
+function routeRefusal(
+  record: ChannelRecord,
+  target: StoredTarget,
+  senderId: string,
+  chat?: string,
+): string | undefined {
+  if (!sameTarget(record.target, target))
+    return "the channel no longer writes into this conversation";
+  if (!record.allowedSenders.includes(senderId))
+    return "the sender is no longer on the channel's list";
+  if (chat !== undefined && !record.guilds)
+    return "the channel no longer allows messages to group chats";
+  return undefined;
+}
+
 function httpResponse(status: number, bytes: Uint8Array, headers: Headers) {
   return { status, bytes, headers, text: new TextDecoder().decode(bytes) };
 }
@@ -2009,6 +2228,7 @@ function httpResponse(status: number, bytes: Uint8Array, headers: Headers) {
  */
 async function fetchImages(
   message: ChannelMessage,
+  plugin: boolean,
 ): Promise<{ images: ChannelFile[]; notes: string[] }> {
   const images: ChannelFile[] = [];
   const notes: string[] = [];
@@ -2020,8 +2240,11 @@ async function fetchImages(
         bytes: await image.download(MAX_IMAGE_BYTES),
       });
     } catch (error) {
-      if (!(error instanceof ChannelFileUnavailableError)) throw error;
-      notes.push(`[${error.message}]`);
+      const failure = plugin
+        ? pluginError(error, "downloading the image")
+        : error;
+      if (!(failure instanceof ChannelFileUnavailableError)) throw failure;
+      notes.push(`[${failure.message}]`);
     }
   }
   return { images, notes };
