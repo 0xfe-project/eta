@@ -21,6 +21,7 @@ describe("kinds", () => {
     expect(isCustomKind(undefined)).toBe(true);
     expect(isCustomKind("openai-compatible")).toBe(true);
     expect(isCustomKind("openai-responses")).toBe(true);
+    expect(isCustomKind("anthropic-messages")).toBe(true);
     expect(isCustomKind("deepseek")).toBe(false);
   });
 
@@ -42,6 +43,7 @@ describe("kinds", () => {
       "openai-codex",
       "openai-compatible",
       "openai-responses",
+      "anthropic-messages",
     ] as const)
       expect(keyMissing({ kind, hasApiKey: false }), kind).toBe(false);
   });

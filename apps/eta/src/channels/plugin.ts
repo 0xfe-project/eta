@@ -5,10 +5,7 @@
  * The list is eager (a client draws its channels from `hello`). The rules and the readers are not
  * here (`service.ts`): this file is the surface in front of them.
  */
-import type {
-  ChannelPlatform,
-  ChannelTargetInput,
-} from "@eta/client-contracts";
+import type { ChannelTargetInput } from "@eta/client-contracts";
 import type { CallFrame } from "@eta/client-wire-proto";
 import type { ChannelService } from "./service";
 import { Args, productPlugin, publish } from "../wire";
@@ -47,19 +44,24 @@ export function channelsPlugin(deps: ChannelsDeps, applied: () => void) {
         publish(
           wire,
           "channels",
-          { list: () => service.list() },
+          { list: () => service.list(), platforms: () => service.platforms() },
           { eager: true },
         ),
 
         wire.handle("channels", "add", async (call) => {
           const args = new Args(call);
+          const config = args.optionalStringMap("config");
           return {
             result: {
               channel: await service.add({
-                platform: args.string("platform") as ChannelPlatform,
+                platform: args.string("platform"),
                 name: args.string("name"),
                 accountId: args.optionalString("accountId"),
-                token: args.string("token"),
+                token:
+                  config === undefined
+                    ? args.string("token")
+                    : args.optionalString("token"),
+                config,
                 allowedSenders: args.strings("allowedSenders"),
                 senderNames: args.optionalStringMap("senderNames"),
                 target: targetOf(call),
@@ -83,6 +85,7 @@ export function channelsPlugin(deps: ChannelsDeps, applied: () => void) {
               channel: await service.update(args.string("channelId"), {
                 name,
                 token,
+                config: args.optionalStringMap("config"),
                 allowedSenders,
                 senderNames: args.optionalStringMap("senderNames"),
                 target: targetOf(call),

@@ -33,13 +33,11 @@ describe("the stable prefix", () => {
     };
     const first = composeEtaSystemPrompt(DEFAULT_SYSTEM_PROMPT, {
       ...stable,
-      goal: { objective: "port the harness", status: "active" },
       tasks: [{ id: "t1", content: "the composer", status: "pending" }],
       memory: "<memory>\n- [1] a decision\n</memory>",
     });
     const second = composeEtaSystemPrompt(DEFAULT_SYSTEM_PROMPT, {
       ...stable,
-      goal: { objective: "port the harness", status: "active" },
       tasks: [
         { id: "t1", content: "the composer", status: "completed" },
         { id: "t2", content: "the tools", status: "in_progress" },
@@ -56,9 +54,6 @@ describe("the stable prefix", () => {
     expect(first.startsWith(prefix)).toBe(true);
     expect(second.startsWith(prefix)).toBe(true);
     // The volatile blocks never creep in front of the stable ones.
-    expect(first.indexOf("Leave goal active if unfinished.")).toBeGreaterThan(
-      prefix.length,
-    );
     expect(second.indexOf("t2: the tools")).toBeGreaterThan(prefix.length);
   });
 });

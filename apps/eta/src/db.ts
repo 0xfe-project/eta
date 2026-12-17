@@ -1,5 +1,3 @@
-import { mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
 /**
  * The product's database: `<dataDir>/eta.sqlite`, as `bun:sqlite` in this process.
  *
@@ -13,6 +11,8 @@ import { basename, dirname, join } from "node:path";
  * when they merge, not at runtime on somebody's data.
  */
 import { Database } from "bun:sqlite";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { resource, resourceNames } from "./resources";
 
 export interface Migration {
@@ -230,6 +230,17 @@ export function applyMigrations(
       // second finds the first's work done.
       db.transaction(() => {
         if (isDone.get(migration.id) !== null) return;
+        // pack8 used 0077 for the same ALTER before upstream assigned it to task watches.
+        if (
+          migration.id === "0078-channel-account" &&
+          isDone.get("0077-channel-account")
+        ) {
+          db.query(`UPDATE ${MIGRATION_TABLE} SET id = ? WHERE id = ?`).run(
+            migration.id,
+            "0077-channel-account",
+          );
+          return;
+        }
         for (const statement of statementsOf(migration.sql)) db.exec(statement);
         // With the keys off nothing stopped a row from losing what it points at: the migration
         // only counts as done when every reference still holds.

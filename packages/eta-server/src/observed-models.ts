@@ -6,8 +6,7 @@
  * layer rather than the session's turn events is what makes the count complete: those are the
  * only place a request that failed and was tried again, or one that is not a turn, is visible.
  */
-import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { KernelModels } from "@eta/core";
+import type { AssistantMessage, KernelModels } from "@eta/core";
 
 /** Told, for each request, how it ended. A request that threw before it started has no message. */
 export type GenerationObserver = (message: AssistantMessage) => void;

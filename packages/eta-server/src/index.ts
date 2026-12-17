@@ -122,6 +122,7 @@ export {
   type DiscoveryOptions,
   type DiscoveryResult,
 } from "./providers/discovery";
+export { createModels } from "./providers/models-registry";
 export {
   buildModels,
   type BuildModelsResult,
@@ -187,11 +188,14 @@ export {
 } from "./settings";
 export { SkillFiles } from "./skill-files";
 export {
+  type DiscoveredSessionSkill,
+  discoverSessionSkills,
   discoverSkillDirs,
   gitRepoChain,
   renderSkillDirs,
   renderSkillsBlock,
   type RenderSkillsOptions,
+  type SessionSkillSource,
 } from "./skills";
 export {
   type AddressedFrame,

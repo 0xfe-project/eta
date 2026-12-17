@@ -9,6 +9,7 @@ const fixture = "./fixtures/template-gallery.tsx";
 function gallery(
   options: {
     phone?: boolean;
+    next?: boolean;
     initial?: string;
     draft?: string;
     models?: boolean;
@@ -16,6 +17,7 @@ function gallery(
     chatFail?: boolean;
     plugins?: boolean;
     external?: boolean;
+    machines?: 0 | 1 | 2;
     existing?: string;
   } = {},
 ) {
@@ -26,6 +28,7 @@ function gallery(
     platform: options.phone ? "ios" : "web",
     storage: {
       phone: options.phone ? "1" : "0",
+      next: options.next ? "1" : "0",
       initial: options.initial ?? "",
       draft: options.draft ?? "",
       models: options.models === false ? "0" : "1",
@@ -33,6 +36,7 @@ function gallery(
       chat: options.chatFail ? "fail" : "ok",
       plugins: options.plugins ? "1" : "0",
       external: options.external ? "1" : "0",
+      machines: String(options.machines ?? 1),
       existing: options.existing ?? "",
     },
   });
@@ -151,6 +155,79 @@ test("external runtime unblocks import when no eta models are configured", async
   const sent = screen(app);
   expect(sent).toContain('"runtime":"claude"');
   expect(sent).toContain('"model":null');
+  expect(sent).toContain('"machineId":"studio"');
+});
+
+test("single-machine external templates import pinned to that machine", async () => {
+  const runtimes = [
+    ["Claude Code", "claude"],
+    ["Codex", "codex"],
+    ["Antigravity", "antigravity"],
+  ] as const;
+  for (const [label, id] of runtimes) {
+    const app = await gallery({
+      initial: "triage",
+      models: false,
+      external: true,
+    });
+    await app.waitFor("label:Runtime");
+    await app.press("label:Runtime");
+    await app.press(`label:${label}`);
+    await app.waitFor("label:Runs on");
+    await app.press("label:Import");
+    await app.waitFor("text:Created: new-agent@home-new-agent");
+    const sent = screen(app);
+    expect(sent).toContain(`"runtime":"${id}"`);
+    expect(sent).toContain('"machineId":"studio"');
+    expect(sent).not.toContain("must be pinned to a machine");
+  }
+});
+
+test("a single-machine external draft with no machineId imports pinned to the preferred machine", async () => {
+  const app = await gallery({
+    draft: "local-claude-unpinned",
+    external: true,
+  });
+  await app.waitFor("label:Import");
+  await app.press("label:Import");
+  await app.waitFor("text:Created: new-agent@home-new-agent");
+  const sent = screen(app);
+  expect(sent).toContain('"runtime":"claude"');
+  expect(sent).toContain('"machineId":"studio"');
+  expect(sent).not.toContain("must be pinned to a machine");
+});
+
+test("multiple machines keep the selector usable for external imports and send the chosen machine", async () => {
+  const app = await gallery({
+    initial: "triage",
+    models: false,
+    external: true,
+    machines: 2,
+  });
+  await app.waitFor("label:Runtime");
+  await app.press("label:Runtime");
+  await app.press("label:Claude Code");
+  await app.press("label:Runs on");
+  await app.press("label:GPU Box");
+  await app.press("label:Import");
+  await app.waitFor("text:Created: new-agent@home-new-agent");
+  const sent = screen(app);
+  expect(sent).toContain('"runtime":"claude"');
+  expect(sent).toContain('"machineId":"gpu-box"');
+});
+
+test("an external template with no eligible machine stays blocked", async () => {
+  const app = await gallery({
+    initial: "triage",
+    models: false,
+    external: true,
+    machines: 0,
+  });
+  await app.waitFor("label:Runtime");
+  await app.press("label:Runtime");
+  await app.press("label:Claude Code");
+  expect(app.enabled("label:Import")).toBe(false);
+  expect(screen(app)).not.toContain("agents.create");
 });
 
 test("plugins can be selected on import, unconfigured plugins offer Configure, and Market opens", async () => {
@@ -347,4 +424,91 @@ test("opening TemplateGallery with initialDraft (and switching drafts reactively
   await app.waitFor("text:Collects daily team standup notes in Slack.");
   expect(screen(app)).toContain("Standup Bot");
   expect(screen(app)).toContain("Parent plugin");
+});
+
+test("Legacy UI single-machine external runtime template import auto-binds machineId and disallows clearing to null", async () => {
+  const app = await gallery({
+    initial: "triage",
+    external: true,
+    machines: 1,
+  });
+  await app.waitFor("label:Runtime");
+  // Single machine on eta hides Runs on initially.
+  expect(app.shows("label:Runs on")).toBe(false);
+
+  // Switching to Codex shows Runs on, auto-binds Studio (studio), and hides Follow the project.
+  await app.press("label:Runtime");
+  await app.press("label:Codex");
+  await app.waitFor("label:Runs on");
+  expect(screen(app)).toContain("Studio");
+  await app.press("label:Runs on");
+  expect(app.count("label:Follow the project")).toBe(0);
+  await app.press("label:Studio");
+
+  // Switching to Antigravity keeps Studio bound and imports cleanly.
+  await app.press("label:Runtime");
+  await app.press("label:Antigravity");
+  await app.press("label:Import");
+  await app.waitFor("text:Created: new-agent@home-new-agent");
+  const sent = screen(app);
+  expect(sent).toContain('"runtime":"antigravity"');
+  expect(sent).toContain('"machineId":"studio"');
+
+  // Switching back to eta restores Follow the project.
+  await app.press("label:Runtime");
+  await app.press("label:eta (built-in)");
+  await app.press("label:Runs on");
+  await app.waitFor("label:Follow the project");
+});
+
+test("Next UI single-machine external runtime template import auto-binds machineId and switches back to eta cleanly", async () => {
+  const app = await gallery({
+    next: true,
+    initial: "triage",
+    external: true,
+    machines: 1,
+  });
+  await app.waitFor("id:next-template-runtime-select");
+  await app.waitFor("id:next-template-machine-select");
+
+  // Clear machine to Default while on eta.
+  await app.press("id:next-template-machine-select");
+  await app.press("label:Default");
+
+  // Switch to Codex: auto-binds Studio (studio), hides Default option, and enables Import.
+  await app.press("id:next-template-runtime-select");
+  await app.press("label:Codex");
+  await app.press("id:next-template-machine-select");
+  expect(app.count("label:Default")).toBe(0);
+  await app.press("label:Studio");
+
+  await app.press("id:next-template-import-btn");
+  await app.waitFor("text:Created: new-agent@home-new-agent");
+  const sent = screen(app);
+  expect(sent).toContain('"runtime":"codex"');
+  expect(sent).toContain('"machineId":"studio"');
+
+  // Switching back to eta restores Default option and allows importing on eta.
+  await app.press("id:next-template-runtime-select");
+  await app.press("label:eta (built-in)");
+  await app.press("id:next-template-machine-select");
+  await app.waitFor("label:Default");
+  await app.press("label:Default");
+  await app.press("id:next-template-import-btn");
+  await app.waitFor("text:Count: 2");
+});
+
+test("Next UI auto-binds single machine for external runtime draft with null machineId", async () => {
+  const app = await gallery({
+    next: true,
+    draft: "codex-unpinned",
+    external: true,
+    machines: 1,
+  });
+  await app.waitFor("id:next-template-import-btn");
+  await app.press("id:next-template-import-btn");
+  await app.waitFor("text:Created: new-agent@home-new-agent");
+  const sent = screen(app);
+  expect(sent).toContain('"runtime":"codex"');
+  expect(sent).toContain('"machineId":"studio"');
 });

@@ -1,3 +1,10 @@
+import type {
+  AcpAgentView,
+  BoardTaskDetail,
+  BoardTaskView,
+  TaskUsageView,
+  UsageQueryResult,
+} from "@eta/client-contracts";
 /**
  * What a task's runs used, in tokens, by model and by run (`tasks.usage`, and each task's `usage`
  * section). Real hosts with scripted models for eta's own loop, and the fake ACP agent as a real
@@ -9,14 +16,7 @@
  * pushed the new numbers, not left to poll; and the runs from before are filled in from what is
  * left of them, or marked as having no data.
  */
-import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type {
-  AcpAgentView,
-  BoardTaskDetail,
-  BoardTaskView,
-  TaskUsageView,
-  UsageQueryResult,
-} from "@eta/client-contracts";
+import type { AssistantMessage } from "@eta/core";
 import type { Request } from "./support/models";
 import type { World } from "./support/world";
 import { mkdirSync, writeFileSync } from "node:fs";

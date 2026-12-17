@@ -16,6 +16,7 @@ import type {
   TaskRefView,
   TaskRunChoices,
   TaskWaitView,
+  TaskWatchEntry,
   TaskWorkspaceMode,
 } from "@eta/client-contracts";
 /**
@@ -34,7 +35,7 @@ import type { AttachmentStore } from "../conversations/attachments";
 import type { ConversationStore } from "../conversations/store";
 import type { MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
-import type { DraftInput, TaskCards } from "./cards";
+import type { DraftInput, EditDraftInput, TaskCards } from "./cards";
 import type { GraphEdge, GraphTask } from "./graph";
 import type { TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
@@ -1425,6 +1426,17 @@ export class TaskBoard {
     });
   }
 
+  /** Record a structured external-wait (`wait_external`) lifecycle transition on the timeline. */
+  watchEvent(taskId: string, data: TaskWatchEntry, runId?: string): void {
+    if (this.#deps.tasks.get(taskId) === undefined) return;
+    this.#commit(taskId, "changed", () => {
+      this.#deps.tasks.record(taskId, "watch", SYSTEM, {
+        ...(runId === undefined ? {} : { runId }),
+        data: data as unknown as Record<string, unknown>,
+      });
+    });
+  }
+
   /** The worktree a run made for the task. */
   /** The workspace a task's new subtasks get: its own (`make` with this parent). */
   workspaceOf(task: string): TaskWorkspaceMode {
@@ -1476,6 +1488,46 @@ export class TaskBoard {
         base: draft.base === undefined ? undefined : this.#baseOf(draft.base),
         dependsOn: dependsOn.length === 0 ? undefined : dependsOn,
         parentId: parent?.id,
+      },
+    });
+    this.#deps.changed([input.conversationId]);
+    this.#notifyDraftsChanged();
+    for (const listener of [...this.#draftListeners]) listener(row);
+    return row;
+  }
+
+  /**
+   * Update a pending draft in-place before the user confirms or discards it. Resolves `base`,
+   * `dependsOn`, and `parent` the same way `draft` does so any invalid reference is refused now.
+   */
+  editDraft(input: {
+    conversationId: string;
+    messageId: string;
+    edits: Omit<EditDraftInput, "dependsOn" | "parentId"> & {
+      dependsOn?: readonly DependencyInput[] | undefined;
+      /** The task it would be a subtask of (`#N` or id); empty string clears it. */
+      parent?: string | undefined;
+    };
+  }): MessageView {
+    const dependsOn =
+      input.edits.dependsOn === undefined
+        ? undefined
+        : this.#dependenciesOf(input.edits.dependsOn);
+    const { parent: named, ...edits } = input.edits;
+    const parentId =
+      named === undefined
+        ? undefined
+        : named.trim() === ""
+          ? null
+          : this.#named(named).id;
+    const row = this.#deps.cards.editDraft({
+      conversationId: input.conversationId,
+      messageId: input.messageId,
+      edits: {
+        ...edits,
+        base: edits.base === undefined ? undefined : this.#baseOf(edits.base),
+        dependsOn,
+        parentId,
       },
     });
     this.#deps.changed([input.conversationId]);

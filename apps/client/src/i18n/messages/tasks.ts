@@ -701,6 +701,54 @@ export const tasksMessages = {
   watchStatusTimedOut: ["Timed out", "已超时"],
   watchStatusFailed: ["Failed", "检查失败"],
   watchStatusCancelled: ["Cancelled", "已取消"],
+  activityWatchUpdated: ["updated external wait", "更新了外部等待"],
+  activityWatchParked: [
+    "waiting on “{{summary}}” ({{detail}})",
+    "正在等待「{{summary}}」（{{detail}}）",
+  ],
+  activityWatchParkedBare: [
+    "waiting on “{{summary}}”",
+    "正在等待「{{summary}}」",
+  ],
+  activityWatchParkedEvent: [
+    "waiting for {{what}}: “{{summary}}” ({{detail}})",
+    "正在等待{{what}}：「{{summary}}」（{{detail}}）",
+  ],
+  activityWatchParkedEventBare: [
+    "waiting for {{what}}: “{{summary}}”",
+    "正在等待{{what}}：「{{summary}}」",
+  ],
+  activityWatchUntil: ["until {{time}}", "最晚至 {{time}}"],
+  activityWatchWoken: [
+    "wait on “{{summary}}” ended in “{{state}}”",
+    "对「{{summary}}」的等待已结束（状态：{{state}}）",
+  ],
+  activityWatchWokenEvent: [
+    "wait on “{{summary}}” ended",
+    "对「{{summary}}」的等待已结束",
+  ],
+  activityWatchWokenEventPhase: [
+    "wait on “{{summary}}” ended ({{phase}})",
+    "对「{{summary}}」的等待已结束（{{phase}}）",
+  ],
+  activityWatchTimedOut: [
+    "wait on “{{summary}}” timed out",
+    "对「{{summary}}」的等待已超时",
+  ],
+  activityWatchBlocked: [
+    "wait on “{{summary}}” timed out in “{{state}}” and blocked the task",
+    "对「{{summary}}」的等待在「{{state}}」超时，任务已阻塞并等待用户处理",
+  ],
+  activityWatchFailed: [
+    "wait on “{{summary}}” stopped after {{count}} failed checks ({{error}})",
+    "对「{{summary}}」的等待已停止：连续检查失败 {{count}} 次（{{error}}）",
+  ],
+  activityWatchNoAnswer: ["no answer", "无响应"],
+  activityWatchCancelled: [
+    "cancelled the wait on “{{summary}}”",
+    "取消了对「{{summary}}」的等待",
+  ],
+  activityWatchExecutorWoken: ["executor woken", "已唤醒执行者"],
   dropHere: ["Drop here", "放到此处"],
   dropToConnect: [
     "Drop on a task to make it wait",

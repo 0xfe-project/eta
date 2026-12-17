@@ -457,7 +457,13 @@ function NextSuggestionList(props: EditorSuggestionListProps) {
                     when={entry().kind === "member"}
                     else={
                       <KubaiIcon
-                        name={entry().kind === "task" ? "tasks" : "file"}
+                        name={
+                          entry().kind === "task"
+                            ? "tasks"
+                            : entry().kind === "skill"
+                              ? "plugins"
+                              : "file"
+                        }
                         sm
                         tone="muted"
                       />
@@ -477,16 +483,42 @@ function NextSuggestionList(props: EditorSuggestionListProps) {
                     weight={weight.strong}
                     lines={1}
                     tone="ink"
-                    style={{ flexShrink: 1, minWidth: 0 }}
+                    style={{
+                      flexShrink: entry().kind === "skill" ? 0 : 1,
+                      minWidth: 0,
+                    }}
                   >
                     {entry().value.trim()}
                   </NextText>
+                  <If when={entry().kind === "skill"}>
+                    <View
+                      style={{
+                        paddingHorizontal: space[4],
+                        borderRadius: radius.sm,
+                        borderWidth: border.hair,
+                        borderColor: c().border,
+                        backgroundColor: c().surface,
+                        flexShrink: 0,
+                      }}
+                    >
+                      <NextText
+                        variant="caption"
+                        tone="muted"
+                        weight={weight.medium}
+                      >
+                        {uiText("skillBadge")}
+                      </NextText>
+                    </View>
+                  </If>
                   <If when={description()}>
                     <NextText
                       variant="small"
                       lines={1}
                       tone="muted"
-                      style={{ flexShrink: 0 }}
+                      style={{
+                        flexShrink: entry().kind === "skill" ? 1 : 0,
+                        minWidth: 0,
+                      }}
                     >
                       {description()}
                     </NextText>

@@ -46,7 +46,6 @@ import type {
   StoredTask,
   ToolBatchOutcome,
 } from "@eta/core";
-import type { GoalEntry } from "@eta/core/session";
 import type { StorageService } from "@eta/core/storage";
 import type { TSchema } from "typebox";
 import type { EsmSession } from "./esm";
@@ -64,15 +63,8 @@ import type {
 import type { RunPumpOptions } from "./pump";
 import type { McpSink } from "./realm/hooks";
 import type { HarnessTool, ToolResult } from "./tools/tool";
-import {
-  applyGoalEntries,
-  defaultKernelConfig,
-  Kernel,
-  kernelOn,
-  Runner,
-  sessionScope,
-} from "@eta/core";
-import { recordGoalEntries, SessionLog } from "@eta/core/session";
+import { defaultKernelConfig, Kernel, kernelOn, Runner } from "@eta/core";
+import { SessionLog } from "@eta/core/session";
 import { setValue } from "@eta/core/storage";
 import { AskRegistry, createAskUserTool } from "./ask";
 import { CompactionService } from "./compaction-service";
@@ -85,7 +77,6 @@ import {
   TASKS_STATE,
 } from "./journaling";
 import { SessionMemoryController } from "./memory-session";
-import { MetricsService } from "./metrics";
 import { agentsFileOf } from "./project";
 import {
   composeEtaSystemPrompt,
@@ -102,7 +93,7 @@ import {
 import { convertToLlm } from "./prompts/summaries";
 import { RunPump } from "./pump";
 import { TaskReminderService } from "./reminder";
-import { MODEL_STATE, sessionStateKV } from "./state";
+import { sessionStateKV } from "./state";
 import { createStepTools } from "./tools/tasks";
 import { toKernelTool } from "./tools/tool";
 import { describeRepair, repairTranscript } from "./transcript-repair";
@@ -162,21 +153,11 @@ export interface OpenSessionOptions {
    */
   skillsSection?: string | undefined;
   /**
-   * The memory block, re-read per generation. The caller owns where memory comes
-   * from (`MemoryCache` over `.eta/MEMORY.md` is the usual answer) so a session can
-   * run without any memory at all.
-   */
-  memorySource?:
-    | (() => string | undefined | Promise<string | undefined>)
-    | undefined;
-  /**
    * The ask channel. `true` installs `ask_user` with the session owning the
    * registry (see `OpenSession.ask`); passing a registry the host built keeps the
    * host's own answer policy, but then the host is also the one recording answers.
    */
   ask?: boolean | AskRegistry | undefined;
-  /** How long `ask_user` waits for a human. Defaults to no timeout. */
-  askTimeoutMs?: number | undefined;
   /**
    * Extra tools, appended after the standard set and installed the same way. A
    * deployment that adds a tool does not have to assemble the standard ones itself.
@@ -185,7 +166,6 @@ export interface OpenSessionOptions {
   /**
    * The project's memory, wired end to end: the block is read (and re-read when a
    * file changes), and what is worth keeping is asked for at the end of a run.
-   * Supplying this replaces `memorySource`.
    */
   memory?: SessionMemoryOptions | undefined;
   /** How the idle waker reports a run it started that then failed. */
@@ -194,8 +174,6 @@ export interface OpenSessionOptions {
   sessionId?: string | undefined;
   /** The project this session works in, for the view's core. */
   cwd?: string | undefined;
-  /** Turns without a task-tool call before the reminder nudge is due. */
-  reminderInterval?: number | undefined;
   /**
    * The ESM realm (`esmrun` / `esmrunandkeep`). `root` is the personal layer
    * (the session's own directory); scripts resolve paths in `cwd`.
@@ -267,8 +245,6 @@ export interface OpenSession {
   log: SessionLog;
   /** The journal's owner: what wrote the entries this session replayed. */
   journaling: JournalingService;
-  /** Observable numbers for this session (tokens/sec, and what they are made of). */
-  metrics: MetricsService;
   /** The task-reminder cadence; the prompts plugin reads its signal. */
   taskReminder: TaskReminderService;
   /**
@@ -315,40 +291,10 @@ export interface OpenSession {
 }
 
 /**
- * Names a session may have pinned that are now called something else. Only renames that keep the
- * meaning: the journal's own `task:*` entries are a different thing and are not touched.
- */
-const RENAMED_TOOLS: Record<string, string> = {
-  TaskCreate: "create_step",
-  TaskList: "list_steps",
-  TaskGet: "get_step",
-  TaskUpdate: "update_step",
-};
-
-/**
- * Tools that no longer exist and have no successor. A journal that pinned one would otherwise fail
- * its next run with `configured_tools_unavailable`; the pin is dropped instead, because the session
- * asked for something that is gone, not for something else under a new name.
+ * Recently removed tools that live sessions upgrading from pre-#1426 builds still have pinned.
+ * Dropping the pin prevents `configured_tools_unavailable` on reopen.
  */
 const REMOVED_TOOLS: ReadonlySet<string> = new Set([
-  "read",
-  "write",
-  "edit",
-  "bash",
-  "update_state",
-  "check_state",
-  "list_state",
-  "Agent",
-  "get_subagent_result",
-  "steer_subagent",
-  // The GitHub connection's; a host started with `--github` pinned them on every session.
-  "open_pull_request",
-  "draft_issue",
-  // The mailbox's; every agent session of a host that had email pinned them.
-  "list_emails",
-  "read_email",
-  "send_email",
-  "reply",
   // Removed in #1426; every host session opened before it pinned `web_fetch`.
   "web_fetch",
 ]);
@@ -384,18 +330,9 @@ export async function openSession(
     config,
   });
 
-  // The harness's own services live in their own scope too, for the same reason
-  // the kernel's do: two sessions under one root are two sessions.
-  const servicesCtx = sessionScope(kernel.ctx, [
-    "compaction",
-    "journaling",
-    "metrics",
-    "taskReminder",
-  ]);
-
   // The journal's owner: one service per session, wired to the log this
   // assembly just replayed.
-  const journaling = new JournalingService(servicesCtx, {
+  const journaling = new JournalingService(kernel.ctx, {
     journal: log,
     config: kernel.config,
     tasks: kernel.tasks,
@@ -403,12 +340,6 @@ export async function openSession(
       ? {}
       : { warn: options.kernel.warn }),
   });
-
-  // The goal comes back from its entries, in order.
-  const goalEntries = log.graph
-    .pathOldestFirst()
-    .filter((entry): entry is GoalEntry => entry.type === "goal");
-  if (goalEntries.length > 0) applyGoalEntries(kernel.goal, goalEntries);
 
   // The standard battery: what a session is for. It is assembled here rather than by
   // every host because "a session" means the same set of capabilities everywhere —
@@ -470,9 +401,6 @@ export async function openSession(
             onAsk: async (payload) => {
               await journaling.recordAsk(payload);
             },
-            ...(options.askTimeoutMs === undefined
-              ? {}
-              : { timeoutMs: options.askTimeoutMs }),
           }) as HarnessTool<unknown, TSchema, unknown>,
         ]),
     ...(options.tools ?? []),
@@ -498,10 +426,6 @@ export async function openSession(
   // a name that is not installed is reported rather than silently dropped. The realm is
   // the exception: it is how a session acts at all, so a pin that predates it gains it below.
   const installedNames = installedTools.map((tool) => tool.name);
-  // A session's journal pins the names it was opened with, and a pinned name that no longer
-  // exists fails the next run (`configured_tools_unavailable`) instead of quietly losing a tool.
-  // Renaming a tool with the same meaning therefore has to carry the pin along: a session that
-  // asked for `TaskCreate` asked for what `create_step` now is.
   const pinned = kernel.config.read("activeToolNames");
   const removed = pinned.filter((name) => REMOVED_TOOLS.has(name));
   if (removed.length > 0) {
@@ -510,19 +434,6 @@ export async function openSession(
     });
     options.kernel?.warn?.(
       `[eta-harness] removed tools dropped from this session: ${removed.join(", ")}`,
-    );
-  }
-  const kept = kernel.config.read("activeToolNames");
-  const renamed = kept.map((name) => RENAMED_TOOLS[name] ?? name);
-  if (renamed.some((name, at) => name !== kept[at])) {
-    kernel.config.update({ activeToolNames: renamed });
-    options.kernel?.warn?.(
-      `[eta-harness] tools renamed for this session: ${kept
-        .map((name, at) =>
-          name === renamed[at] ? undefined : `${name} → ${renamed[at]}`,
-        )
-        .filter((one) => one !== undefined)
-        .join(", ")}`,
     );
   }
   if (kernel.config.read("activeToolNames").length === 0) {
@@ -563,20 +474,13 @@ export async function openSession(
   const tasks =
     storedTasks === undefined ? undefined : kernel.tasks.restore(storedTasks);
 
-  // A goal that is only in memory is a goal a restart loses: wire its journaling
-  // with the session, so every transition lands as an entry.
-  const { stop: stopGoalEntries } = recordGoalEntries(
-    log,
-    kernelOn(kernel.ctx),
-  );
-
   // Compaction: the service decides, the runner only asks. The cut is taken on
   // the journal's entries, which the journaling service owns. No summarizer, no
   // driver: a session without the plugin runs unbound rather than pretending.
   const compaction =
     options.compaction === undefined
       ? undefined
-      : new CompactionService(servicesCtx, {
+      : new CompactionService(kernel.ctx, {
           config: kernel.config,
           journaling,
           summarizer: options.compaction,
@@ -585,12 +489,8 @@ export async function openSession(
             : { warn: options.kernel.warn }),
         });
 
-  const metrics = new MetricsService(servicesCtx);
-  const taskReminder = new TaskReminderService(servicesCtx, {
+  const taskReminder = new TaskReminderService(kernel.ctx, {
     tasks: kernel.tasks,
-    ...(options.reminderInterval === undefined
-      ? {}
-      : { reminderInterval: options.reminderInterval }),
   });
 
   const transcript = log.transcript();
@@ -844,24 +744,13 @@ export async function openSession(
       .filter((part) => part.length > 0)
       .join("\n\n");
     const persona = renderActivePersona(kernel.persona).text;
-    const memoryBlock =
-      memoryController === undefined
-        ? await options.memorySource?.()
-        : memoryController.frozenText;
+    const memoryBlock = memoryController?.frozenText;
     // What the view shows the Context panel: the last blocks a generation used, and
     // the size of what memory said. Both are reads of what already happened, so the
     // frame never waits on I/O.
     // eslint-disable-next-line ts/no-use-before-define -- only read when a prompt is composed, after the assembly below
     memoryBox.chars = memoryBlock?.length ?? 0;
     return {
-      ...(kernel.goal.current === undefined
-        ? {}
-        : {
-            goal: {
-              objective: kernel.goal.current.objective,
-              status: kernel.goal.current.status,
-            },
-          }),
       ...(persona.length === 0 ? {} : { persona }),
       ...(options.skillsSection === undefined ||
       options.skillsSection.length === 0
@@ -993,7 +882,7 @@ export async function openSession(
       | undefined;
   } = {};
   const memoryBox: { chars?: number } = {};
-  const view = new ViewService(servicesCtx, {
+  const view = new ViewService({
     core: () => ({
       session: options.sessionId ?? "",
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
@@ -1018,16 +907,11 @@ export async function openSession(
       compactionEpoch: journaling.compactionEpoch,
     }),
     usage: () => journaling.usage,
-    goal: () => kernel.goal.current,
     tasks: () => kernel.tasks.list(),
     personaNames: () => kernel.persona.activeNamesList(),
     config: () => kernel.config.get(),
     queue: () => kernel.inbox.list(),
     tools: () => kernel.tools.list(),
-    // The model's own state, not the journal's bookkeeping: the config and the branch tip
-    // are values too, and a panel that listed them would be showing plumbing as state.
-    stateKeys: () => journaling.valueNames(MODEL_STATE),
-    tokensPerSec: () => metrics.tokensPerSec,
     ask: () =>
       ask === undefined
         ? undefined
@@ -1036,10 +920,6 @@ export async function openSession(
               ? {}
               : { pending: ask.pendingAsks()[0] }),
           },
-    // Side threads and subagents are gone from the harness; the sections stay
-    // empty until the view drops them.
-    sideThread: () => [],
-    subagents: () => [],
   })) {
     view.contribute(contribution);
   }
@@ -1093,7 +973,6 @@ export async function openSession(
     runner,
     log,
     journaling,
-    metrics,
     taskReminder,
     pump,
     memory,
@@ -1128,7 +1007,6 @@ export async function openSession(
       stopPromptRefresh();
       stopCompactionStepSync();
       for (const off of stopBatchTrackers) off();
-      stopGoalEntries();
     },
   };
 }

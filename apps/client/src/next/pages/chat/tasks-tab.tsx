@@ -52,7 +52,6 @@ import {
   row,
 } from "../../../shared/theme";
 import {
-  border,
   control,
   opacity,
   radius,
@@ -809,8 +808,6 @@ function DockedTaskDetail(props: {
               testID="next-docked-composer-zone"
               style={{
                 flexShrink: 0,
-                borderTopWidth: border.hair,
-                borderTopColor: c().border,
                 backgroundColor: el().recessed,
                 paddingTop: space[8],
                 paddingHorizontal: space[12],
@@ -1388,7 +1385,16 @@ export function NextTasksTab(props: {
               }
             >
               <If when={taskPanelSort() === "updated"}>
-                <View style={{ gap: space[1] }}>
+                <View
+                  style={{
+                    backgroundColor: el().card,
+                    boxShadow: [...el().shadow.btn],
+                    borderRadius: radius.lg,
+                    paddingVertical: space[4],
+                    gap: space[1],
+                    overflow: "hidden",
+                  }}
+                >
                   <Each of={openUpdatedRows()} key={(entry) => entry.task.id}>
                     {(entry) => (
                       <TaskTreeRow
@@ -1435,15 +1441,26 @@ export function NextTasksTab(props: {
                             {String(sectionItems().length)}
                           </NextText>
                         </View>
-                        <Each of={rows()} key={(entry) => entry.task.id}>
-                          {(entry) => (
-                            <TaskTreeRow
-                              entry={entry()}
-                              allTasks={allTasks()}
-                              onSelectTask={props.onSelectTask}
-                            />
-                          )}
-                        </Each>
+                        <View
+                          style={{
+                            backgroundColor: el().card,
+                            boxShadow: [...el().shadow.btn],
+                            borderRadius: radius.lg,
+                            paddingVertical: space[4],
+                            gap: space[1],
+                            overflow: "hidden",
+                          }}
+                        >
+                          <Each of={rows()} key={(entry) => entry.task.id}>
+                            {(entry) => (
+                              <TaskTreeRow
+                                entry={entry()}
+                                allTasks={allTasks()}
+                                onSelectTask={props.onSelectTask}
+                              />
+                            )}
+                          </Each>
+                        </View>
                       </View>
                     </If>
                   );
@@ -1496,7 +1513,16 @@ export function NextTasksTab(props: {
                         </View>
 
                         <If when={expanded()}>
-                          <View style={{ gap: space[1] }}>
+                          <View
+                            style={{
+                              backgroundColor: el().card,
+                              boxShadow: [...el().shadow.btn],
+                              borderRadius: radius.lg,
+                              paddingVertical: space[4],
+                              gap: space[1],
+                              overflow: "hidden",
+                            }}
+                          >
                             <Each of={rows()} key={(entry) => entry.task.id}>
                               {(entry) => (
                                 <TaskTreeRow

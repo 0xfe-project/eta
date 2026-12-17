@@ -7,7 +7,7 @@
  *
  * - `JournalingService` — the journal's real owner, fed by the bus.
  * - `CompactionService` — the compaction driver the runner awaits.
- * - `MetricsService`, `TaskReminderService`, `RunPump` — the rest of the battery.
+ * - `TaskReminderService`, `RunPump` — the rest of the battery.
  * - `openSession` — the one call that assembles a session.
  *
  * Absence is expressed at the plugin layer, never by leaving harness pieces
@@ -146,7 +146,6 @@ export {
   type WriteMemoryInput,
   type WriteMemoryResult,
 } from "./memory-store";
-export { MetricsService } from "./metrics";
 export {
   type OpenSession,
   openSession,

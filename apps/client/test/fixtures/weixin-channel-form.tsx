@@ -6,14 +6,15 @@ import type {
 import { mount, signal, Text, UrlScheme, View, windowSize } from "nsh";
 import { ChannelForm } from "../../src/pages/settings/channels/channel-form";
 import { createHost, Host } from "../../src/services/host";
+import { officeChat } from "./sample-channel-platform";
 
 // The add-channel form over a scripted host. The fixture's address ends in what the WeChat login
 // does: `happy` (scanned, asks for a code, then confirms: `123456` is the code that is taken, any
 // other is turned back), `binded` (WeChat says the account is bound already), `hold` (the first
 // status request never answers, so the login stays at the QR code).
 // `edit` opens a saved Chinese-language Telegram channel instead of the add form.
-// Every channels call is listed under the form as `channels.action args`, newest last. The token is
-// never listed.
+// `plugin` and `edit-plugin` advertise two platforms and exercise the descriptor form.
+// Calls are listed without credentials; plugin config is represented by its keys only.
 
 const CODE = "123456";
 
@@ -63,7 +64,9 @@ function Fixture() {
   const scenario = UrlScheme.url()?.split("/").at(-1) ?? "happy";
   let asked = 0;
   const record = (action: string, args: Record<string, unknown>) => {
-    const { token: _token, ...rest } = args;
+    const { token: _token, config, ...rest } = args;
+    if (config && typeof config === "object")
+      rest.configKeys = Object.keys(config);
     calls.update((all) => [
       ...all,
       `channels.${action} ${JSON.stringify(rest)}`,
@@ -76,6 +79,20 @@ function Fixture() {
     status: "open",
     targets: {
       ...prev.targets,
+      ...(scenario === "plugin" || scenario === "edit-plugin"
+        ? {
+            channels: {
+              sections: {
+                platforms: [
+                  { id: "telegram", label: "Telegram", guilds: false },
+                  officeChat,
+                ],
+              },
+              revisions: {},
+              version: 0,
+            },
+          }
+        : {}),
       conversations: {
         sections: { list: [launch] },
         revisions: {},
@@ -142,7 +159,13 @@ function Fixture() {
       <View style={{ width: windowSize().width, height: windowSize().height }}>
         <ChannelForm
           phone={false}
-          channel={scenario === "edit" ? saved : undefined}
+          channel={
+            scenario === "edit-plugin"
+              ? { ...saved, platform: officeChat.id }
+              : scenario === "edit"
+                ? saved
+                : undefined
+          }
           onClose={() => {}}
         />
         <View>

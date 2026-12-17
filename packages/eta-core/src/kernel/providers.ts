@@ -1,3 +1,4 @@
+import type { KernelConfig } from "../types/config";
 /**
  * The model seam (REFACTOR.md §2.2).
  *
@@ -10,9 +11,8 @@ import type {
   AssistantMessage,
   Model,
   Models,
-  ThinkingLevel as ProviderThinkingLevel,
-} from "@earendil-works/pi-ai";
-import type { KernelConfig } from "../types/config";
+  ProviderThinkingLevel,
+} from "../types/llm";
 import type { ThinkingLevel } from "../types/messages";
 
 /**

@@ -1,6 +1,7 @@
 import type {
   ChannelLanguage,
   ChannelPlatform,
+  ChannelPlatformDescriptor,
   ChannelResults,
   ChannelView,
 } from "@eta/client-contracts";
@@ -18,17 +19,19 @@ import {
   canEnable,
   channelProblem,
   choiceOf,
+  configValue,
   DEFAULT_WEIXIN_BASE_URL,
   editProblem,
   groupOptions,
+  isBuiltinPlatform,
   languageLabel,
-  platformLabel,
-  platforms,
+  platformName,
   platformText,
   startLanguage,
   statusLabel,
   statusTone,
   updateArgs,
+  useChannelPlatforms,
 } from "../../../shared/channel-model";
 import { row } from "../../../shared/theme";
 import { space } from "../../../shared/tokens";
@@ -56,6 +59,7 @@ export function ChannelsSection() {
 
   const channelsLoad = useLoadState({ targets: () => ["channels"] });
   const channels = () => host.list<ChannelView>("channels");
+  const platforms = useChannelPlatforms();
   const groups = (current?: ChannelView) =>
     groupOptions(host.conversations(), current?.target);
 
@@ -69,6 +73,7 @@ export function ChannelsSection() {
   const token = signal("");
   const appToken = signal("");
   const verifyToken = signal("");
+  const config = signal<Record<string, string>>({});
   const baseUrl = signal("");
   const mirror = signal(false);
   const guilds = signal(false);
@@ -80,6 +85,25 @@ export function ChannelsSection() {
 
   const editingChannel = () =>
     editingId() ? channels().find((ch) => ch.id === editingId()) : undefined;
+  const descriptorOf = (
+    id: ChannelPlatform,
+  ): ChannelPlatformDescriptor | undefined =>
+    platforms().find((item) => item.id === id);
+  const descriptor = () => descriptorOf(platform());
+
+  function pickPlatform(next: ChannelPlatform) {
+    if (next === platform()) return;
+    platform.set(next);
+    accountId.set("");
+    token.set("");
+    config.set({});
+    appToken.set("");
+    verifyToken.set("");
+    baseUrl.set("");
+    guilds.set(false);
+    sendersText.set("");
+    error.set("");
+  }
 
   function openModal(ch?: ChannelView) {
     error.set("");
@@ -90,6 +114,7 @@ export function ChannelsSection() {
       platform.set(ch.platform);
       language.set(ch.language);
       token.set("");
+      config.set({});
       appToken.set("");
       verifyToken.set("");
       baseUrl.set(ch.baseUrl ?? "");
@@ -97,13 +122,16 @@ export function ChannelsSection() {
       guilds.set(ch.guilds ?? false);
       const chosen = choiceOf(ch.target);
       targetKey.set(chosen.kind === "group" ? `group:${chosen.id}` : "captain");
-      sendersText.set(ch.allowedSenders.join(", "));
+      sendersText.set(
+        ch.allowedSenders.join(isBuiltinPlatform(ch.platform) ? ", " : "\n"),
+      );
     } else {
       editingId.set(undefined);
       name.set("");
-      platform.set("telegram");
+      platform.set(platforms()[0]?.id ?? "telegram");
       language.set(startLanguage(formatLocale()));
       token.set("");
+      config.set({});
       appToken.set("");
       verifyToken.set("");
       baseUrl.set("");
@@ -124,6 +152,11 @@ export function ChannelsSection() {
 
   async function saveChannel() {
     if (busy()) return;
+    const selected = descriptor();
+    if (!selected) {
+      error.set(uiText("channelHintPluginMissing"));
+      return;
+    }
     const senderCheck = sendersText().trim()
       ? addSenders([], sendersText(), platform())
       : { senders: [] as string[] };
@@ -136,6 +169,9 @@ export function ChannelsSection() {
 
     if (current) {
       const form = {
+        platform: selected,
+        accountId: accountId(),
+        config: config(),
         name: name(),
         token: token(),
         appToken: appToken(),
@@ -169,8 +205,9 @@ export function ChannelsSection() {
       }
     } else {
       const form = {
-        platform: platform(),
+        platform: selected,
         accountId: accountId(),
+        config: config(),
         name: name(),
         token: token(),
         appToken: appToken(),
@@ -189,7 +226,15 @@ export function ChannelsSection() {
         return;
       }
       if (!addReady(form)) {
-        error.set(uiText("channelMissingFields"));
+        error.set(
+          selected.fields
+            ? lang() === "zh"
+              ? "请填写渠道名称与所有必填配置项"
+              : "Channel name and all required configuration fields are required"
+            : lang() === "zh"
+              ? "请填写渠道名称与 Bot Token"
+              : "Channel name and Bot Token are required",
+        );
         return;
       }
       busy.set(true);
@@ -257,10 +302,25 @@ export function ChannelsSection() {
     })),
   ];
 
+  const platformOptions = () => {
+    const list = platforms().map((item) => ({
+      value: item.id,
+      label: platformName(item.id, item),
+    }));
+    const current = platform();
+    if (current && !list.some((item) => item.value === current))
+      list.unshift({ value: current, label: platformName(current) });
+    return list;
+  };
+
   return (
     <View testID="next-settings-channels" style={{ gap: space[20] }}>
       <SetSectionIntro
-        description={uiText("channelsHint")}
+        description={
+          lang() === "zh"
+            ? "把群聊与待处理消息桥接到外部 IM 平台"
+            : uiText("channelsHint")
+        }
         action={
           <SetButton
             testID="next-channels-add-btn"
@@ -326,7 +386,7 @@ export function ChannelsSection() {
                       ? "未设白名单"
                       : "No allowlist";
                   return [
-                    uiText(platformLabel[ch().platform]),
+                    platformName(ch().platform, descriptorOf(ch().platform)),
                     ch().accountId,
                     targetName,
                     allowText,
@@ -411,7 +471,7 @@ export function ChannelsSection() {
                   testID="next-channel-modal-save"
                   label={uiText("save")}
                   tone="primary"
-                  disabled={busy()}
+                  disabled={busy() || !descriptor()}
                   onPress={() => void saveChannel()}
                 />
               </View>
@@ -428,7 +488,9 @@ export function ChannelsSection() {
                   testID="next-channel-name-input"
                   label="Channel Name"
                   value={name()}
-                  placeholder="eta-alerts-bot"
+                  placeholder={uiText(
+                    platformText("namePlaceholder", platform()),
+                  )}
                   onChange={name.set}
                 />
               </SetFormField>
@@ -441,88 +503,105 @@ export function ChannelsSection() {
                   value={platform()}
                   disabled={Boolean(editingId())}
                   fullWidth
-                  options={platforms.map((p) => ({
-                    value: p,
-                    label: uiText(platformLabel[p]),
-                  }))}
-                  onChange={(v) => {
-                    if (platform() === v) return;
-                    platform.set(v as ChannelPlatform);
-                    accountId.set("");
-                    token.set("");
-                    appToken.set("");
-                    verifyToken.set("");
-                    sendersText.set("");
-                    baseUrl.set("");
-                    guilds.set(false);
-                    error.set("");
-                  }}
+                  options={platformOptions()}
+                  onChange={(v) => pickPlatform(v as ChannelPlatform)}
                 />
               </SetFormField>
             </View>
 
-            <If when={spec()}>
-              {(item) => (
-                <SetFormField label={item().accountLabel}>
+            <If when={!descriptor()}>
+              <SetStatusBanner
+                tone="warning"
+                text={uiText("channelHintPluginMissing")}
+              />
+            </If>
+
+            <If when={descriptor() && descriptor()?.fields === undefined}>
+              <If when={spec()}>
+                {(item) => (
+                  <SetFormField label={item().accountLabel}>
+                    <SetInput
+                      testID="next-channel-account-input"
+                      label={item().accountLabel}
+                      value={accountId()}
+                      mono
+                      readonly={Boolean(editingId())}
+                      onChange={accountId.set}
+                    />
+                  </SetFormField>
+                )}
+              </If>
+              <If when={spec()?.appLabel}>
+                <SetFormField label={spec()?.appLabel ?? ""}>
                   <SetInput
-                    testID="next-channel-account-input"
-                    label={item().accountLabel}
-                    value={accountId()}
+                    testID="next-channel-app-token-input"
+                    label={spec()?.appLabel ?? ""}
+                    value={appToken()}
                     mono
-                    readonly={Boolean(editingId())}
-                    onChange={accountId.set}
+                    masked
+                    onChange={appToken.set}
+                  />
+                </SetFormField>
+              </If>
+              <If when={spec()?.verifyLabel}>
+                <SetFormField label={spec()?.verifyLabel ?? ""}>
+                  <SetInput
+                    testID="next-channel-verify-token-input"
+                    label={spec()?.verifyLabel ?? ""}
+                    value={verifyToken()}
+                    mono
+                    masked
+                    onChange={verifyToken.set}
+                  />
+                </SetFormField>
+              </If>
+              <SetFormField
+                label={spec()?.secretLabel ?? "Bot Token"}
+                hint={
+                  editingId()
+                    ? uiText(
+                        spec()?.appLabel
+                          ? "channelSlackSaved"
+                          : "channelTokenSaved",
+                      )
+                    : spec()
+                      ? uiText(platformText("tokenHint", platform()))
+                      : ""
+                }
+              >
+                <SetInput
+                  testID="next-channel-token-input"
+                  label={spec()?.secretLabel ?? "Bot Token"}
+                  value={token()}
+                  placeholder={platform() === "telegram" ? "123456:ABC-…" : ""}
+                  mono
+                  masked
+                  onChange={token.set}
+                />
+              </SetFormField>
+            </If>
+
+            <Each of={descriptor()?.fields ?? []} key={(field) => field.key}>
+              {(field) => (
+                <SetFormField
+                  label={field().label}
+                  hint={uiText(
+                    editingId() ? "channelConfigKeep" : "channelConfigHint",
+                  )}
+                >
+                  <SetInput
+                    testID={`next-channel-field-${field().key}`}
+                    label={field().label}
+                    value={configValue(config(), field().key)}
+                    mono
+                    masked={field().secret === true}
+                    onChange={(value) =>
+                      config.set({ ...config(), [field().key]: value })
+                    }
                   />
                 </SetFormField>
               )}
-            </If>
-            <If when={spec()?.appLabel}>
-              <SetFormField label={spec()?.appLabel ?? ""}>
-                <SetInput
-                  testID="next-channel-app-token-input"
-                  label={spec()?.appLabel ?? ""}
-                  value={appToken()}
-                  mono
-                  masked
-                  onChange={appToken.set}
-                />
-              </SetFormField>
-            </If>
-            <If when={spec()?.verifyLabel}>
-              <SetFormField label={spec()?.verifyLabel ?? ""}>
-                <SetInput
-                  testID="next-channel-verify-token-input"
-                  label={spec()?.verifyLabel ?? ""}
-                  value={verifyToken()}
-                  mono
-                  masked
-                  onChange={verifyToken.set}
-                />
-              </SetFormField>
-            </If>
-            <SetFormField
-              label={spec()?.secretLabel ?? "Bot Token"}
-              hint={
-                editingId()
-                  ? uiText(
-                      spec()?.appLabel
-                        ? "channelSlackSaved"
-                        : "channelTokenSaved",
-                    )
-                  : spec()
-                    ? uiText(platformText.tokenHint[platform()])
-                    : ""
-              }
-            >
-              <SetInput
-                testID="next-channel-token-input"
-                label={spec()?.secretLabel ?? "Bot Token"}
-                value={token()}
-                placeholder={platform() === "telegram" ? "123456:ABC-…" : ""}
-                mono
-                masked
-                onChange={token.set}
-              />
-            </SetFormField>
+            </Each>
 
             <View style={{ ...row, gap: space[12], alignItems: "flex-start" }}>
               <SetFormField
@@ -556,17 +635,23 @@ export function ChannelsSection() {
 
             <SetFormField
               label={
-                lang() === "zh"
-                  ? "发送者白名单（ID，逗号分隔）"
-                  : "Sender Allowlist (comma-separated IDs)"
+                isBuiltinPlatform(platform())
+                  ? lang() === "zh"
+                    ? "发送者白名单（ID，逗号分隔）"
+                    : "Sender Allowlist (comma-separated IDs)"
+                  : lang() === "zh"
+                    ? "发送者白名单（每行一个 ID）"
+                    : "Sender Allowlist (one ID per line)"
               }
-              hint={spec() ? uiText(platformText.sendersHint[platform()]) : ""}
+              hint={uiText(platformText("sendersHint", platform()))}
             >
               <SetInput
                 testID="next-channel-senders-input"
                 label="Sender Allowlist"
                 value={sendersText()}
-                placeholder={uiText(platformText.senderPlaceholder[platform()])}
+                placeholder={uiText(
+                  platformText("senderPlaceholder", platform()),
+                )}
                 mono
                 onChange={sendersText.set}
               />
@@ -597,13 +682,21 @@ export function ChannelsSection() {
                   />
                 }
               />
-              <If when={platform() === "discord"}>
+              <If when={descriptor()?.guilds === true}>
                 <SetFormField
-                  label={lang() === "zh" ? "允许服务器频道" : "Allow guilds"}
+                  label={uiText(
+                    platform() === "discord"
+                      ? "channelGuilds"
+                      : "channelGuildsPlugin",
+                  )}
                   style={{ flex: 1 }}
                   trailing={
                     <SetToggle
-                      label="Allow guilds"
+                      label={uiText(
+                        platform() === "discord"
+                          ? "channelGuilds"
+                          : "channelGuildsPlugin",
+                      )}
                       checked={guilds()}
                       onChange={guilds.set}
                     />

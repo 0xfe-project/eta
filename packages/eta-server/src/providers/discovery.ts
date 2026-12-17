@@ -85,8 +85,13 @@ export async function discoverModels(
   };
   // The key is auth; the configured headers ride on top, so a `User-Agent` reaches discovery
   // exactly as it reaches a generation request.
-  if (options.apiKey !== undefined && options.apiKey.length > 0)
+  if (source.api === "anthropic-messages") {
+    headers["anthropic-version"] = "2023-06-01";
+    if (options.apiKey !== undefined && options.apiKey.length > 0)
+      headers["x-api-key"] = options.apiKey;
+  } else if (options.apiKey !== undefined && options.apiKey.length > 0) {
     headers.Authorization = `Bearer ${options.apiKey}`;
+  }
 
   let response: Response;
   try {
@@ -277,6 +282,7 @@ function declaredInput(entry: DeclaredCapabilities): ModelInput[] | undefined {
 const MODELS_DEV_PROTOCOLS: Readonly<Record<string, ModelApi>> = {
   "@ai-sdk/openai-compatible": "openai-completions",
   "@ai-sdk/openai": "openai-responses",
+  "@ai-sdk/anthropic": "anthropic-messages",
 };
 
 function sameEndpoint(left: string, right: string): boolean {

@@ -1,3 +1,5 @@
+import type { KernelConfig } from "../types/config";
+import type { Emit } from "../types/events";
 /**
  * Runner — the pure turn loop (REFACTOR.md §2.4).
  *
@@ -19,9 +21,7 @@ import type {
   Tool as PiTool,
   SimpleStreamOptions,
   ToolCall,
-} from "@earendil-works/pi-ai";
-import type { KernelConfig } from "../types/config";
-import type { Emit } from "../types/events";
+} from "../types/llm";
 import type { AgentMessage, ThinkingLevel } from "../types/messages";
 import type { CompactionDriver } from "./compaction";
 import type { ConfigService } from "./config";
@@ -29,7 +29,6 @@ import type { RunDelegate } from "./delegate";
 import type { Gate, GateControl } from "./effect-gate";
 import type { RunFailure } from "./failure";
 import type { GenerationInterrupt } from "./generation";
-import type { GoalService } from "./goal";
 import type { QueuedItem } from "./inbox";
 import type { Kernel } from "./kernel";
 import type { KernelModels } from "./providers";
@@ -58,14 +57,8 @@ export interface RunnerJournal {
 }
 
 export interface RunnerBoundaryOptions {
-  /** Independent judgment call for goal continuation (tool-free request); true = achieved. */
-  evaluate: (
-    objective: string,
-    messages: readonly AgentMessage[],
-  ) => Promise<boolean>;
-  /** Model-visible nudge texts are policy: the prompts plugin supplies them. */
+  /** Model-visible nudge text is policy: the prompts plugin supplies it. */
   nudgeEmpty: () => AgentMessage;
-  nudgeGoal: () => AgentMessage;
   /** Budget for re-nudging a well-formed-but-empty stop. Default 2. */
   emptyBudget?: number;
 }
@@ -211,7 +204,6 @@ const charsToTokens = (text: string): number => Math.ceil(text.length / 4);
 export class Runner {
   private readonly kernel: Kernel;
   private readonly tools: ToolService;
-  private readonly goal: GoalService;
   private readonly options: RunnerOptions;
   private readonly config: ConfigService;
   private readonly models: KernelModels;
@@ -243,7 +235,6 @@ export class Runner {
     if (options.initialTranscript !== undefined)
       this.transcript.push(...options.initialTranscript);
     this.tools = kernel.tools;
-    this.goal = kernel.goal;
     if (options.guardGeneration !== undefined)
       this.guards.push(options.guardGeneration);
     this.attachCompaction(options.compaction);
@@ -624,6 +615,8 @@ export class Runner {
               continue;
             break;
           }
+        } else if (assistant.stopReason === "length") {
+          await this.recordLengthTruncatedToolCalls(toolCalls);
         } else {
           allTerminate = await this.executeToolBatch(toolCalls, turn);
           if (!allTerminate) {
@@ -791,37 +784,7 @@ export class Runner {
       this.emptyStops = 0;
     }
 
-    // Goal continuation: anti-spin first, then the evaluator, then a nudge.
-    this.goal.recordTurnOutcome(this.currentRunUsedTools());
-    if (!this.goal.wantsContinuation()) {
-      const state = this.goal.current;
-      if (
-        state !== undefined &&
-        state.status === "active" &&
-        state.roundCount >= this.goal.maxContinuations
-      ) {
-        this.goal.pause("max-continuations");
-      }
-      return false;
-    }
-    const objective = this.goal.current?.objective;
-    if (objective === undefined) return false;
-    if (await boundary.evaluate(objective, this.transcript)) {
-      this.goal.markAchieved();
-      return false;
-    }
-    this.goal.noteContinuation();
-    this.push(boundary.nudgeGoal());
-    return true;
-  }
-
-  /** Whether the run since the last user message involved any tool work. */
-  private currentRunUsedTools(): boolean {
-    const messages = this.transcript;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].role === "user") return runUsedTools(messages.slice(i));
-    }
-    return runUsedTools(messages);
+    return false;
   }
 
   /**
@@ -1057,6 +1020,42 @@ export class Runner {
     return allTerminate;
   }
 
+  /**
+   * Return error results for unfinished tool calls when a response stopped on `length`
+   * (aligned with xsai stream-text semantics): avoids executing truncated arguments while
+   * keeping every tool_call paired with a tool_result in the transcript.
+   */
+  private async recordLengthTruncatedToolCalls(
+    calls: readonly ToolCall[],
+  ): Promise<void> {
+    const runId = this.currentRunId ?? "";
+    const turnId = this.currentTurnId ?? "";
+    const now = Date.now();
+    for (const call of calls) {
+      this.emit("tool:start", {
+        runId,
+        turnId,
+        toolCallId: call.id,
+        toolName: call.name,
+        args: call.arguments,
+      });
+      await this.recordToolResult(
+        call,
+        {
+          content: [
+            {
+              type: "text",
+              text: "The response reached the output token limit before the tool call was complete.",
+            },
+          ],
+          isError: true,
+        },
+        now,
+        false,
+      );
+    }
+  }
+
   /** Emit the result event and put the tool result into the transcript. */
   private async recordToolResult(
     call: ToolCall,
@@ -1204,15 +1203,6 @@ export function isEmptyStop(message: AgentMessage): boolean {
     const part = p as { type?: string; text?: string };
     return part.type === "text" && (part.text ?? "").trim() === "";
   });
-}
-
-function runUsedTools(messages: readonly AgentMessage[]): boolean {
-  for (const m of messages) {
-    if (m.role === "toolResult") return true;
-    if (m.role === "assistant" && m.content.some((p) => p.type === "toolCall"))
-      return true;
-  }
-  return false;
 }
 
 /** Whether a tool result asks for the run to end after this turn. */

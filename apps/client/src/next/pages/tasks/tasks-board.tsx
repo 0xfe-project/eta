@@ -313,7 +313,11 @@ export function NextTasksBoard(props: {
 
   return (
     <View
-      style={{ ...grow, position: "relative", backgroundColor: c().canvas }}
+      style={{
+        ...grow,
+        position: "relative",
+        backgroundColor: el().recessed,
+      }}
     >
       <Scroll
         testID="next-tasks-board"
@@ -321,7 +325,7 @@ export function NextTasksBoard(props: {
         scrollbar={false}
         style={{
           ...grow,
-          backgroundColor: c().canvas,
+          backgroundColor: el().recessed,
         }}
         contentStyle={{
           ...row,
@@ -343,12 +347,17 @@ export function NextTasksBoard(props: {
                   width: laneWidth,
                   flexShrink: 0,
                   maxHeight: "100%",
-                  ...nextElevation(c()).surfaceStyle,
                   backgroundColor: isDropOver()
                     ? c().blueFill
-                    : nextElevation(c()).surfaceStyle.backgroundColor,
+                    : el().isDark
+                      ? el().input
+                      : c().selected,
                   borderWidth: border.hair,
-                  borderColor: isDropOver() ? c().blue : "transparent",
+                  borderColor: isDropOver()
+                    ? c().blue
+                    : el().isDark
+                      ? el().surfaceBorder
+                      : "transparent",
                   borderRadius: radius.lg,
                   padding: space[8],
                   gap: space[8],

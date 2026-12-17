@@ -32,13 +32,13 @@
 import type { DataDirLock } from "./data-lock";
 import type { HostTunnelOption } from "./host";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 import { installedEnv } from "@eta/daemon";
 import { runMcpBridge } from "@eta/runtime-oar";
 import { parseFailure, RUN_OPTIONS, USAGE } from "./cli";
+import { resolveDataDir } from "./data-dir";
 import { acquireDataDirLock, DataDirLockedError } from "./data-lock";
 import {
   DATABASE_EXIT,
@@ -88,19 +88,20 @@ if (command === "mcp-bridge") {
 // Before anything can start a process that would inherit it.
 takeDesktopShell();
 
-const dataDir = join(homedir(), ".eta");
+const subcommandDataDir = resolveDataDir();
 
 if (command === "upgrade") process.exit(await upgradeCommand(rest));
 if (command === "restore")
-  process.exit(await restoreCommand(rest, { dataDir }));
-if (command === "reset") process.exit(await resetCommand(rest, { dataDir }));
+  process.exit(await restoreCommand(rest, { dataDir: subcommandDataDir }));
+if (command === "reset")
+  process.exit(await resetCommand(rest, { dataDir: subcommandDataDir }));
 if (command === "diagnose")
-  process.exit(await diagnoseCommand(rest, { dataDir }));
+  process.exit(await diagnoseCommand(rest, { dataDir: subcommandDataDir }));
 // The page's restore and reset, with the host stopped and started around it. Not in the usage.
 if (command === "maintain")
-  process.exit(await maintainCommand(rest, { dataDir }));
+  process.exit(await maintainCommand(rest, { dataDir: subcommandDataDir }));
 if (command === "running") {
-  const running = await findRunningHost({ dataDir });
+  const running = await findRunningHost({ dataDir: subcommandDataDir });
   if (running && rest[0] === "--connection") {
     const token = running.tokenFile
       ? readFileSync(running.tokenFile, "utf8").trim()
@@ -135,6 +136,7 @@ function parseFlags() {
 }
 
 const { values } = parseFlags();
+const dataDir = resolveDataDir(values["data-dir"]);
 
 if (values.help === true) {
   console.log(USAGE);
@@ -204,7 +206,7 @@ if (serviceCommand !== undefined) {
       const tokenPath =
         values["token-file"] !== undefined
           ? resolve(values["token-file"])
-          : join(homedir(), ".eta", "access-token");
+          : join(dataDir, "access-token");
       console.log(`Installed ${definition.name} (${definition.path}).`);
       console.log(
         !tailscaleServe &&

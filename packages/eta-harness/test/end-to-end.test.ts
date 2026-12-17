@@ -8,13 +8,11 @@
  * happy path proves little about machinery whose job is to survive the rest.
  */
 
-import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
-import type { KernelTool } from "@eta/core";
-import type { GoalEntry } from "@eta/core/session";
+import type { AssistantMessage, KernelTool, Usage } from "@eta/core";
 import type { UsageRow } from "@eta/core/storage";
 import type { FakeCompaction } from "@eta/core/testing";
-import { applyGoalEntries, kernelOn, Runner } from "@eta/core";
-import { recordGoalEntries, SessionLog } from "@eta/core/session";
+import { kernelOn, Runner } from "@eta/core";
+import { SessionLog } from "@eta/core/session";
 import { MemoryStorage, sessionTokenTotal } from "@eta/core/storage";
 import {
   assistantMessage,
@@ -22,7 +20,7 @@ import {
   fakeModels,
 } from "@eta/core/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { composeEtaSystemPrompt, MetricsService } from "../src/index";
+import { composeEtaSystemPrompt } from "../src/index";
 import { renderActivePersona } from "../src/prompts/persona";
 import { journaledKernel } from "../src/testing";
 
@@ -121,7 +119,6 @@ function session(script: AssistantMessage[], tools: KernelTool[] = []) {
       runStatuses.push(event.status);
     }),
   ];
-  const goalRecorder = recordGoalEntries(log, on);
   const runner = new Runner(kernel, {
     models: fake,
     journal: journaling,
@@ -151,7 +148,6 @@ function session(script: AssistantMessage[], tools: KernelTool[] = []) {
           : [message as never],
       ),
   });
-  const metrics = new MetricsService(kernel.ctx);
   kernel.persona.loadCards([
     { id: "Executor", name: "Executor", content: "Ship it." },
   ]);
@@ -161,15 +157,12 @@ function session(script: AssistantMessage[], tools: KernelTool[] = []) {
     kernel,
     runner,
     compaction,
-    metrics,
     fake,
     storage,
     log,
     usageRows,
     runStatuses,
-    stopGoalRecorder: () => goalRecorder.stop(),
     dispose: () => {
-      goalRecorder.stop();
       for (const off of offs) off();
       void kernel.dispose();
     },
@@ -223,7 +216,6 @@ describe("one full session", () => {
       },
     });
 
-    s.kernel.goal.set("port the storage layer to the kernel");
     s.kernel.inject(userMsg("start on the storage port"));
     // Steering arrives after the tool batch; a follow-up waits for the stop.
     s.kernel.tools.use({
@@ -278,15 +270,12 @@ describe("one full session", () => {
       ],
       [taskTool(created)],
     );
-    s.kernel.goal.set("finish the migration");
     s.kernel.inject(userMsg("go"));
     await s.runner.run();
 
     const entries = await s.storage.scanEntries({ order: "asc" });
-    // the goal entry the subscriber wrote, the user message, the assistant's
-    // tool call, the tool result, and the final answer.
-    expect(entries).toHaveLength(5);
-    expect(entries[0]!.type).toBe("goal");
+    // the user message, the assistant's tool call, the tool result, and the final answer.
+    expect(entries).toHaveLength(4);
     expect(entries[0]!.parentId).toBeNull();
     for (let index = 1; index < entries.length; index += 1) {
       expect(entries[index]!.parentId).toBe(entries[index - 1]!.id);
@@ -294,7 +283,7 @@ describe("one full session", () => {
 
     // A restart: a new kernel over the same journal.
     const log = await SessionLog.load(s.storage);
-    expect(log.transcript().length).toBe(4); // goal entries are not messages
+    expect(log.transcript().length).toBe(4);
 
     const { kernel: restartedKernel, journaling: restartedJournaling } =
       journaledKernel(log, {
@@ -304,14 +293,6 @@ describe("one full session", () => {
         },
       });
     restartedKernel.tools.register(taskTool(created));
-    const goalEntries = log.graph
-      .pathOldestFirst()
-      .filter((entry): entry is GoalEntry => entry.type === "goal");
-    applyGoalEntries(restartedKernel.goal, goalEntries);
-    expect(restartedKernel.goal.current?.objective).toBe(
-      "finish the migration",
-    );
-    expect(restartedKernel.goal.current?.status).toBe("active");
 
     // And it keeps going, appending to the same journal.
     const fake = fakeModels([answer("resumed")]);
@@ -323,8 +304,8 @@ describe("one full session", () => {
     restartedKernel.inject(userMsg("continue"));
     await runner.run();
     expect(fake.calls[0]!.context.messages.length).toBeGreaterThan(2);
-    // The goal entry, four messages, and the resumed question and answer.
-    expect(await log.storage.scanEntries({})).toHaveLength(7);
+    // Four messages and the resumed question and answer.
+    expect(await log.storage.scanEntries({})).toHaveLength(6);
     void restartedKernel.dispose();
     s.dispose();
   });

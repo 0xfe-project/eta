@@ -17,11 +17,9 @@
  * measured so a panel can say what the split costs (`etaPromptBlockChars`).
  */
 import type { Task } from "@eta/core";
-import { goalPursuitGuidelines } from "./goal";
 import { renderCurrentSteps, STEP_REVIEW_PROMPT } from "./tasks";
 
 export interface EtaPromptState {
-  goal?: { objective: string; status: string } | undefined;
   tasks?: Task[] | undefined;
   /** Rendered persona block (stable card text); right after the base prompt. */
   persona?: string | undefined;
@@ -41,14 +39,7 @@ export interface EtaPromptState {
 
 /** One section of the prompt pipeline: order and stable/adaptive defined once. */
 export interface EtaPromptSection {
-  name:
-    | "base"
-    | "persona"
-    | "skills"
-    | "platform"
-    | "goal"
-    | "steps"
-    | "memory";
+  name: "base" | "persona" | "skills" | "platform" | "steps" | "memory";
   stable: boolean;
   text: string;
 }
@@ -72,13 +63,6 @@ function sections(base: string, state: EtaPromptState): EtaPromptSection[] {
     state.memory.length > 0
   ) {
     out.push({ name: "memory", text: state.memory, stable: true });
-  }
-  if (state.goal !== undefined && state.goal.status === "active") {
-    out.push({
-      name: "goal",
-      text: goalPursuitGuidelines(state.goal.objective),
-      stable: false,
-    });
   }
   if (state.tasks !== undefined && state.tasks.length > 0) {
     out.push({

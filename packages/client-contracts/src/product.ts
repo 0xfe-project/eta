@@ -1154,6 +1154,7 @@ export const CONVERSATION_ACTIONS = [
   "stop",
   "read",
   "history",
+  "skills",
   "attach",
   "unattach",
   "attachment",
@@ -1263,6 +1264,8 @@ export interface ConversationArgs {
     afterSeq?: number;
     limit?: number;
   };
+  /** Lists active session skills (project, user, and enabled plugins) for a conversation. */
+  skills: { conversationId: string };
   search: SearchArgs;
 }
 
@@ -1321,6 +1324,12 @@ export interface HistoryResult {
   hasNewer: boolean;
 }
 
+export interface SessionSkillView {
+  name: string;
+  description: string;
+  source?: "project" | "plugin" | "user";
+}
+
 export interface ConversationResults {
   create: { conversation: ConversationSummary };
   update: { conversation: ConversationSummary };
@@ -1332,6 +1341,7 @@ export interface ConversationResults {
   stop: { stopped: MessageView[] };
   read: { conversation: ConversationSummary };
   history: HistoryResult;
+  skills: { skills: SessionSkillView[] };
   search: SearchResult;
   attach: { attachment: AttachmentView | null };
   unattach: { removed: boolean };

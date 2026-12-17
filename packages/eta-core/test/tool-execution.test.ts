@@ -7,8 +7,7 @@
  * resource serialize through the keyed queue so a parallel batch cannot
  * clobber one file while two different files still go together.
  */
-import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { KernelTool } from "../src/index";
+import type { AssistantMessage, KernelTool } from "../src/index";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { describe, expect, it } from "vitest";
 import { Kernel, Runner } from "../src/index";

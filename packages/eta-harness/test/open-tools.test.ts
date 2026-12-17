@@ -68,7 +68,6 @@ describe("what a session installs", () => {
       storage,
       models: models as never,
       ask: true,
-      askTimeoutMs: 5_000,
     });
     // An ask channel installs ask_user, and the model may call it.
     expect(session.config.activeToolNames).toContain("ask_user");
@@ -133,15 +132,17 @@ describe("the journal and the toolset", () => {
       storage,
       models: models as never,
       ask: true,
-      askTimeoutMs: 50,
     });
     expect(session.ask).toBeDefined();
     session.kernel.inject(userMsg("go"));
-    await session.runner.run();
+    const run = session.runner.run();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(session.ask!.pendingAsks()).toHaveLength(1);
+    session.runner.abort();
+    await run;
     await session.journaling.flush();
 
-    // The question is an entry (the tool timed out as `none`, which is an answer the
-    // model can read rather than a hang)…
+    // The question is an entry (the run aborted before an answer landed)…
     const entries = await storage.scanEntries({});
     expect(entries.some((entry) => entry.type === "ask")).toBe(true);
     expect(JSON.stringify(entries)).toContain("which port?");
@@ -176,78 +177,6 @@ describe("the journal and the toolset", () => {
     expect(again.config.activeToolNames).toEqual(["list_steps"]);
     // Everything is still installed; the selection is what the model is told.
     expect(registered(again)).toContain("update_step");
-    expect(warnings.join(" ")).not.toContain("not installed");
-    await again.kernel.dispose();
-    again.stop();
-  });
-
-  it("carries a session pinned to a renamed tool along to the new name", async () => {
-    const storage = new MemoryStorage();
-    const first = await openSession({
-      storage,
-      models: fakeModels([]) as never,
-    });
-    // A journal written before the rename: the session asked for what is now `create_step`.
-    first.kernel.config.update({
-      activeToolNames: ["get_step", "TaskCreate", "TaskList"],
-    });
-    await first.journaling.flush();
-    await first.kernel.dispose();
-    first.stop();
-
-    const warnings: string[] = [];
-    const again = await openSession({
-      storage,
-      models: fakeModels([]) as never,
-      kernel: { warn: (message) => warnings.push(message) },
-    });
-    // The pin moved with the name, so the run has nothing missing — the alternative is a session
-    // that answers `configured_tools_unavailable: TaskCreate` on every run from now on.
-    expect(again.config.activeToolNames).toEqual([
-      "get_step",
-      "create_step",
-      "list_steps",
-    ]);
-    expect(warnings.join(" ")).toContain("TaskCreate → create_step");
-    expect(warnings.join(" ")).not.toContain("not installed");
-    await again.kernel.dispose();
-    again.stop();
-  });
-
-  it("drops a pin to a removed tool instead of failing every run", async () => {
-    const storage = new MemoryStorage();
-    const first = await openSession({
-      storage,
-      models: fakeModels([]) as never,
-    });
-    // A journal from before the ESM refactor and the GitHub connection's and mailbox's removal:
-    // file, shell, state, subagent, GitHub and email tools are gone.
-    first.kernel.config.update({
-      activeToolNames: [
-        "read",
-        "bash",
-        "update_state",
-        "Agent",
-        "open_pull_request",
-        "draft_issue",
-        "list_emails",
-        "send_email",
-        "reply",
-        "list_steps",
-      ],
-    });
-    await first.journaling.flush();
-    await first.kernel.dispose();
-    first.stop();
-
-    const warnings: string[] = [];
-    const again = await openSession({
-      storage,
-      models: fakeModels([]) as never,
-      kernel: { warn: (message) => warnings.push(message) },
-    });
-    expect(again.config.activeToolNames).toEqual(["list_steps"]);
-    expect(warnings.join(" ")).toContain("removed tools dropped");
     expect(warnings.join(" ")).not.toContain("not installed");
     await again.kernel.dispose();
     again.stop();

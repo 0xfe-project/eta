@@ -1,5 +1,6 @@
 import type {
   BoardTaskView,
+  SessionViewSections,
   TaskTokenTotals,
   TaskUsageBrief,
 } from "@eta/client-contracts";
@@ -91,9 +92,9 @@ export function cardUsage(
 }
 
 /**
- * The live output rate of a session, read from its `metrics` the way the members' sidebar reads
- * it. Only eta's own loop measures one: on Claude Code, Codex or an ACP agent there is none, and
- * nothing is said. Undefined when there is no rate to say.
+ * The live output rate of a session, read from its `rate` section the way the members' sidebar
+ * reads it. Only eta's own loop measures one: on Claude Code, Codex or an ACP agent there is none,
+ * and nothing is said. Undefined when there is no rate to say.
  */
 export function useLiveRate(session: () => string | null | undefined) {
   const host = useHost();
@@ -101,9 +102,9 @@ export function useLiveRate(session: () => string | null | undefined) {
   return () => {
     const id = session();
     if (!id) return undefined;
-    const rate = host.section<{ tokensPerSec?: number }>(
+    const rate = host.section<SessionViewSections["rate"]>(
       `sessions.${id}`,
-      "metrics",
+      "rate",
     )?.tokensPerSec;
     if (!rate || !Number.isFinite(rate)) return undefined;
     return Math.round(rate * 10) / 10;

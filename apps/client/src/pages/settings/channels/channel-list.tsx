@@ -19,7 +19,7 @@ import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { ConfirmDialog } from "../../../ui";
-import { accountName, senderName } from "../../chat/social-face";
+import { senderName, useAccountName } from "../../chat/social-face";
 import { emptyStyle, LetterBox, WarningLine } from "../section";
 import { ChannelForm } from "./channel-form";
 import {
@@ -29,9 +29,10 @@ import {
   formatTime,
   hintFor,
   mentionsPrivateNetwork,
-  platformLabel,
+  platformName,
   statusLabel,
   statusTone,
+  useChannelPlatforms,
 } from "./model";
 
 /**
@@ -51,6 +52,10 @@ export function ChannelSettings(props: {
   const host = useHost();
   const c = colors();
   const list = () => host.list<ChannelView>("channels");
+  const platforms = useChannelPlatforms();
+  const descriptor = (item: ChannelView) =>
+    platforms().find((p) => p.id === item.platform);
+  const accountName = useAccountName();
   const load = useLoadState({
     targets: () => ["channels"],
     op: "channels.add",
@@ -113,7 +118,7 @@ export function ChannelSettings(props: {
     ).join(uiText("channelNameSeparator"));
   const meta = (item: ChannelView) =>
     [
-      uiText(platformLabel[item.platform]),
+      platformName(item.platform, descriptor(item)),
       item.accountId,
       uiText("channelRowTarget", {
         target:
@@ -246,7 +251,9 @@ export function ChannelSettings(props: {
                   disabled={
                     !host.can("channels.setEnabled") ||
                     switching() !== undefined ||
-                    (!item().enabled && !canEnable(item().allowedSenders))
+                    (!item().enabled &&
+                      (!descriptor(item()) ||
+                        !canEnable(item().allowedSenders)))
                   }
                   onChange={(enabled) => void toggle(item(), enabled)}
                 />
@@ -259,7 +266,7 @@ export function ChannelSettings(props: {
                     paddingHorizontal: 0,
                   }}
                 >
-                  <If when={host.can("channels.update")}>
+                  <If when={host.can("channels.update") && descriptor(item())}>
                     <ActionItem
                       label={uiText("channelMenuEdit")}
                       onSelect={() => editing.set(item().id)}

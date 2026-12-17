@@ -1,8 +1,5 @@
-import type { ApprovalStore } from "./authorize";
-
 import type { Hooks } from "./hooks";
 import type { EvaluateOptions, Evaluation } from "./realm";
-import { defaultApprovalStorePath, FileApprovalStore } from "./authorize";
 import { mountFileOps } from "./file-ops";
 import { mountGlobals, mountNodeGlobals, mountShell } from "./host-modules";
 import { EnvLayers } from "./layers";
@@ -40,7 +37,6 @@ export class Agent {
   readonly root: string;
   readonly layers: EnvLayers;
   readonly #hooks: Hooks;
-  readonly #approvalStore: ApprovalStore;
   readonly #cwd: string | undefined;
   readonly #realms = new Set<Realm>();
   #realm: Realm | undefined;
@@ -57,10 +53,6 @@ export class Agent {
       project: options.project,
       global: options.global,
     });
-    // Initialize approval store
-    this.#approvalStore = new FileApprovalStore(
-      defaultApprovalStorePath(options.root),
-    );
   }
 
   /** The live realm, re-woken if the source changed underneath it. */
@@ -148,7 +140,6 @@ export class Agent {
           root: this.root,
           layers: this.layers,
           hooks: this.#hooks,
-          approvalStore: this.#approvalStore,
           ...(this.#cwd === undefined ? {} : { cwd: this.#cwd }),
         }),
       onConsole: hooks.onConsole,

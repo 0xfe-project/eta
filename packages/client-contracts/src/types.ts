@@ -8,7 +8,6 @@ import type {
 import type {
   AgentMessage,
   AskPayload,
-  GoalState,
   StoredTask,
   ThinkingLevel,
   Usage,
@@ -114,27 +113,6 @@ export interface SessionViewQueuedItem {
   images?: { mime: string; dataBase64: string }[] | undefined;
 }
 
-/** One btw thread as the panel sees it. */
-export interface SessionViewBtwThread {
-  id: string;
-  kind: "contextual" | "tangent";
-  exchanges: {
-    question: string;
-    answer: string;
-    at: number;
-    steps?: { tool: string; ok: boolean; at: number }[];
-  }[];
-  saveState: "not-saved" | "queued" | "saved";
-  pending?: { question: string; at: number };
-  error?: string;
-}
-
-export interface SessionViewSubagent {
-  id: string;
-  status: "queued" | "running" | "done" | "failed" | "stopped";
-  turns: number;
-}
-
 /**
  * The sections a session's state is *known* to have today.
  *
@@ -152,10 +130,7 @@ export interface SessionViewSections {
   compaction: SessionCompaction;
   spend: MemberSpend;
   rate: GenerationRate | null;
-  goal: GoalState | undefined;
   tasks: StoredTask[];
-  sideThread: SessionViewBtwThread[];
-  subagents: SessionViewSubagent[];
   /** What the session's runtime runs in the background for the agent; absent off an external runtime. */
   background: BackgroundTaskView[] | undefined;
   personas: string[];
@@ -172,10 +147,8 @@ export interface SessionViewSections {
   };
   queue: { items: SessionViewQueuedItem[] };
   tools: { name: string; description: string }[];
-  metrics: { tokensPerSec: number };
   prompt: ViewDiagnostics | undefined;
   memory: { chars: number };
-  state: { keys: string[] };
   ask: { pending?: AskPayload | undefined; deadline?: number | undefined };
   [name: string]: unknown;
 }
@@ -243,7 +216,10 @@ export interface ModelCapabilities {
  * models over Chat Completions and others over Responses from the same endpoint). Absent means
  * the provider kind's own protocol.
  */
-export type ModelApi = "openai-completions" | "openai-responses";
+export type ModelApi =
+  | "openai-completions"
+  | "openai-responses"
+  | "anthropic-messages";
 
 export interface EtaModelConfig extends ModelCapabilities {
   id: string;

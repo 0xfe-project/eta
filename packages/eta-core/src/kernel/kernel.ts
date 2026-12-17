@@ -17,13 +17,11 @@ import type { Emit } from "../types/events";
 import type { AgentMessage } from "../types/messages";
 import type { PersonaCard } from "../types/persona";
 import type { StoredTask } from "../types/tasks";
-import type { GoalState } from "./goal";
 import type { QueuedItem } from "./inbox";
 import { Context } from "cordis";
 import { defaultKernelConfig } from "../types/config";
 import { kernelEmit } from "../types/events";
 import { ConfigService } from "./config";
-import { GoalService } from "./goal";
 import { Inbox } from "./inbox";
 import { PersonaService } from "./persona";
 import { TaskService } from "./tasks";
@@ -37,7 +35,6 @@ import { ToolService } from "./tools";
  */
 export const KERNEL_SERVICE_NAMES = [
   "config",
-  "goal",
   "persona",
   "tasks",
   "tools",
@@ -80,7 +77,6 @@ export interface KernelInspect {
   maxTurns: number | null;
   turns: number;
   budgetSpent: boolean;
-  goal: GoalState | undefined;
   tasks: StoredTask[];
   tools: string[];
   personas: PersonaCard[];
@@ -90,7 +86,6 @@ export interface KernelInspect {
 
 export class Kernel {
   readonly ctx: Context;
-  readonly goal: GoalService;
   readonly persona: PersonaService;
   readonly tasks: TaskService;
   readonly tools: ToolService;
@@ -111,7 +106,6 @@ export class Kernel {
         : sessionScope(options.parent, KERNEL_SERVICE_NAMES);
     this.maxTurns = options.maxTurns ?? null;
     this.emit = kernelEmit(this.ctx);
-    this.goal = new GoalService(this.ctx);
     this.persona = new PersonaService(this.ctx);
     this.tasks = new TaskService(this.ctx);
     this.tools = new ToolService(this.ctx);
@@ -214,7 +208,6 @@ export class Kernel {
       maxTurns: this.maxTurns,
       turns: this.turnCount,
       budgetSpent: this.budgetSpent,
-      goal: this.goal.current,
       tasks: this.tasks.list(),
       tools: this.tools.names(),
       personas: this.persona.list(),

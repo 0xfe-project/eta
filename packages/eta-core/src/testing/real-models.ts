@@ -1,28 +1,27 @@
 /**
- * Real models for tests that talk to a provider (REFACTOR.md §2.2).
+ * Real models for offline-skipped e2e smoke tests (REFACTOR.md §2.2).
  *
- * Nothing here knows a provider id, a base URL, or a model name: the caller
- * passes plain data, exactly the shape a host reads from its own configuration
- * file. That keeps the smoke test honest — it tests the seam with whatever
- * model the machine is configured for, not with a name baked into the source.
- *
- * The wiring mirrors what a real host does for an [OI]-compatible endpoint:
- * one provider, a static model list, and an auth resolver that supplies the key
- * (or a placeholder, for a keyless local server).
+ * Minimal OpenAI-compatible SSE client so `@eta/core` stays free of wire-SDK
+ * dependencies.
  */
 
-import type { Api, Model } from "@earendil-works/pi-ai";
 import type { KernelModels } from "../kernel/providers";
-import { createModels, createProvider } from "@earendil-works/pi-ai";
-import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import type {
+  Api,
+  AssistantMessage,
+  Context,
+  Model,
+  SimpleStreamOptions,
+  TextContent,
+  ToolCall,
+} from "../types/llm";
+import { createAssistantMessageEventStream } from "../kernel/event-stream";
+import { emptyUsage } from "../types/usage";
 
-/** One provider, as a configuration file would describe it. */
 export interface ProviderSpec {
   id: string;
   baseUrl: string;
-  /** The key, when the endpoint wants one. A keyless server passes nothing. */
   apiKey?: string | undefined;
-  /** Extra request headers, as configured (a null value drops one). */
   headers?: Record<string, string | null> | undefined;
   models: ModelSpec[];
 }
@@ -38,54 +37,8 @@ export interface ModelSpec {
 
 const DEFAULT_CONTEXT_WINDOW = 128_000;
 
-/** A `KernelModels` over a real provider: no fakes, no registry of builtins. */
-export function realModels(spec: ProviderSpec): KernelModels {
-  const headers =
-    spec.headers === undefined
-      ? undefined
-      : Object.fromEntries(
-          Object.entries(spec.headers).filter(
-            (entry): entry is [string, string] => entry[1] !== null,
-          ),
-        );
-  const models = createModels();
-  models.setProvider(
-    createProvider({
-      id: spec.id,
-      baseUrl: spec.baseUrl,
-      ...(headers === undefined || Object.keys(headers).length === 0
-        ? {}
-        : { headers }),
-      // Every provider has auth semantics, even a keyless one: the resolver
-      // says what to send, and a keyless endpoint gets a placeholder.
-      auth: {
-        apiKey: {
-          name: `${spec.id} key`,
-          resolve: async () => ({
-            auth: {
-              apiKey:
-                spec.apiKey !== undefined && spec.apiKey.length > 0
-                  ? spec.apiKey
-                  : "no-key",
-            },
-            source: "test config",
-          }),
-        },
-      },
-      models: spec.models.map((model) => toModel(spec, model)),
-      api: openAICompletionsApi(),
-    }),
-  );
-  return {
-    getModel: (provider, id) => models.getModel(provider, id),
-    streamSimple: (model, context, options) =>
-      models.streamSimple(model, context, options),
-    completeSimple: (model, context, options) =>
-      models.completeSimple(model, context, options),
-  };
-}
-
 function toModel(provider: ProviderSpec, model: ModelSpec): Model<Api> {
+  const contextWindow = model.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
   return {
     id: model.id,
     name: model.name ?? model.id,
@@ -95,12 +48,274 @@ function toModel(provider: ProviderSpec, model: ModelSpec): Model<Api> {
     reasoning: model.reasoning ?? false,
     input: model.input ?? ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: model.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
-    maxTokens:
-      model.maxTokens ??
-      Math.min(8_192, model.contextWindow ?? DEFAULT_CONTEXT_WINDOW),
-    // Auto-detect the protocol details from the base URL: a custom endpoint is
-    // exactly the case where guessing beats configuring.
-    compat: {},
-  } as Model<Api>;
+    contextWindow,
+    maxTokens: model.maxTokens ?? Math.min(8_192, contextWindow),
+  };
+}
+
+function buildMessages(context: Context): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  if (context.systemPrompt) {
+    out.push({ role: "system", content: context.systemPrompt });
+  }
+  for (const msg of context.messages) {
+    if (msg.role === "user") {
+      out.push({
+        role: "user",
+        content:
+          typeof msg.content === "string"
+            ? msg.content
+            : msg.content
+                .filter((p): p is TextContent => p.type === "text")
+                .map((p) => p.text)
+                .join(""),
+      });
+    } else if (msg.role === "assistant") {
+      const content = msg.content
+        .filter((b): b is TextContent => b.type === "text")
+        .map((b) => b.text)
+        .join("");
+      const tool_calls = msg.content
+        .filter((b): b is ToolCall => b.type === "toolCall")
+        .map((b) => ({
+          id: b.id,
+          type: "function",
+          function: {
+            name: b.name,
+            arguments: JSON.stringify(b.arguments ?? {}),
+          },
+        }));
+      out.push({
+        role: "assistant",
+        content,
+        ...(tool_calls.length > 0 ? { tool_calls } : {}),
+      });
+    } else if (msg.role === "toolResult") {
+      const text = msg.content
+        .filter((b): b is TextContent => b.type === "text")
+        .map((b) => b.text)
+        .join("");
+      out.push({
+        role: "tool",
+        tool_call_id: msg.toolCallId,
+        content: text || "(no output)",
+      });
+    }
+  }
+  return out;
+}
+
+/** A `KernelModels` over a real OpenAI-compatible provider for smoke tests. */
+export function realModels(spec: ProviderSpec): KernelModels {
+  const models = spec.models.map((model) => toModel(spec, model));
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${spec.apiKey || "no-key"}`,
+  };
+  for (const [k, v] of Object.entries(spec.headers ?? {})) {
+    if (v === null) delete headers[k];
+    else headers[k] = v;
+  }
+
+  const streamSimple = (
+    model: Model<Api>,
+    context: Context,
+    options?: SimpleStreamOptions,
+  ) => {
+    const out = createAssistantMessageEventStream();
+    const partial: AssistantMessage = {
+      role: "assistant",
+      content: [],
+      api: model.api,
+      provider: model.provider,
+      model: model.id,
+      usage: emptyUsage(),
+      stopReason: "stop",
+      timestamp: Date.now(),
+    };
+    const fail = (reason: "aborted" | "error", errorMessage: string) => {
+      partial.stopReason = reason;
+      partial.errorMessage = errorMessage;
+      out.push({ type: "error", reason, error: partial });
+      out.end(partial);
+    };
+
+    void (async () => {
+      try {
+        const res = await (options?.fetch ?? fetch)(
+          `${spec.baseUrl.replace(/\/+$/, "")}/chat/completions`,
+          {
+            method: "POST",
+            headers,
+            signal: options?.signal,
+            body: JSON.stringify({
+              model: model.id,
+              stream: true,
+              stream_options: { include_usage: true },
+              messages: buildMessages(context),
+              max_tokens: options?.maxTokens ?? model.maxTokens,
+              ...(context.tools?.length
+                ? {
+                    tools: context.tools.map((t) => ({
+                      type: "function",
+                      function: {
+                        name: t.name,
+                        description: t.description,
+                        parameters: t.parameters,
+                      },
+                    })),
+                  }
+                : {}),
+            }),
+          },
+        );
+        if (!res.ok || res.body === null) {
+          fail("error", `${res.status}: ${await res.text().catch(() => "")}`);
+          return;
+        }
+        out.push({ type: "start", partial });
+        const decoder = new TextDecoder();
+        const reader = res.body.getReader();
+        const toolMap = new Map<number, { idx: number; raw: string }>();
+        let buf = "";
+        let textIdx: number | undefined;
+        let finishReason: string | null = null;
+
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const lines = buf.split("\n");
+          buf = lines.pop() ?? "";
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith("data:")) continue;
+            const payload = trimmed.slice(5).trim();
+            if (payload === "[DONE]") continue;
+            let chunk: Record<string, any>;
+            try {
+              chunk = JSON.parse(payload) as Record<string, any>;
+            } catch {
+              continue;
+            }
+            if (chunk.usage) {
+              const cached =
+                chunk.usage.prompt_tokens_details?.cached_tokens ?? 0;
+              const input = Math.max(
+                0,
+                (chunk.usage.prompt_tokens ?? 0) - cached,
+              );
+              const output = chunk.usage.completion_tokens ?? 0;
+              partial.usage = {
+                ...emptyUsage(),
+                input,
+                output,
+                cacheRead: cached,
+                totalTokens:
+                  chunk.usage.total_tokens ?? input + cached + output,
+              };
+            }
+            const choice = chunk.choices?.[0];
+            if (choice?.finish_reason) finishReason = choice.finish_reason;
+            const delta = choice?.delta;
+            if (delta?.content) {
+              if (textIdx === undefined) {
+                textIdx = partial.content.length;
+                partial.content.push({ type: "text", text: "" });
+                out.push({
+                  type: "text_start",
+                  contentIndex: textIdx,
+                  partial,
+                });
+              }
+              (partial.content[textIdx] as TextContent).text += delta.content;
+              out.push({
+                type: "text_delta",
+                contentIndex: textIdx,
+                delta: delta.content,
+                partial,
+              });
+            }
+            for (const tc of delta?.tool_calls ?? []) {
+              let entry = toolMap.get(tc.index);
+              if (entry === undefined) {
+                const idx = partial.content.length;
+                partial.content.push({
+                  type: "toolCall",
+                  id: tc.id ?? "",
+                  name: tc.function?.name ?? "",
+                  arguments: {},
+                });
+                entry = { idx, raw: "" };
+                toolMap.set(tc.index, entry);
+                out.push({
+                  type: "toolcall_start",
+                  contentIndex: idx,
+                  partial,
+                });
+              }
+              const block = partial.content[entry.idx] as ToolCall;
+              if (tc.id) block.id = tc.id;
+              if (tc.function?.name) block.name = tc.function.name;
+              const frag = tc.function?.arguments ?? "";
+              if (frag) {
+                entry.raw += frag;
+                out.push({
+                  type: "toolcall_delta",
+                  contentIndex: entry.idx,
+                  delta: frag,
+                  partial,
+                });
+              }
+            }
+          }
+        }
+        if (textIdx !== undefined) {
+          out.push({
+            type: "text_end",
+            contentIndex: textIdx,
+            content: (partial.content[textIdx] as TextContent).text,
+            partial,
+          });
+        }
+        for (const entry of toolMap.values()) {
+          const block = partial.content[entry.idx] as ToolCall;
+          try {
+            block.arguments = JSON.parse(entry.raw || "{}");
+          } catch {
+            block.arguments = {};
+          }
+          out.push({
+            type: "toolcall_end",
+            contentIndex: entry.idx,
+            toolCall: block,
+            partial,
+          });
+        }
+        const reason =
+          finishReason === "length"
+            ? "length"
+            : finishReason === "tool_calls" || toolMap.size > 0
+              ? "toolUse"
+              : "stop";
+        partial.stopReason = reason;
+        out.push({ type: "done", reason, message: partial });
+        out.end(partial);
+      } catch (caught) {
+        fail(
+          options?.signal?.aborted ? "aborted" : "error",
+          caught instanceof Error ? caught.message : String(caught),
+        );
+      }
+    })();
+    return out;
+  };
+
+  return {
+    getModel: (provider, id) =>
+      provider === spec.id ? models.find((m) => m.id === id) : undefined,
+    streamSimple,
+    completeSimple: async (model, context, options) =>
+      await streamSimple(model, context, options).result(),
+  };
 }

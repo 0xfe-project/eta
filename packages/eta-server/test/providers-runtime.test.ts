@@ -329,6 +329,7 @@ describe("what the catalog says about a provider", () => {
     "zai-coding-cn",
     "openai-compatible",
     "openai-responses",
+    "anthropic-messages",
   ] as const)(
     "%s keeps unknown IDs and manual capabilities without guessing metadata",
     (kind) => {
@@ -537,6 +538,7 @@ describe("every kind's request settings", () => {
     commandcode: { compat: GATEWAY, off: "none" },
     "openai-compatible": { off: "none" },
     "openai-responses": { api: "openai-responses", off: "none" },
+    "anthropic-messages": { api: "anthropic-messages", off: "disabled" },
   };
 
   // Every kind MODEL_SOURCES has, so a kind added without a row fails as its own case.

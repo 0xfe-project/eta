@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { captainProposalOf, isCaptainOutcome } from "@eta/client-contracts";
 import { describe, expect, it } from "vitest";
 import { agentHome } from "../src/agents/store";
-import { availableModels } from "../src/captain/tools";
+import { availableModels, availableRuntimeModels } from "../src/captain/tools";
 import { until } from "./support/client";
 import { say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
@@ -53,11 +53,13 @@ const agentRow = (w: World, id: string) =>
     persona: string;
     runtime: string;
     model: string | null;
+    thinkingLevel: string | null;
     machineId: string | null;
     systemRole: string | null;
   }>(
     w,
     `SELECT name, instructions, persona, runtime, model,
+            thinking_level AS thinkingLevel,
             machine_id AS machineId, system_role AS systemRole
        FROM agent WHERE id = ?`,
     id,
@@ -102,8 +104,17 @@ const outcomeOf = (w: World, conversationId: string) =>
   w.rows(conversationId).find(isCaptainOutcome);
 
 /** A host with Captain and Ada, and Captain's agent proposals made through the service. */
-async function setup(models?: ReturnType<typeof scriptedModels>["models"]) {
-  const w = await world({ ...options, ...(models ? { models } : {}) });
+async function setup(
+  models?: ReturnType<typeof scriptedModels>["models"],
+  runtimes?: () => Promise<import("@eta/client-contracts").AgentRuntimeInfo[]>,
+) {
+  const w = await world({
+    ...options,
+    ...(models ? { models } : {}),
+    ...(runtimes
+      ? { runtimes: { open: () => undefined, catalog: { list: runtimes } } }
+      : {}),
+  });
   const ada = await w.agent("Ada");
   const { conversationId: captain } = await w.host.product.captain.direct();
   await w.watch(captain);
@@ -473,7 +484,7 @@ describe("the persona of an agent Captain proposed", () => {
 });
 
 describe("list_models", () => {
-  it("combines configured provider models with gateway subscription models", () => {
+  it("combines configured provider models with gateway subscription models and thinking capabilities", () => {
     const snapshots = new Map<string, { sections: Record<string, unknown> }>([
       [
         "providers",
@@ -487,7 +498,16 @@ describe("list_models", () => {
                   name: "OpenAI",
                   kind: "openai-responses",
                   hasKey: true,
-                  models: [{ id: "gpt-5", name: "GPT-5" }],
+                  models: [
+                    { id: "gpt-5", name: "GPT-5" },
+                    {
+                      id: "o3",
+                      name: "o3",
+                      reasoning: true,
+                      reasoningEfforts: ["low", "medium", "high"],
+                      thinkingMode: "both",
+                    },
+                  ],
                 },
               ],
             },
@@ -509,6 +529,8 @@ describe("list_models", () => {
                 name: "GPT-5.4",
                 connector: "codex",
                 available: true,
+                reasoning: true,
+                reasoningEfforts: ["medium", "high"],
               },
               {
                 id: "grok-4",
@@ -539,6 +561,17 @@ describe("list_models", () => {
         providerName: "OpenAI",
         name: "GPT-5",
         available: true,
+        reasoning: false,
+        thinkingLevels: ["off"],
+      },
+      {
+        id: "openai:o3",
+        provider: "openai",
+        providerName: "OpenAI",
+        name: "o3",
+        available: true,
+        reasoning: true,
+        thinkingLevels: ["off", "low", "medium", "high"],
       },
       {
         id: "llm:gpt-5.4",
@@ -546,6 +579,8 @@ describe("list_models", () => {
         providerName: "Codex",
         name: "GPT-5.4",
         available: true,
+        reasoning: true,
+        thinkingLevels: ["medium", "high"],
       },
       {
         id: "llm:grok-4",
@@ -553,8 +588,242 @@ describe("list_models", () => {
         providerName: "xai",
         name: "Grok 4",
         available: false,
+        reasoning: false,
+        thinkingLevels: ["off"],
         unavailableReason: "no_connection",
       },
     ]);
+  });
+
+  it("lists external runtime models with thinking capabilities for primary and remote machines", async () => {
+    const machines = new Map([
+      [
+        "m-primary",
+        { id: "m-primary", name: "Primary", kind: "primary", status: "online" },
+      ],
+      [
+        "m-remote",
+        { id: "m-remote", name: "Remote", kind: "daemon", status: "online" },
+      ],
+      [
+        "m-offline",
+        { id: "m-offline", name: "Offline", kind: "daemon", status: "offline" },
+      ],
+    ]);
+    const fakeDeps = {
+      machines: { get: (id: string) => machines.get(id) } as never,
+      runtimes: async () => [
+        {
+          id: "codex" as const,
+          label: "Codex",
+          status: "available" as const,
+          models: [
+            {
+              id: "gpt-5",
+              name: "GPT-5",
+              default: true,
+              efforts: ["low", "medium", "high"],
+            },
+            {
+              id: "plain",
+              name: "Plain",
+              default: false,
+              efforts: [],
+            },
+          ],
+        },
+      ],
+      machineRuntimes: async () => [
+        {
+          id: "claude" as const,
+          label: "Claude Code",
+          status: "available" as const,
+          models: [
+            {
+              id: "sonnet",
+              name: "Sonnet",
+              default: true,
+              efforts: ["none", "high", "max"],
+            },
+          ],
+        },
+      ],
+    };
+
+    expect(await availableRuntimeModels(fakeDeps, "codex")).toEqual([
+      {
+        id: "codex:gpt-5",
+        provider: "codex",
+        providerName: "Codex",
+        name: "GPT-5",
+        available: true,
+        default: true,
+        reasoning: true,
+        thinkingLevels: ["low", "medium", "high"],
+      },
+      {
+        id: "codex:plain",
+        provider: "codex",
+        providerName: "Codex",
+        name: "Plain",
+        available: true,
+        default: false,
+        reasoning: false,
+        thinkingLevels: [],
+      },
+    ]);
+
+    expect(
+      await availableRuntimeModels(fakeDeps, "claude", "m-remote"),
+    ).toEqual([
+      {
+        id: "claude:sonnet",
+        provider: "claude",
+        providerName: "Claude Code",
+        name: "Sonnet",
+        available: true,
+        default: true,
+        reasoning: true,
+        thinkingLevels: ["off", "high", "max"],
+      },
+    ]);
+
+    await expect(
+      availableRuntimeModels(fakeDeps, "claude", "m-missing"),
+    ).rejects.toThrow(/no such machine/);
+    await expect(
+      availableRuntimeModels(fakeDeps, "claude", "m-offline"),
+    ).rejects.toThrow(/Offline is offline/);
+  });
+});
+
+describe("propose_agent thinkingLevel", () => {
+  const declaringModels = () => {
+    const { models } = scriptedModels(() => say("ok"));
+    return {
+      ...models,
+      getModel(provider: string, id: string) {
+        const model = models.getModel(provider, id);
+        if (model === undefined) return undefined;
+        if (id === "silent") return { ...model, id, reasoning: false };
+        if (id !== "flash") return { ...model, id };
+        return {
+          ...model,
+          id,
+          thinkingLevelMap: {
+            off: null,
+            minimal: null,
+            low: null,
+            medium: null,
+            high: "high",
+            xhigh: null,
+            max: "max",
+          },
+        };
+      },
+    } satisfies typeof models;
+  };
+
+  it("accepts a valid thinkingLevel, persists it on the card, and applies it on confirmation", async () => {
+    const { w, captain, propose } = await setup(declaringModels());
+    const { operation } = await propose({
+      name: "Thinker",
+      model: "fake:flash",
+      thinkingLevel: "max",
+    });
+    expect(operation.payload).toMatchObject({ thinkingLevel: "max" });
+    await until(() => cardOf(w, captain) !== undefined);
+    expect(cardOf(w, captain)?.proposal).toMatchObject({
+      thinkingLevel: "max",
+    });
+
+    const decided = await decide(w, operation.id, "approve");
+    expect(decided.status).toBe("applied");
+    const result = decided.result as { agentId: string };
+    expect(agentRow(w, result.agentId)).toMatchObject({
+      name: "Thinker",
+      model: "fake:flash",
+      thinkingLevel: "max",
+    });
+  });
+
+  it("rejects unsupported or unknown thinkingLevel with allowed values", async () => {
+    const { propose } = await setup(declaringModels());
+    await expect(
+      propose({
+        name: "BadLevel",
+        model: "fake:flash",
+        thinkingLevel: "ultra",
+      }),
+    ).rejects.toThrow(
+      /fake:flash does not take thinking level ultra; it takes high, max/,
+    );
+    await expect(
+      propose({
+        name: "SilentBad",
+        model: "fake:silent",
+        thinkingLevel: "high",
+      }),
+    ).rejects.toThrow(
+      /fake:silent does not take thinking level high; it takes off/,
+    );
+    await expect(
+      propose({
+        name: "BogusLevel",
+        model: "fake:flash",
+        thinkingLevel: "bogus" as never,
+      }),
+    ).rejects.toThrow(
+      /unknown thinking level bogus; fake:flash takes high, max/,
+    );
+  });
+
+  it("validates thinkingLevel against external runtime model capabilities", async () => {
+    const { w, propose } = await setup(undefined, async () => [
+      {
+        id: "codex",
+        label: "Codex",
+        status: "available",
+        models: [
+          {
+            id: "gpt-5",
+            name: "GPT-5",
+            default: true,
+            efforts: ["low", "medium", "high"],
+          },
+        ],
+      },
+    ]);
+    const machineId = primaryId(w);
+    await expect(
+      propose({
+        name: "BadCodex",
+        runtime: "codex",
+        persona: "",
+        machineId,
+        model: "codex:gpt-5",
+        thinkingLevel: "xhigh",
+      }),
+    ).rejects.toThrow(
+      /codex:gpt-5 does not take thinking level xhigh; it takes low, medium, high/,
+    );
+
+    const { operation } = await propose({
+      name: "GoodCodex",
+      runtime: "codex",
+      persona: "",
+      machineId,
+      model: "codex:gpt-5",
+      thinkingLevel: "high",
+    });
+    const decided = await decide(w, operation.id, "approve");
+    expect(decided.status).toBe("applied");
+    const result = decided.result as { agentId: string };
+    expect(agentRow(w, result.agentId)).toMatchObject({
+      name: "GoodCodex",
+      runtime: "codex",
+      model: "codex:gpt-5",
+      thinkingLevel: "high",
+    });
   });
 });

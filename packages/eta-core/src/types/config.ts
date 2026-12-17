@@ -1,11 +1,11 @@
+import type { AgentRetryPolicy } from "../kernel/retry";
 /**
  * Kernel configuration — the vocabulary eta-agent splits between a durable
  * lane configuration (what the session is) and process-local settings (how
  * this process runs it). The kernel keeps both in one record: there is exactly
  * one lane, and the runner reads it live every turn.
  */
-import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
-import type { AgentRetryPolicy } from "../kernel/retry";
+import type { SimpleStreamOptions } from "./llm";
 import type { ThinkingLevel } from "./messages";
 import { DEFAULT_RETRY_POLICY } from "../kernel/retry";
 

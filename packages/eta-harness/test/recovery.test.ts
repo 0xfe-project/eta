@@ -8,7 +8,7 @@
  * whatever it had already made durable. Nothing survives by being remembered.
  */
 
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage } from "@eta/core";
 import type { Entry } from "@eta/core/session";
 import type { StorageService, StorageWrite } from "@eta/core/storage";
 import { Runner } from "@eta/core";

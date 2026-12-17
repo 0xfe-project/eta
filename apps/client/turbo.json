@@ -12,14 +12,17 @@
   "tasks": {
     "typecheck": {
       "env": ["ETA_NSH"],
-      // Forward sccache and GitHub Actions cache env vars through Turbo Strict Mode
-      // to `nsh` -> `cargo` -> `rustc` without splitting Turbo task cache keys.
+      // Forward `CI` (so `scripts/nsh-client-args.ts` skips local `sccache` defaults on CI),
+      // `sccache`, Linux wasm `llvm-ar`, and GitHub Actions cache env vars through Turbo Strict
+      // Mode to `nsh` -> `cargo` -> `rustc` without splitting Turbo task cache keys.
       // CI also pre-starts `sccache --start-server` before `turbo run` so Turbo's
       // Windows Job Objects do not terminate the daemon between tasks.
       "passThroughEnv": [
+        "CI",
         "RUSTC_WRAPPER",
         "CARGO_INCREMENTAL",
         "SCCACHE_*",
+        "AR_wasm32_unknown_unknown",
         "ACTIONS_CACHE_SERVICE_V2",
         "ACTIONS_CACHE_URL",
         "ACTIONS_RESULTS_URL",
@@ -43,6 +46,7 @@
         "RUSTC_WRAPPER",
         "CARGO_INCREMENTAL",
         "SCCACHE_*",
+        "AR_wasm32_unknown_unknown",
         "ACTIONS_CACHE_SERVICE_V2",
         "ACTIONS_CACHE_URL",
         "ACTIONS_RESULTS_URL",

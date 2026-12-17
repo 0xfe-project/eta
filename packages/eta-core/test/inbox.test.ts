@@ -6,8 +6,7 @@
  * do; a next-run item waits for the run after this one; and both queue modes
  * apply per kind, so follow-ups can be held in reserve while steering lands.
  */
-import type { ImageContent } from "@earendil-works/pi-ai";
-import type { QueuedItem } from "../src/index";
+import type { ImageContent, QueuedItem } from "../src/index";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { describe, expect, it } from "vitest";
 import {

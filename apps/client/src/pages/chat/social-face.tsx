@@ -3,12 +3,12 @@ import { Image, View } from "nsh";
 import { PlatformLogo } from "../../components/platform-logo";
 import { useHost } from "../../services/host";
 import {
-  channelAccountName as accountName,
   channelSenderProfile,
   channelSenderName as senderName,
+  useChannelAccountName as useAccountName,
 } from "../../shared/channel-message";
 
-export { accountName, senderName };
+export { senderName, useAccountName };
 
 /**
  * The sender's picture, the platform's logo until it comes, and when there is none, it is hidden,

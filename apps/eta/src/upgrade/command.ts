@@ -1,8 +1,6 @@
 /* eslint-disable no-console -- a command line */
 /** `eta-host upgrade`: its flags, what `--help` says, and an exit code. */
 import type { UpgradeOptions } from "./upgrade";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 import {
@@ -14,6 +12,7 @@ import {
 } from "@eta/releases";
 import { BACKUPS_KEPT } from "../backups";
 import { parseFailure } from "../cli";
+import { resolveDataDir } from "../data-dir";
 import { COMPILED } from "../resources";
 import { listenForStop } from "../stop";
 import { VERSION } from "../version";
@@ -285,7 +284,7 @@ export async function upgradeCommand(args: string[]): Promise<number> {
       return fail(`--repo: ${errorText(error)}`);
     }
   }
-  const dataDir = join(homedir(), ".eta");
+  const dataDir = resolveDataDir();
   if (values.status === true) return showStatus(dataDir);
   if (values.cancel === true) {
     const cancelled = await cancelWorker(dataDir);

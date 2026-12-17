@@ -7,8 +7,7 @@
  * afterwards. Before this, "restart" was four hand-wired steps in a test and
  * nothing in the library.
  */
-import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { KernelConfig } from "@eta/core";
+import type { AssistantMessage, KernelConfig } from "@eta/core";
 import type { MergeEntry, NewEntry } from "@eta/core/session";
 import type { StorageService } from "@eta/core/storage";
 import { SessionLog } from "@eta/core/session";
@@ -66,8 +65,7 @@ async function livedSession(storage: StorageService) {
   await first.runner.run();
   first.stop();
 
-  // A goal, a ledger, and a configuration — all three durable through the journal.
-  opened.kernel.goal.set("ship the kernel");
+  // A ledger and a configuration — both durable through the journal.
   opened.kernel.tasks.create("write the assembly");
   opened.kernel.tasks.create("test the assembly", { deps: ["t1"] });
   opened.kernel.tasks.update("t2", { status: "in_progress" });
@@ -111,10 +109,6 @@ describe("openSession", () => {
     expect(reopened.config.thinkingLevel).toBe("high");
     expect(reopened.kernel.config.read("thinkingLevel")).toBe("high");
 
-    // Goal: replayed from its entries.
-    expect(reopened.kernel.goal.current?.objective).toBe("ship the kernel");
-    expect(reopened.kernel.goal.current?.status).toBe("active");
-
     // Ledger: restored, malformed rows and all, with ids intact.
     expect(reopened.tasks).toEqual({ kept: 2, dropped: [] });
     expect(reopened.kernel.tasks.get("t2")).toMatchObject({
@@ -153,29 +147,6 @@ describe("openSession", () => {
     expect(opened.log.graph.tipId()).toBeNull();
     opened.stop();
     void opened.kernel.dispose();
-  });
-
-  it("keeps the goal durable from here on: a transition lands as an entry", async () => {
-    const storage = new MemoryStorage();
-    const opened = await openSession({
-      storage,
-      models: fakeModels([]),
-      config: { model: { provider: "p", modelId: "m" } },
-    });
-    opened.kernel.goal.set("record me");
-    opened.kernel.goal.pause("waiting");
-    await opened.journaling.flush();
-    opened.stop();
-
-    const again = await openSession({
-      storage,
-      models: fakeModels([]),
-      config: { model: { provider: "p", modelId: "m" } },
-    });
-    expect(again.kernel.goal.current?.objective).toBe("record me");
-    expect(again.kernel.goal.current?.status).toBe("paused");
-    again.stop();
-    void again.kernel.dispose();
   });
 
   it("a restored session keeps working: a new run continues on it", async () => {

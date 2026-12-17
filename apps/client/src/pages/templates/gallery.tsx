@@ -12,7 +12,11 @@ import type { ScrollRef } from "nsh";
 import type { GalleryEntry } from "../../shared/templates/gallery-helpers";
 import type { ImportedBotDraft } from "../../shared/templates/local-import";
 import type { AgentTemplate } from "../../shared/templates/template";
-import { AGENT_RUNTIMES, THINKING_LEVELS } from "@eta/client-contracts";
+import {
+  AGENT_RUNTIMES,
+  isExternalRuntime,
+  THINKING_LEVELS,
+} from "@eta/client-contracts";
 import {
   cleanup,
   computed,
@@ -51,6 +55,7 @@ import {
 import { localizedText, uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
+import { preferredMachineId } from "../../shared/agent-runtimes";
 import { templates, templateSource } from "../../shared/templates/catalog";
 import {
   avatarSeedFor,
@@ -259,6 +264,17 @@ export function TemplateGallery(props: TemplateGalleryProps) {
           item.status === "offline",
       );
 
+  /**
+   * The machine an import will be pinned to: the explicit choice when there is one, otherwise the
+   * primary (or first) machine for external runtimes, which the host requires to be pinned.
+   */
+  const effectiveMachineId = () => {
+    const selected = machineId();
+    if (selected) return selected;
+    if (!isExternalRuntime(runtime())) return null;
+    return preferredMachineId(machines());
+  };
+
   const runtimeList = () => [
     ...new Set<AgentRuntime>([
       ...AGENT_RUNTIMES,
@@ -302,7 +318,10 @@ export function TemplateGallery(props: TemplateGalleryProps) {
   };
 
   const canCreate = () =>
-    !busy() && (runtime() !== "eta" || Boolean(chosenModel()));
+    !busy() &&
+    (runtime() === "eta"
+      ? Boolean(chosenModel())
+      : Boolean(effectiveMachineId()));
 
   const existingNames = () =>
     new Set(host.people().map((item) => item.name.trim().toLowerCase()));
@@ -492,7 +511,7 @@ export function TemplateGallery(props: TemplateGalleryProps) {
 
   // Probe external runtimes when the host supports it.
   effect(() => {
-    const machine = machineId();
+    const machine = effectiveMachineId();
     if (!host.can("agents.runtimes")) {
       installedRuntimes.set([]);
       return;
@@ -615,6 +634,7 @@ export function TemplateGallery(props: TemplateGalleryProps) {
         ready.has(pluginName),
       );
       const trimmedPersona = persona().trim();
+      const pinnedMachineId = effectiveMachineId();
       const args: AgentArgs["create"] = {
         name: agentName,
         instructions: renderedInstructions(entry),
@@ -622,7 +642,7 @@ export function TemplateGallery(props: TemplateGalleryProps) {
         ...(chosenRuntime !== "eta" ? { runtime: chosenRuntime } : {}),
         ...(trimmedPersona ? { persona: trimmedPersona } : {}),
         ...(thinkingLevel() ? { thinkingLevel: thinkingLevel() } : {}),
-        ...(machineId() ? { machineId: machineId() } : {}),
+        ...(pinnedMachineId ? { machineId: pinnedMachineId } : {}),
         ...(plugins.length ? { plugins } : {}),
         avatarSeed: avatarSeedFor(template.id),
       };
@@ -1286,29 +1306,32 @@ export function TemplateGallery(props: TemplateGalleryProps) {
               style={fieldStyle()}
             />
           </If>
-          <If when={machines().length > 1 || Boolean(machineId())}>
+          <If when={machines().length > 1 || Boolean(effectiveMachineId())}>
             <Label variant="small" weight={weight.strong}>
               {uiText("runsOn")}
             </Label>
             <ActionMenu
               label={uiText("runsOn")}
               value={
-                machines().find((item) => item.id === machineId())?.name ??
-                machineId() ??
+                machines().find((item) => item.id === effectiveMachineId())
+                  ?.name ??
+                effectiveMachineId() ??
                 uiText("followProject")
               }
               triggerStyle={fieldStyle()}
             >
-              <ActionItem
-                label={uiText("followProject")}
-                checked={!machineId()}
-                onSelect={() => machineId.set(null)}
-              />
+              <If when={!isExternalRuntime(runtime())}>
+                <ActionItem
+                  label={uiText("followProject")}
+                  checked={!effectiveMachineId()}
+                  onSelect={() => machineId.set(null)}
+                />
+              </If>
               <Each of={machines()} key={(item) => item.id}>
                 {(item) => (
                   <ActionItem
                     label={item().name}
-                    checked={machineId() === item().id}
+                    checked={effectiveMachineId() === item().id}
                     onSelect={() => machineId.set(item().id)}
                   />
                 )}

@@ -1,3 +1,4 @@
+import type { FakeCompaction } from "@eta/core/testing";
 /**
  * Overflow recovery (REFACTOR.md §2.4, ported from eta-agent's
  * drive/response.ts).
@@ -13,8 +14,7 @@
  * model call) is the harness's and the plugin's business. What this file pins is
  * the kernel's side — when it asks, and what it does with the answer.
  */
-import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { FakeCompaction } from "@eta/core/testing";
+import type { AssistantMessage } from "../src/index";
 import {
   assistantMessage,
   fakeCompaction,
@@ -210,6 +210,54 @@ describe("context overflow", () => {
     expect(result.error).toBeUndefined();
     expect(fake.calls).toHaveLength(3);
     expect(driver.compactions).toEqual(["overflow"]);
+    dispose();
+  });
+});
+
+describe("length stop with unfinished tool calls", () => {
+  it("returns error tool results without executing truncated tool calls", async () => {
+    let executed = false;
+    const { kernel, runner, fake, dispose } = setup([
+      assistantMessage({
+        stopReason: "length",
+        content: [
+          {
+            type: "toolCall",
+            id: "call_trunc",
+            name: "write_file",
+            arguments: {},
+          },
+        ],
+        usage: {
+          input: 1000,
+          output: 8192,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 9192,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+      }),
+      ok("recovered"),
+    ]);
+    kernel.tools.register({
+      name: "write_file",
+      description: "write",
+      execute: async () => {
+        executed = true;
+        return "ok";
+      },
+    });
+    kernel.inject(userMsg("go"));
+    const result = await runner.run();
+    expect(result.status).toBe("completed");
+    expect(executed).toBe(false);
+    const secondReqMessages = fake.calls[1]!.context.messages;
+    const toolResult = secondReqMessages.find((m) => m.role === "toolResult");
+    expect(toolResult).toMatchObject({
+      role: "toolResult",
+      toolCallId: "call_trunc",
+      isError: true,
+    });
     dispose();
   });
 });

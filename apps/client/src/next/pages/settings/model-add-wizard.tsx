@@ -619,6 +619,10 @@ export function NextAddSourceModal(props: {
                       value: "openai-responses" as const,
                       label: protocolName("openai-responses"),
                     },
+                    {
+                      value: "anthropic-messages" as const,
+                      label: protocolName("anthropic-messages"),
+                    },
                   ]}
                   onChange={(v) => kind.set(v as ProviderKind)}
                 />

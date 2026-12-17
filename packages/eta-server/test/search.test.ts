@@ -114,23 +114,23 @@ describe("paging through history", () => {
   });
 
   it("skips entries that are not messages, without letting them break a page", () => {
-    const withGoal: Entry[] = [
+    const withNote: Entry[] = [
       message("m1", 1, "first", null),
       {
         id: "g1",
         seq: 2,
         parentId: "m1",
         timestamp: 1_002,
-        type: "goal",
-        payload: {},
+        type: "btw",
+        payload: { note: "aside" },
       } as Entry,
       message("m2", 3, "second", "g1"),
     ];
-    // The page is two messages, and the goal entry between them is not one of them.
+    // The page is two messages, and the non-message entry between them is not one of them.
     expect(
-      historyOf(withGoal, { limit: 2 }).map((row) => messageText(row.message)),
+      historyOf(withNote, { limit: 2 }).map((row) => messageText(row.message)),
     ).toEqual(["first", "second"]);
-    expect(branchMessages(withGoal)).toHaveLength(2);
+    expect(branchMessages(withNote)).toHaveLength(2);
   });
 });
 

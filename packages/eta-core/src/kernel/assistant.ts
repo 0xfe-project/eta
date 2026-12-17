@@ -1,3 +1,4 @@
+import type { SettledAssistantMessage } from "../types/entries";
 /**
  * One assistant generation, consumed as a stream (port of eta-agent's
  * execution/assistant.ts, narrowed to what the kernel owns).
@@ -10,9 +11,8 @@
 import type {
   AssistantMessage,
   AssistantMessageEvent,
-  AssistantMessageEventStream,
-} from "@earendil-works/pi-ai";
-import type { SettledAssistantMessage } from "../types/entries";
+  AssistantMessageEventStreamLike as AssistantMessageEventStream,
+} from "../types/llm";
 
 /** Process-local lifecycle observer for one assistant stream. */
 export interface AssistantStreamObserver {

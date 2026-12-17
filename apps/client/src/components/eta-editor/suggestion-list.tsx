@@ -95,14 +95,36 @@ export function LegacySuggestionList(props: EditorSuggestionListProps) {
                   weight={weight.strong}
                   lines={1}
                   tone={props.selected() === i() ? "canvas" : "ink"}
+                  style={{
+                    flexShrink: entry().kind === "skill" ? 0 : 1,
+                    minWidth: 0,
+                  }}
                 >
                   {entry().value.trim()}
                 </Label>
+                <If when={entry().kind === "skill"}>
+                  <View
+                    style={{
+                      borderWidth: 1,
+                      borderColor:
+                        props.selected() === i() ? c().canvas : c().border,
+                      paddingHorizontal: space[4],
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Caption
+                      text={uiText("skillBadge")}
+                      tone={props.selected() === i() ? "canvas" : "muted"}
+                    />
+                  </View>
+                </If>
                 <Label
                   variant="small"
                   lines={1}
                   tone={props.selected() === i() ? "canvas" : "muted"}
                   style={{
+                    flexShrink: 1,
+                    minWidth: 0,
                     opacity: props.selected() === i() ? opacity.muted : 1,
                   }}
                 >

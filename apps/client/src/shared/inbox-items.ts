@@ -100,6 +100,7 @@ type ProposalFieldKey =
   | "proposalPurpose"
   | "proposalPersona"
   | "proposalModel"
+  | "proposalThinkingLevel"
   | "proposalRuntime"
   | "proposalWhen"
   | "proposalSchedule"
@@ -543,6 +544,7 @@ export function extractProposalFields(
         pushKnown(rows, "proposalPersona", str("persona"));
       }
       pushKnown(rows, "proposalModel", str("model"), true);
+      pushKnown(rows, "proposalThinkingLevel", str("thinkingLevel"), true);
       pushKnown(rows, "proposalRuntime", runtime, true);
       return rows;
     }

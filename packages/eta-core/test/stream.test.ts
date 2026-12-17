@@ -6,11 +6,15 @@
  * is asserted is what an observer can see — the delta sequence on the bus and
  * the usage the transcript keeps.
  */
-import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+import type { AssistantMessage } from "../src/index";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Kernel, kernelOn, Runner } from "../src/index";
+import {
+  AssistantMessageEventStream,
+  Kernel,
+  kernelOn,
+  Runner,
+} from "../src/index";
 import { consumeInterruptibleStream } from "../src/kernel/assistant";
 
 const userMsg = (text: string) => ({

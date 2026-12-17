@@ -28,8 +28,8 @@ export const modelSourcesMessages = {
   addSourceGetKey: ["Get a key", "获取 key"],
   addSourceCommandCodeGetKey: ["Create a key in Studio", "去 Studio 创建 key"],
   addSourceCommandCodeNote: [
-    "The Go plan has no API access; GOAT, Pro, Max, Team and Provider plans do. Claude models only speak the Anthropic protocol, which eta does not support yet.",
-    "Go 计划没有 API 权限；GOAT、Pro、Max、Team 和 Provider 计划可以用。Claude 模型只走 Anthropic 协议，eta 暂不支持。",
+    "The Go plan has no API access; GOAT, Pro, Max, Team and Provider plans do.",
+    "Go 计划没有 API 权限；GOAT、Pro、Max、Team 和 Provider 计划可以用。",
   ],
   addSourceUnsupported: [
     "Not supported yet ({{protocol}} protocol)",

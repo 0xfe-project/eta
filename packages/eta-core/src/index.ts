@@ -25,20 +25,15 @@ export type {
   RunDelegateContext,
 } from "./kernel/delegate";
 export {
+  AssistantMessageEventStream,
+  createAssistantMessageEventStream,
+  EventStream,
+} from "./kernel/event-stream";
+export {
   DEFAULT_MAX_INTERRUPTS,
   type GenerationInterrupt,
   type GenerationObserver,
 } from "./kernel/generation";
-export {
-  ANTI_SPIN_LIMIT,
-  applyGoalEntries,
-  type GoalBlockedReason,
-  type GoalGate,
-  GoalService,
-  type GoalState,
-  type GoalStatus,
-  MAX_CONTINUATIONS,
-} from "./kernel/goal";
 export {
   Inbox,
   type InboxOptions,
@@ -55,6 +50,7 @@ export {
   type KernelOptions,
   sessionScope,
 } from "./kernel/kernel";
+export { isContextOverflow, isRecoverableLength } from "./kernel/overflow";
 export { PersonaService } from "./kernel/persona";
 export {
   askedThinking,
@@ -126,8 +122,6 @@ export {
   type ContextPartStats,
   type Emit,
   type EntryEvents,
-  type GoalEvents,
-  type GoalStatusName,
   type InjectEvents,
   kernelEmit,
   type KernelEvents,

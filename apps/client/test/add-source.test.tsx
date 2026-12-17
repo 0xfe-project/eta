@@ -46,7 +46,7 @@ for (const [width, height] of sizes) {
     await app.press("label:Connect");
     await app.waitFor("text:2 selected");
     // Current models start ticked, the deprecated one not; one the client cannot speak is shown.
-    expect(app.texts()).toContain("Not supported yet (Anthropic protocol)");
+    expect(app.texts()).toContain("Not supported yet (Google protocol)");
     await app.press("label:Alpha Small");
     expect(app.texts()).toContain("1 selected");
 
@@ -124,6 +124,24 @@ test("a custom endpoint: its address, its protocol, an optional key", async () =
   expect(save).toContain('"kind":"openai-responses"');
   expect(save).not.toContain("apiKey");
 });
+
+for (const [width, height] of sizes) {
+  test(`a custom endpoint can select Anthropic Messages protocol at ${width}`, async () => {
+    const app = await settings(width, height);
+    await addSource(app, "OpenAI-compatible API");
+    await app.type("label:URL", "https://api.anthropic.com/v1");
+    await app.press("label:Protocol");
+    await app.press("label:Anthropic Messages");
+    await app.press("label:Connect");
+    await app.waitFor("text:2 selected");
+    expect(called(app, "providers.discover").at(-1)).toContain(
+      '"kind":"anthropic-messages"',
+    );
+    await app.press("label:Done");
+    const [save] = called(app, "providers.save");
+    expect(save).toContain('"kind":"anthropic-messages"');
+  });
+}
 
 test("local models start at Ollama's address and are named for it", async () => {
   const app = await settings();

@@ -17,6 +17,7 @@ import process from "node:process";
 import { parseArgs } from "node:util";
 import { isLoopback } from "./access";
 import { RUN_OPTIONS } from "./cli";
+import { resolveDataDir } from "./data-dir";
 import { accountHome } from "./program";
 import { askUp, hostManager, sameFile, upUrl } from "./upgrade/service";
 
@@ -172,6 +173,14 @@ export async function findRunningHost(
     strict: false,
     allowPositionals: true,
   });
+  if (typeof values["data-dir"] === "string") {
+    const serviceDataDir = resolveDataDir(values["data-dir"]);
+    if (
+      resolve(serviceDataDir) !== resolve(dataDir) &&
+      !sameFile(serviceDataDir, dataDir)
+    )
+      return undefined;
+  }
   // A loopback host gates itself too while Tailscale HTTPS is on (`--tailscale-serve`, or the
   // setting the app saved) or when a managed tunnel is configured, and its argv does not say so:
   // the token file it would use is there.

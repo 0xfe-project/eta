@@ -8,7 +8,7 @@
  * synchronises on the effect actually having started (a deferred the fake
  * resolves), so the abort lands mid-effect without guessing at timing.
  */
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage } from "../src/index";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { describe, expect, it } from "vitest";
 import { Kernel, Runner } from "../src/index";

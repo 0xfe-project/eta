@@ -23,6 +23,7 @@ import { writeClientIcons } from "./client-icons";
 import {
   assertUniqueHarmonyosCargoCrates,
   resolveNshClientArgs,
+  resolveNshClientEnv,
   seedHarmonyosRunnerCargoLock,
 } from "./nsh-client-args";
 
@@ -65,9 +66,11 @@ async function run(
   command: string,
   args: string[],
   directory = cwd,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
   const child = Bun.spawn([command, ...args], {
     cwd: directory,
+    env,
     stdin: "inherit",
     stdout: "inherit",
     stderr: "inherit",
@@ -351,7 +354,8 @@ try {
       }),
     );
   }
-  await run(nsh, command);
+  const nshEnv = resolveNshClientEnv({ env: process.env, target });
+  await run(nsh, command, cwd, nshEnv);
   if (harmonyos && harmonyosRunnerLock && existsSync(harmonyosRunnerLock)) {
     assertUniqueHarmonyosCargoCrates(
       await Bun.file(harmonyosRunnerLock).text(),

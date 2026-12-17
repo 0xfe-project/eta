@@ -19,7 +19,6 @@
   "dependencies": {
     "@cpajs/codex-auth": "0.1.1",
     "@cpajs/cpa-lite": "0.1.1",
-    "@earendil-works/pi-ai": "0.85.1",
     "@eta/client-contracts": "*",
     "@eta/client-wire-proto": "*",
     "@eta/compaction": "*",
@@ -28,6 +27,7 @@
     "@eta/harness": "*",
     "@eta/mcp": "*",
     "@eta/places": "*",
+    "@eta/plugin-sdk": "*",
     "@eta/releases": "*",
     "@eta/runtime-acp": "*",
     "@eta/runtime-oar": "*",
@@ -45,6 +45,7 @@
     "@searxng-js/searchkit": "0.1.0",
     "@searxng-js/searxng": "0.1.3",
     "@searxng-js/sex-egress": "0.2.0",
+    "chat": "^4.47.0",
     "croner": "10.0.1",
     "fflate": "^0.8.3",
     "p-limit": "7.3.3",

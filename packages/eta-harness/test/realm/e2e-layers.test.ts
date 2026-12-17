@@ -1,13 +1,8 @@
-import type { AuthorizeRequest } from "../../src/realm/authorize";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Agent } from "../../src/realm/agent";
-import {
-  defaultApprovalStorePath,
-  FileApprovalStore,
-} from "../../src/realm/authorize";
 
 describe("e2e: 两个 agent 共享和覆盖能力", () => {
   let projectRoot: string;
@@ -39,49 +34,14 @@ describe("e2e: 两个 agent 共享和覆盖能力", () => {
   });
 
   it("两个 agent 共享和覆盖能力", async () => {
-    const authorizeRequestsA: AuthorizeRequest[] = [];
-    const authorizeRequestsB: AuthorizeRequest[] = [];
-
-    // Create Agent A with auto-approve hook
     const agentA = new Agent({
       root: agentARoot,
       project: projectRoot,
-      hooks: {
-        authorize: async (req) => {
-          const parts = req.name.split(".");
-          const layer = parts[1] as "self" | "project" | "global";
-          const capability = parts[2] || "";
-
-          authorizeRequestsA.push({
-            layer,
-            capability,
-            args: req.input as readonly unknown[],
-          });
-          // Auto-approve
-          return undefined;
-        },
-      },
     });
 
-    // Create Agent B with auto-approve hook
     const agentB = new Agent({
       root: agentBRoot,
       project: projectRoot,
-      hooks: {
-        authorize: async (req) => {
-          const parts = req.name.split(".");
-          const layer = parts[1] as "self" | "project" | "global";
-          const capability = parts[2] || "";
-
-          authorizeRequestsB.push({
-            layer,
-            capability,
-            args: req.input as readonly unknown[],
-          });
-          // Auto-approve
-          return undefined;
-        },
-      },
     });
 
     // ===== Step 1: Agent A 在项目层 define shout =====
@@ -99,8 +59,6 @@ describe("e2e: 两个 agent 共享和覆盖能力", () => {
     expect(shoutCap?.meta).toBeDefined();
 
     // ===== Step 2: Agent B 能看到并调用项目层的 shout =====
-    // 首次调用应该触发审批
-    authorizeRequestsB.length = 0;
     const resultB1 = await agentB.run(`
       import shout from "eta:shout";
       export default await shout("hello");
@@ -108,19 +66,6 @@ describe("e2e: 两个 agent 共享和覆盖能力", () => {
 
     // Verify: Agent B 看到项目层的 shout
     expect(resultB1.value).toBe("HELLO");
-
-    // Verify: 首次调用触发了审批
-    expect(authorizeRequestsB.length).toBe(1);
-    expect(authorizeRequestsB[0]?.layer).toBe("project");
-    expect(authorizeRequestsB[0]?.capability).toBe("shout");
-
-    // Verify: 审批已记录
-    expect(
-      new FileApprovalStore(defaultApprovalStorePath(agentBRoot)).isApproved(
-        "project",
-        "shout",
-      ),
-    ).toBe(true);
 
     // ===== Step 3: Agent A 在个人层 define 同名能力 =====
     await agentA.run(`
@@ -145,8 +90,6 @@ describe("e2e: 两个 agent 共享和覆盖能力", () => {
     expect(resultA.value).toBe("!!! HELLO !!!");
 
     // ===== Step 5: Agent B 调用 shout，仍然是项目层版本 =====
-    // 第二次调用不应触发审批（已批准）
-    authorizeRequestsB.length = 0;
     const resultB2 = await agentB.run(`
       import shout from "eta:shout";
       export default await shout("hello");
@@ -154,9 +97,6 @@ describe("e2e: 两个 agent 共享和覆盖能力", () => {
 
     // Verify: Agent B 仍然返回项目层版本（不受 A 的个人层影响）
     expect(resultB2.value).toBe("HELLO");
-
-    // Verify: 第二次调用没有触发审批
-    expect(authorizeRequestsB.length).toBe(0);
 
     // The lookup each agent sees: B finds the project's, A its own.
     agentB.layers.reload();

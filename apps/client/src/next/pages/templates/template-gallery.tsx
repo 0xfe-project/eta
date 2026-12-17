@@ -132,6 +132,7 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
   follow(() => "agents");
   follow(() => "providers");
   follow(() => "plugins");
+  follow(() => "machines");
   follow(() => (host.can("llm.refresh") ? "llm" : undefined));
 
   const query = signal("");
@@ -220,6 +221,16 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
   const values = signal<Record<string, string>>({});
   const runtime = signal<AgentRuntime>("eta");
   const machineId = signal("");
+  /**
+   * The machine an import will be pinned to: the explicit choice when there is one, otherwise the
+   * primary (or first) machine for external runtimes, which the host requires to be pinned.
+   */
+  const effectiveMachineId = () => {
+    const selected = machineId();
+    if (selected) return selected;
+    if (!isExternalRuntime(runtime())) return "";
+    return preferredMachineId(machines()) ?? "";
+  };
   const model = signal("");
   const thinkingLevel = signal<ThinkingLevel | null>(null);
   const selectedPlugins = signal<string[]>([]);
@@ -364,7 +375,7 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
 
   // Probe external agent runtimes cleanly when the target machine changes.
   effect(() => {
-    const machine = machineId() || null;
+    const machine = effectiveMachineId() || null;
     if (!host.can("agents.runtimes")) {
       installedRuntimes.set([]);
       return;
@@ -390,14 +401,15 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
 
   async function reprobe() {
     if (probing()) return;
-    const machine = machineId() || null;
+    const machine = effectiveMachineId() || null;
     probing.set(true);
     probeError.set(undefined);
     try {
       const list = await askRuntimes(host, machine, true);
-      if ((machineId() || null) === machine) installedRuntimes.set(list);
+      if ((effectiveMachineId() || null) === machine)
+        installedRuntimes.set(list);
     } catch (cause) {
-      if ((machineId() || null) === machine) {
+      if ((effectiveMachineId() || null) === machine) {
         installedRuntimes.set(null);
         probeError.set(problemText(cause));
       }
@@ -543,7 +555,7 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
     const current = chosen();
     if (!current || busy()) return false;
     if (noEtaModels()) return false;
-    if (isExternalRuntime(runtime()) && !machineId()) return false;
+    if (isExternalRuntime(runtime()) && !effectiveMachineId()) return false;
     return true;
   };
 
@@ -562,7 +574,7 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
         persona: isExternalRuntime(runtime())
           ? ""
           : (current.draft?.persona ?? ""),
-        machineId: machineId() || null,
+        machineId: effectiveMachineId() || null,
         thinkingLevel: keptLevel(thinkingSpec(), thinkingLevel()),
       });
       const result = await host.call<AgentResults["create"]>(
@@ -1258,19 +1270,26 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                           <NextSelect
                             testID="next-template-machine-select"
                             label={localizedText("Machine", "运行机器")}
-                            value={machineId()}
+                            value={effectiveMachineId()}
                             fullWidth
                             options={[
-                              {
-                                value: "",
-                                label: localizedText("Default", "默认"),
-                              },
+                              ...(isExternalRuntime(runtime())
+                                ? []
+                                : [
+                                    {
+                                      value: "",
+                                      label: localizedText("Default", "默认"),
+                                    },
+                                  ]),
                               ...machines().map((m) => ({
                                 value: m.id,
                                 label: m.name,
                               })),
                             ]}
-                            onChange={(v) => machineId.set(v)}
+                            onChange={(v) => {
+                              if (isExternalRuntime(runtime()) && !v) return;
+                              machineId.set(v);
+                            }}
                           />
                         </View>
                       </If>

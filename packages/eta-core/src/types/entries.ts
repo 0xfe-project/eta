@@ -1,3 +1,4 @@
+import type { JsonValue } from "./json";
 /**
  * The session entry union — first-class types, no customType parasites.
  *
@@ -9,12 +10,7 @@
  * Leaf types only: storage, plugins, and the runner all share this vocabulary,
  * so nothing here may import upward.
  */
-import type {
-  AssistantMessage,
-  StopReason,
-  Usage,
-} from "@earendil-works/pi-ai";
-import type { JsonValue } from "./json";
+import type { AssistantMessage, StopReason, Usage } from "./llm";
 import type { AgentMessage } from "./messages";
 
 /** All first-class entry kinds. New kinds join this union explicitly. */
@@ -23,7 +19,6 @@ export type EntryType =
   | "compaction"
   | "branch_summary"
   | "merge"
-  | "goal"
   | "ask"
   | "answer"
   | "btw"
@@ -74,18 +69,6 @@ export interface MergeEntry extends EntryBase {
   summary: string;
   details?: JsonValue;
   usage?: Usage;
-}
-
-/** Goal change recorded in the session log; the goal primitive replays these. */
-export interface GoalPayload {
-  kind: "set" | "pause" | "resume" | "achieved" | "cleared" | "blocked";
-  objective?: string;
-  reason?: string;
-}
-
-export interface GoalEntry extends EntryBase {
-  type: "goal";
-  payload: GoalPayload;
 }
 
 /** ask_user question recorded before waiting for a human. */
@@ -168,7 +151,6 @@ export type Entry =
   | CompactionEntry
   | BranchSummaryEntry
   | MergeEntry
-  | GoalEntry
   | AskEntry
   | AnswerEntry
   | BtwEntry

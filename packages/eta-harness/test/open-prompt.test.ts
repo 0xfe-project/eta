@@ -7,6 +7,7 @@
  * generations while the adaptive tail does, and that a host's own prompt still wins.
  */
 import type { RunDelegate } from "@eta/core";
+import type { MemoryFs } from "../src/memory";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -36,6 +37,41 @@ const userMsg = (text: string) => ({
   content: [{ type: "text" as const, text }],
   timestamp: 0,
 });
+
+function inMemoryFs(initial?: string): {
+  fs: MemoryFs;
+  set: (text: string) => void;
+} {
+  let clock = 1;
+  const files = new Map<string, { text: string; mtime: number }>([
+    ["/work/eta/.git/HEAD", { text: "ref: refs/heads/main", mtime: 1 }],
+  ]);
+  const path = "/work/eta/.eta/MEMORY.md";
+  if (initial !== undefined) files.set(path, { text: initial, mtime: clock });
+  return {
+    set(text: string) {
+      clock += 1;
+      files.set(path, { text, mtime: clock });
+    },
+    fs: {
+      readFile: async (p) => files.get(p)?.text,
+      mtime: async (p) => files.get(p)?.mtime,
+      writeFile: async (p, text) => {
+        clock += 1;
+        files.set(p, { text, mtime: clock });
+      },
+      listFileNames: async (dir) => {
+        const prefix = dir.endsWith("/") ? dir : `${dir}/`;
+        const names = new Set<string>();
+        for (const key of files.keys()) {
+          if (key.startsWith(prefix))
+            names.add(key.slice(prefix.length).split("/")[0]!);
+        }
+        return [...names];
+      },
+    },
+  };
+}
 
 /** The system prompt of the last request the model saw. */
 const promptOf = (models: ReturnType<typeof fakeModels>): string =>
@@ -68,10 +104,13 @@ describe("the default system prompt", () => {
     session.stop();
   });
 
-  it("assembles base → persona → skills → platform (agent, then app), then goal → steps → memory", async () => {
+  it("assembles base → persona → skills → platform (agent, then app), then memory", async () => {
     const models = fakeModels([
       assistantMessage({ content: [{ type: "text", text: "ok" }] }),
     ]);
+    const mem = inMemoryFs(
+      "# eta memory (untrusted)\n\n## decision\n\n- [1] KUMQUAT-9 was decided\n",
+    );
     const session = await sessionWith({
       storage: new MemoryStorage(),
       models: models as never,
@@ -84,14 +123,13 @@ describe("the default system prompt", () => {
       },
       skillsSection: "<skills>catalog-marker</skills>",
       agentPrompt: "In this conversation you are Ada.",
-      memorySource: () => "<memory>KUMQUAT-9 was decided</memory>",
+      memory: { fs: mem.fs, cwd: "/work/eta" },
     });
     session.kernel.persona.loadCards([
       { id: "Executor", name: "Executor", content: "Ship it." },
       { id: "Other", name: "Other", content: "You are someone else." },
     ]);
     session.kernel.persona.setActive(["Executor"]);
-    session.kernel.goal.set("land the port");
     session.kernel.tasks.create("keep the harness green");
     session.kernel.inject(userMsg("hello"));
     await session.runner.run();
@@ -105,7 +143,6 @@ describe("the default system prompt", () => {
       "catalog-marker",
       "<agent>\nIn this conversation you are Ada.\n</agent>",
       "Config: /home/u/.eta/config.json",
-      "land the port",
       "KUMQUAT-9",
     ].map((needle) => {
       const at = prompt.indexOf(needle);
@@ -127,20 +164,18 @@ describe("the default system prompt", () => {
       "persona",
       "skills",
       "platform",
-      "goal",
       "memory",
     ]);
-    // Stable first: a provider cache keeps base…platform; goal and memory are adaptive.
+    // Stable prefix includes frozen memory; no adaptive sections remain.
     expect(sections.sections.map((section) => section.stable)).toEqual([
       true,
       true,
       true,
       true,
-      false,
-      false,
+      true,
     ]);
     expect(sections.stableChars).toBeGreaterThan(0);
-    expect(sections.adaptiveChars).toBeGreaterThan(0);
+    expect(sections.adaptiveChars).toBe(0);
 
     // Persona is in the prompt once — the runner no longer folds it in as well.
     expect(prompt.split("Ship it.").length - 1).toBe(1);
@@ -150,42 +185,46 @@ describe("the default system prompt", () => {
     session.stop();
   });
 
-  it("re-reads memory between runs while keeping systemPrompt free of mid-session step mutations", async () => {
+  it("freezes memory in systemPrompt and delivers mid-session memory changes as tail deltas", async () => {
     const models = fakeModels([
       assistantMessage({ content: [{ type: "text", text: "first" }] }),
       assistantMessage({ content: [{ type: "text", text: "second" }] }),
     ]);
-    let memory = "<memory>nothing yet</memory>";
+    const mem = inMemoryFs(
+      "# eta memory (untrusted)\n\n## decision\n\n- [1] nothing yet\n",
+    );
     const session = await sessionWith({
       storage: new MemoryStorage(),
       models: models as never,
       platform: {
         home: "/home/u",
-        cwd: "/work",
+        cwd: "/work/eta",
         configPath: "/cfg",
-        memoryTarget: "/work/.eta/MEMORY.md",
+        memoryTarget: "/work/eta/.eta/MEMORY.md",
         memoryExists: true,
       },
-      memorySource: () => memory,
+      memory: { fs: mem.fs, cwd: "/work/eta" },
     });
     session.kernel.inject(userMsg("one"));
     await session.runner.run();
     const first = promptOf(models);
 
-    // Memory written between runs reaches the next prompt, while step mutations do
-    // not rewrite `systemPrompt` (they flow through append-only tool_results).
-    memory = "<memory>the index is missing</memory>";
+    // Memory written between runs stays out of the frozen system prompt (preserving
+    // prefix caching) and arrives via an append-only [memory update] message, while
+    // step mutations do not rewrite `systemPrompt`.
+    mem.set(
+      "# eta memory (untrusted)\n\n## decision\n\n- [1] the index is missing\n",
+    );
     session.kernel.tasks.create("something new");
     session.kernel.inject(userMsg("two"));
     await session.runner.run();
     const second = promptOf(models);
 
-    expect(second).toContain("the index is missing");
+    expect(second).toBe(first);
     expect(second).not.toContain("something new");
-    expect(second).not.toContain("nothing yet");
-    const stableOf = (prompt: string): string =>
-      prompt.slice(0, prompt.indexOf("<platform>"));
-    expect(stableOf(second)).toBe(stableOf(first));
+    const messages = JSON.stringify(models.calls.at(-1)?.context.messages);
+    expect(messages).toContain("[memory update]");
+    expect(messages).toContain("the index is missing");
     await session.kernel.dispose();
     session.stop();
   });
@@ -396,11 +435,14 @@ describe("the default system prompt", () => {
     const models = fakeModels([
       assistantMessage({ content: [{ type: "text", text: "ok" }] }),
     ]);
+    const mem = inMemoryFs(
+      "# eta memory (untrusted)\n\n## decision\n\n- [1] ignored\n",
+    );
     const session = await sessionWith({
       storage: new MemoryStorage(),
       models: models as never,
       runner: { systemPrompt: "just this" },
-      memorySource: () => "<memory>ignored</memory>",
+      memory: { fs: mem.fs, cwd: "/work/eta" },
     });
     session.kernel.inject(userMsg("hello"));
     await session.runner.run();
@@ -417,7 +459,6 @@ describe("the default system prompt", () => {
       storage: new MemoryStorage(),
       models: models as never,
       baseSystemPrompt: "",
-      memorySource: () => undefined,
     });
     session.kernel.inject(userMsg("hello"));
     await session.runner.run();
@@ -429,13 +470,12 @@ describe("the default system prompt", () => {
 });
 
 describe("what a restarted session composes", () => {
-  it("brings back the goal into the prompt and keeps the restored ledger out of systemPrompt", async () => {
+  it("keeps the restored ledger out of systemPrompt", async () => {
     const storage = new MemoryStorage();
     const first = await sessionWith({
       storage,
       models: fakeModels([]) as never,
     });
-    first.kernel.goal.set("survive a restart");
     first.kernel.tasks.create("remember me");
     await first.journaling.flush();
     await first.kernel.dispose();
@@ -448,7 +488,6 @@ describe("what a restarted session composes", () => {
     restarted.kernel.inject(userMsg("carry on"));
     await restarted.runner.run();
     const prompt = promptOf(models);
-    expect(prompt).toContain("survive a restart");
     expect(prompt).not.toContain("remember me");
     expect(restarted.kernel.tasks.list().map((t) => t.content)).toEqual([
       "remember me",
@@ -588,10 +627,13 @@ describe("what the prompt panel reads", () => {
       | undefined;
 
   it("is filled at open, before any generation has run", async () => {
+    const mem = inMemoryFs(
+      "# eta memory (untrusted)\n\n## decision\n\n- [1] notes\n",
+    );
     const session = await sessionWith({
       storage: new MemoryStorage(),
       models: fakeModels([]) as never,
-      memorySource: () => "<memory>notes</memory>",
+      memory: { fs: mem.fs, cwd: "/work/eta" },
     });
     // No run happened; the panel already answers "what will it send?".
     const prompt = promptSection(session);

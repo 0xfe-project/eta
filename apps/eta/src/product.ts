@@ -1,4 +1,3 @@
-import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 /**
  * The product: the stores, the engine, and the plugins that put them on the wire.
  *
@@ -15,8 +14,10 @@ import type {
   PrivateNetworkConfig,
   RoutinesStatus,
 } from "@eta/client-contracts";
+import type { AssistantMessage } from "@eta/core";
 import type { McpHostOptions } from "@eta/daemon";
 import type { Places } from "@eta/places";
+import type { ChannelFile } from "@eta/plugin-sdk";
 import type { AcpRuntimes } from "@eta/runtime-acp";
 import type {
   AssembledServer,
@@ -30,7 +31,6 @@ import type {
 import type { Database } from "bun:sqlite";
 import type { Access } from "./access";
 import type { SiteLimits } from "./artifacts/files";
-import type { ChannelFile } from "./channels/adapter";
 import type { PromptIn } from "./channels/decisions";
 import type { DiscordOptions } from "./channels/discord";
 import type { ChannelFetch } from "./channels/service";
@@ -54,10 +54,14 @@ import { readFile } from "node:fs/promises";
 import { arch, homedir, hostname, platform, release } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import { directPlatform, WELL_KNOWN_HOST_PATH } from "@eta/client-contracts";
 import { kernelOn, thinkingLevelsFor } from "@eta/core";
-import { parseModelId, peerAddressOf, redactionMiddleware } from "@eta/server";
+import {
+  discoverSessionSkills,
+  parseModelId,
+  peerAddressOf,
+  redactionMiddleware,
+} from "@eta/server";
 import { acpPlugin } from "./acp/plugin";
 import { AcpService } from "./acp/service";
 import { deleteAgent } from "./agents/delete";
@@ -698,12 +702,8 @@ export function createProduct(options: {
   // the Usage page reads this table only, so nothing is counted twice there.
   // The server once it is up: prices, other machines and the runtimes read its models when asked.
   let running: AssembledServer | undefined;
-  const priceOf = catalogPrice(
-    (provider, model) =>
-      running?.models.getModel(provider, model) ??
-      (getBuiltinModels(provider as never) as Model<Api>[]).find(
-        (each) => each.id === model,
-      ),
+  const priceOf = catalogPrice((provider, model) =>
+    running?.models.getModel(provider, model),
   );
   const runUsage: RunUsageSink = (owner, reported) => {
     if (closed) return;
@@ -1212,8 +1212,16 @@ export function createProduct(options: {
     if (channels === undefined) return;
     const block = `${run.replyId}:text`;
     const via = channelOf(run);
-    if (via !== undefined)
-      await channels.reply(via.target, via.to, run.said, via.speaker, block);
+    const origin = via && {
+      to: via.to,
+      outcome: await channels.reply(
+        via.target,
+        via.to,
+        run.said,
+        via.speaker,
+        block,
+      ),
+    };
     const target = channelTargetOf(run.conversationId);
     if (target !== undefined)
       await channels.mirrorText(
@@ -1221,6 +1229,7 @@ export function createProduct(options: {
         block,
         run.said,
         speakerOf(run.replyId),
+        origin,
       );
   };
   // A file an agent sent: to the sender its words would go to; and to every sender of the channels
@@ -1235,23 +1244,25 @@ export function createProduct(options: {
     const channels = made.channels;
     const block = `${run.messageId}:file`;
     const via = channelOf(run);
-    let said =
-      "Not sent to a chat app: this turn was not started by a message from one.";
-    if (via !== undefined && channels !== undefined) {
-      const outcome = await channels.sendFile(
-        via.target,
-        via.to,
-        run.file,
-        run.caption,
-        via.speaker,
-        block,
-      );
-      said = outcome.sent
-        ? via.to.chat === undefined
-          ? `Also sent to the sender's direct chat on ${outcome.via}.`
-          : `Also sent to the channel it came from on ${outcome.via}.`
-        : `Not sent to the chat app: ${outcome.reason}.`;
-    }
+    const origin = via &&
+      channels && {
+        to: via.to,
+        outcome: await channels.sendFile(
+          via.target,
+          via.to,
+          run.file,
+          run.caption,
+          via.speaker,
+          block,
+        ),
+      };
+    const said = !origin
+      ? "Not sent to a chat app: this turn was not started by a message from one."
+      : origin.outcome.sent
+        ? origin.to.chat === undefined
+          ? `Also sent to the sender's direct chat on ${origin.outcome.via}.`
+          : `Also sent to the channel it came from on ${origin.outcome.via}.`
+        : `Not sent to the chat app: ${origin.outcome.reason}.`;
     const target = channelTargetOf(run.conversationId);
     const mirrored =
       channels === undefined || target === undefined
@@ -1262,6 +1273,7 @@ export function createProduct(options: {
             run.file,
             run.caption,
             speakerOf(run.replyId),
+            origin,
           );
     return mirrored === 0
       ? said
@@ -1564,6 +1576,19 @@ export function createProduct(options: {
         `[eta] could not count earlier task runs on the Usage page: ${String(error)}`,
       ),
     );
+  const machineRuntimes = async (machineId: string, fresh: boolean) => {
+    const link = hub.link(machineId);
+    if (link === undefined)
+      throw new Error(
+        `${machines.get(machineId)?.name ?? machineId} is not online`,
+      );
+    const { runtimes } = await link.daemon(
+      "runtimes",
+      { fresh },
+      { timeoutMs: 60_000 },
+    );
+    return runtimes;
+  };
   const captain = new CaptainService({
     dataDir,
     db,
@@ -1605,6 +1630,8 @@ export function createProduct(options: {
       const found = models.getModel(provider, modelId);
       return found === undefined ? undefined : thinkingLevelsFor(found);
     },
+    runtimes: options.runtimes,
+    machineRuntimes,
   });
   made.captain = captain;
   made.engine = engine;
@@ -2025,6 +2052,9 @@ export function createProduct(options: {
         attachments,
         memory: captainMemory,
         server: () => running,
+        machines,
+        runtimes: options.runtimes,
+        machineRuntimes,
         router,
         answerInbox: answerCaptainInbox,
         dataDir,
@@ -2242,6 +2272,7 @@ export function createProduct(options: {
         (await artifactRoutes(request)) ??
         (await attachmentRoutes(request)) ??
         (await webhookTriggers.route(request)) ??
+        (await channels.route(request)) ??
         upgradeRoutes(request, dataDir)
       );
     },
@@ -2431,19 +2462,7 @@ export function createProduct(options: {
               const found = server.models.getModel(provider, modelId);
               return found === undefined ? undefined : thinkingLevelsFor(found);
             },
-            machineRuntimes: async (machineId, fresh) => {
-              const link = hub.link(machineId);
-              if (link === undefined)
-                throw new Error(
-                  `${machines.get(machineId)?.name ?? machineId} is not online`,
-                );
-              const { runtimes } = await link.daemon(
-                "runtimes",
-                { fresh },
-                { timeoutMs: 60_000 },
-              );
-              return runtimes;
-            },
+            machineRuntimes,
             runtimeAccount: options.runtimeAccount,
             machineRuntimeAccount: async (machineId, runtime) => {
               const link = hub.link(machineId);
@@ -2614,6 +2633,36 @@ export function createProduct(options: {
             targets,
             pending: memberPending,
             search,
+            skillsForConversation: async (conversation) => {
+              const project = projects.get(conversation.projectId);
+              if (project === undefined) return [];
+              const machine = machines.get(project.machineId);
+              await plugins.registry.refresh();
+              const extraDirs = [
+                ...new Set(
+                  conversations
+                    .participants(conversation.id)
+                    .flatMap((participant) =>
+                      plugins.skillDirsFor({
+                        agentId: participant.agentId,
+                      } as SessionMeta),
+                    ),
+                ),
+              ];
+              const home = options.home ?? homedir();
+              const cwd = machine?.kind === "primary" ? project.path : home;
+              const skills = await discoverSessionSkills({
+                cwd,
+                home,
+                extraDirs,
+                warn,
+              });
+              return skills.map(({ name, description, source }) => ({
+                name,
+                description,
+                source,
+              }));
+            },
             changed,
             created,
           },
