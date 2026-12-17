@@ -72,7 +72,7 @@ import {
 import {
   NextArchiveGroupModal,
   NextRenameGroupModal,
-  NextResetGroupContextModal,
+  NextResetConversationContextModal,
 } from "./group-actions";
 import { NextHostSwitcher } from "./host-switcher";
 
@@ -687,7 +687,7 @@ export function NextSidebar(props: {
   const dragState = signal<SidebarDragState | null>(null);
   const webMenu = signal<WebContextMenuState | null>(null);
   const renamingGroup = signal<ConversationSummary | undefined>(undefined);
-  const resettingGroup = signal<ConversationSummary | undefined>(undefined);
+  const resettingId = signal("");
   const archivingGroup = signal<ConversationSummary | undefined>(undefined);
   const el = () => nextElevation(c());
 
@@ -923,6 +923,24 @@ export function NextSidebar(props: {
     openContextMenu("next-nav-context-menu", items, e.pagePosition);
   }
 
+  function resetItem(conversation: ConversationSummary) {
+    return {
+      label: uiText("resetContextMenu"),
+      disabled: !host.can("conversations.resetContext"),
+      onSelect: () => resettingId.set(conversation.id),
+    };
+  }
+
+  function captainMenu(event: ContextMenuEvent) {
+    const conversation = host.captainConversation();
+    if (conversation)
+      openContextMenu(
+        "next-captain-context-menu",
+        [resetItem(conversation)],
+        event.pagePosition,
+      );
+  }
+
   function handleGroupContextMenu(
     group: ConversationSummary,
     e: ContextMenuEvent,
@@ -936,13 +954,7 @@ export function NextSidebar(props: {
           renamingGroup.set(group);
         },
       },
-      {
-        label: uiText("resetContextMenu"),
-        disabled: !editable,
-        onSelect: () => {
-          resettingGroup.set(group);
-        },
-      },
+      resetItem(group),
       { type: "separator" },
       {
         label: uiText("archiveGroupMenu"),
@@ -1007,6 +1019,7 @@ export function NextSidebar(props: {
         accessibilityLabel={text("captain")}
         accessibilityState={{ selected: props.page === "captain" }}
         onPress={() => props.onNavigate("captain")}
+        onContextMenu={captainMenu}
         hoverStyle={{
           backgroundColor: el().cardHover,
           ...(el().isDark ? { borderColor: el().cardBorderHover } : {}),
@@ -1480,11 +1493,11 @@ export function NextSidebar(props: {
           />
         )}
       </If>
-      <If when={resettingGroup()}>
-        {(group) => (
-          <NextResetGroupContextModal
-            group={group()}
-            onClose={() => resettingGroup.set(undefined)}
+      <If when={host.conversation(resettingId())}>
+        {(conversation) => (
+          <NextResetConversationContextModal
+            conversation={conversation()}
+            onClose={() => resettingId.set("")}
           />
         )}
       </If>

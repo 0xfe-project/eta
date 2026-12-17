@@ -21,9 +21,9 @@ import { useLoadState } from "../services/load-status";
 import { GroupRow } from "./chat-list-rows";
 import {
   ArchiveGroup,
-  GroupMenu,
+  ConversationMenu,
   RenameGroup,
-  ResetGroupContext,
+  ResetConversationContext,
 } from "./group-actions";
 import { RailButton } from "./rail-controls";
 
@@ -223,8 +223,8 @@ export function ChatList(
               >
                 <If when={menu()?.id === group().id ? menu() : undefined}>
                   {(open) => (
-                    <GroupMenu
-                      group={group()}
+                    <ConversationMenu
+                      conversation={group()}
                       at={open().at}
                       onClose={() => menu.set(undefined)}
                       onRename={() => renaming.set(group().id)}
@@ -283,8 +283,8 @@ export function ChatList(
         </If>
         <If when={named(resetting())}>
           {(group) => (
-            <ResetGroupContext
-              group={group()}
+            <ResetConversationContext
+              conversation={group()}
               phone={phone()}
               onClose={() => resetting.set("")}
             />

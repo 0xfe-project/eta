@@ -4,7 +4,7 @@ import { colors, focusRing, sizes } from "../components";
 import { avatar, space } from "../components/tokens";
 import { useText } from "../i18n";
 import { useHost } from "../services/host";
-import { CaptainFace } from "./captain";
+import { CaptainFace, useCaptainMenu } from "./captain";
 import { sections } from "./routes";
 import { NavItem } from "./sidebar";
 
@@ -19,6 +19,7 @@ export function TabletRail(
   const text = useText();
   const c = colors();
   const host = useHost();
+  const menu = useCaptainMenu();
   const check = () =>
     host.tasks().filter((task) => task.status === "in_review").length;
   // The phone's Pending tab count, over the rail: questions waiting for an answer stay visible
@@ -40,6 +41,7 @@ export function TabletRail(
       }}
     >
       <View
+        {...menu.events}
         role="button"
         accessibilityLabel={text("captain")}
         accessibilityState={{ selected: props.page === "captain" }}
@@ -56,6 +58,7 @@ export function TabletRail(
         }}
       >
         <CaptainFace size={avatar.lg} />
+        {menu.overlay()}
       </View>
       <If when={props.onSearch}>
         <NavItem
