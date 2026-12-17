@@ -82,6 +82,35 @@ const unconfiguredPlugin: PluginView = {
   bundledAgents: [githubBundledAgent],
 };
 
+function machine(
+  id: string,
+  name: string,
+  kind: MachineView["kind"],
+): MachineView {
+  return {
+    id,
+    name,
+    kind,
+    status: "online",
+    fingerprint: null,
+    home: null,
+    os: "linux",
+    maxActiveRuns: 2,
+    createdAt: 1,
+    lastSeenAt: 1,
+    version: null,
+    platform: "linux-x64",
+    install: null,
+    protocol: null,
+    updateError: null,
+    tailnetNode: null,
+    build: null,
+  };
+}
+
+const primaryMachine = machine("studio", "Studio", "primary");
+const secondMachine = machine("gpu-box", "GPU Box", "daemon");
+
 const externalRuntimes: AgentRuntimeInfo[] = [
   {
     id: "claude",
@@ -118,26 +147,6 @@ const externalRuntimes: AgentRuntimeInfo[] = [
     ],
   },
 ];
-
-const singleMachine: MachineView = {
-  id: "m-primary",
-  name: "studio",
-  kind: "primary",
-  status: "online",
-  fingerprint: null,
-  home: null,
-  os: "linux",
-  maxActiveRuns: 2,
-  createdAt: 1,
-  lastSeenAt: 1,
-  version: null,
-  platform: "linux-x64",
-  install: null,
-  protocol: null,
-  updateError: null,
-  tailnetNode: null,
-  build: null,
-};
 
 const presetDrafts: Record<string, ImportedBotDraft> = {
   "plugin-ready": pluginBundledAgentDraft("slack-tools", slackBundledAgent),
@@ -180,13 +189,30 @@ const presetDrafts: Record<string, ImportedBotDraft> = {
     runtime: "codex",
     machineId: null,
   },
+  "local-claude-unpinned": {
+    sourceKind: "yaml",
+    filename: "claude-bot.yaml",
+    template: {
+      id: "local-claude-bot",
+      name: "Claude Bot",
+      category: "Local",
+      summary: "Runs on Claude Code.",
+      owns: [],
+      doesNotOwn: [],
+      needsApproval: [],
+      instructions: "Review pull requests.",
+    },
+    runtime: "claude",
+    machineId: null,
+  },
 };
 
 // The template gallery over a host with one model, `source:model`. Storage `phone` opens the
 // phone layout, `initial` the template a link named, `draft` a preset initialDraft, `models` "0"
 // takes the models away, `create` "fail" makes the host refuse the agent, `chat` "fail" refuses
 // the chat made for it, `plugins` "1" populates installed plugins, `external` "1" advertises
-// Claude Code, and `existing` seeds an existing agent of that name.
+// Claude Code/Codex/Antigravity, `machines` "0"/"1"/"2" seeds the machine list, and `existing`
+// seeds an existing agent of that name.
 function Fixture(props: {
   phone: boolean;
   next: boolean;
@@ -211,6 +237,12 @@ function Fixture(props: {
   nshHost.on("switch-draft", () =>
     activeDraft.set(presetDrafts["plugin-ready"]),
   );
+  const machineList: MachineView[] =
+    props.machines === 0
+      ? []
+      : props.machines === 2
+        ? [primaryMachine, secondMachine]
+        : [primaryMachine];
   const existingAgents: AgentView[] = props.existing
     ? [
         {
@@ -241,20 +273,16 @@ function Fixture(props: {
     ops: props.external ? ["agents.runtimes"] : [],
     targets: {
       ...state.targets,
+      machines: {
+        version: 1,
+        revisions: {},
+        sections: { list: machineList },
+      },
       agents: {
         version: 1,
         revisions: {},
         sections: { list: existingAgents },
       },
-      ...(props.machines > 0
-        ? {
-            machines: {
-              version: 1,
-              revisions: {},
-              sections: { list: [singleMachine] },
-            },
-          }
-        : {}),
       plugins: {
         version: 1,
         revisions: {},
@@ -293,9 +321,18 @@ function Fixture(props: {
     if (target === "agents" && action === "create") {
       const avatarSeed = (args as { avatarSeed?: string | undefined })
         .avatarSeed;
-      // The same boundary rule as apps/eta/src/agents/create.ts.
+      // The same boundary rules as apps/eta/src/agents/create.ts.
       if (avatarSeed !== undefined && !/^[\w-]{1,64}$/.test(avatarSeed))
         throw new Error("avatarSeed must be 1 to 64 letters, digits, - or _");
+      const createArgs = args as {
+        runtime?: string;
+        machineId?: string | null;
+      };
+      const createRuntime = createArgs.runtime ?? "eta";
+      if (createRuntime !== "eta" && !createArgs.machineId)
+        throw new Error(
+          `agents on ${createRuntime} must be pinned to a machine`,
+        );
       if (props.fail) throw new Error("name taken");
       const name =
         typeof (args as { name?: unknown })?.name === "string"
@@ -420,7 +457,7 @@ void Promise.all([
         chatFail={chat === "fail"}
         plugins={plugins === "1"}
         external={external === "1"}
-        machines={machines ? Number(machines) : 0}
+        machines={machines === "0" ? 0 : machines === "2" ? 2 : 1}
         existing={existing || undefined}
       />
     )),
