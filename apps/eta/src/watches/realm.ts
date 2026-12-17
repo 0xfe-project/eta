@@ -24,14 +24,14 @@
  */
 import type { BoardTaskStatus } from "@eta/client-contracts";
 import type { Effect } from "@eta/harness";
-import type { TaskRecord, TaskStore } from "./store";
-import type { WatchProbe } from "./watch-tree";
+import type { TaskRecord, TaskStore } from "../tasks/store";
+import type { WatchProbe, WatchValidationOptions } from "./tree";
 import { Buffer } from "node:buffer";
 import * as vm from "node:vm";
 import { Realm } from "@eta/harness";
 import { scrub } from "../diagnostics/scrub";
-import { WATCH_CHECKPOINT_CAP } from "./watch-store";
-import { WATCH_MAX_TIMEOUT_MS, WATCH_MIN_INTERVAL_MS } from "./watch-tree";
+import { WATCH_CHECKPOINT_CAP } from "./store";
+import { WATCH_MAX_TIMEOUT_MS, WATCH_MIN_INTERVAL_MS } from "./tree";
 
 /** Wall clock for the synchronous part of a tick (catches CPU loops). */
 export const WATCH_REALM_SYNC_TIMEOUT_MS = 2_000;
@@ -77,7 +77,7 @@ interface EsmWatchState {
   label?: string;
   /** The wait before the next check while the watch is here. Default 60 s. */
   intervalMs: number;
-  /** Reaching this state ends the watch and wakes the task. */
+  /** Reaching this state ends the watch and wakes the owner. */
   wake: boolean;
 }
 
@@ -93,7 +93,7 @@ export interface EsmWatchMachine {
   /** What the woken run is told to do next. */
   handoff: string;
   timeoutMs: number;
-  /** `wake`: the task wakes and is told the watch ran out. `block`: the task waits for the user. */
+  /** `wake`: the owner wakes and is told the watch ran out. `block`: the task waits for the user. */
   onTimeout: "wake" | "block";
   maxProbeFailures: number;
 }
@@ -580,7 +580,10 @@ function fitEffects(effects: Effect[]): Effect[] {
 // ---- Static validation ----------------------------------------------------------------------
 
 /** Checks an `esm` watch spec (schema, wake states, bounds, initial vars, ESM syntax). */
-export function validateEsmWatchMachine(input: unknown): EsmWatchValidation {
+export function validateEsmWatchMachine(
+  input: unknown,
+  options: WatchValidationOptions = {},
+): EsmWatchValidation {
   const errors: EsmWatchIssue[] = [];
   const fail = (code: EsmWatchIssueCode, path: string, message: string) => {
     errors.push({ code, path, message });
@@ -650,22 +653,22 @@ export function validateEsmWatchMachine(input: unknown): EsmWatchValidation {
     }
   }
 
+  const maxTimeoutMs = options.maxTimeoutMs ?? WATCH_MAX_TIMEOUT_MS;
   let timeoutMs = 0;
-  if (
-    typeof input.timeoutMs !== "number" ||
-    !Number.isSafeInteger(input.timeoutMs)
-  ) {
+  const rawTimeout =
+    input.timeoutMs === undefined ? options.defaultTimeoutMs : input.timeoutMs;
+  if (typeof rawTimeout !== "number" || !Number.isSafeInteger(rawTimeout)) {
     fail("schema", "timeoutMs", "must be a whole number");
-  } else if (input.timeoutMs <= 0) {
+  } else if (rawTimeout <= 0) {
     fail("schema", "timeoutMs", "must be above 0");
-  } else if (input.timeoutMs > WATCH_MAX_TIMEOUT_MS) {
+  } else if (rawTimeout > maxTimeoutMs) {
     fail(
       "timeout_too_long",
       "timeoutMs",
-      `${input.timeoutMs} ms is over 24 hours (${WATCH_MAX_TIMEOUT_MS} ms)`,
+      `${rawTimeout} ms is over ${Math.round(maxTimeoutMs / 3_600_000)} hours (${maxTimeoutMs} ms)`,
     );
   } else {
-    timeoutMs = input.timeoutMs;
+    timeoutMs = rawTimeout;
   }
 
   let onTimeout: EsmWatchMachine["onTimeout"] = "wake";
@@ -773,7 +776,7 @@ export function validateEsmWatchMachine(input: unknown): EsmWatchValidation {
             at(path, "intervalMs"),
             `${raw.intervalMs} ms is under the shortest wait, ${WATCH_MIN_INTERVAL_MS} ms`,
           );
-        } else if (raw.intervalMs > WATCH_MAX_TIMEOUT_MS) {
+        } else if (raw.intervalMs > maxTimeoutMs) {
           fail(
             "schema",
             at(path, "intervalMs"),
@@ -1590,9 +1593,12 @@ export async function dryRunRoutineWatch(
 export async function dryRunEsmWatch(
   input: unknown,
   probe: WatchProbe,
-  options: WatchRealmOptions = {},
+  options: WatchRealmOptions & WatchValidationOptions = {},
 ): Promise<EsmWatchDryRun> {
-  const validation = validateEsmWatchMachine(input);
+  const validation = validateEsmWatchMachine(input, {
+    defaultTimeoutMs: options.defaultTimeoutMs,
+    maxTimeoutMs: options.maxTimeoutMs,
+  });
   if (!validation.ok) return validation;
   const { machine, warnings } = validation;
   const tick = await runWatchRealm(

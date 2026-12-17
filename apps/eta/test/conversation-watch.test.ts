@@ -1,0 +1,1049 @@
+/**
+ * Conversation & Captain watches (#1079 Phase 2): non-blocking `wait_external`, `list_watches`,
+ * `cancel_watch`, targeted single-agent wakes, invisible system trigger rows, and 4-layer
+ * automatic GC (hard TTL + silent timeout/failure, cascade cancel without DELETE, atomic
+ * `dedupeKey` replacement + caps, and 1-line active-watch briefing hint).
+ */
+import type { MessageView } from "@eta/client-contracts";
+import type { Server } from "node:http";
+import type { Request } from "./support/models";
+import type { World } from "./support/world";
+import { createServer } from "node:http";
+import { isHiddenFromQueue, isWatchWake } from "@eta/client-contracts";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  CAPTAIN_WATCH_DEFAULT_TIMEOUT_MS,
+  CAPTAIN_WATCH_MAX_ACTIVE,
+  CAPTAIN_WATCH_MAX_TIMEOUT_MS,
+  GROUP_WATCH_DEFAULT_TIMEOUT_MS,
+  GROUP_WATCH_MAX_ACTIVE,
+  GROUP_WATCH_MAX_TIMEOUT_MS,
+} from "../src/watches/conversation";
+import { until } from "./support/client";
+import { call, say, scriptedModels } from "./support/models";
+import { world } from "./support/world";
+
+// ---- Outside world HTTP server ----------------------------------------------------------------
+
+const servers: Server[] = [];
+afterEach(async () => {
+  await Promise.all(
+    servers
+      .splice(0)
+      .map((server) => new Promise((resolve) => server.close(resolve))),
+  );
+});
+
+async function outsideWorld(body = "PENDING") {
+  const state = { body, hits: 0 };
+  const server = createServer((_request, response) => {
+    state.hits++;
+    response.writeHead(200, { "content-type": "text/plain" });
+    response.end(state.body);
+  });
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  return {
+    url: `http://127.0.0.1:${port}/status`,
+    state,
+    set: (next: string) => {
+      state.body = next;
+    },
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+const deployMachine = (
+  url: string,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> => ({
+  mode: "declarative",
+  probe: { adapter: "http", url },
+  initial: "pending",
+  states: {
+    pending: {
+      label: "Deploy queued",
+      intervalMs: 15_000,
+      on: [
+        { when: { contains: [{ path: "data.body" }, "READY"] }, to: "ready" },
+      ],
+    },
+    ready: { label: "Deploy ready", wake: true },
+  },
+  handoff: "HANDOFF: confirm deploy health to the user.",
+  ...extra,
+});
+
+// ---- Helpers ----------------------------------------------------------------------------------
+
+const watchesForOwner = (w: World, conversationId: string, agentId?: string) =>
+  w.host.product.watches.store.listForOwner("conversation", conversationId, {
+    ...(agentId === undefined ? {} : { agentId }),
+    includeEnded: true,
+    limit: 50,
+  });
+
+const watchCountInDb = (w: World, conversationId: string): number =>
+  w.host.db
+    .query<{ n: number }, [string]>(
+      "SELECT COUNT(*) AS n FROM task_watch WHERE owner_kind = 'conversation' AND owner_id = ?",
+    )
+    .get(conversationId)?.n ?? 0;
+
+type DbMessageRow = Pick<
+  MessageView,
+  "id" | "author" | "kind" | "agentId" | "status" | "text" | "data"
+>;
+
+const allMessagesInDb = (w: World, conversationId: string): DbMessageRow[] =>
+  w.host.db
+    .query<
+      {
+        id: string;
+        author: string;
+        kind: string;
+        agent_id: string | null;
+        status: string;
+        text: string;
+        data: string;
+      },
+      [string]
+    >(
+      "SELECT id, author, kind, agent_id, status, text, data FROM message WHERE conversation_id = ? ORDER BY seq",
+    )
+    .all(conversationId)
+    .map((row) => ({
+      id: row.id,
+      author: row.author as MessageView["author"],
+      kind: row.kind as MessageView["kind"],
+      agentId: row.agent_id,
+      status: row.status as MessageView["status"],
+      text: row.text,
+      data: JSON.parse(row.data) as Record<string, unknown>,
+    }));
+
+const triggerText = (request: Request): string =>
+  request.last.split(/says:\n/).at(-1) ?? request.last;
+
+async function checkDueNow(w: World, ownerId?: string): Promise<void> {
+  if (ownerId === undefined) {
+    w.host.db.run(
+      "UPDATE task_watch SET next_check_at = 0 WHERE status = 'active'",
+    );
+  } else {
+    w.host.db.run(
+      "UPDATE task_watch SET next_check_at = 0 WHERE status = 'active' AND owner_id = ?",
+      [ownerId],
+    );
+  }
+  await w.host.product.watches.scheduler.tick();
+}
+
+async function expireNow(w: World, watchId?: string): Promise<void> {
+  if (watchId === undefined) {
+    w.host.db.run(
+      "UPDATE task_watch SET expires_at = 0 WHERE status = 'active'",
+    );
+  } else {
+    w.host.db.run("UPDATE task_watch SET expires_at = 0 WHERE id = ?", [
+      watchId,
+    ]);
+  }
+  await w.host.product.watches.scheduler.tick();
+}
+
+async function settledReplies(
+  w: World,
+  sent: { replies: { id: string }[] },
+  conversationId: string,
+): Promise<MessageView[]> {
+  return Promise.all(
+    sent.replies.map((reply) => w.settled(conversationId, reply.id)),
+  );
+}
+
+// ---- Tests ------------------------------------------------------------------------------------
+
+describe("conversation & captain non-blocking watches", () => {
+  it("exposes expected TTL and per-conversation active cap constants", () => {
+    expect(GROUP_WATCH_DEFAULT_TIMEOUT_MS).toBe(2 * 60 * 60 * 1000);
+    expect(GROUP_WATCH_MAX_TIMEOUT_MS).toBe(24 * 60 * 60 * 1000);
+    expect(GROUP_WATCH_MAX_ACTIVE).toBe(5);
+    expect(CAPTAIN_WATCH_DEFAULT_TIMEOUT_MS).toBe(6 * 60 * 60 * 1000);
+    expect(CAPTAIN_WATCH_MAX_TIMEOUT_MS).toBe(72 * 60 * 60 * 1000);
+    expect(CAPTAIN_WATCH_MAX_ACTIVE).toBe(10);
+  });
+
+  it("works non-blocking in Captain direct chat: returns immediately, chat continues, and wakes Captain silently", async () => {
+    const outside = await outsideWorld("PENDING");
+    const toolResults: string[] = [];
+    const captainWakePrompts: string[] = [];
+
+    const { models } = scriptedModels((request) => {
+      if (request.agent !== "Captain") return say("ok");
+      if (request.lastRole === "toolResult") {
+        toolResults.push(request.last);
+        return say("Watching that deploy for you while we keep chatting.");
+      }
+      if (request.last.includes("Your non-blocking external wait")) {
+        captainWakePrompts.push(request.last);
+        return say("Deploy reached ready state!");
+      }
+      if (request.last.includes("watch the deploy")) {
+        return call("wait_external", {
+          summary: "staging deploy status",
+          dedupeKey: "deploy:staging",
+          watch: deployMachine(outside.url),
+        });
+      }
+      return say("Still available for anything else.");
+    });
+
+    const w = await world({ models, captain: true, tasks: { runs: false } });
+    const { conversationId } = (await w.client.call(
+      "captain",
+      "direct",
+      {},
+    )) as { conversationId: string };
+    await w.watch(conversationId);
+
+    // 1. User asks Captain to watch deploy -> wait_external returns immediately.
+    const first = await w.send(conversationId, "Please watch the deploy.");
+    const [firstReply] = await settledReplies(w, first, conversationId);
+    expect(firstReply!.text).toContain("Watching that deploy");
+    expect(toolResults[0]).toContain('Watching "staging deploy status"');
+    expect(toolResults[0]).toContain("non-blocking");
+
+    const active = watchesForOwner(w, conversationId);
+    expect(active).toHaveLength(1);
+    expect(active[0]!.ownerKind).toBe("conversation");
+    expect(active[0]!.status).toBe("active");
+    expect(active[0]!.notifyOnTimeout).toBe(false);
+
+    // 2. While watch is active, conversation continues normally.
+    const mid = await w.send(
+      conversationId,
+      "What is the status on other work?",
+    );
+    const [midReply] = await settledReplies(w, mid, conversationId);
+    expect(midReply!.text).toBe("Still available for anything else.");
+    expect(watchesForOwner(w, conversationId)[0]!.status).toBe("active");
+
+    // 3. Outside HTTP flips to READY -> Captain wakes with handoff + lastResult.
+    outside.set("READY");
+    await checkDueNow(w);
+
+    await until(() =>
+      allMessagesInDb(w, conversationId).some(
+        (m) =>
+          m.author === "agent" &&
+          m.text.includes("Deploy reached ready state!"),
+      ),
+    );
+    expect(captainWakePrompts).toHaveLength(1);
+    expect(captainWakePrompts[0]).toContain("HANDOFF: confirm deploy health");
+    expect(captainWakePrompts[0]).toContain("READY");
+    expect(watchesForOwner(w, conversationId)[0]!.status).toBe("woken");
+
+    // Internal watch_wake trigger row exists in DB and is hidden from users.
+    const wakeRow = allMessagesInDb(w, conversationId).find(
+      (m) => m.data.event === "watch_wake",
+    );
+    expect(wakeRow).toBeDefined();
+    expect(wakeRow!.author).toBe("system");
+    expect(isWatchWake(wakeRow!)).toBe(true);
+    expect(isHiddenFromQueue(wakeRow!)).toBe(true);
+  });
+
+  it("wakes ONLY the owning agent in a multi-agent group and hides watch_wake from teammates", async () => {
+    const outside = await outsideWorld("PENDING");
+    const adaWakes: string[] = [];
+    const bobPrompts: string[] = [];
+
+    const { models } = scriptedModels((request) => {
+      if (request.agent === "Ada") {
+        if (request.lastRole === "toolResult") {
+          return say("I'm watching the CI build.");
+        }
+        if (request.last.includes("Your non-blocking external wait")) {
+          adaWakes.push(request.last);
+          return say("CI finished green.");
+        }
+        if (request.last.includes("Watch CI")) {
+          return call("wait_external", {
+            summary: "CI run #42",
+            watch: deployMachine(outside.url, {
+              handoff: "ADA_PRIVATE_HANDOFF: verify CI build artifacts.",
+            }),
+          });
+        }
+        return say("Ada ack.");
+      }
+      if (request.agent === "Bob") {
+        bobPrompts.push(request.last);
+        return say("Bob ack.");
+      }
+      return say("ok");
+    });
+
+    const w = await world({ models, captain: false, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const bob = await w.agent("Bob");
+    const project = await w.project();
+    const group = await w.group(
+      project.id,
+      [ada.id, bob.id],
+      "deploy-team",
+      ada.id,
+    );
+    await w.watch(group.id);
+
+    // Ada creates a non-blocking watch.
+    const set = await w.send(group.id, "Watch CI please.", {
+      mentions: [ada.id],
+    });
+    await settledReplies(w, set, group.id);
+    expect(bobPrompts).toHaveLength(0);
+
+    // Conversation continues for Bob while Ada's watch is active.
+    const mid = await w.send(group.id, "@Bob quick check", {
+      mentions: [bob.id],
+    });
+    await settledReplies(w, mid, group.id);
+    expect(bobPrompts).toHaveLength(1);
+
+    // Watch fires -> ONLY Ada is woken.
+    outside.set("READY");
+    await checkDueNow(w);
+
+    await until(() =>
+      allMessagesInDb(w, group.id).some(
+        (m) => m.author === "agent" && m.text.includes("CI finished green."),
+      ),
+    );
+    expect(adaWakes).toHaveLength(1);
+    expect(adaWakes[0]).toContain("ADA_PRIVATE_HANDOFF");
+
+    const agentReplies = allMessagesInDb(w, group.id).filter(
+      (m) => m.author === "agent" && m.agentId === bob.id,
+    );
+    expect(agentReplies).toHaveLength(1); // Only the "@Bob quick check" reply, NOT the watch wake!
+
+    // Next time Bob is woken normally, his briefing must NOT leak Ada's hidden watch_wake row or handoff.
+    const after = await w.send(group.id, "@Bob status update?", {
+      mentions: [bob.id],
+    });
+    await settledReplies(w, after, group.id);
+    expect(bobPrompts).toHaveLength(2);
+    expect(bobPrompts[1]).not.toContain("ADA_PRIVATE_HANDOFF");
+    expect(bobPrompts[1]).not.toContain("Your non-blocking external wait");
+    // Wait: Bob should see Ada's public reply ("CI finished green."), just not the hidden system wake trigger.
+    expect(bobPrompts[1]).toContain("CI finished green.");
+  });
+
+  it("silently expires timed-out watches by default, wakes on notifyOnTimeout: true, and trips silently on failures", async () => {
+    const outside = await outsideWorld("PENDING");
+    const agentWakes: string[] = [];
+
+    const { models } = scriptedModels((request) => {
+      if (request.agent !== "Ada") return say("ok");
+      if (request.lastRole === "toolResult") return say("Wait registered.");
+      if (request.last.includes("Your non-blocking external wait")) {
+        agentWakes.push(request.last);
+        return say("Wait timed out as requested.");
+      }
+      if (request.last.includes("silent timeout")) {
+        return call("wait_external", {
+          summary: "silent expiry watch",
+          watch: deployMachine(outside.url),
+        });
+      }
+      if (request.last.includes("notify timeout")) {
+        return call("wait_external", {
+          summary: "opt-in expiry watch",
+          notifyOnTimeout: true,
+          watch: deployMachine(outside.url),
+        });
+      }
+      if (request.last.includes("failing probe")) {
+        return call("wait_external", {
+          summary: "flaky endpoint",
+          watch: deployMachine(outside.url, { maxProbeFailures: 2 }),
+        });
+      }
+      return say("ok");
+    });
+
+    const w = await world({ models, captain: false, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id], "gc-layer1");
+    await w.watch(group.id);
+
+    // 1. Default silent timeout (notifyOnTimeout = false).
+    const s1 = await w.send(group.id, "silent timeout");
+    await settledReplies(w, s1, group.id);
+    const w1 = watchesForOwner(w, group.id)[0]!;
+    expect(w1.notifyOnTimeout).toBe(false);
+    const countBeforeExpiry = allMessagesInDb(w, group.id).length;
+
+    await expireNow(w, w1.id);
+    expect(watchesForOwner(w, group.id)[0]!.status).toBe("timed_out");
+    expect(agentWakes).toHaveLength(0);
+    expect(allMessagesInDb(w, group.id).length).toBe(countBeforeExpiry);
+
+    // 2. Opt-in timeout notification (notifyOnTimeout = true).
+    const s2 = await w.send(group.id, "notify timeout");
+    await settledReplies(w, s2, group.id);
+    const w2 = watchesForOwner(w, group.id).find((x) => x.status === "active")!;
+    expect(w2.notifyOnTimeout).toBe(true);
+
+    await expireNow(w, w2.id);
+    await until(() =>
+      allMessagesInDb(w, group.id).some((m) =>
+        m.text.includes("Wait timed out as requested."),
+      ),
+    );
+    expect(agentWakes).toHaveLength(1);
+    expect(agentWakes[0]).toContain("ran out of time");
+    expect(
+      watchesForOwner(w, group.id).find((x) => x.id === w2.id)!.status,
+    ).toBe("timed_out");
+
+    // 3. Silent circuit breaker on consecutive probe failures.
+    const s3 = await w.send(group.id, "failing probe");
+    await settledReplies(w, s3, group.id);
+    const w3 = watchesForOwner(w, group.id).find((x) => x.status === "active")!;
+
+    await outside.close();
+    const wakesBeforeFail = agentWakes.length;
+    const msgsBeforeFail = allMessagesInDb(w, group.id).length;
+
+    await checkDueNow(w);
+    expect(
+      watchesForOwner(w, group.id).find((x) => x.id === w3.id)!.status,
+    ).toBe("active");
+    await checkDueNow(w);
+    const w3After = watchesForOwner(w, group.id).find((x) => x.id === w3.id)!;
+    expect(w3After.status).toBe("failed");
+    expect(w3After.consecutiveFailures).toBe(2);
+    expect(agentWakes.length).toBe(wakesBeforeFail);
+    expect(allMessagesInDb(w, group.id).length).toBe(msgsBeforeFail);
+  });
+
+  it("enforces hard TTL defaults/caps in groups (2h/24h) and Captain (6h/72h surviving scheduler tick)", async () => {
+    const outside = await outsideWorld("PENDING");
+    const toolResults: { who: string; text: string }[] = [];
+
+    const { models } = scriptedModels((request) => {
+      if (request.lastRole === "toolResult") {
+        toolResults.push({ who: request.agent ?? "", text: request.last });
+        return say("Tool finished.");
+      }
+      if (request.last.includes("group-default")) {
+        return call("wait_external", {
+          summary: "g default",
+          watch: deployMachine(outside.url),
+        });
+      }
+      if (request.last.includes("group-over-max")) {
+        return call("wait_external", {
+          summary: "g too long",
+          watch: deployMachine(outside.url, {
+            timeoutMs: GROUP_WATCH_MAX_TIMEOUT_MS + 1,
+          }),
+        });
+      }
+      if (request.last.includes("captain-default")) {
+        return call("wait_external", {
+          summary: "c default",
+          watch: deployMachine(outside.url),
+        });
+      }
+      if (request.last.includes("captain-72h")) {
+        return call("wait_external", {
+          summary: "c 72h",
+          watch: deployMachine(outside.url, {
+            timeoutMs: CAPTAIN_WATCH_MAX_TIMEOUT_MS,
+          }),
+        });
+      }
+      if (request.last.includes("captain-over-max")) {
+        return call("wait_external", {
+          summary: "c too long",
+          watch: deployMachine(outside.url, {
+            timeoutMs: CAPTAIN_WATCH_MAX_TIMEOUT_MS + 1,
+          }),
+        });
+      }
+      return say("ok");
+    });
+
+    const w = await world({ models, captain: true, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id], "ttl-group");
+    const { conversationId: captainId } = (await w.client.call(
+      "captain",
+      "direct",
+      {},
+    )) as { conversationId: string };
+    await w.watch(group.id);
+    await w.watch(captainId);
+
+    // Group default (2h) and group max + 1 rejection.
+    await settledReplies(w, await w.send(group.id, "group-default"), group.id);
+    const gWatch = watchesForOwner(w, group.id)[0]!;
+    expect(gWatch.expiresAt - gWatch.createdAt).toBe(
+      GROUP_WATCH_DEFAULT_TIMEOUT_MS,
+    );
+
+    await settledReplies(w, await w.send(group.id, "group-over-max"), group.id);
+    expect(toolResults.at(-1)!.text).toContain("The watch was not kept");
+    expect(watchesForOwner(w, group.id)).toHaveLength(1);
+
+    // Captain default (6h), Captain 72h allowed & survives scheduler.tick(), Captain >72h rejected.
+    await settledReplies(
+      w,
+      await w.send(captainId, "captain-default"),
+      captainId,
+    );
+    await settledReplies(w, await w.send(captainId, "captain-72h"), captainId);
+    const captainWatches = watchesForOwner(w, captainId);
+    expect(captainWatches).toHaveLength(2);
+    const cDefault = captainWatches.find((x) => x.summary === "c default")!;
+    const c72 = captainWatches.find((x) => x.summary === "c 72h")!;
+    expect(cDefault.expiresAt - cDefault.createdAt).toBe(
+      CAPTAIN_WATCH_DEFAULT_TIMEOUT_MS,
+    );
+    expect(c72.expiresAt - c72.createdAt).toBe(CAPTAIN_WATCH_MAX_TIMEOUT_MS);
+
+    // Verify Captain 72h watch is re-parsed cleanly by WatchScheduler.tick() without tripping 24h cap!
+    await checkDueNow(w);
+    const c72AfterTick = watchesForOwner(w, captainId).find(
+      (x) => x.id === c72.id,
+    )!;
+    expect(c72AfterTick.status).toBe("active");
+    expect(c72AfterTick.lastError).toBeNull();
+
+    await settledReplies(
+      w,
+      await w.send(captainId, "captain-over-max"),
+      captainId,
+    );
+    expect(toolResults.at(-1)!.text).toContain("The watch was not kept");
+  });
+
+  it("atomically replaces matching dedupeKey watches and enforces per-conversation caps", async () => {
+    const outside = await outsideWorld("PENDING");
+    const toolResults: string[] = [];
+
+    const { models } = scriptedModels((request) => {
+      if (request.lastRole === "toolResult") {
+        toolResults.push(request.last);
+        return say("Done.");
+      }
+      const match = /\bwatch=([^\s=]+)=(\S+)/.exec(triggerText(request));
+      if (match) {
+        const [, key, summary] = match;
+        return call("wait_external", {
+          summary: summary!,
+          dedupeKey: key === "none" ? undefined : key!,
+          watch: deployMachine(outside.url),
+        });
+      }
+      return say("ok");
+    });
+
+    const w = await world({ models, captain: true, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const bob = await w.agent("Bob");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id, bob.id], "caps-group");
+    const { conversationId: captainId } = (await w.client.call(
+      "captain",
+      "direct",
+      {},
+    )) as { conversationId: string };
+    await w.watch(group.id);
+    await w.watch(captainId);
+
+    // Fill group to GROUP_WATCH_MAX_ACTIVE (5) with distinct dedupeKeys (including Bob sharing k1 with Ada).
+    await settledReplies(
+      w,
+      await w.send(group.id, "watch=pr:1=ada-pr1-first", {
+        mentions: [ada.id],
+      }),
+      group.id,
+    );
+    // Same agent + same dedupeKey replaces previous watch atomically.
+    await settledReplies(
+      w,
+      await w.send(group.id, "watch=pr:1=ada-pr1-second", {
+        mentions: [ada.id],
+      }),
+      group.id,
+    );
+    expect(toolResults.at(-1)).toContain("Replaced previous active watch");
+
+    const adaWatches = watchesForOwner(w, group.id, ada.id);
+    expect(adaWatches.filter((x) => x.status === "cancelled")).toHaveLength(1);
+    expect(adaWatches.filter((x) => x.status === "active")).toHaveLength(1);
+    expect(adaWatches.find((x) => x.status === "active")!.summary).toBe(
+      "ada-pr1-second",
+    );
+
+    // Different agent (Bob) with the SAME dedupeKey coexists in the same group.
+    await settledReplies(
+      w,
+      await w.send(group.id, "watch=pr:1=bob-pr1", { mentions: [bob.id] }),
+      group.id,
+    );
+    expect(
+      watchesForOwner(w, group.id).filter((x) => x.status === "active"),
+    ).toHaveLength(2);
+
+    // Add 3 more distinct watches to hit GROUP_WATCH_MAX_ACTIVE = 5.
+    for (let i = 2; i <= 4; i++) {
+      await settledReplies(
+        w,
+        await w.send(group.id, `watch=k${i}=slot-${i}`, { mentions: [ada.id] }),
+        group.id,
+      );
+    }
+    expect(
+      w.host.product.watches.store.activeForOwner("conversation", group.id),
+    ).toHaveLength(GROUP_WATCH_MAX_ACTIVE);
+
+    // 6th distinct watch hits limit_exceeded WITHOUT cancelling existing active watches.
+    await settledReplies(
+      w,
+      await w.send(group.id, "watch=k99=overflow", { mentions: [ada.id] }),
+      group.id,
+    );
+    expect(toolResults.at(-1)).toContain(
+      `maximum ${GROUP_WATCH_MAX_ACTIVE} active watches`,
+    );
+    expect(
+      w.host.product.watches.store.activeForOwner("conversation", group.id),
+    ).toHaveLength(GROUP_WATCH_MAX_ACTIVE);
+
+    // Replacing an existing dedupeKey while AT the cap STILL succeeds!
+    await settledReplies(
+      w,
+      await w.send(group.id, "watch=pr:1=ada-pr1-third", {
+        mentions: [ada.id],
+      }),
+      group.id,
+    );
+    expect(toolResults.at(-1)).toContain("Replaced previous active watch");
+    expect(
+      w.host.product.watches.store.activeForOwner("conversation", group.id),
+    ).toHaveLength(GROUP_WATCH_MAX_ACTIVE);
+
+    // Captain cap = CAPTAIN_WATCH_MAX_ACTIVE (10).
+    for (let i = 1; i <= CAPTAIN_WATCH_MAX_ACTIVE; i++) {
+      await settledReplies(
+        w,
+        await w.send(captainId, `watch=cap-${i}=cap-${i}`),
+        captainId,
+      );
+    }
+    expect(
+      w.host.product.watches.store.activeForOwner("conversation", captainId),
+    ).toHaveLength(CAPTAIN_WATCH_MAX_ACTIVE);
+
+    await settledReplies(
+      w,
+      await w.send(captainId, "watch=cap-over=overflow"),
+      captainId,
+    );
+    expect(toolResults.at(-1)).toContain(
+      `maximum ${CAPTAIN_WATCH_MAX_ACTIVE} active watches`,
+    );
+  });
+
+  it("cascade-cancels watches on archive, member removal, agent deletion, and hard conversation delete without deleting SQLite rows", async () => {
+    const outside = await outsideWorld("PENDING");
+
+    const { models } = scriptedModels((request) => {
+      if (request.lastRole === "toolResult") return say("Started.");
+      const start = /\bstart:(\S+)/.exec(triggerText(request));
+      if (start) {
+        return call("wait_external", {
+          summary: start[1]!,
+          watch: deployMachine(outside.url),
+        });
+      }
+      return say("ok");
+    });
+
+    const w = await world({ models, captain: false, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const bob = await w.agent("Bob");
+    const project = await w.project();
+
+    // Group 1: member removal then archive.
+    const g1 = await w.group(project.id, [ada.id, bob.id], "g1", ada.id);
+    await w.watch(g1.id);
+    await settledReplies(
+      w,
+      await w.send(g1.id, "start:ada-g1", { mentions: [ada.id] }),
+      g1.id,
+    );
+    await settledReplies(
+      w,
+      await w.send(g1.id, "start:bob-g1", { mentions: [bob.id] }),
+      g1.id,
+    );
+    expect(watchCountInDb(w, g1.id)).toBe(2);
+
+    // Removing Ada cancels ONLY Ada's watch; Bob stays active; DB still has 2 rows.
+    await w.client.call("conversations", "remove", {
+      conversationId: g1.id,
+      agentId: ada.id,
+    });
+    expect(watchCountInDb(w, g1.id)).toBe(2);
+    expect(watchesForOwner(w, g1.id, ada.id)[0]!.status).toBe("cancelled");
+    expect(watchesForOwner(w, g1.id, bob.id)[0]!.status).toBe("active");
+
+    // Archiving g1 cancels Bob's watch too; DB still keeps all rows (no physical DELETE).
+    await w.client.call("conversations", "update", {
+      conversationId: g1.id,
+      archived: true,
+    });
+    expect(watchCountInDb(w, g1.id)).toBe(2);
+    expect(watchesForOwner(w, g1.id, bob.id)[0]!.status).toBe("cancelled");
+
+    // Group 2 & Group 3 for agent deletion.
+    const g2 = await w.group(project.id, [ada.id, bob.id], "g2", ada.id);
+    const g3 = await w.group(project.id, [ada.id, bob.id], "g3", ada.id);
+    await w.watch(g2.id);
+    await w.watch(g3.id);
+    await settledReplies(
+      w,
+      await w.send(g2.id, "start:ada-g2", { mentions: [ada.id] }),
+      g2.id,
+    );
+    await settledReplies(
+      w,
+      await w.send(g3.id, "start:bob-g3", { mentions: [bob.id] }),
+      g3.id,
+    );
+    await w.client.call("agents", "delete", { agentId: ada.id });
+    expect(watchesForOwner(w, g2.id, ada.id)[0]!.status).toBe("cancelled");
+    expect(watchCountInDb(w, g2.id)).toBe(1);
+    expect(watchesForOwner(w, g3.id, bob.id)[0]!.status).toBe("active");
+
+    // Group 4: hard-deleted conversation row caught by scheduler isAlive guard WITHOUT probing HTTP.
+    const g4 = await w.group(project.id, [bob.id], "g4", bob.id);
+    await w.watch(g4.id);
+    await settledReplies(
+      w,
+      await w.send(g4.id, "start:bob-g4", { mentions: [bob.id] }),
+      g4.id,
+    );
+    const hitsBefore = outside.state.hits;
+    w.host.db.run("DELETE FROM conversation WHERE id = ?", [g4.id]);
+    await checkDueNow(w, g4.id);
+    expect(outside.state.hits).toBe(hitsBefore);
+    expect(watchesForOwner(w, g4.id, bob.id)[0]!.status).toBe("cancelled");
+    expect(watchCountInDb(w, g4.id)).toBe(1);
+  });
+
+  it("injects 1-line active-watch hint only for owning agent and supports list_watches / cancel_watch / ownership check", async () => {
+    const outside = await outsideWorld("PENDING");
+    const promptsByAgent: { agent: string; last: string }[] = [];
+    const toolResults: { agent: string; text: string }[] = [];
+
+    let adaWatchToSteal = "";
+    let adaWatchById = "";
+
+    const { models } = scriptedModels((request) => {
+      if (request.lastRole === "toolResult") {
+        toolResults.push({ agent: request.agent ?? "", text: request.last });
+        return say("Tool ok.");
+      }
+      if (request.agent) {
+        promptsByAgent.push({ agent: request.agent, last: request.last });
+      }
+      if (request.agent === "Ada") {
+        if (request.last.includes("watch:first")) {
+          return call("wait_external", {
+            summary: "deploy alpha",
+            dedupeKey: "deploy:alpha",
+            watch: deployMachine(outside.url),
+          });
+        }
+        if (request.last.includes("watch:second")) {
+          return call("wait_external", {
+            summary: "deploy beta",
+            dedupeKey: "deploy:beta",
+            watch: deployMachine(outside.url),
+          });
+        }
+        if (request.last.includes("watch:third")) {
+          return call("wait_external", {
+            summary: "deploy gamma",
+            dedupeKey: "deploy:gamma",
+            watch: deployMachine(outside.url),
+          });
+        }
+        if (request.last.includes("list active")) {
+          return call("list_watches", {});
+        }
+        if (request.last.includes("list all")) {
+          return call("list_watches", { includeEnded: true });
+        }
+        if (request.last.includes("stop watching beta")) {
+          return call("cancel_watch", { dedupeKey: "deploy:beta" });
+        }
+        if (request.last.includes("stop watching gamma by id")) {
+          return call("cancel_watch", { watchId: adaWatchById });
+        }
+        if (request.last.includes("stop watching all")) {
+          return call("cancel_watch", { all: true });
+        }
+      }
+      if (request.agent === "Bob") {
+        if (request.last.includes("steal cancel")) {
+          return call("cancel_watch", { watchId: adaWatchToSteal });
+        }
+      }
+      return say("Noted.");
+    });
+
+    const w = await world({ models, captain: false, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const bob = await w.agent("Bob");
+    const project = await w.project();
+    const group = await w.group(
+      project.id,
+      [ada.id, bob.id],
+      "hint-room",
+      ada.id,
+    );
+    await w.watch(group.id);
+
+    await settledReplies(
+      w,
+      await w.send(group.id, "watch:first", { mentions: [ada.id] }),
+      group.id,
+    );
+    await settledReplies(
+      w,
+      await w.send(group.id, "watch:second", { mentions: [ada.id] }),
+      group.id,
+    );
+    await settledReplies(
+      w,
+      await w.send(group.id, "watch:third", { mentions: [ada.id] }),
+      group.id,
+    );
+    const activeAda = watchesForOwner(w, group.id, ada.id);
+    expect(activeAda).toHaveLength(3);
+    adaWatchToSteal = activeAda[0]!.id;
+    adaWatchById = activeAda.find((x) => x.dedupeKey === "deploy:gamma")!.id;
+
+    // Ada's next turn receives a compact 1-line active-watch hint; Bob's does NOT.
+    await settledReplies(
+      w,
+      await w.send(group.id, "@Ada list active", { mentions: [ada.id] }),
+      group.id,
+    );
+    const adaHintPrompt = promptsByAgent
+      .filter((p) => p.agent === "Ada")
+      .at(-1)!.last;
+    const hintLines = adaHintPrompt
+      .split("\n")
+      .filter((line) => line.startsWith("[active watches (3):"));
+    expect(hintLines).toHaveLength(1);
+    expect(hintLines[0]).toContain("use cancel_watch or list_watches]");
+    expect(hintLines[0]).toContain("deploy alpha");
+    expect(toolResults.at(-1)!.text).toContain("deploy alpha");
+    expect(toolResults.at(-1)!.text).toContain("deploy beta");
+    expect(toolResults.at(-1)!.text).toContain("deploy gamma");
+
+    // Cross-agent ownership: Bob cannot see Ada's hint or cancel Ada's watch.
+    await settledReplies(
+      w,
+      await w.send(group.id, "@Bob steal cancel", { mentions: [bob.id] }),
+      group.id,
+    );
+    const bobPrompt = promptsByAgent
+      .filter((p) => p.agent === "Bob")
+      .at(-1)!.last;
+    expect(bobPrompt).not.toContain("[active watches");
+    expect(toolResults.at(-1)!.text).toContain(
+      "you can only cancel your own watches",
+    );
+    expect(
+      w.host.product.watches.store.activeForOwner(
+        "conversation",
+        group.id,
+        ada.id,
+      ),
+    ).toHaveLength(3);
+
+    // Plain-chat cancel by dedupeKey and by watchId, then list_watches (active vs includeEnded).
+    await settledReplies(
+      w,
+      await w.send(group.id, "@Ada stop watching beta", { mentions: [ada.id] }),
+      group.id,
+    );
+    expect(toolResults.at(-1)!.text).toContain("Cancelled 1 watch(es)");
+
+    await settledReplies(
+      w,
+      await w.send(group.id, "@Ada stop watching gamma by id", {
+        mentions: [ada.id],
+      }),
+      group.id,
+    );
+    expect(toolResults.at(-1)!.text).toContain("Cancelled 1 watch(es)");
+
+    await settledReplies(
+      w,
+      await w.send(group.id, "@Ada list active", { mentions: [ada.id] }),
+      group.id,
+    );
+    expect(toolResults.at(-1)!.text).toContain("deploy alpha");
+    expect(toolResults.at(-1)!.text).not.toContain("deploy beta");
+    expect(toolResults.at(-1)!.text).not.toContain("deploy gamma");
+
+    await settledReplies(
+      w,
+      await w.send(group.id, "@Ada list all", { mentions: [ada.id] }),
+      group.id,
+    );
+    expect(toolResults.at(-1)!.text).toContain("deploy alpha");
+    expect(toolResults.at(-1)!.text).toContain("[cancelled]");
+
+    // Stop remaining watches via all: true -> subsequent turn omits the hint completely.
+    await settledReplies(
+      w,
+      await w.send(group.id, "@Ada stop watching all", { mentions: [ada.id] }),
+      group.id,
+    );
+    await settledReplies(
+      w,
+      await w.send(group.id, "@Ada ping", { mentions: [ada.id] }),
+      group.id,
+    );
+    const adaAfterCancel = promptsByAgent
+      .filter((p) => p.agent === "Ada")
+      .at(-1)!.last;
+    expect(adaAfterCancel).not.toContain("[active watches");
+  });
+
+  it("supports task_status event watches in conversations and rejects subtasks_done", async () => {
+    let targetTaskNumber = 0;
+    const adaWakes: string[] = [];
+    const bobPrompts: string[] = [];
+    const toolResults: string[] = [];
+
+    const { models } = scriptedModels((request) => {
+      if (request.lastRole === "toolResult") {
+        toolResults.push(request.last);
+        return say("Ack.");
+      }
+      if (request.agent === "Ada") {
+        if (request.last.includes("Your non-blocking external wait")) {
+          adaWakes.push(request.last);
+          return say("Observed target task completion!");
+        }
+        if (request.last.includes("watch task")) {
+          return call("wait_external", {
+            summary: "wait for task done",
+            watch: {
+              mode: "event",
+              condition: {
+                kind: "task_status",
+                task: `#${targetTaskNumber}`,
+                status: "done",
+              },
+              handoff: "Summarize task completion.",
+            },
+          });
+        }
+        if (request.last.includes("watch subtasks")) {
+          return call("wait_external", {
+            summary: "bad subtasks watch",
+            watch: {
+              mode: "event",
+              condition: { kind: "subtasks_done" },
+            },
+          });
+        }
+        return say("ok");
+      }
+      if (request.agent === "Bob") {
+        bobPrompts.push(request.last);
+        return say("ok");
+      }
+      return say("ok");
+    });
+
+    const w = await world({ models, captain: false, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const bob = await w.agent("Bob");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id, bob.id], "events", ada.id);
+    await w.watch(group.id);
+
+    const task = w.host.product.board.create(
+      {
+        title: "Build release",
+        description: "Do build release",
+        status: "backlog",
+        conversationId: group.id,
+        workspace: "local",
+      },
+      { kind: "agent", agentId: ada.id },
+    );
+    targetTaskNumber = task.number;
+
+    // 1. subtasks_done is rejected for conversation owners.
+    await settledReplies(
+      w,
+      await w.send(group.id, "watch subtasks", { mentions: [ada.id] }),
+      group.id,
+    );
+    expect(toolResults.at(-1)).toContain(
+      "only available inside a task session",
+    );
+
+    // 2. task_status watch wakes ONLY Ada when the task becomes done.
+    await settledReplies(
+      w,
+      await w.send(group.id, "watch task", { mentions: [ada.id] }),
+      group.id,
+    );
+    expect(
+      watchesForOwner(w, group.id, ada.id).filter((x) => x.status === "active"),
+    ).toHaveLength(1);
+
+    await w.client.call("tasks", "update", {
+      taskId: task.id,
+      status: "done",
+    });
+
+    await until(() =>
+      allMessagesInDb(w, group.id).some(
+        (m) =>
+          m.author === "agent" &&
+          m.text.includes("Observed target task completion!"),
+      ),
+    );
+    expect(adaWakes).toHaveLength(1);
+    expect(adaWakes[0]).toContain(`#${task.number} is done`);
+    expect(adaWakes[0]).toContain("Summarize task completion.");
+    expect(bobPrompts).toHaveLength(0);
+    expect(watchesForOwner(w, group.id, ada.id)[0]!.status).toBe("woken");
+  });
+});

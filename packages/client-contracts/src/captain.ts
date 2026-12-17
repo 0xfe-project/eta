@@ -464,16 +464,31 @@ export interface CaptainTaskControl {
   status?: BoardTaskStatus;
 }
 
+/** Whether a row is an internal non-blocking external-watch wake trigger; clients skip it. */
+export function isWatchWake(
+  message: Pick<MessageView, "author" | "kind" | "data">,
+): boolean {
+  return (
+    message.author === "system" &&
+    message.kind === "message" &&
+    message.data?.event === "watch_wake"
+  );
+}
+
 /**
  * Whether a held message is a notice the host queued for an agent rather than one somebody wrote:
- * a proposal's outcome or a review prompt. It is context for the agent's next turn, so the queue
- * above the composer leaves it out; a channel's message is `system` too but comes from a person,
- * so it stays.
+ * a proposal's outcome, a review prompt, or an internal watch wake. It is context for the agent's
+ * next turn, so the queue above the composer leaves it out; a channel's message is `system` too
+ * but comes from a person, so it stays.
  */
 export function isAgentNotice(
   message: Pick<MessageView, "author" | "kind" | "text" | "data">,
 ): boolean {
-  return isCaptainOutcome(message) || isCaptainReview(message);
+  return (
+    isCaptainOutcome(message) ||
+    isCaptainReview(message) ||
+    isWatchWake(message)
+  );
 }
 
 /**

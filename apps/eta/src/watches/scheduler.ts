@@ -1,10 +1,11 @@
 import type { Effect } from "@eta/harness";
-import type { WatchProbeResult } from "./watch-adapters";
-import type { EventCheck } from "./watch-event";
+import type { WatchProbeResult } from "./adapters";
+import type { EventCheck } from "./event";
 /**
- * The host's side of a task's external wait (#1285 stage 2): it checks the watches that are due and
- * ends the ones that are over. Nothing here runs a model; a check is one read-only probe and one
- * step of the watch's machine (`watch-tree.ts`), and what it decides is written to the watch's row.
+ * The host-level watch scheduler (#1285 stage 2, #1079 Phase 2): it checks the watches that are due
+ * and ends the ones that are over. Nothing here runs a model; a check is one read-only probe and
+ * one step of the watch's machine (`tree.ts` / `realm.ts` / `event.ts`), and what it decides is
+ * written to the watch's row.
  *
  * - **Due scans.** One timer, armed for the soonest active watch (its next check or its expiry),
  *   and re-armed after every change; `poke` re-arms it when a watch is made. A check that finds the
@@ -13,35 +14,39 @@ import type { EventCheck } from "./watch-event";
  *   the watches of one machine (the one whose `gh` a GitHub check falls back to); the others stay
  *   due and are taken as checks end. A watch is never checked twice at once.
  * - **Failures.** A probe that gets no answer is counted; the count resets on an answer. When the
- *   machine's `maxProbeFailures` is reached the watch ends `failed` and the task wakes with an
- *   alert. A failed check moves nothing (state, vars and transitions stay as the last answer left
- *   them).
+ *   machine's `maxProbeFailures` is reached the watch ends `failed` and the owner handler decides
+ *   whether to wake or stay silent. A failed check moves nothing (state, vars and transitions stay
+ *   as the last answer left them).
  * - **Hard timeouts.** Each probe has a deadline of its own ({@link WATCH_PROBE_TIMEOUT_MS}); a
  *   watch past its `expiresAt` ends `timed_out` without probing again.
+ * - **Liveness guard.** Before probing or expiring a watch, `isAlive` can cancel watches whose owner
+ *   (e.g. an archived/deleted conversation or removed participant) is gone without waking anyone.
  * - **Restarts.** Everything a watch is lives in its row, so `start` after a restart is the whole of
  *   recovery: the active rows are scanned and checked again from where they were.
- * - **Ends are a compare-and-set.** Ending a watch goes through `TaskWatchStore.finish`, which only
- *   one finisher wins (a check, a comment, a status move). `ended` is called once per watch, by the
- *   winner, and is what wakes the task (`TaskRunner.wakeFromWatch`).
- *
- * `ingestExternalEvent` is the door a future push (a webhook through the trigger hub) comes in by:
- * it does not decide anything itself, it only makes the watches the event concerns due now.
+ * - **Ends are a compare-and-set.** Ending a watch goes through `WatchStore.finish`, which only one
+ *   finisher wins. The owner handler (`handlers[watch.ownerKind] ?? ended`) is called once per watch,
+ *   by the winner.
  */
-import type { EsmWatchMachine, WatchBoardAdapter } from "./watch-realm";
+import type { EsmWatchMachine, WatchBoardAdapter } from "./realm";
 import type {
-  TaskWatchEnd,
-  TaskWatchRecord,
-  TaskWatchStore,
-  TaskWatchTransition,
-} from "./watch-store";
-import type { WatchMachine, WatchProbeSpec } from "./watch-tree";
-import { eventWatchOf, metPatch } from "./watch-event";
+  WatchEnd,
+  WatchOwnerKind,
+  WatchRecord,
+  WatchStore,
+  WatchTransition,
+} from "./store";
+import type { WatchMachine, WatchProbeSpec } from "./tree";
+import { eventWatchOf, metPatch } from "./event";
 import {
   fitWatchExtract,
   runWatchRealm,
   validateEsmWatchMachine,
-} from "./watch-realm";
-import { decideWatch, validateWatchMachine } from "./watch-tree";
+} from "./realm";
+import {
+  decideWatch,
+  validateWatchMachine,
+  WATCH_MAX_PERSISTED_TIMEOUT_MS,
+} from "./tree";
 
 /** Checks of one machine's watches that may run at once. */
 const WATCH_PROBES_PER_MACHINE = 4;
@@ -59,16 +64,16 @@ export type WatchSchedulerProbe = (
   options: { signal: AbortSignal },
 ) => Promise<WatchProbeResult>;
 
-/** How a watch ended, as the one who ended it tells the runner. */
+/** How a watch ended, as the one who ended it tells the owner handler. */
 export interface WatchEnding {
-  watch: TaskWatchRecord;
-  end: Extract<TaskWatchEnd, "woken" | "timed_out" | "failed">;
+  watch: WatchRecord;
+  end: Extract<WatchEnd, "woken" | "timed_out" | "failed">;
 }
 
 /**
  * Something in eta moved (#1285 H): the event watches it concerns are checked now. `task` is a task
  * whose status or subtasks changed (its parent, when it has one, is named too); `group_message` is a
- * message in a group (`ask_group`).
+ * message in a conversation (`ask_group` or conversation reply watch).
  */
 export type EtaEvent =
   | { kind: "task"; taskId: string; parentId: string | null }
@@ -80,17 +85,26 @@ export type ExternalEvent =
   | { source: "http"; url: string };
 
 export interface WatchSchedulerDeps {
-  store: TaskWatchStore;
+  store: WatchStore;
   probe: WatchSchedulerProbe;
   board?: WatchBoardAdapter | undefined;
-  /** A watch ended by a check; called once for each, after its row says so. */
-  ended: (ending: WatchEnding) => void;
+  /** Default handler when `handlers[watch.ownerKind]` is not set. */
+  ended?: ((ending: WatchEnding) => void) | undefined;
+  /** Per-owner-kind dispatch for watches ended by checks/timeouts. */
+  handlers?:
+    | Partial<Record<WatchOwnerKind, (ending: WatchEnding) => void>>
+    | undefined;
+  /**
+   * Optional pre-check liveness guard. Returning a non-empty string cancels the watch silently
+   * before probing or firing `ended`.
+   */
+  isAlive?: ((watch: WatchRecord) => string | undefined) | undefined;
   warn: (message: string) => void;
   /**
    * One check of an event watch (`mode: "event"`), from what the board says now. Absent: this host
    * keeps no event watches, and one found ends `failed`.
    */
-  checkEvent?: ((watch: TaskWatchRecord) => EventCheck) | undefined;
+  checkEvent?: ((watch: WatchRecord) => EventCheck) | undefined;
   now?: () => number;
   probesPerMachine?: number;
   probeTimeoutMs?: number;
@@ -119,12 +133,13 @@ function effectOf(result: WatchProbeResult): Effect {
 
 /** The machine a watch was kept with; it was checked when it was made, so this only reads it. */
 export function machineOfWatch(
-  watch: TaskWatchRecord,
+  watch: WatchRecord,
 ): WatchMachine | EsmWatchMachine {
+  const validationOptions = { maxTimeoutMs: WATCH_MAX_PERSISTED_TIMEOUT_MS };
   const checked =
     watch.mode === "esm"
-      ? validateEsmWatchMachine(watch.spec)
-      : validateWatchMachine(watch.spec);
+      ? validateEsmWatchMachine(watch.spec, validationOptions)
+      : validateWatchMachine(watch.spec, validationOptions);
   if (!checked.ok)
     throw new Error(
       `the watch's machine no longer reads: ${checked.errors.map((e) => e.message).join("; ")}`,
@@ -266,6 +281,7 @@ export class WatchScheduler {
           : (condition.kind === "task_status" &&
               condition.taskId === event.taskId) ||
             (condition.kind === "subtasks_done" &&
+              watch.ownerKind === "task" &&
               (watch.taskId === event.parentId ||
                 watch.taskId === event.taskId));
       if (matches && this.#deps.store.dueNow(watch.id, now)) concerned++;
@@ -288,29 +304,36 @@ export class WatchScheduler {
     this.#timer.unref?.();
   }
 
-  /** End a watch; the winner of the compare-and-set tells the runner. */
+  /** End a watch; the winner of the compare-and-set tells the owner handler. */
   #end(
-    watch: TaskWatchRecord,
+    watch: WatchRecord,
     end: WatchEnding["end"],
-    patch: Parameters<TaskWatchStore["finish"]>[2],
+    patch: Parameters<WatchStore["finish"]>[2],
   ): void {
     const done = this.#deps.store.finish(watch.id, end, patch);
     if (done === undefined) return;
+    const handler = this.#deps.handlers?.[done.ownerKind] ?? this.#deps.ended;
+    if (handler === undefined) return;
     try {
-      this.#deps.ended({ watch: done, end });
+      handler({ watch: done, end });
     } catch (error) {
       this.#deps.warn(
-        `[eta] watch ${watch.id} ended, but its task could not be told: ${messageOf(error)}`,
+        `[eta] watch ${watch.id} ended, but its ${done.ownerKind} owner could not be told: ${messageOf(error)}`,
       );
     }
   }
 
   /** One check of one watch. */
-  async #check(due: TaskWatchRecord): Promise<void> {
+  async #check(due: WatchRecord): Promise<void> {
     const { store } = this.#deps;
     // Read again: what `due` read may have ended or moved since.
     const watch = store.get(due.id);
     if (watch === undefined || watch.status !== "active") return;
+    const deadReason = this.#deps.isAlive?.(watch);
+    if (deadReason !== undefined) {
+      store.finish(watch.id, "cancelled", { lastError: deadReason });
+      return;
+    }
     const now = this.#now();
     if (watch.expiresAt <= now) {
       this.#end(watch, "timed_out", {});
@@ -362,7 +385,7 @@ export class WatchScheduler {
         else store.checkpoint(watch.id, patch);
         return;
       }
-      const history: TaskWatchTransition[] = [
+      const history: WatchTransition[] = [
         ...watch.history,
         ...tick.moves.map((move) => ({ ...move, at })),
       ].slice(-HISTORY_KEPT);
@@ -404,7 +427,7 @@ export class WatchScheduler {
       else store.checkpoint(watch.id, patch);
       return;
     }
-    const history: TaskWatchTransition[] = [
+    const history: WatchTransition[] = [
       ...watch.history,
       ...decision.moves.map((move) => ({ ...move, at })),
     ].slice(-HISTORY_KEPT);
@@ -426,7 +449,7 @@ export class WatchScheduler {
    * One check of an event watch: read the board, wake when met. Nothing polls it: until an event
    * brings it due again, its next check is its expiry.
    */
-  #checkEvent(watch: TaskWatchRecord): void {
+  #checkEvent(watch: WatchRecord): void {
     const at = this.#now();
     let check: EventCheck;
     try {

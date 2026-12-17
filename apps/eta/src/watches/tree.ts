@@ -32,17 +32,17 @@
  * things that do not compare is false.
  *
  * {@link validateWatchMachine} is the static check (shape, operators, no `to` to a state that is not
- * there, a wake state reachable from `initial`, `intervalMs >= 15 s`, `timeoutMs <= 24 h`).
+ * there, a wake state reachable from `initial`, `intervalMs >= 15 s`, `timeoutMs <= 24 h` by default).
  * {@link decideWatch} is one check: given where the watch is and what the probe said, where it goes.
- * {@link dryRunWatch} is both plus one probe, for `wait_external` to run before a task parks.
+ * {@link dryRunWatch} is both plus one probe, for `wait_external` to run before keeping a watch.
  */
 import type {
   GithubPrInput,
   HttpInput,
   WatchAdapterDeps,
   WatchProbeResult,
-} from "./watch-adapters";
-import { probeGithubPr, probeHttp } from "./watch-adapters";
+} from "./adapters";
+import { probeGithubPr, probeHttp } from "./adapters";
 
 /** The only operators a condition may use. */
 export const WATCH_OPERATORS = [
@@ -62,11 +62,13 @@ export const WATCH_OPERATORS = [
 
 /** The shortest wait between two checks. */
 export const WATCH_MIN_INTERVAL_MS = 15_000;
-/** The longest a watch may wait in all. */
+/** The longest a task watch may wait in all (24h). */
 export const WATCH_MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+/** The longest any persisted watch may wait in all (72h for Captain). */
+export const WATCH_MAX_PERSISTED_TIMEOUT_MS = 72 * 60 * 60 * 1000;
 /** A state's wait between checks when it does not say. */
 const DEFAULT_INTERVAL_MS = 60_000;
-/** Failed probes in a row before the task is woken, when the machine does not say. */
+/** Failed probes in a row before the watch fails, when the machine does not say. */
 const DEFAULT_MAX_PROBE_FAILURES = 3;
 
 const MAX_STATES = 32;
@@ -83,6 +85,11 @@ const PATH = /^(?:[\w$-]+(?:\.[\w$-]+)*)?$/;
 const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
 
 // ---- Types ----------------------------------------------------------------------------------
+
+export interface WatchValidationOptions {
+  defaultTimeoutMs?: number | undefined;
+  maxTimeoutMs?: number | undefined;
+}
 
 type WatchLiteral = null | boolean | number | string | WatchLiteral[];
 
@@ -115,7 +122,7 @@ interface WatchTransition {
   /** Absent: always. */
   when?: WatchCondition;
   to: string;
-  /** What the move is called in the task's history. */
+  /** What the move is called in the watch's history. */
   label?: string;
 }
 
@@ -123,7 +130,7 @@ interface WatchState {
   label?: string;
   /** The wait before the next check while the watch is here. Default 60 s. */
   intervalMs: number;
-  /** Reaching this state ends the watch and wakes the task. */
+  /** Reaching this state ends the watch and wakes the owner. */
   wake: boolean;
   /** Tried in order; the first whose `when` holds is taken. */
   on: WatchTransition[];
@@ -138,7 +145,7 @@ export interface WatchMachine {
   /** What the woken run is told to do next. */
   handoff: string;
   timeoutMs: number;
-  /** `wake`: the task wakes and is told the watch ran out. `block`: the task waits for the user. */
+  /** `wake`: the owner wakes and is told the watch ran out. `block`: the task waits for the user. */
   onTimeout: "wake" | "block";
   maxProbeFailures: number;
 }
@@ -466,7 +473,10 @@ function reach(states: Record<string, WatchState>, from: string): Set<string> {
 }
 
 /** Checks a declarative watch and fills in its defaults. Every problem is said, not only the first. */
-export function validateWatchMachine(input: unknown): WatchValidation {
+export function validateWatchMachine(
+  input: unknown,
+  options: WatchValidationOptions = {},
+): WatchValidation {
   const check = new Checker();
   if (!isObject(input))
     return {
@@ -504,15 +514,18 @@ export function validateWatchMachine(input: unknown): WatchValidation {
   if (input.handoff !== undefined)
     handoff = check.text(input.handoff, "handoff", MAX_HANDOFF) ?? "";
 
+  const maxTimeoutMs = options.maxTimeoutMs ?? WATCH_MAX_TIMEOUT_MS;
   let timeoutMs = 0;
-  const timeout = check.integer(input.timeoutMs, "timeoutMs");
+  const rawTimeout =
+    input.timeoutMs === undefined ? options.defaultTimeoutMs : input.timeoutMs;
+  const timeout = check.integer(rawTimeout, "timeoutMs");
   if (timeout !== undefined) {
     if (timeout <= 0) check.fail("schema", "timeoutMs", "must be above 0");
-    else if (timeout > WATCH_MAX_TIMEOUT_MS)
+    else if (timeout > maxTimeoutMs)
       check.fail(
         "timeout_too_long",
         "timeoutMs",
-        `${timeout} ms is over 24 hours (${WATCH_MAX_TIMEOUT_MS} ms)`,
+        `${timeout} ms is over ${Math.round(maxTimeoutMs / 3_600_000)} hours (${maxTimeoutMs} ms)`,
       );
     else timeoutMs = timeout;
   }
@@ -577,7 +590,7 @@ export function validateWatchMachine(input: unknown): WatchValidation {
             at(path, "intervalMs"),
             `${interval} ms is under the shortest wait, ${WATCH_MIN_INTERVAL_MS} ms`,
           );
-        else if (interval !== undefined && interval > WATCH_MAX_TIMEOUT_MS)
+        else if (interval !== undefined && interval > maxTimeoutMs)
           check.fail(
             "schema",
             at(path, "intervalMs"),
@@ -848,14 +861,14 @@ export type WatchDecision =
       state: string;
       phaseLabel: string | null;
       moves: WatchMove[];
-      /** The watch ends here and the task wakes. */
+      /** The watch ends here and the owner wakes. */
       wake: boolean;
       /** The wait before the next check, when it does not wake. */
       intervalMs: number;
       /** Paths the conditions read that the answer does not have (a likely typo). */
       missing: string[];
     }
-  /** The probe got no answer. `exhausted`: that was one too many in a row; the task wakes. */
+  /** The probe got no answer. `exhausted`: that was one too many in a row; the watch fails. */
   | {
       kind: "probe_failed";
       state: string;
@@ -958,9 +971,12 @@ export type WatchDryRun =
 export async function dryRunWatch(
   input: unknown,
   probe: WatchProbe,
-  options: { signal?: AbortSignal | undefined } = {},
+  options: { signal?: AbortSignal | undefined } & WatchValidationOptions = {},
 ): Promise<WatchDryRun> {
-  const validation = validateWatchMachine(input);
+  const validation = validateWatchMachine(input, {
+    defaultTimeoutMs: options.defaultTimeoutMs,
+    maxTimeoutMs: options.maxTimeoutMs,
+  });
   if (!validation.ok) return validation;
   const { machine, warnings } = validation;
   const result = await probe(machine.probe, options);

@@ -20,8 +20,8 @@ import type {
   WatchTriggerRepeatMode,
 } from "@eta/client-contracts";
 import type { SettingStore } from "../settings/store";
-import type { WatchBoardAdapter } from "../tasks/watch-realm";
-import type { WatchProbe } from "../tasks/watch-tree";
+import type { WatchBoardAdapter } from "../watches/realm";
+import type { WatchProbe } from "../watches/tree";
 import type {
   TriggerProvider,
   TriggerProviderHost,
@@ -42,8 +42,8 @@ import {
   WATCH_REALM_ASYNC_TIMEOUT_MS,
   WATCH_REALM_MAX_CALLS,
   WATCH_REALM_SYNC_TIMEOUT_MS,
-} from "../tasks/watch-realm";
-import { WATCH_MIN_INTERVAL_MS } from "../tasks/watch-tree";
+} from "../watches/realm";
+import { WATCH_MIN_INTERVAL_MS } from "../watches/tree";
 
 const WATCH_SOURCE_NAME = "Watch Script (ESM)";
 const DEFAULT_INTERVAL_MS = 60_000;
