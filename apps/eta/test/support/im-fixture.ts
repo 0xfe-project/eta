@@ -46,6 +46,26 @@ export function imFixture(callback: string, second = false) {
   const issuer = "https://api.botframework.com";
   const metadata = "https://login.botframework.com/v1/.well-known/keys";
   const cards: string[][] = [];
+  const offers: {
+    name: string;
+    content: {
+      description: string;
+      sizeInBytes: number;
+      acceptContext: { fileId: string };
+      declineContext: { fileId: string };
+    };
+  }[] = [];
+  const fileRequests: {
+    path: string;
+    auth: boolean;
+    range: string | null;
+    bytes: Buffer;
+  }[] = [];
+  const fileCards: {
+    name: string;
+    contentUrl: string;
+    content: { fileType: string; uniqueId: string };
+  }[] = [];
   const typing: boolean[] = [];
   const markup: string[] = [];
   const uploads: unknown[] = [];
@@ -103,6 +123,22 @@ export function imFixture(callback: string, second = false) {
       }
       if (path.endsWith("/789"))
         return json({ url: "https://lookaside.fbsbx.com/plan" });
+      if (
+        path === "/onedrive" ||
+        (path === "/plan" &&
+          req.headers.get("authorization") === "Bearer file-token")
+      ) {
+        const auth = req.headers.get("authorization") === "Bearer file-token";
+        fileRequests.push({
+          path,
+          auth,
+          range: req.headers.get("content-range"),
+          bytes: Buffer.from(await req.arrayBuffer()),
+        });
+        if (path === "/plan") return download();
+        if (req.method !== "PUT" || !auth) return json({}, { status: 403 });
+        return json({}, { status: 201 });
+      }
       if (path.endsWith("/plan") || path.endsWith("/content"))
         return download();
       if (path.endsWith("/media/v3/upload")) {
@@ -191,8 +227,16 @@ export function imFixture(callback: string, second = false) {
         return json({
           data: [{ id: number, display_phone_number: "+15551111111" }],
         });
-      if (path.endsWith("/token"))
-        return json({ access_token: token, expires_in: 3600 });
+      if (path.endsWith("/token")) {
+        const scope = new URLSearchParams(await req.text()).get("scope");
+        return json({
+          access_token:
+            scope === "https://fixture.sharepoint.com/.default"
+              ? "file-token"
+              : token,
+          expires_in: 3600,
+        });
+      }
       if (path.endsWith("/openidconfiguration"))
         return json({ jwks_uri: metadata, issuer });
       if (path.endsWith("/keys"))
@@ -297,6 +341,16 @@ export function imFixture(callback: string, second = false) {
             contentType: attachment.contentType,
             bytes: Buffer.from(attachment.contentUrl.split(",")[1], "base64"),
           });
+        if (
+          attachment?.contentType ===
+          "application/vnd.microsoft.teams.card.file.consent"
+        )
+          offers.push(attachment);
+        if (
+          attachment?.contentType ===
+          "application/vnd.microsoft.teams.card.file.info"
+        )
+          fileCards.push(attachment);
         const card = body.attachments?.[0]?.content;
         if (card?.actions)
           cards.push(
@@ -305,7 +359,11 @@ export function imFixture(callback: string, second = false) {
         sent.push({
           path,
           platform: "teams",
-          text: card?.body[0].text ?? body.text,
+          text:
+            card?.body?.[0].text ??
+            card?.description ??
+            body.text ??
+            attachment.name,
           recipient: path.split("/")[4]!,
           ref: body.replyToId,
         });
@@ -509,12 +567,31 @@ export function imFixture(callback: string, second = false) {
           )
     }`;
     const body = JSON.stringify({
-      type: "message",
+      ...(id.startsWith("consent")
+        ? {
+            type: "invoke",
+            name: "fileConsent/invoke",
+            value: {
+              action: id === "consent-decline" ? "decline" : "accept",
+              context: { fileId: text },
+              uploadInfo: {
+                tenantId: kind === "foreign" ? "foreign" : tenant,
+                contentUrl: "https://fixture.sharepoint.com/stored",
+                uniqueId: "document",
+                fileType: "pdf",
+                uploadUrl:
+                  kind === "unsafe"
+                    ? "https://example.org/onedrive"
+                    : "https://fixture.sharepoint.com/onedrive",
+              },
+            },
+          }
+        : { type: "message" }),
       channelId: "msteams",
       recipient: { id: wrong ? "28:other" : `28:${app}` },
       channelData: { tenant: { id: kind === "tenant" ? "other" : tenant } },
       conversation: {
-        id: "dm",
+        id: kind === "wrong-room" ? "elsewhere" : "dm",
         conversationType: group ? "groupChat" : "personal",
         tenantId: tenant,
       },
@@ -562,6 +639,9 @@ export function imFixture(callback: string, second = false) {
   return {
     server,
     cards,
+    offers,
+    fileRequests,
+    fileCards,
     typing,
     markup,
     uploads,

@@ -500,13 +500,13 @@ it("stores private documents, uploads the original bytes and reports unavailable
     });
     await channels.tick();
     await f.emit(platform, "media", "note", "file");
-    const supported = platform !== "line" && platform !== "teams";
+    const immediate = platform !== "line" && platform !== "teams";
     const row = await transfer(
       w,
       dataDir,
       conversationId,
       channel.id,
-      supported,
+      immediate,
     );
     if (["matrix", "whatsapp", "teams"].includes(platform))
       expect(row.text).toContain("note");
@@ -514,9 +514,77 @@ it("stores private documents, uploads the original bytes and reports unavailable
       f.sent.some(
         (r) =>
           r.platform === platform &&
-          (supported ? r.text === "report" : r.text.includes(sample.name)),
+          (platform !== "line"
+            ? r.text === "report"
+            : r.text.includes(sample.name)),
       ),
     ).toBe(true);
+    if (platform === "teams") {
+      expect(f.offers).toHaveLength(1);
+      const offer = f.offers[0]!;
+      const { fileId } = offer.content.acceptContext;
+      expect(offer).toMatchObject({
+        name: sample.name,
+        content: {
+          description: "report",
+          sizeInBytes: sample.bytes.length,
+          acceptContext: { fileId },
+          declineContext: { fileId },
+        },
+      });
+      expect(f.fileRequests).toMatchObject([{ path: "/plan", auth: true }]);
+      for (const kind of ["denied", "wrong-room", "tenant", "group", "invalid"])
+        expect(await f.emit("teams", "consent", fileId, kind)).toBe(403);
+      expect(f.fileRequests).toHaveLength(1);
+      expect(await f.emit("teams", "consent", fileId)).toBe(200);
+      await until(() => f.fileCards.length === 1);
+      expect(f.fileRequests[1]).toEqual({
+        path: "/onedrive",
+        auth: true,
+        range: "bytes 0-6/7",
+        bytes: sample.bytes,
+      });
+      expect(f.fileCards).toMatchObject([
+        {
+          name: sample.name,
+          contentUrl: "https://fixture.sharepoint.com/stored",
+          content: { uniqueId: "document", fileType: "pdf" },
+        },
+      ]);
+      expect(f.sent.at(-1)).toMatchObject({
+        platform: "teams",
+        recipient: "dm",
+        ref: "media",
+      });
+      expect(await f.emit("teams", "consent", fileId)).toBe(403);
+      const to = row.data.channel as {
+        channelId: string;
+        senderId: string;
+        chat: string;
+      };
+      for (const kind of ["decline", "foreign", "unsafe"]) {
+        const result = await channels.sendFile(target, to, sample, "another");
+        expect(result).toMatchObject({
+          sent: false,
+          failed: false,
+          reason: expect.stringContaining("waiting"),
+        });
+        const next = f.offers.at(-1)!.content.acceptContext.fileId;
+        expect(await f.emit("teams", `consent-${kind}`, next, kind)).toBe(200);
+        expect(await f.emit("teams", "consent", next)).toBe(403);
+        if (kind !== "decline")
+          await until(() => !!f.sent.at(-1)?.text.includes(sample.name));
+      }
+      expect(f.fileRequests).toHaveLength(2);
+      expect(f.fileCards).toHaveLength(1);
+      await channels.sendFile(target, to, sample, "expires");
+      const stale = f.offers.at(-1)!.content.acceptContext.fileId;
+      await channels.setEnabled(channel.id, false);
+      await channels.setEnabled(channel.id, true);
+      await channels.tick();
+      expect(await f.emit("teams", "consent", stale)).toBe(403);
+      expect(f.fileRequests).toHaveLength(2);
+    }
     await f.emit(platform, "image", "caption", "image");
     const photo = await transfer(
       w,

@@ -6,6 +6,7 @@ import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { ChannelAuthError } from "./adapter";
 import { media } from "./direct-files";
 import { escapeMarkup } from "./direct-inbox";
+import { teamsFiles } from "./teams-files";
 
 interface SigningKey {
   kid: string;
@@ -26,8 +27,7 @@ export async function teamsEndpoint(
   const [app, tenant] = input.accountId!.split(":") as [string, string];
   let bearer = "";
   let expires = 0;
-  async function authorize() {
-    if (Date.now() < expires) return bearer;
+  async function acquire(resource: string) {
     const response = await input.http(
       `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`,
       {
@@ -36,20 +36,28 @@ export async function teamsEndpoint(
         body: new URLSearchParams({
           client_id: app,
           client_secret: input.token,
-          scope: `${issuer}/.default`,
+          scope: `${resource}/.default`,
           grant_type: "client_credentials",
         }).toString(),
       },
     );
-    if ([400, 401, 403].includes(response.status))
+    if (resource === issuer && [400, 401, 403].includes(response.status))
       throw new ChannelAuthError(
         "Teams rejected the tenant, application or secret.",
       );
     const token = JSON.parse(response.text);
     if (response.status !== 200 || !token.access_token)
       throw new Error("Teams authorization failed");
-    expires = Date.now() + (token.expires_in - 60) * 1000;
-    bearer = `Bearer ${token.access_token}`;
+    return {
+      auth: `Bearer ${token.access_token}`,
+      expires: Date.now() + (token.expires_in - 60) * 1000,
+    };
+  }
+  async function authorize() {
+    if (Date.now() < expires) return bearer;
+    const token = await acquire(issuer);
+    expires = token.expires;
+    bearer = token.auth;
     return bearer;
   }
   await authorize();
@@ -64,7 +72,12 @@ export async function teamsEndpoint(
     if (!keys.length) throw new Error("Missing Bot Connector keys");
     return keys;
   }
-  inbox.connect((_sender, id, route) => {
+  const filesApi = teamsFiles(
+    input,
+    tenant,
+    async (origin) => (await acquire(origin)).auth,
+  );
+  inbox.connect((sender, id, route) => {
     const path = `${route.endpoint!}v3/conversations/${encodeURIComponent(route.room!)}/activities${id ? `/${encodeURIComponent(route.thread!)}` : ""}`;
     async function post(body: object) {
       const reply = await input.http(path, {
@@ -115,7 +128,7 @@ export async function teamsEndpoint(
       send: (text) => post({ textFormat: "plain", text }),
       async file(file, caption) {
         if (!/^image\/(?:png|jpeg|gif)$/.test(file.contentType))
-          throw new Error("Teams OneDrive requires a file token");
+          return filesApi.offer(sender, route.room!, file, caption, post);
         await post({
           textFormat: "plain",
           text: caption,
@@ -194,6 +207,16 @@ export async function teamsEndpoint(
     )
       return forbidden();
     const sender = activity.from?.id;
+    if (activity.type === "invoke" && activity.name === "fileConsent/invoke") {
+      if (
+        conversation?.conversationType !== "personal" ||
+        conversation.isGroup ||
+        activity.from?.role === "bot" ||
+        !input.allowed?.(sender)
+      )
+        return forbidden();
+      return filesApi.decide(sender, conversation.id, activity.value);
+    }
     if (
       activity.type === "message" &&
       conversation?.conversationType === "personal" &&
@@ -222,7 +245,7 @@ export async function teamsEndpoint(
             contentType: string;
             contentUrl: string;
             name: string;
-            content?: { downloadUrl: string };
+            content?: { downloadUrl: string; tenantId?: string };
           }) => {
             if (a.contentType.startsWith("image/"))
               return async (limit: number) => {
@@ -236,12 +259,7 @@ export async function teamsEndpoint(
                   () => auth,
                 )(limit);
               };
-            return media(
-              input.http,
-              /^[\w-]+\.sharepoint\.com$/,
-              () => a.content!.downloadUrl,
-              a.name,
-            );
+            return filesApi.download(a.content!, a.name);
           },
         );
       inbox.receive(

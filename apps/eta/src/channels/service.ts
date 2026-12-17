@@ -976,6 +976,10 @@ export class ChannelService {
             this.#options.allowPrivateNetwork === true
               ? true
               : this.#privateNetwork,
+          fileNotSent: (file) =>
+            phrase(record.language, "fileNotSent", {
+              file: nameOf(file, MAX_NAME),
+            }),
           retainedChats: (sender) =>
             this.#options.retainedChats?.(reader.id, sender),
           allowed: (sender) =>
@@ -1631,10 +1635,17 @@ export class ChannelService {
         reason: `${adapter.name} cannot receive files from eta yet`,
       };
     }
+    let pending = false;
     const failure = await this.#enqueue(reader, () =>
-      this.#deliver(reader, "file", () =>
-        send(to.senderId, file, (lead + caption).trimEnd(), to.chat),
-      ),
+      this.#deliver(reader, "file", async () => {
+        pending =
+          (await send(
+            to.senderId,
+            file,
+            (lead + caption).trimEnd(),
+            to.chat,
+          )) === "consent";
+      }),
     );
     if (failure !== undefined && directPlatform(record.platform)) {
       await this.#enqueue(reader, () =>
@@ -1654,6 +1665,12 @@ export class ChannelService {
     }
     if (failure === undefined || directPlatform(record.platform))
       this.#delivered(block, to);
+    if (pending)
+      return {
+        sent: false,
+        failed: false,
+        reason: `${adapter.name} is waiting for the recipient to accept the file`,
+      };
     return failure === undefined
       ? { sent: true, via: adapter.name }
       : { sent: false, failed: true, reason: failure };
@@ -1812,15 +1829,20 @@ export class ChannelService {
           await said("fileNotSent");
           return "noted";
         }
+        let pending = false;
         const failure = await this.#enqueue(reader, () =>
           this.#deliver(
             reader,
             "file",
-            () => send(to, file, (lead + caption).trimEnd()),
+            async () => {
+              pending =
+                (await send(to, file, (lead + caption).trimEnd())) ===
+                "consent";
+            },
             true,
           ),
         );
-        if (failure === undefined) return "sent";
+        if (failure === undefined) return pending ? "noted" : "sent";
         await said("fileNotSent");
         return "none";
       },

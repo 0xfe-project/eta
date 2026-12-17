@@ -64,7 +64,7 @@ export type Bind = (
 export interface Reply {
   typing?: (active: boolean) => Promise<void>;
   card?: (text: string, buttons: ChannelButton[]) => Promise<void>;
-  file?: (file: ChannelFile, caption: string) => Promise<void>;
+  file?: (file: ChannelFile, caption: string) => Promise<void | "consent">;
   available: () => boolean;
   rich?: (text: string) => Promise<void>;
   send: (text: string) => Promise<void>;
@@ -292,7 +292,7 @@ export function directInbox(
           `${spec.name} cannot deliver this file.`,
         );
       try {
-        await reply.file(file, caption);
+        return await reply.file(file, caption);
       } catch {
         throw new Error(`${spec.name} could not deliver the attachment.`);
       }

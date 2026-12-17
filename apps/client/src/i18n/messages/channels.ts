@@ -224,8 +224,8 @@ export const channelsMessages = {
     "使用单租户个人机器人。仅将 HTTPS 路径 /im/teams/<应用 ID:租户 ID> 转发到 ETA_CHANNEL_CALLBACK_PORT。ID 使用小写。",
   ],
   channelSendersHintTeams: [
-    "Use the Teams sender ID starting with 29:. Enable supportsFiles. OneDrive uploads require a file token unavailable with a client secret.",
-    "填写以 29: 开头的 Teams 发送者 ID。开启 supportsFiles。仅用客户端密钥无法获取 OneDrive 上传所需的文件令牌。",
+    "Use the Teams sender ID starting with 29:. Enable supportsFiles. OneDrive uploads require personal chat consent and File.ReadWriteSelected.User. Starting March 1, 2027, Teams rejects file tokens obtained with a client secret.",
+    "填写以 29: 开头的 Teams 发送者 ID。开启 supportsFiles。OneDrive 上传需私聊同意和 File.ReadWriteSelected.User 权限。2027 年 3 月 1 日起，文件令牌不再支持客户端密钥。",
   ],
   channelSenderPlaceholderTeams: ["29:…", "29:…"],
   channelSenderInvalidTeams: [

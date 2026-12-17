@@ -146,7 +146,7 @@ interface ChannelPollSession {
         file: ChannelFile,
         caption: string,
         chat?: string | undefined,
-      ) => Promise<void>)
+      ) => Promise<void | "consent">)
     | undefined;
   /**
    * Whether a message to this sender can be sent now. A platform that can only answer a sender who
@@ -261,6 +261,7 @@ export interface ChannelAdapter {
     signal?: AbortSignal;
     privateNetwork?: import("@searxng-js/sex-egress").PrivateNetworkAccess;
     allowed?: (sender: string) => boolean;
+    fileNotSent?: (name: string) => string;
     retainedChats?: (sender: string) => ReadonlySet<string> | undefined;
     token: string;
     /** The channel's gateway address, for a platform that has one. */

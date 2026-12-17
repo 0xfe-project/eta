@@ -156,7 +156,7 @@ export const DIRECT_PLATFORMS = {
   teams: {
     buttons: true,
     typing: true,
-    outboundMedia: "images",
+    outboundMedia: "files",
     keepCursor: true,
     name: "Microsoft Teams",
     accountLabel: "App ID:Tenant ID",
