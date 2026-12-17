@@ -4,7 +4,7 @@ Host SQLite schema, conversation/session lifecycle, task queue & git worktrees, 
 
 ## Sub-features
 
-- `sqlite-and-sessions`: `eta.sqlite` (WAL, foreign keys, migrations `0001..0078`) plus per-session `sessions/<id>/{meta.json,journal.jsonl}`.
+- `sqlite-and-sessions`: `eta.sqlite` (WAL, foreign keys, migrations `0001..0079`) plus per-session `sessions/<id>/{meta.json,journal.jsonl}`.
 - `engine-and-queue`: conversation engine (serial per session, parallel across sessions), `task_run` queue bounded by `machine.max_active_runs`, and host-level `watches/` scheduler (`task_watch` owners `"task" | "conversation" | "routine"`).
 - `worktrees-and-wakes`: isolated worktrees (`eta/task-<n>` under `$HOME/.eta/worktrees/<projectId>/task-<n>`), blocking task `finish_task`/`ask_group`/`wait_external` (`GROUP_WAKE_BUDGET = 3`), and non-blocking invisible conversation/Captain watches (`wait_external`/`list_watches`/`cancel_watch` with 4-layer GC).
 - `crash-cleanup`: startup `failInterrupted` and `expirePending` cleanup for orphaned runs and questions.

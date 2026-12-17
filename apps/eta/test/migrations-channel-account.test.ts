@@ -10,7 +10,7 @@ import {
 } from "../src/db";
 import { tempDir } from "./support/host";
 
-const NEWEST = "0078-channel-account";
+const NEWEST = "0079-channel-account";
 const ALL = loadMigrations().filter((migration) => migration.id <= NEWEST);
 const BEFORE = ALL.filter((migration) => migration.id < NEWEST);
 
@@ -25,23 +25,30 @@ async function database(): Promise<Database> {
   return db;
 }
 
-describe("0078 channel account", () => {
-  it("upgrades pack8 without adding the account column twice", async () => {
-    const db = await database();
-    applyMigrations(db, [
-      ...BEFORE.filter((m) => m.id < "0077"),
-      { id: "0077-channel-account", sql: ALL.at(-1)!.sql },
-    ]);
-    db.run(
-      "INSERT INTO channel(id,platform,account_id,name,target_kind,allowed_senders,secret,enabled,created_at,updated_at) VALUES ('a','kook','41','Bot','captain','[]',x'12',1,1,1)",
-    );
-    expect(applyMigrations(db, ALL)).toEqual(["0077-task-watch-activity"]);
-    expect(applyMigrations(db, ALL)).toEqual([]);
-    expect(migrationsAhead(db, ALL)).toEqual([]);
-    expect(
-      db.query("SELECT account_id FROM channel WHERE id='a'").get(),
-    ).toEqual({ account_id: "41" });
-  });
+describe("0079 channel account", () => {
+  it.each(["0077", "0078"])(
+    "upgrades %s-channel-account without adding the account column twice",
+    async (number) => {
+      const db = await database();
+      applyMigrations(db, [
+        ...BEFORE.filter((m) => m.id < number),
+        { id: `${number}-channel-account`, sql: ALL.at(-1)!.sql },
+      ]);
+      db.run(
+        "INSERT INTO channel(id,platform,account_id,name,target_kind,allowed_senders,secret,enabled,created_at,updated_at) VALUES ('a','kook','41','Bot','captain','[]',x'12',1,1,1)",
+      );
+      expect(applyMigrations(db, ALL)).toEqual(
+        number === "0077"
+          ? ["0077-task-watch-activity", "0078-watch-owners"]
+          : ["0078-watch-owners"],
+      );
+      expect(applyMigrations(db, ALL)).toEqual([]);
+      expect(migrationsAhead(db, ALL)).toEqual([]);
+      expect(
+        db.query("SELECT account_id FROM channel WHERE id='a'").get(),
+      ).toEqual({ account_id: "41" });
+    },
+  );
   it("preserves native channels and enforces uniqueness within a platform", async () => {
     const db = await database();
     applyMigrations(db, BEFORE);

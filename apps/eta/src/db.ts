@@ -230,16 +230,18 @@ export function applyMigrations(
       // second finds the first's work done.
       db.transaction(() => {
         if (isDone.get(migration.id) !== null) return;
-        // pack8 used 0077 for the same ALTER before upstream assigned it to task watches.
-        if (
-          migration.id === "0078-channel-account" &&
-          isDone.get("0077-channel-account")
-        ) {
-          db.query(`UPDATE ${MIGRATION_TABLE} SET id = ? WHERE id = ?`).run(
-            migration.id,
-            "0077-channel-account",
-          );
-          return;
+        // Earlier channel builds used 0077 and 0078 before upstream took those numbers.
+        if (migration.id === "0079-channel-account") {
+          const prior =
+            isDone.get("0077-channel-account") ??
+            isDone.get("0078-channel-account");
+          if (prior) {
+            db.query(`UPDATE ${MIGRATION_TABLE} SET id = ? WHERE id = ?`).run(
+              migration.id,
+              prior.id,
+            );
+            return;
+          }
         }
         for (const statement of statementsOf(migration.sql)) db.exec(statement);
         // With the keys off nothing stopped a row from losing what it points at: the migration
