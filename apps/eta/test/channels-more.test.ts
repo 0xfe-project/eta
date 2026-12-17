@@ -6,7 +6,7 @@ import * as network from "../src/channels/direct-network";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
 import { accounts, imFixture } from "./support/im-fixture";
-import { sample, transfer } from "./support/im-media";
+import { picture, sample, transfer } from "./support/im-media";
 import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
@@ -78,6 +78,62 @@ async function setup(models?: ReturnType<typeof scriptedModels>["models"]) {
   };
 }
 
+it("restores the original approval after restart and ignores replayed choices", async () => {
+  const { models } = scriptedModels((r) =>
+    r.index === 0
+      ? call("draft_task", {
+          title: "Report",
+          goal: "fixture",
+          acceptance: "ready",
+          workspace: "local",
+          status: "backlog",
+        })
+      : say("drafted"),
+  );
+  const { f, start } = await setup(models);
+  const w = await start();
+  const channels = w.host.product.channels;
+  const project = await w.project({ path: await tempDir() });
+  const member = await w.agent("Ada");
+  const group = await w.group(project.id, [member.id], "draft");
+  const [accountId, sender] = accounts.line;
+  await channels.add({
+    platform: "line",
+    accountId,
+    name: "line",
+    token: f.credential("line"),
+    allowedSenders: [sender],
+    target: { kind: "group", id: group.id },
+    enabled: true,
+  });
+  await channels.tick();
+  await f.emit("line", "new", "make a draft");
+  await channels.tick();
+  await until(
+    () => f.cards.length === 1 && f.sent.some((r) => r.text === "drafted"),
+    3500,
+    () => JSON.stringify(f.sent),
+  );
+  const [accept, discard] = f.cards[0]!;
+  w.client.close();
+  await w.host.close();
+  const second = await start();
+  const readers = second.host.product.channels;
+  await readers.tick();
+  const tasks = () => second.host.db.query("SELECT title FROM task").all();
+  await f.emit("line", "press1", accept!, "denied");
+  await readers.tick();
+  expect(tasks()).toEqual([]);
+  await f.emit("line", "press2", accept!);
+  await readers.tick();
+  expect(tasks()).toEqual([{ title: "Report" }]);
+  const count = f.sent.length;
+  await f.emit("line", "press3", accept!);
+  await f.emit("line", "press4", discard!);
+  await readers.tick();
+  expect(tasks()).toEqual([{ title: "Report" }]);
+  expect(f.sent).toHaveLength(count);
+});
 it("delivers finish_task after host restart to the initiating room, never the newer room", async () => {
   const { models, requests } = scriptedModels((r) => {
     if (r.lastRole === "toolResult") return say("ok");
@@ -150,6 +206,19 @@ it("delivers finish_task after host restart to the initiating room, never the ne
   expect(f.sent.filter((r) => r.text.includes("report-ready"))).toMatchObject([
     { ref: "first", recipient: "!one:example.org" },
   ]);
+  const long = "ab🔥".repeat(2200);
+  const startAt = f.sent.length;
+  await readers.reply(
+    target,
+    { channelId: channel.id, senderId, chat: "first" },
+    long,
+  );
+  const parts = f.sent.slice(startAt);
+  expect(parts.length).toBeGreaterThan(1);
+  expect(parts.map((p) => p.text).join("")).toBe(long);
+  expect(
+    parts.every((p) => p.recipient === "!one:example.org" && p.ref === "first"),
+  ).toBe(true);
   await readers.update(channel.id, { allowedSenders: ["@other:example.org"] });
   await readers.tick();
   await readers.update(channel.id, { allowedSenders: [senderId] });
@@ -369,8 +438,27 @@ it("stores private documents, uploads the original bytes and reports unavailable
           (supported ? r.text === "report" : r.text.includes(sample.name)),
       ),
     ).toBe(true);
+    await f.emit(platform, "image", "caption", "image");
+    const photo = await transfer(
+      w,
+      dataDir,
+      conversationId,
+      channel.id,
+      platform !== "line",
+      picture,
+    );
+    if (["matrix", "whatsapp", "teams"].includes(platform))
+      expect(photo.text).toContain("caption");
   }
-  expect(f.uploads).toEqual([sample, sample, sample]);
+  expect(f.uploads).toEqual([
+    sample,
+    picture,
+    sample,
+    picture,
+    sample,
+    picture,
+    picture,
+  ]);
 });
 it("routes five private transports through the host and commits cursors across restart", async () => {
   const { f, callback, start, advance } = await setup();
@@ -525,6 +613,8 @@ it("routes five private transports through the host and commits cursors across r
   await until(() => f.acks.includes("reconnect"), 3000);
   await channels.tick();
   expect(delivered()).toHaveLength(11);
+  await f.emit("line", "renewed", "/pending");
+  await channels.tick();
   const lastSync = f.since.length;
   w.client.close();
   await w.host.close();
@@ -535,6 +625,26 @@ it("routes five private transports through the host and commits cursors across r
   expect(readers.list().map((r) => r.status)).toEqual(
     platforms.map(() => "connected"),
   );
+  await readers.reply(
+    target,
+    {
+      channelId: ids.get("line")!,
+      senderId: accounts.line[1],
+      chat: "renewed",
+    },
+    "renewed-reply",
+  );
+  expect(f.sent.at(-1)?.text).toBe("renewed-reply");
+  await readers.reply(
+    target,
+    {
+      channelId: ids.get("whatsapp")!,
+      senderId: accounts.whatsapp[1],
+      chat: "stale",
+    },
+    "expired-reply",
+  );
+  expect(f.sent.some((r) => r.text === "expired-reply")).toBe(false);
   expect(f.since.at(-1)).toBe(`s${lastSync}`);
   for (const platform of platforms) {
     const text = `restored-${platform}`;

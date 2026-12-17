@@ -8,7 +8,7 @@ import { expect, it, vi } from "vitest";
 import * as network from "../src/channels/direct-network";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
-import { download, sample, transfer } from "./support/im-media";
+import { download, picture, sample, transfer } from "./support/im-media";
 import { world } from "./support/world";
 
 const fixtures = {
@@ -49,12 +49,15 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
     let choice = "";
     const uploaded: Buffer[] = [];
     const key = Buffer.alloc(32, 5);
-    const cipher = createCipheriv("aes-256-cbc", key, key.subarray(0, 16));
-    cipher.setAutoPadding(false);
-    const encrypted = Buffer.concat([
-      cipher.update(Buffer.concat([sample.bytes, Buffer.alloc(25, 25)])),
-      cipher.final(),
-    ]);
+    function encrypt(bytes: Buffer) {
+      const pad = 32 - (bytes.length % 32);
+      const cipher = createCipheriv("aes-256-cbc", key, key.subarray(0, 16));
+      cipher.setAutoPadding(false);
+      return Buffer.concat([
+        cipher.update(Buffer.concat([bytes, Buffer.alloc(pad, pad)])),
+        cipher.final(),
+      ]);
+    }
     const envelopes: string[] = [];
     const beats: unknown[] = [];
     const send = (ws: ServerWebSocket<string>, data: unknown) =>
@@ -81,8 +84,13 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
             },
           });
         if (server.upgrade(req, { data: path.slice(1) })) return;
-        if (path === "/plan")
-          return download(platform === "wecom" ? encrypted : sample.bytes);
+        if (path === "/img" || path === "/plan") {
+          const source = path === "/img" ? picture : sample;
+          return download(
+            platform === "wecom" ? encrypt(source.bytes) : source.bytes,
+            source,
+          );
+        }
         if (path === "/upload") {
           uploaded.push(Buffer.from(await req.arrayBuffer()));
           return new Response("ok");
@@ -172,7 +180,7 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
         if (path === "/gateway")
           return Response.json({ url: `wss://api.bot.qq.com/${account}` });
         if (path.endsWith("/files")) {
-          if (body.file_name === sample.name)
+          if (body.file_name === sample.name || body.file_name === picture.name)
             uploaded.push(Buffer.from(body.file_data, "base64"));
           return Response.json({ file_info: "new" });
         }
@@ -264,21 +272,23 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
     });
     let now = 100000;
     const dataDir = await tempDir();
-    const w = await world({
-      dataDir,
-      captain: true,
-      tasks: { runs: false },
-      channels: {
-        timer: false,
-        now: () => now,
-        backoffBaseMs: 1,
-        fetch: async (url, init) =>
-          fetch(`http://${base}${new URL(url).pathname}`, {
-            ...init,
-            body: init.body ?? null,
-          }),
-      },
-    });
+    const start = () =>
+      world({
+        dataDir,
+        captain: true,
+        tasks: { runs: false },
+        channels: {
+          timer: false,
+          now: () => now,
+          backoffBaseMs: 1,
+          fetch: async (url, init) =>
+            fetch(`http://${base}${new URL(url).pathname}`, {
+              ...init,
+              body: init.body ?? null,
+            }),
+        },
+      });
+    const w = await start();
     const channels = w.host.product.channels;
     const target = { kind: "captain" } as const;
     const { conversationId } = (await w.client.call(
@@ -330,7 +340,19 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
             msgid: id,
             aibotid: account,
             chattype: group ? "group" : "single",
-            msgtype: id === "voice" ? "voice" : id === "file" ? "file" : "text",
+            image: {
+              url: "https://work.weixin.qq.com/img",
+              aeskey: key.toString("base64"),
+              filename: picture.name,
+            },
+            msgtype:
+              id === "image"
+                ? "image"
+                : id === "voice"
+                  ? "voice"
+                  : id === "file"
+                    ? "file"
+                    : "text",
             voice: { content: "voice transcript" },
             file: {
               url: "https://work.weixin.qq.com/plan",
@@ -359,18 +381,29 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
               ts: `1234.${Array.from(id)
                 .map((char) => char.charCodeAt(0))
                 .join("")}`,
-              ...(id === "file"
+              ...(id === "image"
                 ? {
                     subtype: "file_share",
                     files: [
                       {
-                        url_private: "https://files.slack.com/plan",
-                        name: sample.name,
-                        mimetype: sample.contentType,
+                        url_private: "https://files.slack.com/img",
+                        name: picture.name,
+                        mimetype: picture.contentType,
                       },
                     ],
                   }
-                : {}),
+                : id === "file"
+                  ? {
+                      subtype: "file_share",
+                      files: [
+                        {
+                          url_private: "https://files.slack.com/plan",
+                          name: sample.name,
+                          mimetype: sample.contentType,
+                        },
+                      ],
+                    }
+                  : {}),
               thread_ts: id,
               user,
               text,
@@ -386,17 +419,27 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
         d: {
           id,
           timestamp: new Date().toISOString(),
-          ...(id === "file"
+          ...(id === "image"
             ? {
                 attachments: [
                   {
-                    url: "https://multimedia.nt.qq.com/plan",
-                    filename: sample.name,
-                    content_type: "file",
+                    url: "https://multimedia.nt.qq.com/img",
+                    filename: picture.name,
+                    content_type: picture.contentType,
                   },
                 ],
               }
-            : {}),
+            : id === "file"
+              ? {
+                  attachments: [
+                    {
+                      url: "https://multimedia.nt.qq.com/plan",
+                      filename: sample.name,
+                      content_type: "file",
+                    },
+                  ],
+                }
+              : {}),
           author: { user_openid: user },
           content: text,
         },
@@ -522,6 +565,17 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
     const row = await transfer(w, dataDir, conversationId, channelId);
     expect(row.text).toContain("note");
     expect(uploaded).toEqual([sample.bytes]);
+    emit(first, "image", "caption");
+    const image = await transfer(
+      w,
+      dataDir,
+      conversationId,
+      channelId,
+      true,
+      picture,
+    );
+    expect(image.text).toContain("caption");
+    expect(uploaded[1]).toEqual(picture.bytes);
     expect(sent.find((r) => r.text === "report")?.ref).toBe(
       platform === "wecom" ? `req-${first}file` : "file",
     );
@@ -650,5 +704,26 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
       );
     await channels.stop();
     await until(() => !sockets.size, 3000);
+    w.client.close();
+    await w.host.close();
+    const second = await start();
+    const restored = second.host.product.channels;
+    await restored.tick();
+    const other = accounts[1]!;
+    await restored.reply(
+      target,
+      { channelId: ids.get(other)!, senderId, chat: "same" },
+      "restored",
+    );
+    expect(sent.at(-1)).toMatchObject({
+      account: other,
+      text: "restored",
+      ref: platform === "wecom" ? `req-${other}same` : "same",
+    });
+    if (platform === "qq")
+      expect(sent.at(-1)?.seq).toBe(
+        sent.filter((r) => r.account === other && r.ref === "same").length,
+      );
+    await restored.stop();
   });
 }

@@ -1,7 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import { Buffer } from "node:buffer";
 import { createHmac, generateKeyPairSync, sign } from "node:crypto";
-import { download, upload } from "./im-media";
+import { download, picture, upload } from "./im-media";
 const room = "!one:example.org";
 const person = "@alice:example.org";
 const serviceUrl = "https://smba.trafficmanager.net/amer/";
@@ -91,8 +91,16 @@ export function imFixture(callback: string, second = false) {
       const url = new URL(req.url);
       const path = decodeURIComponent(url.pathname);
       if (flags.bad) return json({ error: "fixture-denied" }, { status: 401 });
-      if (path.endsWith("/messageFiles/download"))
-        return json({ downloadUrl: "https://media.dingtalk.com/plan" });
+      if (path.endsWith("/img") || path.endsWith("/image/content"))
+        return download(picture.bytes, picture);
+      if (path.endsWith("/790"))
+        return json({ url: "https://lookaside.fbsbx.com/img" });
+      if (path.endsWith("/messageFiles/download")) {
+        const { downloadCode } = (await req.json()) as { downloadCode: string };
+        return json({
+          downloadUrl: `https://media.dingtalk.com/${downloadCode === "image" ? "img" : "plan"}`,
+        });
+      }
       if (path.endsWith("/789"))
         return json({ url: "https://lookaside.fbsbx.com/plan" });
       if (path.endsWith("/plan") || path.endsWith("/content"))
@@ -264,6 +272,7 @@ export function imFixture(callback: string, second = false) {
           text:
             body.interactive?.body.text ??
             body.text?.body ??
+            body.image?.caption ??
             body.document.caption,
           recipient: body.to,
           ref: body.context.message_id,
@@ -271,6 +280,13 @@ export function imFixture(callback: string, second = false) {
         return json({ messages: [{ id: "sent" }] });
       }
       if (path.includes("/v3/conversations/")) {
+        const attachment = body.attachments?.[0];
+        if (attachment?.contentUrl?.startsWith("data:image/png;base64,"))
+          uploads.push({
+            name: attachment.name,
+            contentType: attachment.contentType,
+            bytes: Buffer.from(attachment.contentUrl.split(",")[1], "base64"),
+          });
         const card = body.attachments?.[0]?.content;
         if (card?.actions)
           cards.push(
@@ -296,6 +312,7 @@ export function imFixture(callback: string, second = false) {
   ) {
     const [account, peer] = ids[platform];
     const pressed = id.startsWith("press");
+    const image = kind === "image";
     const file = kind === "file";
     const group = kind === "group";
     const wrong = kind === "wrong";
@@ -318,11 +335,17 @@ export function imFixture(callback: string, second = false) {
             senderStaffId: denied ? "another" : peer,
             senderNick: "Alice",
             conversationType: group ? "2" : "1",
-            msgtype: kind === "voice" ? "audio" : file ? "file" : "text",
+            msgtype: image
+              ? "picture"
+              : kind === "voice"
+                ? "audio"
+                : file
+                  ? "file"
+                  : "text",
             content: {
               recognition: text,
-              downloadCode: "code",
-              fileName: "plan.pdf",
+              downloadCode: image ? "image" : "code",
+              fileName: image ? picture.name : "plan.pdf",
             },
             text: { content: text },
             createAt: Date.now(),
@@ -342,14 +365,21 @@ export function imFixture(callback: string, second = false) {
             ? "@other:example.org"
             : peer,
         origin_server_ts: Date.now(),
-        content: file
+        content: image
           ? {
-              msgtype: "m.file",
+              msgtype: "m.image",
               body: text,
-              filename: "plan.pdf",
-              url: "mxc://example.org/plan",
+              filename: picture.name,
+              url: "mxc://example.org/img",
             }
-          : { msgtype: "m.text", body: text },
+          : file
+            ? {
+                msgtype: "m.file",
+                body: text,
+                filename: "plan.pdf",
+                url: "mxc://example.org/plan",
+              }
+            : { msgtype: "m.text", body: text },
       });
       return 200;
     }
@@ -370,9 +400,11 @@ export function imFixture(callback: string, second = false) {
                   type: group ? "group" : "user",
                   userId: own ? account : denied ? `U${"c".repeat(32)}` : peer,
                 },
-                message: file
-                  ? { type: "file", id, fileName: "plan.pdf", fileSize: 7 }
-                  : { type: "text", id, text },
+                message: image
+                  ? { type: "image", id, contentProvider: { type: "line" } }
+                  : file
+                    ? { type: "file", id, fileName: "plan.pdf", fileSize: 7 }
+                    : { type: "text", id, text },
               },
             ]
           : [],
@@ -408,11 +440,18 @@ export function imFixture(callback: string, second = false) {
                       id,
                       from,
                       timestamp: String(now - (kind === "expired" ? 86401 : 0)),
-                      type: pressed
-                        ? "interactive"
-                        : file
-                          ? "document"
-                          : "text",
+                      image: {
+                        id: "790",
+                        mime_type: picture.contentType,
+                        caption: text,
+                      },
+                      type: image
+                        ? "image"
+                        : pressed
+                          ? "interactive"
+                          : file
+                            ? "document"
+                            : "text",
                       interactive: {
                         type: "button_reply",
                         button_reply: { id: text, title: "red" },
@@ -476,18 +515,30 @@ export function imFixture(callback: string, second = false) {
       },
       id,
       ...(pressed ? { value: { eta: text } } : {}),
-      ...(file
+      ...(image
         ? {
             attachments: [
               {
-                contentType:
-                  "application/vnd.microsoft.teams.file.download.info",
-                name: "plan.pdf",
-                content: { downloadUrl: "https://fixture.sharepoint.com/plan" },
+                contentUrl: "https://smba.trafficmanager.net/img",
+                contentType: picture.contentType,
+                name: picture.name,
               },
             ],
           }
-        : {}),
+        : file
+          ? {
+              attachments: [
+                {
+                  contentType:
+                    "application/vnd.microsoft.teams.file.download.info",
+                  name: "plan.pdf",
+                  content: {
+                    downloadUrl: "https://fixture.sharepoint.com/plan",
+                  },
+                },
+              ],
+            }
+          : {}),
       text,
     });
     return (

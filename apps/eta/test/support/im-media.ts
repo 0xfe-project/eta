@@ -10,11 +10,19 @@ export const sample = {
   contentType: "application/pdf",
   bytes: Buffer.from([0, 250, 1, 3, 5, 7, 9]),
 };
-export function download(bytes: Uint8Array = sample.bytes) {
+export const picture = {
+  name: "image.png",
+  contentType: "image/png",
+  bytes: Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  ),
+};
+export function download(bytes: Uint8Array = sample.bytes, source = sample) {
   return new Response(bytes.slice(), {
     headers: {
-      "Content-Type": sample.contentType,
-      "Content-Disposition": 'attachment; filename="plan.pdf"',
+      "Content-Type": source.contentType,
+      "Content-Disposition": `attachment; filename="${source.name}"`,
     },
   });
 }
@@ -32,6 +40,7 @@ export async function transfer(
   conversationId: string,
   channelId: string,
   canSend = true,
+  source = sample,
 ) {
   const channels = w.host.product.channels;
   const row = () =>
@@ -40,7 +49,9 @@ export async function transfer(
       .find(
         (r) =>
           (r.data.channel as { channelId: string } | undefined)?.channelId ===
-            channelId && r.data.attachments,
+            channelId &&
+          (r.data.attachments as { name: string }[] | undefined)?.[0]?.name ===
+            source.name,
       );
   await until(
     async () => {
@@ -53,15 +64,15 @@ export async function transfer(
   const message = row()!;
   const [a] = message.data.attachments as { id: string; name: string }[];
   expect(a).toMatchObject({
-    name: sample.name,
-    contentType: sample.contentType,
-    size: sample.bytes.length,
+    name: source.name,
+    contentType: source.contentType,
+    size: source.bytes.length,
   });
   expect(
     await readFile(
       join(dir, "attachments", conversationId, `${a!.id}-${a!.name}`),
     ),
-  ).toEqual(sample.bytes);
+  ).toEqual(source.bytes);
   const to = message.data.channel as {
     channelId: string;
     senderId: string;
@@ -72,13 +83,13 @@ export async function transfer(
   const result = await channels.sendFile(
     target,
     to,
-    sample,
+    source,
     "report",
     undefined,
-    "test-file",
+    source.name,
   );
   expect(result.sent, JSON.stringify(result)).toBe(canSend);
-  expect(await channels.mirrorFile(target, "test-file", sample, "report")).toBe(
+  expect(await channels.mirrorFile(target, source.name, source, "report")).toBe(
     0,
   );
   await channels.update(channelId, { mirror: false });

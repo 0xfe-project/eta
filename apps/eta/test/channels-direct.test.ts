@@ -6,7 +6,13 @@ import { media } from "../src/channels/direct-files";
 import * as network from "../src/channels/direct-network";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
-import { download, sample, transfer, upload } from "./support/im-media";
+import {
+  download,
+  picture,
+  sample,
+  transfer,
+  upload,
+} from "./support/im-media";
 import { world } from "./support/world";
 
 // Independent wire fixture for a single-part Feishu protobuf event.
@@ -56,6 +62,11 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
       requests.push(path);
       const authorization = req.headers.get("authorization") ?? "";
       const ok = (data: unknown) => Response.json({ code: 0, data });
+      if (path.endsWith("/img")) return download(picture.bytes, picture);
+      if (path.endsWith("/im/v1/images")) {
+        uploads.push(await upload(req, "image"));
+        return ok({ image_key: "new-image" });
+      }
       if (path.endsWith("/asset/create") || path.endsWith("/im/v1/files")) {
         uploads.push(await upload(req));
         return ok(
@@ -132,23 +143,25 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
   });
   let now = 100000;
   const dataDir = await tempDir();
-  const w = await world({
-    dataDir,
-    captain: true,
-    tasks: { runs: false },
-    channels: {
-      timer: false,
-      now: () => now,
-      backoffBaseMs: 1,
-      fetch: async (url, init) => {
-        const parsed = new URL(url);
-        return fetch(`http://${base}${parsed.pathname}${parsed.search}`, {
-          ...init,
-          body: init.body ?? null,
-        });
+  const start = () =>
+    world({
+      dataDir,
+      captain: true,
+      tasks: { runs: false },
+      channels: {
+        timer: false,
+        now: () => now,
+        backoffBaseMs: 1,
+        fetch: async (url, init) => {
+          const parsed = new URL(url);
+          return fetch(`http://${base}${parsed.pathname}${parsed.search}`, {
+            ...init,
+            body: init.body ?? null,
+          });
+        },
       },
-    },
-  });
+    });
+  const w = await start();
   const channels = w.host.product.channels;
   const target = { kind: "captain" } as const;
   const { conversationId } = (await w.client.call("captain", "direct", {})) as {
@@ -194,14 +207,17 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
         event: {
           sender: { sender_type: "user", sender_id: { open_id: sender } },
           message: {
-            message_type: text === "media" ? "file" : "text",
+            message_type:
+              text === "picture" ? "image" : text === "media" ? "file" : "text",
             message_id: id,
             chat_type,
             chat_id: "oc_chat",
             content: JSON.stringify(
-              text === "media"
-                ? { file_key: "plan", file_name: sample.name }
-                : { text },
+              text === "picture"
+                ? { image_key: "img" }
+                : text === "media"
+                  ? { file_key: "plan", file_name: sample.name }
+                  : { text },
             ),
           },
         },
@@ -223,15 +239,18 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
           channel_type,
           target_id: account,
           author_id: sender,
-          type: text === "media" ? 4 : 1,
+          type: text === "picture" ? 2 : text === "media" ? 4 : 1,
           msg_id: id,
           content: text,
           extra: {
-            attachments: {
-              url: "https://img.kookapp.cn/plan",
-              name: sample.name,
-              size: 7,
-            },
+            attachments:
+              text === "picture"
+                ? { url: "https://img.kookapp.cn/img", name: picture.name }
+                : {
+                    url: "https://img.kookapp.cn/plan",
+                    name: sample.name,
+                    size: 7,
+                  },
             code: `dm${account}`,
             author: {
               id: sender,
@@ -334,6 +353,11 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
   expect(sent.filter((e) => e.body.content?.includes("report"))).toHaveLength(
     2,
   );
+  feishu("image", "picture");
+  await transfer(w, dataDir, conversationId, f, true, picture);
+  kook("41", "image", "picture");
+  await transfer(w, dataDir, conversationId, k, true, picture);
+  expect(uploads.slice(2)).toEqual([picture, picture]);
   for (const [channelId, senderId] of [
     [f, "ou_ann"],
     [k, "123"],
@@ -427,6 +451,25 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
   await until(() => !sockets.has("41"), 3000);
   await channels.stop();
   await until(() => sockets.size === 0, 3000);
+  w.client.close();
+  await w.host.close();
+  const second = await start();
+  const restored = second.host.product.channels;
+  await restored.tick();
+  await restored.reply(
+    target,
+    { channelId: f, senderId: "ou_ann", chat: "same" },
+    "restored",
+  );
+  await restored.reply(
+    target,
+    { channelId: other, senderId: "123", chat: "same" },
+    "restored",
+  );
+  expect(
+    sent.slice(-2).map((r) => r.body.receive_id ?? r.body.chat_code),
+  ).toEqual(["oc_chat", "dm42"]);
+  await restored.stop();
 });
 
 it("bounds downloads and never gives credentials to an unexpected host", async () => {
