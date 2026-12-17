@@ -152,6 +152,11 @@ describe("a mention on a task", () => {
     expect(asked.tools).not.toContain("update_task");
     expect(asked.transcript[0]).toContain("you were mentioned on task #1");
     expect(asked.transcript[0]).toContain("@Bea how should dark mode look?");
+    expect(asked.transcript[0]).toContain("every provable issue in one pass");
+    expect(asked.transcript[0]).toContain("a GAP never counts as PASS");
+    expect(asked.transcript[0]).toContain(
+      "without pasting raw command or log dumps",
+    );
     const detail = r.w.host.product.board.detail(r.task.id)!;
     expect(detail.status).toBe("in_review");
     expect(detail.runs.map((run) => run.agentId)).toEqual([null, r.bea.id]);
