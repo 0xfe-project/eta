@@ -24,6 +24,7 @@ bun run --cwd apps/eta test test/tasks.test.ts test/sessions.test.ts test/task-w
 - Archive or delete both clean and dirty worktree tasks and verify only clean worktrees are removed while branches stay.
 - Run `bun run --cwd apps/eta test captain-acceptance`. Inspect `captain_review` for one `task_in_review` or `task_blocked` per status entry, including ordinary tasks. Repeat edits, switch steward, and move to done without generating another review. Re-entering review must create a fresh one.
 - Enable Captain acceptance, submit a task with `finish_task`, and verify the Captain reads the submission before marking it done. Check the actor in `task_activity`. Disable acceptance mid-review or resubmit the task and verify the old turn cannot accept it.
+- With Captain acceptance enabled, fail six submissions before passing. Verify one `task_activity` comment per failed submission with `captainReviewId` and `wakes`, each in the same task and executor session. A chat-only reply should retry the undecided review. The five-wake limit still applies to ordinary comments.
 
 ## Gotchas
 

@@ -281,6 +281,50 @@ export function captainSessionTools(
         .filter((r) => r.replyId === reply.id);
       return reviews.length ? { replyId: reply.id, reviews } : undefined;
     };
+    type ReviewTurn = NonNullable<ReturnType<typeof reviewTurn>>;
+    function checkedSubmission(task: TaskRecord, turn: ReviewTurn) {
+      const review = turn.reviews.find(
+        (r) => r.kind === "task_in_review" && r.taskId === task.id,
+      );
+      if (
+        !review ||
+        !deps.service.acceptanceRequested(review) ||
+        !deps.service.currentTaskReview(review)
+      )
+        throw new Error(
+          "This review cannot decide the task. Leave it for the user or creator.",
+        );
+      const read = inspections.get(task.id);
+      if (read?.replyId !== turn.replyId || read.updatedAt !== task.updatedAt)
+        throw new Error(
+          "Read the current submission with captain_read_task and verify the evidence before deciding.",
+        );
+      return review;
+    }
+    const requestRework = (
+      task: TaskRecord,
+      turn: ReviewTurn,
+      notes: string,
+    ) => {
+      const review = checkedSubmission(task, turn);
+      if (!notes.trim())
+        return toolError(
+          "Describe the defects, required fixes and verification steps.",
+        );
+      const result = deps.board.comment(
+        task.id,
+        notes.trim(),
+        { kind: "agent", agentId: captain.agentId },
+        { captainReviewId: review.id },
+      );
+      if (!result.route?.recipients.length)
+        return toolError(
+          "Feedback recorded but no executor could be woken. Tell the user.",
+        );
+      return text(
+        `Returned task #${task.number} to its executor. Wait for a new submission.`,
+      );
+    };
     const readTask = defineTool({
       name: "captain_read_task",
       description:
@@ -718,6 +762,20 @@ export function captainSessionTools(
       execute: async (args) => {
         try {
           const known = deps.board.find(args.taskId);
+          const turn = reviewTurn();
+          if (
+            turn &&
+            known &&
+            turn.reviews.some(
+              (r) => r.kind === "task_in_review" && r.taskId === known.id,
+            )
+          ) {
+            if (args.action === "continue")
+              return requestRework(known, turn, args.text ?? "");
+            return toolError(
+              "Use the review tools to accept or return the submission.",
+            );
+          }
           const archived =
             known === undefined || args.action === "delete"
               ? undefined
@@ -768,30 +826,18 @@ export function captainSessionTools(
         try {
           const task = deps.board.find(args.taskId);
           if (task === undefined) return toolError("No such task.");
-          if (args.status === "done") {
-            const turn = reviewTurn();
-            if (turn) {
-              const review = turn.reviews.find(
-                (r) => r.kind === "task_in_review" && r.taskId === task.id,
-              );
-              if (
-                !deps.service.captainAcceptance() ||
-                !review ||
-                !deps.service.currentTaskReview(review)
-              )
-                return toolError(
-                  "This review cannot accept the task. Leave it for the user or creator.",
-                );
-              const read = inspections.get(task.id);
-              if (
-                read?.replyId !== turn.replyId ||
-                read.updatedAt !== task.updatedAt
-              )
-                return toolError(
-                  "Read the current submission with captain_read_task and verify the evidence before accepting.",
-                );
-            }
-          }
+          const turn = reviewTurn();
+          if (turn && args.status === "done") checkedSubmission(task, turn);
+          else if (
+            turn &&
+            (args.status || args.start) &&
+            turn.reviews.some(
+              (r) => r.kind === "task_in_review" && r.taskId === task.id,
+            )
+          )
+            return toolError(
+              "Request a revision with recommend_task_acceptance and specific notes instead of moving the task.",
+            );
           const archived = archivedNotice.before(task.id);
           const updated = deps.board.update(
             task.id,
@@ -1458,7 +1504,7 @@ export function captainSessionTools(
     const recommendAcceptance = defineTool({
       name: "recommend_task_acceptance",
       description:
-        "Post Captain's acceptance recommendation on a task. The user retains final approve/reject authority.",
+        "During Captain acceptance use revise with concrete notes to send the original task back to its executor. Outside automatic review, post a non-binding recommendation.",
       parameters: Type.Object({
         taskId: Type.String(),
         recommendation: Type.Union([
@@ -1470,10 +1516,25 @@ export function captainSessionTools(
       execute(args) {
         const task = deps.board.find(args.taskId);
         if (task === undefined) return toolError("No such task.");
+        const turn = reviewTurn();
+        if (turn) {
+          if (args.recommendation === "accept")
+            return toolError(
+              "To accept a verified submission use update_task_fields with status done.",
+            );
+          try {
+            return requestRework(task, turn, args.notes);
+          } catch (error) {
+            return toolError(
+              error instanceof Error ? error.message : String(error),
+            );
+          }
+        }
         deps.board.comment(
           task.id,
           `Captain recommends ${args.recommendation}: ${args.notes}`,
           { kind: "agent", agentId: captain.agentId },
+          { wake: args.recommendation === "revise" },
         );
         return text(
           `Task #${task.number}: Captain recommends ${args.recommendation}; the user decides.`,

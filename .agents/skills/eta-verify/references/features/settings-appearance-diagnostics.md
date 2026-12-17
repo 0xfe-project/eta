@@ -23,6 +23,7 @@ bun run --cwd apps/client test test/diagnostics-settings.test.tsx
 - Exercise `NextFontPicker` list/manual fallback; in Diagnostics → Data, run DB check + manual backup and verify `.sqlite`/`.json`/`.config.json` files under `$HOME/.eta/backups/`.
 - Export a diagnostics bundle and verify `config.json` values are scrubbed.
 - In Settings → Tasks → Task follow-up, switch from creator review to Captain acceptance and back in both shells. Reload and restart the host. Verify `tasks.captainAcceptance` and `tasks.reactToResults` in `setting` are never both true. Both can be off. Older hosts omit the Captain switch.
+- Captain acceptance covers approval and automatic rework together. Turning it off during inspection must prevent both actions.
 
 ## Gotchas
 

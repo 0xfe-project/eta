@@ -23,6 +23,7 @@ bun run --cwd apps/client test test/next-workspace.test.tsx
 - Create a task from chat, move it on Tasks Board, inspect `DockedTaskDetail`, preview an artifact, triage in Inbox, then reload browser AND restart host to verify read-back.
 - Sweep global shortcuts at desktop (`1280 800`), narrow (`1024 768`), and phone (`390 844`).
 - Switch task follow-up to Captain, submit a task, then check the Captain observation, board status and persisted reviewer setting after restarting. Manual acceptance or a successful Captain acceptance should not wake Captain again.
+- With Captain acceptance on, submit incomplete work and check for feedback on the task, another run in the original executor session and a fresh review. The user should not need to confirm rework.
 
 ## Gotchas
 

@@ -562,8 +562,8 @@ export const settingsMessages = {
     "由 Captain 验收任务",
   ],
   captainAcceptanceHint: [
-    "Captain checks submissions and marks them done only if they pass. Turning this on switches off review by the task creator.",
-    "任务进入待验收后，Captain 会检查交付结果，通过后自动标为已完成。开启后将关闭创建者验收。",
+    "Captain marks verified tasks done. If a submission fails, Captain explains what to fix on the task and wakes its executor to try again. This turns off creator review.",
+    "验收通过后，Captain 会将任务标为已完成。未通过时会在原任务中指出问题，自动唤醒执行 Agent 返工并再次验收。开启后将关闭创建者验收。",
   ],
   taskDraftTimeout: ["Task drafts", "任务草稿"],
   draftTimeoutEnabled: [

@@ -52,6 +52,7 @@ import { summaryOf } from "../conversations/views";
 import { conversationOf, ownerOf } from "../session-owner";
 import { assigneeScopeFor, resolveAssignee } from "../tasks/assignee";
 import { taskCardData } from "../tasks/cards";
+import { executorOf } from "../tasks/store";
 import { CAPTAIN_KIND, captainConversations } from "./policy";
 import { CaptainProposals } from "./proposals";
 import { agentProposals, listPersonaCards } from "./propose-agent";
@@ -1716,6 +1717,22 @@ export class CaptainService {
       if (reply === undefined) {
         this.#failReview(review, "the Captain reply disappeared");
       } else if (reply.status === "done") {
+        // A chat reply alone is not a decision on an actionable submission. Retry only
+        // the unanswered item of a batch, using the durable review retry policy.
+        if (
+          review.kind === "task_in_review" &&
+          review.taskId &&
+          this.acceptanceRequested(review) &&
+          this.currentTaskReview(review) &&
+          !this.#deps.board.isParent(review.taskId) &&
+          executorOf(this.#deps.tasks.get(review.taskId)!) !== null
+        ) {
+          this.#failReview(
+            review,
+            "No acceptance or return was recorded. Inspect the task and decide using a task tool.",
+          );
+          continue;
+        }
         this.#deps.store.finishReview(review.id, "completed");
       } else if (reply.status === "failed" || reply.status === "stopped") {
         this.#failReview(
@@ -1750,6 +1767,10 @@ export class CaptainService {
     return (
       task?.status === status &&
       !task.archivedAt &&
+      !this.#deps.tasks.commentByClientId(
+        task.id,
+        `captain-rework:${review.id}`,
+      ) &&
       taskReviewKey(this.#deps.board, task.id, status) === review.dedupeKey
     );
   }
@@ -1758,11 +1779,24 @@ export class CaptainService {
     return this.#deps.captainAcceptance();
   }
 
+  /** Both the request and the current setting must allow a return. */
+  acceptanceRequested(review: CaptainReviewRecord): boolean {
+    if (!review.messageId || !this.captainAcceptance()) return false;
+    const data = this.#deps.timeline.get(review.messageId)?.data.captainReview;
+    return (
+      typeof data === "object" &&
+      data !== null &&
+      "acceptance" in data &&
+      data.acceptance === true
+    );
+  }
+
   async #deliverReviews(): Promise<void> {
     const candidates = this.#deps.store.pendingReviews(50);
     if (candidates.length === 0) return;
     const { identity } = await this.ensure();
     const director = await this.conversation();
+    const acceptance = this.captainAcceptance();
     const pending: CaptainReviewRecord[] = [];
     let chars = 0;
     for (const review of candidates) {
@@ -1771,6 +1805,17 @@ export class CaptainService {
         this.store.finishReview(review.id, "completed");
         continue;
       }
+      // finish_task reports before its run ends. A return sent to that finishing run
+      // would steer a session that can no longer submit instead of starting the next run.
+      if (
+        acceptance &&
+        review.kind === "task_in_review" &&
+        review.taskId &&
+        this.#deps.runs
+          .openOf(review.taskId)
+          .some((run) => run.agentId === null)
+      )
+        continue;
       const cost = reviewLine(review).length;
       if (pending.length > 0 && chars + cost > REVIEW_PROMPT_CHARS) break;
       pending.push(review);
@@ -1798,10 +1843,15 @@ export class CaptainService {
       this.#deps.store.beginReviews(ids);
       const sent = await this.#deps.engine.send({
         conversationId: director.conversationId,
-        text: reviewPrompt(pending, this.captainAcceptance()),
+        text: reviewPrompt(pending, acceptance),
         author: "system",
         // Marks the row as a review for renderers; the reviews themselves stay in the text.
-        data: { captainReview: { reviewIds: ids } },
+        data: {
+          captainReview: {
+            reviewIds: ids,
+            ...(acceptance ? { acceptance: true } : {}),
+          },
+        },
         mentions: [],
         mode: "queue",
         dispatched: ({ message, replies }) => {
@@ -1858,7 +1908,8 @@ function reviewPrompt(
     ...(reviews.some((r) => r.kind === "task_in_review")
       ? [
           acceptance
-            ? "For each task_in_review, call captain_read_task, compare the deliverables and test evidence against the requirements, and inspect supporting artifacts as needed. Only if verified, use update_task_fields with status done. If incomplete or uncertain, leave it in review and explain the gaps. Parents derive status from their children."
+            ? "For each task_in_review, call captain_read_task, compare deliverables and test evidence against the requirements and prior feedback. Inspect artifacts as needed. Parents derive status from their children. Only if verified, use update_task_fields with status done. " +
+              "If any requirement fails or evidence is missing, immediately call recommend_task_acceptance with recommendation revise on that same task. Put all concrete defects, fixes needed and how to verify them in notes. This wakes its executor to fix and resubmit. Do not ask for approval, report only in chat, create another task or send a second continuation. Review each new submission against the original requirements and all unresolved findings. For tasks without an executor, record the issues and report the missing executor."
             : "For task_in_review, observe only: acceptance belongs to the user or creator. Do not change its status, post comments or repeat a success notification.",
         ]
       : []),

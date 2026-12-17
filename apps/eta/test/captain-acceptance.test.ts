@@ -97,6 +97,8 @@ for (const mode of [
   "unread",
   "switched off",
   "resubmitted",
+  "return after switch off",
+  "return after resubmission",
 ] as const)
   it(`checks the submission before automatic acceptance (${mode})`, async () => {
     const wait = gate();
@@ -116,6 +118,12 @@ for (const mode of [
       if (!attempted) {
         attempted = true;
         await wait.opened;
+        if (mode.startsWith("return after"))
+          return call("recommend_task_acceptance", {
+            taskId,
+            recommendation: "revise",
+            notes: "Please correct the tests",
+          });
         return call("update_task_fields", { taskId, status: "done" });
       }
       return say("Checked");
@@ -143,11 +151,11 @@ for (const mode of [
     try {
       await until(() => attempted);
       expect(board.find(taskId)?.status).toBe("in_review");
-      if (mode === "switched off")
+      if (mode === "switched off" || mode === "return after switch off")
         await w.client.call("tasks", "setSettings", {
           captainAcceptance: false,
         });
-      if (mode === "resubmitted") {
+      if (mode === "resubmitted" || mode === "return after resubmission") {
         board.update(taskId, { status: "in_progress" }, user);
         board.update(taskId, { status: "in_review" }, user);
       }
@@ -166,6 +174,12 @@ for (const mode of [
     expect(board.find(taskId)?.status).toBe(
       mode === "enabled" ? "done" : "in_review",
     );
+    if (mode.startsWith("return after")) {
+      expect(
+        board.activity(taskId).some((row) => row.data.captainReviewId),
+      ).toBe(false);
+      expect(board.detail(taskId)!.runs).toHaveLength(1);
+    }
     if (mode === "enabled") {
       expect(board.lastStatusEntry(taskId)?.actor).toMatchObject({
         kind: "agent",
@@ -269,4 +283,148 @@ it("wakes once for a blocker and once for the result, with no third turn after a
   expect(w.rows(direct).filter((row) => row.data.captainReview)).toHaveLength(
     2,
   );
+});
+
+it("returns each failed submission once on the original task and rechecks until accepted", async () => {
+  let taskId = "";
+  let submissions = 0;
+  const prompts: string[] = [];
+  const failures = 6;
+  const note = (n: number) =>
+    `Fix failing check ${n} and submit its passing test output.`;
+  const { models } = scriptedModels((req) => {
+    if (req.tools.includes("finish_task")) {
+      if (req.lastRole === "toolResult") return say("Submitted");
+      prompts.push(req.last);
+      submissions++;
+      return call("finish_task", {
+        summary:
+          submissions > failures
+            ? "All tests passed"
+            : `Check ${submissions} failed`,
+      });
+    }
+    if (!req.tools.includes("captain_read_task")) return say("OK");
+    if (req.last.includes("[task_in_review]"))
+      return call("captain_read_task", { taskId });
+    if (req.lastRole === "toolResult" && req.last.includes('"activity"')) {
+      if (submissions > failures)
+        return call("update_task_fields", { taskId, status: "done" });
+      return call("recommend_task_acceptance", {
+        taskId,
+        recommendation: "revise",
+        notes: note(submissions),
+      });
+    }
+    return say("Reviewed");
+  });
+  const w = await world({ captain: true, models });
+  const { captain, board } = w.host.product;
+  const ada = await w.agent("Ada");
+  const group = await w.group((await w.project()).id, [ada.id]);
+  await w.watch(group.id);
+  await w.client.call("tasks", "setSettings", { captainAcceptance: true });
+  const task = await captain.dispatchTask({
+    conversationId: group.id,
+    title: "Test all checks",
+    description: "All tests must pass",
+    assignee: ada.id,
+    workspace: "local",
+    status: "backlog",
+  });
+  taskId = task.task.id;
+  board.update(taskId, { status: "in_progress" }, user, { start: true });
+  await until(
+    () => board.find(taskId)?.status === "done",
+    12000,
+    () =>
+      JSON.stringify({
+        submissions,
+        reviews: captain.store
+          .reviews()
+          .map((r) => [r.kind, r.status, r.error]),
+        status: board.find(taskId)?.status,
+      }),
+  );
+  const comments = board
+    .activity(taskId)
+    .filter(
+      (row) =>
+        row.kind === "comment" &&
+        row.actor.agentId === captain.identity()!.agentId,
+    );
+  expect(comments).toHaveLength(failures);
+  expect(board.list()).toHaveLength(1);
+  expect(submissions).toBe(failures + 1);
+  expect(
+    captain.store.reviews().filter((r) => r.kind === "task_in_review"),
+  ).toHaveLength(submissions);
+  for (let i = 1; i <= failures; i++) {
+    expect(comments[i - 1]).toMatchObject({
+      body: note(i),
+      data: { wakes: [ada.id] },
+    });
+    expect(prompts[i]).toContain(note(i));
+    expect(w.rows(group.id).some((row) => row.text.includes(note(i)))).toBe(
+      false,
+    );
+  }
+  const runs = board.detail(taskId)!.runs;
+  expect(runs).toHaveLength(submissions);
+  expect(new Set(runs.map((run) => run.sessionId)).size).toBe(1);
+  expect(board.lastStatusEntry(taskId)?.actor.agentId).toBe(
+    captain.identity()!.agentId,
+  );
+}, 20000);
+
+it("retries a chat-only review and delivers concrete feedback once on the original task", async () => {
+  let taskId = "";
+  let turn = 0;
+  const { models } = scriptedModels((req) => {
+    if (req.last.includes("[task_in_review]")) {
+      if (++turn === 1) return say("Missing the regression test.");
+      return call("captain_read_task", { taskId });
+    }
+    if (req.last.includes('"activity"'))
+      return call("recommend_task_acceptance", {
+        taskId,
+        recommendation: "revise",
+        notes: "Add the regression test.",
+      });
+    return say("Returned");
+  });
+  const w = await world({ ...options, models });
+  const { captain, board, captainSupervisor } = w.host.product;
+  const ada = await w.agent("Ada");
+  const group = await w.group((await w.project()).id, [ada.id]);
+  const direct = (await captain.direct()).conversationId;
+  await w.watch(direct);
+  await w.client.call("tasks", "setSettings", { captainAcceptance: true });
+  taskId = board.create(
+    {
+      title: "Retest",
+      conversationId: group.id,
+      status: "in_review",
+      workspace: "local",
+    },
+    { kind: "agent", agentId: ada.id },
+  ).id;
+  captainSupervisor.tick();
+  const review = () => captain.store.reviews()[0]!;
+  await until(() => !!review()?.replyId);
+  await w.settled(direct, review().replyId!);
+  await captain.observeReviews();
+  expect(review()).toMatchObject({ status: "failed", attempts: 1 });
+  w.host.db
+    .query("UPDATE captain_review SET next_attempt_at = 0 WHERE id = ?")
+    .run(review().id);
+  await captain.observeReviews();
+  await w.settled(direct, review().replyId!);
+  await captain.observeReviews();
+  expect(review()).toMatchObject({ status: "completed", attempts: 2 });
+  expect(
+    board.activity(taskId).filter((row) => row.data.captainReviewId),
+  ).toMatchObject([
+    { body: "Add the regression test.", data: { wakes: [ada.id] } },
+  ]);
 });
