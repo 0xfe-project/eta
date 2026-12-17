@@ -41,7 +41,7 @@ import {
 } from "@searxng-js/sex-egress";
 import { scrub } from "../diagnostics/scrub";
 import { resolveAssignee } from "../tasks/assignee";
-import { probeGithubPr, WATCH_RESULT_CAP } from "../tasks/watch-adapters";
+import { probeGithubPr, WATCH_RESULT_CAP } from "../watches/adapters";
 import { blockedHere, privateNetworkAccessOf, proxyFor } from "../web/egress";
 import { titleOf } from "./store";
 

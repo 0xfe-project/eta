@@ -14,8 +14,9 @@ import type {
   ScriptVerificationReport,
 } from "@eta/client-contracts";
 import type { HostOptions } from "../src/host";
-import { chmod, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import process from "node:process";
 import { captainProposalOf } from "@eta/client-contracts";
 import { describe, expect, it } from "vitest";
 import { auditRoutineScript } from "../src/routines/script-ast";
@@ -840,50 +841,46 @@ BoundedTermination == <>(outcome = "done")
 
     // External `tlc` binary runner integration (mock executable verifying invocation + counterexample parsing)
     const binDir = await tempDir("eta-fake-tlc-");
-    const fakeTlcPass = join(binDir, "tlc-pass.sh");
+    const fakeTlcPass = join(binDir, "tlc-pass.mjs");
     await writeFile(
       fakeTlcPass,
-      `#!/usr/bin/env sh
-echo "TLC2 Version 2.18"
-echo "Model checking completed. No error has been found."
-echo "12 states generated, 6 distinct states found, 0 states left on queue."
-exit 0
+      `console.log("TLC2 Version 2.18");
+console.log("Model checking completed. No error has been found.");
+console.log("12 states generated, 6 distinct states found, 0 states left on queue.");
+process.exit(0);
 `,
     );
-    await chmod(fakeTlcPass, 0o755);
     const extPass = await runExternalTlc({
       tla: VALID_WORKFLOW_TLA,
       cfg: "SPECIFICATION Spec\n",
       moduleName: "ValidRoutine",
-      command: [fakeTlcPass],
+      command: [process.execPath, fakeTlcPass],
     });
     expect(extPass.ok).toBe(true);
     expect(extPass.engine).toBe("tlc");
     expect(extPass.statesExplored).toBe(12);
     expect(extPass.distinctStates).toBe(6);
 
-    const fakeTlcFail = join(binDir, "tlc-fail.sh");
+    const fakeTlcFail = join(binDir, "tlc-fail.mjs");
     await writeFile(
       fakeTlcFail,
-      `#!/usr/bin/env sh
-echo "Error: Invariant IdempotentWrites is violated."
-echo "Error: The behavior up to this point is:"
-echo "State 1: <Initial predicate>"
-echo "/\\\\ pc = \\"scan\\""
-echo "/\\\\ duplicateWrites = 0"
-echo "State 2: <RestartOrConcurrentTick>"
-echo "/\\\\ pc = \\"scan\\""
-echo "/\\\\ duplicateWrites = 1"
-echo "6 states generated, 4 distinct states found, 0 states left on queue."
-exit 12
+      `console.log("Error: Invariant IdempotentWrites is violated.");
+console.log("Error: The behavior up to this point is:");
+console.log("State 1: <Initial predicate>");
+console.log('/\\\\ pc = "scan"');
+console.log("/\\\\ duplicateWrites = 0");
+console.log("State 2: <RestartOrConcurrentTick>");
+console.log('/\\\\ pc = "scan"');
+console.log("/\\\\ duplicateWrites = 1");
+console.log("6 states generated, 4 distinct states found, 0 states left on queue.");
+process.exit(12);
 `,
     );
-    await chmod(fakeTlcFail, 0o755);
     const extFail = await runExternalTlc({
       tla: VALID_WORKFLOW_TLA,
       cfg: "SPECIFICATION Spec\n",
       moduleName: "ValidRoutine",
-      command: [fakeTlcFail],
+      command: [process.execPath, fakeTlcFail],
     });
     expect(extFail.ok).toBe(false);
     expect(extFail.engine).toBe("tlc");
