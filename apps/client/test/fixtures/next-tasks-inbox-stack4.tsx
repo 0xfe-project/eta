@@ -25,7 +25,7 @@ const min = 60_000;
 function Fixture() {
   const host = createHost();
   const theme = signal<Theme>("light");
-  const uiVersion = signal<UiVersion>("next");
+  const uiVersion = signal<UiVersion>("colorful");
 
   const list = <T,>(items: T[]) => ({
     sections: { list: items },

@@ -1,6 +1,7 @@
 import type {
   BoardTaskDetail,
   BoardTaskStatus,
+  BoardTaskView,
   TaskRunView,
 } from "@eta/client-contracts";
 import { signal, View } from "nsh";
@@ -24,6 +25,7 @@ import {
   confirmNextTaskMove,
   confirmNextTaskRerun,
 } from "../../../shared/task-run-confirm";
+import { isActiveRunStatus } from "../../../shared/task-runs";
 import {
   colors,
   focusRing,
@@ -34,6 +36,7 @@ import {
   nextSansFont,
   row,
 } from "../../../shared/theme";
+import { showToast } from "../../../shared/toast-store";
 import {
   avatar,
   control,
@@ -55,7 +58,11 @@ import {
   TaskGlyph,
   WinkfoldAvatar,
 } from "../../ui";
-import { NextTaskDeleteModal } from "./task-action-modals";
+import {
+  NextTaskArchiveModal,
+  NextTaskCancelModal,
+  NextTaskDeleteModal,
+} from "./task-action-modals";
 import { NextTaskReturnModal } from "./task-return-modal";
 import { NextTaskStatusPicker } from "./task-status-picker";
 import { NextTaskUsageSection } from "./task-usage-section";
@@ -107,7 +114,14 @@ export function NextTaskDetailModal(props: {
   const editingDesc = signal(false);
   const descDraft = signal("");
   const depPickerOpen = signal(false);
+  const replacingBlock = signal(false);
   const confirmDelete = signal(false);
+  const confirmArchive = signal(false);
+  const confirmCancel = signal(false);
+  /** Why the last status change failed, said under the status until the menu opens again. */
+  const statusError = signal("");
+  /** The status a failed change was going to; Retry posts it again. */
+  let lastStatusTarget: BoardTaskStatus | undefined;
   const returning = signal(false);
   const previewArtifact = signal<
     { id: string; title: string; version?: number } | undefined
@@ -123,6 +137,11 @@ export function NextTaskDetailModal(props: {
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
+  /**
+   * Moves the status ahead of the host: every place that shows the task shows it at once. If the
+   * host refuses it, the old status comes back and why is said under the status, where a Retry
+   * posts the same move again.
+   */
   async function updateStatus(nextStatus: BoardTaskStatus): Promise<boolean> {
     const currentTask = detail() ?? summary();
     if (!currentTask || currentTask.status === nextStatus) return false;
@@ -138,16 +157,123 @@ export function NextTaskDetailModal(props: {
       executorName,
     });
     if (!res.confirmed) return false;
-    await host.action(() =>
-      host.optimistic(props.taskId, { status: nextStatus }, () =>
-        host.call("tasks", "update", {
-          taskId: props.taskId,
-          status: nextStatus,
-          ...res.choices,
+    lastStatusTarget = nextStatus;
+    statusError.set("");
+    try {
+      await host.action(() =>
+        host.optimistic(props.taskId, { status: nextStatus }, () =>
+          host.call("tasks", "update", {
+            taskId: props.taskId,
+            status: nextStatus,
+            ...res.choices,
+          }),
+        ),
+      );
+      return true;
+    } catch (problem) {
+      statusError.set(
+        uiText("statusChangeFailed", {
+          message: problem instanceof Error ? problem.message : String(problem),
         }),
-      ),
+      );
+      return false;
+    }
+  }
+
+  function retryStatus() {
+    if (lastStatusTarget) void updateStatus(lastStatusTarget);
+  }
+
+  /**
+   * The tasks in this task's subtree whose run is active: archiving with them going stops their
+   * runs, and that much cannot be taken back quietly — the dialog says so and waits for the host.
+   */
+  const activeArchiveTargets = () => {
+    const current = summary();
+    if (!current) return [];
+    const byId = new Map(host.tasks().map((item) => [item.id, item]));
+    const targets: { number: number; status: BoardTaskStatus }[] = [];
+    for (const item of byId.values()) {
+      if (!item.runStatus || !isActiveRunStatus(item.runStatus)) continue;
+      let next: BoardTaskView | undefined = item;
+      while (next) {
+        if (next.id === current.id) {
+          targets.push({ number: item.number, status: item.status });
+          break;
+        }
+        next = next.parentId ? byId.get(next.parentId) : undefined;
+      }
+    }
+    return targets;
+  };
+
+  /**
+   * Archives without stopping runs, ahead of the host: the task leaves every list at once and a
+   * toast offers to take it back. A refused archive comes back and says why, with a Retry.
+   */
+  function archiveAhead() {
+    const archived = host.optimistic(
+      props.taskId,
+      { archivedAt: Date.now() },
+      () =>
+        host.call("tasks", "archive", {
+          taskId: props.taskId,
+          stopRuns: false,
+        }),
     );
-    return true;
+    archived.catch((problem: unknown) =>
+      showToast({
+        title: uiText("taskArchiveFailed"),
+        body: problem instanceof Error ? problem.message : String(problem),
+        tone: "red",
+        action: {
+          label: uiText("retry"),
+          onPress: () => archiveAhead(),
+        },
+      }),
+    );
+    showToast({
+      title: uiText("taskArchivedToast"),
+      action: {
+        label: uiText("undo"),
+        onPress: () =>
+          void archived
+            .then(() =>
+              host.optimistic(props.taskId, { archivedAt: null }, () =>
+                host.call("tasks", "unarchive", { taskId: props.taskId }),
+              ),
+            )
+            .catch(() => {}),
+      },
+    });
+  }
+
+  /** What the archive dialog's confirm does: stop runs through the host, or go ahead undoably. */
+  function archiveConfirmed(stopRuns: boolean) {
+    confirmArchive.set(false);
+    if (stopRuns) {
+      void host.action(() =>
+        host.optimistic(props.taskId, { archivedAt: Date.now() }, () =>
+          host.call("tasks", "archive", { taskId: props.taskId, stopRuns }),
+        ),
+      );
+      props.onClose();
+      return;
+    }
+    archiveAhead();
+    props.onClose();
+  }
+
+  async function toggleArchive(isArchived: boolean) {
+    if (isArchived) {
+      await host.action(() =>
+        host.optimistic(props.taskId, { archivedAt: null }, () =>
+          host.call("tasks", "unarchive", { taskId: props.taskId }),
+        ),
+      );
+      return;
+    }
+    confirmArchive.set(true);
   }
 
   async function saveTitle() {
@@ -176,14 +302,47 @@ export function NextTaskDetailModal(props: {
     );
   }
 
+  function directCancelledWaits() {
+    return (task()?.waitingOn ?? []).filter(
+      (edge) => edge.state === "cancelled" && edge.via === null,
+    );
+  }
+
+  async function clearCancelledWaits() {
+    const edges = directCancelledWaits();
+    if (!edges.length) return;
+    await host.action(async () => {
+      for (const edge of edges) {
+        await host.call("tasks", "removeDependency", {
+          taskId: props.taskId,
+          dependsOn: edge.taskId,
+        });
+      }
+    });
+  }
+
+  function openReplaceWait() {
+    replacingBlock.set(true);
+    depPickerOpen.set(true);
+  }
+
   async function addDependency(dependsOnId: string) {
+    const replace = replacingBlock();
+    replacingBlock.set(false);
     depPickerOpen.set(false);
-    await host.action(() =>
-      host.call("tasks", "addDependency", {
+    const edges = replace ? directCancelledWaits() : [];
+    await host.action(async () => {
+      await host.call("tasks", "addDependency", {
         taskId: props.taskId,
         dependsOn: dependsOnId,
-      }),
-    );
+      });
+      for (const edge of edges) {
+        await host.call("tasks", "removeDependency", {
+          taskId: props.taskId,
+          dependsOn: edge.taskId,
+        });
+      }
+    });
   }
 
   async function removeDependency(dependsOnId: string) {
@@ -225,26 +384,6 @@ export function NextTaskDetailModal(props: {
     );
   }
 
-  async function toggleArchive(isArchived: boolean) {
-    if (isArchived) {
-      await host.action(() =>
-        host.optimistic(props.taskId, { archivedAt: null }, () =>
-          host.call("tasks", "unarchive", { taskId: props.taskId }),
-        ),
-      );
-      return;
-    }
-    await host.action(() =>
-      host.optimistic(props.taskId, { archivedAt: Date.now() }, () =>
-        host.call("tasks", "archive", {
-          taskId: props.taskId,
-          stopRuns: false,
-        }),
-      ),
-    );
-    props.onClose();
-  }
-
   function navigateToTask(id: string) {
     if (props.onSelectTask) {
       props.onSelectTask(id);
@@ -280,6 +419,11 @@ export function NextTaskDetailModal(props: {
         const artifacts = () => detail()?.artifacts ?? [];
         const watch = () => detail()?.watchDetail ?? activeExternalWait(item());
         const blockError = () => taskBlockReason(item(), detail());
+        const stuckEdges = () =>
+          (item().waitingOn ?? []).filter(
+            (edge) => edge.state === "cancelled" && edge.via === null,
+          );
+        const canUnstick = () => stuckEdges().length > 0 && !item().archivedAt;
         const eligibleDeps = () => {
           const existing = new Set(dependsOn().map((d) => d.taskId));
           return host
@@ -578,6 +722,9 @@ export function NextTaskDetailModal(props: {
                         buttonTestID="next-modal-status-btn"
                         optionTestIdPrefix="next-modal-status-"
                         variant="card"
+                        waitingCount={dependents().length}
+                        errorText={statusError() || undefined}
+                        onRetry={retryStatus}
                       />
                     </View>
 
@@ -913,7 +1060,10 @@ export function NextTaskDetailModal(props: {
                     </NextText>
                     <NextPopover
                       open={depPickerOpen()}
-                      onOpenChange={depPickerOpen.set}
+                      onOpenChange={(open) => {
+                        depPickerOpen.set(open);
+                        if (!open) replacingBlock.set(false);
+                      }}
                       align="end"
                       popupStyle={{ padding: space[4], width: depPickerWidth }}
                       trigger={
@@ -1080,7 +1230,67 @@ export function NextTaskDetailModal(props: {
                                 {dep().title}
                               </NextText>
                             </View>
-                            <View style={{ ...row, gap: space[4] }}>
+                            <View
+                              style={{ ...row, gap: space[8], flexShrink: 0 }}
+                            >
+                              {/* 「必须完成才解除」: only `done` resolves the edge, else `in_review` does too */}
+                              <View
+                                testID={`next-modal-dep-require-done-${dep().taskId}`}
+                                role="button"
+                                accessibilityLabel={uiText("mustBeDone")}
+                                accessibilityState={{
+                                  checked: dep().requireDone,
+                                }}
+                                onPress={() =>
+                                  void host.action(() =>
+                                    host.call("tasks", "addDependency", {
+                                      taskId: props.taskId,
+                                      dependsOn: dep().taskId,
+                                      requireDone: !dep().requireDone,
+                                    }),
+                                  )
+                                }
+                                hoverStyle={{
+                                  backgroundColor: c().selectedSoft,
+                                }}
+                                focusVisibleStyle={focusRing(c())}
+                                style={{
+                                  ...row,
+                                  gap: space[4],
+                                  paddingVertical: space[2],
+                                  paddingHorizontal: space[8],
+                                  borderRadius: radius.sm,
+                                  backgroundColor: dep().requireDone
+                                    ? c().selected
+                                    : "transparent",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <View
+                                  style={{
+                                    width: space[8],
+                                    height: space[8],
+                                    borderWidth: 1,
+                                    borderColor: dep().requireDone
+                                      ? c().ink
+                                      : c().faint,
+                                    backgroundColor: dep().requireDone
+                                      ? c().ink
+                                      : "transparent",
+                                  }}
+                                />
+                                <NextText
+                                  variant="caption"
+                                  tone={dep().requireDone ? "ink" : "muted"}
+                                  weight={
+                                    dep().requireDone
+                                      ? weight.medium
+                                      : weight.regular
+                                  }
+                                >
+                                  {uiText("mustBeDone")}
+                                </NextText>
+                              </View>
                               <NextText variant="caption" tone="faint" mono>
                                 {text("nextWaitingOnLabel")}
                               </NextText>
@@ -1383,7 +1593,12 @@ export function NextTaskDetailModal(props: {
                 </If>
 
                 {/* Blocked Reason */}
-                <If when={item().status === "blocked" && blockError()}>
+                <If
+                  when={
+                    item().status === "blocked" &&
+                    (blockError() || canUnstick())
+                  }
+                >
                   <View style={{ gap: space[8] }}>
                     <NextText
                       variant="caption"
@@ -1399,6 +1614,70 @@ export function NextTaskDetailModal(props: {
                       compact
                       message={blockError()}
                     />
+                    <If when={canUnstick()}>
+                      <View style={{ gap: space[4] }}>
+                        <View
+                          testID="next-modal-start-despite-block"
+                          role="button"
+                          accessibilityLabel={uiText("dontWaitStartNow")}
+                          onPress={() => void clearCancelledWaits()}
+                          hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          style={{
+                            ...row,
+                            alignSelf: "flex-start",
+                            paddingVertical: space[4],
+                            paddingHorizontal: space[8],
+                            borderRadius: radius.md,
+                            backgroundColor: c().canvas,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <NextText variant="caption" weight={weight.medium}>
+                            {uiText("dontWaitStartNow")}
+                          </NextText>
+                        </View>
+                        <View
+                          testID="next-modal-replace-wait"
+                          role="button"
+                          accessibilityLabel={uiText("waitForAnotherTask")}
+                          onPress={openReplaceWait}
+                          hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          style={{
+                            ...row,
+                            alignSelf: "flex-start",
+                            paddingVertical: space[4],
+                            paddingHorizontal: space[8],
+                            borderRadius: radius.md,
+                            backgroundColor: c().canvas,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <NextText variant="caption" weight={weight.medium}>
+                            {uiText("waitForAnotherTask")}
+                          </NextText>
+                        </View>
+                        <View
+                          testID="next-modal-cancel-blocked"
+                          role="button"
+                          accessibilityLabel={uiText("cancelThisTask")}
+                          onPress={() => confirmCancel.set(true)}
+                          hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          style={{
+                            ...row,
+                            alignSelf: "flex-start",
+                            paddingVertical: space[4],
+                            paddingHorizontal: space[8],
+                            borderRadius: radius.md,
+                            backgroundColor: c().canvas,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <NextText variant="caption" weight={weight.medium}>
+                            {uiText("cancelThisTask")}
+                          </NextText>
+                        </View>
+                      </View>
+                    </If>
                   </View>
                 </If>
 
@@ -1431,6 +1710,32 @@ export function NextTaskDetailModal(props: {
               }}
               testID="next-modal-delete-confirm"
               confirmTestID="next-modal-delete-confirm-btn"
+            />
+
+            <NextTaskArchiveModal
+              task={item()}
+              open={confirmArchive()}
+              activeTargets={activeArchiveTargets()}
+              busy={false}
+              onClose={() => confirmArchive.set(false)}
+              onConfirm={archiveConfirmed}
+              testID="next-modal-archive-confirm"
+              confirmTestID="next-modal-archive-confirm-btn"
+            />
+
+            <NextTaskCancelModal
+              task={item()}
+              open={confirmCancel()}
+              busy={false}
+              onClose={() => confirmCancel.set(false)}
+              onConfirm={() => {
+                confirmCancel.set(false);
+                void updateStatus("cancelled").then((moved) => {
+                  if (moved) props.onClose();
+                });
+              }}
+              testID="next-modal-cancel-confirm"
+              confirmTestID="next-modal-cancel-confirm-btn"
             />
 
             <NextTaskReturnModal

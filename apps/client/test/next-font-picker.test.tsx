@@ -120,7 +120,8 @@ test("NextFontPicker virtualizes 320+ native nsh-fonts families, filters, select
   );
   const app = await open("./fixtures/next-font-picker-unavailable.tsx", {
     width: 960,
-    height: 820,
+    // The unscrolled fixture includes the desktop transparency row above Fonts.
+    height: 960,
     locale: "zh-CN",
     platform: "windows",
     modules: {

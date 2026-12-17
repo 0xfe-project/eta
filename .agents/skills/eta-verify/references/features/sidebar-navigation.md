@@ -4,6 +4,7 @@ Persistent workspace shell: left rail, utility nav order, groups, `Cmd/Ctrl+K` p
 
 ## Sub-features
 
+- `desktop-window-bar` integrates window controls with navigation. In both styles, ETA follows the window controls, search and collapse sit at the right edge in that order, and the plus sits beside Groups or Groups & chats. Minimalist keeps its 1px row dividers. macOS uses native controls. Windows and Linux use square controls at the top left.
 - `sidebar-toggle-resize`: hide/show (`Cmd/Ctrl+B`, `Cmd/Ctrl+\`) and drag-resize (`eta.sidebar.width`).
 - `utility-nav-order`: drag-reorder items between `pinned` (`next-nav-pending`, `next-nav-tasks`) and `More` (`next-nav-routines`, `next-nav-plugins`, `next-nav-usage`).
 - `conversation-rows`: Captain and group rows with unread/active badges and empty preview fallback.
@@ -21,6 +22,7 @@ Open desktop/tablet workspace (`width >= 600px`). Press `Cmd/Ctrl+B` or `Cmd/Ctr
 bun run --cwd apps/client test test/captain-context-menu.test.tsx
 bun run --cwd apps/client test test/next-shell-stack2.test.tsx
 bun run --cwd apps/eta test conversation-reset-context
+bun run --cwd apps/client test test/desktop-window.test.tsx
 bun run --cwd apps/client test test/next-shell-parity.test.tsx
 bun run --cwd apps/client test test/next-drag-customization.test.tsx
 ```
@@ -33,6 +35,8 @@ bun run --cwd apps/client test test/next-drag-customization.test.tsx
 
 ## Gotchas
 
-- Width `< 1080px` auto-collapses the Next sidebar; `< 600px` (or iOS/Android) unconditionally falls back to legacy `Workspace`.
+- Colorful auto-collapses the sidebar below 1080px and uses its phone layout below 600px. Both interface styles support phone layouts.
+- Collapse and reopen both Minimalist and Colorful. Check that the chat stays at the same height, the rail contains the expand button beneath the controls, and the sidebar returns to its previous width. While collapsed, use the plus above the groups to open creation and `Cmd/Ctrl+K` to search.
+- Check for a single top-left control cluster when collapsing, reconnecting, opening Settings and resizing. Hover to check the marks. Native window buttons use system hit-testing, so verify minimize, restore, maximize and close on a disposable platform window.
 - Empty conversations show a localized fallback string in `NextSidebar` and must never render blank.
 - Active chat card borders clip if horizontal list padding shrinks; native desktop context menus differ from web and need manual checks.

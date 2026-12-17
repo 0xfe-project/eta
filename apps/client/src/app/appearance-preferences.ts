@@ -45,7 +45,7 @@ export function createAppearancePreferences() {
   const chatRail = signal(false);
   const paletteId = signal<PaletteId>("default");
   const flavor = signal<Flavor>("mocha");
-  const uiVersion = signal<UiVersion>("legacy");
+  const uiVersion = signal<UiVersion>("minimalist");
   const iconVariant = signal<IconVariant>("colorful");
   let iconVariantChanged = false;
   activeIconVariant.set("colorful");
@@ -63,14 +63,21 @@ export function createAppearancePreferences() {
     activeIconVariant.set(next);
     void Storage.setItem(iconVariantKey, next).catch(() => {});
   }
+  // Keep the stored values readable by older clients sharing this profile.
+  let styleChanged = false;
   void Storage.getItem(uiVersionKey)
     .then((stored) => {
-      if (stored === "next" || stored === "legacy") uiVersion.set(stored);
+      if (!styleChanged)
+        uiVersion.set(stored === "next" ? "colorful" : "minimalist");
     })
     .catch(() => {});
   function changeUiVersion(next: UiVersion) {
+    styleChanged = true;
     uiVersion.set(next);
-    void Storage.setItem(uiVersionKey, next).catch(() => {});
+    void Storage.setItem(
+      uiVersionKey,
+      next === "colorful" ? "next" : "legacy",
+    ).catch(() => {});
   }
   void Storage.getItem(paletteKey)
     .then((stored) => {

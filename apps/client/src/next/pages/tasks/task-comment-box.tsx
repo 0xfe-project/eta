@@ -10,6 +10,7 @@ import {
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useCommentRoute } from "../../../shared/comment-route";
+import { isActiveRunStatus } from "../../../shared/task-runs";
 import {
   colors,
   focusRing,
@@ -109,6 +110,16 @@ function NextTaskCommentBody(
       : `${text("nextWakeExecutorHint")} ${props.assigneeName}`;
   };
 
+  /**
+   * Over a parent's box: a task with subtasks does not run itself, so its comment starts no run —
+   * unless a run of its executor is going (one splitting the task), which does read it.
+   */
+  const parentHint = () =>
+    props.task?.subtasks != null &&
+    !props.task.runs.some(
+      (run) => run.agentId === null && isActiveRunStatus(run.status),
+    );
+
   const canSend = () => !input.disabled();
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
@@ -126,6 +137,13 @@ function NextTaskCommentBody(
       <If when={input.tooLong()}>
         <NextText variant="caption" tone="warningInk">
           {uiText("composerTooLong")}
+        </NextText>
+      </If>
+
+      {/* What a comment does where it is not obvious: a parent's comment starts no run */}
+      <If when={parentHint()}>
+        <NextText variant="caption" tone="muted">
+          {uiText("parentCommentHint")}
         </NextText>
       </If>
 

@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import { createAppearancePreferences } from "../src/app/appearance-preferences";
-import { isNextUiActive } from "../src/shared/appearance-types";
+import { isColorfulUiActive } from "../src/shared/appearance-types";
 import {
   acpMachines,
   acpWritable,
@@ -53,65 +53,65 @@ test("filterSettingsGroups filters live by id, translated label, and keywords", 
   expect(all.length).toBe(3);
 });
 
-test("desktop default uiVersion is 'legacy', supports opt-in to 'next' across desktop and narrow desktop (<1200px) windows, while phone stays on legacy UI", () => {
+test("Minimalist is the default and Colorful can be selected on any viewport", () => {
   const prefs = createAppearancePreferences();
-  expect(prefs.uiVersion()).toBe("legacy");
+  expect(prefs.uiVersion()).toBe("minimalist");
 
   expect(
-    isNextUiActive({
+    isColorfulUiActive({
       layout: "desktop",
       os: "web",
       uiVersion: prefs.uiVersion(),
     }),
   ).toBe(false);
   expect(
-    isNextUiActive({
+    isColorfulUiActive({
       layout: "desktop",
       os: "macos",
       uiVersion: prefs.uiVersion(),
     }),
   ).toBe(false);
 
-  prefs.changeUiVersion("next");
-  expect(prefs.uiVersion()).toBe("next");
+  prefs.changeUiVersion("colorful");
+  expect(prefs.uiVersion()).toBe("colorful");
 
   expect(
-    isNextUiActive({
+    isColorfulUiActive({
       layout: "desktop",
       os: "web",
       uiVersion: prefs.uiVersion(),
     }),
   ).toBe(true);
   expect(
-    isNextUiActive({
+    isColorfulUiActive({
       layout: "desktop",
       os: "macos",
       uiVersion: prefs.uiVersion(),
     }),
   ).toBe(true);
   expect(
-    isNextUiActive({
+    isColorfulUiActive({
       layout: "tablet",
       os: "web",
       uiVersion: prefs.uiVersion(),
     }),
   ).toBe(true);
   expect(
-    isNextUiActive({
+    isColorfulUiActive({
       layout: "phone",
       os: "web",
       uiVersion: prefs.uiVersion(),
     }),
   ).toBe(true);
   expect(
-    isNextUiActive({
+    isColorfulUiActive({
       layout: "desktop",
       os: "ios",
       uiVersion: prefs.uiVersion(),
     }),
   ).toBe(true);
   expect(
-    isNextUiActive({
+    isColorfulUiActive({
       layout: "desktop",
       os: "android",
       uiVersion: prefs.uiVersion(),

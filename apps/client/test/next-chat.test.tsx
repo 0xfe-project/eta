@@ -67,8 +67,8 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   await app.press("label:Close");
   await app.waitFor("id:next-process-modal", { state: "gone" });
 
-  // 3. Recipient selector bar works (no Everyone toggle)
-  expect(app.texts()).not.toContain("所有人");
+  // 3. Recipient selector bar works (Everyone chip present via parity addition, never default)
+  expect(app.accessibility("id:next-recipient-everyone")?.selected).toBe(false);
   await app.press("id:next-recipient-neon");
   await app.press("id:next-recipient-neon");
 

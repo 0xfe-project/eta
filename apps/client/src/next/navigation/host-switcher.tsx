@@ -7,6 +7,7 @@ import {
   toHostAddress,
   useSavedHosts,
 } from "../../app/saved-hosts";
+import { floatingMaterial } from "../../desktop/material";
 import { localizedText, uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
@@ -70,6 +71,7 @@ export function NextHostSwitcher(props: {
       onOpenChange={open.set}
       popupStyle={{
         width: menuWidth,
+        ...floatingMaterial(el().popover, c().ink),
         borderRadius: radius.lg,
         padding: space[4],
         gap: space[2],

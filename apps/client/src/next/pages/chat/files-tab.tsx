@@ -14,7 +14,7 @@ import {
 import { useTransport } from "../../../api/transport";
 import { useText } from "../../../i18n";
 import { problemText } from "../../../services/problem-text";
-import { fileIconUrl } from "../../../shared/file-format";
+import { fileIconUrl, parentDirectory } from "../../../shared/file-format";
 import {
   colors,
   focusRing,
@@ -138,6 +138,53 @@ export function NextFilesTab(props: {
     expanded.set({});
   }
 
+  // Where the user is looking: the previewed file's folder, else the deepest expanded folder.
+  const currentPath = computed(() => {
+    const file = previewFile();
+    if (file) return parentDirectory(file.path);
+    let deepest = "";
+    let bestDepth = 0;
+    for (const path of Object.keys(untracked(expanded))) {
+      const depth = path.split("/").length;
+      if (depth > bestDepth) {
+        bestDepth = depth;
+        deepest = path;
+      }
+    }
+    return deepest;
+  });
+  const currentFolderName = computed(() => {
+    const path = currentPath();
+    if (!path) return "";
+    return path.split("/").pop() ?? path;
+  });
+
+  function openDirectory(path: string) {
+    previewFile.set(undefined);
+    if (!path) return;
+    expanded.update((prev) => ({ ...prev, [path]: true }));
+    loadSubdirectory(projectId(), path);
+  }
+
+  // Reloads the root and every folder already in the tree; folders never opened stay unopened.
+  function refresh() {
+    const id = projectId();
+    if (!id) return;
+    void rootQuery.refetch();
+    for (const dirPath of Object.keys(untracked(subDirCache))) {
+      void untracked(getClient)
+        .fetchQuery(projectsApi.queries.directory(transport, id, dirPath))
+        .then((res) => {
+          if (projectId() !== id) return;
+          subDirCache.update((prev) => ({
+            ...prev,
+            [dirPath]: sortEntries(res.entries),
+          }));
+        })
+        .catch(() => {});
+    }
+  }
+
   const visibleNodes = computed<VisibleFileNode[]>(() => {
     const cache = dirCache();
     const exp = expanded();
@@ -245,6 +292,27 @@ export function NextFilesTab(props: {
               </View>
 
               <View
+                testID="next-files-refresh"
+                role="button"
+                accessibilityLabel={text("filesRefresh")}
+                onPress={refresh}
+                hoverStyle={{ backgroundColor: el().cardHover }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  width: control.md,
+                  height: control.md,
+                  borderRadius: radius.lg,
+                  ...el().cardStyle,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                  cursor: "pointer",
+                }}
+              >
+                <KubaiIcon name="refresh" sm />
+              </View>
+
+              <View
                 testID="next-files-collapse-all"
                 role="button"
                 accessibilityLabel={text("nextCollapseAll")}
@@ -265,6 +333,47 @@ export function NextFilesTab(props: {
                 <KubaiIcon name="folder" sm />
               </View>
             </View>
+
+            <If when={currentPath()}>
+              <View
+                testID="next-files-crumbs"
+                style={{
+                  ...row,
+                  gap: space[4],
+                  paddingHorizontal: space[4],
+                  minWidth: 0,
+                  alignItems: "center",
+                }}
+              >
+                <View
+                  testID="next-files-up"
+                  role="button"
+                  accessibilityLabel={text("back")}
+                  onPress={() => openDirectory(parentDirectory(currentPath()))}
+                  hoverStyle={{ backgroundColor: el().cardHover }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    width: control.sm,
+                    height: control.sm,
+                    borderRadius: radius.md,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                    cursor: "pointer",
+                  }}
+                >
+                  <KubaiIcon name="back" sm />
+                </View>
+                <NextText
+                  variant="caption"
+                  tone="ink"
+                  lines={1}
+                  style={{ flex: 1, minWidth: 0 }}
+                >
+                  {currentFolderName()}
+                </NextText>
+              </View>
+            </If>
 
             <If
               when={visibleNodes().length > 0}

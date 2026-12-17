@@ -68,7 +68,7 @@ function resolvedMode(theme: Theme): "light" | "dark" {
   return colorScheme();
 }
 
-/** Mini window preview illustrating the Colorful (Next) interface aesthetic. */
+/** Mini window preview illustrating the Colorful interface aesthetic. */
 function ColorfulPreview(props: { mode: "light" | "dark" }) {
   const p = () => palette(props.mode);
   const shadowSet = () =>
@@ -279,7 +279,7 @@ function ColorfulPreview(props: { mode: "light" | "dark" }) {
   );
 }
 
-/** Mini window preview illustrating the Minimalist (Legacy) flat Swiss-grid aesthetic. */
+/** Mini window preview illustrating the Minimalist flat Swiss-grid aesthetic. */
 function MinimalistPreview(props: { mode: "light" | "dark" }) {
   const p = () => palette(props.mode);
 
@@ -456,7 +456,7 @@ function StyleCard(props: {
         cursor: "pointer",
       }}
     >
-      {props.version === "next" ? (
+      {props.version === "colorful" ? (
         <ColorfulPreview mode={props.previewMode} />
       ) : (
         <MinimalistPreview mode={props.previewMode} />
@@ -520,24 +520,24 @@ export function AppearanceStep(props: {
         }}
       >
         <StyleCard
-          version="next"
-          title={text("uiVersionNext")}
+          version="colorful"
+          title={text("uiVersionColorful")}
           description={uiText("colorfulStyleDesc")}
-          selected={props.uiVersion === "next"}
+          selected={props.uiVersion === "colorful"}
           previewMode={mode()}
-          onSelect={() => props.onUiVersion("next")}
+          onSelect={() => props.onUiVersion("colorful")}
         />
         <StyleCard
-          version="legacy"
-          title={text("uiVersionLegacy")}
+          version="minimalist"
+          title={text("uiVersionMinimalist")}
           description={uiText("minimalistStyleDesc")}
-          selected={props.uiVersion === "legacy"}
+          selected={props.uiVersion === "minimalist"}
           previewMode={colorScheme()}
-          onSelect={() => props.onUiVersion("legacy")}
+          onSelect={() => props.onUiVersion("minimalist")}
         />
       </View>
 
-      <If when={props.uiVersion === "next"}>
+      <If when={props.uiVersion === "colorful"}>
         <View
           testID="onboarding-color-mode-section"
           style={{

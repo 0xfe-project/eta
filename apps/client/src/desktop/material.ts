@@ -1,0 +1,61 @@
+import type { ViewStyle } from "nsh";
+import { platform, signal, Storage } from "nsh";
+import { isAvailable } from "nsh/desktop";
+import { border, shadow } from "../shared/tokens";
+
+export const desktopWindow =
+  isAvailable && ["macos", "windows", "linux"].includes(platform.os);
+
+// Window attributes must be set before the first frame. A solid fill lets the
+// user turn off transparency without recreating the window or its workspace.
+export function windowMaterial(os: string) {
+  return {
+    transparent: os === "linux",
+    backdrop:
+      os === "windows" ? "popover" : os === "macos" ? "sidebar" : "none",
+  } as const;
+}
+
+const key = "eta.appearance.windowTransparency";
+export const transparentNavigation = signal(
+  desktopWindow && platform.os !== "linux",
+);
+let changed = false;
+
+export function loadWindowMaterial() {
+  void Storage.getItem(key)
+    .then((value) => {
+      if (!changed && (value === "true" || value === "false")) {
+        transparentNavigation.set(value === "true");
+      }
+    })
+    .catch(() => {});
+}
+
+export function setWindowTransparency(enabled: boolean) {
+  changed = true;
+  transparentNavigation.set(enabled);
+  void Storage.setItem(key, String(enabled)).catch(() => {});
+}
+
+function tint(color: string, alpha: string) {
+  return /^#[\da-f]{6}$/i.test(color) ? `${color}${alpha}` : color;
+}
+
+export function navigationFill(color: string) {
+  return transparentNavigation()
+    ? tint(color, platform.os === "linux" ? "e6" : "d6")
+    : color;
+}
+
+/** A denser tint than the sidebar keeps text legible over other content. */
+export function floatingMaterial(surface: string, ink: string): ViewStyle {
+  if (!desktopWindow || !transparentNavigation()) return {};
+  return {
+    backgroundColor: tint(surface, "f2"),
+    borderWidth: border.hair,
+    borderColor: tint(ink, "22"),
+    backdropFilter: platform.os === "linux" ? undefined : "blur(12px)",
+    boxShadow: [shadow.float],
+  };
+}
