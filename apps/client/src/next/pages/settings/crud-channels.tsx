@@ -396,27 +396,6 @@ export function ChannelsSection() {
               <SetRow
                 testID={`next-channel-row-${ch().id}`}
                 divider={idx() > 0}
-                leading={
-                  <If
-                    when={PLATFORM_LOGO_SOURCES[ch().platform]}
-                    else={
-                      <KubaiIcon name="chat" size={avatar.md} tone="muted" />
-                    }
-                  >
-                    {(src) => (
-                      <Image
-                        testID={`next-settings-channel-logo-${ch().platform}`}
-                        src={src()}
-                        fadeDuration={0}
-                        style={{
-                          width: avatar.md,
-                          height: avatar.md,
-                          flexShrink: 0,
-                        }}
-                      />
-                    )}
-                  </If>
-                }
                 trailing={
                   <View style={{ ...row, gap: space[8] }}>
                     <SetToggle
@@ -447,19 +426,53 @@ export function ChannelsSection() {
               >
                 <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
                   <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
-                    <NextText
-                      variant="body"
-                      weight={weight.medium}
-                      style={{ maxWidth: "100%", paddingRight: space[4] }}
-                    >
-                      {ch().name}
-                    </NextText>
+                    <View style={{ ...row, gap: space[8], maxWidth: "100%" }}>
+                      <If
+                        when={PLATFORM_LOGO_SOURCES[ch().platform]}
+                        else={
+                          <KubaiIcon
+                            name="chat"
+                            size={avatar.md}
+                            tone="muted"
+                          />
+                        }
+                      >
+                        {(src) => (
+                          <Image
+                            testID={`next-settings-channel-logo-${ch().platform}`}
+                            src={src()}
+                            fadeDuration={0}
+                            style={{
+                              width: avatar.md,
+                              height: avatar.md,
+                              flexShrink: 0,
+                            }}
+                          />
+                        )}
+                      </If>
+                      <NextText
+                        variant="body"
+                        weight={weight.medium}
+                        style={{
+                          flexShrink: 1,
+                          minWidth: 0,
+                          paddingRight: space[4],
+                        }}
+                      >
+                        {ch().name}
+                      </NextText>
+                    </View>
                     <SetPill
                       label={uiText(statusLabel[ch().status])}
                       tone={statusTone(ch().status)}
                     />
                   </View>
-                  <NextText variant="small" tone="muted" lines={2}>
+                  <NextText
+                    variant="small"
+                    tone="muted"
+                    lines={2}
+                    style={{ paddingLeft: avatar.md + space[8] }}
+                  >
                     {(() => {
                       const target = ch().target;
                       const targetName =
