@@ -7,6 +7,7 @@ import type {
 import type {
   Bounds,
   ContextMenuEvent,
+  Edges,
   GestureResponderEvent,
   PanResponderGestureState,
   Point,
@@ -330,6 +331,7 @@ export function NextRightSidebar(props: {
   /** Captain's own conversation, not a group that merely lists Captain. */
   captain?: boolean;
   drawer?: boolean;
+  insets?: () => Edges;
   onCloseDrawer?: () => void;
   conversationId: string;
   conversationName: string;
@@ -350,6 +352,9 @@ export function NextRightSidebar(props: {
   const c = colors();
   const text = useText();
   const el = () => nextElevation(c());
+  const topInset = () => props.insets?.().top ?? 0;
+  const rightInset = () => props.insets?.().right ?? 0;
+  const bottomInset = () => props.insets?.().bottom ?? 0;
   const dragState = signal<RightTabDragState | null>(null);
   const webMenu = signal<{
     at: Point;
@@ -473,6 +478,8 @@ export function NextRightSidebar(props: {
         backgroundColor: el().recessed,
         borderLeftWidth: !props.drawer && el().isDark ? border.hair : 0,
         borderColor: el().railBorder,
+        paddingTop: topInset(),
+        paddingRight: rightInset(),
       }}
     >
       <View style={{ ...grow, overflow: "hidden" }}>
@@ -622,7 +629,7 @@ export function NextRightSidebar(props: {
             minWidth: 0,
             paddingTop: space[2],
             paddingHorizontal: space[12],
-            paddingBottom: space[12],
+            paddingBottom: space[12] + bottomInset(),
             gap: space[8],
           }}
         >
@@ -668,12 +675,14 @@ export function NextRightSidebar(props: {
         </NextScroll>
 
         <If when={dockedTaskOpen()}>
-          <NextTasksTab
-            tasks={props.tasks}
-            dockedTaskId={props.dockedTaskId}
-            onSelectTask={props.onSelectTask}
-            onCreateTask={props.onCreateTask}
-          />
+          <View style={{ ...grow, minHeight: 0, paddingBottom: bottomInset() }}>
+            <NextTasksTab
+              tasks={props.tasks}
+              dockedTaskId={props.dockedTaskId}
+              onSelectTask={props.onSelectTask}
+              onCreateTask={props.onCreateTask}
+            />
+          </View>
         </If>
 
         <If when={props.tab === "terminal"}>
@@ -682,7 +691,7 @@ export function NextRightSidebar(props: {
               ...grow,
               paddingTop: space[2],
               paddingHorizontal: space[12],
-              paddingBottom: space[12],
+              paddingBottom: space[12] + bottomInset(),
             }}
           >
             <NextTerminalTab project={props.project} />
