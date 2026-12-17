@@ -17,6 +17,7 @@ import {
 } from "../src/routines/eta-events-triggers";
 import { FileWatchTriggerProvider } from "../src/routines/file-watch-triggers";
 import { RssTriggerProvider } from "../src/routines/rss-triggers";
+import { WatchTriggerProvider } from "../src/routines/watch-triggers";
 import { WebMonitorTriggerProvider } from "../src/routines/web-monitor-triggers";
 import { WebhookTriggerProvider } from "../src/routines/webhook-triggers";
 import { SettingStore } from "../src/settings/store";
@@ -68,6 +69,22 @@ async function builtInCatalog(): Promise<TriggerCatalogItem[]> {
       },
       warn,
     }),
+    new WatchTriggerProvider({
+      settings: makeMemorySettings(),
+      board: {
+        listTasks: () => [],
+        getTask: () => null,
+      },
+      probe: async () => ({
+        adapter: "http",
+        ok: true,
+        truncated: false,
+        elapsedMs: 1,
+        data: null,
+      }),
+      timer: false,
+      warn,
+    }),
   ];
   const items: TriggerCatalogItem[] = [];
   try {
@@ -83,7 +100,14 @@ describe("built-in trigger catalog Chinese text", () => {
   it("has an entry for every provider, source, trigger and config field", async () => {
     const items = await builtInCatalog();
     expect(new Set(items.map((item) => item.provider))).toEqual(
-      new Set(["webhook", "web-monitor", "file-watch", "rss", "eta-events"]),
+      new Set([
+        "webhook",
+        "web-monitor",
+        "file-watch",
+        "rss",
+        "eta-events",
+        "watch",
+      ]),
     );
     for (const item of items) {
       const where = `${item.provider}/${item.source}/${item.trigger}`;

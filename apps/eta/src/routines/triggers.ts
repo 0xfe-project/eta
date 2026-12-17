@@ -78,11 +78,17 @@ export interface TriggerProvider {
     query?: string;
     refresh?: boolean;
   }) => Promise<TriggerCatalogItem[]>;
+  validate?: (input: {
+    trigger: RoutineTrigger;
+    routineId?: string | undefined;
+    enabled: boolean;
+  }) => Promise<void> | void;
   provision: (input: {
     routineId: string;
     trigger: RoutineTrigger;
     enabled: boolean;
     existingInstanceId: string | null;
+    prevalidated?: boolean | undefined;
   }) => Promise<TriggerProvisionResult>;
   setEnabled: (instanceId: string, enabled: boolean) => Promise<void>;
   deleteInstance: (instanceId: string) => Promise<void>;
@@ -358,12 +364,27 @@ export class TriggerHub {
 
   /* --------------------------------------------------------- routine sync */
 
-  async onCreated(routineId: string): Promise<void> {
+  /** Runs provider-specific pre-save/pre-enable validation when supported by the provider. */
+  async validateTrigger(input: {
+    trigger: RoutineTrigger;
+    routineId?: string | undefined;
+    enabled: boolean;
+  }): Promise<void> {
+    const provider = this.#providers.get(input.trigger.provider);
+    if (provider?.validate !== undefined) {
+      await provider.validate(input);
+    }
+  }
+
+  async onCreated(
+    routineId: string,
+    options?: { prevalidated?: boolean },
+  ): Promise<void> {
     await this.#withSyncLock(routineId, async () => {
       const routine = this.#store.get(routineId);
       const trigger = this.#store.trigger(routineId);
       if (routine === undefined || trigger === undefined) return;
-      await this.#syncRoutine(routine.id, routine.enabled, trigger);
+      await this.#syncRoutine(routine.id, routine.enabled, trigger, options);
     });
   }
 
@@ -373,6 +394,7 @@ export class TriggerHub {
     triggerPatch: RoutineTrigger | null | undefined;
     enabledBefore: boolean;
     enabledAfter: boolean;
+    prevalidated?: boolean;
   }): Promise<void> {
     await this.#withSyncLock(input.routineId, async () => {
       const prev = input.previousTrigger;
@@ -418,6 +440,9 @@ export class TriggerHub {
       if (needSync) {
         await this.#syncRoutine(input.routineId, input.enabledAfter, current, {
           forceProvision: input.triggerPatch !== undefined,
+          ...(input.prevalidated === undefined
+            ? {}
+            : { prevalidated: input.prevalidated }),
         });
       }
       if (input.enabledAfter) this.drainSoon(input.routineId, 0);
@@ -504,7 +529,7 @@ export class TriggerHub {
     routineId: string,
     enabled: boolean,
     record: RoutineTriggerRecord,
-    options?: { forceProvision?: boolean },
+    options?: { forceProvision?: boolean; prevalidated?: boolean | undefined },
   ): Promise<void> {
     const provider = this.#providers.get(record.provider);
     if (provider === undefined) {
@@ -559,6 +584,7 @@ export class TriggerHub {
             trigger,
             enabled: true,
             existingInstanceId: record.instanceId,
+            ...(options?.prevalidated ? { prevalidated: true } : {}),
           });
           this.#applyProvisioned(routineId, result);
         }
@@ -568,6 +594,7 @@ export class TriggerHub {
           trigger,
           enabled: true,
           existingInstanceId: record.instanceId,
+          ...(options?.prevalidated ? { prevalidated: true } : {}),
         });
         this.#applyProvisioned(routineId, result);
       }

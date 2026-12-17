@@ -10,14 +10,21 @@
  *   and parks + wakes across a host restart.
  */
 import type { Server } from "node:http";
+import type { WatchBoardAdapter } from "../src/tasks/watch-realm";
 import type { WatchProbe } from "../src/tasks/watch-tree";
 import type { Request } from "./support/models";
 import { createServer } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
+import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
+import { TaskStore } from "../src/tasks/store";
 import {
+  createWatchBoardAdapter,
   dryRunEsmWatch,
+  dryRunRoutineWatch,
+  runRoutineWatchRealm,
   runWatchRealm,
   validateEsmWatchMachine,
+  validateWatchScript,
   WATCH_REALM_ASYNC_TIMEOUT_MS,
   WATCH_REALM_MAX_CALLS,
   WATCH_REALM_SYNC_TIMEOUT_MS,
@@ -401,6 +408,268 @@ describe("watchRealm isolation, timeouts, quota and vars", () => {
     expect(bigVars.ok).toBe(false);
     if (!bigVars.ok) {
       expect(bigVars.errors[0]!.code).toBe("vars_too_large");
+    }
+  });
+
+  it('exposes read-only board adapter on "eta:watch" and never exports eta', async () => {
+    const db = openDatabase(":memory:");
+    applyMigrations(db, loadMigrations());
+    const store = new TaskStore(db);
+    const now = Date.parse("2026-12-17T00:00:00Z");
+
+    const t1 = store.create({
+      title: "Review PR #1500",
+      description:
+        "Token ghp_secret1234567890abcdef and PR https://github.com/0xfe-project/eta/pull/1500",
+      status: "in_review",
+    });
+    store.record(
+      t1.id,
+      "comment",
+      { kind: "agent", agentId: "a1" },
+      { body: "First comment" },
+    );
+    store.record(
+      t1.id,
+      "comment",
+      { kind: "agent", agentId: "a1" },
+      {
+        body: "Final summary: check https://github.com/0xfe-project/eta/pull/1501",
+      },
+    );
+
+    const t2 = store.create({
+      title: "Archived review task",
+      description: "https://github.com/0xfe-project/eta/pull/1502",
+      status: "in_review",
+    });
+    store.archive(t2.id, "user", { kind: "user", agentId: null }, {});
+
+    const t3 = store.create({
+      title: "Long done task",
+      description: `${"x".repeat(4_500)}\nhttps://github.com/0xfe-project/eta/pull/1503`,
+      status: "done",
+    });
+
+    db.query("UPDATE task SET updated_at = ? WHERE id = ?").run(
+      now - 3 * 86_400_000,
+      t1.id,
+    );
+    db.query("UPDATE task SET updated_at = ? WHERE id = ?").run(
+      now - 4 * 86_400_000,
+      t2.id,
+    );
+    db.query("UPDATE task SET updated_at = ? WHERE id = ?").run(
+      now - 60_000,
+      t3.id,
+    );
+
+    const board = createWatchBoardAdapter(store);
+
+    const inspectRes = await dryRunRoutineWatch(
+      {
+        script: `
+          import * as watchMod from "eta:watch";
+          const { board } = watchMod;
+          export default async function check({ now }) {
+            const keys = Object.keys(watchMod).sort();
+            const hasEta = "eta" in watchMod || watchMod.eta !== undefined;
+            const inReview = await board.listTasks({ status: "in_review" });
+            const archivedOnly = await board.listTasks({ archived: true });
+            const byNum = await board.getTask(${t3.number});
+            const missing = await board.getTask(99999);
+            let mutateThrew = false;
+            try {
+              inReview[0].title = "hacked";
+            } catch {
+              mutateThrew = true;
+            }
+            let arrayMutateThrew = false;
+            try {
+              inReview[0].prUrls.push("https://evil.example/pull/1");
+            } catch {
+              arrayMutateThrew = true;
+            }
+            return {
+              trigger: true,
+              payload: {
+                keys,
+                hasEta,
+                inReview,
+                archivedCount: archivedOnly.length,
+                archivedFlag: archivedOnly[0].archived,
+                byNumPrUrls: byNum.prUrls,
+                byNumHasUrlInText: byNum.text.includes("https://github.com/0xfe-project/eta/pull/1503"),
+                missing,
+                mutateThrew,
+                arrayMutateThrew,
+                now,
+              },
+            };
+          }
+        `,
+      },
+      okHttpProbe(),
+      { board, now },
+    );
+
+    expect(inspectRes.ok).toBe(true);
+    if (!inspectRes.ok) return;
+    const payload = inspectRes.payload as {
+      keys: string[];
+      hasEta: boolean;
+      inReview: Array<{
+        id: string;
+        number: number;
+        title: string;
+        status: string;
+        description: string;
+        lastSummary: string | null;
+        prUrls: string[];
+        text: string;
+        archived: boolean;
+      }>;
+      archivedCount: number;
+      archivedFlag: boolean;
+      byNumPrUrls: string[];
+      byNumHasUrlInText: boolean;
+      missing: null;
+      mutateThrew: boolean;
+      arrayMutateThrew: boolean;
+      now: number;
+    };
+    expect(payload.keys).toEqual(["board", "ctx", "github", "http"]);
+    expect(payload.hasEta).toBe(false);
+    expect(payload.inReview).toHaveLength(1);
+    expect(payload.inReview[0]!).toMatchObject({
+      id: t1.id,
+      number: t1.number,
+      title: "Review PR #1500",
+      status: "in_review",
+      lastSummary:
+        "Final summary: check https://github.com/0xfe-project/eta/pull/1501",
+      prUrls: [
+        "https://github.com/0xfe-project/eta/pull/1500",
+        "https://github.com/0xfe-project/eta/pull/1501",
+      ],
+      archived: false,
+    });
+    expect(payload.inReview[0]!.description).not.toContain(
+      "ghp_secret1234567890abcdef",
+    );
+    expect(payload.inReview[0]!.description).toContain("[redacted]");
+    expect(payload.archivedCount).toBe(1);
+    expect(payload.archivedFlag).toBe(true);
+    expect(payload.byNumPrUrls).toEqual([
+      "https://github.com/0xfe-project/eta/pull/1503",
+    ]);
+    expect(payload.byNumHasUrlInText).toBe(true);
+    expect(payload.missing).toBeNull();
+    expect(payload.mutateThrew).toBe(true);
+    expect(payload.arrayMutateThrew).toBe(true);
+    expect(payload.now).toBe(now);
+
+    // board calls count toward WATCH_REALM_MAX_CALLS (6th call is blocked).
+    const quotaRes = await dryRunRoutineWatch(
+      {
+        script: `
+          import { board } from "eta:watch";
+          export async function check() {
+            for (let i = 0; i < 6; i++) {
+              await board.listTasks({ limit: 1 });
+            }
+            return { trigger: false };
+          }
+        `,
+      },
+      okHttpProbe(),
+      { board },
+    );
+    expect(quotaRes.ok).toBe(false);
+    if (!quotaRes.ok) {
+      expect(quotaRes.errors[0]!.message).toContain("quota exceeded");
+      expect(quotaRes.effects?.filter((e) => e.status === "ok")).toHaveLength(
+        5,
+      );
+      expect(
+        quotaRes.effects?.filter((e) => e.status === "blocked"),
+      ).toHaveLength(1);
+    }
+
+    // Hanging board adapter is killed at asyncTimeoutMs.
+    const hangingBoard: WatchBoardAdapter = {
+      listTasks: () => new Promise(() => {}),
+      getTask: () => null,
+    };
+    const timeoutRes = await runRoutineWatchRealm(
+      `import { board } from "eta:watch";
+       export default async function check() {
+         await board.listTasks();
+         return { trigger: false };
+       }`,
+      {},
+      okHttpProbe(),
+      { board: hangingBoard, syncTimeoutMs: 500, asyncTimeoutMs: 100 },
+    );
+    expect(timeoutRes.ok).toBe(false);
+    if (!timeoutRes.ok) {
+      expect(timeoutRes.code).toBe("timeout");
+      expect(timeoutRes.timedOut).toBe(true);
+    }
+
+    db.close();
+  });
+
+  it("validates routine watch script imports, syntax, named exports, and vars cap", async () => {
+    expect(
+      validateWatchScript(
+        'import fs from "node:fs"; export default () => ({ trigger: false });',
+      ),
+    ).toMatchObject({ ok: false, code: "forbidden_import" });
+    expect(
+      validateWatchScript("export default async function ( { return {};"),
+    ).toMatchObject({ ok: false, code: "syntax" });
+    expect(
+      validateWatchScript(
+        'import { board } from "eta:watch"; export async function check() { return { trigger: false }; }',
+      ),
+    ).toMatchObject({ ok: true });
+
+    const namedDry = await dryRunRoutineWatch(
+      {
+        script: `
+          export async function check({ vars }) {
+            return { trigger: false, vars: { count: (vars.count ?? 0) + 1 } };
+          }
+        `,
+        vars: { count: 2 },
+      },
+      okHttpProbe(),
+    );
+    expect(namedDry).toMatchObject({
+      ok: true,
+      trigger: false,
+      vars: { count: 3 },
+    });
+
+    const badReturn = await dryRunRoutineWatch(
+      { script: `export default async () => ({ trigger: "yes" });` },
+      okHttpProbe(),
+    );
+    expect(badReturn.ok).toBe(false);
+    if (!badReturn.ok) {
+      expect(badReturn.errors[0]!.code).toBe("invalid_return");
+    }
+
+    const oversizedVars = await dryRunRoutineWatch(
+      {
+        script: `export default async () => ({ trigger: false, vars: { pad: "x".repeat(17 * 1024) } });`,
+      },
+      okHttpProbe(),
+    );
+    expect(oversizedVars.ok).toBe(false);
+    if (!oversizedVars.ok) {
+      expect(oversizedVars.errors[0]!.code).toBe("vars_too_large");
     }
   });
 });

@@ -27,7 +27,7 @@ import type { EventCheck } from "./watch-event";
  * `ingestExternalEvent` is the door a future push (a webhook through the trigger hub) comes in by:
  * it does not decide anything itself, it only makes the watches the event concerns due now.
  */
-import type { EsmWatchMachine } from "./watch-realm";
+import type { EsmWatchMachine, WatchBoardAdapter } from "./watch-realm";
 import type {
   TaskWatchEnd,
   TaskWatchRecord,
@@ -82,6 +82,7 @@ export type ExternalEvent =
 export interface WatchSchedulerDeps {
   store: TaskWatchStore;
   probe: WatchSchedulerProbe;
+  board?: WatchBoardAdapter | undefined;
   /** A watch ended by a check; called once for each, after its row says so. */
   ended: (ending: WatchEnding) => void;
   warn: (message: string) => void;
@@ -339,6 +340,9 @@ export class WatchScheduler {
         {
           now,
           asyncTimeoutMs: this.#deps.probeTimeoutMs,
+          ...(this.#deps.board === undefined
+            ? {}
+            : { board: this.#deps.board }),
         },
       );
       const at = this.#now();
