@@ -18,10 +18,14 @@ import type { ConversationRecord, ConversationStore } from "./store";
 import type { ConversationTargets } from "./targets";
 import type { HistoryAnchor, Timeline } from "./timeline";
 import type { MemberPending } from "./views";
-import { checkExternalAgentProject } from "../agents/bounds";
 import { Args, productPlugin, publish } from "../wire";
-import { createGroup, groupNamed } from "./groups";
-import { announceSteward } from "./steward";
+import {
+  createGroup,
+  groupNamed,
+  inviteGroupMembers,
+  removeGroupMember,
+  setGroupSteward,
+} from "./groups";
 import { summaryOf } from "./views";
 
 export interface ConversationsDeps {
@@ -66,7 +70,7 @@ export function conversationsPlugin(
   deps: ConversationsDeps,
   applied: () => void,
 ) {
-  const { agents, conversations, timeline, engine } = deps;
+  const { conversations, timeline, engine } = deps;
   const views = { conversations, timeline, pending: deps.pending };
 
   const existing = (id: string): ConversationRecord => {
@@ -91,11 +95,6 @@ export function conversationsPlugin(
 
   const summary = (conversation: ConversationRecord): ConversationSummary =>
     summaryOf(views, conversation);
-
-  const agent = (id: string): string => {
-    if (agents.get(id) === undefined) throw new Error(`no such agent: ${id}`);
-    return id;
-  };
 
   return productPlugin(
     "conversations",
@@ -192,22 +191,11 @@ export function conversationsPlugin(
               "conversations.invite takes agentId or agentIds, not both",
             );
           const agentIds = many ?? [args.string("agentId")];
-          if (agentIds.length === 0)
-            throw new Error("conversations.invite needs agentIds");
-          // Which one is missing is the error: `no such agent: <id>`.
-          const project = deps.projects.get(conversation.projectId);
-          for (const id of agentIds) {
-            agent(id);
-            if (project !== undefined)
-              checkExternalAgentProject(
-                agents.get(id)!,
-                project,
-                deps.machines,
-              );
-          }
-          conversations.addParticipants(conversation.id, agentIds);
-          deps.changed([conversation.id]);
-          return { result: { conversation: summary(conversation) } };
+          const updated = inviteGroupMembers(deps, {
+            conversation,
+            agentIds,
+          }).conversation;
+          return { result: { conversation: summary(updated) } };
         }),
 
         wire.handle("conversations", "remove", (call) => {
@@ -216,25 +204,11 @@ export function conversationsPlugin(
             existing(args.string("conversationId")),
           );
           const agentId = args.string("agentId");
-          // What the member was answering stops with it; its session stays, as a record.
-          engine.stopMember(conversation.id, agentId);
-          // A steward that leaves takes the role with it: the group has none until someone is
-          // made one, and nobody is pulled back in for a message that names nobody.
-          if (
-            conversations.removeParticipant(conversation.id, agentId) &&
-            conversation.stewardId === agentId
-          )
-            announceSteward(
-              { agents, timeline },
-              conversation.id,
-              agentId,
-              null,
-              "left",
-            );
-          deps.changed([conversation.id]);
-          return {
-            result: { conversation: summary(existing(conversation.id)) },
-          };
+          const updated = removeGroupMember(deps, {
+            conversation,
+            agentId,
+          }).conversation;
+          return { result: { conversation: summary(updated) } };
         }),
 
         wire.handle("conversations", "setSteward", (call) => {
@@ -244,21 +218,7 @@ export function conversationsPlugin(
           if (agentId === undefined)
             throw new Error("conversations.setSteward needs agentId (or null)");
           // A steward is one of the members, or there is none: nobody is added for it.
-          if (
-            agentId !== null &&
-            !conversations
-              .participants(conversation.id)
-              .some((member) => member.agentId === agent(agentId))
-          )
-            throw new Error(`${agentId} is not a member of this conversation`);
-          const changed = conversations.setSteward(conversation.id, agentId)!;
-          announceSteward(
-            { agents, timeline },
-            conversation.id,
-            conversation.stewardId,
-            changed.stewardId,
-          );
-          deps.changed([conversation.id]);
+          const changed = setGroupSteward(deps, { conversation, agentId });
           return { result: { conversation: summary(changed) } };
         }),
 

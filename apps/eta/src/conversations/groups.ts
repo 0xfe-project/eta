@@ -9,8 +9,11 @@
 import type { AgentStore } from "../agents/store";
 import type { MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
+import type { Engine } from "./engine";
 import type { ConversationRecord, ConversationStore } from "./store";
+import type { Timeline } from "./timeline";
 import { checkExternalAgentProject } from "../agents/bounds";
+import { announceSteward } from "./steward";
 import { defaultGroupName } from "./views";
 
 export interface GroupDeps {
@@ -83,4 +86,103 @@ export function groupNamed(
         !conversation.archived &&
         conversation.name.trim() === wanted,
     );
+}
+
+/** Add one or more existing agents to a conversation, checking external-agent machine bounds. */
+export function inviteGroupMembers(
+  deps: {
+    agents: AgentStore;
+    machines: MachineStore;
+    projects: ProjectStore;
+    conversations: ConversationStore;
+    changed: (conversationIds?: readonly string[]) => void;
+  },
+  input: {
+    conversation: ConversationRecord;
+    agentIds: readonly string[];
+  },
+): { added: number; conversation: ConversationRecord } {
+  const { agents, machines, projects, conversations, changed } = deps;
+  const { conversation, agentIds } = input;
+  if (agentIds.length === 0)
+    throw new Error("conversations.invite needs agentIds");
+  const project = projects.get(conversation.projectId);
+  for (const id of agentIds) {
+    const found = agents.get(id);
+    if (found === undefined) throw new Error(`no such agent: ${id}`);
+    if (project !== undefined)
+      checkExternalAgentProject(found, project, machines);
+  }
+  const added = conversations.addParticipants(conversation.id, agentIds);
+  changed([conversation.id]);
+  return { added, conversation: conversations.get(conversation.id)! };
+}
+
+/** Remove an agent from a conversation, stopping its active turn and clearing steward if it left. */
+export function removeGroupMember(
+  deps: {
+    agents: AgentStore;
+    conversations: ConversationStore;
+    timeline: Timeline;
+    engine: Pick<Engine, "stopMember">;
+    changed: (conversationIds?: readonly string[]) => void;
+  },
+  input: {
+    conversation: ConversationRecord;
+    agentId: string;
+  },
+): { removed: boolean; conversation: ConversationRecord } {
+  const { agents, conversations, timeline, engine, changed } = deps;
+  const { conversation, agentId } = input;
+  // What the member was answering stops with it; its session stays, as a record.
+  engine.stopMember(conversation.id, agentId);
+  // A steward that leaves takes the role with it: the group has none until someone is
+  // made one, and nobody is pulled back in for a message that names nobody.
+  const removed = conversations.removeParticipant(conversation.id, agentId);
+  if (removed && conversation.stewardId === agentId)
+    announceSteward(
+      { agents, timeline },
+      conversation.id,
+      agentId,
+      null,
+      "left",
+    );
+  changed([conversation.id]);
+  return { removed, conversation: conversations.get(conversation.id)! };
+}
+
+/** Set or clear a conversation's steward among its current members and announce the change. */
+export function setGroupSteward(
+  deps: {
+    agents: AgentStore;
+    conversations: ConversationStore;
+    timeline: Timeline;
+    changed: (conversationIds?: readonly string[]) => void;
+  },
+  input: {
+    conversation: ConversationRecord;
+    agentId: string | null;
+  },
+): ConversationRecord {
+  const { agents, conversations, timeline, changed } = deps;
+  const { conversation, agentId } = input;
+  if (agentId !== null) {
+    if (agents.get(agentId) === undefined)
+      throw new Error(`no such agent: ${agentId}`);
+    if (
+      !conversations
+        .participants(conversation.id)
+        .some((member) => member.agentId === agentId)
+    )
+      throw new Error(`${agentId} is not a member of this conversation`);
+  }
+  const updated = conversations.setSteward(conversation.id, agentId)!;
+  announceSteward(
+    { agents, timeline },
+    conversation.id,
+    conversation.stewardId,
+    updated.stewardId,
+  );
+  changed([conversation.id]);
+  return updated;
 }
