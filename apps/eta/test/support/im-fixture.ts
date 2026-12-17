@@ -45,6 +45,9 @@ export function imFixture(callback: string, second = false) {
   const phone = ids.whatsapp[1];
   const issuer = "https://api.botframework.com";
   const metadata = "https://login.botframework.com/v1/.well-known/keys";
+  const cards: string[][] = [];
+  const typing: boolean[] = [];
+  const markup: string[] = [];
   const uploads: unknown[] = [];
   const sent: {
     platform: Platform;
@@ -67,6 +70,7 @@ export function imFixture(callback: string, second = false) {
     direct: true,
     bad: false,
     offline: false,
+    rejectRich: false,
   };
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -114,6 +118,10 @@ export function imFixture(callback: string, second = false) {
           endpoint: "wss://wss-open-connection.dingtalk.com/connect",
           ticket: token,
         });
+      if (path.includes("/typing/")) {
+        typing.push(((await req.json()) as { typing: boolean }).typing);
+        return json({});
+      }
       if (path.endsWith("/whoami")) return json({ user_id: self });
       if (path.endsWith("/sync")) {
         since.push(url.searchParams.get("since") ?? "");
@@ -176,6 +184,14 @@ export function imFixture(callback: string, second = false) {
         });
       const body = JSON.parse((await req.text()) || "{}");
       if (
+        body.type === "typing" ||
+        body.typing_indicator ||
+        path.endsWith("/loading/start")
+      ) {
+        typing.push(true);
+        return json({});
+      }
+      if (
         path.endsWith("/oToMessages/batchSend")
           ? req.headers.get("x-acs-dingtalk-access-token") !== token ||
             body.robotCode !== bot
@@ -192,6 +208,10 @@ export function imFixture(callback: string, second = false) {
         return json({ processQueryKey: "sent" });
       }
       if (path.includes("/send/m.room.message/")) {
+        if (body.formatted_body) {
+          if (flags.rejectRich) return json({}, { status: 400 });
+          markup.push(body.formatted_body);
+        }
         sent.push({
           path,
           platform: "matrix",
@@ -202,6 +222,12 @@ export function imFixture(callback: string, second = false) {
         return json({ event_id: "$sent" });
       }
       if (path === "/v2/bot/message/push") {
+        if (body.messages[0].quickReply)
+          cards.push(
+            body.messages[0].quickReply.items.map(
+              (i: { action: { data: string } }) => i.action.data,
+            ),
+          );
         sent.push({
           path,
           platform: "line",
@@ -211,20 +237,34 @@ export function imFixture(callback: string, second = false) {
         return json({ sentMessages: [{ id: "sent" }] });
       }
       if (path.endsWith(`/${number}/messages`)) {
+        if (body.interactive)
+          cards.push(
+            body.interactive.action.buttons.map(
+              (i: { reply: { id: string } }) => i.reply.id,
+            ),
+          );
         sent.push({
           path,
           platform: "whatsapp",
-          text: body.text?.body ?? body.document.caption,
+          text:
+            body.interactive?.body.text ??
+            body.text?.body ??
+            body.document.caption,
           recipient: body.to,
           ref: body.context.message_id,
         });
         return json({ messages: [{ id: "sent" }] });
       }
       if (path.includes("/v3/conversations/")) {
+        const card = body.attachments?.[0]?.content;
+        if (card?.actions)
+          cards.push(
+            card.actions.map((a: { data: { eta: string } }) => a.data.eta),
+          );
         sent.push({
           path,
           platform: "teams",
-          text: body.text,
+          text: card?.body[0].text ?? body.text,
           recipient: path.split("/")[4]!,
           ref: body.replyToId,
         });
@@ -240,6 +280,7 @@ export function imFixture(callback: string, second = false) {
     kind = "ok",
   ) {
     const [account, peer] = ids[platform];
+    const pressed = id.startsWith("press");
     const file = kind === "file";
     const group = kind === "group";
     const wrong = kind === "wrong";
@@ -301,7 +342,8 @@ export function imFixture(callback: string, second = false) {
         events: id
           ? [
               {
-                type: "message",
+                type: pressed ? "postback" : "message",
+                postback: { data: text },
                 mode: "active",
                 timestamp: Date.now(),
                 webhookEventId: id,
@@ -347,7 +389,15 @@ export function imFixture(callback: string, second = false) {
                       id,
                       from,
                       timestamp: String(now - (kind === "expired" ? 86401 : 0)),
-                      type: file ? "document" : "text",
+                      type: pressed
+                        ? "interactive"
+                        : file
+                          ? "document"
+                          : "text",
+                      interactive: {
+                        type: "button_reply",
+                        button_reply: { id: text, title: "red" },
+                      },
                       document: {
                         id: "789",
                         mime_type: "application/pdf",
@@ -403,6 +453,7 @@ export function imFixture(callback: string, second = false) {
       serviceUrl: kind === "url" ? "https://example.org/" : serviceUrl,
       from: { id: own ? `28:${app}` : denied ? "29:other" : peer },
       id,
+      ...(pressed ? { value: { eta: text } } : {}),
       ...(file
         ? {
             attachments: [
@@ -427,6 +478,9 @@ export function imFixture(callback: string, second = false) {
   }
   return {
     server,
+    cards,
+    typing,
+    markup,
     uploads,
     ids,
     token,

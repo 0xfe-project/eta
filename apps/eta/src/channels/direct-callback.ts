@@ -2,6 +2,7 @@ import type { Line } from "@satorijs/adapter-line";
 import type { WebhookBody } from "@satorijs/adapter-whatsapp";
 import type { ChannelSession } from "./adapter";
 import type { DirectInput } from "./direct";
+import type { Reply } from "./direct-inbox";
 import { Buffer } from "node:buffer";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import process from "node:process";
@@ -152,8 +153,32 @@ export const lineEndpoint: Endpoint = async (input, inbox, ctx, fail, port) => {
   // Satori core 4.6 creates user lazily through the selfId setter.
   bot.selfId = account;
   await bot.getLogin();
-  const reply = (sender: string) => ({
+  const reply = (sender: string): Reply => ({
     available: () => true,
+    async typing(active) {
+      if (active)
+        await bot.http.post("/v2/bot/chat/loading/start", {
+          chatId: sender,
+          loadingSeconds: 5,
+        });
+    },
+    async card(text, buttons) {
+      const message = {
+        type: "text" as const,
+        text,
+        quickReply: {
+          items: buttons.map((b) => ({
+            type: "action" as const,
+            action: {
+              type: "postback" as const,
+              label: Array.from(b.label).slice(0, 20).join(""),
+              data: b.data,
+            },
+          })),
+        },
+      };
+      await bot.internal.pushMessage({ to: sender, messages: [message] });
+    },
     async send(text: string) {
       await bot.internal.pushMessage({
         to: sender,
@@ -176,6 +201,15 @@ export const lineEndpoint: Endpoint = async (input, inbox, ctx, fail, port) => {
     const data: Line.WebhookRequestBody = JSON.parse(raw.toString());
     if (data.destination !== account) return forbidden();
     for (const event of data.events) {
+      if (
+        event.type === "postback" &&
+        event.mode === "active" &&
+        event.source.type === "user" &&
+        event.source.userId !== account
+      ) {
+        inbox.press(event.source.userId, event.postback.data);
+        continue;
+      }
       if (
         event.type !== "message" ||
         event.mode !== "active" ||
@@ -267,6 +301,43 @@ export const whatsAppEndpoint: Endpoint = async (input, inbox, ctx, fail) => {
     } as const;
     return {
       available: () => Date.now() < route.expires!,
+      async typing(active) {
+        if (active)
+          await bot.internal.http.post(`/${phone}/messages`, {
+            messaging_product: "whatsapp",
+            status: "read",
+            message_id: id,
+            typing_indicator: { type: "text" },
+          });
+      },
+      async card(text, buttons) {
+        if (buttons.length > 3 || text.length > 1024)
+          throw new Error("Use typed answers");
+        await bot.internal.http.post(`/${phone}/messages`, {
+          ...base,
+          type: "interactive",
+          interactive: {
+            type: "button",
+            body: { text },
+            action: {
+              buttons: buttons.map((b) => ({
+                type: "reply",
+                reply: {
+                  id: b.data,
+                  title: Array.from(b.label).slice(0, 20).join(""),
+                },
+              })),
+            },
+          },
+        });
+      },
+      async rich(text) {
+        await bot.internal.sendMessage(phone, {
+          ...base,
+          type: "text",
+          text: { body: text.replace(/\*\*([^*\n]+)\*\*/g, "*$1*") },
+        });
+      },
       async send(text) {
         await bot.internal.sendMessage(phone, {
           ...base,
@@ -348,7 +419,8 @@ export const whatsAppEndpoint: Endpoint = async (input, inbox, ctx, fail) => {
           if (
             (message.type !== "text" &&
               message.type !== "image" &&
-              message.type !== "document") ||
+              message.type !== "document" &&
+              message.type !== "interactive") ||
             "group_id" in message ||
             "group_id" in value ||
             sender === self ||
@@ -358,6 +430,11 @@ export const whatsAppEndpoint: Endpoint = async (input, inbox, ctx, fail) => {
             continue;
           const contact = value.contacts?.find((c) => c.wa_id === sender);
           if (!contact) continue;
+          if (message.type === "interactive") {
+            if (message.interactive.type === "button_reply")
+              inbox.press(sender, message.interactive.button_reply.id);
+            continue;
+          }
           const resource =
             message.type === "document"
               ? message.document

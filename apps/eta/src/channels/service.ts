@@ -140,6 +140,18 @@ const commandsIn = (
       ]),
 ];
 
+// Direct cards carry typed instructions too, so a refused card can fall back to its text.
+function channelPrompt(
+  record: ChannelRecord,
+  prompt: PromptIn,
+  buttons: boolean,
+) {
+  const offered = prompt(record.language, buttons, !buttons);
+  return buttons && record.accountId
+    ? { ...offered, text: prompt(record.language, false, true).text }
+    : offered;
+}
+
 /** The menu entry of a group member: their real name is not translated. */
 const memberEntry = (
   language: ChannelLanguage,
@@ -1118,7 +1130,7 @@ export class ChannelService {
         : [];
     const builtIn = commandsIn(
       record.language,
-      this.#adapter(record.platform).buttons !== false,
+      !record.accountId && this.#adapter(record.platform).buttons !== false,
     );
     const room = Math.max(0, max - builtIn.length);
     return {
@@ -1210,7 +1222,7 @@ export class ChannelService {
           message.chat,
         );
       for (const prompt of prompts) {
-        const said = prompt(record.language, buttons, !buttons);
+        const said = channelPrompt(record, prompt, buttons);
         await this.#say(
           reader,
           session,
@@ -1222,7 +1234,10 @@ export class ChannelService {
       }
       return;
     }
-    if (!buttons && (name === "accept" || name === "discard")) {
+    if (
+      (!buttons || record.accountId) &&
+      (name === "accept" || name === "discard")
+    ) {
       let told: string;
       try {
         told = await this.#options.decisions.decideByCode(
@@ -1244,7 +1259,7 @@ export class ChannelService {
       );
       return;
     }
-    if (!buttons && name === "answer") {
+    if ((!buttons || record.accountId) && name === "answer") {
       let told: string;
       try {
         told = await this.#options.decisions.answerByCode(
@@ -1279,7 +1294,7 @@ export class ChannelService {
           : []),
         phrase(record.language, "commands"),
         ...[
-          ...commandsIn(record.language, buttons),
+          ...commandsIn(record.language, buttons && !record.accountId),
           ...(record.target.kind === "group"
             ? memberCommands(this.#options.members(record.target.id)).map(
                 ({ alias, member }) =>
@@ -1350,7 +1365,7 @@ export class ChannelService {
         continue;
       if (!sameTarget(record.target, target)) continue;
       const buttons = this.#adapter(record.platform).buttons !== false;
-      const said = prompt(record.language, buttons, !buttons);
+      const said = channelPrompt(record, prompt, buttons);
       for (const sender of record.allowedSenders) {
         // A sender the platform cannot reach yet is left out, not a failure.
         const via = record.accountId ? origin : undefined;

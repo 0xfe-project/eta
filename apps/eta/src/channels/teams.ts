@@ -85,6 +85,32 @@ export async function teamsEndpoint(
     }
     return {
       available: () => true,
+      async typing(active) {
+        if (active) await post({ type: "typing" });
+      },
+      card: (text, buttons) =>
+        post({
+          attachments: [
+            {
+              contentType: "application/vnd.microsoft.card.adaptive",
+              content: {
+                type: "AdaptiveCard",
+                version: "1.4",
+                body: [{ type: "TextBlock", text, wrap: true }],
+                actions: buttons.map((b) => ({
+                  type: "Action.Submit",
+                  title: b.label,
+                  data: { eta: b.data },
+                })),
+              },
+            },
+          ],
+        }),
+      rich: (text) =>
+        post({
+          textFormat: "markdown",
+          text: text.replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
+        }),
       send: (text) => post({ textFormat: "plain", text }),
       async file(file, caption) {
         if (!/^image\/(?:png|jpeg|gif)$/.test(file.contentType))
@@ -175,8 +201,14 @@ export async function teamsEndpoint(
       activity.id &&
       activity.from?.role !== "bot" &&
       DIRECT_PLATFORMS.teams.sender.test(sender) &&
-      (typeof activity.text === "string" || Array.isArray(activity.attachments))
+      (typeof activity.text === "string" ||
+        Array.isArray(activity.attachments) ||
+        typeof activity.value?.eta === "string")
     ) {
+      if (activity.value?.eta) {
+        inbox.press(sender, activity.value.eta, conversation.id);
+        return new Response(null, { status: 200 });
+      }
       const path = `${url.replace(
         /\/?$/,
         "/",

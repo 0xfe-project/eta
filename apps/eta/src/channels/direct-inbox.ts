@@ -1,10 +1,28 @@
 import type { DirectPlatform } from "@eta/client-contracts";
-import type { ChannelFile, ChannelMessage, ChannelSession } from "./adapter";
+import type {
+  ChannelButton,
+  ChannelEvent,
+  ChannelFile,
+  ChannelMessage,
+  ChannelSession,
+} from "./adapter";
 import type { DirectInput } from "./direct";
 import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { ChannelAuthError, ChannelSenderNotReachableError } from "./adapter";
 
+export type Press = (
+  sender: string,
+  value: unknown,
+  room?: string,
+  thread?: string,
+) => void;
 export interface Route {
+  actions?: {
+    nonce: string;
+    values: string[];
+    expires: number;
+    thread?: string;
+  }[];
   room?: string;
   thread?: string;
   endpoint?: string;
@@ -18,8 +36,11 @@ export type Bind = (
   save: () => void,
 ) => Reply;
 export interface Reply {
+  typing?: (active: boolean) => Promise<void>;
+  card?: (text: string, buttons: ChannelButton[]) => Promise<void>;
   file?: (file: ChannelFile, caption: string) => Promise<void>;
   available: () => boolean;
+  rich?: (text: string) => Promise<void>;
   send: (text: string) => Promise<void>;
 }
 /** The cursor is committed by ChannelService after each event, including denied senders. */
@@ -69,8 +90,55 @@ export function directInbox(
     const reply = bind(sender, key, context, () => save(sender));
     if (reply.available()) return reply;
   }
-  const queue: ChannelMessage[] = [];
+  const queue: ChannelEvent[] = [];
   const recent: string[] = input.cursor ? JSON.parse(input.cursor) : [];
+  const press: Press = (senderId, value, room, thread) => {
+    if (
+      !input.allowed?.(senderId) ||
+      failure() ||
+      typeof value !== "string" ||
+      queue.length >= 256
+    )
+      return;
+    const match = /^([a-f0-9-]{36})\.(\d+)$/.exec(value);
+    const history = histories.get(senderId);
+    if (!match || !history) return;
+    for (const [id, r] of history) {
+      const action = r.actions?.find((a) => a.nonce === match[1]);
+      const data = action?.values[Number(match[2])];
+      if (
+        !data ||
+        !action ||
+        Date.now() >= action.expires ||
+        (room !== undefined && room !== r.room) ||
+        action.thread !== thread
+      )
+        continue;
+      r.actions = r.actions!.filter((a) => a !== action);
+      save(senderId);
+      queue.push({
+        kind: "callback",
+        id: value,
+        senderId,
+        data,
+        callbackId: JSON.stringify([senderId, id]),
+        messageRef: value,
+        cursor: JSON.stringify(recent),
+      });
+      return;
+    }
+  };
+  async function indicate(
+    sender: string,
+    chat: string | undefined,
+    active: boolean,
+  ) {
+    try {
+      await route(sender, chat)?.typing?.(active);
+    } catch {
+      throw new Error(`${spec.name} typing indicator unavailable`);
+    }
+  }
   function receive(
     id: string,
     senderId: string,
@@ -121,21 +189,6 @@ export function directInbox(
     }
     return true;
   }
-  const session: Omit<ChannelSession, "send"> = {
-    kind: "poll",
-    baseline: async () => "[]",
-    poll: async (cursor) => {
-      if (!queue.length) {
-        const error = failure();
-        if (error) throw error;
-      }
-      const events = queue.splice(0);
-      return { events, cursor: events.at(-1)?.cursor ?? cursor };
-    },
-    setCommands: async () => {},
-    answer: async () => {},
-    clearButtons: async () => {},
-  };
   const routed: Pick<ChannelSession, "send" | "canReach" | "sendFile"> = {
     canReach: (to) => !failure() && !!route(to),
     async sendFile(to, file, caption, chat) {
@@ -153,7 +206,7 @@ export function directInbox(
       }
     },
     async send(to, text, buttons, chat) {
-      if (failure() || buttons?.length || !input.allowed?.(to))
+      if (failure() || !input.allowed?.(to))
         throw new Error(`${spec.name} requires an allowed direct recipient.`);
       const reply = route(to, chat);
       if (!reply)
@@ -161,6 +214,48 @@ export function directInbox(
           `${spec.name} needs a new direct message before replying.`,
         );
       try {
+        const history = histories.get(to);
+        const ref = history?.get(chat ?? Array.from(history.keys()).at(-1)!);
+        if (buttons?.length && reply.card && ref) {
+          const flat = buttons.flat();
+          const action = {
+            nonce: crypto.randomUUID(),
+            values: flat.map((b) => b.data),
+            expires: Date.now() + 86400000,
+            ...(platform === "slack" && chat && ref.thread
+              ? { thread: ref.thread }
+              : {}),
+          };
+          ref.actions = [
+            ...(ref.actions ?? [])
+              .filter((a) => a.expires > Date.now())
+              .slice(-31),
+            action,
+          ];
+          save(to);
+          try {
+            await reply.card(
+              text,
+              flat.map((b, i) => ({
+                label: b.label,
+                data: `${action.nonce}.${i}`,
+              })),
+            );
+            return;
+          } catch (error) {
+            ref.actions = ref.actions.filter((a) => a !== action);
+            save(to);
+            if (error instanceof ChannelAuthError) throw error;
+          }
+        }
+        if (reply.rich && /\*\*[^*\n]+\*\*/.test(text)) {
+          try {
+            await reply.rich(text);
+            return;
+          } catch (error) {
+            if (error instanceof ChannelAuthError) throw error;
+          }
+        }
         await reply.send(text);
       } catch (error) {
         if (error instanceof ChannelSenderNotReachableError) throw error;
@@ -174,6 +269,30 @@ export function directInbox(
       }
     },
   };
+  const session: Omit<ChannelSession, "send"> = {
+    kind: "poll",
+    baseline: async () => "[]",
+    poll: async (cursor) => {
+      if (!queue.length) {
+        const error = failure();
+        if (error) throw error;
+      }
+      const events = queue.splice(0);
+      return { events, cursor: events.at(-1)?.cursor ?? cursor };
+    },
+    setCommands: async () => {},
+    ...(["line", "whatsapp", "teams", "matrix", "qq"].includes(platform)
+      ? {
+          typing: (to: string, chat?: string) => indicate(to, chat, true),
+          stopTyping: (to: string, chat?: string) => indicate(to, chat, false),
+        }
+      : {}),
+    answer: async (ref, text) => {
+      const [sender, id] = JSON.parse(ref);
+      if (text) await routed.send(sender, text, undefined, id);
+    },
+    clearButtons: async () => {},
+  };
   if (platform === "line") delete routed.sendFile;
-  return { receive, session, routed, connect };
+  return { receive, session, routed, connect, press };
 }

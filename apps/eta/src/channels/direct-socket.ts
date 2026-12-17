@@ -8,6 +8,7 @@ import { ChannelAuthError } from "./adapter";
 import { directInbox } from "./direct-inbox";
 
 interface Stream {
+  press: ReturnType<typeof Inbox>["press"];
   connect: ReturnType<typeof Inbox>["connect"];
   send: (frame: unknown) => void;
   ready: () => void;
@@ -43,6 +44,7 @@ export async function openSocket<Frame>(
   const inbox = directInbox(platform, input, () => failure, fail);
   const handler = protocol({
     connect: inbox.connect,
+    press: inbox.press,
     send(frame) {
       socket.send(JSON.stringify(frame));
     },

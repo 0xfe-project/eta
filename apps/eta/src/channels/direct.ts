@@ -12,7 +12,7 @@ export const directAdapters = directPlatforms.map(
       platform,
       name: spec.name,
       maxText: spec.maxText,
-      buttons: false,
+      buttons: !["matrix", "dingtalk"].includes(platform),
       commandMenu: false,
       maxCommands: 100,
       parseAccount(raw) {

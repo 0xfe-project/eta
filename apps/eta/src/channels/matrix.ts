@@ -146,6 +146,32 @@ export async function openMatrix(input: DirectInput): Promise<ChannelSession> {
     }
     return {
       available: () => !encryptedRooms.has(room),
+      async typing(active) {
+        await check();
+        await bot.http.put(
+          `${api}/rooms/${path}/typing/${encodeURIComponent(account)}`,
+          active ? { typing: true, timeout: 6000 } : { typing: false },
+        );
+      },
+      async rich(text) {
+        await check();
+        const html = text
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+          .replaceAll("\n", "<br>");
+        await bot.http.put(
+          `${api}/rooms/${path}/send/m.room.message/${crypto.randomUUID()}`,
+          {
+            msgtype: "m.text",
+            body: text,
+            format: "org.matrix.custom.html",
+            formatted_body: html,
+            "m.relates_to": { "m.in_reply_to": { event_id: id } },
+          },
+        );
+      },
       async send(text) {
         await check();
         await bot.internal.sendTextMessage(path, text, id);

@@ -1,6 +1,6 @@
 import type { SlackBot } from "@satorijs/adapter-slack";
 import type { DirectInput } from "./direct";
-import type { Reply, Route } from "./direct-inbox";
+import type { Press, Reply, Route } from "./direct-inbox";
 import { ChannelAuthError } from "./adapter";
 import { media, mediaUrl } from "./direct-files";
 
@@ -41,6 +41,7 @@ export function slackEvents(
   bot: Pick<SlackBot, "internal" | "config" | "selfId">,
   account: string,
   input: DirectInput,
+  press: Press,
 ) {
   const pending = new Map<string, SlackFrame["payload"]>();
   const rejected = () =>
@@ -56,12 +57,35 @@ export function slackEvents(
     return auth;
   };
   return {
-    frame(raw: MessageEvent) {
+    frame(raw: MessageEvent, socket: WebSocket) {
       const frame: SlackFrame = JSON.parse(raw.data);
       if (frame.type === "hello" && frame.connection_info.app_id !== account)
         throw rejected();
       if (frame.type === "disconnect")
         throw new Error("Slack requested reconnect");
+      if (frame.type === "interactive") {
+        socket.send(JSON.stringify({ envelope_id: frame.envelope_id }));
+        const p = frame.payload as typeof frame.payload & {
+          team: { id: string };
+          channel: { id: string };
+          message: { thread_ts?: string };
+          user: { id: string };
+          actions?: { value: string }[];
+        };
+        if (
+          p.type === "block_actions" &&
+          p.api_app_id === account &&
+          p.team?.id === team &&
+          /^D[A-Z0-9]+$/.test(p.channel?.id)
+        )
+          press(
+            p.user.id,
+            p.actions?.[0]?.value,
+            p.channel.id,
+            p.message?.thread_ts,
+          );
+        return;
+      }
       if (frame.type !== "events_api") return raw;
       const { type, api_app_id, team_id, event } = frame.payload;
       if (
@@ -128,6 +152,45 @@ export function slackEvents(
       const auth = `Bearer ${bot.config.botToken}`;
       return {
         available: () => true,
+        async card(text, buttons) {
+          const payload = {
+            channel,
+            text,
+            ...thread,
+            mrkdwn: false,
+            blocks: [
+              { type: "section", text: { type: "plain_text", text } },
+              {
+                type: "actions",
+                elements: buttons.map((b) => ({
+                  type: "button",
+                  action_id: b.data,
+                  value: b.data,
+                  text: { type: "plain_text", text: b.label },
+                })),
+              },
+            ],
+          };
+          await bot.internal.chatPostMessage(bot.config.botToken, {
+            ...payload,
+            blocks: JSON.stringify(payload.blocks),
+          });
+        },
+        async rich(text) {
+          const markup = text
+            .replaceAll("&", "&amp;")
+            .replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;")
+            .replace(/\*\*([^*\n]+)\*\*/g, "*$1*");
+          await bot.internal.chatPostMessage(bot.config.botToken, {
+            channel,
+            text: markup,
+            mrkdwn: true,
+            unfurl_links: false,
+            unfurl_media: false,
+            ...thread,
+          });
+        },
         async send(text) {
           await bot.internal.chatPostMessage(bot.config.botToken, {
             channel,

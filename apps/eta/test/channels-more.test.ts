@@ -161,6 +161,57 @@ it("delivers finish_task after host restart to the initiating room, never the ne
   );
   expect(f.sent.some((r) => r.text === "revoked")).toBe(false);
 });
+for (const platform of ["line", "teams", "whatsapp"] as const)
+  it(`${platform} handles single-use private choices through authenticated callbacks`, async () => {
+    const { models, requests } = scriptedModels((r) =>
+      r.lastRole === "toolResult"
+        ? say(`Chose ${r.last}`)
+        : call(
+            "ask_user",
+            {
+              question: "Colour?",
+              options: [{ title: "red" }, { title: "blue" }],
+            },
+            "colours",
+          ),
+    );
+    const { f, start } = await setup(models);
+    const w = await start();
+    const channels = w.host.product.channels;
+    const project = await w.project({ path: await tempDir() });
+    const agent = await w.agent("Ada");
+    const group = await w.group(project.id, [agent.id], "choice");
+    const [accountId, sender] = accounts[platform];
+    await channels.add({
+      platform,
+      accountId,
+      name: platform,
+      token: f.credential(platform),
+      allowedSenders: [sender],
+      target: { kind: "group", id: group.id },
+      enabled: true,
+    });
+    await channels.tick();
+    await f.emit(platform, "question", "paint");
+    await channels.tick();
+    await until(
+      () => f.cards.length === 1,
+      4000,
+      () => JSON.stringify([f.sent, channels.list().map((c) => c.lastError)]),
+    );
+    expect(f.typing).toContain(true);
+    expect(f.sent[0]?.text).toContain("/answer");
+    const [red, blue] = f.cards[0]!;
+    await f.emit(platform, "press1", red!, "denied");
+    await channels.tick();
+    expect(requests).toHaveLength(1);
+    await f.emit(platform, "press2", blue!);
+    await f.emit(platform, "press3", red!);
+    await channels.tick();
+    await until(() => f.sent.some((r) => r.text.includes("Chose")), 3000);
+    expect(requests[1]?.last).toContain("blue");
+    expect(f.sent).toHaveLength(3);
+  });
 it("lets the agent read a received Matrix file and send its bytes back", async () => {
   const { models, requests } = scriptedModels((request) => {
     const path = /\[attachment: (.+?) \(application\/pdf,/.exec(
@@ -208,6 +259,20 @@ it("lets the agent read a received Matrix file and send its bytes back", async (
   );
   expect(f.uploads).toHaveLength(1);
   expect(f.uploads[0]).toEqual(sample);
+  await until(() => f.typing.includes(false));
+  expect(f.typing[0]).toBe(true);
+  const to = w.rows(group.id).find((r) => r.data.channel)!.data.channel as {
+    channelId: string;
+    senderId: string;
+    chat: string;
+  };
+  const target = { kind: "group", id: group.id } as const;
+  const text = "**<b>&**";
+  await channels.reply(target, to, text);
+  expect(f.markup).toEqual(["<strong>&lt;b&gt;&amp;</strong>"]);
+  f.flags.rejectRich = true;
+  await channels.reply(target, to, text);
+  expect(f.sent.at(-1)?.text).toBe(text);
 });
 it("stores private documents, uploads the original bytes and reports unavailable delivery", async () => {
   const { f, start, dataDir } = await setup();

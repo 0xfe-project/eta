@@ -46,6 +46,7 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
       ref: string;
       seq?: number;
     }[] = [];
+    let choice = "";
     const uploaded: Buffer[] = [];
     const key = Buffer.alloc(32, 5);
     const cipher = createCipheriv("aes-256-cbc", key, key.subarray(0, 16));
@@ -77,6 +78,11 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
             ? await req.json()
             : {}
         ) as {
+          blocks?: string;
+          keyboard?: {
+            content: { rows: { buttons: { action: { data: string } }[] }[] };
+          };
+          markdown?: { content: string };
           file_data: string;
           file_name: string;
           initial_comment: string;
@@ -85,11 +91,15 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
           appId: string;
           content: string;
           msg_id: string;
+          msg_type: number;
           msg_seq: number;
           channel: string;
           text: string;
           thread_ts: string;
         };
+        if (body.blocks) choice = JSON.parse(body.blocks)[1].elements[0].value;
+        if (body.keyboard)
+          choice = body.keyboard.content.rows[0]!.buttons[0]!.action.data;
         if (path.startsWith("/api/")) {
           const app = path.endsWith("/apps.connections.open");
           const account = auth.replace(
@@ -154,7 +164,10 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
           sent.push({
             account,
             to: path.split("/")[3]!,
-            text: body.content,
+            text:
+              body.msg_type === 6
+                ? "typing"
+                : (body.markdown?.content ?? body.content),
             ref: body.msg_id,
             seq: body.msg_seq,
           });
@@ -190,6 +203,8 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
               body: { upload_id: "upload", media_id: "file" },
             });
           }
+          if (msg.body?.template_card)
+            choice = msg.body.template_card.button_list[0].key;
           if (msg.cmd === "aibot_respond_msg") {
             sent.push({
               account: ws.data,
@@ -202,7 +217,7 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
           if (
             msg.op === 2 &&
             msg.d.token === `QQBot access-${ws.data}` &&
-            msg.d.intents === 33554432
+            msg.d.intents === ((1 << 25) | (1 << 26))
           )
             send(ws, {
               op: 0,
@@ -461,6 +476,69 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
     expect(sent.find((r) => r.text === "report")?.ref).toBe(
       platform === "wecom" ? `req-${first}file` : "file",
     );
+    await channels.announce(
+      target,
+      () => ({
+        text: "fixture question",
+        buttons: [[{ label: "go", data: "invalid" }]],
+      }),
+      { channelId, senderId, chat: "cmd" },
+    );
+    expect(choice).toMatch(/^[a-f0-9-]+\.0$/);
+    const before = sent.length;
+    for (let i = 0; i < 2; i++) {
+      const ws = sockets.get(first)!;
+      if (platform === "wecom")
+        send(ws, {
+          cmd: "aibot_event_callback",
+          headers: { req_id: "card" },
+          body: {
+            chattype: "single",
+            aibotid: first,
+            from: { userid: senderId },
+            event: {
+              eventtype: "template_card_event",
+              template_card_event: { event_key: choice },
+            },
+          },
+        });
+      else if (platform === "slack")
+        send(ws, {
+          type: "interactive",
+          envelope_id: `click${i}`,
+          payload: {
+            type: "block_actions",
+            api_app_id: first,
+            team: { id: "T1" },
+            user: { id: senderId },
+            channel: { id: `D${first}` },
+            message: { thread_ts: "cmd" },
+            actions: [{ value: choice }],
+          },
+        });
+      else
+        send(ws, {
+          op: 0,
+          t: "INTERACTION_CREATE",
+          s: 9 + i,
+          d: {
+            id: `click${i}`,
+            type: 11,
+            chat_type: 2,
+            user_openid: senderId,
+            data: { resolved: { button_id: choice, button_data: choice } },
+          },
+        });
+    }
+    await until(
+      async () => {
+        await channels.tick();
+        return sent.length > before;
+      },
+      3000,
+      () => JSON.stringify(channels.list().map((c) => c.lastError)),
+    );
+    expect(sent).toHaveLength(before + 1);
     const count = sent.filter((row) => row.text.includes("/pending")).length;
     sockets.get(first)!.close();
     await until(async () => {
@@ -477,7 +555,9 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
         { channelId, senderId, chat: "file" },
         "resume",
       );
-      expect(sent.find((r) => r.text === "resume")?.seq).toBe(2);
+      expect(sent.find((r) => r.text === "resume")?.seq).toBe(
+        (sent.find((r) => r.text === "report")?.seq ?? 0) + 1,
+      );
     } else
       expect(sent.find((r) => r.text === "late")?.ref).toBe(
         platform === "wecom" ? `req-${first}same` : "same",

@@ -72,6 +72,7 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
         });
       if (path.endsWith("/internal"))
         return Response.json({ code: 0, tenant_access_token: "tenant" });
+      if (path.endsWith("/chats/oc_chat")) return ok({ chat_mode: "p2p" });
       if (path.endsWith("/bot/v3/info"))
         return Response.json({ code: 0, bot: { open_id: "ou_self" } });
       const account = authorization.split("-").at(-1);
@@ -291,6 +292,67 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
   expect(sent.filter((e) => e.body.content?.includes("report"))).toHaveLength(
     2,
   );
+  for (const [channelId, senderId] of [
+    [f, "ou_ann"],
+    [k, "123"],
+  ] as const) {
+    await channels.announce(
+      target,
+      () => ({
+        text: "fixture question",
+        buttons: [[{ label: "go", data: "invalid" }]],
+      }),
+      { channelId, senderId, chat: "file" },
+    );
+    const card = JSON.parse(sent.at(-1)!.body.content!);
+    const before = sent.length;
+    for (let i = 0; i < 2; i++) {
+      if (channelId === f) {
+        const value = card.elements[1].actions[0].value;
+        sockets.get("cli_test")!.send(
+          frame({
+            header: { app_id: "cli_test", event_type: "card.action.trigger" },
+            event: {
+              operator: { open_id: senderId },
+              action: { value },
+              context: { open_message_id: "card", open_chat_id: "oc_chat" },
+            },
+          }),
+        );
+      } else {
+        const value = card[0].modules[1].elements[0].value;
+        sockets.get("41")!.send(
+          JSON.stringify({
+            s: 0,
+            sn: 3 + i,
+            d: {
+              type: 255,
+              channel_type: "PERSON",
+              target_id: "41",
+              extra: {
+                type: "message_btn_click",
+                body: {
+                  channel_type: "PERSON",
+                  chat_code: "dm41",
+                  user_id: senderId,
+                  value,
+                },
+              },
+            },
+          }),
+        );
+      }
+    }
+    await until(
+      async () => {
+        await channels.tick();
+        return sent.length > before;
+      },
+      3000,
+      () => JSON.stringify([senderId, channels.list().map((c) => c.lastError)]),
+    );
+    expect(sent.length).toBe(before + 1);
+  }
   sockets.get("41")!.close();
   await until(() => !sockets.has("41"), 3000);
   await until(async () => {

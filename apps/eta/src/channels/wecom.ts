@@ -28,7 +28,7 @@ interface WeComFrame {
     msgtype: string;
     from: { userid: string };
     text: { content: string };
-    event?: { eventtype: string };
+    event?: { eventtype: string; template_card_event?: { event_key: string } };
   };
 }
 
@@ -76,6 +76,20 @@ export async function openWeCom(
         return {
           available: () => true,
           send,
+          card: (text, buttons) =>
+            post({
+              msgtype: "template_card",
+              template_card: {
+                card_type: "button_interaction",
+                task_id: crypto.randomUUID(),
+                main_title: { title: "Eta", desc: text },
+                button_list: buttons.map((b) => ({
+                  text: b.label,
+                  key: b.data,
+                  style: 1,
+                })),
+              },
+            }),
           async file(file, caption) {
             const type = file.contentType.startsWith("image/")
               ? "image"
@@ -145,6 +159,18 @@ export async function openWeCom(
             throw new ChannelAuthError(
               "WeCom bot connected elsewhere. Disconnect the other client first.",
             );
+          if (
+            cmd === "aibot_event_callback" &&
+            body.aibotid === account &&
+            body.chattype === "single" &&
+            body.event?.eventtype === "template_card_event"
+          ) {
+            stream.press(
+              body.from.userid,
+              body.event.template_card_event?.event_key,
+            );
+            return;
+          }
           if (
             cmd !== "aibot_msg_callback" ||
             body.aibotid !== account ||

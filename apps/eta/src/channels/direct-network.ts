@@ -194,7 +194,15 @@ export function directHttp(
       response.text && response.status !== 401 ? JSON.parse(response.text) : {};
     if (
       response.status === 401 ||
-      policy.denied?.(response.status, data, host)
+      // A malformed card or unsupported media format is not an authentication failure.
+      (!(
+        response.status === 400 &&
+        ((platform === "whatsapp" &&
+          !path.endsWith("/phone_numbers") &&
+          data.error?.code !== 190) ||
+          (platform === "dingtalk" && !path.endsWith("/accessToken")))
+      ) &&
+        policy.denied?.(response.status, data, host))
     ) {
       const error = new ChannelAuthError(
         `${DIRECT_PLATFORMS[platform].name} rejected the credentials.`,

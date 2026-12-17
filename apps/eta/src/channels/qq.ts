@@ -35,6 +35,52 @@ export function qqReply(
   return {
     available: () =>
       !id || ((route.count ?? 0) < 4 && Date.now() < route.expires!),
+    async typing(active) {
+      if (!active || !id || route.count) return;
+      // Satori 4.14 omits the C2C input_notify variant from its type union.
+      const notice = {
+        msg_type: 6,
+        input_notify: { input_type: 1, input_second: 10 },
+        ...reserve(),
+      };
+      await bot.internal.sendPrivateMessage(
+        sender,
+        notice as Parameters<typeof bot.internal.sendPrivateMessage>[1],
+      );
+    },
+    async rich(content) {
+      await bot.internal.sendPrivateMessage(sender, {
+        msg_type: 2,
+        markdown: { content },
+        ...reserve(),
+      });
+    },
+    async card(content, buttons) {
+      const keyboard = {
+        content: {
+          rows: buttons.map((b) => ({
+            buttons: [
+              {
+                id: b.data,
+                render_data: { label: b.label, visited_label: b.label },
+                action: {
+                  type: 1,
+                  permission: { type: 2 },
+                  data: b.data,
+                  unsupport_tips: "/pending",
+                },
+              },
+            ],
+          })),
+        },
+      };
+      await bot.internal.sendPrivateMessage(sender, {
+        msg_type: 2,
+        markdown: { content },
+        keyboard,
+        ...reserve(),
+      });
+    },
     async send(content) {
       await bot.internal.sendPrivateMessage(sender, {
         msg_type: 0,

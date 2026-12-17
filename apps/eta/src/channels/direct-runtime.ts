@@ -83,6 +83,7 @@ function streamReader(
       ctx,
       account,
       secret: input.token,
+      press: inbox.press,
       input,
       closed: () => closed,
       connected: () => !!socket,

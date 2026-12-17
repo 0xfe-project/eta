@@ -1,7 +1,7 @@
 import type { Context, Session } from "@koishijs/core";
 import type { DirectInput } from "./direct";
 import type { Files } from "./direct-files";
-import type { Bind, Reply, Route } from "./direct-inbox";
+import type { Bind, Press, Reply, Route } from "./direct-inbox";
 import { DingtalkBot } from "@satorijs/adapter-dingtalk";
 import { KookBot } from "@satorijs/adapter-kook";
 import { LarkBot } from "@satorijs/adapter-lark";
@@ -33,6 +33,7 @@ interface StreamDriver {
   push?: (sender: string) => Reply;
 }
 interface Options {
+  press: Press;
   input: DirectInput;
   ctx: Context;
   account: string;
@@ -49,6 +50,7 @@ const connection = {
 } as const;
 
 export function qqStream({
+  press,
   input,
   ctx,
   account,
@@ -65,7 +67,7 @@ export function qqStream({
       id: account,
       secret,
       type: "public",
-      intents: 1 << 25,
+      intents: (1 << 25) | (1 << 26),
       retryWhen: [],
       manualAcknowledge: false,
       uploadThreshold: 3000000,
@@ -73,6 +75,17 @@ export function qqStream({
     }),
   );
   // The plugin uses ctx.bots on stop, before Cordis disposes that service.
+  ctx.on("interaction/button", (session) => {
+    const event = session.qq;
+    if (
+      session.isDirect &&
+      event &&
+      "t" in event &&
+      event.t === "INTERACTION_CREATE" &&
+      event.d?.chat_type === 2
+    )
+      press(event.d.user_openid, event.d.data.resolved.button_data);
+  });
   const stop = bot.stop.bind(bot);
   let stopping: Promise<void> | undefined;
   bot.stop = () => (stopping ??= stop());
@@ -133,6 +146,7 @@ export function qqStream({
   };
 }
 export function slackStream({
+  press,
   input,
   ctx,
   account,
@@ -143,7 +157,7 @@ export function slackStream({
     ctx,
     SlackBot.Config({ ...connection, token, botToken }),
   );
-  const slack = slackEvents(bot, account, input);
+  const slack = slackEvents(bot, account, input, press);
   return {
     bot,
     frame: slack.frame,
@@ -161,6 +175,7 @@ export function slackStream({
   };
 }
 export function feishuStream({
+  press,
   input,
   ctx,
   account,
@@ -170,6 +185,19 @@ export function feishuStream({
     ctx,
     LarkBot.Config({ ...connection, appId: account, appSecret: secret }),
   );
+  ctx.on("interaction/command", (session) => {
+    const event = session.lark;
+    if (
+      session.isDirect &&
+      event.type === "card.action.trigger" &&
+      event.header.app_id === account
+    )
+      press(
+        event.event.operator.open_id,
+        event.event.action.value?.eta,
+        event.event.context.open_chat_id,
+      );
+  });
   return {
     bot,
     bind: (to, _id, r) => reply(to, r.room),
@@ -218,7 +246,10 @@ export function feishuStream({
     },
   };
   function reply(to: string, original?: string): Reply {
-    async function post(msg_type: "text" | "file" | "image", body: object) {
+    async function post(
+      msg_type: "text" | "file" | "image" | "interactive" | "post",
+      body: object,
+    ) {
       await bot.internal.im.message.create(
         { receive_id: original ?? to, msg_type, content: JSON.stringify(body) },
         { receive_id_type: original ? "chat_id" : "open_id" },
@@ -226,7 +257,36 @@ export function feishuStream({
     }
     return {
       available: () => true,
+      rich: (text) =>
+        post("post", {
+          zh_cn: {
+            content: text.split("\n").map((line) =>
+              line
+                .split(/(\*\*[^*]+\*\*)/)
+                .filter(Boolean)
+                .map((part) =>
+                  part.startsWith("**")
+                    ? { tag: "text", text: part.slice(2, -2), style: ["bold"] }
+                    : { tag: "text", text: part },
+                ),
+            ),
+          },
+        }),
       send: (text) => post("text", { text }),
+      card: (text, buttons) =>
+        post("interactive", {
+          elements: [
+            { tag: "div", text: { tag: "plain_text", content: text } },
+            {
+              tag: "action",
+              actions: buttons.map((b) => ({
+                tag: "button",
+                text: { tag: "plain_text", content: b.label },
+                value: { _satori_type: "command", content: "eta", eta: b.data },
+              })),
+            },
+          ],
+        }),
       async file(file, caption) {
         const image = file.contentType.startsWith("image/");
         const form = image
@@ -243,6 +303,7 @@ export function feishuStream({
 }
 
 export function kookStream({
+  press,
   input,
   ctx,
   account,
@@ -252,6 +313,10 @@ export function kookStream({
     ctx,
     KookBot.Config({ ...connection, token: secret }),
   );
+  ctx.on("interaction/button", (session) => {
+    if (session.isDirect && session.userId && session.channelId)
+      press(session.userId, session.event.button?.id, session.channelId);
+  });
   return {
     bot,
     bind: (to, _id, r) => reply(to, r.room),
@@ -259,6 +324,21 @@ export function kookStream({
     // Satori drops type 4 before dispatch. Reuse its media decoder and preserve the attachment metadata.
     frame(event) {
       const packet = JSON.parse(event.data);
+      if (
+        packet.s === 0 &&
+        packet.d?.type === 255 &&
+        packet.d.extra?.type === "message_btn_click"
+      ) {
+        const body = packet.d.extra.body;
+        if (
+          body.channel_type !== "PERSON" ||
+          !body.user_id ||
+          packet.d.target_id !== account
+        )
+          return;
+        body.author_id = body.user_id;
+        return new MessageEvent("message", { data: JSON.stringify(packet) });
+      }
       if (packet.s !== 0 || packet.d?.type !== 4) return event;
       packet.d.type = 2;
       return new MessageEvent("message", { data: JSON.stringify(packet) });
@@ -308,7 +388,7 @@ export function kookStream({
     },
   };
   function reply(to: string, original?: string): Reply {
-    async function post(type: 1 | 2 | 4, content: string) {
+    async function post(type: 1 | 2 | 4 | 9 | 10, content: string) {
       await bot.internal.createDirectMessage({
         ...(original ? { chat_code: original } : { target_id: to }),
         type,
@@ -317,7 +397,32 @@ export function kookStream({
     }
     return {
       available: () => true,
+      rich: (text) => post(9, text.replaceAll("(met)", "(met\\)")),
       send: (text) => post(1, text),
+      card: (text, buttons) =>
+        post(
+          10,
+          JSON.stringify([
+            {
+              type: "card",
+              modules: [
+                {
+                  type: "section",
+                  text: { type: "plain-text", content: text },
+                },
+                {
+                  type: "action-group",
+                  elements: buttons.map((b) => ({
+                    type: "button",
+                    click: "return-val",
+                    value: b.data,
+                    text: { type: "plain-text", content: b.label },
+                  })),
+                },
+              ],
+            },
+          ]),
+        ),
       async file(file, caption) {
         const result = await bot.http.post<{ data: { url: string } }>(
           "/asset/create",
@@ -460,6 +565,7 @@ export function dingStream({
     }
     return {
       available: () => true,
+      rich: (text) => post("sampleMarkdown", { title: "Eta", text }),
       send: (content) => post("sampleText", { content }),
       async file(file, caption) {
         const image = file.contentType.startsWith("image/");
