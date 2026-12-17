@@ -52,7 +52,6 @@ import {
   row,
 } from "../../../shared/theme";
 import {
-  border,
   control,
   opacity,
   radius,
@@ -809,8 +808,6 @@ function DockedTaskDetail(props: {
               testID="next-docked-composer-zone"
               style={{
                 flexShrink: 0,
-                borderTopWidth: border.hair,
-                borderTopColor: c().border,
                 backgroundColor: el().recessed,
                 paddingTop: space[8],
                 paddingHorizontal: space[12],

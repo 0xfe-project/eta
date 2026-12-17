@@ -89,7 +89,7 @@ export function NextTasksList(props: {
       testID="next-tasks-list"
       style={{
         ...grow,
-        backgroundColor: c().canvas,
+        backgroundColor: nextElevation(c()).recessed,
         paddingTop: space[4],
         paddingHorizontal: space[12],
         paddingBottom: space[24],
@@ -188,9 +188,16 @@ export function NextTasksList(props: {
                     </View>
                   </View>
 
-                  {/* Borderless Tonal Rows */}
+                  {/* Elevated Card Container with Borderless Tonal Rows */}
                   <If when={!folded()}>
-                    <View style={{ gap: space[1] }}>
+                    <View
+                      style={{
+                        ...nextElevation(c()).cardStyle,
+                        borderRadius: radius.lg,
+                        padding: space[4],
+                        gap: space[1],
+                      }}
+                    >
                       <Each of={grp().items} key={(t) => t.id}>
                         {(t) => {
                           const active = () => props.selectedTaskId === t().id;
@@ -226,9 +233,7 @@ export function NextTasksList(props: {
                                 gap: space[8],
                                 borderRadius: radius.lg,
                                 backgroundColor: active()
-                                  ? nextElevation(c()).isDark
-                                    ? nextElevation(c()).card
-                                    : nextElevation(c()).recessed
+                                  ? nextElevation(c()).cardActive
                                   : "transparent",
                                 borderWidth: border.hair,
                                 borderColor:
