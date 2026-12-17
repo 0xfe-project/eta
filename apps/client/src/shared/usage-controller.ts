@@ -21,6 +21,7 @@ import {
   fallbackReportFromSections,
   resolveProviderLabel,
 } from "./usage-format";
+import { estimateUsageCosts } from "./usage-model";
 
 interface UsageUiFilters {
   window: Signal<UsageWindow>;
@@ -64,6 +65,7 @@ export function useUsageController(options?: { defaultWindow?: UsageWindow }) {
   const subscriptionsQuery = useQuery(() =>
     usageApi.queries.subscriptions(transport),
   );
+  const modelPricesQuery = useQuery(() => usageApi.queries.modelPrices());
   const refreshMutation = useMutation(() =>
     usageApi.mutations.refresh(transport, getClient()),
   );
@@ -178,11 +180,15 @@ export function useUsageController(options?: { defaultWindow?: UsageWindow }) {
     void reportQuery.refetch();
   }
 
+  const estimatedCosts = () =>
+    estimateUsageCosts(activeReport(), modelPricesQuery.data());
+
   return {
     activeWindow,
     providerFilter,
     report,
     activeReport,
+    estimatedCosts,
     loading,
     subscriptionsLoading: subscriptionsQuery.isPending,
     error,

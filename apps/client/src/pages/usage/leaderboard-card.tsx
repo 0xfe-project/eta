@@ -1,12 +1,14 @@
 import type { RoutineSummary, UsageQueryResult } from "@eta/client-contracts";
 import type { Layout } from "../../components";
+import type { EstimatedUsageCosts } from "../../shared/usage-model";
 import { signal, View } from "nsh";
 import { Button, colors, focusRing, Label, row } from "../../components";
 import { control, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { formatEstimatedCost } from "../../shared/usage-model";
 import { SearchField, Segmented } from "../../ui";
-import { formatInt, formatReportedTokens, formatUsd, pctWidth } from "./format";
+import { formatInt, formatReportedTokens, pctWidth } from "./format";
 
 type LeaderboardTab = "models" | "providers" | "agents" | "routines";
 type SortKey = "total" | "requests" | "cost";
@@ -29,13 +31,14 @@ interface LeaderboardRow {
   total: number;
   requests: number;
   failed: number;
-  cost: number;
+  cost: number | null;
 }
 
 export function LeaderboardCard(props: {
   layout: Layout;
   providerFilter: string;
   report: UsageQueryResult;
+  estimatedCosts?: EstimatedUsageCosts;
   providerName: (id: string) => string;
 }) {
   const host = useHost();
@@ -61,7 +64,11 @@ export function LeaderboardCard(props: {
         total: item.total,
         requests: item.requests,
         failed: item.failed,
-        cost: item.cost,
+        cost: props.estimatedCosts
+          ? (props.estimatedCosts.modelCosts.get(
+              `${item.provider}:${item.model}`,
+            ) ?? null)
+          : item.cost,
       }));
     }
     if (activeTab === "providers") {
@@ -84,7 +91,9 @@ export function LeaderboardCard(props: {
           total: item.total,
           requests: item.requests,
           failed: item.failed,
-          cost: item.cost,
+          cost: props.estimatedCosts
+            ? (props.estimatedCosts.providerCosts.get(item.provider) ?? null)
+            : item.cost,
         };
       });
     }
@@ -104,7 +113,11 @@ export function LeaderboardCard(props: {
           total: item.total,
           requests: item.requests,
           failed: item.failed,
-          cost: item.cost,
+          cost: props.estimatedCosts?.hasCatalog
+            ? item.cost > 0
+              ? item.cost
+              : null
+            : item.cost,
         };
       });
     }
@@ -120,7 +133,11 @@ export function LeaderboardCard(props: {
         total: item.total,
         requests: item.requests,
         failed: item.failed,
-        cost: item.cost,
+        cost: props.estimatedCosts?.hasCatalog
+          ? item.cost > 0
+            ? item.cost
+            : null
+          : item.cost,
       };
     });
   };
@@ -129,7 +146,11 @@ export function LeaderboardCard(props: {
    * Whether anything in the window has a price. Subscriptions and gateways report none, so the
    * cost column would be $0.00 on every row: it is left out then, and so is sorting by it.
    */
-  const showCost = () => props.report.totals.cost > 0;
+  const showCost = () =>
+    props.estimatedCosts
+      ? props.estimatedCosts.hasCatalog ||
+        (props.estimatedCosts.totalCost ?? 0) > 0
+      : props.report.totals.cost > 0;
   const activeSort = (): SortKey =>
     sortKey() === "cost" && !showCost() ? "total" : sortKey();
 
@@ -145,7 +166,15 @@ export function LeaderboardCard(props: {
           (item.sub && item.sub.toLowerCase().includes(q)),
       )
       .slice()
-      .sort((a, b) => (dir === "desc" ? b[k] - a[k] : a[k] - b[k]));
+      .sort((a, b) => {
+        if (k === "cost") {
+          if (a.cost === null && b.cost === null) return b.total - a.total;
+          if (a.cost === null) return 1;
+          if (b.cost === null) return -1;
+          return dir === "desc" ? b.cost - a.cost : a.cost - b.cost;
+        }
+        return dir === "desc" ? b[k] - a[k] : a[k] - b[k];
+      });
   };
 
   /** A row's share is of the tokens, whatever the sort: costs are often all zero. */
@@ -326,7 +355,7 @@ export function LeaderboardCard(props: {
                         </View>
                         <Label variant="small" weight={weight.strong} mono>
                           {showCost()
-                            ? formatUsd(item().cost)
+                            ? formatEstimatedCost(item().cost)
                             : formatReportedTokens(item().total, item())}
                         </Label>
                       </View>
@@ -620,7 +649,7 @@ export function LeaderboardCard(props: {
                           flexShrink: 0,
                         }}
                       >
-                        {formatUsd(item().cost)}
+                        {formatEstimatedCost(item().cost)}
                       </Label>
                     </If>
                   </View>

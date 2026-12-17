@@ -4,13 +4,41 @@ import type {
   UsageWindow,
 } from "@eta/client-contracts";
 import type { QueryClient } from "tanstack-query-nsh";
+import type { ModelPriceCatalog } from "../../shared/usage-model";
 import type { ApiTransport } from "../transport";
 import { keepPreviousData, queryOptions, skipToken } from "tanstack-query-nsh";
+import { parseModelsDevPrices } from "../../shared/usage-model";
 import { etaMutationOptions } from "../eta-query";
 import { queryKeys } from "../keys";
 
+export const MODELS_DEV_API_URL = "https://models.dev/api.json";
+export const MODEL_PRICES_STALE_TIME_MS = 24 * 60 * 60 * 1000;
+
+async function fetchModelPrices(
+  fetchFn: typeof fetch = globalThis.fetch,
+): Promise<ModelPriceCatalog> {
+  const response = await fetchFn(MODELS_DEV_API_URL, {
+    headers: { Accept: "application/json" },
+  });
+  if (!response.ok) {
+    throw new Error(`models.dev responded with ${response.status}`);
+  }
+  const payload: unknown = await response.json();
+  return parseModelsDevPrices(payload);
+}
+
 export const usageApi = {
   queries: {
+    modelPrices: (fetchFn: typeof fetch = globalThis.fetch) =>
+      queryOptions({
+        queryKey: queryKeys.usage.modelPrices(),
+        queryFn: () => fetchModelPrices(fetchFn),
+        staleTime: MODEL_PRICES_STALE_TIME_MS,
+        gcTime: MODEL_PRICES_STALE_TIME_MS,
+        networkMode: "always",
+        meta: { errorPolicy: "silent" as const },
+      }),
+
     report: (
       transport: ApiTransport,
       window: UsageWindow,

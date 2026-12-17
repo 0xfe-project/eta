@@ -31,6 +31,306 @@ export type UsageTrendGranularity = "daily" | "weekly" | "heatmap";
 export type NextLeaderboardTab = "models" | "providers" | "agents" | "routines";
 export type UsageSortKey = "total" | "requests" | "cost";
 
+export interface ModelTokenPrice {
+  /** USD per 1M input tokens */
+  input: number;
+  /** USD per 1M output tokens */
+  output: number;
+  /** USD per 1M cache read tokens */
+  cacheRead: number;
+  /** USD per 1M cache write tokens */
+  cacheWrite: number;
+}
+
+export interface ModelPriceCatalog {
+  /** Exact `${provider}/${modelId}` -> price (lowercased). */
+  byProviderModel: ReadonlyMap<string, ModelTokenPrice>;
+  /** Canonical/unique `modelId` fallback -> price (lowercased). */
+  byModel: ReadonlyMap<string, ModelTokenPrice>;
+}
+
+export interface EstimatedUsageCosts {
+  /** Per-model estimated USD cost (`null` when unknown), keyed by `${provider}:${model}`. */
+  modelCosts: ReadonlyMap<string, number | null>;
+  /** Per-provider estimated USD cost (`null` when all models for that provider are unknown). */
+  providerCosts: ReadonlyMap<string, number | null>;
+  /** Summed estimated USD cost across models with known pricing (`null` if none known). */
+  totalCost: number | null;
+  /** Request count across models with known pricing (denominator for avg cost/req). */
+  pricedRequests: number;
+  /** True when a `models.dev` catalog is loaded. */
+  hasCatalog: boolean;
+}
+
+const PRIMARY_PRICE_PROVIDERS = new Set([
+  "anthropic",
+  "openai",
+  "google",
+  "deepseek",
+  "moonshotai",
+  "xai",
+  "mistral",
+  "cohere",
+  "alibaba",
+  "minimax",
+  "zhipuai",
+]);
+
+const PROVIDER_PRICE_ALIASES: Readonly<Record<string, string>> = {
+  claude: "anthropic",
+  codex: "openai",
+  gemini: "google",
+  antigravity: "google",
+  kimi: "moonshotai",
+  qwen: "alibaba",
+  grok: "xai",
+};
+
+function isFiniteNonNegative(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+/**
+ * Parses the `https://models.dev/api.json` payload into an in-memory lookup catalog
+ * of per-1M-token USD pricing.
+ */
+export function parseModelsDevPrices(payload: unknown): ModelPriceCatalog {
+  const byProviderModel = new Map<string, ModelTokenPrice>();
+  const byModel = new Map<string, ModelTokenPrice>();
+
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return { byProviderModel, byModel };
+  }
+
+  for (const [rawProviderId, providerEntry] of Object.entries(
+    payload as Record<string, unknown>,
+  )) {
+    if (
+      !providerEntry ||
+      typeof providerEntry !== "object" ||
+      Array.isArray(providerEntry)
+    ) {
+      continue;
+    }
+    const models = (providerEntry as { models?: unknown }).models;
+    if (!models || typeof models !== "object" || Array.isArray(models)) {
+      continue;
+    }
+
+    const providerKey = rawProviderId.trim().toLowerCase();
+    const isPrimary = PRIMARY_PRICE_PROVIDERS.has(providerKey);
+
+    for (const [rawModelKey, modelEntry] of Object.entries(
+      models as Record<string, unknown>,
+    )) {
+      if (
+        !modelEntry ||
+        typeof modelEntry !== "object" ||
+        Array.isArray(modelEntry)
+      ) {
+        continue;
+      }
+      const entry = modelEntry as {
+        id?: unknown;
+        canonical_model_id?: unknown;
+        cost?: unknown;
+      };
+      const cost = entry.cost;
+      if (!cost || typeof cost !== "object" || Array.isArray(cost)) continue;
+      const c = cost as Record<string, unknown>;
+      if (!isFiniteNonNegative(c.input) || !isFiniteNonNegative(c.output)) {
+        continue;
+      }
+
+      const price: ModelTokenPrice = {
+        input: c.input,
+        output: c.output,
+        cacheRead: isFiniteNonNegative(c.cache_read) ? c.cache_read : 0,
+        cacheWrite: isFiniteNonNegative(c.cache_write) ? c.cache_write : 0,
+      };
+
+      const keyLower = rawModelKey.trim().toLowerCase();
+      const idLower =
+        typeof entry.id === "string" && entry.id.trim()
+          ? entry.id.trim().toLowerCase()
+          : keyLower;
+
+      byProviderModel.set(`${providerKey}/${idLower}`, price);
+      if (keyLower && keyLower !== idLower) {
+        byProviderModel.set(`${providerKey}/${keyLower}`, price);
+      }
+      if (isPrimary || !byModel.has(idLower)) {
+        byModel.set(idLower, price);
+      }
+
+      if (
+        typeof entry.canonical_model_id === "string" &&
+        entry.canonical_model_id.trim()
+      ) {
+        const canonical = entry.canonical_model_id.trim().toLowerCase();
+        if (!byProviderModel.has(`${providerKey}/${canonical}`)) {
+          byProviderModel.set(`${providerKey}/${canonical}`, price);
+        }
+        if (isPrimary || !byModel.has(canonical)) {
+          byModel.set(canonical, price);
+        }
+      }
+    }
+  }
+
+  return { byProviderModel, byModel };
+}
+
+/**
+ * Resolves token pricing for `(provider, model)` using exact provider+model match first
+ * (with runtime/provider aliases and prefix stripping), then canonical/model-ID fallback.
+ */
+export function lookupModelPrice(
+  catalog: ModelPriceCatalog | null | undefined,
+  provider: string,
+  model: string,
+): ModelTokenPrice | null {
+  if (!catalog || !model) return null;
+  const rawProvider = provider.trim().toLowerCase();
+  const mappedProvider = PROVIDER_PRICE_ALIASES[rawProvider] ?? rawProvider;
+  const rawModel = model.trim().toLowerCase();
+  if (!rawModel) return null;
+
+  const lookupExact = (prov: string, mod: string): ModelTokenPrice | null =>
+    catalog.byProviderModel.get(`${prov}/${mod}`) ?? null;
+
+  const candidates = [rawModel];
+  const strippedVariant = rawModel.replace(
+    /(?:@[^/]+|:(?:thinking|high|medium|low))$/,
+    "",
+  );
+  if (strippedVariant && strippedVariant !== rawModel) {
+    candidates.push(strippedVariant);
+  }
+
+  for (const mod of candidates) {
+    const direct =
+      (rawProvider && lookupExact(rawProvider, mod)) ||
+      (mappedProvider && lookupExact(mappedProvider, mod));
+    if (direct) return direct;
+
+    const slashIdx = mod.indexOf("/");
+    if (slashIdx > 0 && slashIdx < mod.length - 1) {
+      const prefix = mod.slice(0, slashIdx);
+      const rest = mod.slice(slashIdx + 1);
+      const mappedPrefix = PROVIDER_PRICE_ALIASES[prefix] ?? prefix;
+      const lastSeg = mod.slice(mod.lastIndexOf("/") + 1);
+      const prefixedMatch =
+        lookupExact(prefix, rest) ||
+        lookupExact(mappedPrefix, rest) ||
+        (mappedProvider ? lookupExact(mappedProvider, rest) : null) ||
+        (mappedProvider && lastSeg !== rest
+          ? lookupExact(mappedProvider, lastSeg)
+          : null);
+      if (prefixedMatch) return prefixedMatch;
+    }
+  }
+
+  for (const mod of candidates) {
+    const byId = catalog.byModel.get(mod);
+    if (byId) return byId;
+    const slashIdx = mod.lastIndexOf("/");
+    if (slashIdx >= 0 && slashIdx < mod.length - 1) {
+      const tail = catalog.byModel.get(mod.slice(slashIdx + 1));
+      if (tail) return tail;
+    }
+  }
+
+  return null;
+}
+
+/** Computes USD cost from token counts and per-1M-token pricing. */
+export function estimateTokenCost(
+  tokens: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+  },
+  price: ModelTokenPrice,
+): number {
+  return (
+    (tokens.input * price.input +
+      tokens.output * price.output +
+      tokens.cacheRead * price.cacheRead +
+      tokens.cacheWrite * price.cacheWrite) /
+    1_000_000
+  );
+}
+
+/**
+ * Estimates per-model, per-provider, and total costs from a `models.dev` price catalog,
+ * excluding unknown-price models (`null`) from totals and per-request denominators.
+ */
+export function estimateUsageCosts(
+  report: UsageQueryResult,
+  catalog: ModelPriceCatalog | null | undefined,
+): EstimatedUsageCosts {
+  const modelCosts = new Map<string, number | null>();
+  const providerCosts = new Map<string, number | null>();
+
+  if (!catalog) {
+    const hasReportedCost = report.totals.cost > 0;
+    for (const item of report.models) {
+      modelCosts.set(
+        `${item.provider}:${item.model}`,
+        item.cost > 0 ? item.cost : null,
+      );
+    }
+    for (const item of report.providers) {
+      providerCosts.set(item.provider, item.cost > 0 ? item.cost : null);
+    }
+    return {
+      modelCosts,
+      providerCosts,
+      totalCost: hasReportedCost ? report.totals.cost : null,
+      pricedRequests: hasReportedCost ? report.totals.requests : 0,
+      hasCatalog: false,
+    };
+  }
+
+  let totalSum = 0;
+  let pricedModels = 0;
+  let pricedRequests = 0;
+  const providerSums = new Map<string, number>();
+
+  for (const item of report.models) {
+    const price = lookupModelPrice(catalog, item.provider, item.model);
+    const cost = price ? estimateTokenCost(item, price) : null;
+    modelCosts.set(`${item.provider}:${item.model}`, cost);
+    if (cost !== null) {
+      totalSum += cost;
+      pricedModels += 1;
+      pricedRequests += item.requests;
+      providerSums.set(
+        item.provider,
+        (providerSums.get(item.provider) ?? 0) + cost,
+      );
+    }
+  }
+
+  for (const item of report.providers) {
+    providerCosts.set(item.provider, providerSums.get(item.provider) ?? null);
+  }
+
+  return {
+    modelCosts,
+    providerCosts,
+    totalCost: pricedModels > 0 ? totalSum : null,
+    pricedRequests,
+    hasCatalog: true,
+  };
+}
+
+export function formatEstimatedCost(cost: number | null): string {
+  return cost === null ? uiText("usageUnknownPrice") : formatUsd(cost);
+}
+
 export interface QuotaRowModel {
   key: string;
   label: string;
@@ -158,6 +458,7 @@ export function computeKpiMetrics(
   window: UsageWindow,
   totals: UsageTotals,
   priorTotals: UsageTotals | null,
+  estimatedCosts?: EstimatedUsageCosts,
 ): UsageKpiMetrics {
   const hasPrior =
     (window === "24h" || window === "7d") && priorTotals !== null;
@@ -166,8 +467,13 @@ export function computeKpiMetrics(
     totals.requests > 0
       ? ((totals.requests - totals.failed) / totals.requests) * 100
       : 100;
-  const avgCostText =
-    totals.requests > 0 ? formatUsd(totals.cost / totals.requests) : "—";
+  const avgCostText = estimatedCosts
+    ? estimatedCosts.totalCost !== null && estimatedCosts.pricedRequests > 0
+      ? formatUsd(estimatedCosts.totalCost / estimatedCosts.pricedRequests)
+      : "—"
+    : totals.requests > 0
+      ? formatUsd(totals.cost / totals.requests)
+      : "—";
 
   let hitDelta: number | null = null;
   if (hasPrior) {
@@ -178,12 +484,18 @@ export function computeKpiMetrics(
     }
   }
 
+  const costDelta =
+    hasPrior &&
+    !(estimatedCosts?.hasCatalog || estimatedCosts?.totalCost === null)
+      ? percentDelta(totals.cost, priorTotals.cost)
+      : null;
+
   return {
     hasPrior,
     avgCostText,
     hitRate,
     successRate,
-    costDelta: hasPrior ? percentDelta(totals.cost, priorTotals.cost) : null,
+    costDelta,
     inputDelta: hasPrior ? percentDelta(totals.input, priorTotals.input) : null,
     outputDelta: hasPrior
       ? percentDelta(totals.output, priorTotals.output)
@@ -204,8 +516,17 @@ export function resolveEffectiveMetric(
   chosen: UsageChartMetric,
   totals: UsageTotals,
   userToggled: boolean,
+  estimatedCosts?: EstimatedUsageCosts,
 ): UsageChartMetric {
-  if (!userToggled && chosen === "cost" && totals.cost <= 0 && totals.total > 0)
+  const effectiveCost = estimatedCosts
+    ? (estimatedCosts.totalCost ?? 0)
+    : totals.cost;
+  if (
+    !userToggled &&
+    chosen === "cost" &&
+    effectiveCost <= 0 &&
+    totals.total > 0
+  )
     return "tokens";
   return chosen;
 }
@@ -233,7 +554,7 @@ export interface NextLeaderboardRow {
   cacheRead: number;
   cacheWrite: number;
   failed: number;
-  cost: number;
+  cost: number | null;
   sharePct: number;
   value: number;
   total: number;
@@ -255,6 +576,7 @@ export function buildNextLeaderboardRows(options: {
   sortKey?: UsageSortKey;
   sortDir?: "desc" | "asc";
   maxRows?: number;
+  estimatedCosts?: EstimatedUsageCosts;
 }): NextLeaderboardRow[] {
   const {
     report,
@@ -269,15 +591,16 @@ export function buildNextLeaderboardRows(options: {
     sortKey,
     sortDir = "desc",
     maxRows,
+    estimatedCosts,
   } = options;
 
-  const formatMetric = (item: UsageTotals) => {
-    if (metric === "cost") return formatUsd(item.cost);
+  const formatMetric = (item: UsageTotals, resolvedCost: number | null) => {
+    if (metric === "cost") return formatEstimatedCost(resolvedCost);
     if (metric === "requests") return formatInt(item.requests);
     return formatReportedTokens(item.total, item);
   };
-  const pickValue = (item: UsageTotals) => {
-    if (metric === "cost") return item.cost;
+  const pickValue = (item: UsageTotals, resolvedCost: number | null) => {
+    if (metric === "cost") return resolvedCost ?? 0;
     if (metric === "requests") return item.requests;
     return item.total;
   };
@@ -292,7 +615,7 @@ export function buildNextLeaderboardRows(options: {
     cacheRead: number;
     cacheWrite: number;
     failed: number;
-    cost: number;
+    cost: number | null;
     value: number;
     total: number;
     requests: number;
@@ -306,6 +629,11 @@ export function buildNextLeaderboardRows(options: {
       const label = item.agentId
         ? (resolved ?? item.agentId)
         : uiText("usageUnassignedSession");
+      const cost = estimatedCosts?.hasCatalog
+        ? item.cost > 0
+          ? item.cost
+          : null
+        : item.cost;
       return {
         key: item.agentId ?? "__unassigned__",
         label,
@@ -317,11 +645,11 @@ export function buildNextLeaderboardRows(options: {
         cacheRead: item.cacheRead,
         cacheWrite: item.cacheWrite,
         failed: item.failed,
-        cost: item.cost,
-        value: pickValue(item),
+        cost,
+        value: pickValue(item, cost),
         total: item.total,
         requests: item.requests,
-        formatted: formatMetric(item),
+        formatted: formatMetric(item, cost),
       };
     });
   } else if (tab === "providers") {
@@ -331,6 +659,9 @@ export function buildNextLeaderboardRows(options: {
         : report.providers.filter((item) => item.provider === providerFilter);
     raw = list.map((item) => {
       const display = providerName(item.provider);
+      const cost = estimatedCosts
+        ? (estimatedCosts.providerCosts.get(item.provider) ?? null)
+        : item.cost;
       return {
         key: item.provider,
         label: display,
@@ -340,44 +671,57 @@ export function buildNextLeaderboardRows(options: {
         cacheRead: item.cacheRead,
         cacheWrite: item.cacheWrite,
         failed: item.failed,
-        cost: item.cost,
-        value: pickValue(item),
+        cost,
+        value: pickValue(item, cost),
         total: item.total,
         requests: item.requests,
-        formatted: formatMetric(item),
+        formatted: formatMetric(item, cost),
       };
     });
   } else if (tab === "models") {
-    raw = report.models.map((item) => ({
-      key: `${item.provider}:${item.model}`,
-      label: item.model,
-      sub: providerName(item.provider),
-      input: item.input,
-      output: item.output,
-      cacheRead: item.cacheRead,
-      cacheWrite: item.cacheWrite,
-      failed: item.failed,
-      cost: item.cost,
-      value: pickValue(item),
-      total: item.total,
-      requests: item.requests,
-      formatted: formatMetric(item),
-    }));
+    raw = report.models.map((item) => {
+      const cost = estimatedCosts
+        ? (estimatedCosts.modelCosts.get(`${item.provider}:${item.model}`) ??
+          null)
+        : item.cost;
+      return {
+        key: `${item.provider}:${item.model}`,
+        label: item.model,
+        sub: providerName(item.provider),
+        input: item.input,
+        output: item.output,
+        cacheRead: item.cacheRead,
+        cacheWrite: item.cacheWrite,
+        failed: item.failed,
+        cost,
+        value: pickValue(item, cost),
+        total: item.total,
+        requests: item.requests,
+        formatted: formatMetric(item, cost),
+      };
+    });
   } else {
-    raw = report.routines.map((item) => ({
-      key: item.routineId,
-      label: routineName(item.routineId) ?? item.routineId,
-      input: item.input,
-      output: item.output,
-      cacheRead: item.cacheRead,
-      cacheWrite: item.cacheWrite,
-      failed: item.failed,
-      cost: item.cost,
-      value: pickValue(item),
-      total: item.total,
-      requests: item.requests,
-      formatted: formatMetric(item),
-    }));
+    raw = report.routines.map((item) => {
+      const cost = estimatedCosts?.hasCatalog
+        ? item.cost > 0
+          ? item.cost
+          : null
+        : item.cost;
+      return {
+        key: item.routineId,
+        label: routineName(item.routineId) ?? item.routineId,
+        input: item.input,
+        output: item.output,
+        cacheRead: item.cacheRead,
+        cacheWrite: item.cacheWrite,
+        failed: item.failed,
+        cost,
+        value: pickValue(item, cost),
+        total: item.total,
+        requests: item.requests,
+        formatted: formatMetric(item, cost),
+      };
+    });
   }
 
   const shareDenom = raw.reduce((acc, item) => acc + item.total, 0);
@@ -390,11 +734,20 @@ export function buildNextLeaderboardRows(options: {
       )
     : raw;
 
-  const showCost = report.totals.cost > 0;
+  const showCost = estimatedCosts
+    ? estimatedCosts.hasCatalog || (estimatedCosts.totalCost ?? 0) > 0
+    : report.totals.cost > 0;
   const effectiveSortKey = sortKey === "cost" && !showCost ? "total" : sortKey;
 
   const sortedList = filtered.slice().sort((a, b) => {
-    if (effectiveSortKey) {
+    if (effectiveSortKey === "cost") {
+      if (a.cost !== null || b.cost !== null) {
+        if (a.cost === null) return 1;
+        if (b.cost === null) return -1;
+        const diff = sortDir === "desc" ? b.cost - a.cost : a.cost - b.cost;
+        if (diff !== 0) return diff;
+      }
+    } else if (effectiveSortKey) {
       const diff =
         sortDir === "desc"
           ? b[effectiveSortKey] - a[effectiveSortKey]

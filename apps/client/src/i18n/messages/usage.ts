@@ -211,4 +211,5 @@ export const usageMessages = {
   usageLoading: ["Loading usage…", "正在加载用量…"],
   usageLoadError: ["Could not load usage data.", "无法加载用量数据。"],
   usageRetry: ["Retry", "重试"],
+  usageUnknownPrice: ["Unknown", "未知"],
 } as const;

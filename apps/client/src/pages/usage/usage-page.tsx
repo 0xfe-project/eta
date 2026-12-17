@@ -41,6 +41,7 @@ export function UsagePage(props: {
     activeWindow,
     providerFilter,
     activeReport,
+    estimatedCosts,
     subscriptions,
     refreshing,
     providerName,
@@ -174,6 +175,7 @@ export function UsagePage(props: {
               window={activeWindow()}
               totals={activeReport().totals}
               priorTotals={activeReport().priorTotals}
+              estimatedCosts={estimatedCosts()}
             />
 
             <TrendCard
@@ -191,6 +193,7 @@ export function UsagePage(props: {
               layout={props.layout}
               providerFilter={providerFilter()}
               report={activeReport()}
+              estimatedCosts={estimatedCosts()}
               providerName={providerName}
             />
           </View>

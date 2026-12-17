@@ -1,5 +1,6 @@
 import type { RoutineSummary, UsageQueryResult } from "@eta/client-contracts";
 import type {
+  EstimatedUsageCosts,
   NextLeaderboardTab,
   UsageChartMetric,
   UsageSortKey,
@@ -36,10 +37,12 @@ import {
 import {
   formatInt,
   formatReportedTokens,
-  formatUsd,
   pctWidth,
 } from "../../../shared/usage-format";
-import { buildNextLeaderboardRows } from "../../../shared/usage-model";
+import {
+  buildNextLeaderboardRows,
+  formatEstimatedCost,
+} from "../../../shared/usage-model";
 import { KubaiIcon, NextText, SegControl, WinkfoldAvatar } from "../../ui";
 
 // design-value: concept v73 breakdown table columns aligned on 4px grid
@@ -54,6 +57,7 @@ const logoImgSize = 12;
 
 export function UsageLeaderboards(props: {
   report: UsageQueryResult;
+  estimatedCosts?: EstimatedUsageCosts;
   metric: UsageChartMetric;
   loading?: boolean;
   providerFilter: string;
@@ -78,13 +82,18 @@ export function UsageLeaderboards(props: {
   const routineName = (id: string) =>
     routines().find((entry) => entry.id === id)?.name;
 
-  const showCost = () => props.report.totals.cost > 0;
+  const showCost = () =>
+    props.estimatedCosts
+      ? props.estimatedCosts.hasCatalog ||
+        (props.estimatedCosts.totalCost ?? 0) > 0
+      : props.report.totals.cost > 0;
   const activeSort = (): UsageSortKey =>
     sortKey() === "cost" && !showCost() ? "total" : sortKey();
 
   const rows = () =>
     buildNextLeaderboardRows({
       report: props.report,
+      estimatedCosts: props.estimatedCosts,
       tab: tab(),
       metric: props.metric,
       agentName,
@@ -482,7 +491,7 @@ export function UsageLeaderboards(props: {
                         tabular
                       >
                         {showCost()
-                          ? formatUsd(item().cost)
+                          ? formatEstimatedCost(item().cost)
                           : formatReportedTokens(item().total, item())}
                       </NextText>
                     }
@@ -625,7 +634,7 @@ export function UsageLeaderboards(props: {
                           flexShrink: 0,
                         }}
                       >
-                        {formatUsd(item().cost)}
+                        {formatEstimatedCost(item().cost)}
                       </NextText>
                     </If>
                   </If>
