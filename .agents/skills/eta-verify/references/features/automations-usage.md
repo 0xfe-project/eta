@@ -6,6 +6,7 @@ Scheduled/triggered routines (`AutomationsPage`) and spend/token/quota analytics
 
 - `automations-roster`: attention cards, active/paused duty roster with health strips, Run/Toggle/Mark-read, and `ReportReaderModal` (brief versions + feedback).
 - `rule-and-triggers`: `RuleEditorModal` with cron/timezone schedules and triggers (Composio, webhook, RSS, web-monitor, file-watch, eta-events, watch).
+- `script-mode`: Code-First `execution.mode = "script"` running ESM `check(ctx)` / `run(ctx)` inside `@eta/harness` `Realm` (`"eta:routine"` exporting `routine`, `"eta:ai"` exporting `ai`, `"eta:watch"` exporting `github`/`http`/`board`, never `eta`), enforced by a 3-gate Pre-Creation Verification Gate (`routines.verifyScript`: AST/import/budget audit + TLA+/TLC model check + read-only dry-run).
 - `webhook-panel`: `NextWebhookPanel` endpoint URL/curl copy, masked secret reveal, custom secret, and rotation.
 - `usage-analytics`: `UsagePage` (`USAGE_WINDOWS` range, provider filter pill, cost/tokens toggle, KPI strip, daily trend, leaderboards, `SubscriptionsTray`).
 
@@ -17,10 +18,11 @@ Open Automations (`next-nav-routines`) or Usage (`next-nav-usage`) from the side
 
 ```sh
 bun run --cwd apps/client test test/next-automations-usage-stack6.test.tsx
-bun run --cwd apps/eta test test/routines.test.ts test/watch-triggers.test.ts test/usage.test.ts
+bun run --cwd apps/eta test test/routines.test.ts test/watch-triggers.test.ts test/routine-script-mode.test.ts test/usage.test.ts
 ```
 
 - Create a scheduled, webhook, or ESM `watch` routine, verify `routine` in `eta.sqlite`, toggle enable/disable, run once, and confirm `routine_run` + reload read-back.
+- For `execution.mode = "script"` routines, test `routines.verifyScript` (confirming AST whitelist, TLA+/TLC verification, and dry-run recorder with 0 side effects), create via `routines.create` or `propose_routine`, trigger a run, and verify `routine_run` and expected side effects.
 - For webhook triggers, test `routines.webhookInfo`, secret set/rotate, and inbound HTTP trigger execution.
 - For `watch` triggers, verify bad syntax / forbidden imports fail pre-save validation, 0-match ticks produce 0 runs, and matched payloads appear in `PromptTriggerBatch`.
 - On Usage, switch time windows and provider filters, trigger Refresh, and confirm metrics match `usage` in `eta.sqlite`.
@@ -30,4 +32,5 @@ bun run --cwd apps/eta test test/routines.test.ts test/watch-triggers.test.ts te
 - SQLite enforces at most one active `routine_run` per routine via unique index; rapid double-Run must not create duplicates.
 - `watch` triggers run a read-only dry-run probe on save/enable; zero-match ticks update `lastCheckedAt` and persisted `vars` without creating `routine_run` rows.
 - `NextWebhookPanel` resets stale state when switching away from `provider === "webhook"` and guards out-of-order responses.
+- Scripted routines (`execution.mode = "script"`) that perform writes, loops, or AI calls require a companion `tlaSpec` or `workflowGraph` verified by Gate 1 (`tlc` or embedded TLA+ checker) before saving/enabling; pure read-only `check(ctx)` scripts skip TLA+.
 - `usage.query` and `usage.subscriptions` run `unordered` so slow CLI checks do not block requests; unreported zero tokens render `—`, not `0`.

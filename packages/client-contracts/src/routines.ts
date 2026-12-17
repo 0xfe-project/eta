@@ -223,12 +223,190 @@ export interface BriefView {
   feedback: string | null;
 }
 
+/** Permission-gated write operations available to Code-First `execution.mode = "script"` routines. */
+export const ROUTINE_SCRIPT_WRITES = [
+  "tasks.comment",
+  "tasks.update",
+  "conversations.post",
+  "artifacts.publish",
+  "ai.delegate",
+] as const;
+export type RoutineScriptWrite = (typeof ROUTINE_SCRIPT_WRITES)[number];
+
+/** Per-run hard limits for Code-First scripted routines. */
+export interface RoutineScriptBudgets {
+  /** Max `ai.ask` / `ai.plan` / `ai.delegate` calls per run (default 10, max 50). */
+  maxAiCalls?: number;
+  /** Max write operations per run (default 20, max 100). */
+  maxWrites?: number;
+  /** Max execution wall clock in ms per run (default 300_000 = 5m, max 900_000 = 15m). */
+  maxDurationMs?: number;
+}
+
+/** Resolved per-run hard limits with defaults applied. */
+export interface NormalizedRoutineScriptBudgets {
+  maxAiCalls: number;
+  maxWrites: number;
+  maxDurationMs: number;
+}
+
+/** Companion TLA+ module + optional TLC config for verifying a scripted routine. */
+export interface RoutineTlaSpec {
+  tla: string;
+  cfg?: string;
+}
+
+/** One declarative workflow state used to auto-generate a TLA+ spec & TLC config. */
+export interface RoutineWorkflowState {
+  /** Marks a valid terminating outcome; omitted on non-terminal states. */
+  terminal?: "done" | "no_news" | "blocked";
+  /** Number of AI calls issued on entering/executing this state. */
+  aiCalls?: number;
+  /** Number of write calls issued on entering/executing this state. */
+  writes?: number;
+  /** Reachable next state names for non-terminal states. */
+  next?: readonly string[];
+  /** Target identifiers mutated by this state (used to verify idempotency and self-trigger safety). */
+  mutates?: readonly string[];
+  /** Whether repeated ticks / restarts guard against duplicate writes to the same target. */
+  idempotent?: boolean;
+  /** Whether this state's writes can re-trigger this routine itself. */
+  triggersSelf?: boolean;
+  /** Marks a bounded iteration transition over `maxItems`. */
+  loopGuard?: "items";
+}
+
+/** Declarative workflow state graph compiled into `.tla` + `.cfg` for Gate 1 TLC verification. */
+export interface RoutineWorkflowGraph {
+  initial: string;
+  states: Record<string, RoutineWorkflowState>;
+  maxItems?: number;
+}
+
+/** Default Captain-driven LLM brief mode. */
+export interface RoutinePromptExecution {
+  mode: "prompt";
+}
+
+/** Code-First programmable automation engine (`eta:routine` + `eta:ai`). */
+export interface RoutineScriptExecution {
+  mode: "script";
+  script: string;
+  budgets?: RoutineScriptBudgets;
+  writes?: readonly RoutineScriptWrite[];
+  tlaSpec?: RoutineTlaSpec;
+  workflowGraph?: RoutineWorkflowGraph;
+  /** Optional trigger event/target identity used by Gate 1 self-trigger cycle checks. */
+  triggerTarget?: string;
+}
+
+export type RoutineExecution = RoutinePromptExecution | RoutineScriptExecution;
+
+export interface ScriptAstIssue {
+  code:
+    | "syntax"
+    | "size_limit"
+    | "forbidden_import"
+    | "forbidden_import_name"
+    | "forbidden_escape"
+    | "dynamic_capability_access"
+    | "undeclared_write"
+    | "unknown_write_permission"
+    | "budget_out_of_range"
+    | "check_side_effect"
+    | "missing_run_export";
+  message: string;
+  line?: number;
+  column?: number;
+  specifier?: string;
+}
+
+export interface ScriptAstAuditResult {
+  ok: boolean;
+  imports: string[];
+  declaredWrites: RoutineScriptWrite[];
+  detectedWrites: {
+    permission: RoutineScriptWrite;
+    line: number;
+    column: number;
+  }[];
+  detectedAiCalls: number;
+  detectedLoops: number;
+  hasCheck: boolean;
+  hasRun: boolean;
+  requiresTla: boolean;
+  budgets: NormalizedRoutineScriptBudgets;
+  issues: ScriptAstIssue[];
+}
+
+export interface TlcCounterexampleStep {
+  stateNumber: number;
+  action: string;
+  variables: Record<string, unknown>;
+}
+
+export interface ScriptTlaResult {
+  ok: boolean;
+  skipped: boolean;
+  engine: "tlc" | "builtin" | "skipped";
+  tla?: string;
+  cfg?: string;
+  statesExplored: number;
+  distinctStates: number;
+  violatedProperty?: string;
+  error?: string;
+  counterexample?: TlcCounterexampleStep[];
+  rawOutput?: string;
+}
+
+export interface DryRunWriteRecord {
+  permission: RoutineScriptWrite;
+  target: string;
+  args: Record<string, unknown>;
+  line?: number;
+}
+
+export interface DryRunAiCallRecord {
+  kind: "ask" | "plan" | "delegate";
+  prompt: string;
+  model?: string;
+  usedStub: boolean;
+}
+
+export interface ScriptDryRunSummary {
+  triggered: boolean;
+  matchedCount: number;
+  matchedPreview: unknown[];
+  plannedAiCalls: DryRunAiCallRecord[];
+  proposedWrites: DryRunWriteRecord[];
+  proposedOutcome:
+    | { status: "sent"; title: string; report: string }
+    | { status: "no_news" }
+    | { status: "none" };
+}
+
+export interface ScriptDryRunResult {
+  ok: boolean;
+  durationMs: number;
+  error?: string;
+  summary: ScriptDryRunSummary;
+}
+
+export interface ScriptVerificationReport {
+  ok: boolean;
+  ast: ScriptAstAuditResult;
+  tla: ScriptTlaResult;
+  dryRun?: ScriptDryRunResult;
+  errors: string[];
+}
+
 /** What identifies and schedules a routine (the `info` section; the list rows add the runs). */
 export interface RoutineInfo {
   id: string;
   name: string;
   schedule: RoutineSchedule | null;
   trigger?: RoutineTriggerView | null;
+  execution?: RoutineExecution | null;
   timezone: string;
   enabled: boolean;
   /** When the clock runs it next; null while it is paused, has no schedule, or has no further time. */
@@ -290,6 +468,7 @@ export const ROUTINE_ACTIONS = [
   "webhookInfo",
   "webhookRotate",
   "webhookSetSecret",
+  "verifyScript",
 ] as const;
 export type RoutineAction = (typeof ROUTINE_ACTIONS)[number];
 
@@ -300,6 +479,8 @@ export interface RoutineFields {
   /** At least one of `schedule` or `trigger` must be provided. */
   schedule: RoutineSchedule | null;
   trigger?: RoutineTrigger | null;
+  /** Optional execution mode (`"prompt"` default, or Code-First `"script"`). */
+  execution?: RoutineExecution | null;
   /** An IANA zone, for example `Asia/Shanghai`. */
   timezone: string;
 }
@@ -339,6 +520,13 @@ export interface RoutineArgs {
   };
   /** Sets a custom inbound webhook authentication secret for header/HMAC modes. */
   webhookSetSecret: { routineId: string; secret: string };
+  /** Runs the Pre-Creation Verification Gate (AST/budget audit, TLA+/TLC, read-only dry-run). */
+  verifyScript: {
+    name?: string;
+    trigger?: RoutineTrigger | null;
+    execution: RoutineExecution;
+    dryRunLiveAi?: boolean;
+  };
 }
 export interface RoutineResults {
   create: { routine: RoutineSummary };
@@ -356,6 +544,7 @@ export interface RoutineResults {
   webhookInfo: WebhookTriggerInfo;
   webhookRotate: WebhookTriggerInfo;
   webhookSetSecret: WebhookTriggerInfo;
+  verifyScript: ScriptVerificationReport;
 }
 export type RoutineCall = {
   [A in RoutineAction]: Omit<CallFrame, "target" | "action" | "args"> & {

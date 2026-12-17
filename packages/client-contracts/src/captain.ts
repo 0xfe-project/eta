@@ -1,7 +1,12 @@
 import type { CallFrame } from "@eta/client-wire-proto";
 import type { ThinkingLevel } from "./data";
 import type { AgentRuntime, ConversationSummary, MessageView } from "./product";
-import type { RoutineSchedule, RoutineTrigger } from "./routines";
+import type {
+  RoutineExecution,
+  RoutineSchedule,
+  RoutineTrigger,
+  ScriptDryRunSummary,
+} from "./routines";
 import type { BoardTaskDetail, BoardTaskStatus } from "./tasks";
 
 export const CAPTAIN_ACTIONS = [
@@ -183,6 +188,8 @@ export interface CaptainRoutineProposal {
   brief: string;
   schedule: RoutineSchedule | null;
   trigger?: RoutineTrigger | null;
+  execution?: RoutineExecution | null;
+  dryRunPreview?: ScriptDryRunSummary | null;
   timezone: string;
   /** The schedule / trigger as a person reads it, in English: "every Mon at 09:00". */
   scheduleText: string;

@@ -12,11 +12,13 @@ import type {
   CaptainRoutineResult,
   RoutineSchedule,
   RoutineTrigger,
+  ScriptDryRunSummary,
 } from "@eta/client-contracts";
 import type { RoutineFieldsInput, RoutineService } from "../routines/service";
 import type { ProposalKind, ProposalOrigin } from "./proposals";
 import { describeTrigger } from "../routines/prompts";
 import { describeSchedule } from "../routines/schedule";
+import { ScriptGateError } from "../routines/script-gate";
 
 /** A routine proposal as it is stored, without where it was proposed. */
 type RoutineProposal = Omit<CaptainRoutineProposal, keyof ProposalOrigin>;
@@ -40,18 +42,38 @@ export function routineProposals(deps: {
     kind: "create_routine",
     noun: "routine",
 
-    /** Refused: what the routines page refuses (no name or brief, a zone or schedule/trigger that cannot run). */
+    /** Refused: what the routines page refuses (no name or brief, a zone or schedule/trigger that cannot run, or failed script verification gate). */
     async check(input) {
       const routines = deps.routines();
       const fields = routines.check(input);
       if (fields.trigger !== null) {
         await routines.validateTrigger(fields.trigger, { enabled: true });
       }
+      let execution = fields.execution;
+      let dryRunPreview: ScriptDryRunSummary | undefined;
+      if (execution?.mode === "script") {
+        const report = await routines.verifyScript({
+          name: fields.name,
+          trigger: fields.trigger,
+          execution,
+        });
+        if (!report.ok) {
+          throw new ScriptGateError(report.errors.join("\n"), report);
+        }
+        execution = {
+          ...execution,
+          budgets: report.ast.budgets,
+          writes: report.ast.declaredWrites,
+        };
+        dryRunPreview = report.dryRun?.summary;
+      }
       return {
         name: fields.name,
         brief: fields.brief,
         schedule: fields.schedule,
         ...(fields.trigger === null ? {} : { trigger: fields.trigger }),
+        ...(execution === null ? {} : { execution }),
+        ...(dryRunPreview === undefined ? {} : { dryRunPreview }),
         timezone: fields.timezone,
         scheduleText: describeWhen(fields.schedule, fields.trigger),
       };
@@ -62,6 +84,9 @@ export function routineProposals(deps: {
       brief: proposal.brief,
       schedule: proposal.schedule,
       ...(proposal.trigger === undefined ? {} : { trigger: proposal.trigger }),
+      ...(proposal.execution === undefined
+        ? {}
+        : { execution: proposal.execution }),
       timezone: proposal.timezone,
     }),
 
@@ -73,6 +98,9 @@ export function routineProposals(deps: {
         ...(proposal.trigger === undefined
           ? {}
           : { trigger: proposal.trigger }),
+        ...(proposal.execution === undefined
+          ? {}
+          : { execution: proposal.execution }),
         timezone: proposal.timezone,
         enabled: true,
       });

@@ -105,6 +105,9 @@ export function routinesPlugin(deps: RoutinesDeps, applied: () => void) {
             brief: args.string("brief"),
             schedule: raw.schedule === undefined ? null : raw.schedule,
             ...(raw.trigger === undefined ? {} : { trigger: raw.trigger }),
+            ...(raw.execution === undefined
+              ? {}
+              : { execution: raw.execution }),
             timezone: args.string("timezone"),
             enabled: args.optionalBoolean("enabled") ?? true,
           });
@@ -124,6 +127,9 @@ export function routinesPlugin(deps: RoutinesDeps, applied: () => void) {
             ...(timezone === undefined ? {} : { timezone }),
             ...(raw.schedule === undefined ? {} : { schedule: raw.schedule }),
             ...(raw.trigger === undefined ? {} : { trigger: raw.trigger }),
+            ...(raw.execution === undefined
+              ? {}
+              : { execution: raw.execution }),
             ...(enabled === undefined ? {} : { enabled }),
           });
           return { result: { routine: summary(routine) } };
@@ -270,6 +276,26 @@ export function routinesPlugin(deps: RoutinesDeps, applied: () => void) {
             ),
           };
         }),
+
+        wire.handle(
+          "routines",
+          "verifyScript",
+          async (call) => {
+            const args = new Args(call);
+            const raw = (call.args ?? {}) as Record<string, unknown>;
+            const name = args.optionalString("name");
+            const dryRunLiveAi = args.optionalBoolean("dryRunLiveAi");
+            return {
+              result: await service.verifyScript({
+                ...(name === undefined ? {} : { name }),
+                ...(raw.trigger === undefined ? {} : { trigger: raw.trigger }),
+                execution: raw.execution,
+                ...(dryRunLiveAi === undefined ? {} : { dryRunLiveAi }),
+              }),
+            };
+          },
+          { unordered: true },
+        ),
       ];
       return async () => {
         scheduler.stop();

@@ -10,6 +10,7 @@
  * the clock's, and the trigger hub's business, never this file's.
  */
 import type {
+  RoutineExecution,
   RoutineSchedule,
   RoutineTrigger,
   RoutineTriggerMode,
@@ -24,6 +25,7 @@ export interface RoutineRecord {
   id: string;
   name: string;
   schedule: RoutineSchedule | null;
+  execution: RoutineExecution | null;
   timezone: string;
   enabled: boolean;
   createdAt: number;
@@ -120,6 +122,7 @@ interface RoutineRow {
   id: string;
   name: string;
   schedule: string | null;
+  execution_json: string | null;
   timezone: string;
   enabled: number;
   created_at: number;
@@ -218,6 +221,28 @@ const parseJsonValue = (raw: string): unknown => {
   }
 };
 
+const parseExecutionJson = (raw: string | null): RoutineExecution | null => {
+  if (raw === null) return null;
+  const parsed = parseJsonValue(raw);
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (obj.mode === "prompt") return { mode: "prompt" };
+  if (obj.mode === "script" && typeof obj.script === "string") {
+    return obj as unknown as RoutineExecution;
+  }
+  return null;
+};
+
+const serializeExecutionJson = (
+  execution: RoutineExecution | null | undefined,
+): string | null => {
+  if (execution === undefined || execution === null) return null;
+  if (execution.mode === "prompt") return null;
+  return JSON.stringify(execution);
+};
+
 const routineOf = (row: RoutineRow): RoutineRecord => ({
   id: row.id,
   name: row.name,
@@ -226,6 +251,7 @@ const routineOf = (row: RoutineRow): RoutineRecord => ({
     row.schedule === null
       ? null
       : (JSON.parse(row.schedule) as RoutineSchedule),
+  execution: parseExecutionJson(row.execution_json ?? null),
   timezone: row.timezone,
   enabled: row.enabled === 1,
   createdAt: row.created_at,
@@ -380,6 +406,7 @@ export class RoutineStore {
     brief: string;
     schedule: RoutineSchedule | null;
     trigger?: RoutineTrigger | null;
+    execution?: RoutineExecution | null;
     timezone: string;
     enabled: boolean;
   }): RoutineRecord {
@@ -388,13 +415,14 @@ export class RoutineStore {
     this.#db.transaction(() => {
       this.#db
         .query(
-          `INSERT INTO routine (id, name, schedule, timezone, enabled, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO routine (id, name, schedule, execution_json, timezone, enabled, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
           input.name,
           input.schedule === null ? null : JSON.stringify(input.schedule),
+          serializeExecutionJson(input.execution),
           input.timezone,
           input.enabled ? 1 : 0,
           now,
@@ -414,6 +442,7 @@ export class RoutineStore {
       name?: string;
       schedule?: RoutineSchedule | null;
       trigger?: RoutineTrigger | null;
+      execution?: RoutineExecution | null;
       timezone?: string;
       enabled?: boolean;
     },
@@ -423,15 +452,18 @@ export class RoutineStore {
     const now = this.#now();
     const nextSchedule =
       patch.schedule === undefined ? current.schedule : patch.schedule;
+    const nextExecution =
+      patch.execution === undefined ? current.execution : patch.execution;
     this.#db.transaction(() => {
       this.#db
         .query(
-          `UPDATE routine SET name = ?, schedule = ?, timezone = ?, enabled = ?, updated_at = ?
+          `UPDATE routine SET name = ?, schedule = ?, execution_json = ?, timezone = ?, enabled = ?, updated_at = ?
             WHERE id = ?`,
         )
         .run(
           patch.name ?? current.name,
           nextSchedule === null ? null : JSON.stringify(nextSchedule),
+          serializeExecutionJson(nextExecution),
           patch.timezone ?? current.timezone,
           (patch.enabled ?? current.enabled) ? 1 : 0,
           now,

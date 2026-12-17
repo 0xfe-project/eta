@@ -338,6 +338,7 @@ export const RPC_METHOD_KINDS = {
     webhookInfo: "query",
     webhookRotate: "mutation",
     webhookSetSecret: "mutation",
+    verifyScript: "query",
   },
   sessions: {
     create: "mutation",
