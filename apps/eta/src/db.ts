@@ -1,3 +1,5 @@
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 /**
  * The product's database: `<dataDir>/eta.sqlite`, as `bun:sqlite` in this process.
  *
@@ -11,8 +13,6 @@
  * when they merge, not at runtime on somebody's data.
  */
 import { Database } from "bun:sqlite";
-import { mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
 import { resource, resourceNames } from "./resources";
 
 export interface Migration {
