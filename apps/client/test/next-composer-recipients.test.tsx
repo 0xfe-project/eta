@@ -12,9 +12,9 @@ test("NextComposer defaults to steward, never everyone, and supports toggles and
   const isSelected = (id: string) =>
     app.accessibility(`id:${id}`)?.selected === true;
 
-  // 1. With steward ("neon"): only Neon is selected, not Gold, no Everyone chip
-  expect(app.texts()).not.toContain("Everyone");
-  expect(app.texts()).not.toContain("所有人");
+  // 1. With steward ("neon"): only Neon is selected, not Gold; the Everyone chip
+  //    (our parity addition) is present but never selected by default
+  expect(isSelected("next-recipient-everyone")).toBe(false);
   expect(isSelected("next-recipient-neon")).toBe(true);
   expect(isSelected("next-recipient-gold")).toBe(false);
 

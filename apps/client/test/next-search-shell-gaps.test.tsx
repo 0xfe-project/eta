@@ -58,7 +58,8 @@ test("Next palette: indexing progress and the too-long note (#58 row 8)", async 
   await app.press("id:next-search-chip-messages");
   await app.type("id:next-search-palette-input", "findme");
   await app.waitFor("id:next-search-note-indexing");
-  expect(app.texts()).toContain("3 / 9");
+  // The note composes label and progress into one text row
+  expect(app.texts()).toContain("更早的消息还在建立索引 · 3 / 9");
 
   // A fresh palette: past 200 code points the query is refused with the note.
   await app.keyboard.press("escape");

@@ -184,12 +184,20 @@ describe("normalizeRightTabOrder & moveRightTab", () => {
       normalizeRightTabOrder(
         JSON.stringify(["terminal", "invalid", "terminal", "files"]),
       ),
-    ).toEqual(["terminal", "files", "members", "tasks", "artifacts"]);
+    ).toEqual([
+      "terminal",
+      "files",
+      "members",
+      "pending",
+      "tasks",
+      "artifacts",
+    ]);
   });
 
   test("moves first->last, last->first, middle swaps, and no-op moves without mutating input", () => {
     const start: RightTabId[] = [
       "members",
+      "pending",
       "tasks",
       "artifacts",
       "files",
@@ -199,11 +207,12 @@ describe("normalizeRightTabOrder & moveRightTab", () => {
 
     const firstToLast = moveRightTab(start, "members", 4);
     expect(firstToLast).toEqual([
+      "pending",
       "tasks",
       "artifacts",
       "files",
-      "terminal",
       "members",
+      "terminal",
     ]);
     expect(start).toEqual(snapshot);
 
@@ -215,13 +224,14 @@ describe("normalizeRightTabOrder & moveRightTab", () => {
     expect(middleSwap).toEqual([
       "members",
       "files",
+      "pending",
       "tasks",
       "artifacts",
       "terminal",
     ]);
     expect(isDefaultRightTabOrder(middleSwap)).toBe(false);
 
-    const noOp = moveRightTab(start, "artifacts", 2);
+    const noOp = moveRightTab(start, "artifacts", 3);
     expect(noOp).toEqual(start);
   });
 

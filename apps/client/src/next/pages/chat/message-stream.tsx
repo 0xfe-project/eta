@@ -1087,7 +1087,7 @@ function AgentMessageRow(props: {
       : undefined;
   const dispatchedAssigneeName = () => {
     const id =
-      dispatchTask()?.assigneeAgentId ?? props.message.mentions[0] ?? null;
+      dispatchTask()?.assigneeAgentId ?? props.message.mentions?.[0] ?? null;
     return id ? (host.agent(id)?.name ?? undefined) : undefined;
   };
   const captainNote = () => {

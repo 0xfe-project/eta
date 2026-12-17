@@ -152,6 +152,8 @@ test("shared/task-facts filters, groups by status & parent, and builds board col
     "in_progress",
     "in_review",
     "blocked",
+    "backlog",
+    "cancelled",
   ]);
   expect(buildBoardColumns(all, true).map((c) => c.key)).toEqual([
     "todo",
@@ -159,6 +161,8 @@ test("shared/task-facts filters, groups by status & parent, and builds board col
     "in_review",
     "blocked",
     "done",
+    "backlog",
+    "cancelled",
   ]);
 
   expect(boardExecutorIds(all)).toEqual(["hydrogen", "neon"]);

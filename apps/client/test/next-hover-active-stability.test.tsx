@@ -107,6 +107,7 @@ for (const scheme of ["light", "dark"] as const) {
     // keeping tablist height/y and every tab's vertical alignment rock-solid.
     const rtabSelectors = [
       "id:next-rtab-members",
+      "id:next-rtab-pending",
       "id:next-rtab-tasks",
       "id:next-rtab-artifacts",
       "id:next-rtab-files",
@@ -301,9 +302,11 @@ for (const scheme of ["light", "dark"] as const) {
     await app.waitFor("id:next-inbox-row-t:task-814");
 
     const inboxSegSelectors = [
+      "role:tab[All 6]",
       "role:tab[Questions 2]",
+      "role:tab[Proposals 1]",
       "role:tab[Tasks 2]",
-      "role:tab[Proposals / Alerts 2]",
+      "role:tab[Routine reports 1]",
     ];
     await checkTransition(
       app,

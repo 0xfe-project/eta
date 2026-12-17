@@ -292,27 +292,6 @@ export function NextFilesTab(props: {
               </View>
 
               <View
-                testID="next-files-collapse-all"
-                role="button"
-                accessibilityLabel={text("nextCollapseAll")}
-                onPress={collapseAll}
-                hoverStyle={{ backgroundColor: el().cardHover }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  width: control.md,
-                  height: control.md,
-                  borderRadius: radius.lg,
-                  ...el().cardStyle,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                  cursor: "pointer",
-                }}
-              >
-                <KubaiIcon name="folder" sm />
-              </View>
-
-              <View
                 testID="next-files-refresh"
                 role="button"
                 accessibilityLabel={text("filesRefresh")}
@@ -331,6 +310,27 @@ export function NextFilesTab(props: {
                 }}
               >
                 <KubaiIcon name="refresh" sm />
+              </View>
+
+              <View
+                testID="next-files-collapse-all"
+                role="button"
+                accessibilityLabel={text("nextCollapseAll")}
+                onPress={collapseAll}
+                hoverStyle={{ backgroundColor: el().cardHover }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  width: control.md,
+                  height: control.md,
+                  borderRadius: radius.lg,
+                  ...el().cardStyle,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                  cursor: "pointer",
+                }}
+              >
+                <KubaiIcon name="folder" sm />
               </View>
             </View>
 

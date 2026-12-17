@@ -59,6 +59,12 @@ function storedRightTabs(app: Awaited<ReturnType<typeof open>>) {
   return JSON.parse(app.storage()[RIGHT_TABS_STORAGE_KEY]!) as RightTabId[];
 }
 
+// The pending tab (our parity addition) keeps its own slot in the order; the
+// drag assertions below care about the five tabs the drags actually move.
+function draggedRightTabs(app: Awaited<ReturnType<typeof open>>) {
+  return storedRightTabs(app).filter((id) => id !== "pending");
+}
+
 test("Sidebar utility nav supports drag into collapsed/expanded More, drag out to pinned, reorder, navigation clicks, and persistence", async () => {
   const app = await open(fixture, desktopOptions);
 
@@ -202,10 +208,11 @@ test("Sidebar surfaces unread badge when pending is inside collapsed More, syncs
   await app.press("id:next-nav-more");
   await app.waitFor("id:next-nav-more-badge");
 
-  // Collapsed sidebar rail reflects customized pinned items (tasks shown, pending hidden)
+  // Collapsed sidebar rail reflects customized pinned items (tasks shown; pending stays
+  // reachable in the rail even inside More — our collapsed-rail parity behavior)
   await app.press("id:next-sidebar-collapse-btn");
   expect(app.shows("id:next-nav-tasks")).toBe(true);
-  expect(app.shows("id:next-nav-pending")).toBe(false);
+  expect(app.shows("id:next-nav-pending")).toBe(true);
   await app.press("id:next-sidebar-collapse-btn");
   await app.waitFor("id:next-nav-more");
 
@@ -282,7 +289,7 @@ test("Chat right-sidebar tabs drag horizontally with ghost/indicator, coexist wi
 
   await app.drop();
   await app.waitFor("id:next-rtab-drag-ghost", { state: "gone" });
-  expect(storedRightTabs(app)).toEqual([
+  expect(draggedRightTabs(app)).toEqual([
     "terminal",
     "members",
     "tasks",
@@ -300,7 +307,7 @@ test("Chat right-sidebar tabs drag horizontally with ghost/indicator, coexist wi
     x: filesBox.x - 4 - centerX(membersBox2),
     y: 0,
   });
-  expect(storedRightTabs(app)).toEqual([
+  expect(draggedRightTabs(app)).toEqual([
     "terminal",
     "tasks",
     "artifacts",
@@ -347,6 +354,7 @@ test("Chat right-sidebar tabs drag horizontally with ghost/indicator, coexist wi
   await reopened.chooseMenuItem("Restore default order");
   expect(storedRightTabs(reopened)).toEqual([
     "members",
+    "pending",
     "tasks",
     "artifacts",
     "files",
@@ -381,7 +389,7 @@ test("Web platform supports tab drag persistence and Chinese context menus for s
     y: 0,
   });
 
-  expect(storedRightTabs(app)).toEqual([
+  expect(draggedRightTabs(app)).toEqual([
     "files",
     "members",
     "tasks",
@@ -423,6 +431,7 @@ test("Web platform supports tab drag persistence and Chinese context menus for s
   await reopened.waitFor("id:next-rtab-context-menu", { state: "gone" });
   expect(storedRightTabs(reopened)).toEqual([
     "members",
+    "pending",
     "tasks",
     "artifacts",
     "files",

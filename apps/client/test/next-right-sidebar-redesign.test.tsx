@@ -41,6 +41,7 @@ test("Top 5-Tab Segmented Control aligns to 12px rail, shows pill thumb for acti
 
   const tabIds = [
     "next-rtab-members",
+    "next-rtab-pending",
     "next-rtab-tasks",
     "next-rtab-artifacts",
     "next-rtab-files",
@@ -111,6 +112,7 @@ test("Top 5-Tab Segmented Control renders sliding card thumb and hovers inactive
   await app.waitFor("id:next-right-sidebar");
   const tabIds = [
     "next-rtab-members",
+    "next-rtab-pending",
     "next-rtab-tasks",
     "next-rtab-artifacts",
     "next-rtab-files",

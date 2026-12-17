@@ -39,14 +39,17 @@ export function NextSocialAccounts(props: {
   const accounts = (): Account[] =>
     host
       .list<ChannelView>("channels")
-      .filter((channel) =>
-        props.captain
-          ? channel.target.kind === "captain"
-          : channel.target.kind === "group" &&
-            channel.target.id === props.conversationId,
-      )
+      .filter((channel) => {
+        const kind = channel.target?.kind;
+        return props.captain
+          ? kind === "captain"
+          : kind === "group" && channel.target?.id === props.conversationId;
+      })
       .flatMap((channel) =>
-        channel.allowedSenders.map((senderId) => ({ channel, senderId })),
+        (channel.allowedSenders ?? []).map((senderId) => ({
+          channel,
+          senderId,
+        })),
       );
   const names = () => {
     const found = new Map<string, string>();

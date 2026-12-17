@@ -405,8 +405,9 @@ test("buildInboxItems supports pending task_drafts and preserves 4-field compati
   expect(countInboxGroups(items)).toEqual({
     all: 2,
     question: 0,
+    proposal: 0,
     task: 2,
-    other: 0,
+    routine: 0,
   });
 });
 

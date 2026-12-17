@@ -8,7 +8,7 @@ import type {
   TriggerCatalogItem,
   WebhookTriggerInfo,
 } from "@eta/client-contracts";
-import { mount, signal, View } from "nsh";
+import { mount, signal, Text, View } from "nsh";
 import { AutomationsPage } from "../../src/next/pages/automations";
 import { createHost, Host } from "../../src/services/host";
 import { palette, Palette } from "../../src/shared/theme";
@@ -25,7 +25,7 @@ const initialRoutines: RoutineSummary[] = [
     trigger: null,
     timezone: "Europe/Berlin",
     enabled: true,
-    nextRunAt: now + 6 * hour,
+    nextRunAt: now + 6 * hour + 30 * 60_000,
     revising: false,
     unseenReports: 1,
     unseenFailures: 0,
@@ -531,7 +531,7 @@ function Fixture() {
           onOpenPlugins={() => jumped.set("plugins")}
           onOpenPluginSettings={() => jumped.set("settings")}
         />
-        <View testID="next-auto-fixture-jump">{jumped()}</View>
+        <Text testID="next-auto-fixture-jump">{jumped()}</Text>
       </Palette.Provider>
     </Host.Provider>
   );

@@ -88,7 +88,8 @@ test("Rule Create/Edit Modal creates, edits, toggles, deletes, and configures ev
   await app.press("id:next-auto-delete-btn");
   await app.waitFor("text:确认删除");
   await app.press("id:next-auto-delete-btn");
-  await app.waitFor("text:1 运行中");
+  // r5 (event trigger) stays on duty next to the created rule; r1 left with the delete
+  await app.waitFor("text:2 运行中");
 });
 
 test("Webhook routine editor manages secret reveal, custom secret, and credential rotation", async () => {
@@ -142,8 +143,10 @@ test("Duty rows show next-run countdown and per-provider trigger observations", 
   // Event-triggered row shows its provider observation, fallback and last error
   await app.waitFor("id:next-auto-row-r5");
   await app.waitFor("id:next-auto-observation-r5");
-  expect(app.texts()).toContain("正在监听 3 个路径");
-  expect(app.texts()).toContain("最近事件 ·");
+  // watched summary and last event compose into one text row
+  expect(
+    app.texts().some((t) => t.startsWith("正在监听 3 个路径 · 最近事件 ·")),
+  ).toBe(true);
   expect(app.texts()).toContain("已降级：webhook 不可用，已回退轮询");
   expect(app.texts()).toContain("权限被拒绝，无法监听该目录");
 });
@@ -188,9 +191,11 @@ test("Rule editor warns about a trigger provider and opens the plugin settings",
 
   await app.press("id:next-auto-new-btn");
   await app.waitFor("id:next-auto-editor-modal");
-  // github is selected by default and the catalog reports it needs a key
+  // Switch to event triggers: the catalog loads and github is selected by
+  // default, which makes the catalog report that it needs a key
+  await app.press("role:tab[事件触发]");
   await app.waitFor("id:next-auto-provider-warning-github");
-  expect(app.texts()).toContain("GitHub 需要配置 API 密钥");
+  expect(app.texts()).toContain("Github 需要配置 API 密钥");
   expect(app.texts()).toContain("请前往「设置 → 插件」配置密钥，再回来刷新。");
   await app.press("id:next-auto-provider-open-github");
   await app.waitFor("text:settings");
