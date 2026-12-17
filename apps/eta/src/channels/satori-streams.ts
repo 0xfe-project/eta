@@ -1,7 +1,14 @@
 import type { Context, Session } from "@koishijs/core";
 import type { DirectInput } from "./direct";
 import type { Files } from "./direct-files";
-import type { Bind, Press, Reply, Route } from "./direct-inbox";
+import type {
+  Bind,
+  Command,
+  Lookup,
+  Press,
+  Reply,
+  Route,
+} from "./direct-inbox";
 import { DingtalkBot } from "@satorijs/adapter-dingtalk";
 import { KookBot } from "@satorijs/adapter-kook";
 import { LarkBot } from "@satorijs/adapter-lark";
@@ -30,10 +37,12 @@ interface StreamDriver {
     | { id?: string; text: string; route: Route; files?: Files | undefined }
     | undefined;
   bind: Bind;
+  lookup?: Lookup;
   push?: (sender: string) => Reply;
 }
 interface Options {
   press: Press;
+  command: Command;
   input: DirectInput;
   ctx: Context;
   account: string;
@@ -107,6 +116,9 @@ export function qqStream({
   return {
     bot,
     push: (sender) => qqReply(bot, sender, "", {}, () => {}),
+    lookup: async (sender) => ({
+      avatar: `https://q.qlogo.cn/qqapp/${account}/${encodeURIComponent(sender)}/640`,
+    }),
     frame: qqEvent,
     bind: (sender, id, route, save) => qqReply(bot, sender, id, route, save),
     outgoing: qqHeartbeat,
@@ -146,6 +158,7 @@ export function qqStream({
   };
 }
 export function slackStream({
+  command,
   press,
   input,
   ctx,
@@ -157,11 +170,15 @@ export function slackStream({
     ctx,
     SlackBot.Config({ ...connection, token, botToken }),
   );
-  const slack = slackEvents(bot, account, input, press);
+  const slack = slackEvents(bot, account, input, press, command);
   return {
     bot,
     frame: slack.frame,
     bind: slack.bind,
+    async lookup(sender) {
+      const u = await bot.getUser(sender);
+      return { name: u.nickname || u.name, avatar: u.avatar };
+    },
     parse(session, sender, id) {
       const message = slack.take(session.channelId!, id);
       if (message?.event.user === sender)
@@ -175,6 +192,7 @@ export function slackStream({
   };
 }
 export function feishuStream({
+  command,
   press,
   input,
   ctx,
@@ -187,6 +205,20 @@ export function feishuStream({
   );
   ctx.on("interaction/command", (session) => {
     const event = session.lark;
+    if (
+      event.type === "application.bot.menu_v6" &&
+      event.header.app_id === account &&
+      session.isDirect &&
+      session.userId &&
+      session.content
+    ) {
+      command(
+        event.header.event_id,
+        session.userId,
+        `/${session.content.replace(/^\//, "")}`,
+      );
+      return;
+    }
     if (
       session.isDirect &&
       event.type === "card.action.trigger" &&
@@ -202,6 +234,7 @@ export function feishuStream({
     bot,
     bind: (to, _id, r) => reply(to, r.room),
     push: (to) => reply(to),
+    lookup: (sender) => bot.getUser(sender),
     readyOnAccept: true,
     clear: () => clearTimeout(bot._refresher),
     parse(session) {
@@ -488,6 +521,15 @@ export function dingStream({
       if (frame.type === "CALLBACK") {
         const data = JSON.parse(frame.data);
         const corp = account.split(":")[1];
+        if (
+          data.msgtype === "audio" &&
+          typeof data.content?.recognition === "string"
+        ) {
+          data.msgtype = "text";
+          data.text = { content: data.content.recognition };
+          frame.data = JSON.stringify(data);
+          event = new MessageEvent("message", { data: JSON.stringify(frame) });
+        }
         if (
           frame.headers.topic !== "/v1.0/im/bot/messages/get" ||
           data.robotCode !== bot.config.appkey ||

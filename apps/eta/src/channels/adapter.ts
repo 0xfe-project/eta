@@ -153,6 +153,13 @@ interface ChannelPollSession {
    * wrote first (WeChat) says false for one who has not; a platform that can always send leaves it
    * out. A send to a sender it says false for throws `ChannelSenderNotReachableError`.
    */
+  profile?: (
+    sender: string,
+    maxBytes: number,
+  ) => Promise<{
+    name?: string | undefined;
+    image?: ChannelAvatar | undefined;
+  }>;
   canReach?: ((to: string) => boolean) | undefined;
 }
 

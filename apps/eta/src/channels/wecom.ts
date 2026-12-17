@@ -28,6 +28,7 @@ interface WeComFrame {
     msgtype: string;
     from: { userid: string };
     text: { content: string };
+    voice?: { content: string };
     event?: { eventtype: string; template_card_event?: { event_key: string } };
   };
 }
@@ -175,7 +176,7 @@ export async function openWeCom(
             cmd !== "aibot_msg_callback" ||
             body.aibotid !== account ||
             body.chattype !== "single" ||
-            !["text", "image", "file"].includes(body.msgtype) ||
+            !["text", "image", "file", "voice"].includes(body.msgtype) ||
             body.from.userid === account
           )
             return;
@@ -227,7 +228,9 @@ export async function openWeCom(
           stream.receive(
             body.msgid,
             body.from.userid,
-            body.text?.content ?? "",
+            body.msgtype === "voice"
+              ? (body.voice?.content ?? "")
+              : (body.text?.content ?? ""),
             { thread: id, expires: Date.now() + 86400000 },
             files,
           );

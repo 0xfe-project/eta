@@ -122,6 +122,21 @@ export function imFixture(callback: string, second = false) {
         typing.push(((await req.json()) as { typing: boolean }).typing);
         return json({});
       }
+      if (path.endsWith("/face"))
+        return new Response(new Uint8Array([137, 80, 78, 71]), {
+          headers: { "Content-Type": "image/png" },
+        });
+      if (path.startsWith("/v2/bot/profile/"))
+        return json({
+          userId: ids.line[1],
+          displayName: "Alice",
+          pictureUrl: "https://profile.line-scdn.net/face",
+        });
+      if (path.includes("/client/v3/profile/"))
+        return json({
+          displayname: "Alice",
+          avatar_url: "mxc://example.org/face",
+        });
       if (path.endsWith("/whoami")) return json({ user_id: self });
       if (path.endsWith("/sync")) {
         since.push(url.searchParams.get("since") ?? "");
@@ -303,8 +318,12 @@ export function imFixture(callback: string, second = false) {
             senderStaffId: denied ? "another" : peer,
             senderNick: "Alice",
             conversationType: group ? "2" : "1",
-            msgtype: file ? "file" : "text",
-            content: { downloadCode: "code", fileName: "plan.pdf" },
+            msgtype: kind === "voice" ? "audio" : file ? "file" : "text",
+            content: {
+              recognition: text,
+              downloadCode: "code",
+              fileName: "plan.pdf",
+            },
             text: { content: text },
             createAt: Date.now(),
           }),
@@ -451,7 +470,10 @@ export function imFixture(callback: string, second = false) {
         tenantId: tenant,
       },
       serviceUrl: kind === "url" ? "https://example.org/" : serviceUrl,
-      from: { id: own ? `28:${app}` : denied ? "29:other" : peer },
+      from: {
+        name: "Alice",
+        id: own ? `28:${app}` : denied ? "29:other" : peer,
+      },
       id,
       ...(pressed ? { value: { eta: text } } : {}),
       ...(file

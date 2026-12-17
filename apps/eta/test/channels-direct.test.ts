@@ -70,6 +70,18 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
           URL: "wss://open.feishu.cn/cli_test",
           ClientConfig: { PingInterval: 30 },
         });
+      if (path.endsWith("/face"))
+        return new Response(new Uint8Array([137, 80, 78, 71]), {
+          headers: { "Content-Type": "image/png" },
+        });
+      if (path.endsWith("/users/ou_ann"))
+        return ok({
+          user: {
+            open_id: "ou_ann",
+            name: "Ann",
+            avatar: { avatar_origin: "https://cdn.feishu.cn/face" },
+          },
+        });
       if (path.endsWith("/internal"))
         return Response.json({ code: 0, tenant_access_token: "tenant" });
       if (path.endsWith("/chats/oc_chat")) return ok({ chat_mode: "p2p" });
@@ -221,7 +233,11 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
               size: 7,
             },
             code: `dm${account}`,
-            author: { id: sender, username: "Ann" },
+            author: {
+              id: sender,
+              username: "Ann",
+              avatar: "https://img.kookapp.cn/face",
+            },
           },
         },
       }),
@@ -282,6 +298,32 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
     ["Bot fixture-42", { chat_code: "dm42", type: 1, content: "plain <text>" }],
   ]);
   expect(replies[0]?.path).toContain("receive_id_type=chat_id");
+  for (const [id, sender] of [
+    [f, "ou_ann"],
+    [k, "123"],
+  ] as const)
+    expect(await channels.senderAvatar(id, sender)).toEqual({
+      name: "Ann",
+      image: "data:image/png;base64,iVBORw==",
+    });
+  const beforeMenu = sent.length;
+  sockets.get("cli_test")!.send(
+    frame({
+      header: {
+        event_type: "application.bot.menu_v6",
+        app_id: "cli_test",
+        event_id: "menu-click",
+      },
+      event: {
+        event_key: "command:pending",
+        operator: { operator_id: { open_id: "ou_ann" } },
+      },
+    }),
+  );
+  await until(async () => {
+    await channels.tick();
+    return sent.length > beforeMenu;
+  }, 3000);
   feishu("skip", "media", "ou_other");
   feishu("file", "media");
   await transfer(w, dataDir, conversationId, f);

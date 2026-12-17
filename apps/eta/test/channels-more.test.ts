@@ -212,6 +212,62 @@ for (const platform of ["line", "teams", "whatsapp"] as const)
     expect(requests[1]?.last).toContain("blue");
     expect(f.sent).toHaveLength(3);
   });
+it("resolves allowed profiles, accepts DingTalk recognition and reuses pending from native menus", async () => {
+  const { f, start } = await setup();
+  const w = await start();
+  const channels = w.host.product.channels;
+  const target = { kind: "captain" } as const;
+  const { conversationId } = (await w.client.call("captain", "direct", {})) as {
+    conversationId: string;
+  };
+  await w.watch(conversationId);
+  for (const platform of Object.keys(accounts) as Platform[]) {
+    const [accountId, sender] = accounts[platform];
+    const channel = await channels.add({
+      platform,
+      accountId,
+      name: platform,
+      token: f.credential(platform),
+      allowedSenders: [sender],
+      target,
+      enabled: true,
+    });
+    await channels.tick();
+    await f.emit(
+      platform,
+      "contact",
+      "transcription",
+      platform === "dingtalk" ? "voice" : "ok",
+    );
+    await until(async () => {
+      await channels.tick();
+      return w
+        .rows(conversationId)
+        .some(
+          (r) => r.text.includes(platform) && r.text.includes("transcription"),
+        );
+    }, 3500);
+    const profile = await channels.senderAvatar(channel.id, sender);
+    expect(profile.name, platform).toBe("Alice");
+    if (platform === "matrix" || platform === "line")
+      expect(profile.image).toBe("data:image/png;base64,iVBORw==");
+    if (
+      platform === "line" ||
+      platform === "whatsapp" ||
+      platform === "teams"
+    ) {
+      await f.emit(platform, "menu", "/menu");
+      await channels.tick();
+      const buttons = f.cards.at(-1)!;
+      expect(buttons).toHaveLength(2);
+      const count = f.sent.length;
+      await f.emit(platform, "press-pending", buttons[1]!);
+      await channels.tick();
+      expect(f.sent.length).toBe(count + 1);
+      expect(f.sent.at(-1)?.text).not.toContain("/menu");
+    }
+  }
+});
 it("lets the agent read a received Matrix file and send its bytes back", async () => {
   const { models, requests } = scriptedModels((request) => {
     const path = /\[attachment: (.+?) \(application\/pdf,/.exec(

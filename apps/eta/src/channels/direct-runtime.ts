@@ -84,6 +84,7 @@ function streamReader(
       account,
       secret: input.token,
       press: inbox.press,
+      command: inbox.command,
       input,
       closed: () => closed,
       connected: () => !!socket,
@@ -91,6 +92,7 @@ function streamReader(
     });
     const { bot } = driver;
     inbox.connect(driver.bind, driver.push);
+    inbox.profiles(driver.lookup);
     async function ws(url: string, headers: Record<string, string>) {
       if (failure) throw failure;
       const raw = await connect(platform, url, headers, input);
@@ -201,6 +203,7 @@ function streamReader(
           session.event.user?.name,
           message.route,
           message.files,
+          session.event.user?.avatar,
         );
     });
     const deadline = setTimeout(fail, 30000);

@@ -32,12 +32,18 @@ interface DirectFields {
   sender: RegExp;
   credential?: RegExp;
   maxText: number;
+  buttons: boolean;
+  typing: boolean;
+  outboundMedia: "files" | "images" | "none";
   keepCursor?: true | "recent";
 }
 
-/** Built-in direct text channels with a public account id and one sealed credential. */
+/** Built-in private channels with a public account id and one sealed credential. */
 export const DIRECT_PLATFORMS = {
   feishu: {
+    buttons: true,
+    typing: false,
+    outboundMedia: "files",
     name: "Feishu",
     accountLabel: "App ID",
     secretLabel: "App Secret",
@@ -46,6 +52,9 @@ export const DIRECT_PLATFORMS = {
     maxText: 3000,
   },
   kook: {
+    buttons: true,
+    typing: false,
+    outboundMedia: "files",
     name: "KOOK",
     accountLabel: "Bot ID",
     secretLabel: "Bot Token",
@@ -54,6 +63,9 @@ export const DIRECT_PLATFORMS = {
     maxText: 1500,
   },
   qq: {
+    buttons: true,
+    typing: true,
+    outboundMedia: "files",
     keepCursor: true,
     name: "QQ",
     accountLabel: "App ID",
@@ -63,6 +75,9 @@ export const DIRECT_PLATFORMS = {
     maxText: 1000,
   },
   wecom: {
+    buttons: true,
+    typing: false,
+    outboundMedia: "files",
     keepCursor: true,
     name: "WeCom",
     accountLabel: "Bot ID",
@@ -72,6 +87,9 @@ export const DIRECT_PLATFORMS = {
     maxText: 1000,
   },
   slack: {
+    buttons: true,
+    typing: false,
+    outboundMedia: "files",
     keepCursor: true,
     name: "Slack",
     accountLabel: "App ID",
@@ -83,6 +101,9 @@ export const DIRECT_PLATFORMS = {
     maxText: 3000,
   },
   dingtalk: {
+    buttons: false,
+    typing: false,
+    outboundMedia: "files",
     keepCursor: true,
     name: "DingTalk",
     accountLabel: "AppKey:CorpId",
@@ -92,6 +113,9 @@ export const DIRECT_PLATFORMS = {
     maxText: 1500,
   },
   matrix: {
+    buttons: false,
+    typing: true,
+    outboundMedia: "files",
     keepCursor: "recent",
     name: "Matrix",
     accountLabel: "Matrix ID",
@@ -101,6 +125,9 @@ export const DIRECT_PLATFORMS = {
     maxText: 4000,
   },
   line: {
+    buttons: true,
+    typing: true,
+    outboundMedia: "none",
     keepCursor: true,
     name: "LINE",
     accountLabel: "Bot user ID",
@@ -112,6 +139,9 @@ export const DIRECT_PLATFORMS = {
     maxText: 5000,
   },
   whatsapp: {
+    buttons: true,
+    typing: true,
+    outboundMedia: "files",
     keepCursor: true,
     name: "WhatsApp Business",
     accountLabel: "WABA ID:Phone Number ID",
@@ -124,6 +154,9 @@ export const DIRECT_PLATFORMS = {
     maxText: 4096,
   },
   teams: {
+    buttons: true,
+    typing: true,
+    outboundMedia: "images",
     keepCursor: true,
     name: "Microsoft Teams",
     accountLabel: "App ID:Tenant ID",

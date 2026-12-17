@@ -185,8 +185,8 @@ export const channelsMessages = {
     "开启 Messaging API 推送，仅将 HTTPS 路径 /im/line/<机器人用户 ID> 转发到 ETA_CHANNEL_CALLBACK_PORT。",
   ],
   channelSendersHintLine: [
-    "Use a LINE user ID starting with U and 32 hexadecimal digits.",
-    "填写以 U 开头、后接 32 位十六进制数字的用户 ID。",
+    "Use a LINE user ID starting with U and 32 hexadecimal digits. Outgoing files stay in Eta.",
+    "填写以 U 开头、后接 32 位十六进制数字的用户 ID。发出的文件保留在 Eta 中。",
   ],
   channelSenderPlaceholderLine: [
     "U0123456789abcdef0123456789abcdef",
@@ -224,8 +224,8 @@ export const channelsMessages = {
     "使用单租户个人机器人。仅将 HTTPS 路径 /im/teams/<应用 ID:租户 ID> 转发到 ETA_CHANNEL_CALLBACK_PORT。ID 使用小写。",
   ],
   channelSendersHintTeams: [
-    "Use the Teams sender ID starting with 29:.",
-    "填写以 29: 开头的 Teams 发送者 ID。",
+    "Use the Teams sender ID starting with 29:. Enable supportsFiles. OneDrive uploads require a file token unavailable with a client secret.",
+    "填写以 29: 开头的 Teams 发送者 ID。开启 supportsFiles。仅用客户端密钥无法获取 OneDrive 上传所需的文件令牌。",
   ],
   channelSenderPlaceholderTeams: ["29:…", "29:…"],
   channelSenderInvalidTeams: [
@@ -241,16 +241,16 @@ export const channelsMessages = {
   channelNamePlaceholderWeCom: ["My WeCom bot", "我的企业微信机器人"],
   channelNamePlaceholderSlack: ["My Slack bot", "我的 Slack 机器人"],
   channelTokenHintQQ: [
-    "Allow C2C_MESSAGE_CREATE over WebSocket. Replies need a recent direct message.",
-    "开启 WebSocket 和 C2C_MESSAGE_CREATE 单聊权限。收到私聊后才能被动回复。",
+    "Enable C2C_MESSAGE_CREATE and INTERACTION_CREATE over WebSocket. Passive replies share a four-message limit per hour per incoming message, including typing.",
+    "开启 WebSocket 并订阅 C2C_MESSAGE_CREATE 和 INTERACTION_CREATE。每条单聊消息在一小时内最多被动回复 4 次，含输入提示。",
   ],
   channelTokenHintWeCom: [
     "Use the Bot ID and Secret for long connection mode in the WeCom AI bot settings.",
     "在企业微信智能机器人设置中选择长连接模式，填写 Bot ID 和 Secret。",
   ],
   channelTokenHintSlack: [
-    "Enable Socket Mode and message.im. Grant connections:write to the app and im:history, users:read and chat:write to the bot.",
-    "启用 Socket Mode 并订阅 message.im。应用需要 connections:write，机器人需要 im:history、users:read 和 chat:write。",
+    "Enable Socket Mode and message.im. Grant connections:write to the app and im:history, users:read and chat:write to the bot. Add files:read and files:write for files. Enable Interactivity for buttons.",
+    "启用 Socket Mode 并订阅 message.im。应用需要 connections:write，机器人需要 im:history、users:read 和 chat:write。收发文件需要 files:read 和 files:write。按钮需要开启 Interactivity。",
   ],
   channelSlackTokens: [
     "Enter both an App Token (xapp-) and a Bot Token (xoxb-).",
@@ -261,12 +261,12 @@ export const channelsMessages = {
     "全部凭据留空即可保留原值。更新时请同时填写全部凭据。",
   ],
   channelSendersHintQQ: [
-    "Use the user_openid from the bot's C2C event. Only private text and typed commands are supported.",
-    "填写该机器人的单聊事件中的 user_openid。仅支持私聊文本和手输命令。",
+    "Use the user_openid from the bot's C2C event. Use /menu for quick actions. Direct uploads are limited to 5 MB.",
+    "填写该机器人的单聊事件中的 user_openid。输入 /menu 查看快捷操作。直接上传文件上限为 5 MB。",
   ],
   channelSendersHintWeCom: [
-    "Use the member userid from the private message. Only private text and typed commands are supported.",
-    "填写单聊消息中的成员 userid。仅支持私聊文本和手输命令。",
+    "Use the member userid from the private message. Text, transcribed voice, images, files and cards are supported.",
+    "填写单聊消息中的成员 userid。可接收文字、语音转写、图片和文件。输入 /menu 查看快捷操作。",
   ],
   channelSendersHintSlack: [
     "Copy the member ID from the Slack profile. Type !help in a DM when Slack handles /help itself.",
@@ -302,12 +302,12 @@ export const channelsMessages = {
     "在 KOOK 开发者中心获取机器人令牌和数字 ID，选择 WebSocket 模式并允许私信。",
   ],
   channelSendersHintFeishu: [
-    "Use the sender’s Open ID for this app. Only direct text and typed commands such as /help are supported.",
-    "填写发送者在本应用的 Open ID。仅支持私聊纯文本和手输命令，例如 /help。",
+    "Use the sender’s Open ID for this app. Grant im:resource for media. Subscribe to card.action.trigger for buttons.",
+    "填写发送者在本应用的 Open ID。收发文件请授予 im:resource，按钮请订阅 card.action.trigger。",
   ],
   channelSendersHintKook: [
-    "Use the numeric KOOK user ID. Only direct text and typed commands such as /help are supported.",
-    "填写 KOOK 数字用户 ID。仅支持私聊纯文本和手输命令，例如 /help。",
+    "Use the numeric KOOK user ID. Use /menu in a private chat for quick actions.",
+    "填写 KOOK 数字用户 ID。在私聊里输入 /menu 查看快捷操作。",
   ],
   channelSenderPlaceholderFeishu: ["Open ID (ou_…)", "Open ID（ou_…）"],
   channelSenderPlaceholderKook: ["KOOK user ID", "KOOK 用户 ID"],

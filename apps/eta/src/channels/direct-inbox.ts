@@ -9,7 +9,27 @@ import type {
 import type { DirectInput } from "./direct";
 import { DIRECT_PLATFORMS } from "@eta/client-contracts";
 import { ChannelAuthError, ChannelSenderNotReachableError } from "./adapter";
+import { media } from "./direct-files";
 
+export interface Contact {
+  name?: string | undefined;
+  avatar?: string | undefined;
+}
+export type Lookup = (sender: string) => Promise<Contact>;
+const avatars: Partial<Record<DirectPlatform, RegExp>> = {
+  feishu: /(^|\.)(?:feishu\.cn|feishucdn\.com|larksuite\.com|byteimg\.com)$/,
+  kook: /(^|\.)(?:kookapp\.cn|kookapp\.com|kaiheila\.cn)$/,
+  qq: /^q\.qlogo\.cn$/,
+  slack: /(^|\.)slack-edge\.com$/,
+  line: /(^|\.)(?:line-scdn\.net|line-apps\.com)$/,
+  dingtalk: /(^|\.)(?:alicdn\.com|dingtalk\.com)$/,
+};
+export type Command = (
+  id: string,
+  sender: string,
+  text: string,
+  room?: string,
+) => void;
 export type Press = (
   sender: string,
   value: unknown,
@@ -53,6 +73,11 @@ export function directInbox(
   const spec = DIRECT_PLATFORMS[platform];
   // Only routing identifiers, deadlines and reservations survive the connection.
   // The credential table seals each sender's history under the channel ID.
+  const contacts = new Map<string, Contact>();
+  let lookup: Lookup | undefined;
+  function profiles(load?: Lookup) {
+    lookup = load;
+  }
   const histories = new Map<string, Map<string, Route>>();
   let bind: Bind;
   let push: ((sender: string) => Reply) | undefined;
@@ -91,6 +116,8 @@ export function directInbox(
     if (reply.available()) return reply;
   }
   const queue: ChannelEvent[] = [];
+  let menu: ChannelButton[] = [];
+  const showMenu = new Set<string>();
   const recent: string[] = input.cursor ? JSON.parse(input.cursor) : [];
   const press: Press = (senderId, value, room, thread) => {
     if (
@@ -116,6 +143,19 @@ export function directInbox(
         continue;
       r.actions = r.actions!.filter((a) => a !== action);
       save(senderId);
+      if (data === "/pending" || data === "/help") {
+        queue.push({
+          kind: "message",
+          id: value,
+          senderId,
+          senderName: senderId,
+          text: data,
+          chat: id,
+          command: { name: data.slice(1), args: "" },
+          cursor: JSON.stringify(recent),
+        });
+        return;
+      }
       queue.push({
         kind: "callback",
         id: value,
@@ -146,6 +186,7 @@ export function directInbox(
     senderName = senderId,
     context: Route,
     files?: ChannelMessage["files"],
+    avatar?: string,
   ) {
     if (!id || typeof id !== "string" || failure()) return;
     if (typeof text !== "string" || (!text.trim() && !files?.length)) return;
@@ -181,6 +222,21 @@ export function directInbox(
         : {}),
     });
     if (input.allowed?.(senderId)) {
+      if (
+        match &&
+        (match[1] === "menu" ||
+          ((platform === "line" || platform === "whatsapp") &&
+            match[1] === "help"))
+      ) {
+        showMenu.add(id);
+        if (showMenu.size > 256)
+          showMenu.delete(showMenu.values().next().value!);
+      }
+      if (senderName !== senderId || avatar)
+        contacts.set(senderId, {
+          name: senderName === senderId ? undefined : senderName,
+          avatar,
+        });
       const history = histories.get(senderId) ?? new Map<string, Route>();
       histories.set(senderId, history);
       if (!history.has(id)) history.set(id, context);
@@ -216,8 +272,8 @@ export function directInbox(
       try {
         const history = histories.get(to);
         const ref = history?.get(chat ?? Array.from(history.keys()).at(-1)!);
-        if (buttons?.length && reply.card && ref) {
-          const flat = buttons.flat();
+        const flat = chat && showMenu.delete(chat) ? menu : buttons?.flat();
+        if (flat?.length && reply.card && ref) {
           const action = {
             nonce: crypto.randomUUID(),
             values: flat.map((b) => b.data),
@@ -280,8 +336,41 @@ export function directInbox(
       const events = queue.splice(0);
       return { events, cursor: events.at(-1)?.cursor ?? cursor };
     },
-    setCommands: async () => {},
-    ...(["line", "whatsapp", "teams", "matrix", "qq"].includes(platform)
+    async profile(sender, limit) {
+      if (!input.allowed?.(sender) || failure()) return {};
+      const known = contacts.get(sender);
+      let user: Contact | undefined;
+      try {
+        user = await lookup?.(sender);
+      } catch {
+        input.warn(
+          `${spec.name} profile unavailable. Check profile permissions.`,
+        );
+      }
+      const name = user?.name || known?.name;
+      const avatar = user?.avatar || known?.avatar;
+      const hosts = avatars[platform];
+      if (!avatar || !hosts || !input.allowed?.(sender)) return { name };
+      try {
+        const image = await media(
+          input.http,
+          hosts,
+          () => avatar,
+          "avatar",
+        )(limit);
+        if (/^image\/(?:jpeg|png|gif|webp)$/.test(image.contentType))
+          return { name, image };
+      } catch {
+        input.warn(`${spec.name} avatar unavailable.`);
+      }
+      return { name };
+    },
+    setCommands: async (commands) => {
+      menu = commands
+        .filter((c) => c.name === "help" || c.name === "pending")
+        .map((c) => ({ label: `/${c.name}`, data: `/${c.name}` }));
+    },
+    ...(spec.typing
       ? {
           typing: (to: string, chat?: string) => indicate(to, chat, true),
           stopTyping: (to: string, chat?: string) => indicate(to, chat, false),
@@ -293,6 +382,10 @@ export function directInbox(
     },
     clearButtons: async () => {},
   };
-  if (platform === "line") delete routed.sendFile;
-  return { receive, session, routed, connect, press };
+  if (spec.outboundMedia === "none") delete routed.sendFile;
+  const command: Command = (id, sender, text, room) => {
+    if (!spec.sender.test(sender) || !/^\/\w{1,32}(?:\s|$)/.test(text)) return;
+    receive(id, sender, text, sender, room ? { room } : {});
+  };
+  return { receive, session, routed, connect, press, profiles, command };
 }

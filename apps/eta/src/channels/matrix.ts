@@ -210,6 +210,25 @@ export async function openMatrix(input: DirectInput): Promise<ChannelSession> {
   return {
     ...inbox.session,
     ...inbox.routed,
+    async profile(sender, limit) {
+      if (!input.allowed?.(sender)) return {};
+      const user = await bot.internal.getProfile(encodeURIComponent(sender));
+      const name = user.displayname;
+      const mxc = /^mxc:\/\/([^/]+)\/([\w-]+)$/.exec(user.avatar_url ?? "");
+      if (!mxc) return { name };
+      const image = await media(
+        input.http,
+        /./,
+        () =>
+          `${bot.endpoint}/client/v1/media/download/${encodeURIComponent(mxc[1]!)}/${mxc[2]}`,
+        "avatar",
+        undefined,
+        () => `Bearer ${input.token}`,
+      )(limit);
+      return /^image\/(?:png|jpeg|gif|webp)$/.test(image.contentType)
+        ? { name, image }
+        : { name };
+    },
     close,
     baseline,
     async poll(cursor) {

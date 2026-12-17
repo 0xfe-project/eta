@@ -187,6 +187,15 @@ export const lineEndpoint: Endpoint = async (input, inbox, ctx, fail, port) => {
     },
   });
   inbox.connect(reply, reply);
+  inbox.profiles(async (sender) => {
+    const user = await bot.http.get<{
+      userId: string;
+      displayName: string;
+      pictureUrl?: string;
+    }>(`/v2/bot/profile/${encodeURIComponent(sender)}`);
+    if (user.userId !== sender) throw new Error("Unexpected LINE profile");
+    return { name: user.displayName, avatar: user.pictureUrl };
+  });
   if (bot.selfId !== account)
     throw new ChannelAuthError("LINE bot user ID does not match this token.");
   return async (request) => {
@@ -474,7 +483,7 @@ export const whatsAppEndpoint: Endpoint = async (input, inbox, ctx, fail) => {
             session.messageId,
             sender,
             body,
-            session.event.user?.name,
+            contact.profile?.name ?? session.event.user?.name,
             { expires: session.timestamp + 86400000 },
             resource
               ? [

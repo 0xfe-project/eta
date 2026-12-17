@@ -12,8 +12,8 @@ export const directAdapters = directPlatforms.map(
       platform,
       name: spec.name,
       maxText: spec.maxText,
-      buttons: !["matrix", "dingtalk"].includes(platform),
-      commandMenu: false,
+      buttons: spec.buttons,
+      commandMenu: spec.buttons,
       maxCommands: 100,
       parseAccount(raw) {
         const id = raw.trim();

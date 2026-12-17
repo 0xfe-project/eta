@@ -64,6 +64,22 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
       port: 0,
       async fetch(req, server) {
         const path = new URL(req.url).pathname;
+        if (path.endsWith("/face") || path.endsWith("/640"))
+          return new Response(new Uint8Array([137, 80, 78, 71]), {
+            headers: { "Content-Type": "image/png" },
+          });
+        if (path.endsWith("/users.info"))
+          return Response.json({
+            ok: true,
+            user: {
+              id: senderId,
+              real_name: "Alice",
+              profile: {
+                display_name: "Ann",
+                image_72: "https://avatars.slack-edge.com/face",
+              },
+            },
+          });
         if (server.upgrade(req, { data: path.slice(1) })) return;
         if (path === "/plan")
           return download(platform === "wecom" ? encrypted : sample.bytes);
@@ -314,7 +330,8 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
             msgid: id,
             aibotid: account,
             chattype: group ? "group" : "single",
-            msgtype: id === "file" ? "file" : "text",
+            msgtype: id === "voice" ? "voice" : id === "file" ? "file" : "text",
+            voice: { content: "voice transcript" },
             file: {
               url: "https://work.weixin.qq.com/plan",
               aeskey: key.toString("base64"),
@@ -449,6 +466,38 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
     }
     const first = accounts[0]!;
     const channelId = ids.get(first)!;
+    if (platform !== "wecom") {
+      const profile = await channels.senderAvatar(channelId, senderId);
+      expect(profile.image).toBe("data:image/png;base64,iVBORw==");
+      if (platform === "slack") {
+        expect(profile.name).toBe("Ann");
+        send(sockets.get(first)!, {
+          type: "slash_commands",
+          envelope_id: "shortcut",
+          payload: {
+            team_id: "T1",
+            api_app_id: first,
+            channel_id: `D${first}`,
+            user_id: senderId,
+            command: "/eta",
+            text: "pending",
+          },
+        });
+        await until(async () => {
+          await channels.tick();
+          return (
+            envelopes.includes("shortcut") &&
+            sent.some((r) => r.account === first && !r.ref)
+          );
+        }, 3000);
+      }
+    } else {
+      emit(first, "voice", "");
+      await until(async () => {
+        await channels.tick();
+        return messages().some((r) => r.text.includes("voice transcript"));
+      }, 3000);
+    }
     if (platform === "qq") {
       await until(() => beats.includes(8), 3000);
       for (let i = 0; i < 4; i++)

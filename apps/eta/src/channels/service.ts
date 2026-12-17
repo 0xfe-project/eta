@@ -548,7 +548,17 @@ export class ChannelService {
     const adapter = this.#adapter(record.platform);
     // The form asks about a sender it has just typed, before the list is saved.
     adapter.parseSender(senderId);
-    if (adapter.avatar === undefined && adapter.displayName === undefined)
+    const profile = this.#readers.get(channelId)?.session?.profile;
+    if (
+      record.accountId &&
+      (!record.enabled || !record.allowedSenders.includes(senderId))
+    )
+      return { image: null, name: null };
+    if (
+      !profile &&
+      adapter.avatar === undefined &&
+      adapter.displayName === undefined
+    )
       return { image: null, name: null };
     const key = `${channelId}\n${senderId}`;
     const now = this.#now();
@@ -575,9 +585,12 @@ export class ChannelService {
       }
     };
     const http = this.#http(undefined);
+    const direct = profile
+      ? await ask("profile", () => profile(senderId, MAX_AVATAR_BYTES))
+      : undefined;
     const [found, name] = await Promise.all([
       adapter.avatar === undefined
-        ? undefined
+        ? direct?.image
         : ask("picture", (token) =>
             adapter.avatar!({
               token,
@@ -587,7 +600,7 @@ export class ChannelService {
             }),
           ),
       adapter.displayName === undefined
-        ? undefined
+        ? direct?.name
         : ask("name", (token) =>
             adapter.displayName!({ token, http, senderId }),
           ),
@@ -1280,7 +1293,10 @@ export class ChannelService {
       );
       return;
     }
-    const known = name === "help" || name === "start";
+    const known =
+      name === "help" ||
+      name === "start" ||
+      (!!record.accountId && buttons && name === "menu");
     await this.#say(
       reader,
       session,
@@ -1293,6 +1309,7 @@ export class ChannelService {
           ? [phrase(record.language, "noMenu"), ""]
           : []),
         phrase(record.language, "commands"),
+        ...(record.accountId && buttons ? ["/menu"] : []),
         ...[
           ...commandsIn(record.language, buttons && !record.accountId),
           ...(record.target.kind === "group"

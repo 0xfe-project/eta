@@ -1,6 +1,6 @@
 import type { SlackBot } from "@satorijs/adapter-slack";
 import type { DirectInput } from "./direct";
-import type { Press, Reply, Route } from "./direct-inbox";
+import type { Command, Press, Reply, Route } from "./direct-inbox";
 import { ChannelAuthError } from "./adapter";
 import { media, mediaUrl } from "./direct-files";
 
@@ -42,6 +42,7 @@ export function slackEvents(
   account: string,
   input: DirectInput,
   press: Press,
+  command: Command,
 ) {
   const pending = new Map<string, SlackFrame["payload"]>();
   const rejected = () =>
@@ -63,6 +64,29 @@ export function slackEvents(
         throw rejected();
       if (frame.type === "disconnect")
         throw new Error("Slack requested reconnect");
+      if (frame.type === "slash_commands") {
+        socket.send(JSON.stringify({ envelope_id: frame.envelope_id }));
+        const p = frame.payload as typeof frame.payload & {
+          command: string;
+          channel_id: string;
+          user_id: string;
+          text: string;
+        };
+        if (
+          frame.envelope_id &&
+          p.command === "/eta" &&
+          p.team_id === team &&
+          p.api_app_id === account &&
+          /^D[A-Z0-9]+$/.test(p.channel_id)
+        )
+          command(
+            frame.envelope_id,
+            p.user_id,
+            `/${p.text.trim() || "menu"}`,
+            p.channel_id,
+          );
+        return;
+      }
       if (frame.type === "interactive") {
         socket.send(JSON.stringify({ envelope_id: frame.envelope_id }));
         const p = frame.payload as typeof frame.payload & {
