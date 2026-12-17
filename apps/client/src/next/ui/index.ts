@@ -27,7 +27,7 @@ export { NextStatusBanner } from "./status-banner";
 export { TaskGlyph } from "./task-glyph";
 export { NextText } from "./text";
 export { TonalCard } from "./tonal-card";
-export { nextHintTooltip } from "./tooltip";
+export { nextHintTooltip, nextLinesTooltip } from "./tooltip";
 export {
   CaptainBloomAvatar,
   WinkfoldAvatar,

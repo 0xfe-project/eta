@@ -7,17 +7,17 @@ import type {
 } from "../../../shared/artifact-filter";
 import { platform, signal, View } from "nsh";
 import { Input } from "nsh/base";
-import { useText } from "../../../i18n";
+import { uiText, useText } from "../../../i18n";
 import { relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import {
   applyFilters,
   cleared,
-  dayGroup,
   defaultFilters,
   NO_PUBLISHER,
+  pageRows,
+  pageWindow,
   publisherCounts,
-  timeOf,
   withFilter,
 } from "../../../shared/artifact-filter";
 import { isBrowserPickerModifier } from "../../../shared/browsers";
@@ -55,6 +55,50 @@ const popoverWidth = 236;
 const filterDotSize = 5;
 const rowIndent = 20;
 const searchFontSize = 12;
+
+function PageButton(props: {
+  label: string;
+  accessibilityLabel: string;
+  disabled?: boolean;
+  selected?: boolean;
+  onPress: () => void;
+}) {
+  const c = colors();
+  return (
+    <View
+      role="button"
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityState={{
+        disabled: props.disabled,
+        selected: props.selected,
+      }}
+      onPress={props.disabled ? undefined : props.onPress}
+      hoverStyle={
+        props.disabled ? undefined : { backgroundColor: c().selected }
+      }
+      focusVisibleStyle={focusRing(c())}
+      style={{
+        ...row,
+        justifyContent: "center",
+        minWidth: control.sm,
+        height: control.sm,
+        paddingHorizontal: space[4],
+        borderRadius: radius.md,
+        ...(props.selected ? { backgroundColor: c().selected } : {}),
+        opacity: props.disabled ? opacity.disabled : 1,
+        cursor: props.disabled ? "default" : "pointer",
+      }}
+    >
+      <NextText
+        variant="caption"
+        tone={props.selected ? "ink" : "mutedInk"}
+        tabular
+      >
+        {props.label}
+      </NextText>
+    </View>
+  );
+}
 
 /**
  * Right-sidebar Artifacts tab matching concept v73:
@@ -119,26 +163,9 @@ export function NextArtifactsTab(props: {
     return found ? `#${found.number}` : undefined;
   };
 
-  const grouped = () => {
-    const items = filtered();
-    const f = filters();
-    if (f.sort === "title") {
-      return items.length ? [{ label: "", items }] : [];
-    }
-    const groups: { label: string; items: ArtifactView[] }[] = [];
-    const byKey = new Map<DayGroup, ArtifactView[]>();
-    for (const art of items) {
-      const g = dayGroup(timeOf(art, f.sort));
-      let list = byKey.get(g);
-      if (!list) {
-        list = [];
-        byKey.set(g, list);
-        groups.push({ label: dayGroupLabel(g), items: list });
-      }
-      list.push(art);
-    }
-    return groups;
-  };
+  const view = () => pageRows(filtered(), filters());
+  const updatePage = (page: number) =>
+    filters.set(withFilter(filters(), { page }));
 
   function attachContextMenu(artifact: ArtifactView) {
     return (node: ViewRef | null) => {
@@ -444,7 +471,7 @@ export function NextArtifactsTab(props: {
       </If>
 
       <If
-        when={grouped().length > 0}
+        when={view().rows.length > 0}
         else={
           <NextEmptyState
             testID="next-artifacts-tab-empty"
@@ -475,146 +502,197 @@ export function NextArtifactsTab(props: {
           />
         }
       >
-        <View style={{ gap: space[4] }}>
-          <Each of={grouped()} key={(g) => g.label || "all"}>
-            {(grp) => (
+        <View style={{ gap: space[1] }}>
+          <Each of={view().rows} key={(row) => row.artifact.id}>
+            {(row) => (
               <View style={{ gap: space[1] }}>
-                <If when={grp().label}>
-                  {(lbl) => (
-                    <View
-                      style={{
-                        paddingTop: space[8],
-                        paddingHorizontal: space[8],
-                        paddingBottom: space[2],
-                      }}
+                <If when={row().heading}>
+                  <View
+                    style={{
+                      paddingTop: space[8],
+                      paddingHorizontal: space[8],
+                      paddingBottom: space[2],
+                    }}
+                  >
+                    <NextText
+                      variant="caption"
+                      tone="muted"
+                      weight={weight.medium}
                     >
-                      <NextText
-                        variant="caption"
-                        tone="muted"
-                        weight={weight.medium}
-                      >
-                        {lbl()}
-                      </NextText>
-                    </View>
-                  )}
+                      {row().group ? dayGroupLabel(row().group!) : ""}
+                    </NextText>
+                  </View>
                 </If>
 
-                <Each of={grp().items} key={(a) => a.id}>
-                  {(art) => {
-                    const latestVer = () => art().versions[0]?.number;
-                    const pub = () =>
-                      art().publisherAgentId
-                        ? (host.agent(art().publisherAgentId)?.name ?? "")
-                        : "";
-                    const tNum = () => taskNumberFor(art().taskId);
-                    return (
-                      <View
-                        ref={attachContextMenu(art())}
-                        testID={`next-artifact-row-${art().id}`}
-                        role="button"
-                        accessibilityLabel={art().title}
-                        onPress={(event) => {
-                          filterOpen.set(false);
-                          if (isBrowserPickerModifier(event?.modifiers)) {
-                            void host.action(() =>
-                              openArtifactInBrowser(
-                                host,
-                                art().id,
-                                latestVer(),
-                                { modifiers: event.modifiers },
-                              ),
-                            );
-                            return;
-                          }
-                          props.onOpenArtifact(art(), latestVer());
-                        }}
-                        onContextMenu={(event) => {
-                          if (platform.os === "web") return;
-                          if (
-                            !event.modifiers.control &&
-                            !event.modifiers.platform &&
-                            !isBrowserPickerModifier(event.modifiers)
-                          ) {
-                            return;
-                          }
+                {(() => {
+                  const art = () => row().artifact;
+                  const latestVer = () => art().versions[0]?.number;
+                  const pub = () =>
+                    art().publisherAgentId
+                      ? (host.agent(art().publisherAgentId)?.name ?? "")
+                      : "";
+                  const tNum = () => taskNumberFor(art().taskId);
+                  return (
+                    <View
+                      ref={attachContextMenu(art())}
+                      testID={`next-artifact-row-${art().id}`}
+                      role="button"
+                      accessibilityLabel={art().title}
+                      onPress={(event) => {
+                        filterOpen.set(false);
+                        if (isBrowserPickerModifier(event?.modifiers)) {
                           void host.action(() =>
                             openArtifactInBrowser(host, art().id, latestVer(), {
                               modifiers: event.modifiers,
                             }),
                           );
-                        }}
-                        hoverStyle={{ backgroundColor: c().selectedSoft }}
-                        focusVisibleStyle={focusRing(c(), "inset")}
+                          return;
+                        }
+                        props.onOpenArtifact(art(), latestVer());
+                      }}
+                      onContextMenu={(event) => {
+                        if (platform.os === "web") return;
+                        if (
+                          !event.modifiers.control &&
+                          !event.modifiers.platform &&
+                          !isBrowserPickerModifier(event.modifiers)
+                        ) {
+                          return;
+                        }
+                        void host.action(() =>
+                          openArtifactInBrowser(host, art().id, latestVer(), {
+                            modifiers: event.modifiers,
+                          }),
+                        );
+                      }}
+                      hoverStyle={{ backgroundColor: c().selectedSoft }}
+                      focusVisibleStyle={focusRing(c(), "inset")}
+                      style={{
+                        paddingVertical: space[8],
+                        paddingHorizontal: space[8],
+                        borderRadius: radius.lg,
+                        gap: space[2],
+                        cursor: "pointer",
+                      }}
+                    >
+                      <View style={{ ...row, gap: space[8] }}>
+                        <KubaiIcon name="artifact" sm />
+                        <NextText
+                          variant="small"
+                          weight={weight.medium}
+                          lines={1}
+                          style={{ flex: 1 }}
+                        >
+                          {art().title}
+                        </NextText>
+                        <If when={latestVer() !== undefined}>
+                          <View
+                            style={{
+                              paddingHorizontal: space[4],
+                              paddingVertical: space[1],
+                              borderRadius: radius.sm,
+                              backgroundColor: c().blueFill,
+                            }}
+                          >
+                            <NextText
+                              variant="caption"
+                              tone="blue"
+                              mono
+                              weight={weight.strong}
+                            >
+                              {`v${latestVer()}`}
+                            </NextText>
+                          </View>
+                        </If>
+                      </View>
+
+                      <View
                         style={{
-                          paddingVertical: space[8],
-                          paddingHorizontal: space[8],
-                          borderRadius: radius.lg,
-                          gap: space[2],
-                          cursor: "pointer",
+                          ...row,
+                          gap: space[4],
+                          paddingLeft: rowIndent,
                         }}
                       >
-                        <View style={{ ...row, gap: space[8] }}>
-                          <KubaiIcon name="artifact" sm />
-                          <NextText
-                            variant="small"
-                            weight={weight.medium}
-                            lines={1}
-                            style={{ flex: 1 }}
+                        <NextText variant="caption" tone="muted" lines={1}>
+                          {pub()
+                            ? `${pub()} · ${relativeTime(art().updatedAt)}`
+                            : relativeTime(art().updatedAt)}
+                        </NextText>
+                        <If when={tNum() && art().taskId}>
+                          <View
+                            role="button"
+                            onPress={() => props.onOpenTask(art().taskId!)}
+                            style={{ cursor: "pointer" }}
                           >
-                            {art().title}
-                          </NextText>
-                          <If when={latestVer() !== undefined}>
-                            <View
-                              style={{
-                                paddingHorizontal: space[4],
-                                paddingVertical: space[1],
-                                borderRadius: radius.sm,
-                                backgroundColor: c().blueFill,
-                              }}
-                            >
-                              <NextText
-                                variant="caption"
-                                tone="blue"
-                                mono
-                                weight={weight.strong}
-                              >
-                                {`v${latestVer()}`}
-                              </NextText>
-                            </View>
-                          </If>
-                        </View>
-
-                        <View
-                          style={{
-                            ...row,
-                            gap: space[4],
-                            paddingLeft: rowIndent,
-                          }}
-                        >
-                          <NextText variant="caption" tone="muted" lines={1}>
-                            {pub()
-                              ? `${pub()} · ${relativeTime(art().updatedAt)}`
-                              : relativeTime(art().updatedAt)}
-                          </NextText>
-                          <If when={tNum() && art().taskId}>
-                            <View
-                              role="button"
-                              onPress={() => props.onOpenTask(art().taskId!)}
-                              style={{ cursor: "pointer" }}
-                            >
-                              <NextText variant="caption" tone="blue" mono>
-                                {tNum()}
-                              </NextText>
-                            </View>
-                          </If>
-                        </View>
+                            <NextText variant="caption" tone="blue" mono>
+                              {tNum()}
+                            </NextText>
+                          </View>
+                        </If>
                       </View>
-                    );
-                  }}
-                </Each>
+                    </View>
+                  );
+                })()}
               </View>
             )}
           </Each>
+        </View>
+
+        <View
+          testID="next-artifacts-pagination"
+          style={{
+            ...row,
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: space[8],
+            paddingTop: space[4],
+            paddingHorizontal: space[8],
+          }}
+        >
+          <NextText variant="caption" tone="muted" tabular>
+            {uiText("artifactsRange", {
+              first: view().first,
+              last: view().last,
+              total: filtered().length,
+            })}
+          </NextText>
+          <If when={view().pages > 1}>
+            <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+              <PageButton
+                label="‹"
+                accessibilityLabel={uiText("artifactsPreviousPage")}
+                disabled={view().page === 1}
+                onPress={() => updatePage(view().page - 1)}
+              />
+              <Each of={pageWindow(view().page, view().pages)}>
+                {(number) => (
+                  <If
+                    when={number() !== null}
+                    else={
+                      <NextText variant="caption" tone="muted">
+                        …
+                      </NextText>
+                    }
+                  >
+                    <PageButton
+                      label={String(number())}
+                      accessibilityLabel={uiText("artifactsPage", {
+                        page: number(),
+                      })}
+                      selected={number() === view().page}
+                      onPress={() => updatePage(number()!)}
+                    />
+                  </If>
+                )}
+              </Each>
+              <PageButton
+                label="›"
+                accessibilityLabel={uiText("artifactsNextPage")}
+                disabled={view().page === view().pages}
+                onPress={() => updatePage(view().page + 1)}
+              />
+            </View>
+          </If>
         </View>
       </If>
     </View>

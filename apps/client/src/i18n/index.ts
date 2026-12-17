@@ -7,6 +7,8 @@ export type LanguagePreference = (typeof languageChoices)[number];
 type Language = Exclude<LanguagePreference, "system">;
 
 const messages = {
+  everyone: ["Everyone", "所有人"],
+  filesRefresh: ["Refresh files", "刷新文件"],
   settings: ["Settings", "设置"],
   appearance: ["Appearance", "外观"],
   agents: ["Agents", "智能体"],

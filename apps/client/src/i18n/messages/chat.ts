@@ -93,6 +93,8 @@ export const chatMessages = {
   fileEmpty: ["Empty file", "空文件"],
   fileLineMarked: ["Line {{line}}", "第 {{line}} 行"],
   fileOpenFolder: ["Open folder", "打开所在目录"],
+  fileRevealSystem: ["Show in file manager", "在文件管理器中显示"],
+  fileRevealFailed: ["The file manager did not open", "文件管理器未能打开"],
   pictureLoading: ["Loading {{name}}…", "正在加载 {{name}}…"],
   pictureNotImage: ["Not an image: {{path}}", "不是图片：{{path}}"],
   pictureTooLarge: [
