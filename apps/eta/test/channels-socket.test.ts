@@ -469,6 +469,19 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
     }, 3000);
     now += 10000;
     await channels.tick();
+    await channels.reply(target, { channelId, senderId, chat: "same" }, "late");
+    if (platform === "qq") {
+      expect(sent.some((r) => r.text === "late")).toBe(false);
+      await channels.reply(
+        target,
+        { channelId, senderId, chat: "file" },
+        "resume",
+      );
+      expect(sent.find((r) => r.text === "resume")?.seq).toBe(2);
+    } else
+      expect(sent.find((r) => r.text === "late")?.ref).toBe(
+        platform === "wecom" ? `req-${first}same` : "same",
+      );
     emit(first, "cmd", platform === "slack" ? "!help" : "/help");
     emit(first, "blocked2", "ignore", "U22222222");
     await until(async () => {

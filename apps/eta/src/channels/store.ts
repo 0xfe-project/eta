@@ -219,11 +219,23 @@ export class ChannelStore {
         .query("UPDATE channel SET secret = ? WHERE id = ?")
         .run(seal(this.#key, patch.token), id);
     // The tokens of another account, or of a sender who left the list, are of no use.
-    if (patch.token !== undefined || patch.baseUrl !== undefined)
+    if (
+      patch.token !== undefined ||
+      patch.baseUrl !== undefined ||
+      (current.accountId &&
+        (patch.enabled === false ||
+          current.target.kind !== target.kind ||
+          (current.target.kind === "group" &&
+            target.kind === "group" &&
+            current.target.id !== target.id)))
+    )
       this.clearContextTokens(id);
     else if (patch.allowedSenders !== undefined) {
       const listed = new Set(patch.allowedSenders);
-      for (const [senderId] of this.#credentials.list(CONTEXT_TOKEN, id))
+      for (const [senderId] of this.#credentials.list(
+        this.#integration(id),
+        id,
+      ))
         if (!listed.has(senderId)) this.forgetContextToken(id, senderId);
     }
     return this.get(id);
@@ -245,25 +257,29 @@ export class ChannelStore {
     return row === null ? undefined : unseal(this.#key, row.secret);
   }
 
-  /** The `context_token` of each sender who has one, the one written to longest ago first. */
+  /** Separate direct reader routing data from the legacy WeChat token namespace. */
+  #integration(id: string) {
+    return this.get(id)?.accountId ? "channel-routes" : CONTEXT_TOKEN;
+  }
+
   contextTokens(id: string): [string, string][] {
     return this.#credentials
-      .list(CONTEXT_TOKEN, id)
+      .list(this.#integration(id), id)
       .filter(
         (entry): entry is [string, string] => typeof entry[1] === "string",
       );
   }
 
   saveContextToken(id: string, senderId: string, token: string): void {
-    this.#credentials.write(CONTEXT_TOKEN, id, senderId, token);
+    this.#credentials.write(this.#integration(id), id, senderId, token);
   }
 
   forgetContextToken(id: string, senderId: string): void {
-    this.#credentials.erase(CONTEXT_TOKEN, id, senderId);
+    this.#credentials.erase(this.#integration(id), id, senderId);
   }
 
   clearContextTokens(id: string): void {
-    this.#credentials.eraseAll(CONTEXT_TOKEN, id);
+    this.#credentials.eraseAll(this.#integration(id), id);
   }
 
   setCursor(id: string, cursor: string): void {

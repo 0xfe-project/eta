@@ -169,6 +169,7 @@ const isInfraFailure = (run: RunRecord): boolean =>
   run.error === RUN_RESTART_TEXT;
 
 export interface TaskRunnerDeps {
+  reported?: (task: TaskRecord, runId: string, summary: string) => void;
   board: TaskBoard;
   tasks: TaskStore;
   runs: TaskRunStore;
@@ -1842,6 +1843,8 @@ export class TaskRunner implements TaskRuns {
       this.#runArtifacts(task.id, run, executor),
       [...(maker === undefined ? [] : [maker]), ...notify],
     );
+    if (run.agentId === null && !split)
+      this.#deps.reported?.(task, run.id, summary);
     const said = split
       ? `Your summary is posted. Task #${task.number} has subtasks, so its status comes from them: it is [${this.#task(task.id).status}].`
       : `Task #${task.number} is now [${submission.status}] and your summary is posted.`;

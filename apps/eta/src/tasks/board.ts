@@ -101,6 +101,7 @@ const SYSTEM: TaskActor = { kind: "system", agentId: null };
 
 /** Something a viewer of the board may want to read again. */
 export interface BoardChange {
+  draftId?: string;
   taskId: string;
   kind: "created" | "changed" | "removed";
 }
@@ -1525,7 +1526,12 @@ export class TaskBoard {
         return { ...confirmed, dependsOn: edges, moved };
       })();
     if (created) {
-      this.#announce(task.id, "created", [input.conversationId]);
+      this.#announce(
+        task.id,
+        "created",
+        [input.conversationId],
+        input.messageId,
+      );
       this.#notifyDraftsChanged();
       for (const edge of dependsOn) this.#announce(edge.taskId, "changed", []);
       const parentId = this.#existing(task.id).parentId;
@@ -1890,9 +1896,11 @@ export class TaskBoard {
     taskId: string,
     kind: BoardChange["kind"],
     conversations: readonly string[],
+    draftId?: string,
   ): void {
     if (conversations.length > 0) this.#deps.changed(conversations);
-    for (const listener of this.#listeners) listener({ taskId, kind });
+    for (const listener of this.#listeners)
+      listener({ taskId, kind, ...(draftId ? { draftId } : {}) });
   }
 
   #emitStatusChange(change: TaskStatusChange): void {

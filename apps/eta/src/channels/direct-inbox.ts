@@ -30,23 +30,44 @@ export function directInbox(
   fail: (error?: unknown) => void,
 ) {
   const spec = DIRECT_PLATFORMS[platform];
-  // The public reference is the message ID. Only this reader knows its reply context.
-  const replies = new Map<string, { sender: string; reply: Reply }>();
+  // Only routing identifiers, deadlines and reservations survive the connection.
+  // The credential table seals each sender's history under the channel ID.
+  const histories = new Map<string, Map<string, Route>>();
   let bind: Bind;
   let push: ((sender: string) => Reply) | undefined;
   function connect(factory: Bind, proactive?: (sender: string) => Reply) {
     bind = factory;
     push = proactive;
+    for (const [sender, value] of input.contextTokens?.saved ?? []) {
+      if (input.allowed?.(sender))
+        histories.set(sender, new Map(JSON.parse(value)));
+    }
+  }
+  function save(sender: string) {
+    input.contextTokens?.save(
+      sender,
+      JSON.stringify([...histories.get(sender)!]),
+    );
   }
   function route(sender: string, id?: string) {
-    const entry =
-      id === undefined
-        ? Array.from(replies.values())
-            .reverse()
-            .find((item) => item.sender === sender)
-        : replies.get(id);
-    if (entry?.sender === sender && entry.reply.available()) return entry.reply;
-    if (id === undefined && !entry) return push?.(sender);
+    if (!input.allowed?.(sender) || failure()) return;
+    const history = histories.get(sender);
+    if (id === undefined && (!history?.size || platform === "qq"))
+      return push?.(sender);
+    if (!history) return;
+    // Unsolicited messages have no thread. Never guess between private rooms.
+    if (
+      id === undefined &&
+      new Set(Array.from(history.values(), (r) => r.room)).size > 1
+    )
+      return;
+    const key = id ?? Array.from(history.keys()).at(-1)!;
+    const route = history.get(key);
+    if (!route) return;
+    const context =
+      id === undefined && platform === "slack" ? { room: route.room! } : route;
+    const reply = bind(sender, key, context, () => save(sender));
+    if (reply.available()) return reply;
   }
   const queue: ChannelMessage[] = [];
   const recent: string[] = input.cursor ? JSON.parse(input.cursor) : [];
@@ -92,9 +113,11 @@ export function directInbox(
         : {}),
     });
     if (input.allowed?.(senderId)) {
-      const reply = bind(senderId, id, context, () => {});
-      replies.set(id, { sender: senderId, reply });
-      if (replies.size > 256) replies.delete(replies.keys().next().value!);
+      const history = histories.get(senderId) ?? new Map<string, Route>();
+      histories.set(senderId, history);
+      if (!history.has(id)) history.set(id, context);
+      if (history.size > 256) history.delete(history.keys().next().value!);
+      save(senderId);
     }
     return true;
   }

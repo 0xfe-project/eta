@@ -55,7 +55,7 @@ import { arch, homedir, hostname, platform, release } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
-import { WELL_KNOWN_HOST_PATH } from "@eta/client-contracts";
+import { directPlatform, WELL_KNOWN_HOST_PATH } from "@eta/client-contracts";
 import { kernelOn, thinkingLevelsFor } from "@eta/core";
 import { parseModelId, peerAddressOf, redactionMiddleware } from "@eta/server";
 import { acpPlugin } from "./acp/plugin";
@@ -1458,7 +1458,36 @@ export function createProduct(options: {
     warn,
   });
   later.watchScheduler = watchScheduler;
+  // A draft may be confirmed long after the turn that proposed it ended.
+  // Keep only the reply row ID. The conversation still owns the actual channel mark.
+  const origins = new EncryptedCredentialTable(db, secretKey);
+  function directOrigin(
+    conversationId: string | null,
+    replyId?: string | null,
+  ) {
+    if (!conversationId || !replyId) return;
+    const via = channelOf({ conversationId, replyId });
+    if (
+      via &&
+      made.channels
+        ?.list()
+        .some((c) => c.id === via.to.channelId && directPlatform(c.platform))
+    )
+      return via;
+  }
   const taskRunner = new TaskRunner({
+    reported(task, runId, summary) {
+      const reply = origins.read("channel-origin", task.id, "reply");
+      if (typeof reply !== "string") return;
+      const via = directOrigin(task.originConversationId, reply);
+      if (!via || !made.channels) return;
+      const text = `#${task.number} ${task.title}\n${summary}`;
+      const channels = made.channels;
+      const block = `task-result:${runId}`;
+      void channels
+        .reply(via.target, via.to, text, undefined, block)
+        .then(() => channels.mirrorText(via.target, block, text));
+    },
     watches: {
       store: watchStore,
       probe: watchProbe,
@@ -1681,6 +1710,25 @@ export function createProduct(options: {
     triggerHub.captainChanged();
   };
   board.onChange((change) => {
+    if (change.kind === "created") {
+      const task = taskRows.get(change.taskId);
+      const conversationId = task?.originConversationId;
+      const maker = task?.createdBy.agentId;
+      const reply = change.draftId
+        ? origins.read("channel-origin", change.draftId, "reply")
+        : conversationId && maker
+          ? engine.activeReply(conversationId, maker)
+          : undefined;
+      if (
+        conversationId &&
+        typeof reply === "string" &&
+        directOrigin(conversationId, reply)
+      )
+        origins.write("channel-origin", change.taskId, "reply", reply);
+      if (change.draftId) origins.eraseAll("channel-origin", change.draftId);
+    }
+    if (change.kind === "removed")
+      origins.eraseAll("channel-origin", change.taskId);
     // A task some wait was on is gone: that wait is checked now, and ends.
     if (change.kind === "removed")
       watchScheduler.ingestEvent({
@@ -1848,20 +1896,33 @@ export function createProduct(options: {
   const announceToChannels = (
     conversationId: string | null,
     prompt: PromptIn,
+    replyId?: string | null,
   ) => {
     const target = channelTargetOf(conversationId);
-    if (target !== undefined) void channels.announce(target, prompt);
+    if (target !== undefined)
+      void channels.announce(
+        target,
+        prompt,
+        directOrigin(conversationId, replyId)?.to,
+      );
   };
-  board.onDrafted((draft) =>
+  board.onDrafted((draft) => {
+    const reply = draft.agentId
+      ? engine.activeReply(draft.conversationId, draft.agentId)
+      : undefined;
+    if (reply && directOrigin(draft.conversationId, reply))
+      origins.write("channel-origin", draft.id, "reply", reply);
     announceToChannels(
       draft.conversationId,
       channelDecisions.draftPrompt(draft),
-    ),
-  );
+      reply,
+    );
+  });
   inbox.onOpened((interaction) =>
     announceToChannels(
       interaction.conversationId,
       channelDecisions.questionPrompt(interaction),
+      interaction.replyId,
     ),
   );
   // What Captain proposes waits on the person too: it goes where the conversation it came from is bound.

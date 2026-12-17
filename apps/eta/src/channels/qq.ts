@@ -25,6 +25,7 @@ export function qqReply(
   save: () => void,
 ): Reply {
   function reserve() {
+    if (!id) return {};
     if ((route.count ?? 0) >= 4 || Date.now() >= route.expires!)
       throw new Error("QQ reply expired");
     route.count = (route.count ?? 0) + 1;
@@ -32,7 +33,8 @@ export function qqReply(
     return { msg_id: id, msg_seq: route.count };
   }
   return {
-    available: () => (route.count ?? 0) < 4 && Date.now() < route.expires!,
+    available: () =>
+      !id || ((route.count ?? 0) < 4 && Date.now() < route.expires!),
     async send(content) {
       await bot.internal.sendPrivateMessage(sender, {
         msg_type: 0,

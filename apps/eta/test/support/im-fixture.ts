@@ -61,6 +61,7 @@ export function imFixture(callback: string, second = false) {
   const otherEvents: unknown[] = [];
   const otherRoom = "!two:example.org";
   const flags = {
+    samePeer: false,
     encrypted: false,
     extra: false,
     direct: true,
@@ -130,7 +131,9 @@ export function imFixture(callback: string, second = false) {
       if (path.endsWith("/m.direct"))
         return json(
           flags.direct
-            ? { [person]: [room], "@other:example.org": [otherRoom] }
+            ? flags.samePeer
+              ? { [person]: [room, otherRoom] }
+              : { [person]: [room], "@other:example.org": [otherRoom] }
             : {},
         );
       if (path.endsWith("/state"))
@@ -138,7 +141,9 @@ export function imFixture(callback: string, second = false) {
           { type: "m.room.join_rules", content: { join_rule: "invite" } },
           ...[
             self,
-            path.includes(otherRoom) ? "@other:example.org" : person,
+            path.includes(otherRoom) && !flags.samePeer
+              ? "@other:example.org"
+              : person,
             ...(flags.extra ? ["@third:example.org"] : []),
           ].map((state_key) => ({
             type: "m.room.member",
@@ -271,7 +276,11 @@ export function imFixture(callback: string, second = false) {
         type: "m.room.message",
         room_id: wrong ? "!other" : secondRoom ? otherRoom : room,
         event_id: id,
-        sender: own ? self : secondRoom ? "@other:example.org" : peer,
+        sender: own
+          ? self
+          : secondRoom && !flags.samePeer
+            ? "@other:example.org"
+            : peer,
         origin_server_ts: Date.now(),
         content: file
           ? {

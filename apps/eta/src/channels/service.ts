@@ -477,7 +477,12 @@ export class ChannelService {
       ...(guilds === undefined ? {} : { guilds }),
     })!;
     // A new token or gateway is another account: its reader starts over.
-    if (token !== undefined || baseUrl !== undefined) {
+    if (
+      token !== undefined ||
+      baseUrl !== undefined ||
+      (current.accountId &&
+        (allowedSenders !== undefined || target !== undefined))
+    ) {
       this.#drop(id);
       this.#forgetAvatars(id);
     }
@@ -920,7 +925,21 @@ export class ChannelService {
           baseUrl: record.baseUrl ?? undefined,
           guilds: record.guilds,
           cursor: record.cursor,
-          contextTokens: this.#contextTokens(reader.id, token),
+          contextTokens: record.accountId
+            ? {
+                saved: this.#store.contextTokens(reader.id),
+                save: (sender, data) => {
+                  reader.abort.signal.throwIfAborted();
+                  if (
+                    !this.#store.get(reader.id)?.allowedSenders.includes(sender)
+                  )
+                    throw new Error("Sender removed");
+                  this.#store.saveContextToken(reader.id, sender, data);
+                },
+                forget: (sender) =>
+                  this.#store.forgetContextToken(reader.id, sender),
+              }
+            : this.#contextTokens(reader.id, token),
           http: this.#httpFor(reader),
           signal: reader.abort.signal,
           accountId: record.accountId,
@@ -1319,7 +1338,11 @@ export class ChannelService {
    * Offer a prompt to the listed senders of every channel that writes into `target` and is
    * connected. Never throws: a sender the platform refuses is warned about.
    */
-  async announce(target: StoredTarget, prompt: PromptIn): Promise<void> {
+  async announce(
+    target: StoredTarget,
+    prompt: PromptIn,
+    origin?: { channelId: string; senderId: string; chat?: string },
+  ): Promise<void> {
     for (const reader of [...this.#readers.values()]) {
       const record = this.#store.get(reader.id);
       const session = reader.session;
@@ -1330,8 +1353,18 @@ export class ChannelService {
       const said = prompt(record.language, buttons, !buttons);
       for (const sender of record.allowedSenders) {
         // A sender the platform cannot reach yet is left out, not a failure.
-        if (session.canReach?.(sender) === false) continue;
-        await this.#say(reader, session, sender, said.text, said.buttons);
+        const via = record.accountId ? origin : undefined;
+        if (via && (via.channelId !== reader.id || via.senderId !== sender))
+          continue;
+        if (!via && session.canReach?.(sender) === false) continue;
+        await this.#say(
+          reader,
+          session,
+          sender,
+          said.text,
+          said.buttons,
+          via?.chat,
+        );
       }
     }
   }
@@ -1365,7 +1398,8 @@ export class ChannelService {
     return this.#enqueue(reader, () =>
       this.#sendParts(reader, session, to.senderId, parts, to.chat),
     ).then((failure) => {
-      if (failure === undefined) this.#delivered(block, to);
+      if (failure === undefined || (to.chat && record.accountId))
+        this.#delivered(block, to);
     });
   }
 

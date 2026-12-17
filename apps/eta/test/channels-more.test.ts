@@ -39,12 +39,12 @@ async function setup(models?: ReturnType<typeof scriptedModels>["models"]) {
   });
   const dataDir = await tempDir();
   let now = 100000;
-  const start = () =>
+  const start = (runs = false) =>
     world({
       dataDir,
       ...(models ? { models } : {}),
       captain: true,
-      tasks: { runs: false },
+      tasks: { runs },
       channels: {
         timer: false,
         now: () => now,
@@ -78,6 +78,89 @@ async function setup(models?: ReturnType<typeof scriptedModels>["models"]) {
   };
 }
 
+it("delivers finish_task after host restart to the initiating room, never the newer room", async () => {
+  const { models, requests } = scriptedModels((r) => {
+    if (r.lastRole === "toolResult") return say("ok");
+    if (r.tools.includes("finish_task"))
+      return call("finish_task", { summary: "report-ready" });
+    if (!r.index)
+      return call("create_task", {
+        title: "Async report",
+        description: "fixture",
+        workspace: "local",
+        status: "backlog",
+      });
+    return say("received");
+  });
+  const { f, start } = await setup(models);
+  f.flags.samePeer = true;
+  const w = await start();
+  const channels = w.host.product.channels;
+  const project = await w.project({ path: await tempDir() });
+  const agent = await w.agent("Ada");
+  const group = await w.group(project.id, [agent.id], "mail");
+  const [accountId, senderId] = accounts.matrix;
+  const target = { kind: "group", id: group.id } as const;
+  const channel = await channels.add({
+    platform: "matrix",
+    accountId,
+    name: "matrix",
+    token: f.token,
+    allowedSenders: [senderId],
+    target,
+    enabled: true,
+    mirror: true,
+  });
+  await channels.tick();
+  await f.emit("matrix", "first", "create");
+  await channels.tick();
+  await until(
+    () => f.sent.some((r) => r.text === "ok"),
+    5000,
+    () => JSON.stringify(requests.map((r) => r.last.slice(-150))),
+  );
+  const task = w.host.db
+    .query<{ id: string }, []>("SELECT id FROM task")
+    .get()!;
+  expect(task).toBeTruthy();
+  await f.emit("matrix", "next", "unrelated", "second");
+  await channels.tick();
+  await until(() => f.sent.some((r) => r.text === "received"));
+  const saved = w.host.db
+    .query<{ value: Uint8Array }, []>(
+      "SELECT value FROM credential WHERE integration='channel-routes'",
+    )
+    .get()!;
+  expect(Buffer.from(saved.value).toString()).not.toContain("!one:example.org");
+  w.client.close();
+  await w.host.close();
+  const second = await start(true);
+  const readers = second.host.product.channels;
+  await readers.tick();
+  await second.client.call("tasks", "update", {
+    taskId: task.id,
+    status: "todo",
+    start: true,
+  });
+  await until(
+    () => f.sent.some((r) => r.text.includes("report-ready")),
+    8000,
+    () => JSON.stringify([f.sent, requests.map((r) => r.last.slice(-100))]),
+  );
+  expect(f.sent.filter((r) => r.text.includes("report-ready"))).toMatchObject([
+    { ref: "first", recipient: "!one:example.org" },
+  ]);
+  await readers.update(channel.id, { allowedSenders: ["@other:example.org"] });
+  await readers.tick();
+  await readers.update(channel.id, { allowedSenders: [senderId] });
+  await readers.tick();
+  await readers.reply(
+    target,
+    { channelId: channel.id, senderId, chat: "first" },
+    "revoked",
+  );
+  expect(f.sent.some((r) => r.text === "revoked")).toBe(false);
+});
 it("lets the agent read a received Matrix file and send its bytes back", async () => {
   const { models, requests } = scriptedModels((request) => {
     const path = /\[attachment: (.+?) \(application\/pdf,/.exec(
@@ -332,6 +415,23 @@ it("routes five private transports through the host and commits cursors across r
     platforms.map(() => "connected"),
   );
   expect(f.since.at(-1)).toBe(`s${lastSync}`);
+  for (const platform of platforms) {
+    const text = `restored-${platform}`;
+    await readers.reply(
+      target,
+      {
+        channelId: ids.get(platform)!,
+        senderId: accounts[platform][1],
+        chat: platform === "teams" ? JSON.stringify(["dm", "same"]) : "same",
+      },
+      text,
+    );
+    // Disabling LINE invalidates the old context, even after re-enabling.
+    expect(
+      f.sent.some((r) => r.text === text && r.platform === platform),
+      platform,
+    ).toBe(platform !== "line");
+  }
   for (const p of platforms) {
     await f.emit(p, "cmd", "/help");
     await f.emit(p, "fresh", "/help");

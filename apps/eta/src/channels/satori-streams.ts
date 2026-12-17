@@ -93,6 +93,7 @@ export function qqStream({
 
   return {
     bot,
+    push: (sender) => qqReply(bot, sender, "", {}, () => {}),
     frame: qqEvent,
     bind: (sender, id, route, save) => qqReply(bot, sender, id, route, save),
     outgoing: qqHeartbeat,

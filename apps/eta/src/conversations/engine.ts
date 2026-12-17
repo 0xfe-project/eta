@@ -997,6 +997,10 @@ export class Engine {
     return target?.id;
   }
 
+  activeReply(conversationId: string, agentId: string) {
+    return this.#running.get(keyOf(conversationId, agentId))?.replyId;
+  }
+
   /** Whether there is a turn to steer: the member's reply is running, and is not being stopped. */
   #joinable(conversationId: string, agentId: string): boolean {
     const running = this.#running.get(keyOf(conversationId, agentId));
