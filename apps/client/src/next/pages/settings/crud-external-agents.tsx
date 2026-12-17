@@ -1,5 +1,6 @@
 import type {
   AcpAgentView,
+  AcpDeletePreview,
   AcpDraft,
   AcpDraftProblems,
   AcpMachineList,
@@ -22,8 +23,8 @@ import {
   acpWritable,
   groupAcpByMachine,
 } from "../../../shared/settings-builders";
-import { row } from "../../../shared/theme";
-import { space } from "../../../shared/tokens";
+import { colors, row } from "../../../shared/theme";
+import { radius, space, weight } from "../../../shared/tokens";
 import { Modal, NextEmptyState, NextListSkeleton, NextText } from "../../ui";
 import {
   SetButton,
@@ -39,6 +40,7 @@ import {
 } from "./settings-primitives";
 
 const modalWidth = 520;
+const confirmModalWidth = 440;
 
 const acpProblemMessages: Record<string, Parameters<typeof uiText>[0]> = {
   "errors.labelRequired": "acpErrorLabelRequired",
@@ -54,6 +56,7 @@ const acpProblemMessages: Record<string, Parameters<typeof uiText>[0]> = {
 export function ExternalAgentsSection() {
   const host = useHost();
   const text = useText();
+  const c = colors();
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
 
   const acpLoad = useLoadState({ targets: () => ["acp"] });
@@ -69,12 +72,23 @@ export function ExternalAgentsSection() {
   const editing = signal<{ machineId: string; id: string } | undefined>(
     undefined,
   );
+  /** The live view the edit modal opened on; the delete confirmation previews from it. */
+  const editingAgentView = signal<AcpAgentView | undefined>(undefined);
   const machineId = signal("");
   const draft = signal<AcpDraft>(emptyAcpDraft);
   let idTouched = false;
   const problems = signal<AcpDraftProblems>({});
   const busy = signal(false);
   const testing = signal(false);
+  /** The delete confirmation: a cascade preview is asked the moment it opens. */
+  const removeTarget = signal<
+    { machineId: string; agent: AcpAgentView } | undefined
+  >(undefined);
+  const preview = signal<AcpDeletePreview | undefined>(undefined);
+  const previewLoading = signal(false);
+  const previewError = signal("");
+  const removeError = signal("");
+  let previewRequest = 0;
   const banner = signal<
     | { tone: "green" | "warning" | "red"; text: string; detail?: string }
     | undefined
@@ -86,11 +100,13 @@ export function ExternalAgentsSection() {
     banner.set(undefined);
     if (ag && mId) {
       editing.set({ machineId: mId, id: ag.id });
+      editingAgentView.set(ag);
       machineId.set(mId);
       draft.set(acpDraftOf(ag));
       idTouched = true;
     } else {
       editing.set(undefined);
+      editingAgentView.set(undefined);
       machineId.set(mId ?? defaultTarget()?.id ?? "");
       draft.set(emptyAcpDraft);
       idTouched = false;
@@ -195,18 +211,67 @@ export function ExternalAgentsSection() {
     }
   }
 
-  async function deleteAgent(mId: string, id: string) {
+  const hasDependents = () => (preview()?.agents.length ?? 0) > 0;
+  const machineNameOf = (id: string) =>
+    machines().find((m) => m.id === id)?.name ?? id;
+
+  /** The confirmation opens with its cascade preview: what would be deleted with the entry. */
+  function openRemoveConfirm(machineId: string, agent: AcpAgentView) {
+    const seq = ++previewRequest;
+    removeTarget.set({ machineId, agent });
+    preview.set(undefined);
+    previewError.set("");
+    removeError.set("");
+    if (!host.can("acp.deletePreview")) {
+      preview.set({ id: agent.id, machineId, agents: [] });
+      previewLoading.set(false);
+      return;
+    }
+    previewLoading.set(true);
+    void host
+      .call<AcpDeletePreview>("acp", "deletePreview", {
+        machineId,
+        id: agent.id,
+      })
+      .then(
+        (answer) => {
+          if (seq !== previewRequest) return;
+          preview.set(answer);
+          previewLoading.set(false);
+        },
+        (failure: unknown) => {
+          if (seq !== previewRequest) return;
+          previewError.set(problemText(failure));
+          previewLoading.set(false);
+        },
+      );
+  }
+
+  function closeRemoveConfirm() {
     if (busy()) return;
+    previewRequest += 1;
+    removeTarget.set(undefined);
+  }
+
+  async function deleteAgent(mId: string, id: string) {
+    if (busy() || previewLoading() || previewError()) return;
     busy.set(true);
+    removeError.set("");
     listError.set("");
     try {
-      await host.call("acp", "delete", { machineId: mId, id });
+      await host.call("acp", "delete", {
+        machineId: mId,
+        id,
+        ...(hasDependents() ? { deleteAgents: true } : {}),
+      });
       if (editing()?.id === id && editing()?.machineId === mId) {
         modalOpen.set(false);
       }
+      removeTarget.set(undefined);
     } catch (cause) {
       const msg = problemText(cause);
-      if (modalOpen()) banner.set({ tone: "red", text: msg });
+      if (removeTarget()) removeError.set(msg);
+      else if (modalOpen()) banner.set({ tone: "red", text: msg });
       else listError.set(msg);
     } finally {
       busy.set(false);
@@ -331,7 +396,7 @@ export function ExternalAgentsSection() {
                             icon="close"
                             label={uiText("delete")}
                             onPress={() =>
-                              void deleteAgent(grp().machineId, ag().id)
+                              openRemoveConfirm(grp().machineId, ag())
                             }
                           />
                         </View>
@@ -384,9 +449,10 @@ export function ExternalAgentsSection() {
                     label={uiText("delete")}
                     tone="danger"
                     disabled={busy()}
-                    onPress={() =>
-                      void deleteAgent(editing()!.machineId, editing()!.id)
-                    }
+                    onPress={() => {
+                      const target = editingAgentView();
+                      if (target) openRemoveConfirm(machineId(), target);
+                    }}
                   />
                 </If>
               </View>
@@ -513,6 +579,112 @@ export function ExternalAgentsSection() {
             </If>
           </View>
         </Modal>
+      </If>
+
+      <If when={removeTarget()}>
+        {(target) => {
+          const machineName = () => machineNameOf(target().machineId);
+          return (
+            <Modal
+              testID="next-acp-remove-confirm-modal"
+              title={uiText("removeExternalAgent")}
+              width={confirmModalWidth}
+              dismissible={!busy()}
+              onClose={closeRemoveConfirm}
+              footer={
+                <View
+                  style={{
+                    ...row,
+                    justifyContent: "flex-end",
+                    flex: 1,
+                    gap: space[8],
+                  }}
+                >
+                  <SetButton
+                    label={uiText("cancel")}
+                    disabled={busy()}
+                    onPress={closeRemoveConfirm}
+                  />
+                  <SetButton
+                    testID="next-acp-remove-confirm-btn"
+                    label={
+                      busy()
+                        ? uiText("removing")
+                        : hasDependents()
+                          ? uiText("acpRemoveAndDeleteAgents")
+                          : uiText("remove2")
+                    }
+                    tone="danger"
+                    busy={busy()}
+                    disabled={
+                      busy() || previewLoading() || Boolean(previewError())
+                    }
+                    onPress={() =>
+                      void deleteAgent(target().machineId, target().agent.id)
+                    }
+                  />
+                </View>
+              }
+            >
+              <View style={{ gap: space[12] }}>
+                <NextText variant="small">
+                  {uiText("removeFromWithCount", {
+                    label: target().agent.label,
+                    machineName: machineName(),
+                  })}
+                </NextText>
+                <If when={previewLoading()}>
+                  <NextText variant="small" tone="muted">
+                    {uiText("acpRemovePreviewLoading")}
+                  </NextText>
+                </If>
+                <If when={previewError()}>
+                  {(message) => <SetStatusBanner tone="red" text={message()} />}
+                </If>
+                <If
+                  when={!previewLoading() && !previewError() && hasDependents()}
+                >
+                  <View
+                    testID="next-acp-remove-cascade"
+                    style={{
+                      gap: space[8],
+                      padding: space[12],
+                      borderRadius: radius.md,
+                      backgroundColor: c().selected,
+                    }}
+                  >
+                    <NextText
+                      variant="small"
+                      tone="warningInk"
+                      weight={weight.strong}
+                    >
+                      {uiText("acpRemoveCascadeWarning", {
+                        count: preview()?.agents.length ?? 0,
+                      })}
+                    </NextText>
+                    <Each of={preview()?.agents ?? []} key={(d) => d.id}>
+                      {(dependent) => (
+                        <NextText variant="small">
+                          {`${
+                            dependent().groupCount > 0
+                              ? uiText("acpRemoveAgentInGroups", {
+                                  name: dependent().name,
+                                  count: dependent().groupCount,
+                                })
+                              : dependent().name
+                          }${dependent().busy ? uiText("acpRemoveAgentBusySuffix") : ""}`}
+                        </NextText>
+                      )}
+                    </Each>
+                  </View>
+                </If>
+                <If when={removeError()}>
+                  {(message) => <SetStatusBanner tone="red" text={message()} />}
+                </If>
+              </View>
+            </Modal>
+          );
+        }}
       </If>
     </View>
   );

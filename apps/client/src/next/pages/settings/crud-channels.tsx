@@ -22,7 +22,6 @@ import {
   DEFAULT_WEIXIN_BASE_URL,
   editProblem,
   groupOptions,
-  isBuiltinPlatform,
   languageLabel,
   platformName,
   platformText,
@@ -31,10 +30,11 @@ import {
   statusTone,
   updateArgs,
   useChannelPlatforms,
+  withSender,
 } from "../../../shared/channel-model";
 import { row } from "../../../shared/theme";
-import { space } from "../../../shared/tokens";
-import { Modal, NextEmptyState, NextListSkeleton } from "../../ui";
+import { space, weight } from "../../../shared/tokens";
+import { Modal, NextEmptyState, NextListSkeleton, NextText } from "../../ui";
 import {
   SetButton,
   SetFormField,
@@ -48,6 +48,7 @@ import {
   SetStatusBanner,
   SetToggle,
 } from "./settings-primitives";
+import { NextWeixinConnect } from "./weixin-connect";
 
 const modalWidth = 520;
 
@@ -73,7 +74,13 @@ export function ChannelsSection() {
   const mirror = signal(false);
   const guilds = signal(false);
   const targetKey = signal("captain");
-  const sendersText = signal("");
+  /** Allowlist of the draft, one chip per sender, each with an optional name. */
+  const senders = signal<string[]>([]);
+  const senderNames = signal<Record<string, string>>({});
+  const senderDraft = signal("");
+  const senderProblem = signal<Parameters<typeof uiText>[0] | undefined>(
+    undefined,
+  );
   const busy = signal(false);
   const error = signal("");
   const listError = signal("");
@@ -93,7 +100,10 @@ export function ChannelsSection() {
     config.set({});
     baseUrl.set("");
     guilds.set(false);
-    sendersText.set("");
+    senders.set([]);
+    senderNames.set({});
+    senderDraft.set("");
+    senderProblem.set(undefined);
     error.set("");
   }
 
@@ -111,9 +121,8 @@ export function ChannelsSection() {
       guilds.set(ch.guilds ?? false);
       const chosen = choiceOf(ch.target);
       targetKey.set(chosen.kind === "group" ? `group:${chosen.id}` : "captain");
-      sendersText.set(
-        ch.allowedSenders.join(isBuiltinPlatform(ch.platform) ? ", " : "\n"),
-      );
+      senders.set([...ch.allowedSenders]);
+      senderNames.set({ ...ch.senderNames });
     } else {
       editingId.set(undefined);
       name.set("");
@@ -125,9 +134,23 @@ export function ChannelsSection() {
       mirror.set(false);
       guilds.set(false);
       targetKey.set("captain");
-      sendersText.set("");
+      senders.set([]);
+      senderNames.set({});
     }
+    senderDraft.set("");
+    senderProblem.set(undefined);
     modalOpen.set(true);
+  }
+
+  /** What is typed in the sender field is part of the list: adding it is not another click. */
+  function commitDraft(): string[] | undefined {
+    if (senderDraft().trim() === "") return senders();
+    const next = addSenders(senders(), senderDraft(), platform());
+    senderProblem.set(next.problem);
+    if (next.problem) return undefined;
+    senders.set(next.senders);
+    senderDraft.set("");
+    return next.senders;
   }
 
   function parseTarget(key: string): TargetChoice {
@@ -144,13 +167,8 @@ export function ChannelsSection() {
       error.set(uiText("channelHintPluginMissing"));
       return;
     }
-    const senderCheck = sendersText().trim()
-      ? addSenders([], sendersText(), platform())
-      : { senders: [] as string[] };
-    if (senderCheck.problem) {
-      error.set(uiText(senderCheck.problem));
-      return;
-    }
+    const list = commitDraft();
+    if (!list) return;
     const target = parseTarget(targetKey());
     const current = editingChannel();
 
@@ -161,7 +179,8 @@ export function ChannelsSection() {
         name: name(),
         token: token(),
         baseUrl: baseUrl(),
-        senders: senderCheck.senders,
+        senders: list,
+        senderNames: senderNames(),
         target,
         language: language(),
         mirror: mirror(),
@@ -194,12 +213,13 @@ export function ChannelsSection() {
         name: name(),
         token: token(),
         baseUrl: baseUrl(),
-        senders: senderCheck.senders,
+        senders: list,
+        senderNames: senderNames(),
         target,
         language: language(),
         mirror: mirror(),
         guilds: guilds(),
-        enabled: canEnable(senderCheck.senders),
+        enabled: canEnable(list),
       };
       const prob = addProblem(form);
       if (prob) {
@@ -496,6 +516,17 @@ export function ChannelsSection() {
               />
             </If>
 
+            <If when={platform() === "weixin"}>
+              <NextWeixinConnect
+                onConnected={(found) => {
+                  token.set(found.token);
+                  baseUrl.set(found.baseUrl);
+                  senders.set(withSender(senders(), found.userId));
+                  senderProblem.set(undefined);
+                }}
+              />
+            </If>
+
             <If when={descriptor() && descriptor()?.fields === undefined}>
               <SetFormField
                 label={
@@ -570,25 +601,86 @@ export function ChannelsSection() {
 
             <SetFormField
               label={
-                isBuiltinPlatform(platform())
-                  ? lang() === "zh"
-                    ? "发送者白名单（ID，逗号分隔）"
-                    : "Sender Allowlist (comma-separated IDs)"
-                  : lang() === "zh"
-                    ? "发送者白名单（每行一个 ID）"
-                    : "Sender Allowlist (one ID per line)"
+                lang() === "zh"
+                  ? `发送者白名单 · ${senders().length}`
+                  : `Sender Allowlist · ${senders().length}`
               }
             >
-              <SetInput
-                testID="next-channel-senders-input"
-                label="Sender Allowlist"
-                value={sendersText()}
-                placeholder={uiText(
-                  platformText("senderPlaceholder", platform()),
-                )}
-                mono
-                onChange={sendersText.set}
-              />
+              <View style={{ gap: space[8] }}>
+                <Each of={senders()} key={(id) => id}>
+                  {(id) => (
+                    <View
+                      testID={`next-channel-sender-chip:${id()}`}
+                      style={{ gap: space[4] }}
+                    >
+                      <View style={{ ...row, gap: space[8] }}>
+                        <NextText
+                          variant="small"
+                          weight={weight.medium}
+                          mono
+                          lines={1}
+                          style={{ flex: 1, minWidth: 0 }}
+                        >
+                          {id()}
+                        </NextText>
+                        <SetIconButton
+                          testID={`next-channel-sender-remove:${id()}`}
+                          icon="close"
+                          label={uiText("channelSenderRemove", { id: id() })}
+                          onPress={() =>
+                            senders.set(
+                              senders().filter((item) => item !== id()),
+                            )
+                          }
+                        />
+                      </View>
+                      <SetInput
+                        label={uiText("channelSenderName", { id: id() })}
+                        value={senderNames()[id()] ?? ""}
+                        placeholder={id()}
+                        onChange={(value) =>
+                          senderNames.set({ ...senderNames(), [id()]: value })
+                        }
+                      />
+                    </View>
+                  )}
+                </Each>
+                <NextText variant="caption" tone="muted">
+                  {uiText(platformText("sendersHint", platform()))}
+                </NextText>
+                <NextText variant="caption" tone="muted">
+                  {uiText("channelSenderNameHint")}
+                </NextText>
+                <If when={senderProblem()}>
+                  {(prob) => (
+                    <SetStatusBanner tone="red" text={uiText(prob())} />
+                  )}
+                </If>
+                <View style={{ ...row, gap: space[8] }}>
+                  <SetInput
+                    testID="next-channel-senders-input"
+                    label={uiText("channelSenders")}
+                    value={senderDraft()}
+                    placeholder={uiText(
+                      platformText("senderPlaceholder", platform()),
+                    )}
+                    mono
+                    onChange={(value) => {
+                      senderDraft.set(value);
+                      senderProblem.set(undefined);
+                    }}
+                    onSubmit={() => commitDraft()}
+                    style={{ flex: 1, minWidth: 0 }}
+                  />
+                  <SetButton
+                    testID="next-channel-sender-add"
+                    label={uiText("channelSenderAdd")}
+                    icon="plus"
+                    disabled={senderDraft().trim() === ""}
+                    onPress={() => commitDraft()}
+                  />
+                </View>
+              </View>
             </SetFormField>
 
             <If when={platform() === "weixin"}>

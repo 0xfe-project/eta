@@ -1,17 +1,24 @@
 import type {
+  AgentResults,
+  AgentRuntimeAccount,
   AgentRuntimeInfo,
   BoardTaskView,
   ConversationSummary,
   MachineView,
   PrivateNetworkEntryReason,
   ProvidersView,
+  ProviderUsage,
   TaskBoardSettings,
   TaskDraftTimeout,
   WebSearchMode,
   WebSearchProviderId,
 } from "@eta/client-contracts";
-import type { NotificationPermission } from "nsh";
+import type { JSX, NotificationPermission } from "nsh";
 import type { Message } from "../../../i18n";
+import type {
+  MacPermission,
+  PermissionReading,
+} from "../../../services/mac-permissions";
 import type {
   ChatWidth,
   IconVariant,
@@ -48,7 +55,7 @@ import {
   requestPermission,
 } from "../../../services/mac-permissions";
 import { pictureModes, PictureModes } from "../../../services/picture-mode";
-import { problemText } from "../../../services/problem-text";
+import { logProblem, problemText } from "../../../services/problem-text";
 import {
   processDetails,
   ProcessDetails,
@@ -57,7 +64,11 @@ import {
   askPermission,
   permission,
 } from "../../../services/system-notifications";
-import { askRuntimes } from "../../../shared/agent-runtimes";
+import {
+  askRuntimes,
+  LOGIN_COMMANDS,
+  RUNTIMES_TIMEOUT_MS,
+} from "../../../shared/agent-runtimes";
 import {
   formatBrowserName,
   listInstalledBrowsers,
@@ -65,6 +76,7 @@ import {
   setPreferredBrowser,
   SYSTEM_BROWSER_ID,
 } from "../../../shared/browsers";
+import { localTime, percentText } from "../../../shared/model-quota";
 import { flavors, paletteIds } from "../../../shared/palettes";
 import {
   acpMachines,
@@ -79,7 +91,7 @@ import {
   webSearchModeOf,
   webSearchProviderOf,
 } from "../../../shared/web-search";
-import { Modal, NextText, SegControl, TaskGlyph } from "../../ui";
+import { KubaiIcon, Modal, NextText, SegControl, TaskGlyph } from "../../ui";
 import { NextFontPicker } from "./next-font-picker";
 import {
   SetButton,
@@ -667,22 +679,32 @@ const permissionLabels = {
   notifications: {
     name: "macPermissionNotifications",
     use: "macPermissionNotificationsUse",
+    open: "macPermissionOpenNotifications",
+    path: "macPermissionNotificationsPath",
   },
   desktop: {
     name: "macPermissionDesktop",
     use: "macPermissionDesktopUse",
+    open: "macPermissionOpenFiles",
+    path: "macPermissionDesktopPath",
   },
   documents: {
     name: "macPermissionDocuments",
     use: "macPermissionDocumentsUse",
+    open: "macPermissionOpenFiles",
+    path: "macPermissionDocumentsPath",
   },
   downloads: {
     name: "macPermissionDownloads",
     use: "macPermissionDownloadsUse",
+    open: "macPermissionOpenFiles",
+    path: "macPermissionDownloadsPath",
   },
   localNetwork: {
     name: "macPermissionLocalNetwork",
     use: "macPermissionLocalNetworkUse",
+    open: "macPermissionOpenPrivacy",
+    path: "macPermissionLocalNetworkPath",
   },
 } as const;
 
@@ -761,85 +783,568 @@ export function NotificationsSection(props: {
       </SetSection>
 
       <If when={permissions}>
-        {(perms) => (
-          <SetSection
-            title={uiText("macPermissions")}
-            trailing={
-              <SetButton
-                label={lang() === "zh" ? "重新检查" : "Check again"}
-                icon="refresh"
-                onPress={() => void perms().check()}
-              />
-            }
-          >
-            <Each of={[...macPermissions]} key={(name) => name}>
-              {(name, idx) => {
-                const reading = () => perms().reading(name());
-                const state = () => reading()?.state ?? "unknown";
-                const askable = () =>
-                  (state() === "notDetermined" || state() === "notUsed") &&
-                  requestable(name());
-                return (
-                  <SetRow
-                    divider={idx() > 0}
-                    title={uiText(permissionLabels[name()].name)}
-                    description={uiText(permissionLabels[name()].use)}
-                    trailing={
-                      <View style={{ ...row, gap: space[8] }}>
-                        <SetPill
-                          label={
-                            state() === "granted"
-                              ? uiText("macPermissionGranted")
-                              : state() === "denied"
-                                ? uiText("macPermissionDenied")
-                                : uiText("macPermissionNotAllowed")
-                          }
-                          tone={
-                            state() === "granted"
-                              ? "green"
-                              : state() === "denied"
-                                ? "warning"
-                                : "muted"
-                          }
-                        />
-                        <If when={askable()}>
-                          <SetButton
-                            label={uiText("macPermissionRequest")}
-                            onPress={() => {
-                              void requestPermission(name()).then(() =>
-                                perms().check(),
-                              );
-                            }}
-                          />
-                        </If>
-                        <If
-                          when={state() === "denied" || state() === "unknown"}
-                        >
-                          <SetButton
-                            label={uiText("macPermissionOpenSettings")}
-                            onPress={() => void openPermissionSettings(name())}
-                          />
-                        </If>
-                      </View>
-                    }
-                  />
-                );
-              }}
-            </Each>
-            <SetRow
+        {(perms) => <MacPermissionsSection perms={perms} />}
+      </If>
+    </View>
+  );
+}
+
+/**
+ * The macOS permission list, under progressive disclosure: one green summary line while every
+ * permission is granted, opened on its own only; the full list shows at once while something
+ * is missing, so what needs a person surfaces without a click.
+ */
+function MacPermissionsSection(props: {
+  perms: () => NonNullable<ReturnType<typeof createPermissionReading>>;
+}) {
+  const lang = useLang();
+  /** null follows the state of the list: open while a permission is missing, closed once all are granted. */
+  const open = signal<boolean | null>(null);
+  const grantedCount = () =>
+    [...macPermissions].filter(
+      (name) => props.perms().reading(name)?.state === "granted",
+    ).length;
+  const allGranted = () => grantedCount() === macPermissions.length;
+  const openNow = () => open() ?? !allGranted();
+  const summary = () =>
+    allGranted()
+      ? lang() === "zh"
+        ? "所有 macOS 权限已授予"
+        : "All macOS permissions granted"
+      : lang() === "zh"
+        ? `${macPermissions.length - grantedCount()} 项权限待授予`
+        : `${macPermissions.length - grantedCount()} permissions need attention`;
+  return (
+    <SetSection
+      title={uiText("macPermissions")}
+      trailing={
+        <SetButton
+          label={lang() === "zh" ? "重新检查" : "Check again"}
+          icon="refresh"
+          onPress={() => void props.perms().check()}
+        />
+      }
+    >
+      <SetRow
+        testID="next-mac-permissions-summary"
+        title={summary()}
+        description={
+          openNow()
+            ? undefined
+            : lang() === "zh"
+              ? "展开查看各项权限"
+              : "Expand to see each permission"
+        }
+        accessibilityState={{ expanded: openNow() }}
+        onPress={() => open.set(!openNow())}
+        trailing={
+          <View style={{ ...row, gap: space[8] }}>
+            <SetPill
+              label={
+                allGranted()
+                  ? uiText("macPermissionGranted")
+                  : uiText("macPermissionNotAllowed")
+              }
+              tone={allGranted() ? "green" : "warning"}
+            />
+            <KubaiIcon name="down" sm rotateDeg={openNow() ? 180 : 0} />
+          </View>
+        }
+      />
+      <If when={openNow()}>
+        <Each of={[...macPermissions]} key={(name) => name}>
+          {(name) => (
+            <MacPermissionRow
+              name={name()}
+              reading={() => props.perms().reading(name())}
               divider
-              title={uiText("macPermissionOpenSettings")}
-              description={uiText("macPermissionUnreported")}
-              trailing={
-                <SetButton
-                  label={uiText("macPermissionOpenSettings")}
-                  icon="external"
-                  onPress={() => void openPrivacySettings()}
-                />
+              onRequest={async () => {
+                await requestPermission(name());
+                await props.perms().check();
+              }}
+            />
+          )}
+        </Each>
+        <OpenPrivacyRow divider />
+      </If>
+    </SetSection>
+  );
+}
+
+/** One macOS permission: what needs it, its state, and — once macOS said no — the page of
+ *  System Settings its switch lives on, and a note when that page would not open. */
+function MacPermissionRow(props: {
+  name: MacPermission;
+  reading: () => PermissionReading | undefined;
+  divider: boolean;
+  onRequest: () => Promise<void>;
+}) {
+  const text = permissionLabels[props.name];
+  const state = () => props.reading()?.state ?? "unknown";
+  const askable = () =>
+    (state() === "notDetermined" || state() === "notUsed") &&
+    requestable(props.name);
+  const asking = signal(false);
+  async function request() {
+    asking.set(true);
+    try {
+      await props.onRequest();
+    } catch (error) {
+      logProblem(error);
+    } finally {
+      asking.set(false);
+    }
+  }
+  /** The last press did not open System Settings. */
+  const failed = signal(false);
+  async function openSettings() {
+    failed.set(false);
+    try {
+      if (await openPermissionSettings(props.name)) return;
+    } catch (error) {
+      logProblem(error);
+    }
+    failed.set(true);
+  }
+  return (
+    <View
+      testID={`next-mac-permission-${props.name}`}
+      style={{ gap: space[4] }}
+    >
+      <SetRow
+        divider={props.divider}
+        title={uiText(text.name)}
+        description={uiText(text.use)}
+        trailing={
+          <View style={{ ...row, gap: space[8] }}>
+            <SetPill
+              label={
+                state() === "granted"
+                  ? uiText("macPermissionGranted")
+                  : state() === "denied"
+                    ? uiText("macPermissionDenied")
+                    : uiText("macPermissionNotAllowed")
+              }
+              tone={
+                state() === "granted"
+                  ? "green"
+                  : state() === "denied"
+                    ? "warning"
+                    : "muted"
               }
             />
-          </SetSection>
+            <If when={askable()}>
+              <SetButton
+                label={uiText("macPermissionRequest")}
+                busy={asking()}
+                onPress={() => void request()}
+              />
+            </If>
+            <If when={state() === "denied" || state() === "unknown"}>
+              <SetButton
+                testID={`next-mac-permission-open-${props.name}`}
+                label={uiText(text.open)}
+                icon="external"
+                onPress={() => void openSettings()}
+              />
+            </If>
+          </View>
+        }
+      />
+      <If when={state() === "denied"}>
+        <NextText
+          variant="caption"
+          tone="muted"
+          style={{ paddingHorizontal: space[16] }}
+        >
+          {uiText(text.path)}
+        </NextText>
+      </If>
+      <If when={failed()}>
+        <NextText
+          variant="caption"
+          tone="red"
+          style={{ paddingHorizontal: space[16] }}
+        >
+          {uiText("macPermissionSettingsDidNotOpen")}
+        </NextText>
+      </If>
+    </View>
+  );
+}
+
+/** The bottom row for a build macOS reports nothing to: Privacy & Security, with the same
+ *  feedback when the pane would not open. */
+function OpenPrivacyRow(props: { divider: boolean }) {
+  const failed = signal(false);
+  async function openPrivacy() {
+    failed.set(false);
+    try {
+      if (await openPrivacySettings()) return;
+    } catch (error) {
+      logProblem(error);
+    }
+    failed.set(true);
+  }
+  return (
+    <View testID="next-mac-permission-privacy" style={{ gap: space[4] }}>
+      <SetRow
+        divider={props.divider}
+        title={uiText("macPermissionOpenSettings")}
+        description={uiText("macPermissionUnreported")}
+        trailing={
+          <SetButton
+            label={uiText("macPermissionOpenSettings")}
+            icon="external"
+            onPress={() => void openPrivacy()}
+          />
+        }
+      />
+      <If when={failed()}>
+        <NextText
+          variant="caption"
+          tone="red"
+          style={{ paddingHorizontal: space[16] }}
+        >
+          {uiText("macPermissionSettingsDidNotOpen")}
+        </NextText>
+      </If>
+    </View>
+  );
+}
+
+/** A runtime's account answer, asked once its row first opens. */
+type RuntimeAccount =
+  | { state: "loading" }
+  | { state: "ready"; account: AgentRuntimeAccount }
+  | { state: "error"; message: string };
+
+/** A compact token count (`1.2k`), the same spelling the usage page uses. */
+function compactTokens(count: number) {
+  return new Intl.NumberFormat(formatLocale(), {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  })
+    .format(count)
+    .toLowerCase();
+}
+
+/** A captioned block inside an open runtime row. */
+function RuntimePart(props: { title: string; children?: JSX.Element }) {
+  return (
+    <View style={{ gap: space[4] }}>
+      <NextText variant="caption" tone="muted">
+        {props.title}
+      </NextText>
+      {props.children}
+    </View>
+  );
+}
+
+/** Who the runtime is signed in as, and how much of its plan is used: each only where it says. */
+function RuntimeAccountParts(props: {
+  runtime: () => AgentRuntimeInfo;
+  machine: MachineView;
+  account: AgentRuntimeAccount;
+}) {
+  const auth = () => props.account.auth;
+  const usage = () => props.account.usage;
+  const command = () => LOGIN_COMMANDS[props.runtime().id];
+  return (
+    <>
+      <If when={auth()}>
+        {(value) => (
+          <RuntimePart title={uiText("runtimeSignInTitle")}>
+            <If
+              when={value().kind === "logged_in"}
+              else={
+                <NextText
+                  variant="caption"
+                  tone={value().kind === "logged_out" ? "red" : "muted"}
+                >
+                  {[
+                    value().kind === "logged_out"
+                      ? uiText("runtimeSignedOut")
+                      : uiText("runtimeAuthUnknown"),
+                    (value() as { detail?: string }).detail,
+                    command()
+                      ? uiText("runtimeHowToSignIn", {
+                          command: command()!,
+                          machine: props.machine.name,
+                        })
+                      : undefined,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                </NextText>
+              }
+            >
+              <NextText variant="caption" tone="muted">
+                {[
+                  uiText("runtimeSignedIn"),
+                  ...(value().kind === "logged_in"
+                    ? [
+                        (value() as { email?: string }).email,
+                        (value() as { plan?: string }).plan,
+                        (value() as { method?: string }).method,
+                      ]
+                    : []),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </NextText>
+            </If>
+          </RuntimePart>
         )}
+      </If>
+      <If when={usage()}>
+        {(value) => (
+          <RuntimePart title={uiText("runtimePlanUsage")}>
+            <If
+              when={value().kind === "available"}
+              else={
+                <NextText variant="caption" tone="muted">
+                  {value().kind === "error"
+                    ? (value() as { detail: string }).detail
+                    : [
+                        uiText(
+                          value().kind === "reauth_required"
+                            ? "runtimeReauthRequired"
+                            : "runtimeUsageUnsupported",
+                        ),
+                        (value() as { reason?: string }).reason,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                </NextText>
+              }
+            >
+              <View style={{ gap: space[4] }}>
+                <If
+                  when={
+                    value().kind === "available" &&
+                    Boolean(
+                      (value() as { plan?: string }).plan ||
+                        (value() as { email?: string }).email ||
+                        (value() as { rateLimited?: boolean }).rateLimited,
+                    )
+                  }
+                >
+                  <NextText variant="caption" tone="muted">
+                    {[
+                      (value() as { plan?: string }).plan,
+                      (value() as { email?: string }).email,
+                      (value() as { rateLimited?: boolean }).rateLimited
+                        ? uiText("runtimeRateLimited")
+                        : undefined,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </NextText>
+                </If>
+                <If when={value().kind === "available"}>
+                  <Each
+                    of={
+                      (
+                        value() as {
+                          windows: {
+                            label: string;
+                            usedRatio: number;
+                            resetsAt?: string;
+                          }[];
+                        }
+                      ).windows
+                    }
+                    key={(window) => window.label}
+                  >
+                    {(window) => (
+                      <NextText variant="caption" tone="muted">
+                        {[
+                          window().label,
+                          uiText("modelQuotaUsed", {
+                            percent: percentText(window().usedRatio * 100),
+                          }),
+                          window().resetsAt
+                            ? uiText("modelQuotaResetsAt", {
+                                time: localTime(window().resetsAt),
+                              })
+                            : undefined,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </NextText>
+                    )}
+                  </Each>
+                </If>
+              </View>
+            </If>
+          </RuntimePart>
+        )}
+      </If>
+    </>
+  );
+}
+
+/** What opens under a runtime's row: its account where it has one, the week's usage, its models. */
+function RuntimeDetailPanel(props: {
+  runtime: () => AgentRuntimeInfo;
+  machine: MachineView;
+  account: () => RuntimeAccount | undefined;
+  weekTokens: () => number | undefined;
+}) {
+  // An external runtime has no account to ask about, and one that is not there has none either.
+  const asksAccount = () =>
+    !props.runtime().id.startsWith("acp.") &&
+    props.runtime().status !== "missing";
+  return (
+    <View
+      style={{
+        gap: space[12],
+        paddingLeft: space[32],
+        paddingRight: space[16],
+        paddingBottom: space[12],
+      }}
+    >
+      <If when={asksAccount()}>
+        <If
+          when={props.account()?.state === "ready"}
+          else={
+            <NextText
+              variant="caption"
+              tone={props.account()?.state === "error" ? "red" : "muted"}
+            >
+              {props.account()?.state === "error"
+                ? (props.account() as { message: string }).message
+                : uiText("modelReadLoading")}
+            </NextText>
+          }
+        >
+          <RuntimeAccountParts
+            runtime={props.runtime}
+            machine={props.machine}
+            account={
+              (props.account() as { account: AgentRuntimeAccount }).account
+            }
+          />
+        </If>
+      </If>
+      <If when={props.weekTokens()}>
+        {(total) => (
+          <RuntimePart title={uiText("runtimeModelUsage")}>
+            <NextText variant="caption" tone="muted">
+              {uiText("runtimeWeekUsage", { usage: compactTokens(total()) })}
+            </NextText>
+          </RuntimePart>
+        )}
+      </If>
+      <RuntimePart title={uiText("runtimeModels")}>
+        <If
+          when={props.runtime().models.length}
+          else={
+            <NextText variant="caption" tone="muted">
+              {uiText("runtimeNoModels")}
+            </NextText>
+          }
+        >
+          <Each of={props.runtime().models} key={(model) => model.id}>
+            {(model) => (
+              <NextText variant="caption" tone="muted">
+                {[
+                  model().name,
+                  model().name === model().id ? undefined : model().id,
+                  model().default ? uiText("runtimeDefaultModel") : undefined,
+                  model().efforts.length
+                    ? uiText("runtimeEfforts", {
+                        levels: model().efforts.join(" / "),
+                      })
+                    : undefined,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </NextText>
+            )}
+          </Each>
+        </If>
+      </RuntimePart>
+    </View>
+  );
+}
+
+/** One machine runtime: its row, and the account, week usage and models that open under it. */
+function NextRuntimeRow(props: {
+  machine: MachineView;
+  runtime: () => AgentRuntimeInfo;
+  divider: boolean;
+  account: () => RuntimeAccount | undefined;
+  loadAccount: (machine: MachineView, runtime: string) => void;
+  weekTokens: () => number | undefined;
+}) {
+  const lang = useLang();
+  const rt = props.runtime;
+  const open = signal(false);
+  // An external runtime and a missing one have no account to ask about.
+  const asksAccount = () =>
+    !rt().id.startsWith("acp.") && rt().status !== "missing";
+  function toggle() {
+    const next = !open();
+    open.set(next);
+    if (next && asksAccount()) props.loadAccount(props.machine, rt().id);
+  }
+  return (
+    <View>
+      <SetRow
+        divider={props.divider}
+        title={rt().label || rt().id}
+        description={[
+          rt().version,
+          rt().detail,
+          rt().models?.length ? `${rt().models.length} models` : undefined,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        descriptionMono
+        accessibilityState={{ expanded: open() }}
+        onPress={() => toggle()}
+        trailing={
+          <View style={{ ...row, gap: space[8] }}>
+            <SetPill
+              label={
+                rt().status === "available"
+                  ? lang() === "zh"
+                    ? "可用"
+                    : "Available"
+                  : rt().status === "unauthenticated"
+                    ? lang() === "zh"
+                      ? "未登录"
+                      : "Sign in"
+                    : rt().status === "missing"
+                      ? lang() === "zh"
+                        ? "未安装"
+                        : "Missing"
+                      : lang() === "zh"
+                        ? "错误"
+                        : "Error"
+              }
+              tone={
+                rt().status === "available"
+                  ? "green"
+                  : rt().status === "unauthenticated"
+                    ? "warning"
+                    : rt().status === "error"
+                      ? "red"
+                      : "muted"
+              }
+            />
+          </View>
+        }
+      />
+      <If when={open()}>
+        <RuntimeDetailPanel
+          runtime={rt}
+          machine={props.machine}
+          account={props.account}
+          weekTokens={props.weekTokens}
+        />
       </If>
     </View>
   );
@@ -850,6 +1355,9 @@ export function RuntimesSection() {
   const text = useText();
   const lang = useLang();
   follow(() => "machines");
+  follow(() => "usage");
+  /** A runtime's account answer, asked once when its row first opens. */
+  const accounts = signal<Record<string, RuntimeAccount>>({});
   const lists = signal<Record<string, AgentRuntimeInfo[] | null>>({});
   const probing = signal<Record<string, boolean>>({});
   const machines = () => acpMachines(host.list<MachineView>("machines"));
@@ -907,6 +1415,42 @@ export function RuntimesSection() {
       });
     }
   });
+
+  const accountKey = (machine: MachineView, runtime: string) =>
+    `${machine.id}\n${runtime}`;
+  /** A built-in runtime's sign-in and plan usage, asked the first time its row opens. */
+  function loadAccount(machine: MachineView, runtime: string) {
+    const key = accountKey(machine, runtime);
+    if (accounts()[key]) return;
+    accounts.update((prev) => ({ ...prev, [key]: { state: "loading" } }));
+    const machineId = machine.kind === "primary" ? undefined : machine.id;
+    void host
+      .call<AgentResults["runtimeAccount"]>(
+        "agents",
+        "runtimeAccount",
+        machineId === undefined ? { runtime } : { runtime, machineId },
+        { timeoutMs: RUNTIMES_TIMEOUT_MS },
+      )
+      .then(
+        (result) =>
+          accounts.update((prev) => ({
+            ...prev,
+            [key]: { state: "ready", account: result.account },
+          })),
+        (error: unknown) =>
+          accounts.update((prev) => ({
+            ...prev,
+            [key]: { state: "error", message: problemText(error) },
+          })),
+      );
+  }
+
+  /** The runtime's week of model usage, from the host's usage section (`claude`, ... by id). */
+  function weekOf(runtimeId: string) {
+    return host
+      .section<readonly ProviderUsage[]>("usage", "providers")
+      ?.find((entry) => entry.provider === runtimeId)?.windows["7d"].total;
+  }
 
   return (
     <View testID="next-settings-runtimes" style={{ gap: space[24] }}>
@@ -976,49 +1520,15 @@ export function RuntimesSection() {
                 >
                   <Each of={items() ?? []} key={(r) => r.id}>
                     {(rt, idx) => (
-                      <SetRow
+                      <NextRuntimeRow
+                        machine={machine()}
+                        runtime={rt}
                         divider={idx() > 0}
-                        title={rt().label || rt().id}
-                        description={[
-                          rt().version,
-                          rt().detail,
-                          rt().models?.length
-                            ? `${rt().models.length} models`
-                            : undefined,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                        descriptionMono
-                        trailing={
-                          <SetPill
-                            label={
-                              rt().status === "available"
-                                ? lang() === "zh"
-                                  ? "可用"
-                                  : "Available"
-                                : rt().status === "unauthenticated"
-                                  ? lang() === "zh"
-                                    ? "未登录"
-                                    : "Sign in"
-                                  : rt().status === "missing"
-                                    ? lang() === "zh"
-                                      ? "未安装"
-                                      : "Missing"
-                                    : lang() === "zh"
-                                      ? "错误"
-                                      : "Error"
-                            }
-                            tone={
-                              rt().status === "available"
-                                ? "green"
-                                : rt().status === "unauthenticated"
-                                  ? "warning"
-                                  : rt().status === "error"
-                                    ? "red"
-                                    : "muted"
-                            }
-                          />
+                        account={() =>
+                          accounts()[accountKey(machine(), rt().id)]
                         }
+                        loadAccount={loadAccount}
+                        weekTokens={() => weekOf(rt().id)}
                       />
                     )}
                   </Each>

@@ -14,7 +14,7 @@ import {
   isExternalRuntime,
   keptLevel,
 } from "@eta/client-contracts";
-import { cleanup, effect, signal, View } from "nsh";
+import { cleanup, effect, signal, untracked, View } from "nsh";
 import { formatLocale, localizedText, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
@@ -52,6 +52,7 @@ import {
   SegControl,
   WinkfoldAvatar,
 } from "../../ui";
+import { NextAgentPluginSetup } from "./agent-plugin-setup";
 import {
   SetButton,
   SetFormField,
@@ -75,7 +76,15 @@ const controlLine = { height: control.md };
 
 type AgentTab = "basic" | "prompt" | "plugins";
 
-export function AgentsSection(props: { onTemplates?: () => void }) {
+export function AgentsSection(props: {
+  onTemplates?: () => void;
+  /** The plugins tab's "browse market"; absent when the shell has no market to open. */
+  onOpenMarket?: () => void;
+  /** The basic tab's "go to model services" for a built-in runtime with nothing to pick. */
+  onOpenModels?: () => void;
+  /** Bumped when the market's "back to new agent" lands: the create form opens on its own. */
+  newAgentIntent?: () => number;
+}) {
   const host = useHost();
   const c = colors();
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
@@ -108,6 +117,7 @@ export function AgentsSection(props: { onTemplates?: () => void }) {
   const modalOpen = signal(false);
   const editingId = signal<string | undefined>(undefined);
   const tab = signal<AgentTab>("basic");
+  const setupPlugin = signal("");
   const name = signal("");
   const runtime = signal<AgentRuntime>("eta");
   const machineId = signal<string>("");
@@ -124,6 +134,16 @@ export function AgentsSection(props: { onTemplates?: () => void }) {
   const installed = signal<AgentRuntimeInfo[] | null | undefined>(undefined);
   const probing = signal(false);
   const probeError = signal<string | undefined>(undefined);
+
+  // The market's "back to new agent" lands here: each bump past the one seen at mount
+  // reopens the create form, the way the classic tree's showSettings("Agents", "new") did.
+  let seenAgentIntent = props.newAgentIntent?.() ?? 0;
+  effect(() => {
+    const intent = props.newAgentIntent?.() ?? 0;
+    if (intent === seenAgentIntent) return;
+    seenAgentIntent = intent;
+    if (intent > 0) untracked(() => openModal());
+  });
 
   effect(() => {
     if (!modalOpen()) return;
@@ -262,6 +282,7 @@ export function AgentsSection(props: { onTemplates?: () => void }) {
 
   function openModal(ag?: AgentView) {
     tab.set("basic");
+    setupPlugin.set("");
     error.set("");
     probeError.set(undefined);
     probing.set(false);
@@ -381,6 +402,22 @@ export function AgentsSection(props: { onTemplates?: () => void }) {
     if (!id) return lang() === "zh" ? "默认机器" : "Default";
     return machines().find((m) => m.id === id)?.name ?? id;
   };
+
+  /** The plugin being set up, by name from the live list. */
+  const setupItem = () =>
+    installedPlugins().find((pl) => pl.name === setupPlugin());
+  /** A listed plugin that is enabled but no longer ready: its row gets a Configure button. */
+  const needsSetup = (name: string) => {
+    const item = installedPlugins().find((pl) => pl.name === name);
+    return Boolean(item && item.enabled && item.state === "needs_config");
+  };
+  function openSetup(name: string) {
+    const item = installedPlugins().find((pl) => pl.name === name);
+    if (item) {
+      tab.set("plugins");
+      setupPlugin.set(item.name);
+    }
+  }
 
   return (
     <View testID="next-settings-agents" style={{ gap: space[20] }}>
@@ -547,9 +584,14 @@ export function AgentsSection(props: { onTemplates?: () => void }) {
                 />
                 <SetButton
                   testID="next-agent-modal-save"
-                  label={uiText("save")}
+                  label={
+                    editingId()
+                      ? uiText("save")
+                      : localizedText("Create", "创建")
+                  }
                   tone="primary"
                   disabled={!canSave()}
+                  busy={busy()}
                   onPress={() => void saveAgent()}
                 />
               </View>
@@ -721,6 +763,34 @@ export function AgentsSection(props: { onTemplates?: () => void }) {
                         </If>
                       }
                     >
+                      <If
+                        when={
+                          runtime() === "eta" &&
+                          configuredModels().length === 0 &&
+                          props.onOpenModels
+                        }
+                      >
+                        <View
+                          role="link"
+                          accessibilityLabel={localizedText(
+                            "Go to model services",
+                            "前往模型服务",
+                          )}
+                          onPress={props.onOpenModels}
+                          style={{ cursor: "pointer", alignSelf: "flex-start" }}
+                        >
+                          <NextText
+                            variant="caption"
+                            tone="mutedInk"
+                            style={{ textDecorationLine: "underline" }}
+                          >
+                            {localizedText(
+                              "Go to model services",
+                              "前往模型服务",
+                            )}
+                          </NextText>
+                        </View>
+                      </If>
                       <If
                         when={configuredModels().length > 0}
                         else={
@@ -930,15 +1000,45 @@ export function AgentsSection(props: { onTemplates?: () => void }) {
             <If when={tab() === "plugins"}>
               <SetFormField
                 label={lang() === "zh" ? "允许使用的插件" : "Allowed Plugins"}
+                trailing={
+                  props.onOpenMarket ? (
+                    <SetButton
+                      testID="next-agent-plugins-market-btn"
+                      label={uiText("browseMarket")}
+                      tone="quiet"
+                      size="sm"
+                      onPress={props.onOpenMarket}
+                    />
+                  ) : undefined
+                }
               >
                 <If
                   when={installedPlugins().length}
                   else={
-                    <NextText variant="small" tone="muted">
-                      {lang() === "zh"
-                        ? "当前暂无已安装插件"
-                        : "No installed plugins yet"}
-                    </NextText>
+                    <View style={{ gap: space[8] }}>
+                      <NextText variant="small" tone="muted">
+                        {lang() === "zh"
+                          ? "当前暂无已安装插件"
+                          : "No installed plugins yet"}
+                      </NextText>
+                      <If when={props.onOpenMarket}>
+                        <View
+                          testID="next-agent-plugins-market-empty"
+                          role="link"
+                          accessibilityLabel={uiText("browseMarket")}
+                          onPress={props.onOpenMarket}
+                          style={{ cursor: "pointer", alignSelf: "flex-start" }}
+                        >
+                          <NextText
+                            variant="small"
+                            tone="mutedInk"
+                            style={{ textDecorationLine: "underline" }}
+                          >
+                            {uiText("browseMarket")}
+                          </NextText>
+                        </View>
+                      </If>
+                    </View>
                   }
                 >
                   <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
@@ -946,32 +1046,50 @@ export function AgentsSection(props: { onTemplates?: () => void }) {
                       {(pl) => {
                         const active = () =>
                           selectedPlugins().includes(pl().name);
+                        const needs = () => needsSetup(pl().name);
                         return (
                           <View
-                            role="button"
-                            accessibilityLabel={pl().name}
-                            accessibilityState={{ selected: active() }}
-                            onPress={() => togglePlugin(pl().name)}
-                            focusVisibleStyle={focusRing(c())}
                             style={{
-                              paddingVertical: space[4],
-                              paddingHorizontal: space[12],
-                              borderRadius: radius.md,
-                              borderWidth: border.hair,
-                              borderColor: active() ? c().button : c().border,
-                              backgroundColor: active()
-                                ? c().button
-                                : nextElevation(c()).recessed,
-                              cursor: "pointer",
+                              ...row,
+                              gap: space[4],
+                              alignItems: "center",
                             }}
                           >
-                            <NextText
-                              variant="small"
-                              tone={active() ? "buttonInk" : "ink"}
-                              weight={weight.medium}
+                            <View
+                              role="button"
+                              accessibilityLabel={pl().name}
+                              accessibilityState={{ selected: active() }}
+                              onPress={() => togglePlugin(pl().name)}
+                              focusVisibleStyle={focusRing(c())}
+                              style={{
+                                paddingVertical: space[4],
+                                paddingHorizontal: space[12],
+                                borderRadius: radius.md,
+                                borderWidth: border.hair,
+                                borderColor: active() ? c().button : c().border,
+                                backgroundColor: active()
+                                  ? c().button
+                                  : nextElevation(c()).recessed,
+                                cursor: "pointer",
+                              }}
                             >
-                              {pl().name}
-                            </NextText>
+                              <NextText
+                                variant="small"
+                                tone={active() ? "buttonInk" : "ink"}
+                                weight={weight.medium}
+                              >
+                                {pl().name}
+                              </NextText>
+                            </View>
+                            <If when={needs()}>
+                              <SetButton
+                                testID={`next-agent-plugin-configure:${pl().name}`}
+                                label={uiText("configure")}
+                                tone="quiet"
+                                size="sm"
+                                onPress={() => openSetup(pl().name)}
+                              />
+                            </If>
                           </View>
                         );
                       }}
@@ -979,6 +1097,14 @@ export function AgentsSection(props: { onTemplates?: () => void }) {
                   </View>
                 </If>
               </SetFormField>
+              <If when={setupItem()}>
+                {(item) => (
+                  <NextAgentPluginSetup
+                    item={item()}
+                    onClose={() => setupPlugin.set("")}
+                  />
+                )}
+              </If>
             </If>
 
             <If when={error()}>
