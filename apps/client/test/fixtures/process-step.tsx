@@ -1,7 +1,11 @@
-import type { RunBlock } from "@eta/client-contracts";
+import type { LogBlock, RunBlock } from "@eta/client-contracts";
 import { mount, View } from "nsh";
-import { palette, Palette } from "../../src/components";
+import { Markdown, palette, Palette } from "../../src/components";
+import { NextTranscriptBlocks } from "../../src/next/pages/chat/process-modal";
+import { NextProcessStep } from "../../src/next/pages/chat/process-step";
+import { NextMarkdown } from "../../src/next/ui";
 import { ProcessStep } from "../../src/pages/chat/process-step";
+import { ProcessDetails } from "../../src/services/process-detail";
 
 const steps: RunBlock[] = [
   {
@@ -24,7 +28,44 @@ const steps: RunBlock[] = [
     id: "s3",
     name: "Bash",
     input: { command: "ls -la" },
+    output: "total 0",
     status: "completed",
+  },
+  {
+    type: "thinking",
+    id: "s4",
+    text: "Thinking process line",
+  },
+  {
+    type: "text",
+    id: "s5",
+    text: "Intermediate note prose",
+  },
+  {
+    type: "steer",
+    id: "s6",
+  },
+];
+
+const logEntries: LogBlock[] = [
+  {
+    type: "tool",
+    id: "l1",
+    name: "Bash",
+    input: { command: "pwd" },
+    output: "/workspace",
+    status: "completed",
+  },
+  {
+    type: "thinking",
+    id: "l2",
+    text: "Modal thinking text",
+  },
+  {
+    type: "summary",
+    id: "l3",
+    kind: "compaction",
+    text: "Modal summary prose",
   },
 ];
 
@@ -32,11 +73,36 @@ function Fixture() {
   const c = () => palette("light");
   return (
     <Palette.Provider value={c}>
-      <View style={{ flex: 1, backgroundColor: c().canvas }}>
-        {steps.map((step) => (
-          <ProcessStep value={step} />
-        ))}
-      </View>
+      <ProcessDetails.Provider
+        value={{ detail: () => "detailed", set: () => {} }}
+      >
+        <View style={{ flex: 1, backgroundColor: c().canvas }}>
+          <View testID="legacy-process-box">
+            {steps.map((step) => (
+              <ProcessStep value={step} />
+            ))}
+          </View>
+          <View testID="next-process-box">
+            {steps.map((step) => (
+              <NextProcessStep value={step} />
+            ))}
+          </View>
+          <NextTranscriptBlocks
+            testID="next-transcript-box"
+            blocks={logEntries}
+            showLabels
+            defaultToolOpen
+            isStepOpen={() => true}
+            onToggleStep={() => {}}
+          />
+          <View testID="outside-legacy-prose">
+            <Markdown value="Outside legacy prose" />
+          </View>
+          <View testID="outside-next-prose">
+            <NextMarkdown text={{ text: "Outside next prose" }} />
+          </View>
+        </View>
+      </ProcessDetails.Provider>
     </Palette.Provider>
   );
 }

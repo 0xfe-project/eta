@@ -64,7 +64,7 @@ export function BackgroundTasks(props: {
           borderColor: c().border,
         }}
       >
-        <Label variant="caption" tone="muted">
+        <Label variant="caption" tone="muted" mono>
           {uiText("backgroundWork", { count: tasks().length })}
         </Label>
         <Each of={tasks()} key={(task) => task.id}>
@@ -77,10 +77,10 @@ export function BackgroundTasks(props: {
               }}
             >
               <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                <Label variant="small" lines={1}>
+                <Label variant="small" mono lines={1}>
                   {task().name}
                 </Label>
-                <Label variant="caption" tone="muted" lines={1}>
+                <Label variant="caption" tone="muted" mono lines={1}>
                   {[
                     uiText(BG_TASK_STATUS_KEYS[task().status]),
                     formatBackgroundElapsed(now() - task().startedAt),

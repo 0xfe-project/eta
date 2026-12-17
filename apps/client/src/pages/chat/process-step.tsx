@@ -101,7 +101,7 @@ export function ProcessStep(props: { value: RunBlock }) {
               alignItems: "center",
             }}
           >
-            <Label variant="caption" tone="faint">
+            <Label variant="caption" tone="faint" mono>
               {uiText("insertReceived")}
             </Label>
           </View>
@@ -125,7 +125,7 @@ export function ProcessStep(props: { value: RunBlock }) {
                 : {}),
             }}
           >
-            <Label variant="small" lines={1} style={{ flex: 1 }}>
+            <Label variant="small" mono lines={1} style={{ flex: 1 }}>
               {title()}
             </Label>
             <If
@@ -215,7 +215,7 @@ function TextStep(props: {
         }}
       >
         <Icon name={open() ? "down" : "right"} size={icon.sm} tone="faint" />
-        <Caption text={label()} style={{ color: c().faint }} />
+        <Caption mono text={label()} style={{ color: c().faint }} />
       </View>
       <If when={open()}>
         <View
@@ -229,13 +229,14 @@ function TextStep(props: {
           <If
             when={props.kind === "note"}
             else={
-              <Label variant="small" tone="muted">
+              <Label variant="small" tone="muted" mono>
                 {props.text}
               </Label>
             }
           >
             <Markdown
               value={props.text}
+              mono
               dense
               heading={{
                 variant: "small",

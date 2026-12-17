@@ -119,6 +119,7 @@ export function NextTaskLiveRunStrip(props: {
                   variant="caption"
                   tone="ink"
                   weight={weight.strong}
+                  mono
                   lines={1}
                   style={{ flexShrink: 1, minWidth: 0 }}
                 >
@@ -162,6 +163,7 @@ export function NextTaskLiveRunStrip(props: {
                     variant="caption"
                     tone="mutedInk"
                     weight={props.compact ? weight.medium : weight.regular}
+                    mono
                   >
                     {uiText("executionLog")}
                   </NextText>
@@ -188,7 +190,12 @@ export function NextTaskLiveRunStrip(props: {
                   }}
                 >
                   <KubaiIcon name="stop" sm tone="red" />
-                  <NextText variant="caption" tone="red" weight={weight.medium}>
+                  <NextText
+                    variant="caption"
+                    tone="red"
+                    weight={weight.medium}
+                    mono
+                  >
                     {text("nextStop")}
                   </NextText>
                 </View>
@@ -295,7 +302,7 @@ export function NextTaskBackgroundList(props: { task: BoardTaskDetail }) {
           ...nextElevation(c()).surfaceStyle,
         }}
       >
-        <NextText variant="caption" tone="muted" weight={weight.medium}>
+        <NextText variant="caption" tone="muted" weight={weight.medium} mono>
           {uiText("backgroundWork", { count: backgroundTasks().length })}
         </NextText>
         <Each of={backgroundTasks()} key={(bg) => bg.id}>
@@ -305,10 +312,10 @@ export function NextTaskBackgroundList(props: { task: BoardTaskDetail }) {
               style={{ ...row, gap: space[8] }}
             >
               <View style={{ flex: 1, minWidth: 0, gap: space[1] }}>
-                <NextText variant="small" lines={1}>
+                <NextText variant="small" mono lines={1}>
                   {bg().name}
                 </NextText>
-                <NextText variant="caption" tone="muted" lines={1}>
+                <NextText variant="caption" tone="muted" mono lines={1}>
                   {[
                     uiText(BG_TASK_STATUS_KEYS[bg().status]),
                     formatBackgroundElapsed(bgNow() - bg().startedAt),
@@ -340,7 +347,12 @@ export function NextTaskBackgroundList(props: { task: BoardTaskDetail }) {
                     cursor: stoppingBg()[bg().id] ? "default" : "pointer",
                   }}
                 >
-                  <NextText variant="caption" tone="red" weight={weight.medium}>
+                  <NextText
+                    variant="caption"
+                    tone="red"
+                    weight={weight.medium}
+                    mono
+                  >
                     {uiText(
                       stoppingBg()[bg().id] ? "stopping" : "stopBackgroundTask",
                     )}

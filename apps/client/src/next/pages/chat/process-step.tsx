@@ -97,7 +97,7 @@ export function NextProcessStep(props: { value: RunBlock }) {
               alignItems: "center",
             }}
           >
-            <NextText variant="caption" tone="faint">
+            <NextText variant="caption" tone="faint" mono>
               {uiText("insertReceived")}
             </NextText>
           </View>
@@ -133,7 +133,7 @@ export function NextProcessStep(props: { value: RunBlock }) {
                 : {}),
             }}
           >
-            <NextText variant="small" lines={1} style={{ flex: 1 }}>
+            <NextText variant="small" mono lines={1} style={{ flex: 1 }}>
               {title()}
             </NextText>
             <If
@@ -236,7 +236,7 @@ function TextStep(props: {
         }}
       >
         <KubaiIcon name={open() ? "down" : "right"} sm />
-        <NextText variant="caption" tone="faint">
+        <NextText variant="caption" tone="faint" mono>
           {label()}
         </NextText>
       </View>
@@ -251,13 +251,14 @@ function TextStep(props: {
           <If
             when={props.kind === "note"}
             else={
-              <NextText variant="small" tone="mutedInk">
+              <NextText variant="small" tone="mutedInk" mono>
                 {props.text}
               </NextText>
             }
           >
             <NextMarkdown
               variant="small"
+              mono
               streaming
               text={{ text: props.text }}
             />

@@ -89,12 +89,14 @@ export function Icon(props: {
 export function Caption(props: {
   text: string;
   tone?: keyof typeof light;
+  mono?: boolean;
   style?: TextStyle;
 }) {
   return (
     <Label
       variant="caption"
       tone={props.tone ?? "muted"}
+      mono={props.mono}
       tracking="caps"
       style={{ textTransform: "uppercase", ...props.style }}
     >
