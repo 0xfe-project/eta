@@ -157,6 +157,8 @@ export interface CaptainAgentProposal {
   runtime: AgentRuntime;
   /** The id of the machine it runs on; null follows the project (`"eta"` only). */
   machineId?: string | null;
+  /** Thinking level for the agent, or null/undefined for the model's default. */
+  thinkingLevel?: ThinkingLevel | null;
   plugins: string[];
 }
 

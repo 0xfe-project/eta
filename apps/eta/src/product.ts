@@ -1504,6 +1504,19 @@ export function createProduct(options: {
         `[eta] could not count earlier task runs on the Usage page: ${String(error)}`,
       ),
     );
+  const machineRuntimes = async (machineId: string, fresh: boolean) => {
+    const link = hub.link(machineId);
+    if (link === undefined)
+      throw new Error(
+        `${machines.get(machineId)?.name ?? machineId} is not online`,
+      );
+    const { runtimes } = await link.daemon(
+      "runtimes",
+      { fresh },
+      { timeoutMs: 60_000 },
+    );
+    return runtimes;
+  };
   const captain = new CaptainService({
     dataDir,
     db,
@@ -1545,6 +1558,8 @@ export function createProduct(options: {
       const found = models.getModel(provider, modelId);
       return found === undefined ? undefined : thinkingLevelsFor(found);
     },
+    runtimes: options.runtimes,
+    machineRuntimes,
   });
   made.captain = captain;
   made.engine = engine;
@@ -1907,6 +1922,9 @@ export function createProduct(options: {
         attachments,
         memory: captainMemory,
         server: () => running,
+        machines,
+        runtimes: options.runtimes,
+        machineRuntimes,
         router,
         answerInbox: answerCaptainInbox,
         dataDir,
@@ -2314,19 +2332,7 @@ export function createProduct(options: {
               const found = server.models.getModel(provider, modelId);
               return found === undefined ? undefined : thinkingLevelsFor(found);
             },
-            machineRuntimes: async (machineId, fresh) => {
-              const link = hub.link(machineId);
-              if (link === undefined)
-                throw new Error(
-                  `${machines.get(machineId)?.name ?? machineId} is not online`,
-                );
-              const { runtimes } = await link.daemon(
-                "runtimes",
-                { fresh },
-                { timeoutMs: 60_000 },
-              );
-              return runtimes;
-            },
+            machineRuntimes,
             runtimeAccount: options.runtimeAccount,
             machineRuntimeAccount: async (machineId, runtime) => {
               const link = hub.link(machineId);

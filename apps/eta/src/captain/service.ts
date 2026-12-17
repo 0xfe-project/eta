@@ -1,4 +1,6 @@
 import type {
+  AgentRuntime,
+  AgentRuntimeInfo,
   BoardTaskDetail,
   BoardTaskView,
   CaptainAssignmentView,
@@ -11,6 +13,7 @@ import type {
   CaptainSettingsView,
   CaptainSettingView,
   InteractionView,
+  ModelThinking,
   TaskWorkspaceMode,
   ThinkingLevel,
 } from "@eta/client-contracts";
@@ -41,6 +44,7 @@ import type { CaptainAudit } from "./audit";
 import type { CaptainMemory } from "./memory";
 import type { AgentProposalDeps } from "./propose-agent";
 import type { CaptainReviewRecord, CaptainStore } from "./store";
+import { agentThinking } from "@eta/client-contracts";
 import { DEFAULT_SYSTEM_PROMPT } from "@eta/harness";
 import { checkExternalPersona } from "../agents/bounds";
 import { createCaptainIdentity } from "../agents/create";
@@ -134,6 +138,10 @@ export interface CaptainServiceDeps {
    * target uses.
    */
   modelLevels?: ((model: string) => ThinkingLevel[] | undefined) | undefined;
+  runtimes?: ((fresh: boolean) => Promise<AgentRuntimeInfo[]>) | undefined;
+  machineRuntimes?:
+    | ((machineId: string, fresh: boolean) => Promise<AgentRuntimeInfo[]>)
+    | undefined;
 }
 
 /**
@@ -227,6 +235,8 @@ export class CaptainService {
   #agentDeps(): AgentProposalDeps {
     return {
       ...this.#deps,
+      thinkingOf: (runtime, model, machineId) =>
+        this.#thinkingOf(runtime, model, machineId),
       capturePrompt: (input) =>
         this.#deps.store.appendPromptVersion({
           subjectId: input.agentId,
@@ -235,6 +245,30 @@ export class CaptainService {
           actorAgentId: input.actorAgentId,
         }),
     };
+  }
+
+  async #thinkingOf(
+    runtime: AgentRuntime,
+    model: string | null,
+    machineId: string | null,
+  ): Promise<ModelThinking> {
+    if (runtime === "eta")
+      return modelThinkingFromLevels(
+        model === null ? undefined : this.#deps.modelLevels?.(model),
+      );
+    const machine =
+      machineId === null ? undefined : this.#deps.machines.get(machineId);
+    try {
+      const runtimes =
+        machine === undefined || machine.kind === "primary"
+          ? await this.#deps.runtimes?.(false)
+          : machine.status === "online"
+            ? await this.#deps.machineRuntimes?.(machine.id, false)
+            : undefined;
+      return agentThinking(runtime, model, { runtimes });
+    } catch {
+      return agentThinking(runtime, model, {});
+    }
   }
 
   /** The routines, as Captain proposes and changes them. */
