@@ -1,4 +1,6 @@
 import type {
+  AgentRuntime,
+  AgentRuntimeInfo,
   BoardTaskDetail,
   CaptainPromptKind,
   InboxResponse,
@@ -14,6 +16,7 @@ import type { ConversationStore } from "../conversations/store";
 import type { Timeline } from "../conversations/timeline";
 import type { Inbox } from "../inbox/inbox";
 import type { RemoteSessionsRouter } from "../machines/remote-sessions";
+import type { MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { TaskBoard } from "../tasks/board";
 import type { TaskRecord, TaskStore } from "../tasks/store";
@@ -23,10 +26,12 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AGENT_RUNTIMES,
+  etaModelThinking,
   isAgentRuntime,
   keyMissing,
   LLM_PROVIDER_ID,
   providerLabel,
+  runtimeModelThinking,
   TASK_STATUSES,
   TASK_WORKSPACE_MODES,
 } from "@eta/client-contracts";
@@ -60,6 +65,11 @@ export interface CaptainToolDeps {
   attachments: AttachmentStore;
   memory: CaptainMemory;
   server: () => AssembledServer | undefined;
+  machines?: MachineStore | undefined;
+  runtimes?: ((fresh: boolean) => Promise<AgentRuntimeInfo[]>) | undefined;
+  machineRuntimes?:
+    | ((machineId: string, fresh: boolean) => Promise<AgentRuntimeInfo[]>)
+    | undefined;
   router: RemoteSessionsRouter;
   answerInbox: (
     interactionId: string,
@@ -566,11 +576,36 @@ export function captainSessionTools(
     const listModels = defineTool({
       name: "list_models",
       description:
-        "List every configured provider model and gateway subscription model (llm:<id>) with its id (provider:modelId), name, providerName, and availability. Call this before ask_user when offering model choices for propose_agent.",
-      parameters: Type.Object({}),
-      execute() {
+        "List available models with id (provider:modelId or runtime:modelId), name, providerName, availability, and thinking capabilities (reasoning, thinkingLevels). Defaults to eta models; pass runtime (and optional machineId) to list models and supported thinkingLevels for an external runtime on a machine. Call this before ask_user when offering model or thinkingLevel choices for propose_agent.",
+      parameters: Type.Object({
+        runtime: Type.Optional(
+          Type.String({
+            description: `Runtime to list models for (defaults to "eta"). One of ${AGENT_RUNTIMES.join(", ")}, or acp.<id>.`,
+          }),
+        ),
+        machineId: Type.Optional(
+          Type.String({
+            description:
+              "Machine id to query external runtime models on (defaults to the primary machine).",
+          }),
+        ),
+      }),
+      async execute(args) {
         try {
-          return text(json(availableModels(deps.server())));
+          const runtime = args.runtime?.trim() || "eta";
+          if (!isAgentRuntime(runtime))
+            return toolError(`unknown runtime: ${runtime}`);
+          if (runtime === "eta")
+            return text(json(availableModels(deps.server())));
+          return text(
+            json(
+              await availableRuntimeModels(
+                deps,
+                runtime as Exclude<AgentRuntime, "eta">,
+                args.machineId?.trim(),
+              ),
+            ),
+          );
         } catch (error) {
           return toolError(
             error instanceof Error ? error.message : String(error),
@@ -636,11 +671,17 @@ export function captainSessionTools(
               "Machine id to pin this agent to (required for any non-eta runtime; omit for eta to follow the project).",
           }),
         ),
+        thinkingLevel: Type.Optional(
+          Type.String({
+            description:
+              "Optional thinking level from the chosen model's thinkingLevels in list_models (omit for the model's default).",
+          }),
+        ),
         plugins: Type.Optional(Type.Array(Type.String())),
       }),
       execute: async (args) => {
         try {
-          const { runtime, machineId, ...rest } = args;
+          const { runtime, machineId, thinkingLevel, ...rest } = args;
           if (runtime !== undefined && !isAgentRuntime(runtime))
             throw new Error(`unknown runtime: ${runtime}`);
           const { operation } = await deps.service.proposals.propose(
@@ -649,6 +690,9 @@ export function captainSessionTools(
               ...rest,
               ...(runtime === undefined ? {} : { runtime }),
               ...(machineId === undefined ? {} : { machineId }),
+              ...(thinkingLevel === undefined
+                ? {}
+                : { thinkingLevel: thinkingLevel as never }),
             },
             await proposalOrigin(),
           );
@@ -1756,13 +1800,18 @@ export function availableModels(server: AssembledServer | undefined) {
   const configured = (providers?.providers ?? []).flatMap((provider) => {
     const providerName = providerLabel(provider);
     const missing = keyMissing(provider);
-    return provider.models.map((model) => ({
-      id: `${provider.id}:${model.id}`,
-      provider: provider.id,
-      providerName,
-      name: model.name ?? model.id,
-      available: !missing,
-    }));
+    return provider.models.map((model) => {
+      const thinking = etaModelThinking(model);
+      return {
+        id: `${provider.id}:${model.id}`,
+        provider: provider.id,
+        providerName,
+        name: model.name ?? model.id,
+        available: !missing,
+        reasoning: thinking.levels.some((level) => level !== "off"),
+        thinkingLevels: [...thinking.levels],
+      };
+    });
   });
   const llmSections = server.wire.snapshot("llm")?.sections;
   const accounts = llmSections?.accounts as LlmAccounts | undefined;
@@ -1771,18 +1820,67 @@ export function availableModels(server: AssembledServer | undefined) {
       [],
   );
   const llmModels = ((llmSections?.models as LlmModel[] | undefined) ?? []).map(
-    (model) => ({
-      id: `${LLM_PROVIDER_ID}:${model.id}`,
-      provider: LLM_PROVIDER_ID,
-      providerName: connectorNames.get(model.connector) ?? model.connector,
-      name: model.name,
-      available: model.available,
-      ...(model.reason === undefined
-        ? {}
-        : { unavailableReason: model.reason.code }),
-    }),
+    (model) => {
+      const thinking = etaModelThinking(model);
+      return {
+        id: `${LLM_PROVIDER_ID}:${model.id}`,
+        provider: LLM_PROVIDER_ID,
+        providerName: connectorNames.get(model.connector) ?? model.connector,
+        name: model.name,
+        available: model.available,
+        reasoning: thinking.levels.some((level) => level !== "off"),
+        thinkingLevels: [...thinking.levels],
+        ...(model.reason === undefined
+          ? {}
+          : { unavailableReason: model.reason.code }),
+      };
+    },
   );
   return [...configured, ...llmModels];
+}
+
+export async function availableRuntimeModels(
+  deps: Pick<CaptainToolDeps, "machines" | "runtimes" | "machineRuntimes">,
+  runtime: Exclude<AgentRuntime, "eta">,
+  machineId?: string,
+) {
+  const machine =
+    machineId === undefined || machineId === ""
+      ? undefined
+      : deps.machines?.get(machineId);
+  if (machineId !== undefined && machineId !== "" && machine === undefined)
+    throw new Error(`no such machine: ${machineId}`);
+  if (
+    machine !== undefined &&
+    machine.kind !== "primary" &&
+    machine.status !== "online"
+  )
+    throw new Error(`${machine.name} is ${machine.status}`);
+  const runtimes =
+    machine === undefined || machine.kind === "primary"
+      ? await deps.runtimes?.(false)
+      : await deps.machineRuntimes?.(machine.id, false);
+  const info = runtimes?.find((entry) => entry.id === runtime);
+  if (info === undefined)
+    throw new Error(`runtime ${runtime} is not available on this machine`);
+  if (info.status !== "available")
+    throw new Error(
+      `runtime ${runtime} is ${info.status}${info.detail ? `: ${info.detail}` : ""}`,
+    );
+  return info.models.map((model) => {
+    const thinking = runtimeModelThinking(model);
+    return {
+      id: `${runtime}:${model.id}`,
+      provider: runtime,
+      providerName: info.label,
+      name: model.name,
+      available: true,
+      default: model.default,
+      reasoning: thinking.levels.some((level) => level !== "off"),
+      thinkingLevels: [...thinking.levels],
+      ...(thinking.basis === "unknown" ? { thinkingUnknown: true } : {}),
+    };
+  });
 }
 
 function assignmentText(result: {

@@ -10,17 +10,20 @@ import type {
   AgentRuntime,
   CaptainAgentProposal,
   CaptainAgentResult,
+  ModelThinking,
+  ThinkingLevel,
 } from "@eta/client-contracts";
 import type { PersonaCard } from "@eta/core";
 import type { AgentCreateDeps } from "../agents/create";
 import type { ProposalKind, ProposalOrigin } from "./proposals";
-import { isExternalRuntime } from "@eta/client-contracts";
+import { isExternalRuntime, isThinkingLevel } from "@eta/client-contracts";
 import { describeCard, discoverPersonas } from "@eta/server";
 import {
   checkExternalMachineRequired,
   checkExternalPersona,
 } from "../agents/bounds";
 import { checkNewAgent, createAgent } from "../agents/create";
+import { refuseLevel, thinkingLevelField } from "../agents/thinking";
 
 /** What Captain asks for when it proposes an agent. */
 export interface AgentProposalInput {
@@ -34,6 +37,8 @@ export interface AgentProposalInput {
   runtime?: AgentRuntime | undefined;
   /** The id of the machine to run on; required for external runtimes, optional (`null`) for `eta`. */
   machineId?: string | null | undefined;
+  /** Thinking level for the agent, or null/undefined for the model's default. */
+  thinkingLevel?: ThinkingLevel | null | undefined;
   plugins?: readonly string[] | undefined;
 }
 
@@ -47,6 +52,13 @@ export interface AgentProposalDeps extends AgentCreateDeps {
    */
   home: string;
   warn: (message: string) => void;
+  thinkingOf?:
+    | ((
+        runtime: AgentRuntime,
+        model: string | null,
+        machineId: string | null,
+      ) => Promise<ModelThinking>)
+    | undefined;
 }
 
 /**
@@ -116,6 +128,33 @@ export function agentProposals(
         persona: external ? "" : rawPersona,
         plugins,
       });
+      const rawLevel = input.thinkingLevel as string | null | undefined;
+      if (
+        rawLevel !== undefined &&
+        rawLevel !== null &&
+        rawLevel !== "" &&
+        !isThinkingLevel(rawLevel) &&
+        deps.thinkingOf !== undefined
+      ) {
+        const thinking = await deps.thinkingOf(runtime, model, machineId);
+        throw new Error(
+          thinking.levels.length === 0
+            ? `${model} takes no thinking level: leave it on the model's default`
+            : `unknown thinking level ${rawLevel}; ${model} takes ${thinking.levels.join(", ")}`,
+        );
+      }
+      const thinkingLevel = thinkingLevelField(rawLevel);
+      if (
+        thinkingLevel !== undefined &&
+        thinkingLevel !== null &&
+        deps.thinkingOf !== undefined
+      ) {
+        refuseLevel(
+          thinkingLevel,
+          model,
+          await deps.thinkingOf(runtime, model, machineId),
+        );
+      }
       let persona = "";
       if (!external) {
         const card = (await personaCards(deps)).get(rawPersona);
@@ -131,6 +170,7 @@ export function agentProposals(
         model,
         runtime,
         machineId,
+        ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
         plugins,
       };
     },
@@ -145,6 +185,9 @@ export function agentProposals(
           runtime: proposal.runtime,
           model: proposal.model,
           machineId: proposal.machineId ?? null,
+          ...(proposal.thinkingLevel === undefined
+            ? {}
+            : { thinkingLevel: proposal.thinkingLevel }),
           plugins: proposal.plugins,
         },
         operation.actorAgentId,

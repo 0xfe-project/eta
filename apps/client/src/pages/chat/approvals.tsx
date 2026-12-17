@@ -629,6 +629,12 @@ function proposalFields(
               string,
             ][])),
         ["proposalModel", text("model")],
+        ...(text("thinkingLevel")
+          ? ([["proposalThinkingLevel", text("thinkingLevel")]] satisfies [
+              Parameters<typeof uiText>[0],
+              string,
+            ][])
+          : []),
         ["proposalRuntime", text("runtime")],
       ];
     case "create_routine": {

@@ -520,6 +520,7 @@ export const chatMessages = {
   proposalPurpose: ["Purpose", "用途"],
   proposalPersona: ["Persona", "人设"],
   proposalModel: ["Model", "模型"],
+  proposalThinkingLevel: ["Thinking level", "思考档"],
   proposalRuntime: ["Runtime", "运行时"],
   proposalWhen: ["When", "时间"],
   proposalSchedule: ["Schedule", "计划"],
