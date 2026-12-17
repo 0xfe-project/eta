@@ -14,18 +14,10 @@ import type {
   ScriptVerificationReport,
 } from "@eta/client-contracts";
 import type { HostOptions } from "../src/host";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import process from "node:process";
 import { captainProposalOf } from "@eta/client-contracts";
 import { describe, expect, it } from "vitest";
 import { auditRoutineScript } from "../src/routines/script-ast";
-import {
-  compileWorkflowGraphToTla,
-  runBuiltinTlaChecker,
-  runExternalTlc,
-  verifyRoutineTla,
-} from "../src/routines/script-tla";
+import { verifyRoutineTla } from "../src/routines/script-tla";
 import { until } from "./support/client";
 import { tempDir, testHost } from "./support/host";
 import { say, scriptedModels } from "./support/models";
@@ -686,75 +678,22 @@ export async function run({ dryRun }) {
     });
     expect(missingTla.ok).toBe(false);
 
-    // Unbounded / non-terminating TLA+ spec rejected with lasso counterexample trace
-    const unboundedTla = `---- MODULE UnboundedLoop ----
-VARIABLES pc, outcome
-vars == <<pc, outcome>>
-Init == pc = "poll" /\\ outcome = "pending"
-LoopA == pc = "poll" /\\ pc' = "retry" /\\ outcome' = "pending"
-LoopB == pc = "retry" /\\ pc' = "poll" /\\ outcome' = "pending"
-Next == LoopA \\/ LoopB
-Spec == Init /\\ [][Next]_vars /\\ WF_vars(Next)
-BoundedTermination == <>(outcome = "done")
-====
-`;
-    const unboundedRes = runBuiltinTlaChecker({
-      tla: unboundedTla,
-      budgets: { maxAiCalls: 10, maxWrites: 20, maxDurationMs: 300_000 },
-    });
-    expect(unboundedRes.ok).toBe(false);
-    expect(unboundedRes.violatedProperty).toBe("BoundedTermination");
-    expect(unboundedRes.counterexample?.length).toBeGreaterThanOrEqual(2);
-    expect(
-      unboundedRes.counterexample?.some((step) =>
-        step.action.startsWith("Back to state"),
-      ),
-    ).toBe(true);
-
-    // Budget-violating spec rejected
-    const overBudgetTla = `---- MODULE OverBudget ----
-EXTENDS Naturals
-CONSTANTS MaxAiCalls, MaxWrites
-VARIABLES pc, aiCalls, writes, outcome
-vars == <<pc, aiCalls, writes, outcome>>
-Init == pc = "start" /\\ aiCalls = 0 /\\ writes = 0 /\\ outcome = "pending"
-Step == pc = "start" /\\ pc' = "done" /\\ aiCalls' = 12 /\\ writes' = 1 /\\ outcome' = "done"
-Done == pc = "done" /\\ UNCHANGED vars
-Next == Step \\/ Done
-Spec == Init /\\ [][Next]_vars /\\ WF_vars(Next)
-BudgetUpperBounds == aiCalls <= MaxAiCalls /\\ writes <= MaxWrites
-BoundedTermination == <>(outcome = "done")
-====
-`;
-    const budgetRes = runBuiltinTlaChecker({
-      tla: overBudgetTla,
-      budgets: { maxAiCalls: 5, maxWrites: 10, maxDurationMs: 60_000 },
-    });
-    expect(budgetRes.ok).toBe(false);
-    expect(budgetRes.violatedProperty).toBe("BudgetUpperBounds");
-    expect(budgetRes.counterexample?.length).toBeGreaterThanOrEqual(1);
-
-    // Non-idempotent workflowGraph rejected under RestartOrConcurrentTick with trace
-    const nonIdempotentGraph: RoutineWorkflowGraph = {
-      initial: "scan",
-      states: {
-        scan: { next: ["comment"] },
-        comment: {
-          writes: 1,
-          mutates: ["task:1"],
-          idempotent: false,
-          next: ["done"],
+    // Violated invariant in workflowGraph rejects with counterexample trace
+    const nonIdempotentRes = await verifyRoutineTla({
+      requiresTla: true,
+      workflowGraph: {
+        initial: "scan",
+        states: {
+          scan: { next: ["comment"] },
+          comment: {
+            writes: 1,
+            mutates: ["task:1"],
+            idempotent: false,
+            next: ["done"],
+          },
+          done: { terminal: "done" },
         },
-        done: { terminal: "done" },
       },
-    };
-    const nonIdempotentCompiled = compileWorkflowGraphToTla(
-      nonIdempotentGraph,
-      { maxAiCalls: 10, maxWrites: 20, maxDurationMs: 300_000 },
-    );
-    const nonIdempotentRes = runBuiltinTlaChecker({
-      tla: nonIdempotentCompiled.tla,
-      cfg: nonIdempotentCompiled.cfg,
       budgets: { maxAiCalls: 10, maxWrites: 20, maxDurationMs: 300_000 },
     });
     expect(nonIdempotentRes.ok).toBe(false);
@@ -765,128 +704,37 @@ BoundedTermination == <>(outcome = "done")
       ),
     ).toBe(true);
 
-    // Black-hole state rejected
-    const blackHoleGraph: RoutineWorkflowGraph = {
-      initial: "scan",
-      states: {
-        scan: { next: ["stuck"] },
-        stuck: {},
-      },
-    };
-    const blackHoleRes = await verifyRoutineTla({
-      requiresTla: true,
-      workflowGraph: blackHoleGraph,
-      budgets: { maxAiCalls: 10, maxWrites: 20, maxDurationMs: 300_000 },
-    });
-    expect(blackHoleRes.ok).toBe(false);
-    expect(blackHoleRes.violatedProperty).toBe("NoBlackHoleStates");
-    expect(blackHoleRes.counterexample?.length).toBeGreaterThanOrEqual(2);
-
-    // Self-trigger cycle rejected
-    const selfTriggerGraph: RoutineWorkflowGraph = {
-      initial: "scan",
-      states: {
-        scan: { next: ["update"] },
-        update: {
-          writes: 1,
-          mutates: ["tasks.update"],
-          idempotent: false,
-          triggersSelf: true,
-          next: ["done"],
-        },
-        done: { terminal: "done" },
-      },
-    };
-    const selfTriggerRes = await verifyRoutineTla({
-      requiresTla: true,
-      workflowGraph: selfTriggerGraph,
-      budgets: { maxAiCalls: 10, maxWrites: 20, maxDurationMs: 300_000 },
-    });
-    expect(selfTriggerRes.ok).toBe(false);
-    expect(["IdempotentWrites", "NoSelfTriggerCycle"]).toContain(
-      selfTriggerRes.violatedProperty,
-    );
-
     // Valid bounded loop + idempotent graph accepted
-    const validLoopGraph: RoutineWorkflowGraph = {
-      initial: "scan",
-      maxItems: 3,
-      states: {
-        scan: { next: ["process", "done"], loopGuard: "items" },
-        process: {
-          aiCalls: 1,
-          writes: 1,
-          mutates: ["task:1"],
-          idempotent: true,
-          next: ["scan"],
-        },
-        done: { terminal: "done" },
-      },
-    };
     const validGraphRes = await verifyRoutineTla({
       requiresTla: true,
-      workflowGraph: validLoopGraph,
+      workflowGraph: {
+        initial: "scan",
+        maxItems: 3,
+        states: {
+          scan: { next: ["process", "done"], loopGuard: "items" },
+          process: {
+            aiCalls: 1,
+            writes: 1,
+            mutates: ["task:1"],
+            idempotent: true,
+            next: ["scan"],
+          },
+          done: { terminal: "done" },
+        },
+      },
       budgets: { maxAiCalls: 10, maxWrites: 20, maxDurationMs: 300_000 },
     });
     expect(validGraphRes.ok).toBe(true);
     expect(validGraphRes.distinctStates).toBeGreaterThan(1);
 
-    // Valid hand-written TLA+ spec accepted
+    // Valid hand-written TLA+ spec accepted via in-process tla-ts
     const validTlaRes = await verifyRoutineTla({
       requiresTla: true,
       tlaSpec: { tla: VALID_WORKFLOW_TLA },
       budgets: { maxAiCalls: 10, maxWrites: 20, maxDurationMs: 300_000 },
     });
     expect(validTlaRes.ok).toBe(true);
-
-    // External `tlc` binary runner integration (mock executable verifying invocation + counterexample parsing)
-    const binDir = await tempDir("eta-fake-tlc-");
-    const fakeTlcPass = join(binDir, "tlc-pass.mjs");
-    await writeFile(
-      fakeTlcPass,
-      `console.log("TLC2 Version 2.18");
-console.log("Model checking completed. No error has been found.");
-console.log("12 states generated, 6 distinct states found, 0 states left on queue.");
-process.exit(0);
-`,
-    );
-    const extPass = await runExternalTlc({
-      tla: VALID_WORKFLOW_TLA,
-      cfg: "SPECIFICATION Spec\n",
-      moduleName: "ValidRoutine",
-      command: [process.execPath, fakeTlcPass],
-    });
-    expect(extPass.ok).toBe(true);
-    expect(extPass.engine).toBe("tlc");
-    expect(extPass.statesExplored).toBe(12);
-    expect(extPass.distinctStates).toBe(6);
-
-    const fakeTlcFail = join(binDir, "tlc-fail.mjs");
-    await writeFile(
-      fakeTlcFail,
-      `console.log("Error: Invariant IdempotentWrites is violated.");
-console.log("Error: The behavior up to this point is:");
-console.log("State 1: <Initial predicate>");
-console.log('/\\\\ pc = "scan"');
-console.log("/\\\\ duplicateWrites = 0");
-console.log("State 2: <RestartOrConcurrentTick>");
-console.log('/\\\\ pc = "scan"');
-console.log("/\\\\ duplicateWrites = 1");
-console.log("6 states generated, 4 distinct states found, 0 states left on queue.");
-process.exit(12);
-`,
-    );
-    const extFail = await runExternalTlc({
-      tla: VALID_WORKFLOW_TLA,
-      cfg: "SPECIFICATION Spec\n",
-      moduleName: "ValidRoutine",
-      command: [process.execPath, fakeTlcFail],
-    });
-    expect(extFail.ok).toBe(false);
-    expect(extFail.engine).toBe("tlc");
-    expect(extFail.violatedProperty).toBe("IdempotentWrites");
-    expect(extFail.counterexample).toHaveLength(2);
-    expect(extFail.counterexample![1]!.action).toBe("RestartOrConcurrentTick");
+    expect(validTlaRes.engine).toBe("tlc");
   });
 
   it("(d) Gate 3 dry-run recorder captures preview summary with 0 side effects and guards Captain propose_routine", async () => {

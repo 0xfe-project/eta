@@ -19,7 +19,6 @@ import type {
 } from "@eta/client-contracts";
 import type { PromptTriggerBatch } from "./prompts";
 import type { RoutineScriptRuntimeDeps } from "./script-realm";
-import type { TlcRunnerOptions } from "./script-tla";
 import { auditRoutineScript } from "./script-ast";
 import { executeRoutineScript } from "./script-realm";
 import { verifyRoutineTla } from "./script-tla";
@@ -164,7 +163,6 @@ export interface VerifyRoutineScriptInput {
   trigger?: RoutineTrigger | null;
   execution: RoutineExecution;
   runtimeDeps: RoutineScriptRuntimeDeps;
-  tlc?: TlcRunnerOptions | undefined;
   dryRunLiveAi?: boolean | undefined;
 }
 
@@ -200,7 +198,6 @@ export async function verifyRoutineScript(
     workflowGraph: input.execution.workflowGraph,
     budgets: ast.budgets,
     triggerTarget: inferTriggerTarget(input.execution, input.trigger),
-    options: input.tlc,
   });
 
   if (!tla.ok) {

@@ -48,7 +48,6 @@ import type {
   RoutineHttpFetch,
   RoutineScriptRuntimeDeps,
 } from "./routines/script-realm";
-import type { TlcRunnerOptions } from "./routines/script-tla";
 import type { WebMonitorFetch } from "./routines/web-monitor-triggers";
 import type { SearchTiming } from "./search/service";
 import type { SessionHooks } from "./session-hooks";
@@ -226,7 +225,6 @@ import { widgetSessionTools } from "./widget/tools";
 
 /** Test-only overrides for Code-First scripted routines (`execution.mode = "script"`). */
 interface RoutineScriptTuning {
-  tlc?: TlcRunnerOptions | undefined;
   httpFetch?: RoutineHttpFetch | undefined;
   allowPrivateNetwork?: boolean | undefined;
   githubToken?: RoutineScriptRuntimeDeps["githubToken"] | undefined;
@@ -981,7 +979,6 @@ export function createProduct(options: {
         trigger: input.trigger,
         execution: input.execution,
         runtimeDeps: requireScriptDeps(),
-        tlc: options.routines?.script?.tlc,
         dryRunLiveAi: input.dryRunLiveAi,
       }),
     now,
