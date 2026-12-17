@@ -5,7 +5,11 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import * as network from "../src/channels/direct-network";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
-import { checkTranscripts, decisionModel } from "./support/im-decisions";
+import {
+  checkTranscripts,
+  decisionModel,
+  reportModel,
+} from "./support/im-decisions";
 import { accounts, imFixture } from "./support/im-fixture";
 import { picture, sample, transfer } from "./support/im-media";
 import { call, say, scriptedModels } from "./support/models";
@@ -109,7 +113,7 @@ it("dingTalk treats recognized decisions as conversation text", async () => {
 });
 it("restores the original approval after restart and ignores replayed choices", async () => {
   const { models } = scriptedModels((r) =>
-    r.index === 0
+    r.index === 0 || r.index === 2
       ? call("draft_task", {
           title: "Report",
           goal: "fixture",
@@ -144,6 +148,13 @@ it("restores the original approval after restart and ignores replayed choices", 
     () => JSON.stringify(f.sent),
   );
   const [accept, discard] = f.cards[0]!;
+  for (let i = 0; i < 256; i++) {
+    await f.emit("line", `later-${i}`, "/help");
+    if (i % 64 === 63) await channels.tick();
+  }
+  expect(
+    f.sent.filter((r) => r.text.includes("/pending")).length,
+  ).toBeGreaterThanOrEqual(256);
   w.client.close();
   await w.host.close();
   const second = await start();
@@ -162,21 +173,34 @@ it("restores the original approval after restart and ignores replayed choices", 
   await readers.tick();
   expect(tasks()).toEqual([{ title: "Report" }]);
   expect(f.sent).toHaveLength(count);
+  const pending = second.host.product.board;
+  expect(pending.pendingDrafts()).toHaveLength(0);
+  await f.emit("line", "timeout", "another draft");
+  await readers.tick();
+  await until(
+    () =>
+      pending.pendingDrafts().length === 1 &&
+      f.sent.filter((r) => r.text === "drafted").length === 2,
+  );
+  const id = pending.pendingDrafts()[0]!.id;
+  const origin = () =>
+    second.host.db
+      .query(
+        "SELECT key FROM credential WHERE integration='channel-origin' AND key=?",
+      )
+      .get(id);
+  expect(origin()).toEqual({ key: id });
+  expect(
+    pending.settleExpiredDrafts({
+      cutoff: Number.MAX_SAFE_INTEGER,
+      minutes: 5,
+      action: "discard",
+    }),
+  ).toEqual({ settled: [id], failed: [] });
+  expect(origin()).toBeNull();
 });
 it("delivers finish_task after host restart to the initiating room, never the newer room", async () => {
-  const { models, requests } = scriptedModels((r) => {
-    if (r.lastRole === "toolResult") return say("ok");
-    if (r.tools.includes("finish_task"))
-      return call("finish_task", { summary: "report-ready" });
-    if (!r.index)
-      return call("create_task", {
-        title: "Async report",
-        description: "fixture",
-        workspace: "local",
-        status: "backlog",
-      });
-    return say("received");
-  });
+  const { models, requests } = reportModel();
   const { f, start } = await setup(models);
   f.flags.samePeer = true;
   const w = await start();
@@ -211,6 +235,15 @@ it("delivers finish_task after host restart to the initiating room, never the ne
   await f.emit("matrix", "next", "unrelated", "second");
   await channels.tick();
   await until(() => f.sent.some((r) => r.text === "received"));
+  for (let i = 0; i < 256; i++) {
+    await f.emit("matrix", `later-${i}`, "/pending", "second");
+    if (i % 64 === 63) await channels.tick();
+  }
+  expect(
+    f.sent.filter(
+      (r) => r.ref?.startsWith("later-") && r.recipient === "!two:example.org",
+    ),
+  ).toHaveLength(256);
   const saved = w.host.db
     .query<{ value: Uint8Array }, []>(
       "SELECT value FROM credential WHERE integration='channel-routes'",
@@ -222,6 +255,8 @@ it("delivers finish_task after host restart to the initiating room, never the ne
   const second = await start(true);
   const readers = second.host.product.channels;
   await readers.tick();
+  await f.emit("matrix", "after-restart", "/pending", "second");
+  await readers.tick();
   await second.client.call("tasks", "update", {
     taskId: task.id,
     status: "todo",
@@ -230,7 +265,11 @@ it("delivers finish_task after host restart to the initiating room, never the ne
   await until(
     () => f.sent.some((r) => r.text.includes("report-ready")),
     8000,
-    () => JSON.stringify([f.sent, requests.map((r) => r.last.slice(-100))]),
+    () =>
+      JSON.stringify([
+        f.sent.slice(-3),
+        requests.map((r) => r.last.slice(-100)),
+      ]),
   );
   expect(f.sent.filter((r) => r.text.includes("report-ready"))).toMatchObject([
     { ref: "first", recipient: "!one:example.org" },

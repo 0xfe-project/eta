@@ -2,6 +2,21 @@ import type { World } from "./world";
 import { expect } from "vitest";
 import { until } from "./client";
 import { call, say, scriptedModels } from "./models";
+export function reportModel() {
+  return scriptedModels((r) => {
+    if (r.lastRole === "toolResult") return say("ok");
+    if (r.tools.includes("finish_task"))
+      return call("finish_task", { summary: "report-ready" });
+    if (!r.index)
+      return call("create_task", {
+        title: "Async report",
+        description: "fixture",
+        workspace: "local",
+        status: "backlog",
+      });
+    return say("received");
+  });
+}
 export function decisionModel() {
   return scriptedModels((r) => {
     if (r.index < 2)
@@ -76,4 +91,11 @@ export async function checkTranscripts(
   expect(board.pendingDrafts()).toHaveLength(0);
   expect(tasks()).toEqual([{ title: "Report 0" }]);
   expect(requests[3]?.last).toContain("blue");
+  expect(
+    w.host.db
+      .query(
+        "SELECT count(*) AS n FROM credential WHERE integration='channel-origin'",
+      )
+      .get(),
+  ).toEqual({ n: 1 });
 }

@@ -8,7 +8,11 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import * as network from "../src/channels/direct-network";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
-import { checkTranscripts, decisionModel } from "./support/im-decisions";
+import {
+  checkTranscripts,
+  decisionModel,
+  reportModel,
+} from "./support/im-decisions";
 import { download, picture, sample, transfer } from "./support/im-media";
 import { world } from "./support/world";
 
@@ -27,6 +31,7 @@ const fixtures = {
 for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
   it.each([
     "isolates private replies, commands, reconnect and replay",
+    ...(platform === "slack" ? ["threads"] : []),
     ...(platform === "wecom" ? ["transcripts"] : []),
   ])(`${platform} %s`, async (scenario) => {
     const accepted =
@@ -278,15 +283,16 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
       spy.mockRestore();
       server.stop(true);
     });
-    const { models, requests } = decisionModel();
+    const { models, requests } =
+      scenario === "threads" ? reportModel() : decisionModel();
     let now = 100000;
     const dataDir = await tempDir();
-    const start = () =>
+    const start = (runs = false) =>
       world({
         dataDir,
-        ...(scenario === "transcripts" ? { models } : {}),
+        ...(!scenario.startsWith("isolates") ? { models } : {}),
         captain: true,
-        tasks: { runs: false },
+        tasks: { runs },
         channels: {
           timer: false,
           now: () => now,
@@ -300,12 +306,11 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
       });
     const w = await start();
     const channels = w.host.product.channels;
-    const group =
-      scenario === "transcripts"
-        ? await w.group((await w.project({ path: await tempDir() })).id, [
-            (await w.agent("Ada")).id,
-          ])
-        : undefined;
+    const group = !scenario.startsWith("isolates")
+      ? await w.group((await w.project({ path: await tempDir() })).id, [
+          (await w.agent("Ada")).id,
+        ])
+      : undefined;
     const target = group
       ? { kind: "group" as const, id: group.id }
       : ({ kind: "captain" } as const);
@@ -434,7 +439,7 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
                       ],
                     }
                   : {}),
-              thread_ts: id,
+              thread_ts: scenario === "threads" ? id[0] : id,
               user,
               text,
             },
@@ -474,6 +479,53 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
           content: text,
         },
       });
+    }
+    if (group && scenario === "threads") {
+      const account = accounts[0]!;
+      const wait = async (text: string) =>
+        until(
+          async () => {
+            await channels.tick();
+            return sent.some((r) => r.text === text);
+          },
+          5000,
+          () => JSON.stringify(sent),
+        );
+      emit(account, "A", "create");
+      await wait("ok");
+      emit(account, "B", "later");
+      await wait("received");
+      emit(account, "A2", "/help");
+      emit(account, "B2", "/help");
+      await until(async () => {
+        await channels.tick();
+        return sent.filter((r) => r.text.includes("/pending")).length === 2;
+      });
+      expect(
+        sent.filter((r) => r.text.includes("/pending")).map((r) => r.ref),
+      ).toEqual(["A", "B"]);
+      const task = w.host.db
+        .query<{ id: string }, []>("SELECT id FROM task")
+        .get()!;
+      w.client.close();
+      await w.host.close();
+      await until(() => !sockets.size, 3000);
+      const next = await start(true);
+      await next.host.product.channels.tick();
+      await next.client.call("tasks", "update", {
+        taskId: task.id,
+        status: "todo",
+        start: true,
+      });
+      await until(
+        () => sent.some((r) => r.text.includes("report-ready")),
+        8000,
+        () => JSON.stringify(sent),
+      );
+      expect(sent.filter((r) => r.text.includes("report-ready"))).toMatchObject(
+        [{ account, to: `D${account}`, ref: "A" }],
+      );
+      return;
     }
     if (group) {
       await w.watch(group.id);

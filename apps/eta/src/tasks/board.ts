@@ -295,7 +295,7 @@ export class TaskBoard {
   readonly #listeners = new Set<(change: BoardChange) => void>();
   readonly #statusListeners = new Set<(change: TaskStatusChange) => void>();
   readonly #draftListeners = new Set<(draft: MessageView) => void>();
-  readonly #draftStateListeners = new Set<() => void>();
+  readonly #draftStateListeners = new Set<(discardedId?: string) => void>();
   #runs: TaskRuns | undefined;
   /** Settling the graph changes statuses, which asks for settling again: once is enough. */
   #settling = false;
@@ -322,7 +322,7 @@ export class TaskBoard {
   }
 
   /** Be told whenever pending drafts change (drafted, confirmed, discarded, or auto-settled). */
-  onDraftsChange(listener: () => void): () => void {
+  onDraftsChange(listener: (discardedId?: string) => void): () => void {
     this.#draftStateListeners.add(listener);
     return () => this.#draftStateListeners.delete(listener);
   }
@@ -1553,7 +1553,7 @@ export class TaskBoard {
   } {
     const message = this.#deps.cards.discard(input);
     this.#deps.changed([input.conversationId]);
-    this.#notifyDraftsChanged();
+    this.#notifyDraftsChanged(message.id);
     return { message };
   }
 
@@ -1888,8 +1888,9 @@ export class TaskBoard {
     this.#derived(moved);
   }
 
-  #notifyDraftsChanged(): void {
-    for (const listener of [...this.#draftStateListeners]) listener();
+  #notifyDraftsChanged(discardedId?: string): void {
+    for (const listener of [...this.#draftStateListeners])
+      listener(discardedId);
   }
 
   #announce(

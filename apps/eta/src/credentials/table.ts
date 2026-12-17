@@ -34,6 +34,15 @@ export class EncryptedCredentialTable {
     }
   }
 
+  owners(integration: string): string[] {
+    return this.#db
+      .query<{ key: string }, [string]>(
+        "SELECT DISTINCT key FROM credential WHERE integration = ?",
+      )
+      .all(integration)
+      .map((row) => row.key);
+  }
+
   /** Every value that opens, of every integration. */
   values(): unknown[] {
     return this.#db

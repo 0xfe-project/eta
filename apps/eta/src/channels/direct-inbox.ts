@@ -251,7 +251,26 @@ export function directInbox(
       const history = histories.get(senderId) ?? new Map<string, Route>();
       histories.set(senderId, history);
       if (!history.has(id)) history.set(id, context);
-      if (history.size > 256) history.delete(history.keys().next().value!);
+      // Keep 256 recent references plus at most 256 older open tasks or decisions.
+      // Retain the original object so expiry and passive reply counts never reset.
+      if (history.size > 256) {
+        const pinned = input.retainedChats?.(senderId);
+        const older = Array.from(history.keys()).slice(0, -256);
+        for (const key of older) {
+          const actions = history.get(key)?.actions;
+          if (
+            !pinned?.has(key) &&
+            !actions?.some(
+              (a) =>
+                a.expires > Date.now() &&
+                a.values.some((v) => /^[dqo]:/.test(v)),
+            )
+          )
+            history.delete(key);
+        }
+        if (history.size > 512)
+          history.delete(older.find((k) => !pinned?.has(k)) ?? older[0]!);
+      }
       save(senderId);
     }
     return true;

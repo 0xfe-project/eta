@@ -1475,6 +1475,43 @@ export function createProduct(options: {
     )
       return via;
   }
+  // Index only live work. The encrypted reader history remains the sole source of
+  // addresses, so removing a sender or rotating a token cannot restore old routes.
+  const retained = new Map<
+    string,
+    NonNullable<ReturnType<typeof channelOf>>["to"]
+  >();
+  function retain(owner: string, conversation: string | null, reply: unknown) {
+    if (typeof reply !== "string" || !conversation) return;
+    const via = channelOf({ conversationId: conversation, replyId: reply });
+    if (via?.to.chat) retained.set(owner, via.to);
+  }
+  const drafts = new Map(
+    board.pendingDrafts().map((d) => [d.id, d.conversationId]),
+  );
+  for (const owner of origins.owners("channel-origin")) {
+    const task = taskRows.get(owner);
+    if (!task && !drafts.has(owner)) {
+      origins.eraseAll("channel-origin", owner);
+      continue;
+    }
+    if (task?.status === "done" || task?.status === "cancelled") continue;
+    retain(
+      owner,
+      task?.originConversationId ?? drafts.get(owner) ?? null,
+      origins.read("channel-origin", owner, "reply"),
+    );
+  }
+  board.onDraftsChange((discarded) => {
+    if (discarded) {
+      retained.delete(discarded);
+      origins.eraseAll("channel-origin", discarded);
+    }
+  });
+  inbox.onOpened((q) => retain(q.id, q.conversationId, q.replyId));
+  inbox.onSettled((q) => {
+    retained.delete(q.id);
+  });
   const taskRunner = new TaskRunner({
     reported(task, runId, summary) {
       const reply = origins.read("channel-origin", task.id, "reply");
@@ -1692,6 +1729,13 @@ export function createProduct(options: {
         attachments: files,
       });
     },
+    retainedChats(channel, sender) {
+      const chats = new Set<string>();
+      for (const to of retained.values())
+        if (to.channelId === channel && to.senderId === sender && to.chat)
+          chats.add(to.chat);
+      return chats;
+    },
     decisions: channelDecisions,
     changed: () => wire?.pushNow("channels"),
     warn,
@@ -1723,12 +1767,19 @@ export function createProduct(options: {
         conversationId &&
         typeof reply === "string" &&
         directOrigin(conversationId, reply)
-      )
+      ) {
         origins.write("channel-origin", change.taskId, "reply", reply);
-      if (change.draftId) origins.eraseAll("channel-origin", change.draftId);
+        retain(change.taskId, conversationId, reply);
+      }
+      if (change.draftId) {
+        retained.delete(change.draftId);
+        origins.eraseAll("channel-origin", change.draftId);
+      }
     }
-    if (change.kind === "removed")
+    if (change.kind === "removed") {
+      retained.delete(change.taskId);
       origins.eraseAll("channel-origin", change.taskId);
+    }
     // A task some wait was on is gone: that wait is checked now, and ends.
     if (change.kind === "removed")
       watchScheduler.ingestEvent({
@@ -1760,6 +1811,15 @@ export function createProduct(options: {
     };
   };
   board.onStatusChange((change) => {
+    const task = change.task;
+    if (task.status === "done" || task.status === "cancelled")
+      retained.delete(task.id);
+    else if (!retained.has(task.id))
+      retain(
+        task.id,
+        task.originConversationId,
+        origins.read("channel-origin", task.id, "reply"),
+      );
     watchScheduler.ingestEvent({
       kind: "task",
       taskId: change.task.id,
@@ -1910,8 +1970,10 @@ export function createProduct(options: {
     const reply = draft.agentId
       ? engine.activeReply(draft.conversationId, draft.agentId)
       : undefined;
-    if (reply && directOrigin(draft.conversationId, reply))
+    if (reply && directOrigin(draft.conversationId, reply)) {
       origins.write("channel-origin", draft.id, "reply", reply);
+      retain(draft.id, draft.conversationId, reply);
+    }
     announceToChannels(
       draft.conversationId,
       channelDecisions.draftPrompt(draft),

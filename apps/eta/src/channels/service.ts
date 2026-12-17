@@ -198,6 +198,10 @@ export interface ChannelServiceOptions {
   }) => Promise<void>;
   /** What a person can decide from a chat: the prompts, and what a button press does. */
   decisions: ChannelDecisions;
+  retainedChats?: (
+    channelId: string,
+    sender: string,
+  ) => ReadonlySet<string> | undefined;
   /** Say that the channel list moved. */
   changed: () => void;
   warn: (message: string) => void;
@@ -972,6 +976,8 @@ export class ChannelService {
             this.#options.allowPrivateNetwork === true
               ? true
               : this.#privateNetwork,
+          retainedChats: (sender) =>
+            this.#options.retainedChats?.(reader.id, sender),
           allowed: (sender) =>
             !reader.abort.signal.aborted &&
             this.#store.get(reader.id)?.allowedSenders.includes(sender) ===

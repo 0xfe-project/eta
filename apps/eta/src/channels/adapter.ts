@@ -261,6 +261,7 @@ export interface ChannelAdapter {
     signal?: AbortSignal;
     privateNetwork?: import("@searxng-js/sex-egress").PrivateNetworkAccess;
     allowed?: (sender: string) => boolean;
+    retainedChats?: (sender: string) => ReadonlySet<string> | undefined;
     token: string;
     /** The channel's gateway address, for a platform that has one. */
     baseUrl?: string | undefined;
