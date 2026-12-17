@@ -11,8 +11,8 @@ Use this skill whenever opening or updating a pull request in `0xfe-project/eta`
 
 1. **Always write PR titles and descriptions in English.**
 2. **Always specify `-R 0xfe-project/eta`** on `gh pr` commands. Worktrees often have multiple remotes (forks + `origin`), and `gh` will fail with `No default remote repository has been set` if `-R` is omitted.
-3. **Never merge a PR** (`gh pr merge`) unless the user explicitly instructs you to merge it.
-4. **Never commit screenshots to the PR's code branch.** Keep the code diff clean and host preview images separately (see below).
+3. **Never merge a PR** (`gh pr merge`) unless the user explicitly instructs you to merge it (or `draft_task` explicitly sets `merge: auto-on-green`).
+4. **Never commit screenshots to the PR's code branch and never create `previews/*` (or any other) orphan git branches.** Keep the code diff clean and upload images via `gh pr edit --attach` (for PR descriptions) or `publish_artifact` (for task/group review).
 
 ## 1. Verify Branch, Base, and Checks
 
@@ -21,10 +21,10 @@ Before pushing:
 ```bash
 git status -s
 git log --oneline origin/main..HEAD
-bun run check:affected
 ```
 
-- Confirm the branch has only intended commits and passes `bun run check:affected` (or `bun --bun dprint check` plus the relevant test/lint/typecheck suites).
+- Run the verification scope matching the task's `eta-fast-ship` tier (`dprint` + targeted checks for Tier S; targeted + single client test pass + `knip` for Tier M; `bun run check:affected` for Tier L / cross-package changes).
+- Confirm the branch has only intended commits and no temporary files or PNGs.
 - Push your branch to `origin`:
   ```bash
   git push -u origin "$(git branch --show-current)"
@@ -54,41 +54,26 @@ If your branch is based on another unmerged PR branch (not `main`):
 
 ## 3. Attaching Real Screenshots for UI Changes
 
-Capture clean screenshots first (see the `eta-screenshot` skill), saved outside the repo (e.g. `/tmp/eta-shots/`). Then attach them so they render inline on GitHub without polluting your PR diff:
+Capture clean screenshots first using `.agents/skills/eta-screenshot/scripts/capture-ui.ts` (saved outside the repo, e.g. `/tmp/eta-shots/`). **Never create `previews/*` orphan git branches** or temporary preview worktrees — use the two sanctioned delivery channels below:
 
-### Method A: Dedicated orphan preview branch (CLI-friendly)
+- **Task & group acceptance**: pass `--html` to `capture-ui.ts` and publish the output directory directly with `publish_artifact`.
+- **PR description images**: upload directly with `gh pr edit --attach` (or `gh pr create --attach`).
 
-This repo uses orphan preview branches (`previews/pr-<number>` or `previews/<slug>`) so screenshots render via `raw.githubusercontent.com` without adding binary files to the PR branch.
+### Method A: Native `gh pr edit --attach` (CLI-friendly, recommended)
 
-Use a temporary git worktree so your code worktree is never disturbed:
+`gh` natively supports uploading up to 50 images or videos per `--attach` command and hosts them as GitHub attachments (`user-attachments/assets`) without touching git branches:
+
+- If `/tmp/pr-body.md` already contains `![alt](/tmp/eta-shots/01-desktop-dark.png)` (or relative paths from the `--body-file` directory), `gh` automatically rewrites those image references to the uploaded URLs.
+- Otherwise, `gh` appends each attachment to the PR body using the alt text after `#`:
 
 ```bash
-PREVIEW_BRANCH="previews/pr-<number>"
-PREVIEW_WT="$(mktemp -d /tmp/eta-preview-wt.XXXXXX)"
-
-git worktree add --detach "$PREVIEW_WT" HEAD
-(
-  cd "$PREVIEW_WT"
-  git checkout --orphan "$PREVIEW_BRANCH"
-  git rm -rf --quiet .
-  cp /tmp/eta-shots/*.png .
-  git add *.png
-  git commit --no-verify -m "chore(previews): visual captures for PR #<number>"
-  git push -u origin "$PREVIEW_BRANCH"
-  git rev-parse HEAD
-)
-git worktree remove --force "$PREVIEW_WT"
+gh pr edit <number> -R 0xfe-project/eta \
+  --body-file /tmp/pr-body.md \
+  --attach '/tmp/eta-shots/01-desktop-dark.png#Desktop dark (1280x800)' \
+  --attach '/tmp/eta-shots/02-desktop-light.png#Desktop light (1280x800)'
 ```
 
-(Using `--no-verify` only on the image-only orphan branch is fine because there are no formatted source files.)
-
-Pin the returned commit SHA in Markdown so images remain stable even if the preview branch is updated later:
-
-```markdown
-![Desktop light (1280x800)](https://raw.githubusercontent.com/0xfe-project/eta/<sha>/01-desktop-light.png)
-![Desktop dark (1280x800)](https://raw.githubusercontent.com/0xfe-project/eta/<sha>/02-desktop-dark.png)
-![Phone light (390x844)](https://raw.githubusercontent.com/0xfe-project/eta/<sha>/03-phone-light.png)
-```
+You can also pass `--attach` directly to `gh pr create` when opening a PR.
 
 ### Method B: GitHub web UI uploads
 
@@ -96,9 +81,10 @@ If you upload images in the GitHub web editor, GitHub hosts them at `https://git
 
 ### Screenshot Hygiene
 
-- For visual bug fixes, show **before and after** at matched viewport, scale, theme, and interaction state.
-- For new UI, cover desktop + phone (and tablet when layout changes) in both light and dark themes.
+- Follow `eta-fast-ship`: capture After screenshots with `capture-ui.ts` for Tier M UI changes (only capture a Before baseline when fixing a visual regression).
+- Cover desktop + phone (and tablet when layout changes) in both light and dark themes.
 - Redact any private data (conversations, API keys, hostnames, tokens).
+- Never create any `previews/*` orphan branches or commit `.png` files into the repository.
 
 ## 4. Create or Update the PR
 
