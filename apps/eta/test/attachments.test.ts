@@ -398,6 +398,29 @@ describe("images", () => {
     expect(saved.headers.get("content-security-policy")).toBe("sandbox");
     expect(saved.headers.get("x-content-type-options")).toBe("nosniff");
     expect(await saved.text()).toBe("<svg onload='alert(1)'/>");
+
+    // Non-ASCII / Chinese filenames (including ~48KB .pptx) are percent-encoded in RFC 5987 filename*.
+    const pptxBytes = Buffer.alloc(48 * 1024, 0x50);
+    const zhPptx = await upload(
+      w,
+      group.id,
+      pptxBytes,
+      "Boss-AgentOS-端侧可信计算白皮书.pptx",
+      "application/octet-stream",
+    );
+    const zhServed = await get(`/attachments/${zhPptx.id}`);
+    expect(zhServed.status).toBe(200);
+    expect(zhServed.headers.get("content-type")).toBe(
+      "application/octet-stream",
+    );
+    expect(zhServed.headers.get("content-disposition")).toBe(
+      `attachment; filename*=UTF-8''${encodeURIComponent("Boss-AgentOS-端侧可信计算白皮书.pptx")}`,
+    );
+    expect(zhServed.headers.get("content-length")).toBe(
+      String(pptxBytes.byteLength),
+    );
+    expect(Buffer.from(await zhServed.arrayBuffer())).toEqual(pptxBytes);
+
     expect((await get(`/attachments/${crypto.randomUUID()}`)).status).toBe(404);
   });
 });

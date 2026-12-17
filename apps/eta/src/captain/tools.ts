@@ -1745,7 +1745,7 @@ export function captainSessionTools(
       {
         provider: Type.String({
           description:
-            "Trigger provider id (e.g. 'composio', 'rss', 'webhook', 'web-monitor', 'file-watch', or 'eta-events'). Discover via list_triggers.",
+            "Trigger provider id (e.g. 'composio', 'rss', 'webhook', 'web-monitor', 'file-watch', 'eta-events', or 'watch'). Discover via list_triggers.",
         }),
         source: Type.String({
           description: "External toolkit or source slug (e.g. 'github').",
@@ -1788,12 +1788,12 @@ export function captainSessionTools(
     const listTriggers = defineTool({
       name: "list_triggers",
       description:
-        "List available external and internal event triggers from registered providers (such as Composio, built-in RSS, built-in Inbound Webhook, built-in Web Monitor, built-in File Watch, and built-in eta internal events). Shows provider status and triggers with source toolkit, trigger slug, configSchema, payloadSchema, and active connected accounts. Call this before proposing a triggered routine.",
+        "List available external and internal event triggers from registered providers (such as Composio, built-in RSS, built-in Inbound Webhook, built-in Web Monitor, built-in File Watch, built-in eta internal events, and built-in ESM watch). Shows provider status and triggers with source toolkit, trigger slug, configSchema, payloadSchema, and active connected accounts. Call this before proposing a triggered routine.",
       parameters: Type.Object({
         provider: Type.Optional(
           Type.String({
             description:
-              "Filter by provider id, e.g. 'composio', 'rss', 'webhook', 'web-monitor', 'file-watch', or 'eta-events'",
+              "Filter by provider id, e.g. 'composio', 'rss', 'webhook', 'web-monitor', 'file-watch', 'eta-events', or 'watch'",
           }),
         ),
         source: Type.Optional(

@@ -85,7 +85,7 @@ import type { RunRecord, TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
 import type { TaskUsageStore } from "./usage";
 import type { EventCheck, EventWatch, EventWatchReader } from "./watch-event";
-import type { EsmWatchDryRun } from "./watch-realm";
+import type { EsmWatchDryRun, WatchBoardAdapter } from "./watch-realm";
 import type { WatchEnding, WatchSchedulerProbe } from "./watch-scheduler";
 import type { TaskWatchRecord, TaskWatchStore } from "./watch-store";
 import type { WatchDryRun } from "./watch-tree";
@@ -255,6 +255,7 @@ export interface TaskRunnerDeps {
     | {
         store: TaskWatchStore;
         probe: WatchSchedulerProbe;
+        board?: WatchBoardAdapter | undefined;
         /** A watch was made: the scheduler looks at when the next one is due. */
         poke: () => void;
         /** What an event watch (`mode: "event"`) reads of the board. Absent: none are kept. */
@@ -1340,6 +1341,7 @@ export class TaskRunner implements TaskRuns {
         ? await dryRunEsmWatch(request.watch, probe, {
             signal,
             now: watches.now?.(),
+            ...(watches.board === undefined ? {} : { board: watches.board }),
           })
         : await dryRunWatch(request.watch, probe, { signal });
       if (!dryRun.ok) return { kind: "invalid", dryRun };

@@ -37,6 +37,7 @@ import type {
   RoutinesOptions,
   RssTuning,
   TasksOptions,
+  WatchTuning,
   WebhookTuning,
   WebMonitorTuning,
 } from "./product";
@@ -161,6 +162,8 @@ export interface HostOptions {
   webMonitor?: WebMonitorTuning;
   /** Test tuning for built-in local file & directory change-monitoring triggers. */
   fileWatch?: FileWatchTuning;
+  /** Test tuning for built-in ESM watch triggers. */
+  watch?: WatchTuning;
   /** What a published site may hold; the defaults are for real use, a test makes them small. */
   artifactLimits?: Partial<SiteLimits> | undefined;
   /**
@@ -548,6 +551,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
       ...(options.fileWatch === undefined
         ? {}
         : { fileWatch: options.fileWatch }),
+      ...(options.watch === undefined ? {} : { watch: options.watch }),
     });
     const web = createWebRoutes(options.webDir);
     server = await assembleServer({

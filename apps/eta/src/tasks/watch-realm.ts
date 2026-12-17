@@ -1,19 +1,20 @@
 /**
- * A scripted watch (#1285, D3 Mode 2, 3.1 and 3.2): a single-step `check(ctx)` run in a fresh
- * `Realm` per tick.
+ * A scripted watch (#1285, D3 Mode 2, 3.1 and 3.2; Watch/Automation Phase 1): a single-step
+ * `check(ctx)` run in a fresh `Realm` per tick.
  *
- * The outer machine declares `initial`, `states` (with `label`, `intervalMs`, `wake`), `handoff`,
- * `timeoutMs`, `onTimeout`, and `maxProbeFailures`, plus `script` (ESM source exporting a default
- * `check({ state, vars, now })` function) and optional initial `vars`.
+ * Used by both:
+ * - Task `wait_external` (`mode: "esm"`, {@link runWatchRealm} / {@link dryRunEsmWatch})
+ * - Routine 0-token pre-check `watch` triggers ({@link runRoutineWatchRealm} / {@link dryRunRoutineWatch})
  *
  * Each tick:
- * - Creates a fresh `Realm` whose `mounts` resolve only `"eta:watch"` (wrapped `github` / `http`
- *   read-only adapters plus a deeply-frozen read-only `ctx`) and `"eta:watch-user"` (the user
- *   script). No `node:fs`, shell, passthrough builtins, or LLM are mounted; any other import fails
- *   with `not mounted`.
- * - Evaluates a tiny driver module that imports `check` from `"eta:watch-user"` and `ctx` from
- *   `"eta:watch"`, keeping `AsyncLocalStorage<EffectScope>` and the synchronous `timeoutMs` active
- *   throughout `check(ctx)`.
+ * - Creates a fresh `Realm` whose `mounts` resolve only `"eta:watch"` (wrapped `github` / `http` /
+ *   read-only `board` adapters plus a deeply-frozen read-only `ctx`) and `"eta:watch-user"` (the
+ *   user script). No `node:fs`, shell, passthrough builtins, or LLM are mounted; any other import
+ *   fails with `not mounted`. Never exports `eta` so it never collides with global `eta` in
+ *   `@eta/harness` / `esmrun`.
+ * - Evaluates a tiny driver module that imports `check` (default or named export) from
+ *   `"eta:watch-user"` and `ctx` from `"eta:watch"`, keeping `AsyncLocalStorage<EffectScope>` and
+ *   the synchronous `timeoutMs` active throughout `check(ctx)`.
  * - Enforces a 2 s synchronous timeout (`module.evaluate({ timeout })`), a 15 s asynchronous
  *   `AbortController` deadline that seals the effect scope and calls `realm.kill()`, and at most 5
  *   adapter calls per tick via `RealmOptions.authorize`.
@@ -21,11 +22,14 @@
  *   {@link WATCH_CHECKPOINT_CAP} (16 KiB) for SQLite persistence.
  * - Always calls `realm.kill()` when the tick ends so 0 VMs remain resident between ticks.
  */
+import type { BoardTaskStatus } from "@eta/client-contracts";
 import type { Effect } from "@eta/harness";
+import type { TaskRecord, TaskStore } from "./store";
 import type { WatchProbe } from "./watch-tree";
 import { Buffer } from "node:buffer";
 import * as vm from "node:vm";
 import { Realm } from "@eta/harness";
+import { scrub } from "../diagnostics/scrub";
 import { WATCH_CHECKPOINT_CAP } from "./watch-store";
 import { WATCH_MAX_TIMEOUT_MS, WATCH_MIN_INTERVAL_MS } from "./watch-tree";
 
@@ -38,6 +42,9 @@ export const WATCH_REALM_MAX_CALLS = 5;
 /** Maximum UTF-8 bytes for persisted `vars` (16 KiB). */
 export const WATCH_REALM_VARS_CAP = WATCH_CHECKPOINT_CAP;
 
+/** Allowed module specifiers inside watch scripts. */
+const WATCH_SCRIPT_ALLOWED_IMPORTS = ["eta:watch"] as const;
+
 const DEFAULT_INTERVAL_MS = 60_000;
 const DEFAULT_MAX_PROBE_FAILURES = 3;
 const MAX_STATES = 32;
@@ -45,14 +52,22 @@ const MAX_LABEL = 200;
 const MAX_HANDOFF = 4000;
 const MAX_PROBE_FAILURES = 20;
 const MAX_SCRIPT_BYTES = 64 * 1024;
+const MAX_EVENT_ID_CHARS = 200;
+const DEFAULT_BOARD_LIST_LIMIT = 200;
+const MAX_BOARD_LIST_LIMIT = 500;
+const MAX_BOARD_FIELD_CHARS = 4_000;
+const MAX_BOARD_TEXT_CHARS = 8_000;
 const STATE_NAME = /^[a-z][\w.-]{0,63}$/i;
+const GITHUB_PR_URL_RE =
+  /https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/gi;
 
 const encoder = new TextEncoder();
 
 const DRIVER_SOURCE = [
-  'import check from "eta:watch-user";',
+  'import * as userMod from "eta:watch-user";',
   'import { ctx } from "eta:watch";',
-  'if (typeof check !== "function") throw new TypeError("watch script must export a default check(ctx) function");',
+  'const check = typeof userMod.default === "function" ? userMod.default : userMod.check;',
+  'if (typeof check !== "function") throw new TypeError("watch script must export a default or named check(ctx) function");',
   "export default await check(ctx);",
 ].join("\n");
 
@@ -157,7 +172,46 @@ export type EsmWatchDryRun =
       effects?: Effect[];
     };
 
+interface WatchBoardTaskView {
+  id: string;
+  number: number;
+  title: string;
+  status: BoardTaskStatus;
+  createdAt: number;
+  updatedAt: number;
+  description: string;
+  lastSummary: string | null;
+  prUrls: string[];
+  text: string;
+  archived: boolean;
+  archivedAt: number | null;
+  assigneeAgentId: string | null;
+  conversationId: string | null;
+  parentId: string | null;
+}
+
+interface WatchBoardListFilter {
+  status?: string | string[] | undefined;
+  archived?: boolean | "include" | "only" | "exclude" | undefined;
+  updatedBefore?: number | undefined;
+  updatedAfter?: number | undefined;
+  conversationId?: string | undefined;
+  parentId?: string | null | undefined;
+  assigneeAgentId?: string | null | undefined;
+  limit?: number | undefined;
+}
+
+export interface WatchBoardAdapter {
+  listTasks: (
+    filter?: WatchBoardListFilter,
+  ) => WatchBoardTaskView[] | Promise<WatchBoardTaskView[]>;
+  getTask: (
+    numberOrId: string | number,
+  ) => WatchBoardTaskView | null | Promise<WatchBoardTaskView | null>;
+}
+
 export interface WatchRealmOptions {
+  board?: WatchBoardAdapter | undefined;
   signal?: AbortSignal | undefined;
   now?: number | undefined;
   syncTimeoutMs?: number | undefined;
@@ -165,6 +219,49 @@ export interface WatchRealmOptions {
   maxCalls?: number | undefined;
   onConsole?: ((level: string, line: string) => void) | undefined;
 }
+
+export type RoutineWatchTickResult =
+  | {
+      ok: true;
+      trigger: boolean;
+      payload?: unknown;
+      vars: Record<string, unknown>;
+      eventId?: string;
+      effects: Effect[];
+    }
+  | {
+      ok: false;
+      code: "runtime_error" | "timeout" | "invalid_return" | "vars_too_large";
+      error: string;
+      timedOut: boolean;
+      effects: Effect[];
+    };
+
+export type RoutineWatchDryRun =
+  | {
+      ok: true;
+      trigger: boolean;
+      payload?: unknown;
+      vars: Record<string, unknown>;
+      eventId?: string;
+      effects: Effect[];
+    }
+  | {
+      ok: false;
+      errors: {
+        code:
+          | "schema"
+          | "syntax"
+          | "forbidden_import"
+          | "vars_too_large"
+          | "runtime_error"
+          | "timeout"
+          | "invalid_return";
+        path: string;
+        message: string;
+      }[];
+      effects?: Effect[];
+    };
 
 // ---- Helpers --------------------------------------------------------------------------------
 
@@ -212,6 +309,239 @@ function validateVarsObject(
     };
   }
   return { ok: true, vars: JSON.parse(json) as Record<string, unknown> };
+}
+
+/** Validates persisted watch `vars` as a plain JSON object within {@link WATCH_REALM_VARS_CAP}. */
+export function validateWatchVars(
+  value: unknown,
+):
+  | { ok: true; vars: Record<string, unknown> }
+  | { ok: false; code: "schema" | "vars_too_large"; message: string } {
+  return validateVarsObject(value);
+}
+
+/** Checks static syntax, size, and allowed imports (`"eta:watch"` only) for a routine watch script. */
+export function validateWatchScript(
+  input: unknown,
+  options: { maxBytes?: number | undefined } = {},
+):
+  | { ok: true; script: string }
+  | {
+      ok: false;
+      code: "schema" | "syntax" | "forbidden_import";
+      message: string;
+    } {
+  const maxBytes = options.maxBytes ?? MAX_SCRIPT_BYTES;
+  if (typeof input !== "string" || input.trim() === "") {
+    return {
+      ok: false,
+      code: "schema",
+      message: "script must be a non-empty ESM source string",
+    };
+  }
+  if (byteLength(input) > maxBytes) {
+    return {
+      ok: false,
+      code: "schema",
+      message: `script must be at most ${maxBytes} bytes`,
+    };
+  }
+  const parser = new Realm({ name: "watch-parse", onConsole: () => {} });
+  try {
+    let mod: vm.SourceTextModule;
+    try {
+      mod = new vm.SourceTextModule(input, {
+        context: parser.context,
+        identifier: "watch-user.mjs",
+      });
+    } catch (error) {
+      if (
+        error instanceof SyntaxError ||
+        (error as Error).name === "SyntaxError"
+      ) {
+        return {
+          ok: false,
+          code: "syntax",
+          message: `syntax error: ${errorMessage(error)}`,
+        };
+      }
+      return {
+        ok: false,
+        code: "syntax",
+        message: `syntax error: ${errorMessage(error)}`,
+      };
+    }
+    for (const specifier of mod.dependencySpecifiers) {
+      if (
+        !(WATCH_SCRIPT_ALLOWED_IMPORTS as readonly string[]).includes(specifier)
+      ) {
+        return {
+          ok: false,
+          code: "forbidden_import",
+          message: `forbidden import "${specifier}": watch scripts may only import from "eta:watch"`,
+        };
+      }
+    }
+    return { ok: true, script: input };
+  } finally {
+    parser.kill();
+  }
+}
+
+function capChars(text: string, max: number): string {
+  if (text.length <= max) return text;
+  if (max <= 1) return text.slice(0, Math.max(0, max));
+  return `${text.slice(0, max - 1)}…`;
+}
+
+function extractGithubPrUrls(
+  texts: readonly (string | null | undefined)[],
+): string[] {
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  for (const text of texts) {
+    if (typeof text !== "string" || text === "") continue;
+    for (const match of text.matchAll(GITHUB_PR_URL_RE)) {
+      const url = match[0];
+      const key = url.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      urls.push(url);
+    }
+  }
+  return urls;
+}
+
+/** Builds the read-only `board` adapter exposed on `"eta:watch"`. */
+export function createWatchBoardAdapter(
+  tasks: Pick<TaskStore, "list" | "find" | "activity">,
+): WatchBoardAdapter {
+  const toView = (task: TaskRecord): WatchBoardTaskView => {
+    const activities = tasks.activity(task.id);
+    const commentBodies = activities
+      .filter(
+        (entry): entry is typeof entry & { body: string } =>
+          entry.kind === "comment" &&
+          typeof entry.body === "string" &&
+          entry.body.trim() !== "",
+      )
+      .map((entry) => scrub(entry.body.trim(), []));
+    const cleanTitle = scrub(task.title, []);
+    const cleanDescription = scrub(task.description, []);
+    const rawLastSummary =
+      commentBodies.length > 0
+        ? commentBodies[commentBodies.length - 1]!
+        : null;
+    const prUrls = extractGithubPrUrls([
+      cleanTitle,
+      cleanDescription,
+      ...commentBodies,
+    ]);
+    const description = capChars(cleanDescription, MAX_BOARD_FIELD_CHARS);
+    const lastSummary =
+      rawLastSummary === null
+        ? null
+        : capChars(rawLastSummary, MAX_BOARD_FIELD_CHARS);
+    const combined = [cleanTitle, description, lastSummary]
+      .filter((part): part is string => part !== null && part !== "")
+      .join("\n\n");
+    let text = capChars(combined, MAX_BOARD_TEXT_CHARS);
+    const missingUrls = prUrls.filter((url) => !text.includes(url));
+    if (missingUrls.length > 0) {
+      const urlSuffix = `\n\n${missingUrls.join("\n")}`;
+      const room = Math.max(0, MAX_BOARD_TEXT_CHARS - urlSuffix.length);
+      text =
+        room === 0
+          ? capChars(missingUrls.join("\n"), MAX_BOARD_TEXT_CHARS)
+          : `${capChars(text, room)}${urlSuffix}`;
+    }
+    const archivedAt = task.archivedAt ?? null;
+    return {
+      id: task.id,
+      number: task.number,
+      title: cleanTitle,
+      status: task.status,
+      createdAt: task.createdAt,
+      updatedAt: task.updatedAt,
+      description,
+      lastSummary,
+      prUrls,
+      text,
+      archived: archivedAt !== null,
+      archivedAt,
+      assigneeAgentId: task.assigneeAgentId,
+      conversationId: task.conversationId,
+      parentId: task.parentId,
+    };
+  };
+
+  return {
+    listTasks(filter) {
+      const archivedMode = filter?.archived;
+      const statusFilter = filter?.status;
+      const statuses =
+        typeof statusFilter === "string"
+          ? [statusFilter]
+          : Array.isArray(statusFilter)
+            ? statusFilter
+            : undefined;
+      const limit = Math.min(
+        MAX_BOARD_LIST_LIMIT,
+        Math.max(1, filter?.limit ?? DEFAULT_BOARD_LIST_LIMIT),
+      );
+
+      const matched: TaskRecord[] = [];
+      for (const task of tasks.list()) {
+        const isArchived =
+          task.archivedAt !== null && task.archivedAt !== undefined;
+        if (archivedMode === true || archivedMode === "only") {
+          if (!isArchived) continue;
+        } else if (archivedMode !== "include") {
+          if (isArchived) continue;
+        }
+        if (statuses !== undefined && !statuses.includes(task.status)) continue;
+        if (
+          filter?.updatedBefore !== undefined &&
+          !(task.updatedAt < filter.updatedBefore)
+        ) {
+          continue;
+        }
+        if (
+          filter?.updatedAfter !== undefined &&
+          !(task.updatedAt > filter.updatedAfter)
+        ) {
+          continue;
+        }
+        if (
+          filter?.conversationId !== undefined &&
+          task.conversationId !== filter.conversationId
+        ) {
+          continue;
+        }
+        if (
+          filter?.parentId !== undefined &&
+          task.parentId !== filter.parentId
+        ) {
+          continue;
+        }
+        if (
+          filter?.assigneeAgentId !== undefined &&
+          task.assigneeAgentId !== filter.assigneeAgentId
+        ) {
+          continue;
+        }
+        matched.push(task);
+        if (matched.length >= limit) break;
+      }
+      return matched.map(toView);
+    },
+    getTask(numberOrId) {
+      const target =
+        typeof numberOrId === "number" ? String(numberOrId) : numberOrId;
+      const record = tasks.find(target);
+      return record === undefined ? null : toView(record);
+    },
+  };
 }
 
 /** Fit an extracted value into a `{ data }` object within `WATCH_CHECKPOINT_CAP`. */
@@ -529,32 +859,137 @@ function parseHttpGetArgs(first: unknown): { url: string } {
   throw new TypeError("http.get expects (url: string) or ({ url })");
 }
 
-/**
- * Runs one tick of `machine.script` inside a fresh `Realm` and kills the realm before returning.
- * Never throws; runtime errors, forbidden imports, quota denials, invalid return shapes and
- * timeouts are returned as `{ ok: false, ... }`.
- */
-export async function runWatchRealm(
-  machine: EsmWatchMachine,
-  state: string,
-  vars: Record<string, unknown>,
-  probe: WatchProbe,
-  options: WatchRealmOptions = {},
-): Promise<EsmWatchTickResult> {
-  if (!Object.hasOwn(machine.states, state)) {
-    return {
-      ok: false,
-      code: "invalid_return",
-      error: `"${state}" is not a state of this watch`,
-      timedOut: false,
-      effects: [],
-    };
+function parseBoardListFilter(raw: unknown): WatchBoardListFilter | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isObject(raw)) {
+    throw new TypeError("board.listTasks expects an optional filter object");
   }
+  const filter: WatchBoardListFilter = {};
+  if (raw.status !== undefined) {
+    if (typeof raw.status === "string") {
+      filter.status = raw.status;
+    } else if (
+      Array.isArray(raw.status) &&
+      raw.status.every((item) => typeof item === "string")
+    ) {
+      filter.status = [...raw.status];
+    } else {
+      throw new TypeError(
+        "board.listTasks filter.status must be a string or string[]",
+      );
+    }
+  }
+  if (raw.archived !== undefined) {
+    if (
+      typeof raw.archived === "boolean" ||
+      raw.archived === "include" ||
+      raw.archived === "only" ||
+      raw.archived === "exclude"
+    ) {
+      filter.archived = raw.archived;
+    } else {
+      throw new TypeError(
+        'board.listTasks filter.archived must be boolean or "include" | "only" | "exclude"',
+      );
+    }
+  }
+  if (raw.updatedBefore !== undefined) {
+    if (
+      typeof raw.updatedBefore !== "number" ||
+      !Number.isFinite(raw.updatedBefore)
+    ) {
+      throw new TypeError(
+        "board.listTasks filter.updatedBefore must be a finite number",
+      );
+    }
+    filter.updatedBefore = raw.updatedBefore;
+  }
+  if (raw.updatedAfter !== undefined) {
+    if (
+      typeof raw.updatedAfter !== "number" ||
+      !Number.isFinite(raw.updatedAfter)
+    ) {
+      throw new TypeError(
+        "board.listTasks filter.updatedAfter must be a finite number",
+      );
+    }
+    filter.updatedAfter = raw.updatedAfter;
+  }
+  if (raw.conversationId !== undefined) {
+    if (typeof raw.conversationId !== "string") {
+      throw new TypeError(
+        "board.listTasks filter.conversationId must be a string",
+      );
+    }
+    filter.conversationId = raw.conversationId;
+  }
+  if (raw.parentId !== undefined) {
+    if (raw.parentId !== null && typeof raw.parentId !== "string") {
+      throw new TypeError(
+        "board.listTasks filter.parentId must be a string or null",
+      );
+    }
+    filter.parentId = raw.parentId;
+  }
+  if (raw.assigneeAgentId !== undefined) {
+    if (
+      raw.assigneeAgentId !== null &&
+      typeof raw.assigneeAgentId !== "string"
+    ) {
+      throw new TypeError(
+        "board.listTasks filter.assigneeAgentId must be a string or null",
+      );
+    }
+    filter.assigneeAgentId = raw.assigneeAgentId;
+  }
+  if (raw.limit !== undefined) {
+    if (
+      typeof raw.limit !== "number" ||
+      !Number.isSafeInteger(raw.limit) ||
+      raw.limit < 1
+    ) {
+      throw new TypeError(
+        "board.listTasks filter.limit must be a positive integer",
+      );
+    }
+    filter.limit = Math.min(MAX_BOARD_LIST_LIMIT, raw.limit);
+  }
+  return filter;
+}
 
+function parseBoardGetTaskArg(raw: unknown): string | number {
+  if (typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 1) {
+    return raw;
+  }
+  if (typeof raw === "string" && raw.trim() !== "") {
+    return raw.trim();
+  }
+  throw new TypeError("board.getTask expects a task number or id");
+}
+
+interface RealmFailure {
+  ok: false;
+  code: "runtime_error" | "timeout";
+  error: string;
+  timedOut: boolean;
+  effects: Effect[];
+}
+
+async function executeWatchRealm<T>(input: {
+  script: string;
+  ctxValue: Record<string, unknown>;
+  probe: WatchProbe;
+  options: WatchRealmOptions;
+  extractResult: (args: {
+    realm: Realm;
+    value: unknown;
+    effects: Effect[];
+  }) => T | RealmFailure;
+}): Promise<T | RealmFailure> {
+  const { script, ctxValue, probe, options, extractResult } = input;
   const syncTimeoutMs = options.syncTimeoutMs ?? WATCH_REALM_SYNC_TIMEOUT_MS;
   const asyncTimeoutMs = options.asyncTimeoutMs ?? WATCH_REALM_ASYNC_TIMEOUT_MS;
   const maxCalls = options.maxCalls ?? WATCH_REALM_MAX_CALLS;
-  const now = options.now ?? Date.now();
 
   let calls = 0;
   let scopeHandle: { seal: () => Effect[] } | undefined;
@@ -570,12 +1005,26 @@ export async function runWatchRealm(
       return undefined;
     },
     mounts: (r) => {
+      const deepFreeze = vm.runInContext(
+        `(raw) => {
+          const freeze = (v) => {
+            if (v !== null && typeof v === "object") {
+              Object.freeze(v);
+              for (const k of Object.keys(v)) freeze(v[k]);
+            }
+            return v;
+          };
+          return freeze(JSON.parse(raw));
+        }`,
+        r.context,
+      ) as (raw: string) => unknown;
+
       const prBinding = r.binding(
         "watch.github.pr",
         async (first: unknown, second?: unknown) => {
-          const input = parseGithubPrArgs(first, second);
+          const args = parseGithubPrArgs(first, second);
           const result = await probe(
-            { adapter: "github_pr", repo: input.repo, number: input.number },
+            { adapter: "github_pr", repo: args.repo, number: args.number },
             { signal: r.signal },
           );
           if (r.killed) throw new Error("the realm was killed");
@@ -611,7 +1060,49 @@ export async function runWatchRealm(
         },
       );
 
+      const listTasksBinding = r.binding(
+        "watch.board.listTasks",
+        async (first?: unknown) => {
+          const filter = parseBoardListFilter(first);
+          if (options.board === undefined) {
+            throw new Error("board adapter is not available in this watch");
+          }
+          const tasks = await options.board.listTasks(filter);
+          if (r.killed) throw new Error("the realm was killed");
+          return deepFreeze(JSON.stringify(tasks));
+        },
+        (first?: unknown) => {
+          try {
+            const filter = parseBoardListFilter(first);
+            return filter === undefined ? "all" : JSON.stringify(filter);
+          } catch {
+            return "invalid args";
+          }
+        },
+      );
+
+      const getTaskBinding = r.binding(
+        "watch.board.getTask",
+        async (first: unknown) => {
+          const target = parseBoardGetTaskArg(first);
+          if (options.board === undefined) {
+            throw new Error("board adapter is not available in this watch");
+          }
+          const task = await options.board.getTask(target);
+          if (r.killed) throw new Error("the realm was killed");
+          return task === null ? null : deepFreeze(JSON.stringify(task));
+        },
+        (first: unknown) => {
+          try {
+            return String(parseBoardGetTaskArg(first));
+          } catch {
+            return "invalid args";
+          }
+        },
+      );
+
       // Build frozen containers inside the realm so their prototypes belong to the realm.
+      // Never export `eta` from `"eta:watch"` so it never collides with global `eta`.
       const github = (
         vm.runInContext("(pr) => Object.freeze({ pr })", r.context) as (
           pr: unknown,
@@ -622,30 +1113,27 @@ export async function runWatchRealm(
           get: unknown,
         ) => unknown
       )(getBinding);
-      const ctx = (
+      const board = (
         vm.runInContext(
-          `(raw) => {
-            const freeze = (v) => {
-              if (v !== null && typeof v === "object") {
-                Object.freeze(v);
-                for (const k of Object.keys(v)) freeze(v[k]);
-              }
-              return v;
-            };
-            return freeze(JSON.parse(raw));
-          }`,
+          "(listTasks, getTask) => Object.freeze({ listTasks, getTask })",
           r.context,
-        ) as (raw: string) => unknown
-      )(JSON.stringify({ state, vars, now }));
+        ) as (listTasks: unknown, getTask: unknown) => unknown
+      )(listTasksBinding, getTaskBinding);
+      const ctx = deepFreeze(JSON.stringify(ctxValue));
 
-      const watchModule = r.synthetic("eta:watch", { github, http, ctx });
+      const watchModule = r.synthetic("eta:watch", {
+        github,
+        http,
+        board,
+        ctx,
+      });
       let userModule: vm.Module | undefined;
 
       return (specifier) => {
         if (specifier === "eta:watch") return watchModule;
         if (specifier === "eta:watch-user") {
           if (userModule === undefined) {
-            userModule = new vm.SourceTextModule(machine.script, {
+            userModule = new vm.SourceTextModule(script, {
               context: r.context,
               identifier: "watch-user.mjs",
               importModuleDynamically: async (inner: string) => {
@@ -719,124 +1207,7 @@ export async function runWatchRealm(
 
     const evaluation = await Promise.race([evalPromise, abortPromise]);
     const effects = fitEffects(evaluation.effects);
-
-    // Copy and validate the return value before killing the realm.
-    const rawValue = evaluation.value;
-    if (
-      rawValue === null ||
-      rawValue === undefined ||
-      typeof rawValue !== "object" ||
-      Array.isArray(rawValue)
-    ) {
-      return {
-        ok: false,
-        code: "invalid_return",
-        error:
-          "check(ctx) must return an object { to, label?, vars?, extract? }",
-        timedOut: false,
-        effects,
-      };
-    }
-
-    const record = rawValue as Record<string, unknown>;
-    const to = record.to;
-    if (typeof to !== "string" || !Object.hasOwn(machine.states, to)) {
-      const declared = Object.keys(machine.states).join(", ");
-      return {
-        ok: false,
-        code: "invalid_return",
-        error: `returned state ${JSON.stringify(to)} is not in declared states (${declared})`,
-        timedOut: false,
-        effects,
-      };
-    }
-
-    let label: string | undefined;
-    if (record.label !== undefined && record.label !== null) {
-      if (typeof record.label !== "string") {
-        return {
-          ok: false,
-          code: "invalid_return",
-          error: "returned label must be a string",
-          timedOut: false,
-          effects,
-        };
-      }
-      if (record.label.length > MAX_LABEL) {
-        return {
-          ok: false,
-          code: "invalid_return",
-          error: `returned label must be at most ${MAX_LABEL} characters`,
-          timedOut: false,
-          effects,
-        };
-      }
-      label = record.label;
-    }
-
-    let nextVars = vars;
-    if (record.vars !== undefined) {
-      let ownedVars: unknown;
-      try {
-        ownedVars = realm.own(record.vars);
-      } catch (error) {
-        return {
-          ok: false,
-          code: "invalid_return",
-          error: `returned vars is not JSON-serializable: ${errorMessage(error)}`,
-          timedOut: false,
-          effects,
-        };
-      }
-      const checkedVars = validateVarsObject(ownedVars);
-      if (!checkedVars.ok) {
-        return {
-          ok: false,
-          code:
-            checkedVars.code === "vars_too_large"
-              ? "vars_too_large"
-              : "invalid_return",
-          error: checkedVars.message,
-          timedOut: false,
-          effects,
-        };
-      }
-      nextVars = checkedVars.vars;
-    }
-
-    let extract: unknown;
-    let hasExtract = false;
-    if (record.extract !== undefined) {
-      hasExtract = true;
-      try {
-        extract = JSON.parse(JSON.stringify(realm.own(record.extract)));
-      } catch (error) {
-        return {
-          ok: false,
-          code: "invalid_return",
-          error: `returned extract is not JSON-serializable: ${errorMessage(error)}`,
-          timedOut: false,
-          effects,
-        };
-      }
-    }
-
-    const target = machine.states[to]!;
-    const phaseLabel = label ?? target.label ?? null;
-    const moves: EsmWatchMove[] =
-      to !== state ? [{ from: state, to, label: phaseLabel }] : [];
-
-    return {
-      ok: true,
-      state: to,
-      phaseLabel,
-      moves,
-      wake: target.wake,
-      intervalMs: target.intervalMs,
-      vars: nextVars,
-      ...(hasExtract ? { extract } : {}),
-      effects,
-    };
+    return extractResult({ realm, value: evaluation.value, effects });
   } catch (error) {
     const effects = fitEffects(sealedEffects ?? scopeHandle?.seal() ?? []);
     const msg = errorMessage(error);
@@ -857,6 +1228,357 @@ export async function runWatchRealm(
       realm.kill();
     }
   }
+}
+
+/**
+ * Runs one tick of `machine.script` inside a fresh `Realm` and kills the realm before returning.
+ * Never throws; runtime errors, forbidden imports, quota denials, invalid return shapes and
+ * timeouts are returned as `{ ok: false, ... }`.
+ */
+export async function runWatchRealm(
+  machine: EsmWatchMachine,
+  state: string,
+  vars: Record<string, unknown>,
+  probe: WatchProbe,
+  options: WatchRealmOptions = {},
+): Promise<EsmWatchTickResult> {
+  if (!Object.hasOwn(machine.states, state)) {
+    return {
+      ok: false,
+      code: "invalid_return",
+      error: `"${state}" is not a state of this watch`,
+      timedOut: false,
+      effects: [],
+    };
+  }
+
+  const now = options.now ?? Date.now();
+  return await executeWatchRealm<EsmWatchTickResult>({
+    script: machine.script,
+    ctxValue: { state, vars, now },
+    probe,
+    options,
+    extractResult: ({ realm, value: rawValue, effects }) => {
+      if (
+        rawValue === null ||
+        rawValue === undefined ||
+        typeof rawValue !== "object" ||
+        Array.isArray(rawValue)
+      ) {
+        return {
+          ok: false,
+          code: "invalid_return",
+          error:
+            "check(ctx) must return an object { to, label?, vars?, extract? }",
+          timedOut: false,
+          effects,
+        };
+      }
+
+      const record = rawValue as Record<string, unknown>;
+      const to = record.to;
+      if (typeof to !== "string" || !Object.hasOwn(machine.states, to)) {
+        const declared = Object.keys(machine.states).join(", ");
+        return {
+          ok: false,
+          code: "invalid_return",
+          error: `returned state ${JSON.stringify(to)} is not in declared states (${declared})`,
+          timedOut: false,
+          effects,
+        };
+      }
+
+      let label: string | undefined;
+      if (record.label !== undefined && record.label !== null) {
+        if (typeof record.label !== "string") {
+          return {
+            ok: false,
+            code: "invalid_return",
+            error: "returned label must be a string",
+            timedOut: false,
+            effects,
+          };
+        }
+        if (record.label.length > MAX_LABEL) {
+          return {
+            ok: false,
+            code: "invalid_return",
+            error: `returned label must be at most ${MAX_LABEL} characters`,
+            timedOut: false,
+            effects,
+          };
+        }
+        label = record.label;
+      }
+
+      let nextVars = vars;
+      if (record.vars !== undefined) {
+        let ownedVars: unknown;
+        try {
+          ownedVars = realm.own(record.vars);
+        } catch (error) {
+          return {
+            ok: false,
+            code: "invalid_return",
+            error: `returned vars is not JSON-serializable: ${errorMessage(error)}`,
+            timedOut: false,
+            effects,
+          };
+        }
+        const checkedVars = validateVarsObject(ownedVars);
+        if (!checkedVars.ok) {
+          return {
+            ok: false,
+            code:
+              checkedVars.code === "vars_too_large"
+                ? "vars_too_large"
+                : "invalid_return",
+            error: checkedVars.message,
+            timedOut: false,
+            effects,
+          };
+        }
+        nextVars = checkedVars.vars;
+      }
+
+      let extract: unknown;
+      let hasExtract = false;
+      if (record.extract !== undefined) {
+        hasExtract = true;
+        try {
+          extract = JSON.parse(JSON.stringify(realm.own(record.extract)));
+        } catch (error) {
+          return {
+            ok: false,
+            code: "invalid_return",
+            error: `returned extract is not JSON-serializable: ${errorMessage(error)}`,
+            timedOut: false,
+            effects,
+          };
+        }
+      }
+
+      const target = machine.states[to]!;
+      const phaseLabel = label ?? target.label ?? null;
+      const moves: EsmWatchMove[] =
+        to !== state ? [{ from: state, to, label: phaseLabel }] : [];
+
+      return {
+        ok: true,
+        state: to,
+        phaseLabel,
+        moves,
+        wake: target.wake,
+        intervalMs: target.intervalMs,
+        vars: nextVars,
+        ...(hasExtract ? { extract } : {}),
+        effects,
+      };
+    },
+  });
+}
+
+/**
+ * Runs one tick of a routine watch script inside a fresh `Realm` and kills the realm before
+ * returning. Expects `{ trigger: boolean, payload?, vars?, eventId? }`.
+ */
+export async function runRoutineWatchRealm(
+  script: string,
+  vars: Record<string, unknown>,
+  probe: WatchProbe,
+  options: WatchRealmOptions & { routineId?: string; dryRun?: boolean } = {},
+): Promise<RoutineWatchTickResult> {
+  const now = options.now ?? Date.now();
+  return await executeWatchRealm<RoutineWatchTickResult>({
+    script,
+    ctxValue: {
+      vars,
+      now,
+      routineId: options.routineId ?? "",
+      dryRun: options.dryRun === true,
+    },
+    probe,
+    options,
+    extractResult: ({ realm, value: rawValue, effects }) => {
+      if (
+        rawValue === null ||
+        rawValue === undefined ||
+        typeof rawValue !== "object" ||
+        Array.isArray(rawValue)
+      ) {
+        return {
+          ok: false,
+          code: "invalid_return",
+          error:
+            "check(ctx) must return an object { trigger: boolean, payload?, vars?, eventId? }",
+          timedOut: false,
+          effects,
+        };
+      }
+
+      const record = rawValue as Record<string, unknown>;
+      if (typeof record.trigger !== "boolean") {
+        return {
+          ok: false,
+          code: "invalid_return",
+          error: "returned trigger must be a boolean",
+          timedOut: false,
+          effects,
+        };
+      }
+
+      let nextVars = vars;
+      if (record.vars !== undefined) {
+        let ownedVars: unknown;
+        try {
+          ownedVars = realm.own(record.vars);
+        } catch (error) {
+          return {
+            ok: false,
+            code: "invalid_return",
+            error: `returned vars is not JSON-serializable: ${errorMessage(error)}`,
+            timedOut: false,
+            effects,
+          };
+        }
+        const checkedVars = validateVarsObject(ownedVars);
+        if (!checkedVars.ok) {
+          return {
+            ok: false,
+            code:
+              checkedVars.code === "vars_too_large"
+                ? "vars_too_large"
+                : "invalid_return",
+            error: checkedVars.message,
+            timedOut: false,
+            effects,
+          };
+        }
+        nextVars = checkedVars.vars;
+      }
+
+      let payload: unknown;
+      let hasPayload = false;
+      if (record.payload !== undefined) {
+        try {
+          const ownedPayload = realm.own(record.payload);
+          if (ownedPayload !== undefined) {
+            payload = JSON.parse(JSON.stringify(ownedPayload));
+            hasPayload = true;
+          }
+        } catch (error) {
+          return {
+            ok: false,
+            code: "invalid_return",
+            error: `returned payload is not JSON-serializable: ${errorMessage(error)}`,
+            timedOut: false,
+            effects,
+          };
+        }
+      }
+
+      let eventId: string | undefined;
+      if (record.eventId !== undefined && record.eventId !== null) {
+        if (
+          typeof record.eventId !== "string" ||
+          record.eventId.trim() === ""
+        ) {
+          return {
+            ok: false,
+            code: "invalid_return",
+            error: "returned eventId must be a non-empty string",
+            timedOut: false,
+            effects,
+          };
+        }
+        const trimmed = record.eventId.trim();
+        if (trimmed.length > MAX_EVENT_ID_CHARS) {
+          return {
+            ok: false,
+            code: "invalid_return",
+            error: `returned eventId must be at most ${MAX_EVENT_ID_CHARS} characters`,
+            timedOut: false,
+            effects,
+          };
+        }
+        eventId = trimmed;
+      }
+
+      return {
+        ok: true,
+        trigger: record.trigger,
+        ...(hasPayload ? { payload } : {}),
+        vars: nextVars,
+        ...(eventId === undefined ? {} : { eventId }),
+        effects,
+      };
+    },
+  });
+}
+
+/**
+ * Validates syntax, `"eta:watch"` import allowlist, vars size, and runs one read-only dry-run
+ * probe before saving or enabling a routine `watch` trigger.
+ */
+export async function dryRunRoutineWatch(
+  input: {
+    script: unknown;
+    vars?: unknown;
+    maxScriptBytes?: number | undefined;
+  },
+  probe: WatchProbe,
+  options: WatchRealmOptions & { routineId?: string } = {},
+): Promise<RoutineWatchDryRun> {
+  const errors: Extract<RoutineWatchDryRun, { ok: false }>["errors"] = [];
+  const scriptCheck = validateWatchScript(input.script, {
+    maxBytes: input.maxScriptBytes,
+  });
+  if (!scriptCheck.ok) {
+    errors.push({
+      code: scriptCheck.code,
+      path: "script",
+      message: scriptCheck.message,
+    });
+  }
+  const varsCheck = validateVarsObject(input.vars ?? {});
+  if (!varsCheck.ok) {
+    errors.push({
+      code: varsCheck.code,
+      path: "vars",
+      message: varsCheck.message,
+    });
+  }
+  if (!scriptCheck.ok || !varsCheck.ok) {
+    return { ok: false, errors };
+  }
+
+  const tick = await runRoutineWatchRealm(
+    scriptCheck.script,
+    varsCheck.vars,
+    probe,
+    { ...options, dryRun: true },
+  );
+  if (!tick.ok) {
+    return {
+      ok: false,
+      errors: [
+        {
+          code: tick.code,
+          path: tick.code === "vars_too_large" ? "vars" : "script",
+          message: tick.error,
+        },
+      ],
+      effects: tick.effects,
+    };
+  }
+  return {
+    ok: true,
+    trigger: tick.trigger,
+    ...(Object.hasOwn(tick, "payload") ? { payload: tick.payload } : {}),
+    vars: tick.vars,
+    ...(tick.eventId === undefined ? {} : { eventId: tick.eventId }),
+    effects: tick.effects,
+  };
 }
 
 // ---- Dry run --------------------------------------------------------------------------------

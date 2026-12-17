@@ -55,7 +55,7 @@ export function useChannelPlatforms() {
     legacyPlatforms;
 }
 
-export function isBuiltinPlatform(id: string): id is Builtin {
+function isBuiltinPlatform(id: string): id is Builtin {
   return Object.hasOwn(builtinLabel, id);
 }
 

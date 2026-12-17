@@ -190,23 +190,14 @@ export function attachedFilesOf(
     : [];
 }
 
-/**
- * Whether `message` is a finished `send_file` image message from an agent or Captain
- * containing only image attachment(s) (with optional caption text) and no steps/artifacts.
- */
-export function isImageSendFileMessage(message: MessageView): boolean {
+function isSendFileMessage(message: MessageView): boolean {
   if (!isAgentOrCaptain(message)) return false;
   if (message.kind !== "message") return false;
   if (activeReply(message.status) || message.status === "failed") return false;
   if (!isFoldTarget(message)) return false;
   if (reviewItemsOf(message).length > 0) return false;
   const files = attachedFilesOf(message);
-  if (
-    files.length === 0 ||
-    !files.every((file) => isPictureType(file.contentType))
-  ) {
-    return false;
-  }
+  if (files.length === 0) return false;
   const data = message.data ?? {};
   if (typeof data.captainAssignmentId === "string") return false;
   if (savedSteps({ thinking: message.thinking ?? "", data }).length > 0) {
@@ -214,6 +205,28 @@ export function isImageSendFileMessage(message: MessageView): boolean {
   }
   if (savedArtifacts(data).length > 0) return false;
   return true;
+}
+
+/**
+ * Whether `message` is a finished `send_file` image message from an agent or Captain
+ * containing only image attachment(s) (with optional caption text) and no steps/artifacts.
+ */
+export function isImageSendFileMessage(message: MessageView): boolean {
+  return (
+    isSendFileMessage(message) &&
+    attachedFilesOf(message).every((file) => isPictureType(file.contentType))
+  );
+}
+
+/**
+ * Whether `message` is a finished `send_file` non-image message from an agent or Captain
+ * containing at least one non-image attachment (with optional caption text) and no steps/artifacts.
+ */
+export function isFileSendFileMessage(message: MessageView): boolean {
+  return (
+    isSendFileMessage(message) &&
+    !attachedFilesOf(message).every((file) => isPictureType(file.contentType))
+  );
 }
 
 function isMediaFoldTarget(message: MessageView): boolean {
@@ -226,13 +239,14 @@ function isMediaFoldTarget(message: MessageView): boolean {
   return true;
 }
 
-function resolveMediaTargets(
+function resolveSendFileTargets(
   messages: readonly MessageView[],
+  predicate: (message: MessageView) => boolean,
 ): Map<string, string> {
-  const targetByMediaId = new Map<string, string>();
+  const targetByFileId = new Map<string, string>();
   for (let i = 0; i < messages.length; i += 1) {
     const m = messages[i]!;
-    if (!isImageSendFileMessage(m) || !m.rootMessageId) continue;
+    if (!predicate(m) || !m.rootMessageId) continue;
     let matchedId: string | undefined;
     for (let j = i - 1; j >= 0; j -= 1) {
       const candidate = messages[j]!;
@@ -259,10 +273,10 @@ function resolveMediaTargets(
       }
     }
     if (matchedId !== undefined) {
-      targetByMediaId.set(m.id, matchedId);
+      targetByFileId.set(m.id, matchedId);
     }
   }
-  return targetByMediaId;
+  return targetByFileId;
 }
 
 function isAgentOrCaptain(message: Pick<MessageView, "author">): boolean {
@@ -382,14 +396,23 @@ export function foldConsecutiveAgentCards(
       targetById.set(message.id, message);
     }
   }
-  const mediaTargetById = resolveMediaTargets(messages);
+  const mediaTargetById = resolveSendFileTargets(
+    messages,
+    isImageSendFileMessage,
+  );
+  const fileTargetById = resolveSendFileTargets(
+    messages,
+    isFileSendFileMessage,
+  );
 
   const groups: FoldedTimelineMessage[] = [];
   const groupByPrimaryId = new Map<string, FoldedTimelineMessage>();
   const pendingByTurnId = new Map<string, MessageView[]>();
   const pendingMediaByTargetId = new Map<string, MessageView[]>();
+  const pendingFilesByTargetId = new Map<string, MessageView[]>();
   const cardGroupByTurnKey = new Map<string, FoldedTimelineMessage>();
   const mediaGroupByKey = new Map<string, FoldedTimelineMessage>();
+  const fileGroupByKey = new Map<string, FoldedTimelineMessage>();
 
   for (const message of messages) {
     if (isImageSendFileMessage(message)) {
@@ -448,6 +471,63 @@ export function foldConsecutiveAgentCards(
       continue;
     }
 
+    if (isFileSendFileMessage(message)) {
+      const targetId = fileTargetById.get(message.id);
+      if (targetId !== undefined) {
+        const targetGroup = groupByPrimaryId.get(targetId);
+        if (targetGroup) {
+          targetGroup.cardMessages.push(message);
+        } else {
+          const list = pendingFilesByTargetId.get(targetId);
+          if (list) list.push(message);
+          else pendingFilesByTargetId.set(targetId, [message]);
+        }
+        continue;
+      }
+
+      if (message.rootMessageId) {
+        const key = `${message.author}\0${message.agentId ?? ""}\0${message.rootMessageId}`;
+        const existing = fileGroupByKey.get(key);
+        if (existing) {
+          existing.cardMessages.push(message);
+          continue;
+        }
+        const group: FoldedTimelineMessage = {
+          primary: message,
+          cardMessages: [message],
+          cardOnly: true,
+          mediaMessages: [],
+          mediaOnly: false,
+        };
+        groups.push(group);
+        fileGroupByKey.set(key, group);
+        groupByPrimaryId.set(message.id, group);
+        continue;
+      }
+
+      const prev = groups.at(-1);
+      if (
+        prev?.cardOnly &&
+        isFileSendFileMessage(prev.primary) &&
+        sameAgentAuthor(prev.primary, message) &&
+        prev.primary.rootMessageId === null
+      ) {
+        prev.cardMessages.push(message);
+        continue;
+      }
+
+      const group: FoldedTimelineMessage = {
+        primary: message,
+        cardMessages: [message],
+        cardOnly: true,
+        mediaMessages: [],
+        mediaOnly: false,
+      };
+      groups.push(group);
+      groupByPrimaryId.set(message.id, group);
+      continue;
+    }
+
     const cardOnly = isCardOnlyMessage(message);
     const turnId = cardOnly ? turnMessageIdOf(message) : undefined;
 
@@ -498,6 +578,8 @@ export function foldConsecutiveAgentCards(
 
     const pendingMedia = pendingMediaByTargetId.get(message.id);
     if (pendingMedia) pendingMediaByTargetId.delete(message.id);
+    const pendingFiles = pendingFilesByTargetId.get(message.id);
+    if (pendingFiles) pendingFilesByTargetId.delete(message.id);
 
     const group: FoldedTimelineMessage = {
       primary: message,
@@ -506,6 +588,9 @@ export function foldConsecutiveAgentCards(
       mediaMessages: pendingMedia ? [...pendingMedia] : [],
       mediaOnly: false,
     };
+    if (pendingFiles) {
+      group.cardMessages.push(...pendingFiles);
+    }
     const pending = pendingByTurnId.get(message.id);
     if (pending) {
       group.cardMessages.push(...pending);
@@ -527,7 +612,10 @@ export function foldConsecutiveAgentCards(
 export function groupConsecutiveAgentImages(
   messages: readonly MessageView[],
 ): GroupedTimelineRow[] {
-  const mediaTargetById = resolveMediaTargets(messages);
+  const mediaTargetById = resolveSendFileTargets(
+    messages,
+    isImageSendFileMessage,
+  );
   const groups: GroupedTimelineRow[] = [];
   const groupByPrimaryId = new Map<string, GroupedTimelineRow>();
   const pendingMediaByTargetId = new Map<string, MessageView[]>();

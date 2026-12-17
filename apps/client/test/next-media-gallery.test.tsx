@@ -34,10 +34,11 @@ test("NextMessageStream groups consecutive send_file image turns, renders expand
   expect(app.count("id:next-picture-grid")).toBe(2);
   expect(app.count("id:next-picture-chip")).toBe(0);
 
-  // Grouped agent rows: a1, a2, f6 (non-image notes.txt), f7 (standalone 4-image turn) = 4 rows, NOT 12!
+  // Grouped agent rows: a1, a2 (with folded f6 non-image notes.txt), f7 (standalone 4-image turn) = 3 rows, NOT 12!
   expect(app.shows("id:next-agent-msg-a1")).toBe(true);
   expect(app.shows("id:next-agent-msg-a2")).toBe(true);
-  expect(app.shows("id:next-agent-msg-f6")).toBe(true);
+  expect(app.shows("id:next-agent-msg-f6")).toBe(false);
+  expect(app.shows("id:next-att-tile-file")).toBe(true);
   expect(app.shows("id:next-agent-msg-f7")).toBe(true);
   expect(app.shows("id:next-agent-msg-f2")).toBe(false);
   expect(app.shows("id:next-agent-msg-f8")).toBe(false);

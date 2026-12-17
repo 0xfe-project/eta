@@ -1,5 +1,6 @@
 import type { RoutineSummary, TriggerCatalogItem } from "@eta/client-contracts";
 import { expect, test } from "nsh/test";
+import { uiText } from "../src/i18n";
 import {
   buildRoutineSchedule,
   buildRoutineTriggerPayload,
@@ -14,8 +15,10 @@ import {
   reportBody,
   routineHealthBars,
   routineIsRunning,
+  routineNextStatus,
   routineScheduleSummary,
   routineTriggerHasError,
+  routineTriggerObservation,
   runHeadline,
   scheduleValidationError,
   triggerAccountOptions,
@@ -23,6 +26,7 @@ import {
   validatePollingInterval,
   validateTriggerSelection,
 } from "../src/shared/routines/automations";
+import { feedTime, runAgo } from "../src/shared/routines/schedule";
 import { parseTriggerConfigSchema } from "../src/shared/routines/trigger-config";
 
 const baseRoutine = (overrides: Partial<RoutineSummary>): RoutineSummary => ({
@@ -345,4 +349,121 @@ test("status, running, trigger error, and schedule summary helpers work as expec
       report: "# PR Status\nAll checks green.",
     }),
   ).toBe("PR Status");
+});
+
+test("routineNextStatus mirrors the duty roster's next-run line", () => {
+  // Next scheduled run wins
+  expect(
+    routineNextStatus(baseRoutine({ nextRunAt: Date.now() + 5 * 60_000 }))
+      ?.tone,
+  ).toBe("muted");
+
+  // A schedule-less trigger speaks through its live state
+  const trigger = (overrides: Record<string, unknown>) => ({
+    provider: "github",
+    source: "github",
+    trigger: "pr_opened",
+    accountId: null,
+    config: {},
+    instanceId: null,
+    mode: "poll",
+    pollingIntervalMinutes: 5,
+    fallbackReason: null,
+    status: "active",
+    lastError: null,
+    lastEventAt: null,
+    ...overrides,
+  });
+  expect(
+    routineNextStatus(
+      baseRoutine({
+        schedule: null,
+        trigger: trigger({ status: "error", lastError: "boom" }) as never,
+      }),
+    ),
+  ).toEqual({ text: uiText("triggerErrorSummary"), tone: "red" });
+  expect(
+    routineNextStatus(
+      baseRoutine({
+        schedule: null,
+        trigger: trigger({ status: "disabled" }) as never,
+      }),
+    )?.text,
+  ).toBe(uiText("triggerStatusDisabled"));
+  expect(
+    routineNextStatus(
+      baseRoutine({
+        schedule: null,
+        trigger: trigger({}) as never,
+      }),
+    )?.text,
+  ).toBe(uiText("triggerListeningShort"));
+  const withEvent = routineNextStatus(
+    baseRoutine({
+      schedule: null,
+      trigger: trigger({ lastEventAt: Date.now() - 120_000 }) as never,
+    }),
+  );
+  expect(withEvent?.text).toBe(
+    uiText("triggerLastEvent", { ago: runAgo(Date.now() - 120_000) }),
+  );
+
+  // Paused routines show nothing; scheduled ones without a next run say so
+  expect(routineNextStatus(baseRoutine({ enabled: false }))).toBeNull();
+  expect(routineNextStatus(baseRoutine({}))?.text).toBe(
+    uiText("noUpcomingRun"),
+  );
+});
+
+test("routineTriggerObservation captions provider stats per kind", () => {
+  const trigger = (overrides: Record<string, unknown>) => ({
+    provider: "web-monitor",
+    source: "page",
+    trigger: "changed",
+    accountId: null,
+    config: {},
+    instanceId: null,
+    mode: "poll",
+    pollingIntervalMinutes: 15,
+    fallbackReason: null,
+    status: "active",
+    lastError: null,
+    lastEventAt: null,
+    lastCheckedAt: null,
+    watchedCount: null,
+    ...overrides,
+  });
+  const at = Date.now() - 60_000;
+
+  const webMonitor = routineTriggerObservation(
+    trigger({ lastCheckedAt: at, lastEventAt: at }) as never,
+  );
+  expect(webMonitor).toContain(
+    uiText("triggerLastCheckedAt", { time: feedTime(at) }),
+  );
+  expect(webMonitor).toContain(
+    uiText("triggerLastChangeAt", { time: feedTime(at) }),
+  );
+
+  const fileWatch = routineTriggerObservation(
+    trigger({
+      provider: "file-watch",
+      watchedCount: 3,
+      lastEventAt: null,
+      lastCheckedAt: at,
+    }) as never,
+  );
+  expect(fileWatch).toContain(
+    uiText("triggerWatchedPathsCountPlural", { count: 3 }),
+  );
+  expect(fileWatch).toContain(uiText("triggerNoEventsYet"));
+
+  const untouched = routineTriggerObservation(
+    trigger({
+      provider: "rss",
+      lastEventAt: null,
+      lastCheckedAt: null,
+    }) as never,
+  );
+  expect(untouched).toContain(uiText("triggerNoEventsYet"));
 });

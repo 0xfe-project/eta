@@ -42,7 +42,11 @@ export function routineProposals(deps: {
 
     /** Refused: what the routines page refuses (no name or brief, a zone or schedule/trigger that cannot run). */
     async check(input) {
-      const fields = deps.routines().check(input);
+      const routines = deps.routines();
+      const fields = routines.check(input);
+      if (fields.trigger !== null) {
+        await routines.validateTrigger(fields.trigger, { enabled: true });
+      }
       return {
         name: fields.name,
         brief: fields.brief,
