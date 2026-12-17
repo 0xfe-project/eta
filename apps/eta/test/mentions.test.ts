@@ -255,7 +255,40 @@ describe("the conversation_info tool", () => {
     expect(info).toContain("Conversation: plans");
     expect(info).toContain(`Project: ${project.name}, at ${project.path}`);
     expect(info).not.toContain("Decided so far:");
-    expect(info).toContain("Ada (you, steward)");
-    expect(info).toContain("Bob");
+    expect(info).toContain("Ada (you, steward) [fake:fake-model]");
+    expect(info).toContain("Bob [fake:fake-model]");
+  });
+
+  it("includes each member's configured model and runtime, omitting unset fields", async () => {
+    const { models, requests } = scriptedModels((request) =>
+      request.lastRole === "toolResult"
+        ? say("Got it.")
+        : call("conversation_info", {}),
+    );
+    const w = await world({ models });
+    const ada = await w.agent("Ada");
+    const hydrogen = await w.agent("Hydrogen", {
+      runtime: "antigravity",
+      model: "antigravity:gemini-4-hydrogen",
+    });
+    const codex = await w.agent("Codex", {
+      runtime: "codex",
+      model: null,
+    });
+    const unset = await w.agent("Unset");
+    w.host.db.query("UPDATE agent SET model = NULL WHERE id = ?").run(unset.id);
+    const project = await w.project();
+    const group = await w.group(
+      project.id,
+      [ada.id, hydrogen.id, codex.id, unset.id],
+      "routing",
+    );
+    await w.watch(group.id);
+    const sent = await w.send(group.id, "who is here?");
+    await w.settled(group.id, sent.replies[0]!.id);
+    const info = requests[1]!.last;
+    expect(info).toContain(
+      "Members: Ada (you, steward) [fake:fake-model], Hydrogen [antigravity · gemini-4-hydrogen], Codex [codex], Unset",
+    );
   });
 });
