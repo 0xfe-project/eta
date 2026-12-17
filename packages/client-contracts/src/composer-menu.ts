@@ -24,6 +24,12 @@ export interface MenuMember {
   busy: boolean;
 }
 
+export interface MenuSkill {
+  name: string;
+  description: string;
+  source?: "project" | "plugin" | "user";
+}
+
 export type MenuItem =
   | {
       kind: "member";
@@ -31,6 +37,13 @@ export type MenuItem =
       label: string;
       hint: string;
       memberId: string;
+    }
+  | {
+      kind: "skill";
+      value: string;
+      label: string;
+      description: string;
+      source?: "project" | "plugin" | "user";
     }
   | { kind: "file"; value: string; label: string }
   | {
@@ -63,6 +76,7 @@ export interface MenuState {
 
 /** How many rows each source may contribute: enough to choose from, short enough to read. */
 const MAX_MEMBERS = 8;
+const MAX_SKILLS = 8;
 const MAX_FILES = 8;
 const MAX_TASKS = 8;
 
@@ -136,6 +150,7 @@ function groupFirst(
 export function buildMenu(input: {
   text: string;
   members: readonly MenuMember[];
+  skills?: readonly MenuSkill[];
   files: readonly string[];
   /** The board, for `#`. */
   tasks: readonly MenuTask[];
@@ -161,6 +176,27 @@ export function buildMenu(input: {
         hint: member.busy ? "busy" : "",
         memberId: member.id,
       }));
+    const skills: MenuItem[] = (input.skills ?? [])
+      .map((skill) => {
+        if (!query) return { skill, score: 0 };
+        const nameScore = fuzzyScore(query, skill.name);
+        const descScore = fuzzyScore(query, skill.description);
+        if (nameScore < 0 && descScore < 0) return { skill, score: -1 };
+        const score = nameScore >= 0 ? nameScore + 100 : descScore;
+        return { skill, score };
+      })
+      .filter((entry) => entry.score >= 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, MAX_SKILLS)
+      .map((entry) => ({
+        kind: "skill" as const,
+        value: `/${entry.skill.name} `,
+        label: entry.skill.name,
+        description: entry.skill.description,
+        ...(entry.skill.source === undefined
+          ? {}
+          : { source: entry.skill.source }),
+      }));
     const files: MenuItem[] = input.files
       .map((file) => ({ file, score: fuzzyScore(query, file) }))
       .filter((entry) => entry.score >= 0)
@@ -171,7 +207,7 @@ export function buildMenu(input: {
         value: `@${entry.file} `,
         label: entry.file,
       }));
-    const items = [...members, ...files];
+    const items = [...members, ...skills, ...files];
     return items.length === 0
       ? null
       : { kind: "at", query: mention.query, start: mention.start, items };

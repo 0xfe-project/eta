@@ -50,4 +50,9 @@ export const queryKeys = {
     all: ["attachments"] as const,
     picture: (id: string) => ["attachments", "picture", id] as const,
   },
+  conversations: {
+    all: ["conversations"] as const,
+    skills: (conversationId: string) =>
+      ["conversations", "skills", conversationId] as const,
+  },
 };

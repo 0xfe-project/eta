@@ -183,6 +183,7 @@ export const chatMessages = {
   ],
   mention: ["Mention {{name}}", "提及 {{name}}"],
   projectFile: ["Project file", "项目文件"],
+  skillBadge: ["skill", "技能"],
   sendingMessage: ["Sending…", "发送中…"],
   sendFailed: ["Not sent: {{reason}}", "发送失败：{{reason}}"],
   sendingQueued: ["Sending", "发送中"],

@@ -22,6 +22,11 @@ import {
   mentionLabel,
 } from "@eta/client-contracts/composer-target";
 import { computed, effect, signal, untracked } from "nsh";
+import { useQuery } from "tanstack-query-nsh";
+import { conversationsApi } from "../api/domains/conversations";
+import { useEtaQueryClientAccessor } from "../api/eta-query";
+import { queryKeys } from "../api/keys";
+import { useTransport } from "../api/transport";
 import {
   attachment,
   chatText,
@@ -140,8 +145,28 @@ export function createChatInput(options: ChatInputOptions) {
       });
   }
 
+  const transport = useTransport();
+  const getQueryClient = useEtaQueryClientAccessor();
+  const skillsEnabled = signal(false);
+  const skillsQuery = useQuery(() =>
+    conversationsApi.queries.skills(transport, conversationId, {
+      enabled: skillsEnabled(),
+    }),
+  );
+  const skills = computed(() => skillsQuery.data()?.skills ?? []);
+  function askSkills() {
+    if (!skillsEnabled()) {
+      skillsEnabled.set(true);
+      return;
+    }
+    void untracked(getQueryClient).invalidateQueries({
+      queryKey: queryKeys.conversations.skills(conversationId),
+    });
+  }
+
   function describe(item: MenuItem) {
     if (item.kind === "task") return item.label;
+    if (item.kind === "skill") return item.description;
     if (item.kind === "file") return uiText("projectFile");
     return uiText(item.hint ? "memberWorking" : "askForAReply");
   }
@@ -188,6 +213,8 @@ export function createChatInput(options: ChatInputOptions) {
                 name: mentionLabel(member, members()),
               }))
           : undefined,
+        skills,
+        onSkills: askSkills,
         files,
         onFiles: askFiles,
         tasks: () => host.tasks(),

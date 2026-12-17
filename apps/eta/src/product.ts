@@ -56,7 +56,12 @@ import { join } from "node:path";
 import process from "node:process";
 import { WELL_KNOWN_HOST_PATH } from "@eta/client-contracts";
 import { kernelOn, thinkingLevelsFor } from "@eta/core";
-import { parseModelId, peerAddressOf, redactionMiddleware } from "@eta/server";
+import {
+  discoverSessionSkills,
+  parseModelId,
+  peerAddressOf,
+  redactionMiddleware,
+} from "@eta/server";
 import { acpPlugin } from "./acp/plugin";
 import { AcpService } from "./acp/service";
 import { deleteAgent } from "./agents/delete";
@@ -2503,6 +2508,36 @@ export function createProduct(options: {
             targets,
             pending: memberPending,
             search,
+            skillsForConversation: async (conversation) => {
+              const project = projects.get(conversation.projectId);
+              if (project === undefined) return [];
+              const machine = machines.get(project.machineId);
+              await plugins.registry.refresh();
+              const extraDirs = [
+                ...new Set(
+                  conversations
+                    .participants(conversation.id)
+                    .flatMap((participant) =>
+                      plugins.skillDirsFor({
+                        agentId: participant.agentId,
+                      } as SessionMeta),
+                    ),
+                ),
+              ];
+              const home = options.home ?? homedir();
+              const cwd = machine?.kind === "primary" ? project.path : home;
+              const skills = await discoverSessionSkills({
+                cwd,
+                home,
+                extraDirs,
+                warn,
+              });
+              return skills.map(({ name, description, source }) => ({
+                name,
+                description,
+                source,
+              }));
+            },
             changed,
             created,
           },
