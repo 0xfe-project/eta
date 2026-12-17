@@ -8,6 +8,7 @@ import {
   foldConsecutiveAgentCards,
   groupConsecutiveAgentImages,
   isCardOnlyMessage,
+  isFileSendFileMessage,
   isHiddenTimelineMessage,
   isImageSendFileMessage,
   isSystemNotice,
@@ -954,7 +955,6 @@ test("foldConsecutiveAgentCards and groupConsecutiveAgentImages group send_file 
     "u1",
     "r-ada",
     "r-bob",
-    "ada-txt",
     "ada-turn2",
   ]);
   expect(foldedMixed[1]?.mediaMessages.map((m) => m.id)).toEqual([
@@ -963,11 +963,12 @@ test("foldConsecutiveAgentCards and groupConsecutiveAgentImages group send_file 
   ]);
   expect(foldedMixed[1]?.cardMessages.map((m) => m.id)).toEqual([
     "r-ada",
+    "ada-txt",
     "ada-draft",
   ]);
   expect(foldedMixed[2]?.mediaMessages.map((m) => m.id)).toEqual(["bob-1"]);
 
-  // Legacy keeps task_draft unfolded while still grouping Ada's and Bob's images separately.
+  // Legacy keeps task_draft and non-image send_file unfolded while still grouping images.
   const legacyMixed = groupConsecutiveAgentImages(mixed);
   expect(legacyMixed.map((g) => g.primary.id)).toEqual([
     "u1",
@@ -982,4 +983,79 @@ test("foldConsecutiveAgentCards and groupConsecutiveAgentImages group send_file 
     "ada-2",
   ]);
   expect(legacyMixed[2]?.mediaMessages.map((m) => m.id)).toEqual(["bob-1"]);
+});
+
+test("foldConsecutiveAgentCards folds non-image send_file rows onto owning reply and groups standalone file turns", () => {
+  const fileMsg = (
+    id: string,
+    seq: number,
+    agentId: string,
+    rootMessageId: string | null,
+    name: string,
+    caption = "",
+  ) =>
+    msg({
+      id,
+      seq,
+      author: "agent",
+      agentId,
+      rootMessageId,
+      text: caption,
+      data: {
+        attachments: [
+          {
+            id: `att-${id}`,
+            name,
+            contentType: "application/pdf",
+            size: 4096,
+          },
+        ],
+      },
+    });
+
+  const f1 = fileMsg("f1", 2, "ada", "u1", "架构设计方案.pdf", "设计文档");
+  expect(isFileSendFileMessage(f1)).toBe(true);
+  expect(isImageSendFileMessage(f1)).toBe(false);
+
+  // 1. Non-image send_file before and after owning reply in the same turn.
+  const withReply = [
+    msg({ id: "u1", seq: 1, author: "user", text: "Send the docs" }),
+    f1,
+    msg({
+      id: "r1",
+      seq: 3,
+      author: "agent",
+      agentId: "ada",
+      rootMessageId: "u1",
+      text: "Here are the files:",
+    }),
+    fileMsg("f2", 4, "ada", "u1", "notes.txt", "Meeting notes"),
+  ];
+  const foldedWithReply = foldConsecutiveAgentCards(withReply);
+  expect(foldedWithReply.map((g) => g.primary.id)).toEqual(["u1", "r1"]);
+  expect(foldedWithReply[1]?.cardOnly).toBe(false);
+  expect(foldedWithReply[1]?.cardMessages.map((m) => m.id)).toEqual([
+    "r1",
+    "f1",
+    "f2",
+  ]);
+  expect(findStreamEntryIndex(foldedWithReply, { messageId: "f1" })).toBe(1);
+  expect(findStreamEntryIndex(foldedWithReply, { messageId: "f2" })).toBe(1);
+
+  // 2. Standalone consecutive non-image send_file rows from same turn group together cleanly.
+  const standalone = [
+    msg({ id: "u2", seq: 5, author: "user", text: "Files only" }),
+    fileMsg("s1", 6, "ada", "u2", "a.pdf", "First"),
+    fileMsg("s2", 7, "ada", "u2", "b.csv", "Second"),
+    fileMsg("s3", 8, "bob", "u2", "c.txt", "Bob file"),
+  ];
+  const foldedStandalone = foldConsecutiveAgentCards(standalone);
+  expect(foldedStandalone.map((g) => g.primary.id)).toEqual(["u2", "s1", "s3"]);
+  expect(foldedStandalone[1]?.cardOnly).toBe(true);
+  expect(foldedStandalone[1]?.cardMessages.map((m) => m.id)).toEqual([
+    "s1",
+    "s2",
+  ]);
+  expect(foldedStandalone[2]?.cardOnly).toBe(true);
+  expect(foldedStandalone[2]?.cardMessages.map((m) => m.id)).toEqual(["s3"]);
 });
