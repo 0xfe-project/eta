@@ -3,6 +3,7 @@ import {
   captainOutcomeOperationId,
   captainProposalOf,
   isCaptainOutcome,
+  isWatchWake,
 } from "@eta/client-contracts";
 import { reviewItemsOf } from "./captain-review";
 
@@ -12,7 +13,11 @@ function withData(message: MessageView): MessageView {
 
 function isAnchorCandidate(message: MessageView): boolean {
   const safe = withData(message);
-  if (safe.data.event === "task_draft_decided" || isCaptainOutcome(safe))
+  if (
+    safe.data.event === "task_draft_decided" ||
+    isCaptainOutcome(safe) ||
+    isWatchWake(safe)
+  )
     return false;
   return (
     safe.author === "user" ||
@@ -67,8 +72,12 @@ export function indexInserts(messages: MessageView[]) {
   const additions = new Map<string, MessageView[]>();
   const foldedTo = new Map<string, string>();
   const rows = messages.filter((message) => {
-    // Written for the agent that drafted the task to read: not shown.
-    if (message.data?.event === "task_draft_decided") return false;
+    // Written for the agent that drafted the task or woke from a watch to read: not shown.
+    if (
+      message.data?.event === "task_draft_decided" ||
+      isWatchWake(withData(message))
+    )
+      return false;
     const target = resolveFoldTarget(message);
     if (target !== undefined) {
       foldedTo.set(message.id, target);

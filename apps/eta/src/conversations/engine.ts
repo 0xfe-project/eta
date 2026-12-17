@@ -34,6 +34,7 @@ import type { Database } from "bun:sqlite";
 import type { AgentInput, AgentRecord, AgentStore } from "../agents/store";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
+import type { ConversationWatchService } from "../watches/conversation";
 import type { AttachmentRecord, AttachmentStore } from "./attachments";
 import type { RunUsageSink, SessionHandle, SessionPlace } from "./places";
 import type { ConversationPolicies } from "./policy";
@@ -258,6 +259,7 @@ export class Engine {
   readonly #opened = new Map<string, string>();
   /** What each session made away from its project's machine is told about that, by `conversation:agent`. */
   readonly #away = new Map<string, string>();
+  #watches: ConversationWatchService | undefined;
 
   constructor(options: EngineOptions) {
     this.#db = options.db;
@@ -294,6 +296,21 @@ export class Engine {
   attach(sessions: SessionsService): void {
     this.#local.attach(sessions);
     this.#closing = false;
+  }
+
+  /** Attach the host's conversation watch service for non-blocking `wait_external` tools. */
+  setWatches(watches: ConversationWatchService): void {
+    this.#watches = watches;
+  }
+
+  /** Whether conversation watches (`wait_external`, `list_watches`, `cancel_watch`) are active. */
+  hasWatches(): boolean {
+    return this.#watches !== undefined;
+  }
+
+  /** The conversation watch service, when attached. */
+  watches(): ConversationWatchService | undefined {
+    return this.#watches;
   }
 
   /**
@@ -1209,6 +1226,55 @@ export class Engine {
   }
 
   /**
+   * Wake ONLY the owning `(conversationId, agentId)` when an external watch settles, without
+   * falling back to steward/other members and without showing a user-facing prompt row.
+   */
+  async wakeParticipant(input: {
+    conversationId: string;
+    agentId: string;
+    text: string;
+    data: Record<string, unknown>;
+  }): Promise<MessageView | undefined> {
+    let reply: MessageView | undefined;
+    this.#db.transaction(() => {
+      const conversation = this.#conversations.get(input.conversationId);
+      if (conversation === undefined || conversation.archived) return;
+      if (this.#agents.get(input.agentId) === undefined) return;
+      if (
+        this.#conversations.participant(conversation.id, input.agentId) ===
+        undefined
+      )
+        return;
+      const held = this.#chains.has(keyOf(conversation.id, input.agentId));
+      const id = crypto.randomUUID();
+      const message = this.#timeline.append({
+        id,
+        conversationId: conversation.id,
+        kind: "message",
+        author: "system",
+        text: input.text,
+        mentions: [input.agentId],
+        rootMessageId: id,
+        data: {
+          ...input.data,
+          ...(held ? { held: true } : {}),
+          woke: [input.agentId],
+          joined: [],
+        },
+      });
+      reply = this.#timeline.queueReply(
+        conversation.id,
+        input.agentId,
+        message,
+      );
+    })();
+    if (reply === undefined) return undefined;
+    this.#schedule(reply.conversationId, reply.agentId!, reply.id);
+    this.#changed([reply.conversationId]);
+    return reply;
+  }
+
+  /**
    * A file an agent hands to the user (`send_file`): written into the conversation as a message of
    * the agent's, with the file as its attachment, and passed on to the chat the turn came from when
    * there is one. Throws a sentence for the agent when the file cannot be sent. Only files on this
@@ -1415,6 +1481,7 @@ export class Engine {
 
   /** Stop everything an agent has in flight, everywhere (it is being deleted). */
   stopAgent(agentId: string): void {
+    this.#watches?.cancelForAgent(agentId, "Agent deleted.");
     const touched = new Set<string>();
     for (const row of this.#timeline.active()) {
       if (row.agentId !== agentId) continue;
@@ -1512,9 +1579,19 @@ export class Engine {
 
   /** Stop one member's replies in one conversation (it is being taken out). */
   stopMember(conversationId: string, agentId: string): void {
+    this.#watches?.cancelForMember(
+      conversationId,
+      agentId,
+      "Agent removed from conversation.",
+    );
     for (const row of this.#timeline.active(conversationId)) {
       if (row.agentId === agentId) this.#stopRow(row);
     }
+  }
+
+  /** Cancel all active watches in a conversation (e.g. when its machine/project is removed). */
+  cancelConversationWatches(conversationId: string, reason: string): void {
+    this.#watches?.cancelForConversation(conversationId, reason);
   }
 
   /**
@@ -2038,6 +2115,10 @@ export class Engine {
         agentName: (agentId) =>
           this.#agents.get(agentId)?.name ?? "another agent",
         filesOf: (message) => lines.get(message.id) ?? [],
+        activeWatchesHint: this.#watches?.activeHint(
+          conversation.id,
+          participant.agentId,
+        ),
       }),
       images,
     };

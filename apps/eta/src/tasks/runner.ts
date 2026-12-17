@@ -80,15 +80,19 @@ import type { ConversationStore } from "../conversations/store";
 import type { Timeline } from "../conversations/timeline";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
+import type {
+  EventCheck,
+  EventWatch,
+  EventWatchReader,
+} from "../watches/event";
+import type { EsmWatchDryRun, WatchBoardAdapter } from "../watches/realm";
+import type { WatchEnding, WatchSchedulerProbe } from "../watches/scheduler";
+import type { WatchRecord, WatchStore } from "../watches/store";
+import type { WatchDryRun } from "../watches/tree";
 import type { TaskBoard, TaskRuns, TaskRunState } from "./board";
 import type { RunRecord, TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
 import type { TaskUsageStore } from "./usage";
-import type { EventCheck, EventWatch, EventWatchReader } from "./watch-event";
-import type { EsmWatchDryRun, WatchBoardAdapter } from "./watch-realm";
-import type { WatchEnding, WatchSchedulerProbe } from "./watch-scheduler";
-import type { TaskWatchRecord, TaskWatchStore } from "./watch-store";
-import type { WatchDryRun } from "./watch-tree";
 import type { Undelivered } from "./workspace";
 import { homedir } from "node:os";
 import { isExternalRuntime } from "@eta/client-contracts";
@@ -97,14 +101,6 @@ import { shellQuote } from "@eta/ssh";
 import { externalAgentProjectError } from "../agents/bounds";
 import { explainRunError } from "../agents/model";
 import { mentionKey, sessionKeyOf, taskKey } from "../session-owner";
-import {
-  GROUP_WAKE_BUDGET,
-  groupMembersNamed,
-  groupWakesSpent,
-  linkedGroup,
-} from "./group-wake";
-import { workable } from "./status";
-import { executorOf } from "./store";
 import {
   checkEventWatch,
   EVENT_WAITING,
@@ -117,11 +113,19 @@ import {
   replyMatches,
   replyOfComment,
   validateEventWatch,
-} from "./watch-event";
-import { dryRunEsmWatch, fitWatchExtract } from "./watch-realm";
-import { machineOfWatch } from "./watch-scheduler";
-import { TaskWatchError } from "./watch-store";
-import { dryRunWatch } from "./watch-tree";
+} from "../watches/event";
+import { dryRunEsmWatch, fitWatchExtract } from "../watches/realm";
+import { machineOfWatch } from "../watches/scheduler";
+import { WatchError } from "../watches/store";
+import { dryRunWatch } from "../watches/tree";
+import {
+  GROUP_WAKE_BUDGET,
+  groupMembersNamed,
+  groupWakesSpent,
+  linkedGroup,
+} from "./group-wake";
+import { workable } from "./status";
+import { executorOf } from "./store";
 import { prepareWorktree, removeWorktree, undelivered } from "./workspace";
 
 /**
@@ -253,7 +257,7 @@ export interface TaskRunnerDeps {
   /** External waits (`wait_external`, #1285): where they are kept, how they probe, who checks them. */
   watches?:
     | {
-        store: TaskWatchStore;
+        store: WatchStore;
         probe: WatchSchedulerProbe;
         board?: WatchBoardAdapter | undefined;
         /** A watch was made: the scheduler looks at when the next one is due. */
@@ -290,7 +294,7 @@ export type ParkOutcome =
   /** The watch is kept, and the run ends with this turn. */
   | {
       kind: "parked";
-      watch: TaskWatchRecord;
+      watch: WatchRecord;
       /** What the static check let through but finds odd. */
       warnings: string[];
     };
@@ -307,7 +311,7 @@ const WAKE_DATA_CHARS = 6000;
 const clock = (at: number): string => new Date(at).toISOString();
 
 /** The last answer a watch got, as a wake message shows it. */
-function seenOf(watch: TaskWatchRecord): string {
+function seenOf(watch: WatchRecord): string {
   const data = watch.lastResult?.data;
   if (data === undefined || data === null) return "(no check got an answer)";
   let json = JSON.stringify(data, null, 2);
@@ -317,7 +321,7 @@ function seenOf(watch: TaskWatchRecord): string {
 }
 
 /** Where a watch went, oldest first, as a list. */
-function trailOf(watch: TaskWatchRecord, initial: string): string {
+function trailOf(watch: WatchRecord, initial: string): string {
   return [
     `- ${clock(watch.createdAt)}: waiting from "${initial}"`,
     ...watch.history.map(
@@ -334,8 +338,8 @@ function trailOf(watch: TaskWatchRecord, initial: string): string {
  */
 function wakeMessageOf(
   task: { number: number },
-  watch: TaskWatchRecord,
-  end: TaskWatchRecord["status"],
+  watch: WatchRecord,
+  end: WatchRecord["status"],
   /** Comments the wait held back (a reply wait's, from others than it waited for). */
   held: readonly string[] = [],
 ): string {
@@ -375,7 +379,7 @@ function wakeMessageOf(
     .join("\n\n");
 }
 
-function probeSummaryOf(watch: TaskWatchRecord): string | null {
+function probeSummaryOf(watch: WatchRecord): string | null {
   const result = watch.lastResult;
   if (result === null) return watch.lastError;
   if (result.ok === false) {
@@ -425,7 +429,7 @@ function probeSummaryOf(watch: TaskWatchRecord): string | null {
   return watch.lastError;
 }
 
-function watchSummaryOf(watch: TaskWatchRecord): TaskWatchSummaryView {
+function watchSummaryOf(watch: WatchRecord): TaskWatchSummaryView {
   return {
     id: watch.id,
     summary: watch.summary,
@@ -438,7 +442,7 @@ function watchSummaryOf(watch: TaskWatchRecord): TaskWatchSummaryView {
   };
 }
 
-function watchDetailOf(watch: TaskWatchRecord): TaskWatchDetailView {
+function watchDetailOf(watch: WatchRecord): TaskWatchDetailView {
   return {
     ...watchSummaryOf(watch),
     mode: watch.mode,
@@ -768,7 +772,12 @@ export class TaskRunner implements TaskRuns {
 
   /** Be told whenever a task's external wait is created, updated, or finished. */
   onWatch(listener: (taskId: string) => void): () => void {
-    return this.#deps.watches?.store.onChange(listener) ?? (() => undefined);
+    return (
+      this.#deps.watches?.store.onChange((watch) => {
+        if (watch.ownerKind === "task" && watch.taskId !== null)
+          listener(watch.taskId);
+      }) ?? (() => undefined)
+    );
   }
 
   /** Cancel the task's active external wait and wake the executor in its session. */
@@ -1147,7 +1156,7 @@ export class TaskRunner implements TaskRuns {
   ):
     | { kind: "none" }
     | { kind: "held" }
-    | { kind: "woken"; watch: TaskWatchRecord } {
+    | { kind: "woken"; watch: WatchRecord } {
     const none = { kind: "none" } as const;
     const watches = this.#deps.watches;
     if (watches === undefined) return none;
@@ -1192,7 +1201,7 @@ export class TaskRunner implements TaskRuns {
    * The task's active watch ends `cancelled`, if it has one, and a run parked on it no longer is.
    * Returns the watch as it ended (the comment that cancelled it hands that on), or undefined.
    */
-  #cancelWatch(taskId: string, why: string): TaskWatchRecord | undefined {
+  #cancelWatch(taskId: string, why: string): WatchRecord | undefined {
     const watches = this.#deps.watches;
     if (watches === undefined) return undefined;
     const ended = watches.store.cancelOf(taskId, why);
@@ -1252,7 +1261,7 @@ export class TaskRunner implements TaskRuns {
     const now = () => watches.now?.() ?? Date.now();
     // What the watch is kept as: checked, and found not met yet, while the run can still fix it.
     let kept: Omit<
-      Parameters<TaskWatchStore["create"]>[0],
+      Parameters<WatchStore["create"]>[0],
       | "taskId"
       | "runId"
       | "machineId"
@@ -1394,7 +1403,7 @@ export class TaskRunner implements TaskRuns {
       this.#post(task, executor, said, [], []);
       return { kind: "blocked", timeouts };
     }
-    let watch: TaskWatchRecord;
+    let watch: WatchRecord;
     try {
       watch = watches.store.create({
         ...kept,
@@ -1406,7 +1415,7 @@ export class TaskRunner implements TaskRuns {
         headCommit: head,
       });
     } catch (error) {
-      if (error instanceof TaskWatchError && error.code === "active_exists")
+      if (error instanceof WatchError && error.code === "active_exists")
         throw new Error("this task is already waiting on something outside");
       throw error;
     }
@@ -1439,7 +1448,7 @@ export class TaskRunner implements TaskRuns {
    */
   wakeFromWatch({ watch, end }: WatchEnding): void {
     this.#unwatch(watch.id);
-    const task = this.#deps.tasks.get(watch.taskId);
+    const task = this.#deps.tasks.get(watch.taskId ?? watch.ownerId);
     if (task === undefined) return;
     // A spec that no longer reads wakes the task, which is the safe way to end.
     const onTimeout = onTimeoutOf(watch.spec);
@@ -1484,7 +1493,7 @@ export class TaskRunner implements TaskRuns {
    * someone else's, which woke nobody then and are read now, from the timeline (so a restart loses
    * none). `except` is the comment that ended the wait, which the wake carries already.
    */
-  #heldBy(task: TaskRecord, watch: TaskWatchRecord, except?: string): string[] {
+  #heldBy(task: TaskRecord, watch: WatchRecord, except?: string): string[] {
     if (watch.mode !== "event") return [];
     let condition: EventWatch["condition"];
     try {
@@ -1520,7 +1529,7 @@ export class TaskRunner implements TaskRuns {
   /** What the board says when a wait ends and its executor is woken. */
   #announceWake(
     task: TaskRecord,
-    watch: TaskWatchRecord,
+    watch: WatchRecord,
     end: WatchEnding["end"],
   ): void {
     const wokeExecutor = this.#deps.board.isParent(task.id)

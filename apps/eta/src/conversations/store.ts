@@ -83,9 +83,27 @@ const participantOf = (row: ParticipantRow): ParticipantRecord => ({
 
 export class ConversationStore {
   readonly #db: Database;
+  readonly #archivedListeners = new Set<(conversationId: string) => void>();
+  readonly #removedListeners = new Set<
+    (conversationId: string, agentId: string) => void
+  >();
 
   constructor(db: Database) {
     this.#db = db;
+  }
+
+  /** Be told when a conversation is archived. */
+  onArchived(listener: (conversationId: string) => void): () => void {
+    this.#archivedListeners.add(listener);
+    return () => this.#archivedListeners.delete(listener);
+  }
+
+  /** Be told when a participant is removed from a conversation. */
+  onParticipantRemoved(
+    listener: (conversationId: string, agentId: string) => void,
+  ): () => void {
+    this.#removedListeners.add(listener);
+    return () => this.#removedListeners.delete(listener);
   }
 
   list(): ConversationRecord[] {
@@ -165,18 +183,18 @@ export class ConversationStore {
   ): ConversationRecord | undefined {
     const current = this.get(id);
     if (current === undefined) return undefined;
+    const nextArchived = patch.archived ?? current.archived;
     this.#db
       .query(
         `UPDATE conversation SET name = ?, archived = ?, updated_at = ?
           WHERE id = ?`,
       )
-      .run(
-        patch.name ?? current.name,
-        (patch.archived ?? current.archived) ? 1 : 0,
-        Date.now(),
-        id,
-      );
-    return this.get(id);
+      .run(patch.name ?? current.name, nextArchived ? 1 : 0, Date.now(), id);
+    const updated = this.get(id);
+    if (!current.archived && nextArchived) {
+      for (const listener of this.#archivedListeners) listener(id);
+    }
+    return updated;
   }
 
   setSteward(
@@ -252,21 +270,26 @@ export class ConversationStore {
 
   /** Take a member out. A steward that leaves stops being one: the conversation then has none. */
   removeParticipant(conversationId: string, agentId: string): boolean {
-    return this.#db.transaction(() => {
-      const removed =
+    const removed = this.#db.transaction(() => {
+      const changed =
         this.#db
           .query(
             "DELETE FROM participant WHERE conversation_id = ? AND agent_id = ?",
           )
           .run(conversationId, agentId).changes > 0;
-      if (removed)
+      if (changed)
         this.#db
           .query(
             "UPDATE conversation SET steward_id = NULL, updated_at = ? WHERE id = ? AND steward_id = ?",
           )
           .run(Date.now(), conversationId, agentId);
-      return removed;
+      return changed;
     })();
+    if (removed) {
+      for (const listener of this.#removedListeners)
+        listener(conversationId, agentId);
+    }
+    return removed;
   }
 
   /** The participant's session, and the machine it was made on. */

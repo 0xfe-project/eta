@@ -5,8 +5,8 @@
  * checked once however many passes ask, and an event that only makes watches due.
  */
 import type { Database } from "bun:sqlite";
-import type { WatchProbeResult } from "../src/tasks/watch-adapters";
-import type { WatchEnding } from "../src/tasks/watch-scheduler";
+import type { WatchProbeResult } from "../src/watches/adapters";
+import type { WatchEnding } from "../src/watches/scheduler";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -15,9 +15,9 @@ import {
   loadMigrations,
   openDatabase,
 } from "../src/db";
-import { WatchScheduler } from "../src/tasks/watch-scheduler";
-import { TaskWatchStore } from "../src/tasks/watch-store";
-import { validateWatchMachine } from "../src/tasks/watch-tree";
+import { WatchScheduler } from "../src/watches/scheduler";
+import { WatchStore } from "../src/watches/store";
+import { validateWatchMachine } from "../src/watches/tree";
 import { tempDir } from "./support/host";
 
 const open: Database[] = [];
@@ -62,7 +62,7 @@ async function setup(
   const db = openDatabase(databasePath(join(await tempDir(), "eta.sqlite")));
   applyMigrations(db, loadMigrations());
   open.push(db);
-  const store = new TaskWatchStore(db);
+  const store = new WatchStore(db);
   const now = Date.now();
   const ids: string[] = [];
   for (let i = 0; i < tasks; i++) {
@@ -197,5 +197,82 @@ describe("the watch scheduler", () => {
         number: 1,
       }),
     ).toBe(0);
+  });
+
+  it("dispatches ended events by ownerKind and cancels dead owners silently via isAlive", async () => {
+    const db = openDatabase(databasePath(join(await tempDir(), "eta.sqlite")));
+    applyMigrations(db, loadMigrations());
+    open.push(db);
+    const store = new WatchStore(db);
+    const now = Date.now();
+    db.query(
+      "INSERT INTO task (id, title, created_at, updated_at) VALUES ('t1', 't1', ?, ?)",
+    ).run(now, now);
+
+    const taskWatch = store.create({
+      taskId: "t1",
+      mode: "declarative",
+      summary: "task watch",
+      spec: machine("http://example.test/task"),
+      initialState: "pending",
+      nextCheckAt: 0,
+      expiresAt: now + 3_600_000,
+    });
+    const convAlive = store.create({
+      ownerKind: "conversation",
+      ownerId: "conv-1",
+      agentId: "agent-a",
+      mode: "declarative",
+      summary: "conv watch",
+      spec: machine("http://example.test/conv"),
+      initialState: "pending",
+      nextCheckAt: 0,
+      expiresAt: now + 3_600_000,
+    });
+    const convDead = store.create({
+      ownerKind: "conversation",
+      ownerId: "conv-deleted",
+      agentId: "agent-a",
+      mode: "declarative",
+      summary: "dead conv watch",
+      spec: machine("http://example.test/dead"),
+      initialState: "pending",
+      nextCheckAt: 0,
+      expiresAt: now + 3_600_000,
+    });
+
+    const taskEnded: WatchEnding[] = [];
+    const convEnded: WatchEnding[] = [];
+    let probedDead = false;
+    const scheduler = new WatchScheduler({
+      store,
+      probe: async (spec) => {
+        const url = (spec as { url: string }).url;
+        if (url.endsWith("/dead")) probedDead = true;
+        return answer(url, "READY");
+      },
+      isAlive: (watch) =>
+        watch.ownerKind === "conversation" && watch.ownerId === "conv-deleted"
+          ? "Conversation deleted."
+          : undefined,
+      handlers: {
+        task: (ending) => taskEnded.push(ending),
+        conversation: (ending) => convEnded.push(ending),
+      },
+      warn: () => {},
+    });
+    schedulers.push(scheduler);
+
+    scheduler.start();
+    await scheduler.tick();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(taskEnded.map((e) => e.watch.id)).toEqual([taskWatch.id]);
+    expect(convEnded.map((e) => e.watch.id)).toEqual([convAlive.id]);
+    expect(probedDead).toBe(false);
+    expect(store.get(convDead.id)).toMatchObject({
+      status: "cancelled",
+      lastError: "Conversation deleted.",
+    });
   });
 });

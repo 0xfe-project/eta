@@ -15,7 +15,7 @@ import {
   probeGithubPr,
   probeHttp,
   WATCH_RESULT_CAP,
-} from "../src/tasks/watch-adapters";
+} from "../src/watches/adapters";
 
 /** Shaped like a classic personal access token, so the shape rules would catch it too. */
 const FAKE_TOKEN = `gh${"p_"}${"FAKEtoken0".repeat(4)}`;

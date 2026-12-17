@@ -5,7 +5,7 @@
  * parts of the host (the scheduler, a comment) racing for the same watch.
  */
 import type { Database } from "bun:sqlite";
-import type { NewTaskWatch } from "../src/tasks/watch-store";
+import type { NewWatch } from "../src/watches/store";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -15,10 +15,10 @@ import {
   openDatabase,
 } from "../src/db";
 import {
-  TaskWatchError,
-  TaskWatchStore,
   WATCH_CHECKPOINT_CAP,
-} from "../src/tasks/watch-store";
+  WatchError,
+  WatchStore,
+} from "../src/watches/store";
 import { tempDir } from "./support/host";
 
 const open: Database[] = [];
@@ -41,7 +41,7 @@ async function databases(): Promise<[Database, Database]> {
   return [a, b];
 }
 
-const asked = (over: Partial<NewTaskWatch> = {}): NewTaskWatch => ({
+const asked = (over: Partial<NewWatch> = {}): NewWatch => ({
   taskId: "t",
   runId: "run-1",
   machineId: "local",
@@ -61,11 +61,11 @@ const varsOf = (bytes: number) => ({
   x: "a".repeat(bytes - '{"x":""}'.length),
 });
 
-const caught = (fn: () => unknown): TaskWatchError => {
+const caught = (fn: () => unknown): WatchError => {
   try {
     fn();
   } catch (error) {
-    if (error instanceof TaskWatchError) return error;
+    if (error instanceof WatchError) return error;
     throw error;
   }
   throw new Error("did not throw");
@@ -74,7 +74,7 @@ const caught = (fn: () => unknown): TaskWatchError => {
 describe("task watch store", () => {
   it("creates an active watch and reads it back as it was asked", async () => {
     const [db] = await databases();
-    const store = new TaskWatchStore(db);
+    const store = new WatchStore(db);
     const watch = store.create(asked({ vars: { attempt: 1 } }));
     expect(watch).toMatchObject({
       taskId: "t",
@@ -104,15 +104,15 @@ describe("task watch store", () => {
   describe("one active watch per task", () => {
     it("refuses a second active watch of a task, from either connection", async () => {
       const [a, b] = await databases();
-      new TaskWatchStore(a).create(asked());
-      const error = caught(() => new TaskWatchStore(b).create(asked()));
+      new WatchStore(a).create(asked());
+      const error = caught(() => new WatchStore(b).create(asked()));
       expect(error.code).toBe("active_exists");
-      expect(new TaskWatchStore(a).ofTask("t")).toHaveLength(1);
+      expect(new WatchStore(a).ofTask("t")).toHaveLength(1);
     });
 
     it("lets another task have its own, and the task a new one once the last has ended", async () => {
       const [db] = await databases();
-      const store = new TaskWatchStore(db);
+      const store = new WatchStore(db);
       const first = store.create(asked());
       store.create(asked({ taskId: "u" }));
       expect(store.finish(first.id, "woken")?.status).toBe("woken");
@@ -135,8 +135,8 @@ describe("task watch store", () => {
       "of %s and %s at once, the first wins and the second is told it lost",
       async (first, second) => {
         const [a, b] = await databases();
-        const scheduler = new TaskWatchStore(a);
-        const comment = new TaskWatchStore(b);
+        const scheduler = new WatchStore(a);
+        const comment = new WatchStore(b);
         const watch = scheduler.create(asked());
         // Both saw it active before either wrote.
         expect(scheduler.get(watch.id)?.status).toBe("active");
@@ -161,7 +161,7 @@ describe("task watch store", () => {
 
     it("lets exactly one of many concurrent finishers win", async () => {
       const [a, b] = await databases();
-      const stores = [a, b, a, b].map((db) => new TaskWatchStore(db));
+      const stores = [a, b, a, b].map((db) => new WatchStore(db));
       const watch = stores[0]!.create(asked());
       const ends = ["woken", "timed_out", "failed", "cancelled"] as const;
       const results = await Promise.all(
@@ -172,30 +172,28 @@ describe("task watch store", () => {
 
     it("drops a check that lands after the watch ended", async () => {
       const [a, b] = await databases();
-      const watch = new TaskWatchStore(a).create(asked());
-      expect(
-        new TaskWatchStore(b).cancelOf("t", "user commented"),
-      ).toMatchObject({
+      const watch = new WatchStore(a).create(asked());
+      expect(new WatchStore(b).cancelOf("t", "user commented")).toMatchObject({
         status: "cancelled",
         lastError: "user commented",
       });
       expect(
-        new TaskWatchStore(a).checkpoint(watch.id, {
+        new WatchStore(a).checkpoint(watch.id, {
           currentState: "green",
           consecutiveFailures: 1,
         }),
       ).toBeUndefined();
-      expect(new TaskWatchStore(a).get(watch.id)).toMatchObject({
+      expect(new WatchStore(a).get(watch.id)).toMatchObject({
         status: "cancelled",
         currentState: "pending",
         consecutiveFailures: 0,
       });
-      expect(new TaskWatchStore(a).cancelOf("t")).toBeUndefined();
+      expect(new WatchStore(a).cancelOf("t")).toBeUndefined();
     });
 
     it("never moves an ended watch to another end, nor back to active", async () => {
       const [db] = await databases();
-      const store = new TaskWatchStore(db);
+      const store = new WatchStore(db);
       const watch = store.create(asked());
       store.finish(watch.id, "failed");
       expect(store.finish(watch.id, "woken")).toBeUndefined();
@@ -209,7 +207,7 @@ describe("task watch store", () => {
   describe("checkpoints", () => {
     it("writes only what a check names, while the watch is active", async () => {
       const [db] = await databases();
-      const store = new TaskWatchStore(db);
+      const store = new WatchStore(db);
       const watch = store.create(asked({ vars: { keep: true } }));
       const transition = {
         from: "pending",
@@ -250,7 +248,7 @@ describe("task watch store", () => {
 
     it("refuses a negative or fractional count", async () => {
       const [db] = await databases();
-      const store = new TaskWatchStore(db);
+      const store = new WatchStore(db);
       const watch = store.create(asked());
       expect(
         caught(() => store.checkpoint(watch.id, { consecutiveFailures: -1 }))
@@ -266,7 +264,7 @@ describe("task watch store", () => {
   describe("16 KiB caps", () => {
     it("takes vars of exactly the cap and refuses one byte more at creation", async () => {
       const [db] = await databases();
-      const store = new TaskWatchStore(db);
+      const store = new WatchStore(db);
       const over = caught(() =>
         store.create(asked({ vars: varsOf(WATCH_CHECKPOINT_CAP + 1) })),
       );
@@ -279,7 +277,7 @@ describe("task watch store", () => {
 
     it("counts bytes, not characters", async () => {
       const [db] = await databases();
-      const store = new TaskWatchStore(db);
+      const store = new WatchStore(db);
       // 6 000 three-byte characters: 6 000 long, 18 000 bytes.
       const error = caught(() =>
         store.create(asked({ vars: { x: "界".repeat(6_000) } })),
@@ -291,7 +289,7 @@ describe("task watch store", () => {
       "refuses a checkpoint whose %s is over the cap, and writes none of it",
       async (field) => {
         const [db] = await databases();
-        const store = new TaskWatchStore(db);
+        const store = new WatchStore(db);
         const watch = store.create(asked());
         const big =
           field === "vars"
@@ -315,7 +313,7 @@ describe("task watch store", () => {
 
     it("refuses an over-cap final checkpoint, and the watch stays active", async () => {
       const [db] = await databases();
-      const store = new TaskWatchStore(db);
+      const store = new WatchStore(db);
       const watch = store.create(asked());
       expect(
         caught(() =>
@@ -329,7 +327,7 @@ describe("task watch store", () => {
 
     it("refuses vars that are not a JSON object", async () => {
       const [db] = await databases();
-      const store = new TaskWatchStore(db);
+      const store = new WatchStore(db);
       expect(
         caught(() => store.create(asked({ vars: [] as never }))).code,
       ).toBe("invalid");
@@ -344,7 +342,7 @@ describe("task watch store", () => {
   describe("due and recovery", () => {
     it("lists the active watches whose check is due or that expired, soonest first", async () => {
       const [db] = await databases();
-      const store = new TaskWatchStore(db);
+      const store = new WatchStore(db);
       const later = store.create(asked({ nextCheckAt: 5_000 }));
       const soon = store.create(asked({ taskId: "u", nextCheckAt: 2_000 }));
       expect(store.due(1_000)).toEqual([]);
@@ -357,7 +355,7 @@ describe("task watch store", () => {
 
     it("counts a watch past its expiry as due even when its next check is later", async () => {
       const [db] = await databases();
-      const store = new TaskWatchStore(db);
+      const store = new WatchStore(db);
       const watch = store.create(
         asked({ nextCheckAt: 50_000, expiresAt: 3_000 }),
       );
@@ -366,7 +364,7 @@ describe("task watch store", () => {
 
     it("finds every active watch again on a fresh connection, where it was", async () => {
       const [a, b] = await databases();
-      const before = new TaskWatchStore(a);
+      const before = new WatchStore(a);
       const going = before.create(asked({ vars: { sha: "abc" } }));
       before.checkpoint(going.id, {
         currentState: "running",
@@ -377,7 +375,7 @@ describe("task watch store", () => {
       before.finish(ended.id, "timed_out");
       a.close();
       open.splice(open.indexOf(a), 1);
-      const after = new TaskWatchStore(b).recover();
+      const after = new WatchStore(b).recover();
       expect(after).toHaveLength(1);
       expect(after[0]).toMatchObject({
         id: going.id,
@@ -386,6 +384,119 @@ describe("task watch store", () => {
         vars: { sha: "def" },
         consecutiveFailures: 1,
       });
+    });
+  });
+
+  describe("host-level owners, dedupeKey, caps, and cascade cancel", () => {
+    it("supports conversation watches, atomic dedupeKey replacement, and active caps", async () => {
+      const [db] = await databases();
+      const store = new WatchStore(db);
+
+      const first = store.createOrReplace({
+        ownerKind: "conversation",
+        ownerId: "conv-1",
+        agentId: "ada",
+        dedupeKey: "pr:1536",
+        mode: "declarative",
+        summary: "PR #1536 first",
+        spec: {
+          initial: "pending",
+          states: { pending: {}, green: { wake: true } },
+        },
+        initialState: "pending",
+        nextCheckAt: 1_000,
+        expiresAt: 100_000,
+      });
+      expect(first.replaced).toBeUndefined();
+      expect(first.watch).toMatchObject({
+        ownerKind: "conversation",
+        ownerId: "conv-1",
+        taskId: null,
+        agentId: "ada",
+        dedupeKey: "pr:1536",
+        notifyOnTimeout: false,
+      });
+
+      // Another agent in the same conversation can share the same dedupeKey independently.
+      const otherAgent = store.createOrReplace({
+        ownerKind: "conversation",
+        ownerId: "conv-1",
+        agentId: "bea",
+        dedupeKey: "pr:1536",
+        maxActiveForOwner: 2,
+        mode: "declarative",
+        summary: "PR #1536 Bea",
+        spec: {
+          initial: "pending",
+          states: { pending: {}, green: { wake: true } },
+        },
+        initialState: "pending",
+        nextCheckAt: 1_000,
+        expiresAt: 100_000,
+      });
+      expect(otherAgent.replaced).toBeUndefined();
+
+      // At cap (2 active in conv-1), replacing an existing dedupeKey still succeeds atomically.
+      const replaced = store.createOrReplace({
+        ownerKind: "conversation",
+        ownerId: "conv-1",
+        agentId: "ada",
+        dedupeKey: "pr:1536",
+        maxActiveForOwner: 2,
+        mode: "declarative",
+        summary: "PR #1536 second",
+        spec: {
+          initial: "pending",
+          states: { pending: {}, green: { wake: true } },
+        },
+        initialState: "pending",
+        nextCheckAt: 2_000,
+        expiresAt: 100_000,
+      });
+      expect(replaced.replaced?.id).toBe(first.watch.id);
+      expect(store.get(first.watch.id)).toMatchObject({
+        status: "cancelled",
+        lastError: "Replaced by a newer watch with the same dedupeKey.",
+      });
+      expect(store.activeForOwner("conversation", "conv-1")).toHaveLength(2);
+
+      // Adding a brand new watch over the cap throws limit_exceeded.
+      const overflow = caught(() =>
+        store.createOrReplace({
+          ownerKind: "conversation",
+          ownerId: "conv-1",
+          agentId: "ada",
+          dedupeKey: "pr:9999",
+          maxActiveForOwner: 2,
+          mode: "declarative",
+          summary: "PR #9999",
+          spec: {
+            initial: "pending",
+            states: { pending: {}, green: { wake: true } },
+          },
+          initialState: "pending",
+          nextCheckAt: 2_000,
+          expiresAt: 100_000,
+        }),
+      );
+      expect(overflow.code).toBe("limit_exceeded");
+
+      // Cascade cancel without physical row deletion.
+      const cancelledMember = store.cancelAllForOwner(
+        "conversation",
+        "conv-1",
+        "Member left",
+        "ada",
+      );
+      expect(cancelledMember.map((w) => w.id)).toEqual([replaced.watch.id]);
+      expect(store.activeForOwner("conversation", "conv-1")).toHaveLength(1);
+
+      const cancelledAgent = store.cancelAllForAgent("bea", "Agent deleted");
+      expect(cancelledAgent.map((w) => w.id)).toEqual([otherAgent.watch.id]);
+      expect(store.activeForOwner("conversation", "conv-1")).toEqual([]);
+      expect(
+        store.listForOwner("conversation", "conv-1", { includeEnded: true }),
+      ).toHaveLength(3);
     });
   });
 });

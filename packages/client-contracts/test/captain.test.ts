@@ -7,6 +7,7 @@ import {
   isCaptainOutcome,
   isCaptainReview,
   isHiddenFromQueue,
+  isWatchWake,
 } from "../src/index";
 
 const OPERATION = "6f1c2a3b-0d4e-4f5a-8b6c-7d8e9f0a1b2c";
@@ -199,6 +200,30 @@ describe("a held message the queue above the composer leaves out", () => {
         message({
           text: "[Telegram] Lin: hi",
           data: { channel: { channelId: "c1", platform: "telegram" } },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isHiddenFromQueue(
+        message({
+          text: "Your non-blocking external wait is over.",
+          data: { event: "watch_wake" },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isWatchWake(
+        message({
+          text: "Your non-blocking external wait is over.",
+          data: { event: "watch_wake" },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isWatchWake(
+        message({
+          author: "user",
+          data: { event: "watch_wake" },
         }),
       ),
     ).toBe(false);

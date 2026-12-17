@@ -17,8 +17,8 @@ import type {
 } from "@eta/client-contracts";
 import type { HostOptions } from "../src/host";
 import type { IncomingTriggerEvent } from "../src/routines/triggers";
-import type { WatchBoardAdapter } from "../src/tasks/watch-realm";
-import type { WatchProbe } from "../src/tasks/watch-tree";
+import type { WatchBoardAdapter } from "../src/watches/realm";
+import type { WatchProbe } from "../src/watches/tree";
 import type { Request as ModelRequest } from "./support/models";
 import { afterEach, describe, expect, it } from "vitest";
 import { openDatabase } from "../src/db";

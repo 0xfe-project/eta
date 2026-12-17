@@ -9,6 +9,7 @@ import {
   isCaptainOutcome,
   isHiddenFromQueue,
   isPictureType,
+  isWatchWake,
   publishedRefs,
   savedArtifacts,
   savedSteps,
@@ -56,7 +57,9 @@ export function isHiddenTimelineMessage(
   message: Pick<MessageView, "author" | "kind" | "text" | "data">,
 ): boolean {
   return (
-    isCaptainOutcome(message) || message.data?.event === "task_draft_decided"
+    isCaptainOutcome(message) ||
+    isWatchWake(message) ||
+    message.data?.event === "task_draft_decided"
   );
 }
 

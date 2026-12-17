@@ -48,8 +48,8 @@ import type { WebMonitorFetch } from "./routines/web-monitor-triggers";
 import type { SearchTiming } from "./search/service";
 import type { SessionHooks } from "./session-hooks";
 import type { TaskRecord } from "./tasks/store";
-import type { WatchProbe } from "./tasks/watch-tree";
 import type { UpgradePluginOptions } from "./upgrade/plugin";
+import type { WatchProbe } from "./watches/tree";
 import type { WebOptions } from "./web/service";
 import { readFile } from "node:fs/promises";
 import { arch, homedir, hostname, platform, release } from "node:os";
@@ -194,16 +194,6 @@ import { TaskSteps } from "./tasks/steps";
 import { executorOf, TaskStore } from "./tasks/store";
 import { taskSessionTools } from "./tasks/tools";
 import { TaskUsageStore } from "./tasks/usage";
-import { hostGithubToken } from "./tasks/watch-adapters";
-import {
-  checkEventWatch,
-  eventWatchOf,
-  groupRepliesReader,
-} from "./tasks/watch-event";
-import { createWatchBoardAdapter } from "./tasks/watch-realm";
-import { WatchScheduler } from "./tasks/watch-scheduler";
-import { TaskWatchStore } from "./tasks/watch-store";
-import { adapterProbe } from "./tasks/watch-tree";
 import { workspaceChooser } from "./tasks/workspace";
 import { busyAgents, savedToken } from "./upgrade/database";
 import { upgradePlugin, upgradeRoutes, upstreamOf } from "./upgrade/plugin";
@@ -212,6 +202,17 @@ import { catalogPrice, entryOf, transcriptEntries } from "./usage/recorder";
 import { UsageStore } from "./usage/store";
 import { Subscriptions } from "./usage/subscriptions";
 import { VERSION, VERSION_LINE } from "./version";
+import { hostGithubToken } from "./watches/adapters";
+import { ConversationWatchService } from "./watches/conversation";
+import {
+  checkEventWatch,
+  eventWatchOf,
+  groupRepliesReader,
+} from "./watches/event";
+import { createWatchBoardAdapter } from "./watches/realm";
+import { WatchScheduler } from "./watches/scheduler";
+import { WatchStore } from "./watches/store";
+import { adapterProbe } from "./watches/tree";
 import { Web } from "./web/service";
 import { syncWebSearchSession, webSessionTools } from "./web/tools";
 import { widgetSessionTools } from "./widget/tools";
@@ -350,8 +351,12 @@ export interface Product {
   /** What puts quiet finished tasks away; `sweep()` for a test whose timer is off. */
   readonly archiver: TaskArchiver;
   readonly draftExpirer: TaskDraftExpirer;
-  /** Tasks' external waits (`wait_external`): their rows, and what checks them. */
-  readonly watches: { store: TaskWatchStore; scheduler: WatchScheduler };
+  /** Host-level external waits (`wait_external`): store, scheduler, and conversation watches. */
+  readonly watches: {
+    store: WatchStore;
+    scheduler: WatchScheduler;
+    conversations: ConversationWatchService;
+  };
   /** Sends the log and the runs' timings to the user's collector. */
   readonly exporter: Exporter;
   /** The links to other machines. */
@@ -1423,9 +1428,9 @@ export function createProduct(options: {
   });
   const taskSettings = new SettingStore(db);
   const memoryGovernanceSettings = new SettingStore(db);
-  // External waits (#1285): the host checks them, with the read-only adapters, from the machine a
-  // watch was made on (its `gh` when the host has no GitHub token), and wakes the task when one ends.
-  const watchStore = new TaskWatchStore(db);
+  // External waits (#1285, #1079): the host checks them with the read-only adapters from the
+  // machine a watch was made on, and dispatches ends by `ownerKind` (TaskRunner vs conversations).
+  const watchStore = new WatchStore(db);
   const watchProbe = (
     spec: Parameters<ReturnType<typeof adapterProbe>>[0],
     machineId: string | null,
@@ -1508,13 +1513,45 @@ export function createProduct(options: {
     },
     groupReplies: groupRepliesReader(db, agentName),
   };
+  const conversationWatches = new ConversationWatchService({
+    store: watchStore,
+    probe: watchProbe,
+    poke: () => later.watchScheduler?.poke(),
+    conversations,
+    agents,
+    projects,
+    events: watchEvents,
+    resolveTask: (ref) => board.find(ref),
+    machineFor: (agent, projectMachineId) =>
+      engine.machineFor(agent, projectMachineId),
+    wake: (input) => engine.wakeParticipant(input),
+    warn,
+  });
+  engine.setWatches(conversationWatches);
+  conversations.onArchived((conversationId) =>
+    conversationWatches.cancelForConversation(
+      conversationId,
+      "Conversation archived.",
+    ),
+  );
+  conversations.onParticipantRemoved((conversationId, agentId) =>
+    conversationWatches.cancelForMember(
+      conversationId,
+      agentId,
+      "Agent removed from conversation.",
+    ),
+  );
   const watchScheduler = new WatchScheduler({
     store: watchStore,
     probe: watchProbe,
     board: watchBoard,
     checkEvent: (watch) =>
       checkEventWatch(eventWatchOf(watch.spec), watch, watchEvents),
-    ended: (ending) => later.taskRunner?.wakeFromWatch(ending),
+    isAlive: (watch) => conversationWatches.isAlive(watch),
+    handlers: {
+      task: (ending) => later.taskRunner?.wakeFromWatch(ending),
+      conversation: (ending) => conversationWatches.handleEnded(ending),
+    },
     warn,
   });
   later.watchScheduler = watchScheduler;
@@ -2245,7 +2282,11 @@ export function createProduct(options: {
     board,
     archiver,
     draftExpirer,
-    watches: { store: watchStore, scheduler: watchScheduler },
+    watches: {
+      store: watchStore,
+      scheduler: watchScheduler,
+      conversations: conversationWatches,
+    },
     exporter,
     hub,
     remoteAccess,
@@ -2929,9 +2970,9 @@ export function createProduct(options: {
       // Everything the runs need is in place: the queue is looked at now.
       if (options.tasks?.runs !== false) {
         taskRunner.attach();
-        // After the runner: a watch that ended while the host was down wakes its task now.
-        watchScheduler.start();
       }
+      // After the runner (when attached): active task and conversation watches pick up where they left off.
+      watchScheduler.start();
       if (captainOn) captainSupervisor.start();
     },
   };
