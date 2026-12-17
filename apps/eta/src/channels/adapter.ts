@@ -35,9 +35,7 @@ export interface ChannelMessage {
    */
   callbackId?: string | undefined;
   /**
-   * Set only when the message came from a server channel (Discord with `guilds` on): the platform's
-   * id of that channel. What is said back to this message goes there; the sender's direct chat is
-   * for a message without it.
+   * Discord server channel or an opaque private reply reference scoped to this sender.
    */
   chat?: string | undefined;
 }

@@ -3,8 +3,8 @@ import type { ServerWebSocket } from "bun";
 import { Buffer } from "node:buffer";
 import { expect, it, vi } from "vitest";
 import * as network from "../src/channels/direct-network";
-import { world } from "./support/world";
 import { until } from "./support/client";
+import { world } from "./support/world";
 
 // Independent wire fixture for a single-part Feishu protobuf event.
 function frame(body: unknown) {
@@ -63,7 +63,7 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
         return Response.json({ code: 0, bot: { open_id: "ou_self" } });
       const account = authorization.split("-").at(-1);
       if (path.endsWith("/gateway/index"))
-        return ok({ url: "wss://www.kookapp.cn/" + account });
+        return ok({ url: `wss://www.kookapp.cn/${account}` });
       if (path.endsWith("/user/me"))
         return ok({ id: account, username: "bot" });
       if (
@@ -93,12 +93,12 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
       },
     },
   });
-  const base = "127.0.0.1:" + server.port;
+  const base = `127.0.0.1:${server.port}`;
   const spy = vi
     .spyOn(network, "connectDirect")
     .mockImplementation(
       async (_platform, url, headers) =>
-        new WebSocket("ws://" + base + new URL(url).pathname, { headers }),
+        new WebSocket(`ws://${base}${new URL(url).pathname}`, { headers }),
     );
   onTestFinished(() => {
     spy.mockRestore();
@@ -114,7 +114,7 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
       backoffBaseMs: 1,
       fetch: async (url, init) => {
         const parsed = new URL(url);
-        return fetch("http://" + base + parsed.pathname + parsed.search, {
+        return fetch(`http://${base}${parsed.pathname}${parsed.search}`, {
           ...init,
           body: init.body ?? null,
         });
@@ -133,16 +133,16 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
       platform: feishu ? "feishu" : "kook",
       accountId,
       name: accountId,
-      token: "fixture-" + accountId,
+      token: `fixture-${accountId}`,
       allowedSenders: feishu ? ["ou_ann"] : ["123"],
       target,
       enabled: false,
     })) as { channel: ChannelView };
     return channel.id;
   };
-  const f = await add("cli_test"),
-    k = await add("41"),
-    other = await add("42");
+  const f = await add("cli_test");
+  const k = await add("41");
+  const other = await add("42");
   await expect(add("42")).rejects.toThrow(/already added/);
   await channels.tick();
   expect(requests).toEqual([]);
@@ -195,7 +195,7 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
           msg_id: id,
           content: text,
           extra: {
-            code: "dm" + account,
+            code: `dm${account}`,
             author: { id: sender, username: "Ann" },
           },
         },
@@ -206,7 +206,7 @@ it("uses the shipped adapters against local HTTP and WebSocket endpoints, isolat
     kook(account, "self", "ignore", account);
     kook(account, "group", "ignore", "123", "GROUP");
     kook(account, "blocked", "/help", "321");
-    kook(account, "same", "hello " + account);
+    kook(account, "same", `hello ${account}`);
     kook(account, "same", "duplicate");
     kook(account, "cmd", "/help");
   }
@@ -302,4 +302,21 @@ it("rejects non-platform or insecure event addresses before dialing", async () =
     await expect(
       network.connectDirect("feishu", url, {}, input),
     ).rejects.toThrow("Unexpected");
+});
+
+it("keeps QQ, WeCom and Slack sockets on their own secure gateways", async () => {
+  const input = { token: "fixture", http: vi.fn(), warn: vi.fn() };
+  for (const platform of ["qq", "slack", "wecom"] as const) {
+    for (const url of [
+      "wss://127.0.0.1/",
+      "wss://wss.slack.com.invalid/",
+      "wss://openws.work.weixin.qq.com:8080/",
+      "ws://api.bot.qq.com/",
+      "wss://api.bot.qq.com@localhost/",
+    ]) {
+      await expect(
+        network.connectDirect(platform, url, {}, input),
+      ).rejects.toThrow("Unexpected");
+    }
+  }
 });

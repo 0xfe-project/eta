@@ -26,8 +26,8 @@ export const DIRECT_PLATFORMS = {
     name: "Feishu",
     accountLabel: "App ID",
     secretLabel: "App Secret",
-    account: /^cli_[a-zA-Z0-9_-]+$/,
-    sender: /^ou_[a-zA-Z0-9_-]+$/,
+    account: /^cli_[\w-]+$/,
+    sender: /^ou_[\w-]+$/,
     maxText: 3000,
   },
   kook: {
@@ -38,7 +38,33 @@ export const DIRECT_PLATFORMS = {
     sender: /^\d{1,32}$/,
     maxText: 1500,
   },
+  qq: {
+    name: "QQ",
+    accountLabel: "App ID",
+    secretLabel: "App Secret",
+    account: /^\d{1,32}$/,
+    sender: /^[\w-]{1,128}$/,
+    maxText: 1000,
+  },
+  wecom: {
+    name: "WeCom",
+    accountLabel: "Bot ID",
+    secretLabel: "Secret",
+    account: /^[\w-]{1,128}$/,
+    sender: /^[\w@.-]{1,128}$/,
+    maxText: 1000,
+  },
+  slack: {
+    name: "Slack",
+    accountLabel: "App ID",
+    secretLabel: "Bot Token",
+    account: /^A[A-Z0-9]{5,31}$/,
+    sender: /^[UW][A-Z0-9]{5,31}$/,
+    maxText: 3000,
+  },
 } as const;
+/** Both Slack tokens share the single sealed channel secret. */
+export const SLACK_CREDENTIAL = /^xapp-[^:\s]+:xoxb-[^:\s]+$/;
 export type DirectPlatform = keyof typeof DIRECT_PLATFORMS;
 export const directPlatforms = Object.keys(
   DIRECT_PLATFORMS,
@@ -90,7 +116,7 @@ export interface ChannelMessageMark {
   senderId: string;
   /** What the sender calls themselves, as the platform reported it. */
   senderName: string;
-  /** The platform's id of the chat the message came from, set only for a message from a server channel (Discord): replies go back there. Absent is the sender's direct chat. */
+  /** Discord server channel or an opaque reference to the original private message. Absent uses the sender's direct chat. */
   chat?: string;
 }
 

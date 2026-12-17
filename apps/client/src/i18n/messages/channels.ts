@@ -1,7 +1,7 @@
 export const channelsMessages = {
   channelsHint: [
-    "Direct messages to a Telegram, WeChat, Discord, Feishu or KOOK bot, written into a group or Captain's conversation",
-    "给 Telegram、微信、Discord、飞书或 KOOK bot 的私聊，写进一个群或 Captain 主对话",
+    "Direct messages to a Telegram, WeChat, Discord, Feishu, KOOK, QQ, WeCom or Slack bot, written into a group or Captain's conversation",
+    "给 Telegram、微信、Discord、飞书、KOOK、QQ、企业微信或 Slack bot 的私聊，写进一个群或 Captain 主对话",
   ],
   channelsAdd: ["Add channel", "添加渠道"],
   channelsLoading: ["Loading chat channels", "正在读取即时通讯渠道"],
@@ -11,8 +11,8 @@ export const channelsMessages = {
   ],
   channelsEmptyTitle: ["No chat channels", "还没有即时通讯渠道"],
   channelsEmptyHint: [
-    "A channel lets the people on its allow list message a Telegram, WeChat, Discord, Feishu or KOOK bot and have the message written into a group or Captain's conversation.",
-    "渠道让白名单里的人给 Telegram、微信、Discord、飞书或 KOOK bot 发私聊，消息会写进一个群或 Captain 主对话。",
+    "A channel lets the people on its allow list message a Telegram, WeChat, Discord, Feishu, KOOK, QQ, WeCom or Slack bot and have the message written into a group or Captain's conversation.",
+    "渠道让白名单里的人给 Telegram、微信、Discord、飞书、KOOK、QQ、企业微信或 Slack bot 发私聊，消息会写进一个群或 Captain 主对话。",
   ],
   channelTargetCaptain: ["Captain's conversation", "Captain 主对话"],
   channelRowTarget: ["Writes to {{target}}", "写入 {{target}}"],
@@ -146,6 +146,59 @@ export const channelsMessages = {
   ],
   channelPlatformFeishu: ["Feishu", "飞书"],
   channelPlatformKook: ["KOOK", "KOOK"],
+  channelPlatformQQ: ["QQ Bot", "QQ 官方机器人"],
+  channelPlatformWeCom: ["WeCom AI Bot", "企业微信智能机器人"],
+  channelPlatformSlack: ["Slack", "Slack"],
+  channelNamePlaceholderQQ: ["My QQ bot", "我的 QQ 机器人"],
+  channelNamePlaceholderWeCom: ["My WeCom bot", "我的企业微信机器人"],
+  channelNamePlaceholderSlack: ["My Slack bot", "我的 Slack 机器人"],
+  channelTokenHintQQ: [
+    "Allow C2C_MESSAGE_CREATE over WebSocket. Replies need a recent direct message.",
+    "开启 WebSocket 和 C2C_MESSAGE_CREATE 单聊权限。收到私聊后才能被动回复。",
+  ],
+  channelTokenHintWeCom: [
+    "Use the Bot ID and Secret for long connection mode in the WeCom AI bot settings.",
+    "在企业微信智能机器人设置中选择长连接模式，填写 Bot ID 和 Secret。",
+  ],
+  channelTokenHintSlack: [
+    "Enable Socket Mode and message.im. Grant connections:write to the app and im:history, users:read and chat:write to the bot.",
+    "启用 Socket Mode 并订阅 message.im。应用需要 connections:write，机器人需要 im:history、users:read 和 chat:write。",
+  ],
+  channelSlackTokens: [
+    "Enter both an App Token (xapp-) and a Bot Token (xoxb-).",
+    "请同时填写 App Token（xapp-）和 Bot Token（xoxb-）。",
+  ],
+  channelSlackSaved: [
+    "Leave both tokens blank to keep them, or replace both together.",
+    "两项留空保留已保存的令牌，更新时请同时填写两项。",
+  ],
+  channelSendersHintQQ: [
+    "Use the user_openid from the bot's C2C event. Only private text and typed commands are supported.",
+    "填写该机器人的单聊事件中的 user_openid。仅支持私聊文本和手输命令。",
+  ],
+  channelSendersHintWeCom: [
+    "Use the member userid from the private message. Only private text and typed commands are supported.",
+    "填写单聊消息中的成员 userid。仅支持私聊文本和手输命令。",
+  ],
+  channelSendersHintSlack: [
+    "Copy the member ID from the Slack profile. Type !help in a DM when Slack handles /help itself.",
+    "在 Slack 个人资料中复制成员 ID。在私聊中输入 !help，避免 Slack 拦截 /help。",
+  ],
+  channelSenderPlaceholderQQ: ["QQ user_openid", "QQ 用户 OpenID"],
+  channelSenderPlaceholderWeCom: ["WeCom userid", "企业微信成员 userid"],
+  channelSenderPlaceholderSlack: ["Slack member ID", "Slack 成员 ID"],
+  channelSenderInvalidQQ: [
+    "Enter a valid QQ user_openid.",
+    "请填写有效的 QQ 用户 OpenID。",
+  ],
+  channelSenderInvalidWeCom: [
+    "Enter a valid WeCom userid.",
+    "请填写有效的企业微信成员 userid。",
+  ],
+  channelSenderInvalidSlack: [
+    "A Slack member ID starts with U or W.",
+    "Slack 成员 ID 以 U 或 W 开头。",
+  ],
   channelInvalidAccount: [
     "Enter a valid bot ID or App ID.",
     "请填写有效的机器人 ID 或 App ID。",

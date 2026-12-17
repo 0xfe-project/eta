@@ -15,6 +15,7 @@ import {
   CHANNEL_PLATFORMS,
   DIRECT_PLATFORMS,
   directPlatform,
+  SLACK_CREDENTIAL,
 } from "@eta/client-contracts/channels";
 import { WireError } from "@eta/client-contracts/wire";
 import { problemText } from "../services/problem-text";
@@ -31,6 +32,9 @@ export const platformLabel = {
   discord: "channelPlatformDiscord",
   feishu: "channelPlatformFeishu",
   kook: "channelPlatformKook",
+  qq: "channelPlatformQQ",
+  wecom: "channelPlatformWeCom",
+  slack: "channelPlatformSlack",
 } as const satisfies Record<ChannelPlatform, MessageKey>;
 
 /** The words of the form that depend on the platform. */
@@ -41,6 +45,9 @@ export const platformText = {
     discord: "channelNamePlaceholderDiscord",
     feishu: "channelNamePlaceholderFeishu",
     kook: "channelNamePlaceholderKook",
+    qq: "channelNamePlaceholderQQ",
+    wecom: "channelNamePlaceholderWeCom",
+    slack: "channelNamePlaceholderSlack",
   },
   tokenHint: {
     telegram: "channelTokenHint",
@@ -48,6 +55,9 @@ export const platformText = {
     discord: "channelTokenHintDiscord",
     feishu: "channelTokenHintFeishu",
     kook: "channelTokenHintKook",
+    qq: "channelTokenHintQQ",
+    wecom: "channelTokenHintWeCom",
+    slack: "channelTokenHintSlack",
   },
   sendersHint: {
     telegram: "channelSendersHint",
@@ -55,6 +65,9 @@ export const platformText = {
     discord: "channelSendersHintDiscord",
     feishu: "channelSendersHintFeishu",
     kook: "channelSendersHintKook",
+    qq: "channelSendersHintQQ",
+    wecom: "channelSendersHintWeCom",
+    slack: "channelSendersHintSlack",
   },
   senderPlaceholder: {
     telegram: "channelSenderPlaceholder",
@@ -62,6 +75,9 @@ export const platformText = {
     discord: "channelSenderPlaceholderDiscord",
     feishu: "channelSenderPlaceholderFeishu",
     kook: "channelSenderPlaceholderKook",
+    qq: "channelSenderPlaceholderQQ",
+    wecom: "channelSenderPlaceholderWeCom",
+    slack: "channelSenderPlaceholderSlack",
   },
 } as const satisfies Record<string, Record<ChannelPlatform, MessageKey>>;
 
@@ -72,6 +88,9 @@ export const groupPrefix = {
   discord: "Discord",
   feishu: DIRECT_PLATFORMS.feishu.name,
   kook: DIRECT_PLATFORMS.kook.name,
+  qq: DIRECT_PLATFORMS.qq.name,
+  wecom: DIRECT_PLATFORMS.wecom.name,
+  slack: DIRECT_PLATFORMS.slack.name,
 } as const satisfies Record<ChannelPlatform, string>;
 
 /** The gateway a WeChat channel starts with: where the QR login hands out tokens. */
@@ -231,6 +250,18 @@ const senderFormat = {
     format: DIRECT_PLATFORMS.kook.sender,
     problem: "channelSenderInvalidKook",
   },
+  qq: {
+    format: DIRECT_PLATFORMS.qq.sender,
+    problem: "channelSenderInvalidQQ",
+  },
+  wecom: {
+    format: DIRECT_PLATFORMS.wecom.sender,
+    problem: "channelSenderInvalidWeCom",
+  },
+  slack: {
+    format: DIRECT_PLATFORMS.slack.sender,
+    problem: "channelSenderInvalidSlack",
+  },
   telegram: { format: /^\d{1,20}$/, problem: "channelSenderInvalid" },
   weixin: {
     format: /^[\w.=-]+@im\.wechat$/,
@@ -308,6 +339,7 @@ export interface AddForm {
   baseUrl?: string | undefined;
   name: string;
   token: string;
+  appToken?: string;
   senders: readonly string[];
   /** The names typed for some of `senders`, by id. */
   senderNames?: Readonly<Record<string, string>> | undefined;
@@ -320,10 +352,21 @@ export interface AddForm {
   enabled: boolean;
 }
 
+function credential(platform: ChannelPlatform, form: AddForm | EditForm) {
+  const bot = form.token.trim();
+  const app = form.appToken?.trim();
+  return platform === "slack" && (app || bot) ? `${app ?? ""}:${bot}` : bot;
+}
+
 export function addProblem(form: AddForm): MessageKey | undefined {
   const spec = directPlatform(form.platform ?? "telegram");
   if (spec && !spec.account.test(form.accountId?.trim() ?? ""))
     return "channelInvalidAccount";
+  if (
+    form.platform === "slack" &&
+    !SLACK_CREDENTIAL.test(credential(form.platform, form))
+  )
+    return "channelSlackTokens";
   return targetProblem(form.target);
 }
 
@@ -345,7 +388,7 @@ export function addArgs(form: AddForm): ChannelArgs["add"] {
     platform,
     ...(directPlatform(platform) ? { accountId: form.accountId!.trim() } : {}),
     name: form.name.trim(),
-    token: form.token.trim(),
+    token: credential(platform, form),
     allowedSenders: [...form.senders],
     ...(Object.keys(senderNames).length > 0 ? { senderNames } : {}),
     ...(baseUrl ? { baseUrl } : {}),
@@ -363,6 +406,7 @@ export interface EditForm {
   baseUrl?: string | undefined;
   /** Empty keeps the saved token. */
   token: string;
+  appToken?: string;
   senders: readonly string[];
   /** The names typed for some of `senders`, by id; absent leaves the saved ones. */
   senderNames?: Readonly<Record<string, string>> | undefined;
@@ -376,6 +420,9 @@ export function editProblem(
   channel: ChannelView,
   form: EditForm,
 ): MessageKey | undefined {
+  const token = credential(channel.platform, form);
+  if (channel.platform === "slack" && token && !SLACK_CREDENTIAL.test(token))
+    return "channelSlackTokens";
   if (channel.enabled && !canEnable(form.senders))
     return "channelSendersEnabledEmpty";
   return targetProblem(form.target);
@@ -387,7 +434,7 @@ export function updateArgs(
   form: EditForm,
 ): ChannelArgs["update"] | undefined {
   const name = form.name.trim();
-  const token = form.token.trim();
+  const token = credential(channel.platform, form);
   const target = targetInput(form.target);
   const baseUrl =
     channel.platform === "weixin" ? form.baseUrl?.trim() : undefined;

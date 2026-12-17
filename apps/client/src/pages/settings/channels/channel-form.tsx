@@ -74,6 +74,7 @@ export function ChannelForm(props: {
   const accountId = signal("");
   const spec = () => directPlatform(platform());
   const token = signal("");
+  const appToken = signal("");
   const baseUrl = signal(channel?.baseUrl ?? "");
   const senders = signal<string[]>([...(channel?.allowedSenders ?? [])]);
   const names = signal<Record<string, string>>({ ...channel?.senderNames });
@@ -109,6 +110,7 @@ export function ChannelForm(props: {
     if (next === platform()) return;
     platform.set(next);
     token.set("");
+    appToken.set("");
     accountId.set("");
     baseUrl.set("");
     senders.set([]);
@@ -148,6 +150,7 @@ export function ChannelForm(props: {
     baseUrl: baseUrl(),
     name: name(),
     token: token(),
+    appToken: appToken(),
     senders: senders(),
     senderNames: names(),
     target: target(),
@@ -291,11 +294,27 @@ export function ChannelForm(props: {
               </FormField>
             )}
           </If>
+          <If when={platform() === "slack"}>
+            <FormField label="App Token">
+              <Field
+                label="App Token"
+                value={appToken()}
+                masked
+                compact
+                style={fieldStyle()}
+                onChange={appToken.set}
+              />
+            </FormField>
+          </If>
           <FormField
             label={spec()?.secretLabel ?? uiText("channelToken")}
             hint={
               channel?.tokenSet
-                ? uiText("channelTokenSaved")
+                ? uiText(
+                    platform() === "slack"
+                      ? "channelSlackSaved"
+                      : "channelTokenSaved",
+                  )
                 : uiText(platformText.tokenHint[platform()])
             }
           >

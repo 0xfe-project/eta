@@ -88,12 +88,16 @@ test("direct channels require the platform account and sender formats", () => {
   for (const [platform, accountId, sender, invalid] of [
     ["feishu", "cli_app", "ou_ann", "123"],
     ["kook", "41", "123", "ou_ann"],
+    ["qq", "123", "openid", "@"],
+    ["wecom", "bot41", "zhangsan", "#"],
+    ["slack", "A12345678", "U12345678", "xapp-example"],
   ] as const) {
     const form = {
       platform,
       accountId,
       senders: [sender],
-      token: "example",
+      token: platform === "slack" ? "xoxb-example" : "example",
+      appToken: "xapp-example",
       name: "Bot",
       target: { kind: "captain" },
       language: "en",
@@ -287,6 +291,17 @@ test("an edit that changes nothing sends nothing", () => {
   expect(updateArgs(channel(), edit)).toBeUndefined();
 });
 
+test("Slack seals both tokens together and requires both for rotation", () => {
+  const bot = channel({ platform: "slack", accountId: "A12345678" });
+  expect(editProblem(bot, edit)).toBeUndefined();
+  expect(updateArgs(bot, edit)?.token).toBeUndefined();
+  const partial = { ...edit, appToken: "xapp-example" };
+  expect(editProblem(bot, partial)).toBe("channelSlackTokens");
+  expect(updateArgs(bot, { ...partial, token: "xoxb-example" })?.token).toBe(
+    "xapp-example:xoxb-example",
+  );
+});
+
 test("an empty token is not sent, a typed one is", () => {
   expect(updateArgs(channel(), { ...edit, name: "Work" })).toEqual({
     channelId: "c1",
@@ -401,6 +416,9 @@ test("every platform is offered, each with words in both languages", () => {
     "discord",
     "feishu",
     "kook",
+    "qq",
+    "wecom",
+    "slack",
   ]);
   for (const key of [
     ...Object.values(platformLabel),

@@ -87,6 +87,8 @@
         "@koishijs/core": "4.18.11",
         "@satorijs/adapter-kook": "4.8.1",
         "@satorijs/adapter-lark": "3.12.6",
+        "@satorijs/adapter-qq": "4.14.1",
+        "@satorijs/adapter-slack": "2.5.0",
         "@searxng-js/searchkit": "0.1.0",
         "@searxng-js/searxng": "0.1.3",
         "@searxng-js/sex-egress": "0.2.0",
@@ -802,6 +804,10 @@
 
     "@satorijs/adapter-lark": ["@satorijs/adapter-lark@3.12.6", "", { "dependencies": { "protobufjs": "^8.0.0" }, "peerDependencies": { "@satorijs/core": "^4.6.0" } }, "sha512-QAOIQaaig0Uv5WYxuEkgxzaxCm4VWaaX6TGi+1IvIUkaO5OiIjYpzO8d9D04XQKJJMDxDkujTcxOGEWi+2uadQ=="],
 
+    "@satorijs/adapter-qq": ["@satorijs/adapter-qq@4.14.1", "", { "peerDependencies": { "@satorijs/core": "^4.6.1" } }, "sha512-02YYEoGIjsDHCOaOmNrkRpGJuG62D3rb3xXLLBtBUQnnU5A3nM0oRMHFCCdtONylAD4P3YwULHY1zjuWStc9VQ=="],
+
+    "@satorijs/adapter-slack": ["@satorijs/adapter-slack@2.5.0", "", { "dependencies": { "@slack/types": "^2.11.0" }, "peerDependencies": { "@satorijs/core": "^4.6.0" } }, "sha512-7eEMT/FzOm+/aZDZfgwsm0ZvixenA9ipyJXUqu5RAAxBbRB7YQT2VpLxU89JKU2578+/wzFm/ov//G/a2dEOXQ=="],
+
     "@satorijs/core": ["@satorijs/core@4.6.1", "", { "dependencies": { "@cordisjs/plugin-http": "^0.6.3", "@satorijs/element": "^3.2.0", "@satorijs/protocol": "^1.7.0", "cordis": "^3.18.1", "cosmokit": "^1.8.1", "path-to-regexp": "^8.2.0" } }, "sha512-iqaYYyGA6ntQS0DN7pSJSRi9Wt4zb4jaipB1M7hukXtvwitRLzGbNiArZaoOxyZT9C7aHuR+ilXfYV0Ik3YQ0A=="],
 
     "@satorijs/element": ["@satorijs/element@3.2.0", "", { "dependencies": { "cosmokit": "^1.8.1" } }, "sha512-33qcYGDmNNjG2zIDpOfMgUsxPK1EqAkiyz4O78X4G96P8RixBH14KeCyxl8ufEqDUQahGz1BIO3jk+TKpfw8jA=="],
@@ -831,6 +837,8 @@
     "@sindresorhus/base62": ["@sindresorhus/base62@1.0.0", "", {}, "sha512-TeheYy0ILzBEI/CO55CP6zJCSdSWeRtGnHy8U8dWSUH4I68iqTsy7HkMktR4xakThc9jotkPQUXT4ITdbV7cHA=="],
 
     "@sindresorhus/merge-streams": ["@sindresorhus/merge-streams@4.0.0", "", {}, "sha512-tlqY9xq5ukxTUZBmoOp+m61cqwQD5pHJtFY3Mn8CA8ps6yghLH/Hw8UPdqg4OLmFW3IFlcXnQNmo/dh8HzXYIQ=="],
+
+    "@slack/types": ["@slack/types@2.22.0", "", {}, "sha512-sZ9lIgJhPX2qft/tKWiklFlc0o1FWeI7QtciZJfW1+ErH1eGGHvOZ8e73sleTCFEFJp1q/R0WeS8Oa7AsiDprg=="],
 
     "@smithy/core": ["@smithy/core@3.38.1", "", { "dependencies": { "@smithy/types": "^4.19.0", "tslib": "^2.6.2" } }, "sha512-U/mB2XiwTLaf+NSgLSWwJfptsMT/H8aBi0aTAA/E5e2/TagFeGCqAyhKGG0w0A9IWTkm4qYEmLoD/HB6aYfnRA=="],
 

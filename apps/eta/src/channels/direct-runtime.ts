@@ -1,21 +1,27 @@
 /** One isolated context per channel. Eta owns retries, permissions and command dispatch. */
 import type { DirectPlatform } from "@eta/client-contracts";
-import type { ChannelMessage, ChannelSession } from "./adapter";
+import type { ChannelSession } from "./adapter";
 import type { DirectInput } from "./direct";
 import { DIRECT_PLATFORMS } from "@eta/client-contracts";
-import { Context } from "@koishijs/core";
-import { LarkBot } from "@satorijs/adapter-lark";
+import { Context, Universal } from "@koishijs/core";
 import { KookBot } from "@satorijs/adapter-kook";
+import { LarkBot } from "@satorijs/adapter-lark";
+import { QQBot } from "@satorijs/adapter-qq";
+import { SlackBot } from "@satorijs/adapter-slack";
 import { ChannelAuthError } from "./adapter";
-import { directHttp, connectDirect } from "./direct-network";
+import { directInbox } from "./direct-inbox";
+import { connectDirect, directHttp } from "./direct-network";
+import { qqEvent, qqHeartbeat, qqReply } from "./qq";
+import { slackEvents } from "./slack";
+import { openWeCom } from "./wecom";
 
-// Both plugins install a WsClient. Its default connect() retries independently and
+// The Satori plugins install a WsClient. Its default connect() retries independently and
 // doesn't await async frame handlers. Let the reader observe those failures instead.
 interface Stream {
   socket?: WebSocket;
-  prepare(): Promise<WebSocket>;
-  accept(): Promise<void>;
-  connect(): Promise<void>;
+  prepare: () => Promise<WebSocket>;
+  accept: () => Promise<void>;
+  connect: () => Promise<void>;
   _heartbeat?: ReturnType<typeof setInterval>;
   _ping?: ReturnType<typeof setTimeout>;
 }
@@ -26,6 +32,29 @@ const connection = {
   retryLazy: 0,
 } as const;
 const bots = {
+  qq: (ctx: Context, account: string, secret: string) =>
+    new QQBot(
+      ctx,
+      QQBot.Config({
+        ...connection,
+        protocol: "websocket",
+        id: account,
+        secret,
+        type: "public",
+        intents: 1 << 25,
+        retryWhen: [],
+        manualAcknowledge: false,
+        uploadThreshold: 3000000,
+        markdownVerifyImage: false,
+      }),
+    ),
+  slack: (ctx: Context, _account: string, secret: string) => {
+    const [token, botToken] = secret.split(":");
+    return new SlackBot(
+      ctx,
+      SlackBot.Config({ ...connection, token, botToken }),
+    );
+  },
   feishu: (ctx: Context, account: string, token: string) =>
     new LarkBot(
       ctx,
@@ -40,13 +69,28 @@ export async function openDirect(
   input: DirectInput,
   connect = connectDirect,
 ): Promise<ChannelSession> {
+  switch (platform) {
+    case "wecom":
+      return openWeCom(input, connect);
+    case "slack":
+    case "qq":
+    case "feishu":
+    case "kook":
+      return openSatori(platform, input, connect);
+  }
+}
+
+async function openSatori(
+  platform: keyof typeof bots,
+  input: DirectInput,
+  connect: typeof connectDirect,
+): Promise<ChannelSession> {
   const spec = DIRECT_PLATFORMS[platform];
   const account = input.accountId!;
   const ctx = new Context();
-  const queue: ChannelMessage[] = [];
   const chats = new Map<string, string>();
-  const recent: string[] = input.cursor ? JSON.parse(input.cursor) : [];
   let failure: Error | undefined;
+  const inbox = directInbox(platform, input, () => failure, fail);
   let closed = false;
   let socket: WebSocket | undefined;
   const ready = Promise.withResolvers<void>();
@@ -55,10 +99,11 @@ export async function openDirect(
     failure =
       error instanceof ChannelAuthError
         ? error
-        : new Error(spec.name + " connection interrupted");
+        : new Error(`${spec.name} connection interrupted`);
     ready.resolve();
   }
   async function ws(url: string, headers: Record<string, string>) {
+    if (failure) throw failure;
     const raw = await connect(platform, url, headers, input);
     if (closed) {
       raw.close();
@@ -66,12 +111,39 @@ export async function openDirect(
     }
     socket = raw;
     raw.binaryType = "arraybuffer";
-    raw.addEventListener("close", fail);
+    raw.addEventListener("close", (event) => {
+      if (platform === "qq" && [4004, 4013, 4014].includes(event.code))
+        fail(
+          new ChannelAuthError("QQ rejected the credentials or C2C intent."),
+        );
+      else fail();
+    });
     raw.addEventListener("error", fail);
     return raw;
   }
   ctx.set("http", directHttp(platform, input, ws, fail));
   const bot = bots[platform](ctx, account, input.token);
+  if (bot instanceof QQBot) {
+    // The plugin uses ctx.bots on stop, before Cordis disposes that service.
+    const stop = bot.stop.bind(bot);
+    let stopping: Promise<void> | undefined;
+    bot.stop = () => (stopping ??= stop());
+    // QQ schedules refreshes without awaiting them. Report refresh failures to the reader.
+    const refresh = bot._ensureAccessToken.bind(bot);
+    bot._ensureAccessToken = async () => {
+      try {
+        await refresh();
+      } catch (error) {
+        fail(error);
+        if (!socket) throw error;
+      }
+      if (closed)
+        clearTimeout(
+          (bot as unknown as { _timer: ReturnType<typeof setTimeout> })._timer,
+        );
+    };
+  }
+  const slack = bot instanceof SlackBot ? slackEvents(bot, account) : undefined;
   // Adapter debug output can contain complete events, access tokens and signed URLs.
   bot.logger = Object.assign(Object.create(bot.logger), { level: 0 });
   const stream = bot.adapter as unknown as Stream;
@@ -87,7 +159,8 @@ export async function openDirect(
     input.signal?.removeEventListener("abort", close);
     clearTimers();
     socket?.close();
-    void ctx.stop();
+    if (bot instanceof QQBot) void bot.stop().finally(() => ctx.stop());
+    else void ctx.stop();
   }
   stream.connect = async () => {
     try {
@@ -96,7 +169,10 @@ export async function openDirect(
         if (closed) return;
         // Forward just the socket methods the adapters consume, catching async decoder errors.
         stream.socket = {
-          send: raw.send.bind(raw),
+          send:
+            platform === "qq"
+              ? (data: string) => raw.send(qqHeartbeat(data))
+              : raw.send.bind(raw),
           close: raw.close.bind(raw),
           addEventListener(
             type: string,
@@ -104,7 +180,15 @@ export async function openDirect(
           ) {
             raw.addEventListener(type, (event) => {
               if (closed) return;
-              void Promise.resolve(listener(event))
+              void Promise.resolve()
+                .then(() => {
+                  if (type !== "message") return listener(event);
+                  if (platform === "qq")
+                    return listener(qqEvent(event as MessageEvent));
+                  if (slack)
+                    return listener(slack.frame(event as MessageEvent));
+                  return listener(event);
+                })
                 .catch(fail)
                 .finally(() => {
                   if (closed) clearTimers();
@@ -127,6 +211,8 @@ export async function openDirect(
     }
   };
   ctx.on("bot-status-updated", () => {
+    if (bot.status !== Universal.Status.ONLINE) return;
+    if (bot instanceof QQBot || bot instanceof SlackBot) ready.resolve();
     if (bot instanceof KookBot && bot.selfId) {
       if (bot.selfId !== account)
         fail(new ChannelAuthError("KOOK Bot ID does not match this token."));
@@ -148,6 +234,38 @@ export async function openDirect(
       return;
     const senderId = session.userId;
     if (!spec.sender.test(senderId)) return;
+    if (bot instanceof QQBot) {
+      const event = session.qq;
+      if (
+        !event ||
+        !("t" in event) ||
+        event.t !== "C2C_MESSAGE_CREATE" ||
+        !event.d ||
+        event.d.author.bot ||
+        event.d.author.id !== senderId
+      )
+        return;
+      inbox.receive(
+        session.messageId,
+        senderId,
+        event.d.content,
+        session.event.user?.name,
+        qqReply(bot, senderId, session.messageId, session.timestamp),
+      );
+      return;
+    }
+    if (slack) {
+      const message = slack.take(session.channelId, session.messageId);
+      if (message?.event.user === senderId)
+        inbox.receive(
+          message.id,
+          senderId,
+          message.event.text,
+          senderId,
+          message.reply,
+        );
+      return;
+    }
     let text: string;
     if (platform === "feishu") {
       const event = session.lark;
@@ -160,7 +278,7 @@ export async function openDirect(
       )
         return;
       text = JSON.parse(event.event.message.content).text;
-    } else {
+    } else if (platform === "kook") {
       const event = session.kook;
       if (
         !event ||
@@ -175,34 +293,17 @@ export async function openDirect(
         event.type === 9
           ? (event.extra.kmarkdown?.raw_content ?? event.content)
           : event.content;
-    }
-    if (typeof text !== "string" || !text.trim()) return;
-    const id = session.messageId;
-    if (recent.includes(id)) return;
-    if (queue.length >= 256) {
-      fail();
-      return;
-    }
-    recent.push(id);
-    if (recent.length > 128) recent.shift();
-    if (input.allowed?.(senderId)) chats.set(senderId, session.channelId);
-    const match = /^\/(\w{1,32})(?:\s([\s\S]*))?$/.exec(text.trim());
-    queue.push({
-      kind: "message",
-      id,
-      cursor: JSON.stringify(recent),
-      senderId,
-      senderName: session.event.user?.name ?? senderId,
-      text,
-      ...(match
-        ? {
-            command: {
-              name: match[1]!.toLowerCase(),
-              args: (match[2] ?? "").trim(),
-            },
-          }
-        : {}),
-    });
+    } else return;
+    if (
+      inbox.receive(
+        session.messageId,
+        senderId,
+        text,
+        session.event.user?.name,
+      ) &&
+      input.allowed?.(senderId)
+    )
+      chats.set(senderId, session.channelId);
   });
   const deadline = setTimeout(fail, 30000);
   input.signal?.addEventListener("abort", close, { once: true });
@@ -218,22 +319,15 @@ export async function openDirect(
   } finally {
     clearTimeout(deadline);
   }
+  if (platform === "qq" || platform === "slack")
+    return { close, ...inbox.session, ...inbox.routed };
   return {
     close,
-    kind: "poll",
-    baseline: async () => "[]",
-    poll: async (cursor) => {
-      if (!queue.length && failure) throw failure;
-      const events = queue.splice(0);
-      return { events, cursor: events.at(-1)?.cursor ?? cursor };
-    },
-    setCommands: async () => {},
-    answer: async () => {},
-    clearButtons: async () => {},
+    ...inbox.session,
     send: async (to, text, buttons, chat) => {
       if (closed || failure || buttons?.length || chat || !input.allowed?.(to))
         throw new Error(
-          spec.name + " direct text only. Check allowed senders.",
+          `${spec.name} direct text only. Check allowed senders.`,
         );
       const original = chats.get(to);
       try {
@@ -246,7 +340,7 @@ export async function openDirect(
             },
             { receive_id_type: original ? "chat_id" : "open_id" },
           );
-        } else {
+        } else if (bot instanceof KookBot) {
           await bot.internal.createDirectMessage({
             ...(original ? { chat_code: original } : { target_id: to }),
             type: 1,
@@ -255,7 +349,7 @@ export async function openDirect(
         }
       } catch {
         throw new Error(
-          spec.name + " could not send the message. Check bot permissions.",
+          `${spec.name} could not send the message. Check bot permissions.`,
         );
       }
     },

@@ -15,6 +15,11 @@ type Host = ReturnType<typeof useHost>;
 const platformLogoSvgs = {
   feishu:
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#3370ff"/><path fill="white" d="M7 5h11v3h-8v3h6v3h-6v5H7z"/></svg>',
+  qq: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#1689db"/><path d="M8 15a5 5 0 1 1 1 1l-1-1m5-2 5 5" stroke="white" stroke-width="2" fill="none"/></svg>',
+  wecom:
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#2269cc"/><path d="M5 7l3 10 4-7 4 7 3-10" fill="none" stroke="white" stroke-width="2"/></svg>',
+  slack:
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#4a154b"/><path d="M17 8C17 4 7 4 7 9S17 11 17 15 7 20 7 16" fill="none" stroke="white" stroke-width="2"/></svg>',
   kook: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#18795b"/><path fill="white" d="M6 5h3v6l6-6h4l-7 7 7 7h-4l-6-6v6H6z"/></svg>',
   telegram: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#29a9eb"/><path fill="#fff" d="M5.4 11.8l11.9-4.6c.55-.2 1 .13.83.95l-2.03 9.55c-.15.68-.55.84-1.1.52l-3.1-2.28-1.5 1.44c-.17.17-.3.3-.62.3l.22-3.15 5.73-5.18c.25-.22-.05-.34-.39-.13l-7.08 4.46-3.05-.95c-.66-.2-.67-.66.14-.98z"/></svg>`,
   weixin: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#07c160"/><ellipse cx="10" cy="10.2" rx="5.6" ry="4.6" fill="#fff"/><ellipse cx="15" cy="14.2" rx="4.6" ry="3.8" fill="#fff" stroke="#07c160" stroke-width="1"/><circle cx="8.2" cy="9" r=".8" fill="#07c160"/><circle cx="11.8" cy="9" r=".8" fill="#07c160"/></svg>`,
@@ -24,6 +29,9 @@ const platformLogoSvgs = {
 export const PLATFORM_LOGO_SOURCES: Record<ChannelPlatform, string> = {
   feishu: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.feishu)}`,
   kook: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.kook)}`,
+  qq: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.qq)}`,
+  wecom: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.wecom)}`,
+  slack: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.slack)}`,
   telegram: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.telegram)}`,
   weixin: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.weixin)}`,
   discord: `data:image/svg+xml;utf8,${encodeURIComponent(platformLogoSvgs.discord)}`,

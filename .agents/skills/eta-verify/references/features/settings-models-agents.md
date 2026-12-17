@@ -7,7 +7,7 @@ Settings search, model services/CPA connectors, agents, external ACP agents, run
 - `settings-search`: live sidebar filtering (`next-settings-search-input`) across all 17 sections and individual rows.
 - `model-services`: `ModelServicesSection` + `NextAddSourceModal` (API-key providers, `providers.discover`, checks, Codex/Grok/Gemini CPA connectors, enable toggles).
 - `agents-crud`: `AgentsSection` (3-tab Basic/Prompt/Plugins modal, `eta` vs ACP runtime, machine pin, model/thinking, templates) and `ExternalAgentsSection`.
-- `runtimes-plugins-channels`: `RuntimesSection`, `PluginsPage`/`PluginsSettingsSection`, and `ChannelsSection` (Telegram/Discord/Weixin/Feishu/KOOK).
+- `runtimes-plugins-channels`: `RuntimesSection`, `PluginsPage`/`PluginsSettingsSection`, and `ChannelsSection` (Telegram/Discord/Weixin/Feishu/KOOK/QQ/WeCom/Slack).
 
 ## How to get to it (user POV)
 
@@ -24,7 +24,9 @@ bun run --cwd apps/client test test/next-agent-modal-layout.test.tsx
 - Create/edit/delete an agent, verify `agent` in `eta.sqlite` across reload, test invalid field validation, and add/test/remove an external ACP agent.
 - Jump from New Agent to Plugins Market and confirm returning preserves the unsaved draft.
 
-- In Minimalist and Colorful, open Chat channels → Add channel. Check the five platforms above, switch platforms and verify that credentials and sender IDs clear. Feishu uses an App ID (`cli_…`), App Secret and sender Open IDs (`ou_…`). KOOK uses a numeric Bot ID, Bot Token and numeric sender IDs. Select Captain or a group. Check invalid IDs, save, edit with an empty secret, toggle and restart. Verify `channel.account_id` and `enabled` survive. Editing keeps the account fixed.
+- In Minimalist and Colorful, open Chat channels → Add channel. Check the eight platforms above, switch platforms and verify that credentials and sender IDs clear. Feishu uses an App ID (`cli_…`), App Secret and sender Open IDs (`ou_…`). KOOK uses a numeric Bot ID, Bot Token and numeric sender IDs. Select Captain or a group. Check invalid IDs, save, edit with an empty secret, toggle and restart. Verify `channel.account_id` and `enabled` survive. Editing keeps the account fixed.
+- QQ uses a numeric App ID, App Secret and C2C user_openid (intent 1 << 25). WeCom AI bots use long connection mode with Bot ID, Secret and member userid. Slack uses an App ID, App Token (connections:write), Bot Token (users:read, im:history, chat:write), Socket Mode and message.im. Check both Slack fields are masked. Leaving both blank preserves the pair. Replacing only one must fail. No token belongs in account_id, errors or channel views.
+- Use two fixture accounts per platform. Check a private text and a typed /help, the reply reference (QQ msg_id and msg_seq, WeCom req_id, Slack DM and thread), denial counts and the absence of bot or group messages. Replay on reconnect, re-enable and restart. In Slack, send !help as plain text when the client intercepts /help. Only Slack acknowledges every envelope, including a duplicate. Check the last 128 event IDs in channel.cursor. Private reply contexts stay in memory for at most 256 messages per connection. A fresh message is needed after reconnect. QQ sends at most four passive replies per message within an hour. WeCom responds within 24 hours.
 - Run `bun run --cwd apps/eta test test/channels test/migrations-channel` for native readers, migrations, and real adapters using local HTTP and WebSocket fixtures. Distinguish these from live account tests.
 
 ## Gotchas

@@ -1065,7 +1065,7 @@ export class ChannelService {
         record.name,
         sender,
         input.text,
-        message.chat !== undefined,
+        record.platform === "discord" && message.chat !== undefined,
       ),
       data: {
         channel: {

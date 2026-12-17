@@ -180,10 +180,17 @@ export class ChannelStore {
   ): ChannelRecord | undefined {
     const current = this.get(id);
     if (current === undefined) return undefined;
+    // These sockets have no polling backlog. Their cursor holds processed event IDs
+    // for the same immutable account, including across re-enables and secret rotation.
+    const replayOnly =
+      current.platform === "qq" ||
+      current.platform === "wecom" ||
+      current.platform === "slack";
     const forget =
-      patch.token !== undefined ||
-      patch.baseUrl !== undefined ||
-      patch.enabled === true;
+      !replayOnly &&
+      (patch.token !== undefined ||
+        patch.baseUrl !== undefined ||
+        patch.enabled === true);
     const target = patch.target ?? current.target;
     this.#db
       .query(
