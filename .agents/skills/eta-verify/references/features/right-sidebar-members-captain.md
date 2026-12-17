@@ -26,6 +26,7 @@ bun run --cwd apps/client test test/next-captain-model.test.tsx
 - Drag-reorder right-sidebar tabs and resize the handle; reload and verify `eta.next.chat.rightTabs` and `eta.next.panel.width` in `Storage`.
 - Invite/remove a member or switch steward, then verify `participant` and `conversation` rows in `eta.sqlite`.
 - Open `MemberInspectModal` across `Trace` and `Context` (testing `sessions.stopTask` when active), and update Captain model/thinking with reload read-back.
+- Check that `task_in_review` appears as “Ready for review” in a Captain observation. Both reviewer switches may be off and the observation still arrives. Acceptance is opt-in under Settings → Tasks.
 
 ## Gotchas
 

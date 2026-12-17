@@ -277,3 +277,34 @@ test("Captain direct initializes lazily on navigation and retries cleanly on err
   await app.waitUntil(() => app.texts().join("\n").includes("captain.direct"));
   await app.waitFor("id:next-captain-retry-btn", { state: "gone" });
 });
+
+test("Captain context menu clears the private conversation in expanded and collapsed Next sidebar", async () => {
+  const app = await open(fixture, {
+    platform: "web",
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+  });
+  const card = "id:next-captain-card";
+  await app.waitFor(card);
+  await app.press(card);
+  await app.waitUntil(() => app.texts().join(" ").includes("captain.direct"));
+  const reset = async () => {
+    await app.rightClick(card);
+    await app.waitFor("id:next-captain-context-menu");
+    expect(app.shows("text:Archive…")).toBe(false);
+    expect(app.shows("text:Rename…")).toBe(false);
+    await app.press("id:next-captain-context-menu >> text:Clear context…");
+    await app.waitFor("id:next-reset-context-modal");
+  };
+  await reset();
+  await app.press("id:next-reset-context-cancel");
+  expect(app.texts().join(" ")).not.toContain("conversations.resetContext:");
+  await app.press("id:next-sidebar-collapse-btn");
+  await reset();
+  await app.press("id:next-reset-context-confirm");
+  await app.waitFor("id:next-reset-context-modal", { state: "gone" });
+  expect(app.texts().join(" ")).toContain(
+    'conversations.resetContext:{"conversationId":"captain-chat"}',
+  );
+});

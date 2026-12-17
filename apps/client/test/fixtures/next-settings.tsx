@@ -15,7 +15,7 @@ import type {
   UiVersion,
 } from "../../src/shared/appearance-types";
 import { CHANNEL_PLATFORMS } from "@eta/client-contracts";
-import { mount, signal, UrlScheme } from "nsh";
+import { mount, signal, Text, UrlScheme } from "nsh";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
 import { NextSettingsPage } from "../../src/next/pages/settings";
 import { createHost, Host } from "../../src/services/host";
@@ -228,6 +228,7 @@ function Fixture() {
           ],
           settings: {
             reactToResults: true,
+            captainAcceptance: false,
             autoAnswerAsks: false,
             archiveAfterDays: 7,
             draftTimeout: { enabled: true, minutes: 30, action: "discard" },
@@ -248,7 +249,10 @@ function Fixture() {
     },
   }));
   host.address.set({ origin: "http://127.0.0.1:4242" });
-  host.call = (async (target: string, action: string) => {
+  const sent = signal("");
+  host.call = (async (target: string, action: string, args: unknown) => {
+    if (target === "tasks" && action === "setSettings")
+      sent.set(`tasks.setSettings ${JSON.stringify(args)}`);
     if (target === "mcp" && action === "servers") {
       return { path: "~/.eta/mcp.json", servers: mcpFileServers };
     }
@@ -300,6 +304,9 @@ function Fixture() {
     <Host.Provider value={host}>
       <SavedHosts.Provider value={savedHosts}>
         <Palette.Provider value={c}>
+          <If when={sent() !== ""}>
+            <Text>{sent()}</Text>
+          </If>
           <NextSettingsPage
             theme={theme()}
             onTheme={theme.set}

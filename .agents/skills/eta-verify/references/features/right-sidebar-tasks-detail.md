@@ -22,6 +22,7 @@ bun run --cwd apps/client test test/next-task-detail-parity.test.tsx
 - Create a task, transition status via `NextTaskStatusPicker` (confirming `NextTaskRunConfirm` if shown), and post a comment with an attachment.
 - Inspect `task`, `task_activity`, and attachment records in `eta.sqlite` to confirm persistence.
 - Follow a dependency chip (`next-docked-edge-*`), go back, verify per-task scroll restoration, and reload to confirm read-back.
+- In a task returned by Captain, check the defects and verification steps on its timeline. The original executor resumes without a user decision. Resubmission re-enters review.
 
 ## Gotchas
 

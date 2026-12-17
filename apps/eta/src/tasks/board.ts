@@ -1002,7 +1002,11 @@ export class TaskBoard {
   routeComment(
     id: string,
     actor: TaskActor,
-    options: { mentions?: readonly string[]; wake?: boolean } = {},
+    options: {
+      mentions?: readonly string[];
+      wake?: boolean;
+      captainReviewId?: string;
+    } = {},
   ): TaskCommentRoute {
     const task = this.#existing(id);
     const author = actor.kind === "agent" ? actor.agentId : null;
@@ -1026,7 +1030,13 @@ export class TaskBoard {
       if (!worked) return quiet("not_worked");
       recipients = [{ agentId: executor, reason: "executor" }];
     }
-    if (actor.kind === "agent" && this.#agentWakes(id) >= TASK_AGENT_WAKES)
+    // An opted-in Captain return is limited to one comment per submission, independently
+    // of the conversation budget. Only the supervisor supplies the review id, never the wire.
+    if (
+      actor.kind === "agent" &&
+      !options.captainReviewId &&
+      this.#agentWakes(id) >= TASK_AGENT_WAKES
+    )
       return quiet("budget");
     return {
       reason: mentions.length > 0 ? "mention" : "executor",
@@ -1044,6 +1054,7 @@ export class TaskBoard {
       if (entry.actor.kind === "user") break;
       if (
         entry.actor.kind === "agent" &&
+        !entry.data.captainReviewId &&
         Array.isArray(entry.data.wakes) &&
         entry.data.wakes.length > 0
       )
@@ -1065,6 +1076,7 @@ export class TaskBoard {
     actor: TaskActor,
     options: {
       clientId?: string | undefined;
+      captainReviewId?: string;
       deliver?: boolean;
       wake?: boolean;
       mentions?: readonly string[];
@@ -1076,9 +1088,21 @@ export class TaskBoard {
     activity: TaskActivityView;
     route?: TaskCommentRoute;
   } {
-    const { clientId } = options;
+    const { captainReviewId } = options;
+    const clientId = captainReviewId
+      ? `captain-rework:${captainReviewId}`
+      : options.clientId;
     const mentions = [...new Set(options.mentions ?? [])];
     const task = this.#existing(id);
+    if (
+      captainReviewId &&
+      (task.status !== "in_review" ||
+        actor.kind !== "agent" ||
+        actor.agentId === null ||
+        this.#deps.agents.get(actor.agentId)?.systemRole !== "captain" ||
+        mentions.length)
+    )
+      throw new Error("Only Captain can return a submission to its executor.");
     const fileIds = options.attachments ?? [];
     if (body.trim() === "" && fileIds.length === 0)
       throw new Error("a comment needs some text");
@@ -1093,7 +1117,11 @@ export class TaskBoard {
     const route =
       options.deliver === false
         ? undefined
-        : this.routeComment(id, actor, { mentions, wake: options.wake });
+        : this.routeComment(id, actor, {
+            mentions,
+            wake: options.wake,
+            captainReviewId,
+          });
     const wakes = route?.recipients.map((recipient) => recipient.agentId) ?? [];
     let activity!: TaskActivityView;
     this.#commit(id, "changed", () => {
@@ -1104,6 +1132,7 @@ export class TaskBoard {
         fileIds.length === 0 ? [] : store!.check({ taskId: id }, fileIds);
       const data = {
         ...(clientId === undefined ? {} : { clientId }),
+        ...(captainReviewId ? { captainReviewId } : {}),
         ...(mentions.length === 0 ? {} : { mentions }),
         ...(wakes.length === 0 ? {} : { wakes }),
         ...(files.length === 0

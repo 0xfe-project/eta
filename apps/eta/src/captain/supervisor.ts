@@ -27,6 +27,18 @@ const MINUTE = 60_000;
 const TICK = MINUTE;
 const CHANGE_DEBOUNCE_MS = 150;
 
+/** Each transition has a stable identity even if comments or edits arrive later. */
+export function taskReviewKey(
+  board: TaskBoard,
+  taskId: string,
+  status: "blocked" | "in_review",
+): string {
+  const entry =
+    board.lastStatusEntry(taskId) ??
+    board.activity(taskId).find((row) => row.kind === "created");
+  return `task-${status}:${taskId}:${entry?.id ?? "legacy"}`;
+}
+
 export class CaptainSupervisor {
   readonly #deps: CaptainSupervisorDeps;
   readonly #now: () => number;
@@ -100,10 +112,10 @@ export class CaptainSupervisor {
       if (!settings.supervisorEnabled) return;
       const tasks = this.#deps.board.list();
       const inbox = this.#deps.inbox.list();
-      this.#handleStuck(tasks, settings.stuckMinutes);
+      this.#reviewTasks(tasks, settings.stuckMinutes);
       this.#handleInbox(inbox, settings.inboxMinutes);
       void this.#deps.captain
-        .observeReviews({ tasks, inbox, settings })
+        .observeReviews({ inbox, settings })
         .catch((error: unknown) => {
           this.#deps.warn?.(
             `[eta] Captain review observer failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -135,21 +147,18 @@ export class CaptainSupervisor {
     }
   };
 
-  #handleStuck(tasks: readonly BoardTaskView[], minutes: number): void {
+  #reviewTasks(tasks: readonly BoardTaskView[], minutes: number): void {
     const now = this.#now();
     for (const task of tasks) {
-      if (task.status === "blocked") {
-        // Activity within one blocked episode must not raise it again; entering it again must.
-        const blockedEntry =
-          this.#deps.board.lastStatusEntry(task.id) ??
-          this.#deps.board
-            .activity(task.id)
-            .find((entry) => entry.kind === "created");
+      if (task.status === "blocked" || task.status === "in_review") {
+        const blocked = task.status === "blocked";
+        const dedupeKey = taskReviewKey(this.#deps.board, task.id, task.status);
+        if (this.#deps.store.reviewByDedupe(dedupeKey)) continue;
         this.#deps.store.createReview({
-          kind: "task_blocked",
-          dedupeKey: `task-blocked:${task.id}:${blockedEntry?.id ?? "legacy"}`,
+          kind: blocked ? "task_blocked" : "task_in_review",
+          dedupeKey,
           taskId: task.id,
-          body: `Task #${task.number} “${task.title}” is blocked.`,
+          body: `Task #${task.number} “${task.title}” is ${blocked ? "blocked" : "ready for review"}.`,
           data: { taskId: task.id, updatedAt: task.updatedAt },
         });
         continue;

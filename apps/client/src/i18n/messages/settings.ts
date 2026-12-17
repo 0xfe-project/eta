@@ -557,6 +557,14 @@ export const settingsMessages = {
     "When on, a finished task's result in its group @-mentions the agent that made it, who reviews it there and follows up.",
     "开启后，任务完成时会在群里 @ 创建任务的负责人，由它在群里验收并跟进。",
   ],
+  captainAcceptance: [
+    "Let Captain review and accept tasks",
+    "由 Captain 验收任务",
+  ],
+  captainAcceptanceHint: [
+    "Captain marks verified tasks done. If a submission fails, Captain explains what to fix on the task and wakes its executor to try again. This turns off creator review.",
+    "验收通过后，Captain 会将任务标为已完成。未通过时会在原任务中指出问题，自动唤醒执行 Agent 返工并再次验收。开启后将关闭创建者验收。",
+  ],
   taskDraftTimeout: ["Task drafts", "任务草稿"],
   draftTimeoutEnabled: [
     "Handle unanswered drafts automatically",

@@ -1,8 +1,4 @@
-/**
- * What a sidebar group offers on a right click (a long press on a touch screen): renaming it and
- * archiving it. The menu opens where it was asked for, as the layout shows menus (a popup off
- * phones, the bottom sheet on a phone); each choice opens its dialog.
- */
+/** Sidebar conversation menu and confirmations. Only groups offer rename and archive. */
 import type { ConversationSummary } from "@eta/client-contracts";
 import type { Point } from "nsh";
 import { signal, View } from "nsh";
@@ -17,29 +13,24 @@ import { problemText } from "../services/problem-text";
 import {
   archiveGroupAhead,
   runningReplies,
+  useContextReset,
 } from "../shared/conversation-actions";
 
 const menuWidth = 188;
 /** The group's name atop the phone's action sheet. */
 const sheetHeaderHeight = 36;
 
-/** Renaming and archiving go through `conversations.update`; a connection without it sees both dimmed. */
-function useGroupsEditable() {
-  const host = useHost();
-  return () => host.can("conversations.update");
-}
-
-export function GroupMenu(props: {
-  group: ConversationSummary;
-  /** Where it was asked for, in the row. */
+export function ConversationMenu(props: {
+  conversation: ConversationSummary;
   at: Point;
   onClose: () => void;
-  onRename: () => void;
-  onArchive: () => void;
+  onRename?: () => void;
+  onArchive?: () => void;
   onResetContext: () => void;
 }) {
+  const host = useHost();
   const c = colors();
-  const editable = useGroupsEditable();
+  const editable = () => host.can("conversations.update");
   return (
     <View
       style={{
@@ -73,29 +64,37 @@ export function GroupMenu(props: {
             }}
           >
             <Label variant="small" tone="muted" lines={1} style={{ flex: 1 }}>
-              {props.group.name}
+              {props.conversation.name}
             </Label>
           </View>
         }
         trigger={<View style={{ width: 1, height: 1 }} />}
       >
-        <ActionItem
-          label={uiText("renameGroupMenu")}
-          disabled={!editable()}
-          onSelect={props.onRename}
-        />
+        <If when={props.onRename}>
+          {(rename) => (
+            <ActionItem
+              label={uiText("renameGroupMenu")}
+              disabled={!editable()}
+              onSelect={rename()}
+            />
+          )}
+        </If>
         <ActionItem
           label={uiText("resetContextMenu")}
-          disabled={!editable()}
+          disabled={!host.can("conversations.resetContext")}
           onSelect={props.onResetContext}
         />
-        <ActionItem
-          label={uiText("archiveGroupMenu")}
-          tone="red"
-          disabled={!editable()}
-          onSelect={props.onArchive}
-        />
-        <If when={!editable()}>
+        <If when={props.onArchive}>
+          {(archive) => (
+            <ActionItem
+              label={uiText("archiveGroupMenu")}
+              tone="red"
+              disabled={!editable()}
+              onSelect={archive()}
+            />
+          )}
+        </If>
+        <If when={props.conversation.kind === "group" && !editable()}>
           <Label
             variant="caption"
             tone="muted"
@@ -287,32 +286,24 @@ export function ArchiveGroup(props: {
   );
 }
 
-/** Asks before every member of a group starts over with an empty context. */
-export function ResetGroupContext(props: {
-  group: ConversationSummary;
+export function ResetConversationContext(props: {
+  conversation: ConversationSummary;
   phone?: boolean;
   onClose: () => void;
 }) {
-  const host = useHost();
-  const busy = signal(false);
-  const running = () => runningReplies(props.group);
-  async function reset() {
-    if (busy() || running() > 0) return;
-    busy.set(true);
-    const result = await host.action(() =>
-      host.call("conversations", "resetContext", {
-        conversationId: props.group.id,
-      }),
-    );
-    busy.set(false);
-    if (result !== undefined) props.onClose();
-  }
+  const {
+    busy,
+    running,
+    disabled,
+    body: description,
+    reset,
+  } = useContextReset(props);
   const body = () => (
     <>
       <Label variant="small" tone="muted">
-        {uiText("resetContextBody")}
+        {description()}
       </Label>
-      <If when={running() > 0}>
+      <If when={running()}>
         <Label variant="small" tone="warning">
           {uiText("resetContextRunning")}
         </Label>
@@ -332,14 +323,14 @@ export function ResetGroupContext(props: {
         tone="danger"
         size={size}
         busy={busy()}
-        disabled={running() > 0}
+        disabled={disabled()}
         onPress={() => void reset()}
       />
     </>
   );
   return (
     <Modal
-      title={uiText("resetContextTitle", { name: props.group.name })}
+      title={uiText("resetContextTitle", { name: props.conversation.name })}
       phone={props.phone}
       sheet={props.phone}
       plainSheetHeader={props.phone}

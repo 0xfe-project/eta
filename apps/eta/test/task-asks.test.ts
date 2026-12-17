@@ -148,6 +148,7 @@ describe("an executor's question on a task", () => {
       settings: {
         archiveAfterDays: 7,
         reactToResults: false,
+        captainAcceptance: false,
         autoAnswerAsks: false,
         draftTimeout: { enabled: false, minutes: 10, action: "discard" },
       },
