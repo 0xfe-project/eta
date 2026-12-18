@@ -19,7 +19,6 @@ import {
   activityTarget,
   activityTone,
   commentPreview,
-  dependencyIcon,
   lineActor,
   resolveActivityTarget,
   rowKey,
@@ -27,7 +26,6 @@ import {
   taskActivitySentence,
   taskThread,
   unseenCount,
-  watchIcon,
 } from "../../../shared/task-activity";
 import { isQuietCommentActivity } from "../../../shared/task-facts";
 import {
@@ -208,26 +206,6 @@ export function NextTaskTimeline(props: {
 
   const ActivityLine = (line: { entry: TaskActivityView }) => {
     const actor = () => lineActor(line.entry, props.createdBy);
-    const mark = () =>
-      line.entry.kind === "dependency"
-        ? dependencyIcon(line.entry)
-        : line.entry.kind === "watch"
-          ? watchIcon(line.entry)
-          : line.entry.kind === "artifact"
-            ? { name: "artifact" as const, tone: "muted" as const }
-            : undefined;
-    const markName = (name: string) => {
-      switch (name) {
-        case "artifact":
-        case "refresh":
-        case "check":
-        case "warning":
-        case "close":
-          return name;
-        default:
-          return "tasks" as const;
-      }
-    };
     const parts = () => sentenceAround(line.entry);
     const target = () => activityTarget(line.entry);
     const gone = () => {
@@ -248,16 +226,14 @@ export function NextTaskTimeline(props: {
         testID={`next-task-event-${line.entry.id}`}
         style={{ ...row, alignItems: "flex-start", gap: space[4] }}
       >
-        <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-          <NextText variant="caption" tone="mutedInk" weight={weight.medium}>
-            {actorName(actor())}
-          </NextText>
-          <If when={mark()}>
-            {(glyph) => (
-              <KubaiIcon name={markName(glyph().name)} sm tone={glyph().tone} />
-            )}
-          </If>
-        </View>
+        <NextText
+          variant="caption"
+          tone="mutedInk"
+          weight={weight.medium}
+          style={{ flexShrink: 0 }}
+        >
+          {actorName(actor())}
+        </NextText>
         <View
           style={{
             ...row,

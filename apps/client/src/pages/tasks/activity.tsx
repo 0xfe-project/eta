@@ -33,7 +33,6 @@ import {
   activityTarget,
   activityTone,
   commentPreview,
-  dependencyIcon,
   resolveActivityTarget,
   rowKey,
   sentenceAround,
@@ -41,7 +40,6 @@ import {
   taskActivitySentence,
   taskThread,
   unseenCount,
-  watchIcon,
 } from "../../shared/task-activity";
 import { taskMoment } from "./facts";
 
@@ -179,14 +177,6 @@ export function TaskActivity(props: {
     );
   };
   const Line = (line: { entry: TaskActivityView }) => {
-    const mark = () =>
-      line.entry.kind === "dependency"
-        ? dependencyIcon(line.entry)
-        : line.entry.kind === "watch"
-          ? watchIcon(line.entry)
-          : line.entry.kind === "artifact"
-            ? { name: "appWindow" as const, tone: "muted" as const }
-            : undefined;
     const run = () => runOf(line.entry);
     const parts = () => sentenceAround(line.entry);
     /** An artifact deleted since says so; a task gone is only no longer a link. */
@@ -196,23 +186,9 @@ export function TaskActivity(props: {
     };
     return (
       <View style={{ ...row, alignItems: "flex-start", gap: space[4] }}>
-        <View
-          style={{
-            ...row,
-            gap: space[4],
-            flexShrink: 0,
-            minHeight: type("caption").line,
-          }}
-        >
-          <Label variant="caption" tone="muted">
-            {name(lineActor(line.entry))}
-          </Label>
-          <If when={mark()}>
-            {(glyph) => (
-              <Icon name={glyph().name} size={icon.sm} tone={glyph().tone} />
-            )}
-          </If>
-        </View>
+        <Label variant="caption" tone="muted" style={{ flexShrink: 0 }}>
+          {name(lineActor(line.entry))}
+        </Label>
         <View
           style={{
             ...row,
