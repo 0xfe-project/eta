@@ -66,7 +66,9 @@ import {
   CaptainBloomAvatar,
   KubaiIcon,
   NextEmptyState,
+  nextHintTooltip,
   NextListSkeleton,
+  NextPopover,
   NextScroll,
   NextText,
   WinkfoldAvatar,
@@ -81,6 +83,8 @@ import { NextHostSwitcher } from "./host-switcher";
 
 // design-value: collapsed rail width without window controls
 const collapsedRailWidth = 56;
+// design-value: minimum width of the collapsed More navigation popover
+const collapsedMorePopoverMinWidth = 180;
 // design-value: numeric pill badge height matching concept v73 .num-badge
 const numBadgeHeight = 16;
 // design-value: status dot indicator on collapsed group rail items
@@ -194,6 +198,7 @@ function SidebarIconBtn(props: {
   icon: KubaiIconName;
   label: string;
   sm?: boolean;
+  showTooltip?: boolean;
   onPress: () => void;
   testID?: string;
 }) {
@@ -204,6 +209,11 @@ function SidebarIconBtn(props: {
       testID={props.testID}
       role="button"
       accessibilityLabel={props.label}
+      tooltip={
+        props.showTooltip
+          ? nextHintTooltip(props.label, { placement: "right" })
+          : undefined
+      }
       onPress={props.onPress}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
@@ -234,7 +244,8 @@ function SidebarNavItem(props: {
   badgeTestID?: string;
   chevronOpen?: boolean;
   muted?: boolean;
-  onPress: (e: PressEvent) => void;
+  suppressTooltip?: boolean;
+  onPress?: (e: PressEvent) => void;
   onPressDown?: (e: PressEvent) => void;
   onContextMenu?: (e: ContextMenuEvent) => void;
   onLayout?: (e: { bounds: Bounds }) => void;
@@ -246,6 +257,10 @@ function SidebarNavItem(props: {
   const c = colors();
   const hovered = signal(false);
   const el = () => nextElevation(c());
+  const tooltipLabel = () =>
+    props.badgeCount && props.badgeCount > 0
+      ? `${props.label} (${props.badgeCount})`
+      : props.label;
 
   return (
     <View
@@ -254,6 +269,11 @@ function SidebarNavItem(props: {
       accessibilityLabel={props.label}
       accessibilityState={
         props.active !== undefined ? { selected: props.active } : undefined
+      }
+      tooltip={
+        props.collapsed && !props.suppressTooltip
+          ? nextHintTooltip(tooltipLabel(), { placement: "right" })
+          : undefined
       }
       {...(props.panHandlers ?? {})}
       onPress={props.onPress}
@@ -623,6 +643,10 @@ function CollapsedGroupRow(props: {
   };
   const working = () =>
     props.group.participants.some((p) => p.status !== "idle");
+  const tooltipLabel = () =>
+    props.group.unread > 0
+      ? `${props.group.name} (${props.group.unread})`
+      : props.group.name;
 
   return (
     <View
@@ -630,6 +654,7 @@ function CollapsedGroupRow(props: {
       role="button"
       accessibilityLabel={props.group.name}
       accessibilityState={{ selected: props.active }}
+      tooltip={nextHintTooltip(tooltipLabel(), { placement: "right" })}
       onPress={props.onPress}
       onContextMenu={props.onContextMenu}
       hoverStyle={
@@ -689,6 +714,7 @@ export function NextSidebar(props: SidebarProps) {
   const moreOpen = signal(
     sidebarNavLayout().more.includes(props.page as SidebarUtilityNavId),
   );
+  const collapsedMoreOpen = signal(false);
   const dragState = signal<SidebarDragState | null>(null);
   const webMenu = signal<WebContextMenuState | null>(null);
   const renamingGroup = signal<ConversationSummary | undefined>(undefined);
@@ -716,6 +742,8 @@ export function NextSidebar(props: SidebarProps) {
 
   const moreBadgeCount = () =>
     !moreOpen() && layout().more.includes("pending") ? inboxCount() : 0;
+  const collapsedMoreBadgeCount = () =>
+    layout().more.includes("pending") ? inboxCount() : 0;
 
   const groupsLoad = useLoadState({ targets: () => ["conversations"] });
   const groups = () =>
@@ -1009,6 +1037,7 @@ export function NextSidebar(props: SidebarProps) {
         testID="next-sidebar-collapse-btn"
         icon="sidebar"
         label={text(props.collapsed ? "expandSidebar" : "collapseSidebar")}
+        showTooltip={props.collapsed}
         onPress={props.onToggleCollapse}
       />
     </View>
@@ -1048,6 +1077,14 @@ export function NextSidebar(props: SidebarProps) {
         role="button"
         accessibilityLabel={text("captain")}
         accessibilityState={{ selected: props.page === "captain" }}
+        tooltip={
+          props.collapsed
+            ? nextHintTooltip(
+                `${text("captain")} · ${text(captainWorking() ? "working" : "idle")}`,
+                { placement: "right" },
+              )
+            : undefined
+        }
         onPress={() => props.onNavigate("captain")}
         onContextMenu={captainMenu}
         hoverStyle={{
@@ -1145,7 +1182,66 @@ export function NextSidebar(props: SidebarProps) {
           )}
         </Each>
 
-        <If when={!props.collapsed}>
+        <If
+          when={!props.collapsed}
+          else={
+            <If when={layout().more.length > 0}>
+              <NextPopover
+                open={collapsedMoreOpen()}
+                onOpenChange={collapsedMoreOpen.set}
+                placement="right"
+                align="start"
+                offset={space[8]}
+                popupStyle={{
+                  minWidth: collapsedMorePopoverMinWidth,
+                  padding: space[4],
+                  gap: space[1],
+                }}
+                trigger={
+                  <SidebarNavItem
+                    testID="next-nav-more"
+                    icon="more"
+                    label={text("more")}
+                    active={
+                      collapsedMoreOpen() ||
+                      layout().more.includes(props.page as SidebarUtilityNavId)
+                    }
+                    collapsed
+                    muted={
+                      !collapsedMoreOpen() &&
+                      !layout().more.includes(props.page as SidebarUtilityNavId)
+                    }
+                    badgeCount={collapsedMoreBadgeCount()}
+                    suppressTooltip={collapsedMoreOpen()}
+                  />
+                }
+              >
+                <View testID="next-nav-more-popover" style={{ gap: space[1] }}>
+                  <Each of={layout().more} key={(id) => id}>
+                    {(id) => {
+                      const meta = () => UTILITY_NAV_ITEMS[id()];
+                      return (
+                        <SidebarNavItem
+                          testID={meta().testID}
+                          icon={meta().icon}
+                          label={text(meta().labelKey)}
+                          active={props.page === id()}
+                          badgeCount={
+                            id() === "pending" ? inboxCount() : undefined
+                          }
+                          onPress={() => {
+                            collapsedMoreOpen.set(false);
+                            props.onNavigate(id());
+                          }}
+                        />
+                      );
+                    }}
+                  </Each>
+                </View>
+              </NextPopover>
+            </If>
+          }
+        >
           <SidebarNavItem
             testID="next-nav-more"
             icon="more"
@@ -1246,6 +1342,7 @@ export function NextSidebar(props: SidebarProps) {
                 testID="next-sidebar-collapsed-new-group-btn"
                 icon="plus"
                 sm
+                showTooltip
                 label={text("newGroup")}
                 onPress={() => props.onCreateGroup?.()}
               />
