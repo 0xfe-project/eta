@@ -29,3 +29,4 @@ bun run --cwd apps/eta test test/task-graph.test.ts
 - Board view hides header status tabs and excludes `done` unless Show Done is enabled; Plan view always keeps `done` prerequisites visible.
 - Dropping a card onto its own lane or cancelling drag must issue zero `tasks.update` calls.
 - Moving a task to a workable status (`todo`/`in_progress`) may trigger run/workspace confirmation and queue a `task_run`.
+- Entering Tasks from the sidebar, phone tab, or command palette (`go-tasks`, new task) does not open a detail. A detail opens only from a list, board, or plan row, or when search or inbox passes a task id. Closing the detail forgets that id, so the next visit stays closed.

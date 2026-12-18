@@ -51,6 +51,8 @@ export function NextTasksPage(props: {
   /** A new task the search palette starts from its query: opens the create form on it. */
   createTaskDraft?: { title: string };
   onOpenTaskInChat: (conversationId: string | null, taskId: string) => void;
+  /** The user closed the detail. The workspace must forget the remembered id. */
+  onDetailClosed?: () => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -86,10 +88,10 @@ export function NextTasksPage(props: {
   let lastInitial = props.initialTaskId ?? "";
   effect(() => {
     const incoming = props.initialTaskId ?? "";
-    if (incoming && incoming !== lastInitial) {
-      lastInitial = incoming;
-      selectedTaskId.set(incoming);
-    }
+    if (incoming === lastInitial) return;
+    lastInitial = incoming;
+    selectedTaskId.set(incoming);
+    phoneDetailOpen.set(Boolean(incoming));
   });
 
   // The search palette's "new task …" row: open the create form with the query as its title.
@@ -115,18 +117,6 @@ export function NextTasksPage(props: {
       agentId: agentFilter(),
       query: query(),
     });
-
-  // Auto-select first visible task on initial mount on desktop only
-  let initialized = false;
-  effect(() => {
-    if (!initialized && !selectedTaskId() && !isPhone()) {
-      const first = visible()[0];
-      if (first) {
-        initialized = true;
-        selectedTaskId.set(first.id);
-      }
-    }
-  });
 
   const groups = () =>
     groupBoardTasks(
@@ -188,6 +178,12 @@ export function NextTasksPage(props: {
     if (isPhone()) phoneDetailOpen.set(true);
   };
 
+  function closeDetail() {
+    if (isPhone()) phoneDetailOpen.set(false);
+    else selectedTaskId.set("");
+    props.onDetailClosed?.();
+  }
+
   const showPhoneDetail = () =>
     isPhone() && phoneDetailOpen() && Boolean(selectedTaskId());
 
@@ -242,7 +238,7 @@ export function NextTasksPage(props: {
             role="button"
             focusable
             accessibilityLabel={text("back")}
-            onPress={() => phoneDetailOpen.set(false)}
+            onPress={closeDetail}
             hoverStyle={{ backgroundColor: c().selectedSoft }}
             focusVisibleStyle={focusRing(c())}
             style={{
@@ -352,10 +348,7 @@ export function NextTasksPage(props: {
               taskId={tid()}
               isBoard={view() === "board"}
               phone={isPhone()}
-              onClose={() => {
-                if (isPhone()) phoneDetailOpen.set(false);
-                else selectedTaskId.set("");
-              }}
+              onClose={closeDetail}
               onOpenInChat={props.onOpenTaskInChat}
               onOpenModal={() => detailModalOpen.set(true)}
               onSelectTask={selectTask}
@@ -374,7 +367,11 @@ export function NextTasksPage(props: {
           onCreateSubtask={(parentId) =>
             createModalOpts.set({ status: "todo", parentId })
           }
-          onDeleted={() => selectedTaskId.set("")}
+          onDeleted={() => {
+            selectedTaskId.set("");
+            phoneDetailOpen.set(false);
+            props.onDetailClosed?.();
+          }}
         />
       </If>
 
