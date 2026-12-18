@@ -70,6 +70,63 @@ test("Stack 3 zh-CN: history pagination, copy/retry, channel badge, show_widget,
   await app.waitFor("id:next-member-inspect-modal", { state: "gone" });
 });
 
+test("the phone new-conversation sheet is drawn 92% tall and rests on the bottom edge", async () => {
+  const app = await open(fixture, {
+    width: 390,
+    height: 844,
+    locale: "en-US",
+    platform: "ios",
+    clock: {},
+  });
+  await app.press("id:next-phone-chat-new-btn");
+  await app.waitFor("id:next-new-conversation-modal");
+  await app.clock!.runFor(400);
+  const panel = app.layout("id:next-bottom-sheet-panel");
+  expect(panel?.height).toBe(776);
+  expect((panel?.y ?? 0) + (panel?.height ?? 0)).toBe(844);
+});
+
+test("the phone new-conversation sheet stays open and cancels a clone when it is closed mid-clone", async () => {
+  const app = await open(fixture, {
+    width: 390,
+    height: 844,
+    locale: "en-US",
+    platform: "ios",
+  });
+  await app.press("id:next-phone-chat-new-btn");
+  await app.waitFor("id:next-new-conversation-modal");
+  await app.press("id:next-newconv-machine-m-gpu");
+  await app.waitFor("id:next-project-proj-gpu");
+  await app.press("id:next-newconv-dock-github");
+  await app.waitFor("id:next-place-gh-1");
+  await app.press("id:next-place-gh-1");
+  await app.waitFor("id:next-place-here");
+  await app.press("id:next-place-here");
+  await app.waitFor("id:next-newconv-clone-progress");
+  await app.press("label:Close >> nth=0", { position: { x: 5, y: 5 } });
+  await app.waitFor("text:places.cancelClone:clone-1");
+  expect(app.shows("id:next-new-conversation-modal")).toBe(true);
+});
+
+test("the phone new-conversation sheet cannot be closed while it is creating", async () => {
+  const app = await open(fixture, {
+    width: 390,
+    height: 844,
+    locale: "en-US",
+    platform: "ios",
+  });
+  await app.press("id:next-phone-chat-new-btn");
+  await app.waitFor("id:next-new-conversation-modal");
+  await app.press("id:next-newconv-machine-m-gpu");
+  await app.waitFor("id:next-project-proj-gpu");
+  await app.press("id:next-project-proj-gpu");
+  await app.type("id:next-newconv-name", "hold create");
+  await app.press("id:next-new-conversation-create");
+  await app.waitFor("text:conversations.create:proj-gpu:neon:steward=neon");
+  await app.press("label:Close >> nth=0", { position: { x: 5, y: 5 } });
+  expect(app.shows("id:next-new-conversation-modal")).toBe(true);
+});
+
 test("Stack 3 en-US: NextNewConversation browse/mkdir, machine switch, clone cancel, and steward assignment", async () => {
   const app = await open(fixture, {
     width: 1280,

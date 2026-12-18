@@ -631,6 +631,8 @@ function Fixture() {
       logRpc(
         `conversations.create:${payload.projectId}:${payload.agentIds.join(",")}:steward=${String(payload.stewardId)}`,
       );
+      if (payload.name === "hold create")
+        return new Promise<never>(() => undefined);
       const createdConv: ConversationSummary = {
         ...conv,
         id,

@@ -728,7 +728,10 @@ export function NextChatPage(props: {
     }
   }
 
-  const renderRightSidebar = (mode?: "drawer" | "sheet") => (
+  const renderRightSidebar = (
+    mode?: "drawer" | "sheet",
+    dismiss?: () => void,
+  ) => (
     <NextRightSidebar
       tab={rightTab()}
       onTabChange={(next) => {
@@ -744,7 +747,9 @@ export function NextChatPage(props: {
             ? () => ({ ...drawerInsets(), top: 0 })
             : undefined
       }
-      onCloseDrawer={mode ? () => narrowRightDrawerOpen.set(false) : undefined}
+      onCloseDrawer={
+        mode ? (dismiss ?? (() => narrowRightDrawerOpen.set(false))) : undefined
+      }
       conversationId={props.conversationId}
       conversationName={conversation()?.name ?? text("chat")}
       isGroup={(info()?.kind ?? conversation()?.kind) === "group"}
@@ -1098,7 +1103,7 @@ export function NextChatPage(props: {
               testID="next-right-sidebar-sheet"
               onClose={() => narrowRightDrawerOpen.set(false)}
             >
-              {renderRightSidebar("sheet")}
+              {(close) => renderRightSidebar("sheet", close)}
             </NextBottomSheet>
           </If>
         </If>
