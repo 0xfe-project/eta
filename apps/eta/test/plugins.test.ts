@@ -1303,6 +1303,39 @@ describe("a plugin from git", () => {
     expect(view(w).state).toBe("ready");
   });
 
+  it("previews an arbitrary git repository before installing at the pinned sha", async () => {
+    const w = await world();
+    w.client.subscribe("plugins");
+    const { url } = await repo();
+    const preview = (await w.client.call("plugins", "previewGit", {
+      repo: url,
+      rev: "main",
+      path: "sub",
+    })) as {
+      name: string;
+      sha: string;
+      skills: { name: string; description: string }[];
+      servers: { name: string }[];
+      fields: { name: string; secret: boolean; required: boolean }[];
+    };
+    expect(preview.name).toBe(NAME);
+    expect(preview.sha).toMatch(/^[0-9a-f]{40}$/);
+    expect(preview.skills[0]?.description).toBe("first version");
+    expect(preview.servers.length).toBeGreaterThan(0);
+    expect(preview.fields.length).toBeGreaterThan(0);
+    // Nothing is installed by previewGit
+    expect(views(w)).toHaveLength(0);
+
+    await w.client.call("plugins", "add", {
+      repo: url,
+      rev: "main",
+      path: "sub",
+      sha: preview.sha,
+    });
+    await until(() => views(w).length > 0);
+    expect((view(w).source as { sha: string }).sha).toBe(preview.sha);
+  });
+
   it("is removed, and a local one cannot be", async () => {
     const added = await world();
     added.client.subscribe("plugins");

@@ -352,6 +352,7 @@ export function pluginsPlugin(
             args.string("repo"),
             args.optionalString("rev") ?? "",
             args.optionalString("path") ?? "",
+            args.optionalString("sha"),
           );
           checkLogins(wire, name);
           return { result: { name } };
@@ -443,6 +444,21 @@ export function pluginsPlugin(
               result: await market.preview(
                 args.string("name"),
                 args.string("source"),
+              ),
+            };
+          },
+          { unordered: true },
+        ),
+        wire.handle(
+          "plugins",
+          "previewGit",
+          async (call) => {
+            const args = new Args(call);
+            return {
+              result: await market.previewGit(
+                args.string("repo"),
+                args.optionalString("rev") ?? "",
+                args.optionalString("path") ?? "",
               ),
             };
           },

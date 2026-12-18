@@ -693,31 +693,33 @@ export class Market {
     return { entry, ref: refs.get(`${url}\n${name}`) ?? "HEAD" };
   }
 
-  /** Read the plugin at the pinned commit and say what it would run. Nothing is installed. */
-  async preview(name: string, source: string): Promise<MarketPreview> {
-    const { entry, ref } = await this.#listed(name, source);
-    // The commit the user is shown: the catalog's, or the repository's right now, once.
-    const sha = entry.rev ?? (await resolveRev(entry.repo, ref)).sha;
+  async #previewResolved(options: {
+    name?: string;
+    repo: string;
+    sha: string;
+    path: string;
+  }): Promise<MarketPreview> {
     const scratch = await mkdtemp(join(this.#dataDir, ".market-"));
     try {
       const dir = join(scratch, "plugin");
       await fetchInto({
         dir,
-        repo: entry.repo,
-        sha,
+        repo: options.repo,
+        sha: options.sha,
         ref: null,
-        path: entry.path,
+        path: options.path,
       });
       const plugin = await loadPlugin(dir);
       return {
-        name: entry.name,
+        name: options.name ?? plugin.manifest.name,
         manifestName: plugin.manifest.name,
         version: plugin.manifest.version ?? null,
         description: plugin.manifest.description ?? "",
-        repo: entry.repo,
-        path: entry.path,
-        sha,
-        proxy: viaProxy(entry.repo) === entry.repo ? null : githubProxy.prefix,
+        repo: options.repo,
+        path: options.path,
+        sha: options.sha,
+        proxy:
+          viaProxy(options.repo) === options.repo ? null : githubProxy.prefix,
         requires: plugin.requires,
         servers: serverViews(plugin).map((view, index) => {
           const { config } = plugin.servers[index]!;
@@ -751,6 +753,33 @@ export class Market {
     } finally {
       await rm(scratch, { recursive: true, force: true });
     }
+  }
+
+  /** Read the plugin at the pinned commit and say what it would run. Nothing is installed. */
+  async preview(name: string, source: string): Promise<MarketPreview> {
+    const { entry, ref } = await this.#listed(name, source);
+    // The commit the user is shown: the catalog's, or the repository's right now, once.
+    const sha = entry.rev ?? (await resolveRev(entry.repo, ref)).sha;
+    return await this.#previewResolved({
+      name: entry.name,
+      repo: entry.repo,
+      sha,
+      path: entry.path,
+    });
+  }
+
+  /** Read an arbitrary git plugin at `rev` / `path` before installing. Nothing is installed. */
+  async previewGit(repo: string, rev = "", path = ""): Promise<MarketPreview> {
+    const trimmedRepo = repo.trim();
+    if (!trimmedRepo) throw new PluginError("repository is required");
+    const cleanedPath = cleanPath(path.trim());
+    const trimmedRev = rev.trim();
+    const { sha } = await resolveRev(trimmedRepo, trimmedRev);
+    return await this.#previewResolved({
+      repo: trimmedRepo,
+      sha,
+      path: cleanedPath,
+    });
   }
 
   /**

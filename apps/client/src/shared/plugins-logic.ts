@@ -4,6 +4,7 @@ import type {
   FieldIssue,
   MarketCatalog,
   MarketEntry,
+  PluginAgentLevel,
   PluginFieldView,
   PluginResults,
   PluginServerView,
@@ -627,16 +628,6 @@ export function formatServerIdentity(
   return { text: [name, rest].filter(Boolean).join(" "), full };
 }
 
-export function formatServerCount(
-  key: "countTool" | "countResource" | "countPrompt",
-  n: number | null | undefined,
-): string {
-  if (n == null) return "–";
-  return n === 1
-    ? uiText(`${key}1` as never, { n: "1" })
-    : uiText(`${key}s` as never, { n: String(n) });
-}
-
 export function serverStatusBadge(
   item: PluginView,
   server: PluginServerView,
@@ -715,17 +706,59 @@ export function buildMarketShelfItems(
   return items;
 }
 
+export type MarketStatusFilter = "all" | "installed" | "attention";
+
+export interface FilterMarketShelfOptions {
+  statusFilter?: MarketStatusFilter;
+  categoryFilter?: string;
+  installedPlugins?: readonly PluginView[];
+  composioConnected?: readonly string[];
+  composioAdded?: readonly string[];
+}
+
+export function collectMarketCategories(
+  catalog: MarketCatalog | undefined,
+): string[] {
+  const seen = new Set<string>();
+  for (const src of catalog?.sources ?? []) {
+    for (const tk of src.toolkits ?? []) {
+      for (const cat of tk.categories ?? []) {
+        const trimmed = cat.trim();
+        if (trimmed) seen.add(trimmed);
+      }
+    }
+  }
+  return [...seen].sort((a, b) => a.localeCompare(b));
+}
+
 export function filterMarketShelfItems(
   items: readonly MarketShelfItem[],
   sourceFilter: string,
   query: string,
+  options?: FilterMarketShelfOptions,
 ): MarketShelfItem[] {
   const q = query.trim().toLowerCase();
+  const statusFilter = options?.statusFilter ?? "all";
+  const categoryFilter = options?.categoryFilter ?? "__all__";
+  const pluginByName = new Map(
+    (options?.installedPlugins ?? []).map((p) => [p.name, p]),
+  );
+  const connSet = new Set(options?.composioConnected ?? []);
+  const addedSet = new Set(options?.composioAdded ?? []);
+
   return items.filter((item) => {
     if (item.kind === "composio") {
       const tk = item.toolkit;
       if (sourceFilter !== "__all__" && tk.sourceName !== sourceFilter)
         return false;
+      if (
+        categoryFilter !== "__all__" &&
+        !(tk.categories ?? []).includes(categoryFilter)
+      )
+        return false;
+      const isInst = connSet.has(tk.slug) || addedSet.has(tk.slug);
+      if (statusFilter === "installed" && !isInst) return false;
+      if (statusFilter === "attention") return false;
       if (!q) return true;
       return marketHaystack(tk, () => [
         tk.name,
@@ -737,6 +770,16 @@ export function filterMarketShelfItems(
     const entry = item.entry;
     if (sourceFilter !== "__all__" && entry.sourceName !== sourceFilter)
       return false;
+    if (categoryFilter !== "__all__") return false;
+    const matchedPlugin = pluginByName.get(entry.name);
+    const needsAttn =
+      entry.installed === "other" ||
+      entry.unsupported !== null ||
+      (matchedPlugin !== undefined &&
+        installedPluginStateMeta(matchedPlugin).group === "attention");
+    if (statusFilter === "installed" && entry.installed !== "this")
+      return false;
+    if (statusFilter === "attention" && !needsAttn) return false;
     if (!q) return true;
     return marketHaystack(entry, () => [
       entry.name,
@@ -835,4 +878,135 @@ export function filterComposioItems(
   return items.filter((item) =>
     `${item.name} ${item.slug} ${item.description}`.toLowerCase().includes(q),
   );
+}
+
+// ---------------------------------------------------------------------------
+// Git URL Parsing, .env Paste Parsing, & Agent Access Descriptions
+// ---------------------------------------------------------------------------
+
+export interface ParsedGitPluginInput {
+  repo: string;
+  rev: string;
+  path: string;
+}
+
+const SHORT_GH_RE = /^([\w.-]+)\/([\w.-]+?)(?:\.git)?$/;
+
+/**
+ * Parse a pasted GitHub `/tree/<rev>/<path>`, `/blob/<rev>/<path>`, `owner/repo`,
+ * or arbitrary Git URL into `{ repo, rev, path }`.
+ */
+export function parseGitPluginInput(raw: string): ParsedGitPluginInput | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const shortMatch = SHORT_GH_RE.exec(trimmed);
+  if (shortMatch) {
+    return {
+      repo: `https://github.com/${shortMatch[1]}/${shortMatch[2]}`,
+      rev: "",
+      path: "",
+    };
+  }
+
+  try {
+    const url = new URL(trimmed);
+    const host = url.hostname.toLowerCase();
+    if (host === "github.com" || host === "www.github.com") {
+      const segs = url.pathname.split("/").filter(Boolean);
+      if (segs.length >= 2) {
+        const owner = segs[0]!;
+        const repoName = segs[1]!.replace(/\.git$/, "");
+        const repo = `https://github.com/${owner}/${repoName}`;
+        if ((segs[2] === "tree" || segs[2] === "blob") && segs.length >= 4) {
+          const rev = decodeURIComponent(segs[3]!);
+          let pathParts = segs.slice(4).map((s) => decodeURIComponent(s));
+          if (segs[2] === "blob" && pathParts.length > 0) {
+            const last = pathParts[pathParts.length - 1]!;
+            if (last.includes(".")) pathParts = pathParts.slice(0, -1);
+          }
+          return { repo, rev, path: pathParts.join("/") };
+        }
+        return { repo, rev: "", path: "" };
+      }
+    }
+    return { repo: trimmed, rev: "", path: "" };
+  } catch {
+    return { repo: trimmed, rev: "", path: "" };
+  }
+}
+
+export interface ParsedDotEnvEntry {
+  name: string;
+  value: string;
+  secret: boolean;
+}
+
+/**
+ * Parse a multi-line `.env` block (`KEY=VAL`, `export KEY="VAL"`, comments `#`)
+ * into structured environment entries with automatic `looksSecret` detection.
+ */
+export function parseDotEnvBlock(raw: string): ParsedDotEnvEntry[] {
+  const entries: ParsedDotEnvEntry[] = [];
+  for (const rawLine of raw.split(/\r?\n/)) {
+    let line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    if (line.startsWith("export ")) line = line.slice(7).trim();
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const name = line.slice(0, eq).trim();
+    if (!/^[a-z_]\w*$/i.test(name)) continue;
+    let value = line.slice(eq + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
+      (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
+    ) {
+      value = value.slice(1, -1);
+    }
+    entries.push({ name, value, secret: looksSecret(name) });
+  }
+  return entries;
+}
+
+/** Plain-language label and explanation for `PluginAgentLevel` (`none | read | file | value`). */
+export function pluginAgentAccessInfo(level: PluginAgentLevel): {
+  short: string;
+  title: string;
+  description: string;
+} {
+  const isZh = formatLocale().startsWith("zh");
+  switch (level) {
+    case "none":
+      return {
+        short: isZh ? "仅进程" : "Process only",
+        title: isZh ? "仅进程可见" : "Process only",
+        description: isZh
+          ? "仅插件 MCP 服务可用，智能体不可读取"
+          : "Plugin servers only; hidden from agents",
+      };
+    case "read":
+      return {
+        short: isZh ? "审计读取" : "Audited read",
+        title: isZh ? "审计读取" : "Audited read",
+        description: isZh
+          ? "智能体可按需读取，每次读取记入审计日志"
+          : "Agent reads on demand with audit log entry",
+      };
+    case "file":
+      return {
+        short: isZh ? "临时文件" : "Temp file",
+        title: isZh ? "临时文件挂载" : "Temp file",
+        description: isZh
+          ? "以临时文件路径提供，不直接写入提示词"
+          : "Mounted as a temp file path, never inlined",
+      };
+    case "value":
+      return {
+        short: isZh ? "直接传值" : "Direct value",
+        title: isZh ? "直接传值" : "Direct value",
+        description: isZh
+          ? "直接注入到智能体环境与上下文中"
+          : "Injected directly into the agent context",
+      };
+  }
 }
