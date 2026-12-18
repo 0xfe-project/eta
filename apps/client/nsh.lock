@@ -38,7 +38,7 @@
       "version": "0.3.0",
       "source": "git+https://github.com/AkaraChen/nsh-file-dialogs?rev=c0208cd6331e88e9d078fb09304c9d16511efc34",
       "commit": "c0208cd6331e88e9d078fb09304c9d16511efc34",
-      "dir": "github.com/AkaraChen/nsh-file-dialogs/c0208cd6331e",
+      "dir": "github.com/AkaraChen/nsh-file-dialogs/0.3.0",
       "module": "nsh-file-dialogs"
     },
     {
@@ -54,7 +54,7 @@
       "version": "0.11.0",
       "source": "git+https://github.com/realmorrisliu/nsh-ui-sdk?rev=648d829e1bfaf96109163317ca74e5b9277afd1b",
       "commit": "648d829e1bfaf96109163317ca74e5b9277afd1b",
-      "dir": "github.com/realmorrisliu/nsh-ui-sdk/648d829e1bfa",
+      "dir": "github.com/realmorrisliu/nsh-ui-sdk/0.11.0",
       "exports": {
         "nsh-ui-sdk": "src/index.tsx",
         "nsh-ui-sdk/agent": "src/agent/index.tsx",
