@@ -325,3 +325,46 @@ export function buildHarmonyosDependencies(
   }
   return deps;
 }
+
+/**
+ * Resolves the filename of the desktop update archive inside the packaging output directory.
+ *
+ * Uses the archive emitted by NSH when present. Starting with NSH 0.10.0, unsigned macOS `.app`
+ * bundles skip emitting an update archive so callers can sign the bundle first and then archive
+ * it as `<name>-<version>-macos-<arch>.tar.gz`.
+ */
+export function resolveDesktopUpdateArchiveName(options: {
+  name: string;
+  version: string;
+  target: "macos" | "linux" | "windows";
+  files: readonly string[];
+  arch?: string;
+  nodeArch?: NodeJS.Architecture;
+}): string {
+  const {
+    name,
+    version,
+    target,
+    files,
+    arch,
+    nodeArch = process.arch,
+  } = options;
+  const prefix = `${name}-${version}-${target}-`;
+  const existing = files.find(
+    (item) =>
+      item.startsWith(prefix) &&
+      (item.endsWith(".tar.gz") || item.endsWith(".zip")),
+  );
+  if (existing) return existing;
+  if (target === "macos") {
+    const resolvedArch =
+      arch ??
+      (nodeArch === "arm64"
+        ? "aarch64"
+        : nodeArch === "x64"
+          ? "x86_64"
+          : nodeArch);
+    return `${prefix}${resolvedArch}.tar.gz`;
+  }
+  throw new Error("NSH did not emit a desktop update archive.");
+}

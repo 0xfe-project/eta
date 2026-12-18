@@ -25,6 +25,7 @@ import {
   buildHarmonyosDependencies,
   HARMONYOS_STUBBED_MODULES,
   HARMONYOS_SYSTEM_SHARE_STUB,
+  resolveDesktopUpdateArchiveName,
   resolveNshClientArgs,
   resolveNshClientEnv,
   seedHarmonyosRunnerCargoLock,
@@ -509,13 +510,13 @@ if (desktop) {
 
   if (updateEnabled) {
     const version = option("--app-version") ?? meta.version;
-    const prefix = `${name}-${version}-${desktopTarget}-`;
-    const archive = readdirSync(out).find(
-      (item) =>
-        item.startsWith(prefix) &&
-        (item.endsWith(".tar.gz") || item.endsWith(".zip")),
-    );
-    if (!archive) throw new Error("NSH did not emit a desktop update archive.");
+    const archive = resolveDesktopUpdateArchiveName({
+      name,
+      version,
+      target: desktopTarget,
+      files: readdirSync(out),
+      arch,
+    });
     if (desktopTarget === "macos") {
       await run("tar", ["-czf", join(out, archive), "-C", out, `${name}.app`]);
     } else {
