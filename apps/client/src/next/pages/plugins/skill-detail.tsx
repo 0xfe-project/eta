@@ -872,8 +872,16 @@ export function NextSkillDetail(props: {
                 ? readerMaxWidth + space[64]
                 : undefined,
               alignSelf: "center",
-              padding: isPhone() ? space[16] : space[32],
-              gap: space[20],
+              padding:
+                !showingSkillMd() && !editing() && file()?.kind === "text"
+                  ? 0
+                  : isPhone()
+                    ? space[16]
+                    : space[32],
+              gap:
+                !showingSkillMd() && !editing() && file()?.kind === "text"
+                  ? 0
+                  : space[20],
             }}
           >
             {/* Editorial Hero + Hairline Facts Strip (SKILL.md only) */}
