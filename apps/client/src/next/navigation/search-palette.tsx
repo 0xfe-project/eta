@@ -19,7 +19,6 @@ import { localizedText, uiText } from "../../i18n";
 import { follow, relativeTime, useHost } from "../../services/host";
 import { highlightParts } from "../../shared/artifact-filter";
 import { createDismissable } from "../../shared/dismissable";
-import { fade, fadeIn, fadeOut, motion, passing } from "../../shared/motion";
 import { messageSearchOf } from "../../shared/search/message-search";
 import {
   jumpSection,
@@ -484,32 +483,9 @@ export function NextSearchPalette(
     if (host.can("conversations.search")) search.refresh();
   });
 
-  const shade = passing();
-  const lift = passing();
-  void shade.play(fade(1, motion.dialogIn.window));
-  void lift.play(fadeIn("below", motion.dialogIn.window));
+  const close = () => props.onClose();
 
-  const leaving = signal(false);
-  let gone = false;
-  cleanup(() => {
-    gone = true;
-  });
-
-  const close = () => {
-    if (leaving()) return;
-    leaving.set(true);
-    void Promise.all([
-      shade.play(fade(0, motion.dialogOut.window)),
-      lift.play(fadeOut("below", motion.dialogOut.window)),
-    ]).then(() => {
-      if (!gone) props.onClose();
-    });
-  };
-
-  createDismissable({
-    onDismiss: close,
-    enabled: () => !leaving(),
-  });
+  createDismissable({ onDismiss: close });
 
   const scope = signal<Scope>("all");
   const input = signal("");
@@ -675,8 +651,6 @@ export function NextSearchPalette(
           style={{
             ...fill,
             backgroundColor: nextElevation(c()).scrim,
-            ...shade.style(),
-            pointerEvents: leaving() ? "none" : "auto",
           }}
           onPress={close}
         />
@@ -692,8 +666,6 @@ export function NextSearchPalette(
             ...floatingMaterial(nextElevation(c()).popover, c().ink),
             borderRadius: radius.lg,
             overflow: "hidden",
-            ...lift.style(),
-            pointerEvents: leaving() ? "none" : "auto",
           }}
         >
           {/* Search input row */}
