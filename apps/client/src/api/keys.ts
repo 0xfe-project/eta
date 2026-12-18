@@ -12,6 +12,7 @@ export const queryKeys = {
     report: (window: UsageWindow, provider: string) =>
       ["usage", "report", window, provider] as const,
     subscriptions: () => ["usage", "subscriptions"] as const,
+    modelPrices: () => ["usage", "modelPrices"] as const,
   },
   memory: {
     all: ["memory"] as const,

@@ -1,4 +1,5 @@
 import type { UsageTotals, UsageWindow } from "@eta/client-contracts";
+import type { EstimatedUsageCosts } from "../../../shared/usage-model";
 import { View, windowSize } from "nsh";
 import { uiText } from "../../../i18n";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
@@ -8,9 +9,11 @@ import {
   formatInt,
   formatPct,
   formatReportedTokens,
-  formatUsd,
 } from "../../../shared/usage-format";
-import { computeKpiMetrics } from "../../../shared/usage-model";
+import {
+  computeKpiMetrics,
+  formatEstimatedCost,
+} from "../../../shared/usage-model";
 import { NextText } from "../../ui";
 
 function formatDeltaText(delta: number, suffix: "%" | "pp"): string {
@@ -24,11 +27,17 @@ export function UsageKpiStrip(props: {
   window: UsageWindow;
   totals: UsageTotals;
   priorTotals: UsageTotals | null;
+  estimatedCosts?: EstimatedUsageCosts;
 }) {
   const c = colors();
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
   const metrics = () =>
-    computeKpiMetrics(props.window, props.totals, props.priorTotals);
+    computeKpiMetrics(
+      props.window,
+      props.totals,
+      props.priorTotals,
+      props.estimatedCosts,
+    );
 
   const costSub = () => {
     const delta = metrics().costDelta;
@@ -72,11 +81,20 @@ export function UsageKpiStrip(props: {
     });
   };
 
+  const costValueText = () => {
+    if (props.estimatedCosts) {
+      return formatEstimatedCost(props.estimatedCosts.totalCost);
+    }
+    return props.totals.cost > 0
+      ? formatEstimatedCost(props.totals.cost)
+      : uiText("usageUnknownPrice");
+  };
+
   const cards = () => [
     {
       key: "cost",
       label: uiText("usageTotalCost"),
-      value: formatUsd(props.totals.cost),
+      value: costValueText(),
       sub: costSub(),
       subTone: "faint" as const,
     },

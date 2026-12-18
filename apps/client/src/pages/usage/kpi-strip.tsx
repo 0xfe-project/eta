@@ -1,16 +1,19 @@
 import type { UsageTotals, UsageWindow } from "@eta/client-contracts";
 import type { Layout } from "../../components";
+import type { EstimatedUsageCosts } from "../../shared/usage-model";
 import { View } from "nsh";
 import { colors, Label, row } from "../../components";
 import { space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { computeKpiMetrics } from "../../shared/usage-model";
+import {
+  computeKpiMetrics,
+  formatEstimatedCost,
+} from "../../shared/usage-model";
 import {
   chunkRows,
   formatInt,
   formatPct,
   formatReportedTokens,
-  formatUsd,
 } from "./format";
 
 export function KpiStrip(props: {
@@ -18,25 +21,59 @@ export function KpiStrip(props: {
   window: UsageWindow;
   totals: UsageTotals;
   priorTotals: UsageTotals | null;
+  estimatedCosts?: EstimatedUsageCosts;
 }) {
   const c = colors();
   const metrics = () =>
-    computeKpiMetrics(props.window, props.totals, props.priorTotals);
+    computeKpiMetrics(
+      props.window,
+      props.totals,
+      props.priorTotals,
+      props.estimatedCosts,
+    );
 
-  /** No price in the window (subscriptions and gateways report none): no $0.00 cell. */
-  const costCell = () =>
-    props.totals.cost > 0
+  const costCell = () => {
+    const est = props.estimatedCosts;
+    if (est) {
+      if (est.totalCost !== null && (est.hasCatalog || props.totals.cost > 0)) {
+        return [
+          {
+            key: "cost",
+            label: uiText("usageKpiCost"),
+            value: formatEstimatedCost(est.totalCost),
+            delta: metrics().costDelta,
+            deltaSuffix: "%",
+            sub: uiText("usageKpiAvgPerReq", { cost: metrics().avgCostText }),
+          },
+        ];
+      }
+      if (est.hasCatalog && props.totals.requests > 0) {
+        return [
+          {
+            key: "cost",
+            label: uiText("usageKpiCost"),
+            value: formatEstimatedCost(null),
+            delta: null,
+            deltaSuffix: "%",
+            sub: uiText("usageKpiAvgPerReq", { cost: metrics().avgCostText }),
+          },
+        ];
+      }
+      return [];
+    }
+    return props.totals.cost > 0
       ? [
           {
             key: "cost",
             label: uiText("usageKpiCost"),
-            value: formatUsd(props.totals.cost),
+            value: formatEstimatedCost(props.totals.cost),
             delta: metrics().costDelta,
             deltaSuffix: "%",
             sub: uiText("usageKpiAvgPerReq", { cost: metrics().avgCostText }),
           },
         ]
       : [];
+  };
 
   const cells = (): KpiItem[] => [
     ...costCell(),

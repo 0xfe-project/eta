@@ -55,6 +55,7 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
     providerFilter,
     report,
     activeReport,
+    estimatedCosts,
     loading,
     subscriptionsLoading,
     error,
@@ -75,6 +76,7 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
       chosenMetric(),
       activeReport().totals,
       metricToggled(),
+      estimatedCosts(),
     );
   const onMetricChange = (next: UsageChartMetric) => {
     metricToggled.set(true);
@@ -298,6 +300,7 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
                   window={activeWindow()}
                   totals={activeReport().totals}
                   priorTotals={activeReport().priorTotals}
+                  estimatedCosts={estimatedCosts()}
                 />
 
                 <DailyTrendCard
@@ -315,6 +318,7 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
 
                 <UsageLeaderboards
                   report={activeReport()}
+                  estimatedCosts={estimatedCosts()}
                   metric={effectiveMetric()}
                   loading={loading()}
                   providerFilter={providerFilter()}
