@@ -1,6 +1,6 @@
 import type { Page } from "../../shared/routes";
 import type { KubaiIconName } from "../ui/kubai-icon";
-import { reduceMotion, View } from "nsh";
+import { View } from "nsh";
 import { useText } from "../../i18n";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
 import {
@@ -18,7 +18,6 @@ const tabBarHeight = 56;
 const badgeHeight = 16;
 const badgeFontSize = 10;
 const badgeLineHeight = 12;
-const tabSpring = "spring(500, 34)" as const;
 
 export type PhoneTabId = "chat" | "pending" | "tasks" | "more";
 
@@ -107,13 +106,6 @@ export function NextPhoneTabBar(props: {
                       ? el().card
                       : c().selected
                     : "transparent",
-                  transform: [{ scale: active() ? 1 : 0.96 }],
-                  ...(reduceMotion()
-                    ? {}
-                    : {
-                        transitionProperty: "transform, backgroundColor",
-                        transitionTimingFunction: tabSpring,
-                      }),
                 }}
               >
                 <KubaiIcon
