@@ -20,7 +20,7 @@ test("NextTaskCommentBox shares EtaEditor for inline image upload progress/retry
   await app.paste("id:next-task-detail-comment-input", {
     files: ["test/fixtures/pixel.png"],
   });
-  await app.waitFor("role:progressbar");
+  await app.waitFor("id:next-chip-progress");
   expect(app.shows("id:next-task-comment-attachments")).toBe(false);
   expect(app.enabled("id:next-task-detail-send-btn")).toBe(false);
 
@@ -33,7 +33,7 @@ test("NextTaskCommentBox shares EtaEditor for inline image upload progress/retry
   await app.press("label:Retry uploading pixel.png");
   const picChip = "label:View picture pixel.png · 0.1 KB";
   await app.waitFor(picChip);
-  expect(app.shows("role:progressbar")).toBe(false);
+  expect(app.shows("id:next-chip-progress")).toBe(false);
   expect(app.enabled("id:next-task-detail-send-btn")).toBe(true);
 
   await app.press(picChip);
@@ -111,7 +111,7 @@ test("NextTaskCommentBox shares EtaEditor for inline image upload progress/retry
   await app.paste("id:next-docked-reply-input", {
     files: ["test/fixtures/pixel.png"],
   });
-  await app.waitFor("role:progressbar");
+  await app.waitFor("id:next-chip-progress");
   expect(app.enabled("id:next-docked-reply-send")).toBe(false);
   await app.press("id:test-finish-upload");
   await app.waitFor("label:View picture pixel.png · 0.1 KB");
@@ -146,13 +146,13 @@ test("NextChatPage wires EtaEditor image progress/BMP->PNG, folded paste chips i
   await app.paste("id:next-composer-input", {
     files: ["test/fixtures/pixel.png"],
   });
-  await app.waitFor("role:progressbar");
+  await app.waitFor("id:next-chip-progress");
   expect(app.enabled("id:next-composer-send-btn")).toBe(false);
 
   await app.press("id:test-finish-upload");
   const picChip = "label:View picture pixel.png · 0.1 KB";
   await app.waitFor(picChip);
-  expect(app.shows("role:progressbar")).toBe(false);
+  expect(app.shows("id:next-chip-progress")).toBe(false);
   expect(app.enabled("id:next-composer-send-btn")).toBe(true);
 
   await app.hover(picChip);

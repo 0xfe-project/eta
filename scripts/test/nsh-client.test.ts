@@ -326,7 +326,7 @@ describe("nsh-client HarmonyOS Cargo.lock seeding and guard", () => {
     expect(existsSync(lockPath)).toBe(true);
     const lockText = readFileSync(lockPath, "utf8");
     expect(cargoLockVersionsOf(lockText, "nsh-platform-harmonyos")).toEqual([
-      "0.9.0",
+      "0.10.0",
     ]);
     expect(cargoLockVersionsOf(lockText, "ohos-arkui-binding")).toEqual([
       "0.6.8",
@@ -432,7 +432,7 @@ describe("nsh-client HarmonyOS staging dependencies and stubbed imports", () => 
     expect(fileDialogs).toMatchObject({
       name: "nsh-file-dialogs",
       version: "0.3.0",
-      commit: "8f5ac7902506cd8dabe3ad14e4ed81d9096e2f09",
+      commit: "c0208cd6331e88e9d078fb09304c9d16511efc34",
     });
   });
 

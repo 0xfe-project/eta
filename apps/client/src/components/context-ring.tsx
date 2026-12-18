@@ -79,11 +79,13 @@ export function ContextRing(props: {
 
   // What the arc shows: the reading, except while compacting, when it keeps the last one it had
   // until the host has a new one to give.
-  const held = computed<{ value: number; label?: string }>((last) => {
-    const current = usage();
-    if (compacting() && !(fraction() > 0) && last) return last;
-    return { value: fraction(), label: current?.label };
-  });
+  const held = computed<{ value: number; label?: string }>(
+    (last: { value: number; label?: string } | undefined) => {
+      const current = usage();
+      if (compacting() && !(fraction() > 0) && last) return last;
+      return { value: fraction(), label: current?.label };
+    },
+  );
 
   const arc = createAnimatedValue(untracked(() => held().value));
   const arcAlpha = createAnimatedValue(

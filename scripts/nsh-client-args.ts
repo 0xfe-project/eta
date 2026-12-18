@@ -312,13 +312,11 @@ export function buildHarmonyosDependencies(
   metaDependencies: Record<string, unknown>,
 ): Record<string, unknown> {
   const deps: Record<string, unknown> = {
-    // A release tag, not the default branch: v0.9.0 targets NSH 0.9 (moving to
-    // ohos-arkui-binding 0.6.8 + ohos-xcomponent-binding 0.7.0 and retargeting
-    // older nsh-* deps in third-party nshms to 0.9). harmonyos.nsh.lock pins
-    // the tag's commit.
+    // A release tag, not the default branch: v0.10.0 targets NSH 0.10.
+    // harmonyos.nsh.lock pins the tag's commit.
     "nsh-platform-harmonyos": {
       github: "huacnlee/nsh-platform-harmonyos",
-      tag: "v0.9.0",
+      tag: "v0.10.0",
     },
   };
   for (const [name, spec] of Object.entries(metaDependencies)) {

@@ -196,6 +196,7 @@ export function mention(options: {
       anchor.set(coords?.x ?? 0);
       if (state.keyCount !== lastKeys[key]) {
         lastKeys[key] = state.keyCount;
+        if (editor.session.composing || editor.composing()) return;
         const count = built.items.length;
         if (state.lastKey === "ArrowUp")
           index.set((selected() - 1 + count) % count);
