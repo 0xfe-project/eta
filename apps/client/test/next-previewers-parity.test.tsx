@@ -165,3 +165,26 @@ test("NextFilesTab opens unified NextFilePreviewModal with Markdown preview, cop
   await app.waitFor("label:diagram.png >> nth=1");
   await app.press("label:Close");
 });
+
+test("ArtifactPreviewModal keeps an opaque light canvas behind direct WebView previews in Dark mode", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+    platform: "windows",
+    colorScheme: "dark",
+  });
+
+  await app.press("id:next-rtab-artifacts");
+  await app.waitFor("id:next-artifact-row-art-1");
+  await app.press("id:next-artifact-row-art-1");
+  await app.waitFor("id:next-artifact-preview-modal");
+  await app.waitFor("id:next-artifact-preview-surface");
+
+  expect(
+    app.viewStyle("id:next-artifact-preview-surface")?.backgroundColor,
+  ).toBe("#ffffffff");
+  expect(
+    app.viewStyle("id:next-artifact-preview-modal")?.backgroundColor,
+  ).not.toBe("#ffffffff");
+});

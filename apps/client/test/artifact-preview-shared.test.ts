@@ -2,6 +2,7 @@ import type { ArtifactView } from "@eta/client-contracts";
 import { expect, test } from "nsh/test";
 import {
   artifactFilename,
+  artifactPreviewBackdrop,
   artifactVersionLabel,
   previewDocument,
   readResponseBytes,
@@ -12,6 +13,7 @@ import {
   hostArtifactUrl,
   validateArtifactShareUrl,
 } from "../src/shared/preview-url";
+import { light } from "../src/shared/theme";
 
 test("hostArtifactUrl validates origin, path prefix, and credentials", () => {
   const host = { address: () => ({ origin: "http://127.0.0.1:8787" }) };
@@ -52,8 +54,10 @@ test("previewDocument generates sandboxed CSP iframe document with escaped URL a
   expect(html).toContain(
     'sandbox="allow-scripts allow-forms allow-modals allow-downloads"',
   );
+  expect(html).toContain("background:#fff");
   expect(html).toContain("&amp;b=%22x%22");
   expect(html).toContain('e.data==="eta:print"');
+  expect(artifactPreviewBackdrop).toBe(light.canvas);
 });
 
 test("artifactFilename sanitizes unsafe characters and applies extension", () => {

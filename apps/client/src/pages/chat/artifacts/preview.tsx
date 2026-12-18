@@ -38,6 +38,7 @@ import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import {
   ArtifactPdfResourcesError,
+  artifactPreviewBackdrop,
   artifactPreviewPlatform,
   previewDocument,
   readResponseBytes,
@@ -606,11 +607,20 @@ export function ArtifactPreview(props: {
                       />
                     </View>
                   </If>
-                  <View style={fill}>
+                  <View
+                    testID="artifact-preview-surface"
+                    style={{
+                      ...fill,
+                      backgroundColor: artifactPreviewBackdrop,
+                    }}
+                  >
                     <WebView
                       src={link().href}
                       incognito
-                      style={grow}
+                      style={{
+                        ...grow,
+                        backgroundColor: artifactPreviewBackdrop,
+                      }}
                       ref={(node) => {
                         frame = node;
                       }}
