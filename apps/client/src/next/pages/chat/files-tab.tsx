@@ -7,7 +7,7 @@ import type {
 import type { ContextMenuEvent, Point } from "nsh";
 import type { MenuItem } from "nsh/desktop";
 import type { EmptyStatus } from "../../../shared/pending";
-import { computed, effect, Image, Overlay, signal, untracked, View } from "nsh";
+import { computed, effect, Overlay, signal, untracked, View } from "nsh";
 import { FileDialogs } from "nsh-file-dialogs";
 import { Input } from "nsh/base";
 import { isAvailable as desktopAvailable, Menu } from "nsh/desktop";
@@ -21,7 +21,7 @@ import { useTransport } from "../../../api/transport";
 import { uiText, useText } from "../../../i18n";
 import { problemText } from "../../../services/problem-text";
 import { onThisMachine } from "../../../shared/diagnostics-format";
-import { fileIconUrl, parentDirectory } from "../../../shared/file-format";
+import { parentDirectory } from "../../../shared/file-format";
 import {
   colors,
   focusRing,
@@ -32,28 +32,16 @@ import {
   row,
 } from "../../../shared/theme";
 import { showToast } from "../../../shared/toast-store";
-import {
-  control,
-  opacity,
-  radius,
-  space,
-  weight,
-} from "../../../shared/tokens";
+import { control, opacity, radius, space } from "../../../shared/tokens";
 import {
   KubaiIcon,
   NextEmptyState,
   NextFilePreviewModal,
+  NextFileTreeRow,
   NextListSkeleton,
   NextText,
 } from "../../ui";
 
-// design-value: concept v73 IDE file tree row height 26px, indent 14px, chevron 14px, icon 15px
-const treeRowHeight = 26;
-const indentStep = 14;
-// design-value: concept v73 .ft-guide left offset is 10px
-const guideOffset = 10;
-const chevronSize = 14;
-const fileIconSize = 15;
 const searchFontSize = 12;
 /** `FileDialogs.save` rejects contents above 64 MiB. */
 const saveAsMaxBytes = 64 * 1024 * 1024;
@@ -587,113 +575,27 @@ export function NextFilesTab(props: {
             >
               <View style={{ width: "100%", minWidth: 0, gap: space[1] }}>
                 <Each of={visibleNodes()} key={(n) => n.path}>
-                  {(node) => {
-                    const isOpen = () => !!expanded()[node().path];
-                    const isSelected = () =>
-                      previewFile()?.path === node().path;
-                    const guides = () =>
-                      Array.from({ length: node().depth }, (_, i) => i);
-                    return (
-                      <View
-                        testID={`next-file-node-${node().path}`}
-                        role="button"
-                        accessibilityLabel={node().name}
-                        onPress={() => {
-                          if (node().dir) {
-                            toggleDir(node().path);
-                          } else {
-                            previewFile.set({
-                              path: node().path,
-                              size: node().size,
-                            });
-                          }
-                        }}
-                        onContextMenu={(event) => openFileMenu(event, node())}
-                        hoverStyle={
-                          isSelected()
-                            ? undefined
-                            : { backgroundColor: c().selectedSoft }
+                  {(node) => (
+                    <NextFileTreeRow
+                      testID={`next-file-node-${node().path}`}
+                      name={node().name}
+                      dir={node().dir}
+                      depth={node().depth}
+                      expanded={Boolean(expanded()[node().path])}
+                      selected={previewFile()?.path === node().path}
+                      onPress={() => {
+                        if (node().dir) {
+                          toggleDir(node().path);
+                        } else {
+                          previewFile.set({
+                            path: node().path,
+                            size: node().size,
+                          });
                         }
-                        focusVisibleStyle={focusRing(c(), "inset")}
-                        style={{
-                          ...row,
-                          width: "100%",
-                          minWidth: 0,
-                          height: treeRowHeight,
-                          paddingLeft: node().depth * indentStep + space[4],
-                          paddingRight: space[8],
-                          gap: space[4],
-                          borderRadius: radius.lg,
-                          ...(isSelected()
-                            ? el().cardStyle
-                            : el().cardGhostStyle),
-                          position: "relative",
-                          cursor: "pointer",
-                        }}
-                      >
-                        <Each of={guides()}>
-                          {(g) => (
-                            <View
-                              style={{
-                                position: "absolute",
-                                top: 0,
-                                bottom: 0,
-                                left: g() * indentStep + guideOffset,
-                                width: space[1],
-                                backgroundColor: c().border,
-                                pointerEvents: "none",
-                              }}
-                            />
-                          )}
-                        </Each>
-
-                        <View
-                          style={{
-                            width: chevronSize,
-                            height: chevronSize,
-                            alignItems: "center",
-                            justifyContent: "center",
-                            flexShrink: 0,
-                          }}
-                        >
-                          <If when={node().dir}>
-                            <KubaiIcon name={isOpen() ? "down" : "right"} sm />
-                          </If>
-                        </View>
-
-                        <Image
-                          src={fileIconUrl({
-                            name: node().name,
-                            dir: node().dir,
-                            open: isOpen(),
-                          })}
-                          fadeDuration={0}
-                          accessibilityElementsHidden
-                          style={{
-                            width: fileIconSize,
-                            height: fileIconSize,
-                            flexShrink: 0,
-                          }}
-                        />
-
-                        <NextText
-                          variant="small"
-                          tone={isSelected() || node().dir ? "ink" : "mutedInk"}
-                          weight={
-                            isSelected()
-                              ? weight.strong
-                              : node().dir
-                                ? weight.medium
-                                : weight.regular
-                          }
-                          lines={1}
-                          style={{ flex: 1, minWidth: 0 }}
-                        >
-                          {node().name}
-                        </NextText>
-                      </View>
-                    );
-                  }}
+                      }}
+                      onContextMenu={(event) => openFileMenu(event, node())}
+                    />
+                  )}
                 </Each>
               </View>
             </If>

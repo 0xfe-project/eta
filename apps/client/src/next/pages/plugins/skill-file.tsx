@@ -4,15 +4,17 @@ import type { TextViewBlock, TextViewInline } from "nsh/base";
 import { cleanup, computed, effect, Image, signal, View } from "nsh";
 import { TextView } from "nsh/base";
 import { uiText } from "../../../i18n";
+import { fencedCode, languageForPath } from "../../../shared/file-format";
 import {
   colors,
   fontFamily,
   Fonts,
   monoFontFamily,
+  nextElevation,
   nextSansFont,
   textFaces,
 } from "../../../shared/theme";
-import { space } from "../../../shared/tokens";
+import { border, radius, space } from "../../../shared/tokens";
 import { NextText } from "../../ui";
 import { buildNextMarkdownStyles } from "../../ui/markdown";
 
@@ -307,6 +309,38 @@ export function NextSkillFile(props: {
     };
     return { document, headings };
   });
+  const codeDocument = computed(() => {
+    if (props.content.kind !== "text" || /\.(?:md|markdown)$/i.test(props.path))
+      return;
+    return TextView.parse(
+      fencedCode(props.content.text, languageForPath(props.path)),
+      { html: false },
+    );
+  });
+  const codeStyles = computed(() => {
+    const base = buildNextMarkdownStyles(
+      c(),
+      fontFamily(fonts().interface, nextSansFont),
+      monoFontFamily(fonts()),
+      textFaces(),
+      "small",
+    );
+    return {
+      ...base,
+      root: {
+        ...base.root,
+        padding: 0,
+        margin: 0,
+      },
+      codeBlock: {
+        ...base.codeBlock,
+        backgroundColor: c().canvas,
+        borderWidth: 0,
+        borderRadius: radius.none,
+        marginVertical: 0,
+      },
+    };
+  });
   const styles = computed(() =>
     buildNextMarkdownStyles(
       c(),
@@ -338,9 +372,30 @@ export function NextSkillFile(props: {
           <If
             when={markdown()}
             else={
-              <NextText variant="body" style={{ color: c().ink }}>
-                {text()}
-              </NextText>
+              props.content.kind === "unsupported" ? (
+                <View
+                  style={{
+                    padding: space[16],
+                    borderRadius: radius.lg,
+                    backgroundColor: nextElevation(c()).recessed,
+                    borderWidth: border.hair,
+                    borderColor: c().border,
+                  }}
+                >
+                  <NextText variant="small" tone="muted">
+                    {text()}
+                  </NextText>
+                </View>
+              ) : (
+                <View testID="next-skills-code-viewer" style={{ flex: 1 }}>
+                  <TextView
+                    document={codeDocument()}
+                    selectable
+                    styles={codeStyles()}
+                    codeBlockActions={[{ id: "copy" }]}
+                  />
+                </View>
+              )
             }
           >
             <TextView

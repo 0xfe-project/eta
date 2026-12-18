@@ -102,8 +102,10 @@ export function PluginsPage(props: {
   const marketError = signal<unknown>(undefined);
   const installedRefreshing = signal(false);
   const addOpen = signal(false);
-  const skillsRetry = signal(0);
-  const skillsBusy = signal(false);
+  const skillsCount = signal<number | undefined>(undefined);
+  const deepLinkSkill = signal<
+    { name: string; pluginName?: string } | undefined
+  >(undefined);
 
   const showCatalog = (next: MarketCatalog) => {
     setCachedMarketCatalog(host, next);
@@ -117,6 +119,11 @@ export function PluginsPage(props: {
   );
 
   const installedCount = () => host.list<PluginView>("plugins").length;
+  const pluginSkillCount = () =>
+    host
+      .list<PluginView>("plugins")
+      .reduce((sum, pl) => sum + (pl.skills?.length ?? 0), 0);
+  const displayedSkillCount = () => skillsCount() ?? pluginSkillCount();
 
   const marketCount = () =>
     (catalog()?.sources ?? []).reduce(
@@ -201,14 +208,27 @@ export function PluginsPage(props: {
     [
       {
         value: "local" as const,
-        label: isZh() ? "已安装" : "Installed",
+        label: uiText("skillInstalledTab"),
         meta: String(installedCount()),
       },
       {
         value: "skills" as const,
         label: uiText("skillsTab"),
+        meta: String(displayedSkillCount()),
       },
     ] as const;
+
+  const railSceneSeg = () => (
+    <SegControl
+      testID="next-plugins-scene-seg"
+      value={scene() === "skills" ? "skills" : "local"}
+      options={sceneOptions()}
+      onChange={(next) => {
+        if (next === "local") deepLinkSkill.set(undefined);
+        internalScene.set(next);
+      }}
+    />
+  );
 
   return (
     <View
@@ -449,56 +469,30 @@ export function PluginsPage(props: {
           />
         }
       >
-        <View style={{ ...grow, gap: space[8] }}>
-          <View
-            style={{
-              ...row,
-              flexShrink: 0,
-              justifyContent: "space-between",
-              alignItems: "center",
-              gap: space[8],
-              paddingHorizontal: space[16],
-              paddingTop: space[12],
-            }}
-          >
-            <SegControl
-              testID="next-plugins-scene-seg"
-              value={scene() === "skills" ? "skills" : "local"}
-              options={sceneOptions()}
-              onChange={internalScene.set}
-            />
-            <If when={scene() === "skills"}>
-              <View
-                testID="next-skills-refresh-btn"
-                role="button"
-                focusable
-                accessibilityLabel={uiText("skillReload")}
-                onPress={() => skillsRetry.update((count) => count + 1)}
-                hoverStyle={{ backgroundColor: c().selected }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  width: control.sm,
-                  height: control.sm,
-                  borderRadius: radius.md,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  opacity: skillsBusy() ? opacity.disabled : 1,
-                  cursor: "pointer",
-                }}
-              >
-                <KubaiIcon name="refresh" sm />
-              </View>
-            </If>
-          </View>
+        <View style={{ ...grow }}>
           {scene() === "skills" ? (
-            <NextSkillsScene retry={skillsRetry()} onBusy={skillsBusy.set} />
+            <NextSkillsScene
+              headerLeading={railSceneSeg()}
+              initialSkill={deepLinkSkill()}
+              onCountChange={skillsCount.set}
+              onOpenPlugin={(pluginName) => {
+                deepLinkSkill.set(undefined);
+                selectedPlugin.set(pluginName);
+                internalScene.set("local");
+              }}
+            />
           ) : (
             <InstalledScene
+              headerLeading={railSceneSeg()}
               selectedName={selectedPlugin()}
               onSelect={selectedPlugin.set}
               onOpenMarket={() => {
                 if (props.onOpenMarket) props.onOpenMarket();
                 else internalScene.set("market");
+              }}
+              onOpenSkill={(pluginName, skillName) => {
+                deepLinkSkill.set({ name: skillName, pluginName });
+                internalScene.set("skills");
               }}
               onAddGit={() => addOpen.set(true)}
               onRefresh={() => void refreshInstalled()}

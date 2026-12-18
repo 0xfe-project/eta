@@ -9,6 +9,7 @@ import type {
   PluginValue,
   PluginView,
 } from "@eta/client-contracts";
+import type { JSX } from "nsh";
 import type { InstalledComposioItem } from "../../../shared/plugins-logic";
 import type { NextStatusBannerTone } from "../../ui";
 import {
@@ -112,6 +113,8 @@ export function InstalledScene(props: {
   onAddGit: () => void;
   onRefresh?: () => void;
   refreshing?: boolean;
+  headerLeading?: JSX.Element;
+  onOpenSkill?: (pluginName: string, skillName: string) => void;
   onImportAgent?: (pluginName: string, agent: PluginBundledAgentView) => void;
 }) {
   const host = useHost();
@@ -607,20 +610,35 @@ export function InstalledScene(props: {
               justifyContent: "space-between",
               alignItems: "center",
               gap: space[8],
-              paddingHorizontal: space[4],
+              paddingHorizontal: props.headerLeading ? 0 : space[4],
               flexShrink: 0,
             }}
           >
-            <View style={{ ...row, gap: space[8], minWidth: 0 }}>
-              <NextText variant="body" weight={weight.strong} tracking="tight">
-                {uiText("plugins")}
-              </NextText>
-              <If when={plugins().length + composioItems().length > 0}>
-                <NextText variant="caption" tone="faint" mono tabular>
-                  {String(plugins().length + composioItems().length)}
-                </NextText>
-              </If>
-            </View>
+            <If
+              when={props.headerLeading}
+              else={
+                <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+                  <NextText
+                    variant="body"
+                    weight={weight.strong}
+                    tracking="tight"
+                  >
+                    {uiText("plugins")}
+                  </NextText>
+                  <If when={plugins().length + composioItems().length > 0}>
+                    <NextText variant="caption" tone="faint" mono tabular>
+                      {String(plugins().length + composioItems().length)}
+                    </NextText>
+                  </If>
+                </View>
+              }
+            >
+              {(leading) => (
+                <View style={{ ...row, minWidth: 0, flexShrink: 1 }}>
+                  {leading()}
+                </View>
+              )}
+            </If>
             <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
               <View
                 testID="next-plugins-add-git-btn"
@@ -632,17 +650,22 @@ export function InstalledScene(props: {
                 focusVisibleStyle={focusRing(c())}
                 style={{
                   ...row,
+                  width: props.headerLeading ? control.sm : undefined,
                   height: control.sm,
-                  paddingHorizontal: space[8],
+                  paddingHorizontal: props.headerLeading ? 0 : space[8],
                   borderRadius: radius.md,
+                  alignItems: "center",
+                  justifyContent: "center",
                   gap: space[4],
                   cursor: "pointer",
                 }}
               >
-                <KubaiIcon name="plus" sm />
-                <NextText variant="caption" weight={weight.medium}>
-                  {uiText("addFromGit")}
-                </NextText>
+                <KubaiIcon name="plus" sm tone="muted" />
+                <If when={!props.headerLeading}>
+                  <NextText variant="caption" weight={weight.medium}>
+                    {uiText("addFromGit")}
+                  </NextText>
+                </If>
               </View>
               <If when={props.onRefresh}>
                 <View
@@ -663,7 +686,7 @@ export function InstalledScene(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <KubaiIcon name="refresh" sm />
+                  <KubaiIcon name="refresh" sm tone="muted" />
                 </View>
               </If>
             </View>
@@ -718,7 +741,7 @@ export function InstalledScene(props: {
                 else={
                   <NextEmptyState
                     testID="next-plugins-installed-empty"
-                    size="card"
+                    size="page"
                     load={pluginsLoad}
                     status={
                       query().trim() &&
@@ -739,18 +762,19 @@ export function InstalledScene(props: {
                           ? "未找到匹配的插件"
                           : "No matching plugins"
                         : uiText("noPluginsYet"),
-                      actions: !query().trim()
-                        ? [
-                            {
-                              label: uiText("browseMarket"),
-                              onPress: props.onOpenMarket,
-                            },
-                            {
-                              label: uiText("addFromGit"),
-                              onPress: props.onAddGit,
-                            },
-                          ]
-                        : undefined,
+                      actions:
+                        isPhone() && !query().trim()
+                          ? [
+                              {
+                                label: uiText("browseMarket"),
+                                onPress: props.onOpenMarket,
+                              },
+                              {
+                                label: uiText("addFromGit"),
+                                onPress: props.onAddGit,
+                              },
+                            ]
+                          : undefined,
                     }}
                   />
                 }
@@ -1053,6 +1077,19 @@ export function InstalledScene(props: {
                               ? "选择一个已安装插件查看详情"
                               : "Select a plugin"
                             : uiText("noPluginsYet"),
+                        actions:
+                          plugins().length === 0 && composioItems().length === 0
+                            ? [
+                                {
+                                  label: uiText("browseMarket"),
+                                  onPress: props.onOpenMarket,
+                                },
+                                {
+                                  label: uiText("addFromGit"),
+                                  onPress: props.onAddGit,
+                                },
+                              ]
+                            : undefined,
                       }}
                     />
                   }
@@ -1987,14 +2024,26 @@ export function InstalledScene(props: {
                                     expandedSkill() === skillKey();
                                   return (
                                     <TonalCard
+                                      testID={`next-plugin-skill-card:${pl().name}:${skill().name}`}
                                       variant="elevated"
-                                      onPress={() =>
-                                        expandedSkill.set(
-                                          open() ? "" : skillKey(),
-                                        )
-                                      }
+                                      onPress={() => {
+                                        if (props.onOpenSkill) {
+                                          props.onOpenSkill(
+                                            pl().name,
+                                            skill().name,
+                                          );
+                                        } else {
+                                          expandedSkill.set(
+                                            open() ? "" : skillKey(),
+                                          );
+                                        }
+                                      }}
                                       accessibilityLabel={skill().name}
-                                      accessibilityState={{ expanded: open() }}
+                                      accessibilityState={
+                                        props.onOpenSkill
+                                          ? undefined
+                                          : { expanded: open() }
+                                      }
                                       style={{
                                         paddingVertical: space[12],
                                         paddingHorizontal: space[16],
@@ -2015,12 +2064,37 @@ export function InstalledScene(props: {
                                         >
                                           {skill().name}
                                         </NextText>
-                                        <If when={skill().description}>
-                                          <KubaiIcon
-                                            name={open() ? "down" : "right"}
-                                            sm
-                                            tone="muted"
-                                          />
+                                        <If
+                                          when={props.onOpenSkill}
+                                          else={
+                                            <If when={skill().description}>
+                                              <KubaiIcon
+                                                name={open() ? "down" : "right"}
+                                                sm
+                                                tone="muted"
+                                              />
+                                            </If>
+                                          }
+                                        >
+                                          <View
+                                            style={{
+                                              ...row,
+                                              gap: space[4],
+                                              alignItems: "center",
+                                            }}
+                                          >
+                                            <NextText
+                                              variant="caption"
+                                              tone="faint"
+                                            >
+                                              {uiText("skillOpenInSkills")}
+                                            </NextText>
+                                            <KubaiIcon
+                                              name="right"
+                                              sm
+                                              tone="muted"
+                                            />
+                                          </View>
                                         </If>
                                       </View>
                                       <If when={skill().description}>
