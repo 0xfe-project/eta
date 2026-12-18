@@ -3,50 +3,50 @@
   "packages": [
     {
       "name": "etavatar",
-      "version": "0.1.2",
-      "source": "git+https://github.com/0xfe-project/etavatar?tag=v0.1.2",
-      "commit": "64842fce93e42ddf38efa9473e7c1fb79f1ef0ba",
-      "dir": "github.com/0xfe-project/etavatar/0.1.2",
+      "version": "0.2.0",
+      "source": "git+https://github.com/0xfe-project/etavatar?tag=v0.2.0",
+      "commit": "5cb9f9329b71f7da053bedb8946d91a0186833a2",
+      "dir": "github.com/0xfe-project/etavatar/0.2.0",
       "module": "etavatar"
     },
     {
       "name": "nsh-browsers",
-      "version": "0.2.0",
-      "source": "git+https://github.com/AkaraChen/nsh-browsers?tag=v0.2.0",
-      "commit": "8bad16c0001204dbb6805db94ea714d47d2a6bd4",
-      "dir": "github.com/AkaraChen/nsh-browsers/0.2.0",
+      "version": "0.3.0",
+      "source": "git+https://github.com/AkaraChen/nsh-browsers?tag=v0.3.0",
+      "commit": "939991bee8e5642b42de947ed4487cbefe9f5a9f",
+      "dir": "github.com/AkaraChen/nsh-browsers/0.3.0",
       "module": "nsh-browsers"
     },
     {
       "name": "nsh-directories",
-      "version": "0.5.0",
-      "source": "git+https://github.com/AkaraChen/nsh-directories?tag=v0.5.0",
-      "commit": "1b7a1442f17c4088a3d63591d308ed7dce64a7b3",
-      "dir": "github.com/AkaraChen/nsh-directories/0.5.0",
+      "version": "0.6.0",
+      "source": "git+https://github.com/AkaraChen/nsh-directories?tag=v0.6.0",
+      "commit": "eff74747b0e9224b5745307db7cfbca40c274569",
+      "dir": "github.com/AkaraChen/nsh-directories/0.6.0",
       "module": "nsh-directories"
     },
     {
       "name": "nsh-file-dialogs",
       "version": "0.3.0",
-      "source": "git+https://github.com/Fldicoahkiin/nsh-file-dialogs?rev=8f5ac7902506cd8dabe3ad14e4ed81d9096e2f09",
-      "commit": "8f5ac7902506cd8dabe3ad14e4ed81d9096e2f09",
-      "dir": "github.com/Fldicoahkiin/nsh-file-dialogs/0.3.0",
+      "source": "git+https://github.com/AkaraChen/nsh-file-dialogs?rev=c0208cd6331e88e9d078fb09304c9d16511efc34",
+      "commit": "c0208cd6331e88e9d078fb09304c9d16511efc34",
+      "dir": "github.com/AkaraChen/nsh-file-dialogs/c0208cd6331e",
       "module": "nsh-file-dialogs"
     },
     {
       "name": "nsh-fonts",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "source": "crates.io",
-      "checksum": "sha256-aa596bb52ca98e55d104b6691f071078f30cfb3bc6f33f96f8952b2f0935f1e6",
-      "dir": "nsh-fonts/0.3.0",
+      "checksum": "sha256-df4ca12e0a901763f8043b360422cbb6bde0d6f90f5d5328e2960365b179a5ec",
+      "dir": "nsh-fonts/0.4.0",
       "module": "nsh-fonts"
     },
     {
       "name": "nsh-platform-harmonyos",
-      "version": "0.9.0",
-      "source": "git+https://github.com/huacnlee/nsh-platform-harmonyos?tag=v0.9.0",
-      "commit": "5a4dd536dc5847b160c8e61e252e4f2b1710b51d",
-      "dir": "github.com/huacnlee/nsh-platform-harmonyos/0.9.0",
+      "version": "0.10.0",
+      "source": "git+https://github.com/huacnlee/nsh-platform-harmonyos?tag=v0.10.0",
+      "commit": "b36cb2f9a8702b5251850fcc193c3c39e359af41",
+      "dir": "github.com/huacnlee/nsh-platform-harmonyos/0.10.0",
       "platform": "harmonyos"
     },
     {
@@ -54,7 +54,7 @@
       "version": "0.11.0",
       "source": "git+https://github.com/realmorrisliu/nsh-ui-sdk?rev=648d829e1bfaf96109163317ca74e5b9277afd1b",
       "commit": "648d829e1bfaf96109163317ca74e5b9277afd1b",
-      "dir": "github.com/realmorrisliu/nsh-ui-sdk/0.11.0",
+      "dir": "github.com/realmorrisliu/nsh-ui-sdk/648d829e1bfa",
       "exports": {
         "nsh-ui-sdk": "src/index.tsx",
         "nsh-ui-sdk/agent": "src/agent/index.tsx",

@@ -79,6 +79,7 @@ export function PaneHandle(props: { pane: Pane }) {
         altGraph: false,
       },
       repeat: false,
+      isComposing: false,
       defaultPrevented: false,
       timestamp: 0,
       cancelled: false,

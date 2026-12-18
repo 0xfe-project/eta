@@ -10,8 +10,11 @@ test("a shown text has its mentions, folded pastes and files as blocks, as the e
     locale: "en-US",
   });
   await app.waitFor("label:View");
-  // Once in the editor, once where it is shown.
-  await app.waitUntil(() => app.count("label:Mention Ada") === 2);
+  // Once in the editor; in TextView, text-only custom nodes inline into the paragraph.
+  await app.waitUntil(() => app.count("label:Mention Ada") === 1);
+  expect(
+    app.texts().some((text) => text.includes("Ask @Ada to review the rollout")),
+  ).toBe(true);
   expect(app.count("label:Unfold pasted text (24 lines)")).toBe(2);
   // In the editor a file is its name; shown, a press saves it.
   expect(app.count("label:File notes.pdf")).toBe(1);

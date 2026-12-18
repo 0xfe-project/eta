@@ -572,13 +572,15 @@ function Fixture() {
                             log: [],
                           };
                           host.upgrade.set(s);
-                          host.upgrade.set({
-                            ...s,
-                            state: "rolled-back",
-                            phase: "rolling-back",
-                            error: "Healthcheck timed out",
-                            finishedAt: Date.now(),
-                          });
+                          setTimeout(() => {
+                            host.upgrade.set({
+                              ...s,
+                              state: "rolled-back",
+                              phase: "rolling-back",
+                              error: "Healthcheck timed out",
+                              finishedAt: Date.now(),
+                            });
+                          }, 0);
                         }}
                       />
                       <Button
@@ -595,13 +597,15 @@ function Fixture() {
                             log: [],
                           };
                           host.upgrade.set(s);
-                          host.upgrade.set({
-                            ...s,
-                            state: "broken",
-                            phase: "rolling-back",
-                            error: "Disk full during restore",
-                            finishedAt: Date.now(),
-                          });
+                          setTimeout(() => {
+                            host.upgrade.set({
+                              ...s,
+                              state: "broken",
+                              phase: "rolling-back",
+                              error: "Disk full during restore",
+                              finishedAt: Date.now(),
+                            });
+                          }, 0);
                         }}
                       />
                       <Button

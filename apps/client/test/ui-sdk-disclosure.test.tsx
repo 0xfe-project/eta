@@ -1,6 +1,24 @@
 import { createDisclosureController, disclosure } from "nsh-ui-sdk/primitives";
-import { createKeyEvent } from "nsh-ui-sdk/testing";
 import { expect, open, test } from "nsh/test";
+
+function createKeyEvent(key: string) {
+  return {
+    key,
+    code: key.length === 1 ? `Key${key.toUpperCase()}` : key,
+    modifiers: {
+      shift: false,
+      control: false,
+      alt: false,
+      platform: false,
+      altGraph: false,
+    },
+    repeat: false,
+    isComposing: false,
+    defaultPrevented: false,
+    timestamp: 0,
+    cancelled: false,
+  };
+}
 
 const fixture = "./fixtures/ui-sdk-disclosure.tsx";
 
