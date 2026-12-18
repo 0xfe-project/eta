@@ -191,7 +191,7 @@ jobs:
 
             const clientInclude = [];
             if (!hasClient) {
-              // Placeholder keeps matrix evaluation valid before `if: has_client == 'true'` skips the job.
+              // Placeholder keeps matrix evaluation valid when has_client is false and the job is skipped.
               clientInclude.push({
                 os: "ubuntu-latest",
                 name: "Client (Linux, 1/2)",
