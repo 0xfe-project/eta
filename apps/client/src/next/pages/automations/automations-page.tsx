@@ -185,7 +185,7 @@ function RuleRow(props: {
 
             {/* Zone 2: Title + concise trigger sentence */}
             <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-              <View style={{ ...row, gap: space[6], minWidth: 0 }}>
+              <View style={{ ...row, gap: space[4], minWidth: 0 }}>
                 <NextText
                   variant="small"
                   tone="ink"
@@ -215,7 +215,7 @@ function RuleRow(props: {
             <View
               style={{
                 ...row,
-                gap: space[6],
+                gap: space[8],
                 flexShrink: 0,
               }}
             >
@@ -356,7 +356,7 @@ function RuleRow(props: {
           style={{
             paddingVertical: space[12],
             paddingHorizontal: space[12],
-            gap: space[6],
+            gap: space[8],
           }}
         >
           <View
@@ -426,7 +426,7 @@ function RuleRow(props: {
             testID={`next-auto-notice-${props.routine.id}`}
             style={{
               gap: space[2],
-              paddingHorizontal: props.phone ? space[12] : space[44],
+              paddingHorizontal: props.phone ? space[12] : space[40],
               paddingBottom: space[8],
             }}
           >
@@ -530,19 +530,37 @@ export function AutomationsPage(props: {
 
   // Keyboard shortcuts (Esc back to list, ↑/↓/Enter/R/E/N in Rules list)
   effect(() => {
-    if (typeof window === "undefined") return;
-    const onKeyDown = (event: KeyboardEvent) => {
+    const win = globalThis as unknown as {
+      addEventListener?: (
+        type: string,
+        listener: (event: unknown) => void,
+      ) => void;
+      removeEventListener?: (
+        type: string,
+        listener: (event: unknown) => void,
+      ) => void;
+    };
+    if (!win.addEventListener || !win.removeEventListener) return;
+    const onKeyDown = (raw: unknown) => {
+      const event = raw as {
+        key?: string;
+        isComposing?: boolean;
+        metaKey?: boolean;
+        ctrlKey?: boolean;
+        altKey?: boolean;
+        preventDefault?: () => void;
+        target?: { tagName?: string; isContentEditable?: boolean } | null;
+      };
       if (event.isComposing) return;
-      const target = event.target as HTMLElement | null;
-      const tag = target?.tagName?.toLowerCase();
+      const tag = event.target?.tagName?.toLowerCase();
       const editingText =
         tag === "input" ||
         tag === "textarea" ||
-        Boolean(target?.isContentEditable);
+        Boolean(event.target?.isContentEditable);
 
       if (event.key === "Escape") {
         if (mode().kind !== "list") {
-          event.preventDefault();
+          event.preventDefault?.();
           backToList();
         }
         return;
@@ -553,7 +571,7 @@ export function AutomationsPage(props: {
 
       if (event.key === "n" || event.key === "N") {
         if (canCreate()) {
-          event.preventDefault();
+          event.preventDefault?.();
           openCreate();
         }
         return;
@@ -564,15 +582,15 @@ export function AutomationsPage(props: {
       if (rows.length === 0) return;
 
       if (event.key === "ArrowDown") {
-        event.preventDefault();
+        event.preventDefault?.();
         selectedRowIndex.set(Math.min(rows.length - 1, selectedRowIndex() + 1));
       } else if (event.key === "ArrowUp") {
-        event.preventDefault();
+        event.preventDefault?.();
         selectedRowIndex.set(Math.max(0, selectedRowIndex() - 1));
       } else if (event.key === "Enter" && selectedRowIndex() >= 0) {
         const chosen = rows[selectedRowIndex()];
         if (chosen) {
-          event.preventDefault();
+          event.preventDefault?.();
           openRule(chosen, "report");
         }
       } else if (
@@ -581,7 +599,7 @@ export function AutomationsPage(props: {
       ) {
         const chosen = rows[selectedRowIndex()];
         if (chosen) {
-          event.preventDefault();
+          event.preventDefault?.();
           void runNow(chosen);
         }
       } else if (
@@ -590,14 +608,14 @@ export function AutomationsPage(props: {
       ) {
         const chosen = rows[selectedRowIndex()];
         if (chosen) {
-          event.preventDefault();
+          event.preventDefault?.();
           openRule(chosen, "config");
         }
       }
     };
-    window.addEventListener("keydown", onKeyDown);
+    win.addEventListener("keydown", onKeyDown);
     cleanup(() => {
-      window.removeEventListener("keydown", onKeyDown);
+      win.removeEventListener?.("keydown", onKeyDown);
     });
   });
 
@@ -719,7 +737,7 @@ export function AutomationsPage(props: {
           else={
             /* Document / Create Mode Header */
             <>
-              <View style={{ ...row, gap: space[6], minWidth: 0, flex: 1 }}>
+              <View style={{ ...row, gap: space[8], minWidth: 0, flex: 1 }}>
                 <View
                   testID="next-auto-breadcrumb-back"
                   role="button"
@@ -763,7 +781,7 @@ export function AutomationsPage(props: {
                 {(rule) => (
                   <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
                     <If when={!isPhone()}>
-                      <View style={{ ...row, gap: space[6] }}>
+                      <View style={{ ...row, gap: space[8] }}>
                         <TogglePill
                           testID="next-auto-doc-toggle"
                           on={rule().enabled}
@@ -1028,7 +1046,7 @@ export function AutomationsPage(props: {
                     <If when={partitioned().attention.length > 0}>
                       <View
                         testID="next-auto-attention-sec"
-                        style={{ gap: space[6] }}
+                        style={{ gap: space[4] }}
                       >
                         <View
                           style={{
@@ -1152,7 +1170,7 @@ export function AutomationsPage(props: {
                     {/* Single Hairline Rules Card */}
                     <View
                       testID="next-auto-active-sec"
-                      style={{ gap: space[6] }}
+                      style={{ gap: space[4] }}
                     >
                       <If
                         when={partitioned().active.length > 0}
@@ -1240,7 +1258,7 @@ export function AutomationsPage(props: {
                     <If when={partitioned().paused.length > 0}>
                       <View
                         testID="next-auto-paused-sec"
-                        style={{ gap: space[6] }}
+                        style={{ gap: space[4] }}
                       >
                         <View
                           testID="next-auto-paused-toggle"

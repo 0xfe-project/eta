@@ -208,7 +208,7 @@ export function RuleReportView(props: {
           style={{
             width: props.phone ? "100%" : runsRailWidth,
             flexShrink: 0,
-            gap: space[6],
+            gap: space[8],
           }}
         >
           <View

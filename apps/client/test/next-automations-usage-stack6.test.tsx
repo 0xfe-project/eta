@@ -19,15 +19,15 @@ test("Automations page removes header debug switches, supports report feedback, 
   expect(app.shows("id:next-theme-seg")).toBe(false);
   expect(app.shows("id:next-switch-legacy-btn")).toBe(false);
 
-  // Open Report Reader -> submit feedback -> jump to Webhook settings
+  // Open in-page Report -> submit feedback -> switch to Configuration for Webhook settings
   await app.press("id:next-auto-attn-open-r-wh");
-  await app.waitFor("id:next-auto-report-modal");
+  await app.waitFor("id:next-auto-report-view");
   await app.type("id:next-auto-feedback-input", "增加流水线耗时统计");
   await app.press("id:next-auto-feedback-send");
   await app.waitFor("text:增加流水线耗时统计");
 
-  // Jump from Report Reader header directly to Rule Editor & Webhook Panel
-  await app.press("id:next-auto-report-webhook-btn");
+  // Switch from Report tab to Configuration tab to manage inline Webhook panel
+  await app.press("role:tab[配置]");
   await app.waitFor("id:next-auto-webhook-panel");
   expect(app.texts()).not.toContain("whsec_stack6_alpha");
   await app.press("id:next-auto-webhook-toggle-secret");

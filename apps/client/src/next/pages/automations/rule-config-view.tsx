@@ -143,20 +143,15 @@ function ChipTimeField(props: {
   const type = textFaces();
   const parsed = () => {
     const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(props.value.trim());
-    return match ? `${match[1]}:${match[2]}` : null;
+    return match ? `${match[1]}:${match[2]}` : "09:00";
   };
   return (
-    <BaseTimeField
+    <View
       testID="next-auto-time-input"
-      accessibilityLabel={props.accessibilityLabel}
-      value={parsed()}
-      hourCycle={props.hourCycle}
-      onChange={(next) => {
-        if (next.value !== null) props.onChange(next.value);
-      }}
       style={{
         ...row,
         alignItems: "center",
+        justifyContent: "space-between",
         width: timeChipWidth,
         height: control.sm,
         paddingHorizontal: space[8],
@@ -164,23 +159,33 @@ function ChipTimeField(props: {
         backgroundColor: c().selected,
         borderWidth: border.hair,
         borderColor: c().border,
-        color: c().ink,
-        fontFamily: fontFamily(fonts().mono, nextMonoFont),
-        ...textStyle(type("caption")),
-        fontVariant: ["tabular-nums"],
       }}
-      segmentStyle={{
-        paddingHorizontal: 1,
-        borderRadius: radius.sm,
-        color: c().ink,
-      }}
-      focusedSegmentStyle={{
-        backgroundColor: c().canvas,
-        color: c().ink,
-      }}
-      separatorStyle={{ color: c().faint, paddingHorizontal: 1 }}
-      placeholderSegmentStyle={{ color: c().faint }}
-    />
+    >
+      <BaseTimeField
+        accessibilityLabel={props.accessibilityLabel}
+        value={parsed()}
+        hourCycle={props.hourCycle}
+        onChange={({ value }) => props.onChange(value)}
+        style={{ ...row }}
+        renderSegment={(entry) => (
+          <NextText
+            variant="caption"
+            tone="ink"
+            tabular
+            style={
+              entry.segment === "period" ? { marginLeft: space[4] } : undefined
+            }
+          >
+            {entry.label}
+          </NextText>
+        )}
+        separatorStyle={{
+          fontFamily: fontFamily(fonts().interface, nextSansFont),
+          ...textStyle(type("caption")),
+          color: c().ink,
+        }}
+      />
+    </View>
   );
 }
 
@@ -410,7 +415,7 @@ export function RuleConfigView(props: {
 
   const schedule = () =>
     buildRoutineSchedule({
-      freq: freq(),
+      kind: freq(),
       time: time(),
       days: days(),
       every: every(),
@@ -420,7 +425,7 @@ export function RuleConfigView(props: {
   const scheduleError = () =>
     usesSchedule()
       ? scheduleValidationError({
-          freq: freq(),
+          kind: freq(),
           time: time(),
           days: days(),
           cron: cron(),
@@ -428,46 +433,31 @@ export function RuleConfigView(props: {
       : "";
 
   const nextRunPreview = () => {
-    const sched = schedule();
-    if (!sched || !timezone().trim()) return "";
-    try {
-      const [first] = upcomingTimes(sched, timezone().trim(), 1);
-      if (!first) return "";
-      return new Intl.DateTimeFormat(formatLocale(), {
-        timeZone: timezone().trim(),
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      }).format(first);
-    } catch {
-      return "";
-    }
+    const current = schedule();
+    if (!current || !timezone().trim()) return "";
+    if (current.kind === "cron") return current.cron;
+    return upcomingTimes(current, timezone().trim(), 2);
   };
 
-  const effectiveTriggerMode = () =>
-    effectiveTriggerModeOf({
-      item: selectedCatalogItem(),
-      selectedMode: triggerMode(),
-      existingTrigger,
-      provider: triggerProvider(),
-      source: triggerSource(),
-      triggerSlug: triggerSlug(),
-    });
+  const effectiveTriggerMode = (): RoutineTriggerMode | null =>
+    effectiveTriggerModeOf(triggerMode(), selectedCatalogItem());
 
   const pollingError = () =>
-    validatePollingInterval(effectiveTriggerMode(), pollingIntervalText());
+    validatePollingInterval(
+      pollingIntervalText(),
+      usesTrigger(),
+      effectiveTriggerMode(),
+    );
 
   const triggerValid = () =>
-    !usesTrigger() ||
     validateTriggerSelection({
+      usesTrigger: usesTrigger(),
       provider: triggerProvider(),
       source: triggerSource(),
       triggerSlug: triggerSlug(),
       accountId: triggerAccountId(),
-      item: selectedCatalogItem(),
-      effectiveMode: effectiveTriggerMode(),
-      pollingIntervalText: pollingIntervalText(),
+      pollingError: pollingError(),
+      selectedItem: selectedCatalogItem(),
       fields: triggerFields(),
       config: triggerConfig(),
       drafts: triggerDrafts(),
@@ -739,7 +729,7 @@ export function RuleConfigView(props: {
       </If>
 
       {/* Name field */}
-      <View style={{ gap: space[6] }}>
+      <View style={{ gap: space[4] }}>
         <NextText variant="caption" tone="muted" weight={weight.medium}>
           {uiText("autoFieldName")}
         </NextText>
@@ -828,7 +818,7 @@ export function RuleConfigView(props: {
                 <View
                   style={{
                     ...row,
-                    gap: space[6],
+                    gap: space[8],
                     flexWrap: "wrap",
                     flex: 1,
                     minWidth: 0,
@@ -1011,7 +1001,7 @@ export function RuleConfigView(props: {
                 <View
                   style={{
                     ...row,
-                    gap: space[6],
+                    gap: space[8],
                     flexWrap: "wrap",
                     flex: 1,
                     minWidth: 0,
@@ -1036,7 +1026,7 @@ export function RuleConfigView(props: {
                     when={triggerSources().length > 0}
                     else={
                       <NextText variant="caption" tone="faint">
-                        {catalogLoading() ? uiText("loading") : "—"}
+                        {catalogLoading() ? uiText("loadingRoutines") : "—"}
                       </NextText>
                     }
                   >
@@ -1069,7 +1059,11 @@ export function RuleConfigView(props: {
                         value={triggerSlug()}
                         options={eventsForSource().map((item) => ({
                           value: item.trigger,
-                          label: triggerNameText(item),
+                          label: triggerNameText(
+                            item.provider,
+                            item.trigger,
+                            item.name,
+                          ),
                         }))}
                         onChange={(slug) => {
                           const match = eventsForSource().find(
@@ -1122,45 +1116,92 @@ export function RuleConfigView(props: {
                 <View style={{ gap: space[8] }}>
                   <Each of={providerIssues()} key={(item) => item.provider}>
                     {(issue) => {
-                      const reason = () => issue().reason;
-                      const isMissingKey = () => reason() === "missing_key";
-                      const title = () =>
-                        isMissingKey()
-                          ? uiText("triggerProviderMissingKey", {
-                              provider: providerLabel(issue().provider),
-                            })
-                          : `${providerLabel(issue().provider)} — ${reason() ?? issue().status}`;
-                      const detail = () =>
-                        isMissingKey()
-                          ? uiText("triggerProviderMissingKeyHint")
-                          : (issue().message ?? "");
+                      const pName = () => providerLabel(issue().provider);
+                      const settingsAction = () =>
+                        props.onOpenPluginSettings ?? props.onOpenPlugins;
+                      const pluginsAction = () =>
+                        props.onOpenPlugins ?? props.onOpenPluginSettings;
+                      const detail = () => {
+                        switch (issue().status) {
+                          case "needs_key":
+                            return {
+                              title: uiText("triggerProviderNeedsKey", {
+                                provider: pName(),
+                              }),
+                              description: uiText(
+                                "triggerProviderNeedsKeyHint",
+                              ),
+                              onAction: settingsAction(),
+                              actionLabel: settingsAction()
+                                ? uiText("triggerOpenPluginSettings")
+                                : "",
+                            };
+                          case "key_rejected":
+                            return {
+                              title: uiText("triggerProviderKeyRejected", {
+                                provider: pName(),
+                              }),
+                              description:
+                                issue().error?.trim() ||
+                                uiText("triggerProviderKeyRejectedHint"),
+                              onAction: settingsAction(),
+                              actionLabel: settingsAction()
+                                ? uiText("triggerOpenPluginSettings")
+                                : "",
+                            };
+                          case "disabled":
+                            return {
+                              title: uiText("triggerProviderDisabled", {
+                                provider: pName(),
+                              }),
+                              description: uiText(
+                                "triggerProviderDisabledHint",
+                              ),
+                              onAction: settingsAction(),
+                              actionLabel: settingsAction()
+                                ? uiText("triggerOpenPluginSettings")
+                                : "",
+                            };
+                          case "error":
+                            return {
+                              title: uiText("triggerProviderError", {
+                                provider: pName(),
+                              }),
+                              description:
+                                issue().error?.trim() ||
+                                uiText("triggerProviderErrorHint"),
+                              onAction: pluginsAction(),
+                              actionLabel: pluginsAction()
+                                ? uiText("openPlugins")
+                                : "",
+                            };
+                          default:
+                            return null;
+                        }
+                      };
                       return (
-                        <NextStatusBanner
-                          testID={`next-auto-provider-warning-${issue().provider}`}
-                          tone="warning"
-                          compact
-                          title={title()}
-                          detail={detail()}
-                          trailing={
-                            <AutoButton
-                              testID={`next-auto-provider-open-${issue().provider}`}
-                              label={
-                                isMissingKey()
-                                  ? uiText("openSettings")
-                                  : uiText("plugins")
-                              }
-                              variant="secondary"
+                        <If when={detail()}>
+                          {(info) => (
+                            <NextStatusBanner
+                              testID={`next-auto-provider-warning-${issue().provider}`}
+                              tone="warning"
                               compact
-                              onPress={() => {
-                                if (isMissingKey()) {
-                                  props.onOpenPluginSettings?.();
-                                } else {
-                                  props.onOpenPlugins?.();
-                                }
-                              }}
+                              title={info().title}
+                              detail={info().description}
+                              trailing={
+                                info().actionLabel ? (
+                                  <AutoButton
+                                    testID={`next-auto-provider-open-${issue().provider}`}
+                                    label={info().actionLabel}
+                                    variant="secondary"
+                                    compact
+                                    onPress={() => info().onAction?.()}
+                                  />
+                                ) : undefined
+                              }
                             />
-                          }
-                        />
+                          )}
+                        </If>
                       );
                     }}
                   </Each>
@@ -1171,11 +1212,11 @@ export function RuleConfigView(props: {
               <If when={showAccountPicker()}>
                 <View style={{ ...row, gap: space[8], alignItems: "center" }}>
                   <NextText variant="caption" tone="muted">
-                    {uiText("triggerAccountLabel")}
+                    {uiText("triggerAccount")}
                   </NextText>
                   <View style={{ flex: 1, minWidth: accountSelectMinWidth }}>
                     <NextSelect
-                      label={uiText("triggerAccountLabel")}
+                      label={uiText("triggerAccount")}
                       value={triggerAccountId() ?? ""}
                       options={accountOptions().map((opt) => ({
                         value: opt.id,
@@ -1195,13 +1236,13 @@ export function RuleConfigView(props: {
                       return (
                         <View style={{ gap: space[2] }}>
                           <NextText variant="caption" tone="muted">
-                            {field().label}
+                            {field().title}
                           </NextText>
                           <If
                             when={field().kind === "enum"}
                             else={
                               <Input
-                                accessibilityLabel={field().label}
+                                accessibilityLabel={field().title}
                                 value={
                                   triggerDrafts()[field().key] ??
                                   String(triggerConfig()[field().key] ?? "")
@@ -1219,11 +1260,13 @@ export function RuleConfigView(props: {
                             }
                           >
                             <NextSelect
-                              label={field().label}
-                              value={enumSelectionValue(
-                                field(),
-                                triggerConfig()[field().key],
-                              )}
+                              label={field().title}
+                              value={
+                                enumSelectionValue(
+                                  field(),
+                                  triggerConfig()[field().key],
+                                ) ?? ""
+                              }
                               options={(field().options ?? []).map((opt) => ({
                                 value: opt.value,
                                 label: opt.label,
@@ -1412,7 +1455,7 @@ export function RuleConfigView(props: {
                 style={{
                   ...row,
                   justifyContent: "space-between",
-                  paddingVertical: space[6],
+                  paddingVertical: space[8],
                   paddingHorizontal: space[12],
                   borderTopWidth: border.hair,
                   borderTopColor: c().border,
@@ -1514,7 +1557,7 @@ export function RuleConfigView(props: {
               flexWrap: "wrap",
             }}
           >
-            <View style={{ ...row, gap: space[6], flexWrap: "wrap" }}>
+            <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
               {/* Captain pill */}
               <View
                 style={{
@@ -1552,7 +1595,7 @@ export function RuleConfigView(props: {
               </View>
             </View>
 
-            <View style={{ ...row, gap: space[6], flexShrink: 0 }}>
+            <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
               <If when={editing}>
                 <AutoButton
                   testID="next-auto-delete-btn"

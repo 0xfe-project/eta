@@ -45,7 +45,7 @@ function dayBucket(startedAt: number, now: number): DayGroup["key"] {
 }
 
 function runSourceLabel(routine: RoutineSummary, run: RunListing): string {
-  if (run.startedBy === "manual") return uiText("autoRunSourceManual");
+  if (run.startedBy === "user") return uiText("autoRunSourceManual");
   if (run.startedBy === "trigger") {
     return routine.trigger?.provider || uiText("autoRunSourceTrigger");
   }
@@ -205,6 +205,7 @@ export function RunsFeedView(props: {
           <NextEmptyState
             testID="next-auto-runs-empty"
             size="page"
+            loading={null}
             empty={{
               icon: "routines",
               title: uiText("autoRunsEmptyTitle"),
@@ -218,7 +219,7 @@ export function RunsFeedView(props: {
             {(group) => (
               <View
                 testID={`next-auto-runs-group-${group().key}`}
-                style={{ gap: space[6] }}
+                style={{ gap: space[4] }}
               >
                 <View style={{ paddingHorizontal: space[4] }}>
                   <NextText
