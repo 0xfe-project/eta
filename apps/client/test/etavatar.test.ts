@@ -67,6 +67,14 @@ test("decodeAvatarSeed hashes arbitrary strings deterministically and excludes o
   }
 });
 
+test("decodeAvatarSeed gives seeds that differ in one character different shapes", () => {
+  // '1', 'a', 'q', 'A' and 'Q' share their low four bits.
+  const shapes = ["agent-1", "agent-a", "agent-q", "agent-A", "agent-Q"].map(
+    (seed) => decodeAvatarSeed(seed).shape,
+  );
+  expect(new Set(shapes).size).toBeGreaterThan(1);
+});
+
 test("resolveAgentAvatarSeed and resolveCaptainAvatarSeed unify both UIs and ignore renames", () => {
   let agentName = "Neon";
   let agentSeed: string | null = "custom_seed-1";
@@ -119,10 +127,12 @@ test("resolveAgentAvatarSeed and resolveCaptainAvatarSeed unify both UIs and ign
 });
 
 test("drawDistinctAvatarSeed avoids visual (shape, color) collisions and keeps host-valid format", () => {
-  // Both `s2` and `face0004` decode to `claude:strawberry`, so the draw must skip to `face0005`.
-  const seq = ["face0004", "face0005"];
+  // The first candidate is another string for the face worn, so the draw skips to the next.
+  const seq = ["etavatar:v1:bear:sky", "etavatar:v3:bean:sky"];
   let idx = 0;
-  expect(drawDistinctAvatarSeed("s2", () => seq[idx++]!)).toBe("face0005");
+  expect(
+    drawDistinctAvatarSeed("etavatar:v3:bear:sky", () => seq[idx++]!),
+  ).toBe("etavatar:v3:bean:sky");
 
   const generated = drawDistinctAvatarSeed("a1");
   expect(generated).toMatch(/^[\w-]{1,64}$/);

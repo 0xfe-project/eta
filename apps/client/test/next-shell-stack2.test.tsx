@@ -1,5 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { RIGHT_TABS_STORAGE_KEY } from "../src/shared/next-layout-order";
+import { avatarSeedFor } from "../src/shared/templates/gallery-helpers";
 
 const fixture = "./fixtures/next-shell-stack2.tsx";
 
@@ -235,7 +236,7 @@ test("TemplateGallery opens from Settings > Agents, deep links, and Plugins bund
 
   const callsText = app.texts().join("\n");
   expect(callsText).toContain('"name":"Harbor"');
-  expect(callsText).toContain('"avatarSeed":"pr-reviewer"');
+  expect(callsText).toContain(`"avatarSeed":"${avatarSeedFor("pr-reviewer")}"`);
   expect(callsText).toContain("conversations.create");
 
   // 2. Deep link opens TemplateGallery on requested template

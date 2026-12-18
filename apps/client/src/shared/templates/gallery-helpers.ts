@@ -2,6 +2,8 @@ import type { PluginBundledAgentView } from "@eta/client-contracts";
 import type { ImportedBotDraft, LocalBotSourceKind } from "./local-import";
 import type { AgentTemplate } from "./template";
 import { localizedText } from "../../i18n";
+import { encodeAvatarSeed, RANDOM_COLORS, SHAPES } from "../etavatar";
+import { templates } from "./catalog";
 import { findTemplates, templateCategories } from "./template";
 
 export const PLUGIN_AGENTS_CATEGORY = "From plugins";
@@ -14,8 +16,33 @@ export interface GalleryEntry {
   draft?: ImportedBotDraft;
 }
 
-/** A stable avatar seed the host accepts, without changing a template's navigation id. */
+/**
+ * The face of each catalog template, by id: in id order the shapes take turns and the colour moves
+ * one step per template and one more per round of shapes, so the gallery shows every shape about as
+ * often (69 templates, 4 or 5 each) and no two templates share a face.
+ */
+const catalogFaces = new Map(
+  templates
+    .map((template) => template.id)
+    .sort()
+    .map((id, at) => [
+      id,
+      encodeAvatarSeed(
+        SHAPES[at % SHAPES.length]!.id,
+        RANDOM_COLORS[
+          (at + Math.floor(at / SHAPES.length)) % RANDOM_COLORS.length
+        ]!.id,
+      ),
+    ]),
+);
+
+/**
+ * A stable avatar seed the host accepts, without changing a template's navigation id: a catalog
+ * template's own face, else a seed made from the id.
+ */
 export function avatarSeedFor(templateId: string): string {
+  const face = catalogFaces.get(templateId);
+  if (face !== undefined) return face;
   const normalized = templateId.replace(/[^\w-]/g, "-").slice(0, 64) || "agent";
   if (normalized === templateId) return templateId;
   // Keep punctuation and the suffix of a long id from giving unrelated templates the same face.

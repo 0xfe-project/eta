@@ -40,12 +40,15 @@ export interface AgentCreateDeps {
     | undefined;
 }
 
-/** What a client may draw an avatar from: an agent's id is one, and so is a short random string. */
-const AVATAR_SEED = /^[\w-]{1,64}$/;
+/**
+ * What a client may draw an avatar from: an agent's id is one, a short random string another, and
+ * `etavatar:v3:<shape>:<color>` names the face outright.
+ */
+const AVATAR_SEED = /^[\w:-]{1,64}$/;
 
 export function checkAvatarSeed(avatarSeed: string | undefined): void {
   if (avatarSeed !== undefined && !AVATAR_SEED.test(avatarSeed))
-    throw new Error("avatarSeed must be 1 to 64 letters, digits, - or _");
+    throw new Error("avatarSeed must be 1 to 64 letters, digits, -, _ or :");
 }
 
 export interface NewAgent {

@@ -52,6 +52,7 @@ import { createAcpRuntimes } from "@eta/runtime-acp";
 import { createOarRuntimes } from "@eta/runtime-oar";
 import { assembleServer, composeRuntimes } from "@eta/server";
 import { createAccess } from "./access";
+import { stageAvatarPins } from "./agents/avatar-pin";
 import { backupBeforeMigrating, listBackups, migrationsToRun } from "./backups";
 import { acquireDataDirLock } from "./data-lock";
 import {
@@ -347,8 +348,10 @@ function prepareDatabase(db: Database, options: HostOptions): void {
       migrations,
       VERSION,
     )?.path;
-    // A migration may need the providers config (0050 does); it is staged, then gone.
+    // A migration may need the providers config (0050 does) or the faces agents wear (0081); they
+    // are staged, then gone.
     stageMigrationInput(db, join(options.dataDir, "config.json"));
+    stageAvatarPins(db);
     try {
       applyMigrations(db, migrations);
     } finally {
