@@ -184,6 +184,7 @@ export function UsagePage(props: {
               totals={activeReport().totals}
               days={activeReport().days}
               asOf={activeReport().asOf}
+              estimatedCosts={estimatedCosts()}
               providerFilter={providerFilter()}
               providersOrder={knownProviders()}
               providerName={providerName}

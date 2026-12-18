@@ -309,6 +309,7 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
                   days={activeReport().days}
                   asOf={activeReport().asOf}
                   metric={effectiveMetric()}
+                  estimatedCosts={estimatedCosts()}
                   providerFilter={providerFilter()}
                   providersOrder={knownProviders()}
                   providerName={providerName}

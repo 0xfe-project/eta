@@ -8,6 +8,7 @@ import type {
   TrendBucket,
 } from "../../../shared/usage-format";
 import type {
+  EstimatedUsageCosts,
   TrendStackSegment,
   UsageChartMetric,
   UsageTrendGranularity,
@@ -28,6 +29,7 @@ import {
   providerToneKey,
 } from "../../../shared/usage-format";
 import {
+  applyEstimatedBucketCosts,
   computeTrendSegmentHeights,
   heatIntensityLevel,
   trendMetricValue,
@@ -66,6 +68,7 @@ export function DailyTrendCard(props: {
   days: readonly UsageDayBucket[];
   asOf: number;
   metric: UsageChartMetric;
+  estimatedCosts?: EstimatedUsageCosts;
   providerFilter: string;
   providersOrder: readonly string[];
   providerName: (id: string) => string;
@@ -84,20 +87,27 @@ export function DailyTrendCard(props: {
 
   const buckets = () => {
     const dim = effectiveGranularity();
-    if (dim === "heatmap") {
-      return buildTrendBuckets(
-        buildCalendarDays(props.days, props.asOf, 30),
-        "daily",
-      );
-    }
-    const span = props.window === "30d" ? 30 : 7;
-    return buildTrendBuckets(
-      buildCalendarDays(props.days, props.asOf, span),
-      dim,
-    );
+    const raw =
+      dim === "heatmap"
+        ? buildTrendBuckets(
+            buildCalendarDays(props.days, props.asOf, 30),
+            "daily",
+          )
+        : buildTrendBuckets(
+            buildCalendarDays(
+              props.days,
+              props.asOf,
+              props.window === "30d" ? 30 : 7,
+            ),
+            dim,
+          );
+    return applyEstimatedBucketCosts(raw, props.estimatedCosts);
   };
 
-  const showCost = () => props.totals.cost > 0;
+  const showCost = () =>
+    props.estimatedCosts
+      ? (props.estimatedCosts.totalCost ?? 0) > 0
+      : props.totals.cost > 0;
   const hasAnyActivity = () =>
     buckets().some((bucket) => trendMetricValue(bucket, props.metric) > 0);
 

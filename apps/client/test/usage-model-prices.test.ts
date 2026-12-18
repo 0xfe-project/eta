@@ -9,6 +9,7 @@ import {
 import { queryKeys } from "../src/api/keys";
 import { createLanguagePreference } from "../src/i18n";
 import {
+  applyEstimatedBucketCosts,
   buildNextLeaderboardRows,
   computeKpiMetrics,
   estimateTokenCost,
@@ -275,4 +276,151 @@ test("usageApi.queries.modelPrices configures 24h in-memory cache without localS
   await expect(
     client.fetchQuery(usageApi.queries.modelPrices(failingFetch)),
   ).rejects.toThrow("models.dev responded with 503");
+});
+
+test("applyEstimatedBucketCosts distributes models.dev provider costs across unpriced trend buckets", () => {
+  const catalog = parseModelsDevPrices(SAMPLE_MODELS_DEV);
+  const report: UsageQueryResult = {
+    window: "7d",
+    provider: null,
+    asOf: Date.now(),
+    totals: {
+      requests: 15,
+      failed: 0,
+      input: 1_000_000,
+      output: 200_000,
+      cacheRead: 1_000_000,
+      cacheWrite: 0,
+      reasoning: 0,
+      total: 2_200_000,
+      cost: 0,
+    },
+    priorTotals: null,
+    days: [],
+    models: [
+      {
+        provider: "claude",
+        model: "claude-sonnet-4-6",
+        requests: 10,
+        failed: 0,
+        input: 1_000_000, // $3.00
+        output: 200_000, // $3.00
+        cacheRead: 1_000_000, // $0.30
+        cacheWrite: 0,
+        reasoning: 0,
+        total: 2_200_000,
+        cost: 0,
+      },
+    ],
+    providers: [
+      {
+        provider: "claude",
+        requests: 10,
+        failed: 0,
+        input: 1_000_000,
+        output: 200_000,
+        cacheRead: 1_000_000,
+        cacheWrite: 0,
+        reasoning: 0,
+        total: 2_200_000,
+        cost: 0,
+      },
+    ],
+    agents: [],
+    routines: [],
+  };
+
+  const estimated = estimateUsageCosts(report, catalog);
+  const buckets = [
+    {
+      label: "12-16",
+      fullTitle: "2026-12-16",
+      input: 250_000,
+      output: 50_000,
+      cacheRead: 250_000,
+      cacheWrite: 0,
+      total: 550_000, // 25%
+      requests: 2,
+      failed: 0,
+      succeeded: 2,
+      cost: 0,
+      costByProvider: {},
+    },
+    {
+      label: "12-17",
+      fullTitle: "2026-12-17",
+      input: 750_000,
+      output: 150_000,
+      cacheRead: 750_000,
+      cacheWrite: 0,
+      total: 1_650_000, // 75%
+      requests: 8,
+      failed: 0,
+      succeeded: 8,
+      cost: 0,
+      costByProvider: {},
+    },
+    {
+      label: "12-18",
+      fullTitle: "2026-12-18",
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      total: 0,
+      requests: 0,
+      failed: 0,
+      succeeded: 0,
+      cost: 0,
+      costByProvider: {},
+    },
+  ];
+
+  const enriched = applyEstimatedBucketCosts(buckets, estimated);
+  expect(Math.abs(enriched[0]!.cost - 1.575)).toBeLessThan(1e-5);
+  expect(
+    Math.abs((enriched[0]!.costByProvider.claude ?? 0) - 1.575),
+  ).toBeLessThan(1e-5);
+  expect(Math.abs(enriched[1]!.cost - 4.725)).toBeLessThan(1e-5);
+  expect(
+    Math.abs((enriched[1]!.costByProvider.claude ?? 0) - 4.725),
+  ).toBeLessThan(1e-5);
+  // Empty day remains 0
+  expect(enriched[2]!.cost).toBe(0);
+  expect(enriched[2]!.costByProvider).toEqual({});
+
+  // Total across buckets matches KPI totalCost
+  const sumCost = enriched.reduce((acc, b) => acc + b.cost, 0);
+  expect(Math.abs(sumCost - (estimated.totalCost ?? 0))).toBeLessThan(1e-5);
+
+  // Preserves backend-reported bucket cost when already > 0
+  const mixed = [
+    { ...buckets[0]!, cost: 2.0, costByProvider: { claude: 2.0 } },
+    buckets[1]!,
+  ];
+  const mixedEnriched = applyEstimatedBucketCosts(mixed, estimated);
+  expect(mixedEnriched[0]!.cost).toBe(2.0);
+  expect(mixedEnriched[0]!.costByProvider.claude).toBe(2.0);
+  expect(Math.abs(mixedEnriched[1]!.cost - 4.3)).toBeLessThan(1e-5);
+  expect(
+    Math.abs((mixedEnriched[1]!.costByProvider.claude ?? 0) - 4.3),
+  ).toBeLessThan(1e-5);
+
+  // Without catalog / null totalCost, buckets are left untouched
+  const noCatalog = estimateUsageCosts(report, null);
+  expect(applyEstimatedBucketCosts(buckets, noCatalog)).toEqual(buckets);
+  expect(applyEstimatedBucketCosts(buckets, undefined)).toEqual(buckets);
+
+  // Fallback when providerCosts has no positive entries but totalCost > 0
+  const noProviderMap = {
+    modelCosts: new Map(),
+    providerCosts: new Map(),
+    totalCost: 4.0,
+    pricedRequests: 10,
+    hasCatalog: true,
+  };
+  const fallbackEnriched = applyEstimatedBucketCosts(buckets, noProviderMap);
+  expect(Math.abs(fallbackEnriched[0]!.cost - 1.0)).toBeLessThan(1e-5);
+  expect(Math.abs(fallbackEnriched[1]!.cost - 3.0)).toBeLessThan(1e-5);
+  expect(fallbackEnriched[2]!.cost).toBe(0);
 });

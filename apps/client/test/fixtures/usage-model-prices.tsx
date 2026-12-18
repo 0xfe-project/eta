@@ -75,23 +75,44 @@ const unknownModel = {
 
 function makeReport(args: UsageQueryArgs): UsageQueryResult {
   const models = allUnknown ? [unknownModel] : [knownModel, unknownModel];
+  const asOf = Date.now();
+  const totalRequests = models.reduce((s, m) => s + m.requests, 0);
+  const totalInput = models.reduce((s, m) => s + m.input, 0);
+  const totalOutput = models.reduce((s, m) => s + m.output, 0);
+  const totalCacheRead = models.reduce((s, m) => s + m.cacheRead, 0);
+  const totalTokens = models.reduce((s, m) => s + m.total, 0);
+  const todayIso = new Date(asOf).toISOString().slice(0, 10);
   return {
     window: args.window,
     provider: args.provider ?? null,
-    asOf: Date.now(),
+    asOf,
     totals: {
-      requests: models.reduce((s, m) => s + m.requests, 0),
+      requests: totalRequests,
       failed: 0,
-      input: models.reduce((s, m) => s + m.input, 0),
-      output: models.reduce((s, m) => s + m.output, 0),
-      cacheRead: models.reduce((s, m) => s + m.cacheRead, 0),
+      input: totalInput,
+      output: totalOutput,
+      cacheRead: totalCacheRead,
       cacheWrite: 0,
       reasoning: 0,
-      total: models.reduce((s, m) => s + m.total, 0),
+      total: totalTokens,
       cost: 0,
     },
     priorTotals: null,
-    days: [],
+    days: [
+      {
+        day: todayIso,
+        requests: totalRequests,
+        failed: 0,
+        input: totalInput,
+        output: totalOutput,
+        cacheRead: totalCacheRead,
+        cacheWrite: 0,
+        reasoning: 0,
+        total: totalTokens,
+        cost: 0,
+        costByProvider: {},
+      },
+    ],
     models,
     providers: models.map((m) => ({
       provider: m.provider,
