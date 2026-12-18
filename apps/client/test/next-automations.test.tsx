@@ -152,6 +152,10 @@ test("Duty rows show next-run countdown and per-provider trigger observations", 
     locale: "zh-CN",
   });
 
+  // The desktop defaults to the week calendar; the roster is the 列表 view.
+  await app.press("label:列表");
+  await app.waitFor("id:next-auto-active-sec");
+
   // Scheduled row shows its next run ("in 6 hours")
   await app.waitFor("id:next-auto-row-r1");
   expect(app.texts()).toContain("下次 · 6 小时后");
@@ -182,6 +186,10 @@ test("Report reader toggles the routine and reads the brief in its own dialog", 
     height: 800,
     locale: "zh-CN",
   });
+
+  // The desktop defaults to the week calendar; the roster is the 列表 view.
+  await app.press("label:列表");
+  await app.waitFor("id:next-auto-active-sec");
 
   await app.press("id:next-auto-attn-open-r1");
   await app.waitFor("id:next-auto-report-modal");

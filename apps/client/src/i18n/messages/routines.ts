@@ -450,7 +450,10 @@ export const routinesMessages = {
   autoCalNextDay: ["Next day", "后一天"],
   autoCalUpcoming: ["Upcoming", "即将执行"],
   autoCalEvents: ["Events", "事件"],
+  autoCalCountScheduled: ["Scheduled", "将要运行"],
   autoCalCountRunning: ["Running", "执行中"],
   autoCalCountFailed: ["Errors", "错误"],
   autoCalCountPaused: ["Paused", "已暂停"],
+  autoCalDemo: ["Samples", "样例"],
+  autoCalDemoOn: ["Samples on", "样例开"],
 } as const;

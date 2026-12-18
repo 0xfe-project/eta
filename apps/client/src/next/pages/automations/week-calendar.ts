@@ -49,6 +49,8 @@ export interface CalendarDayPlan {
 export interface CalendarHourSlot {
   /** The hour of the viewer's clock, 0–23. */
   hour: number;
+  /** Every occurrence in the hour, earliest first. The view names two and folds the rest. */
+  occurrences: CalendarOccurrence[];
   /** The first occurrences of the hour, drawn with their names. */
   named: CalendarOccurrence[];
   /** How many further occurrences this hour hides behind "+N". */
@@ -138,6 +140,7 @@ export function planCalendarWindow(input: {
     }
     const perDay = new Map<number, number>();
     let frequent = false;
+    let rejected = false;
     let cursor = windowStart;
     // A day can hold CALENDAR_MAX_PER_DAY grid times, so this bound is reached exactly when the
     // routine has flooded its last visible day — or the schedule has none left.
@@ -148,7 +151,9 @@ export function planCalendarWindow(input: {
       try {
         at = nextRunAfter(routine.schedule, routine.timezone, cursor);
       } catch {
-        break; // A cron the library rejects draws nowhere; the roster still shows it.
+        // A cron the library rejects has no grid time. The band still lists it.
+        rejected = true;
+        break;
       }
       if (at === undefined || at >= windowEnd) break;
       const day = localDayStart(at);
@@ -161,7 +166,7 @@ export function planCalendarWindow(input: {
       times.push(at);
       cursor = at + 1;
     }
-    if (frequent) {
+    if (frequent || rejected) {
       band.push({ routine, status, label: routineScheduleSummary(routine) });
       continue;
     }
@@ -183,6 +188,7 @@ export function planCalendarWindow(input: {
       .sort(([a], [b]) => a - b)
       .map(([hour, occurrences]) => ({
         hour,
+        occurrences,
         named: occurrences.slice(0, CALENDAR_MAX_NAME_ROWS),
         more: Math.max(0, occurrences.length - CALENDAR_MAX_NAME_ROWS),
       }));
@@ -190,4 +196,19 @@ export function planCalendarWindow(input: {
   });
 
   return { days, band };
+}
+
+/**
+ * Scroll offset that puts `at` about one third of the way down the visible grid.
+ * A zero viewport falls back to two hour-rows above the line.
+ */
+export function nowLineScrollY(
+  at: number,
+  dayStart: number,
+  viewportHeight: number,
+  hourHeight: number,
+): number {
+  const line = ((at - dayStart) / 3_600_000) * hourHeight;
+  const above = viewportHeight > 0 ? viewportHeight / 3 : 2 * hourHeight;
+  return Math.max(0, Math.round(line - above));
 }

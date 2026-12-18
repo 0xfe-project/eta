@@ -33,7 +33,9 @@ import {
 } from "../../ui";
 import { AutoButton, AutoIconButton, TogglePill } from "./automations-controls";
 import {
+  CALENDAR_MAX_NAME_ROWS,
   calendarStatus,
+  nowLineScrollY,
   occurrenceOwnClock,
   planCalendarWindow,
 } from "./week-calendar";
@@ -386,8 +388,10 @@ export function CalendarView(props: {
   const hiddenFilters = signal<ReadonlySet<BlockStatus>>(new Set());
   const scrollRef = signal<ScrollRef | undefined>(undefined);
   const scrollToken = signal(0);
+  const expandedSlots = signal<ReadonlySet<string>>(new Set());
+  const viewportH = signal(0);
   let pendingScrollY: number | null = null;
-  let didInitialScroll = false;
+  let initialPlace: "none" | "fallback" | "measured" = "none";
 
   const isWeek = () => props.mode === "week";
   const days = () => {
@@ -421,9 +425,29 @@ export function CalendarView(props: {
     }
   });
 
-  /** Put the grid around the viewer's clock: two hours above `at`'s time of day at the top edge. */
-  const scrollNear = (at: number) => {
-    scrollToY(((at - startOfDay(at)) / 3_600_000 - 2) * hourH);
+  /** Put `at` about one third of the way down the visible grid. */
+  const scrollNear = (at: number, height = viewportH()) => {
+    scrollToY(nowLineScrollY(at, startOfDay(at), height, hourH));
+  };
+
+  const placeInitial = (height?: number) => {
+    const known = height && height > 0 ? height : viewportH();
+    if (initialPlace === "measured") return;
+    if (known > 0) {
+      initialPlace = "measured";
+      scrollNear(now(), known);
+      return;
+    }
+    if (initialPlace === "fallback") return;
+    initialPlace = "fallback";
+    scrollNear(now(), 0);
+  };
+
+  const toggleSlot = (key: string) => {
+    const next = new Set(expandedSlots());
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    expandedSlots.set(next);
   };
 
   const upcoming = () =>
@@ -433,12 +457,15 @@ export function CalendarView(props: {
       .slice(0, upcomingLimit);
 
   const counts = () => {
+    let scheduled = 0;
     let running = 0;
     let failed = 0;
     let paused = 0;
-    let events = 0;
     for (const item of props.routines) {
       switch (calendarStatus(item, props.runningIds)) {
+        case "scheduled":
+          scheduled += 1;
+          break;
         case "running":
           running += 1;
           break;
@@ -448,12 +475,9 @@ export function CalendarView(props: {
         case "paused":
           paused += 1;
           break;
-        case "scheduled":
-          break;
       }
-      if (item.trigger) events += 1;
     }
-    return { running, failed, paused, events };
+    return { scheduled, running, failed, paused, events: plan().band.length };
   };
 
   const toggleFilter = (status: BlockStatus) => {
@@ -491,13 +515,14 @@ export function CalendarView(props: {
         style={grow}
         scrollbar={false}
         ref={(node) => scrollRef.set(node ?? undefined)}
+        onLayout={(event) => {
+          const next = event.bounds.size.height;
+          if (next > 0) viewportH.set(next);
+          placeInitial(next);
+        }}
       >
         <View
-          onLayout={() => {
-            if (didInitialScroll) return;
-            didInitialScroll = true;
-            scrollNear(now());
-          }}
+          onLayout={() => placeInitial()}
           style={{ ...row, paddingHorizontal: space[20] }}
         >
           <View style={{ width: rulerWidth, flexShrink: 0 }}>
@@ -551,26 +576,41 @@ export function CalendarView(props: {
                     }}
                   >
                     <Each of={day().slots} key={(slot) => String(slot.hour)}>
-                      {(slot) => (
-                        <View
-                          style={{
-                            position: "absolute",
-                            top: slot().hour * hourH + space[2],
-                            left: space[2],
-                            right: space[2],
-                            gap: space[2],
-                          }}
-                        >
-                          <Each
-                            of={slot().named}
-                            key={(occurrence) =>
-                              `${occurrence.routine.id}-${occurrence.at}`
-                            }
+                      {(slot) => {
+                        const slotKey = () =>
+                          `${day().dayStart}-${slot().hour}`;
+                        const visible = () =>
+                          slot().occurrences.filter(
+                            (occurrence) =>
+                              !hiddenFilters().has(occurrence.status),
+                          );
+                        const expanded = () => expandedSlots().has(slotKey());
+                        const shown = () =>
+                          expanded()
+                            ? visible()
+                            : visible().slice(0, CALENDAR_MAX_NAME_ROWS);
+                        const more = () =>
+                          expanded()
+                            ? 0
+                            : Math.max(0, visible().length - shown().length);
+                        return (
+                          <View
+                            style={{
+                              position: "absolute",
+                              top: slot().hour * hourH + space[2],
+                              left: space[2],
+                              right: space[2],
+                              gap: space[2],
+                              zIndex: expanded() ? 2 : 0,
+                            }}
                           >
-                            {(occurrence) => (
-                              <If
-                                when={!hiddenFilters().has(occurrence().status)}
-                              >
+                            <Each
+                              of={shown()}
+                              key={(occurrence) =>
+                                `${occurrence.routine.id}-${occurrence.at}`
+                              }
+                            >
+                              {(occurrence) => (
                                 <BlockChip
                                   routine={occurrence().routine}
                                   at={occurrence().at}
@@ -580,32 +620,37 @@ export function CalendarView(props: {
                                     props.onOpenReport(occurrence().routine);
                                   }}
                                 />
-                              </If>
-                            )}
-                          </Each>
-                          <If when={slot().more > 0}>
-                            <View
-                              style={{
-                                ...row,
-                                height: chipHeight,
-                                paddingHorizontal: space[4],
-                                borderRadius: radius.sm,
-                                backgroundColor: c().selected,
-                              }}
-                            >
-                              <NextText
-                                variant="caption"
-                                tone="muted"
-                                mono
-                                tabular
-                                lines={1}
+                              )}
+                            </Each>
+                            <If when={more() > 0}>
+                              <View
+                                testID={`next-auto-more-${slot().hour}`}
+                                role="button"
+                                accessibilityLabel={`+${more()}`}
+                                onPress={() => toggleSlot(slotKey())}
+                                style={{
+                                  ...row,
+                                  height: chipHeight,
+                                  paddingHorizontal: space[4],
+                                  borderRadius: radius.sm,
+                                  backgroundColor: c().selected,
+                                  cursor: "pointer",
+                                }}
                               >
-                                {`+${slot().more}`}
-                              </NextText>
-                            </View>
-                          </If>
-                        </View>
-                      )}
+                                <NextText
+                                  variant="caption"
+                                  tone="muted"
+                                  mono
+                                  tabular
+                                  lines={1}
+                                >
+                                  {`+${more()}`}
+                                </NextText>
+                              </View>
+                            </If>
+                          </View>
+                        );
+                      }}
                     </Each>
                     <If when={isToday() && lineTop() !== undefined}>
                       <View
@@ -648,6 +693,15 @@ export function CalendarView(props: {
         }}
       >
         <View style={{ gap: space[4] }}>
+          <StatusCountRow
+            testID="next-auto-count-scheduled"
+            dot={c().warning}
+            label={uiText("autoCalCountScheduled")}
+            count={counts().scheduled}
+            filterable
+            hidden={hiddenFilters().has("scheduled")}
+            onPress={() => toggleFilter("scheduled")}
+          />
           <StatusCountRow
             testID="next-auto-count-running"
             dot={c().blue}
@@ -873,15 +927,17 @@ export function CalendarView(props: {
             </NextText>
             <Each of={plan().band} key={(entry) => entry.routine.id}>
               {(entry) => (
-                <BandChip
-                  routine={entry().routine}
-                  status={entry().status}
-                  label={entry().label}
-                  onOpen={() => {
-                    selectedId.set(entry().routine.id);
-                    props.onOpenReport(entry().routine);
-                  }}
-                />
+                <If when={!hiddenFilters().has(entry().status)}>
+                  <BandChip
+                    routine={entry().routine}
+                    status={entry().status}
+                    label={entry().label}
+                    onOpen={() => {
+                      selectedId.set(entry().routine.id);
+                      props.onOpenReport(entry().routine);
+                    }}
+                  />
+                </If>
               )}
             </Each>
           </View>

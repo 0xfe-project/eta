@@ -46,6 +46,12 @@ import {
   TogglePill,
   UnreadSquareDot,
 } from "./automations-controls";
+import {
+  buildDemoRoutines,
+  isDemoRoutine,
+  previewDemoDefault,
+  withDemoEnabled,
+} from "./calendar-demo";
 import { CalendarView } from "./calendar-view";
 import { ReportReaderModal } from "./report-reader-modal";
 import { RuleEditorModal } from "./rule-editor-modal";
@@ -501,6 +507,16 @@ export function AutomationsPage(props: {
   const actionError = signal("");
   /** Day/week calendar on the desktop; the phone keeps its roster. "list" is the duty roster. */
   const viewMode = signal<"day" | "week" | "list">("week");
+  const demoChosen = signal(false);
+  const showDemo = signal(previewDemoDefault());
+  const demoRoutines = signal(showDemo() ? buildDemoRoutines(Date.now()) : []);
+  effect(() => {
+    if (demoChosen() || showDemo() || !previewDemoDefault()) return;
+    demoRoutines.set(buildDemoRoutines(Date.now()));
+    showDemo.set(true);
+  });
+  const calendarRoutines = () =>
+    showDemo() ? [...demoRoutines(), ...routines()] : routines();
 
   const reportRoutine = () => {
     const id = reportRoutineId();
@@ -526,6 +542,7 @@ export function AutomationsPage(props: {
     host.can("routines.run") || host.state().ops.length === 0;
 
   function openReport(routine: RoutineSummary, runId?: string) {
+    if (isDemoRoutine(routine.id)) return;
     reportRoutineId.set(routine.id);
     reportRunId.set(runId);
     if (routine.unseenReports > 0 || routine.unseenFailures > 0) {
@@ -551,6 +568,16 @@ export function AutomationsPage(props: {
   }
 
   function toggleRoutine(routine: RoutineSummary) {
+    if (isDemoRoutine(routine.id)) {
+      demoRoutines.set(
+        demoRoutines().map((item) =>
+          item.id === routine.id
+            ? withDemoEnabled(item, !item.enabled, Date.now())
+            : item,
+        ),
+      );
+      return;
+    }
     if (!canUpdate()) return;
     actionError.set("");
     const nextEnabled = !routine.enabled;
@@ -567,6 +594,7 @@ export function AutomationsPage(props: {
   }
 
   async function runNow(routine: RoutineSummary) {
+    if (isDemoRoutine(routine.id)) return;
     if (
       !captainOn() ||
       !canRunOp() ||
@@ -590,6 +618,7 @@ export function AutomationsPage(props: {
   }
 
   function openEditor(routine: RoutineSummary | null) {
+    if (routine && isDemoRoutine(routine.id)) return;
     editingRoutineId.set(routine ? routine.id : null);
     editorOpen.set(true);
   }
@@ -651,6 +680,28 @@ export function AutomationsPage(props: {
         </View>
         <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
           <If when={!isPhone()}>
+            <If when={previewDemoDefault()}>
+              <AutoButton
+                testID="next-auto-cal-demo"
+                label={
+                  showDemo() ? uiText("autoCalDemoOn") : uiText("autoCalDemo")
+                }
+                variant={showDemo() ? "secondary" : "quiet"}
+                compact
+                onPress={() => {
+                  if (!previewDemoDefault()) return;
+                  demoChosen.set(true);
+                  const next = !showDemo();
+                  showDemo.set(next);
+                  if (next) {
+                    if (demoRoutines().length === 0) {
+                      demoRoutines.set(buildDemoRoutines(Date.now()));
+                    }
+                    if (viewMode() === "list") viewMode.set("week");
+                  }
+                }}
+              />
+            </If>
             <SegControl
               testID="next-auto-view-seg"
               value={viewMode()}
@@ -675,7 +726,7 @@ export function AutomationsPage(props: {
         <CalendarView
           mode={viewMode() === "day" ? "day" : "week"}
           onSwitchToWeek={() => viewMode.set("week")}
-          routines={routines()}
+          routines={calendarRoutines()}
           status={status()}
           captainOn={captainOn()}
           captainPaused={captainPaused()}

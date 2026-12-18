@@ -1,8 +1,10 @@
 import type { RoutineSummary } from "@eta/client-contracts";
 import { expect, test } from "nsh/test";
+import { demoDefaultForUrl } from "../src/next/pages/automations/calendar-demo";
 import {
   CALENDAR_MAX_PER_DAY,
   calendarStatus,
+  nowLineScrollY,
   occurrenceOwnClock,
   planCalendarWindow,
 } from "../src/next/pages/automations/week-calendar";
@@ -141,7 +143,30 @@ test("same-hour slots name at most two routines and fold the rest into +N", () =
       "b",
     ]);
     expect(day.slots[0]?.more).toBe(1);
+    expect(day.slots[0]?.occurrences).toHaveLength(3);
   }
+});
+
+test("a cron the clock rejects is listed in the events band instead of disappearing", () => {
+  const plan = planCalendarWindow({
+    routines: [
+      routine({
+        id: "broken",
+        schedule: { kind: "cron", cron: "not a cron" },
+      }),
+    ],
+    days: weekDays,
+  });
+  expect(allOccurrences(plan)).toEqual([]);
+  expect(plan.band.map((entry) => entry.routine.id)).toEqual(["broken"]);
+});
+
+test("the now line sits one third of the way down the viewport", () => {
+  const dayStart = new Date(2026, 11, 14).getTime();
+  const noon = new Date(2026, 11, 14, 12, 0).getTime();
+  expect(nowLineScrollY(noon, dayStart, 600, 56)).toBe(12 * 56 - 200);
+  expect(nowLineScrollY(noon, dayStart, 0, 56)).toBe(12 * 56 - 112);
+  expect(nowLineScrollY(dayStart, dayStart, 600, 56)).toBe(0);
 });
 
 test("block state follows the roster's rules: running beats paused, failure turns a live routine red", () => {
@@ -180,4 +205,21 @@ test("a block in the viewer's own zone shows no second clock; a foreign zone rea
   // An offset zone (the client runtime may not know every IANA name the host accepted).
   const own = occurrenceOwnClock(routine({ timezone: "+01:00" }), at);
   expect(own).toMatch(/^\d{2}:\d{2}$/);
+});
+
+test("sample data turns on for the 18790 preview address, and stays off everywhere else", () => {
+  expect(demoDefaultForUrl("http://127.0.0.1:18790/routines")).toBe(true);
+  expect(demoDefaultForUrl("http://localhost:18790/")).toBe(true);
+  expect(demoDefaultForUrl("http://127.0.0.1:18790/routines?caldemo=1")).toBe(
+    true,
+  );
+  expect(demoDefaultForUrl("http://127.0.0.1:8790/routines?caldemo=1")).toBe(
+    false,
+  );
+  expect(demoDefaultForUrl("https://eta.example/routines?caldemo=1")).toBe(
+    false,
+  );
+  expect(demoDefaultForUrl("http://127.0.0.1:8790/routines")).toBe(false);
+  expect(demoDefaultForUrl("http://127.0.0.1:3000/routines")).toBe(false);
+  expect(demoDefaultForUrl(null)).toBe(false);
 });
