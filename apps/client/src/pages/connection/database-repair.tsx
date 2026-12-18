@@ -10,9 +10,9 @@ import { showToast } from "../../components/toast";
 import { control, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { logProblem, problemText } from "../../services/problem-text";
+import { revealSaved } from "../../shared/system-save";
 import { ConfirmDialog, ListRow } from "../../ui";
 import { namedDownloadDir } from "../chat/artifacts/system-downloads";
-import { revealSaved } from "../chat/artifacts/system-save";
 import { formatFileSize } from "../chat/files/format";
 
 /** A backup as `eta-host restore --json` lists it. */

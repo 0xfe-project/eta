@@ -22,6 +22,10 @@ import {
 import { writeClientIcons } from "./client-icons";
 import {
   assertUniqueHarmonyosCargoCrates,
+  buildHarmonyosDependencies,
+  HARMONYOS_STUBBED_MODULES,
+  HARMONYOS_SYSTEM_SAVE_STUB,
+  HARMONYOS_SYSTEM_SHARE_STUB,
   resolveNshClientArgs,
   resolveNshClientEnv,
   seedHarmonyosRunnerCargoLock,
@@ -198,14 +202,14 @@ try {
     }
     // nsh-file-dialogs has no build for HarmonyOS: saves there go through the share sheet.
     writeFileSync(
-      join(staging, "src/pages/chat/artifacts/system-save.ts"),
-      `/** HarmonyOS has no nsh-file-dialogs build. Saves go through the share sheet. */\nexport async function hasSaveDialog(): Promise<boolean> {\n  return false;\n}\nexport async function saveWithDialog(): Promise<string | null> {\n  return null;\n}\nexport async function revealSaved(): Promise<void> {}\n`,
+      join(staging, HARMONYOS_STUBBED_MODULES["nsh-file-dialogs"]),
+      HARMONYOS_SYSTEM_SAVE_STUB,
     );
 
     // nsh-extra has no build for it either, so Share is stubbed as unavailable.
     writeFileSync(
-      join(staging, "src/pages/chat/artifacts/system-share.ts"),
-      `/** HarmonyOS has no nsh-extra build. Nothing shares there. */\nexport async function shareAvailable(): Promise<boolean> {\n  return false;\n}\nexport async function showShare(content: { title: string; files: string[] }): Promise<{ action: "dismissed" }> {\n  return { action: "dismissed" };\n}\n`,
+      join(staging, HARMONYOS_STUBBED_MODULES["nsh-extra"]),
+      HARMONYOS_SYSTEM_SHARE_STUB,
     );
 
     const harmonyosLock = join(cwd, "harmonyos.nsh.lock");
@@ -240,20 +244,7 @@ try {
             meta.icon.android ??
             "../web/public/Eta-Logo.png",
         ),
-        dependencies: {
-          // A release tag, not the default branch: v0.9.0 targets NSH 0.9 (moving to
-          // ohos-arkui-binding 0.6.8 + ohos-xcomponent-binding 0.7.0 and retargeting
-          // older nsh-* deps in third-party nshms to 0.9). harmonyos.nsh.lock pins
-          // the tag's commit.
-          "nsh-platform-harmonyos": {
-            github: "huacnlee/nsh-platform-harmonyos",
-            tag: "v0.9.0",
-          },
-          etavatar: meta.dependencies.etavatar,
-          "nsh-browsers": meta.dependencies["nsh-browsers"],
-          "nsh-directories": meta.dependencies["nsh-directories"],
-          "nsh-fonts": meta.dependencies["nsh-fonts"],
-        },
+        dependencies: buildHarmonyosDependencies(meta.dependencies),
         harmonyos: {
           permissions: [
             {

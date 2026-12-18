@@ -213,6 +213,42 @@ describe("the journal and the toolset", () => {
     again.stop();
   });
 
+  it("drops pins to removed built-in email tools so pre-0.5 sessions reopen", async () => {
+    const storage = new MemoryStorage();
+    const first = await openSession({
+      storage,
+      models: fakeModels([]) as never,
+    });
+    first.kernel.config.update({
+      activeToolNames: [
+        "list_steps",
+        "list_emails",
+        "read_email",
+        "send_email",
+        "reply",
+      ],
+    });
+    await first.journaling.flush();
+    await first.kernel.dispose();
+    first.stop();
+
+    const warnings: string[] = [];
+    const again = await openSession({
+      storage,
+      models: fakeModels([stopTurn("ok")]) as never,
+      kernel: { warn: (message) => warnings.push(message) },
+    });
+    expect(again.config.activeToolNames).toEqual(["list_steps"]);
+    expect(warnings.join(" ")).toContain("removed tools dropped");
+    expect(warnings.join(" ")).not.toContain("not installed");
+
+    again.kernel.inject(userMsg("go"));
+    const outcome = await again.runner.run();
+    expect(outcome).toMatchObject({ status: "completed", turns: 1 });
+    await again.kernel.dispose();
+    again.stop();
+  });
+
   it("warns when a configured tool is not installed instead of quietly dropping it", async () => {
     const storage = new MemoryStorage();
     const first = await openSession({

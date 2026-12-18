@@ -121,6 +121,18 @@ export function restoreSeed(seed: string, dataDir: string, home: string): void {
       .query<{ path: string }, []>("SELECT path FROM project")
       .all())
       mkdirSync(path, { recursive: true });
+    // Hosts prune `usage` rows older than 30 days on startup (`UsageStore.prune`).
+    // A historical seed's timestamps age past 30 days; shift them forward
+    // preserving relative deltas so already-released `FROM` builds keep the rows.
+    if (tables(db).includes("usage")) {
+      const latest = db
+        .query<{ at: number | null }, []>("SELECT max(at) AS at FROM usage")
+        .get()?.at;
+      if (latest !== null && latest !== undefined) {
+        const shift = Date.now() - latest;
+        if (shift > 0) db.query("UPDATE usage SET at = at + ?1").run(shift);
+      }
+    }
   } finally {
     db.close();
   }

@@ -297,6 +297,11 @@ export interface OpenSession {
 const REMOVED_TOOLS: ReadonlySet<string> = new Set([
   // Removed in #1426; every host session opened before it pinned `web_fetch`.
   "web_fetch",
+  // Built-in email tools were removed; pre-0.5 sessions still pin them.
+  "list_emails",
+  "read_email",
+  "send_email",
+  "reply",
 ]);
 
 /** Replay a journal and hand back a session ready to run. */

@@ -12,13 +12,13 @@ import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { logProblem, problemText } from "../../../services/problem-text";
 import { savedNotice } from "../../../shared/artifact-preview";
-import { ConfirmDialog, Tabs } from "../../../ui";
-import { namedDownloadDir } from "../../chat/artifacts/system-downloads";
 import {
   hasSaveDialog,
   revealSaved,
   saveWithDialog,
-} from "../../chat/artifacts/system-save";
+} from "../../../shared/system-save";
+import { ConfirmDialog, Tabs } from "../../../ui";
+import { namedDownloadDir } from "../../chat/artifacts/system-downloads";
 import { emptyStyle, SectionHeader } from "../section";
 import { BundleDialog } from "./bundle-dialog";
 import { DataPage } from "./data";

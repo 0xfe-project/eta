@@ -284,3 +284,60 @@ export function assertUniqueHarmonyosCargoCrates(
     }
   }
 }
+
+/**
+ * Modules from `apps/client/nsh.json` that have no HarmonyOS native build and
+ * are replaced in `.nsh/harmonyos-source-*` staging by file-level stubs.
+ */
+export const HARMONYOS_STUBBED_MODULES = {
+  "nsh-file-dialogs": "src/shared/system-save.ts",
+  "nsh-extra": "src/pages/chat/artifacts/system-share.ts",
+} as const;
+
+export const HARMONYOS_SYSTEM_SAVE_STUB = `/** HarmonyOS has no nsh-file-dialogs build. Saves go through the share sheet. */
+export function fileDialogsAvailable(): boolean {
+  return false;
+}
+export async function hasSaveDialog(): Promise<boolean> {
+  return false;
+}
+export async function saveWithDialog(): Promise<string | null> {
+  return null;
+}
+export async function revealSaved(): Promise<void> {}
+`;
+
+export const HARMONYOS_SYSTEM_SHARE_STUB = `/** HarmonyOS has no nsh-extra build. Nothing shares there. */
+export async function shareAvailable(): Promise<boolean> {
+  return false;
+}
+export async function showShare(content: { title: string; files: string[] }): Promise<{ action: "dismissed" }> {
+  return { action: "dismissed" };
+}
+`;
+
+/**
+ * Resolves the `dependencies` block written into staged HarmonyOS `nsh.json`.
+ * Includes `nsh-platform-harmonyos` plus every HarmonyOS-compatible dependency
+ * (including pure-TSX packages such as `nsh-ui-sdk`), while omitting native
+ * desktop/mobile-only modules listed in `HARMONYOS_STUBBED_MODULES`.
+ */
+export function buildHarmonyosDependencies(
+  metaDependencies: Record<string, unknown>,
+): Record<string, unknown> {
+  const deps: Record<string, unknown> = {
+    // A release tag, not the default branch: v0.9.0 targets NSH 0.9 (moving to
+    // ohos-arkui-binding 0.6.8 + ohos-xcomponent-binding 0.7.0 and retargeting
+    // older nsh-* deps in third-party nshms to 0.9). harmonyos.nsh.lock pins
+    // the tag's commit.
+    "nsh-platform-harmonyos": {
+      github: "huacnlee/nsh-platform-harmonyos",
+      tag: "v0.9.0",
+    },
+  };
+  for (const [name, spec] of Object.entries(metaDependencies)) {
+    if (name in HARMONYOS_STUBBED_MODULES) continue;
+    deps[name] = spec;
+  }
+  return deps;
+}
