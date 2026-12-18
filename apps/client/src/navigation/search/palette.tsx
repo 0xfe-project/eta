@@ -596,6 +596,7 @@ export function SearchPalette(
       phonePage={phone()}
       overPhoneNavigation={phone()}
       modalFocus
+      instant={!phone()}
       blurBackdrop={props.layout === "desktop"}
       panelStyle={phone() ? undefined : floatingMaterial(c().canvas, c().ink)}
       width={dialogWidth.lg}
