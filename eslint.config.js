@@ -308,6 +308,36 @@ export default antfu(
       ],
     },
   },
+  {
+    // Client tests run on QuickJS via `nsh test`, never Vitest or Bun's test runner.
+    files: ["apps/client/test/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "vitest",
+              message:
+                'Client tests run under `nsh test` (QuickJS); import test helpers from "nsh/test" instead of "vitest".',
+            },
+            {
+              name: "bun:test",
+              message:
+                'Client tests run under `nsh test` (QuickJS); import test helpers from "nsh/test" instead of "bun:test".',
+            },
+          ],
+          patterns: [
+            {
+              regex: "^(?:vitest|@vitest)(?:/.*)?$",
+              message:
+                'Client tests run under `nsh test` (QuickJS); import test helpers from "nsh/test" instead of Vitest.',
+            },
+          ],
+        },
+      ],
+    },
+  },
 )
   // nsh components run once and react through signals, so hooks order, the
   // `use` prefix, Fast Refresh and render purity do not apply to the Native Shell client.

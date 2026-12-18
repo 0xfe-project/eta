@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, test } from "nsh/test";
 import {
   buildSkillMarkdown,
   formatSkillSize,
@@ -10,7 +10,7 @@ import {
 } from "../src/next/pages/plugins/skill-helpers";
 
 describe("skill-helpers", () => {
-  it("formats tabular byte sizes cleanly", () => {
+  test("formats tabular byte sizes cleanly", () => {
     expect(formatSkillSize(0)).toBe("0 B");
     expect(formatSkillSize(258)).toBe("258 B");
     expect(formatSkillSize(1843)).toBe("1.8 KB");
@@ -18,7 +18,7 @@ describe("skill-helpers", () => {
     expect(formatSkillSize(1_572_864)).toBe("1.5 MB");
   });
 
-  it("pins SKILL.md first, then directories, then files alphabetically", () => {
+  test("pins SKILL.md first, then directories, then files alphabetically", () => {
     const sorted = sortSkillEntries(
       [
         { path: "notes.md", kind: "file", size: 120 },
@@ -38,7 +38,7 @@ describe("skill-helpers", () => {
     ]);
   });
 
-  it("parses frontmatter fields including disable-model-invocation and allowed-tools", () => {
+  test("parses frontmatter fields including disable-model-invocation and allowed-tools", () => {
     const fm = parseSkillFrontmatter(
       [
         "name: eta-verify",
@@ -59,7 +59,7 @@ describe("skill-helpers", () => {
     expect(fm.license).toBe("MIT");
   });
 
-  it("parses inline array allowed-tools and folded descriptions", () => {
+  test("parses inline array allowed-tools and folded descriptions", () => {
     const fm = parseSkillFrontmatter(
       [
         "name: release-check",
@@ -73,7 +73,7 @@ describe("skill-helpers", () => {
     expect(fm.allowedTools).toEqual(["bash", "grep"]);
   });
 
-  it("builds valid SKILL.md while preserving unknown frontmatter keys", () => {
+  test("builds valid SKILL.md while preserving unknown frontmatter keys", () => {
     const md = buildSkillMarkdown({
       name: "weekly-report",
       description: "Summarize weekly progress: PRs, incidents, next steps.",
@@ -92,7 +92,7 @@ describe("skill-helpers", () => {
     expect(split.body.startsWith("# Weekly Report")).toBe(true);
   });
 
-  it("normalizes and validates skill slugs", () => {
+  test("normalizes and validates skill slugs", () => {
     expect(skillSlug("  Weekly Report!! ")).toBe("weekly-report");
     expect(isValidSkillSlug("weekly-report")).toBe(true);
     expect(isValidSkillSlug("Weekly_Report")).toBe(false);
