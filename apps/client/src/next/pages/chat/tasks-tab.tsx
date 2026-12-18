@@ -1028,7 +1028,7 @@ function TaskTreeRow(props: {
         paddingVertical: isChild() ? space[4] : space[8],
         paddingLeft: space[8] + props.entry.depth * space[16],
         paddingRight: space[8],
-        borderRadius: radius.lg,
+        borderRadius: 0,
         gap: space[4],
         opacity: props.muted ? opacity.muted : 1,
         ...(props.active ? el().cardStyle : el().cardGhostStyle),
@@ -1386,11 +1386,11 @@ export function NextTasksTab(props: {
             >
               <If when={taskPanelSort() === "updated"}>
                 <View
+                  testID="next-tasks-updated-card"
                   style={{
                     backgroundColor: el().card,
                     boxShadow: [...el().shadow.btn],
                     borderRadius: radius.lg,
-                    paddingVertical: space[4],
                     gap: space[1],
                     overflow: "hidden",
                   }}
@@ -1442,11 +1442,11 @@ export function NextTasksTab(props: {
                           </NextText>
                         </View>
                         <View
+                          testID={`next-tasks-section-${section()[0]}-card`}
                           style={{
                             backgroundColor: el().card,
                             boxShadow: [...el().shadow.btn],
                             borderRadius: radius.lg,
-                            paddingVertical: space[4],
                             gap: space[1],
                             overflow: "hidden",
                           }}
@@ -1514,11 +1514,11 @@ export function NextTasksTab(props: {
 
                         <If when={expanded()}>
                           <View
+                            testID={`next-tasks-${group()[0]}-card`}
                             style={{
                               backgroundColor: el().card,
                               boxShadow: [...el().shadow.btn],
                               borderRadius: radius.lg,
-                              paddingVertical: space[4],
                               gap: space[1],
                               overflow: "hidden",
                             }}
