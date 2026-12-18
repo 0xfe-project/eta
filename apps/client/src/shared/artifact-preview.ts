@@ -1,6 +1,14 @@
 import type { ArtifactVersionView, ArtifactView } from "@eta/client-contracts";
 import { platform } from "nsh";
 import { uiText } from "../i18n";
+import { light } from "./theme";
+
+/**
+ * Default opaque paper canvas behind direct `<WebView>` artifact previews.
+ * Matches `previewDocument` (`background:#fff`) so HTML/Markdown artifacts without
+ * an explicit page background do not inherit a dark modal backdrop in Dark mode.
+ */
+export const artifactPreviewBackdrop = light.canvas;
 
 export type ArtifactPreviewMode = "frame" | "direct" | "render";
 

@@ -7,7 +7,7 @@ import type {
   ProjectDirectoryListing,
   ProjectView,
 } from "@eta/client-contracts";
-import { host as nshHost, mount, signal, View } from "nsh";
+import { colorScheme, host as nshHost, mount, signal, View } from "nsh";
 import { NextChatPage } from "../../src/next/pages/chat/chat-page";
 import { ArtifactPreviewModal } from "../../src/next/ui/artifact-preview-modal";
 import { NextText } from "../../src/next/ui/text";
@@ -324,7 +324,7 @@ function Fixture() {
   };
   nshHost.on("push-v3", pushVersion3);
 
-  const c = () => palette("light");
+  const c = () => palette(colorScheme());
 
   return (
     <Host.Provider value={host}>

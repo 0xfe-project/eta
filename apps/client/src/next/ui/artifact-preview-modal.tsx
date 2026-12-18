@@ -25,6 +25,7 @@ import { follow, useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
 import {
   ArtifactPdfResourcesError,
+  artifactPreviewBackdrop,
   artifactPreviewPlatform,
   artifactVersionLabel,
   previewDocument,
@@ -897,11 +898,20 @@ export function ArtifactPreviewModal(props: {
                           />
                         </View>
                       </If>
-                      <View style={fill}>
+                      <View
+                        testID="next-artifact-preview-surface"
+                        style={{
+                          ...fill,
+                          backgroundColor: artifactPreviewBackdrop,
+                        }}
+                      >
                         <WebView
                           src={link().href}
                           incognito
-                          style={grow}
+                          style={{
+                            ...grow,
+                            backgroundColor: artifactPreviewBackdrop,
+                          }}
                           ref={(node) => {
                             frame = node;
                           }}
