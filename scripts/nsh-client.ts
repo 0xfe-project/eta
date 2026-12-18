@@ -1,3 +1,4 @@
+import type { NshResolveConfig } from "./nsh-client-args";
 import {
   copyFileSync,
   cpSync,
@@ -29,7 +30,6 @@ import {
   HARMONYOS_STUBBED_MODULES,
   HARMONYOS_SYSTEM_SAVE_STUB,
   HARMONYOS_SYSTEM_SHARE_STUB,
-  type NshResolveConfig,
   resolveNshClientArgs,
   resolveNshClientEnv,
   seedHarmonyosRunnerCargoLock,
