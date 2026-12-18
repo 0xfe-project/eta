@@ -17,7 +17,10 @@ const grabberHeight = 4;
 const sheetCornerRadius = 20;
 const sheetMaxHeight = "94%" as const;
 const velocityProjectionMs = 180;
+const msPerSecond = 1000;
 const dismissRatio = 0.3;
+const flingVelocityPerSecond = 850;
+const restingReleaseMs = 100;
 const dragThreshold = 4;
 const sheetSpring = "spring(420, 34)" as const;
 
@@ -25,11 +28,24 @@ function rubberBand(offset: number): number {
   return -((-offset) ** 0.72);
 }
 
+export function releaseDismisses(
+  displacement: number,
+  velocityPerSecond: number,
+  height: number,
+): boolean {
+  const projected =
+    displacement + (velocityPerSecond * velocityProjectionMs) / msPerSecond;
+  return (
+    projected > height * dismissRatio ||
+    velocityPerSecond > flingVelocityPerSecond
+  );
+}
+
 /**
  * Apple-style fluid bottom sheet:
  * - Tracks vertical drag 1:1 from pointer-down
  * - Rubber-bands gently when pulled past the top edge
- * - Projects release velocity forward (`dy + vy * 180`) so a quick downward flick dismisses cleanly
+ * - Projects release velocity forward (`displacement + velocity * 180 ms`, velocity in points per second) so a quick downward flick dismisses cleanly
  * - Settles with an interruptible native spring (`spring(420, 34)`)
  */
 export function NextBottomSheet(props: {
@@ -44,6 +60,7 @@ export function NextBottomSheet(props: {
   const el = () => nextElevation(c());
   const dragY = signal(0);
   const dragging = signal(false);
+  let lastMoveAt = 0;
 
   const sheetHeight = () =>
     Math.round(windowSize().height * (props.heightFraction ?? 0.86));
@@ -52,16 +69,18 @@ export function NextBottomSheet(props: {
     onStartShouldSetPanResponder: () => false,
     onMoveShouldSetPanResponder: (_e, g) =>
       Math.abs(g.dy) > dragThreshold && Math.abs(g.dy) > Math.abs(g.dx),
-    onPanResponderGrant: () => {
+    onPanResponderGrant: (e) => {
+      lastMoveAt = e.timestamp;
       dragging.set(true);
     },
-    onPanResponderMove: (_e, g) => {
+    onPanResponderMove: (e, g) => {
+      lastMoveAt = e.timestamp;
       dragY.set(g.dy < 0 ? rubberBand(g.dy) : g.dy);
     },
-    onPanResponderRelease: (_e, g) => {
+    onPanResponderRelease: (e, g) => {
       dragging.set(false);
-      const projected = g.dy + g.vy * velocityProjectionMs;
-      if (projected > sheetHeight() * dismissRatio || g.vy > 0.85) {
+      const vy = e.timestamp - lastMoveAt > restingReleaseMs ? 0 : g.vy;
+      if (releaseDismisses(g.dy, vy, sheetHeight())) {
         props.onClose();
         return;
       }
