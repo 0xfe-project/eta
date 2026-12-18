@@ -65,7 +65,6 @@ const checkBoxSize = 16;
 const phoneRowHeight = 52;
 const phoneHeaderHeight = 48;
 const phoneCheckBoxSize = 20;
-const phoneSheetHeight = "92%" as const;
 
 function choiceIconName(entry: ChoiceRow): KubaiIconName {
   if (entry.git && entry.icon === "folder") return "gitBranch";
@@ -344,13 +343,17 @@ export function NextNewConversation(props: {
   const canStepBack = () =>
     inStepTwo() || picker.browsing() || picker.kind() === "clone-location";
 
-  const handleClose = () => {
-    if (saving()) return;
+  const canCloseWizard = () => {
+    if (saving()) return false;
     if (picker.clone()) {
       void picker.cancelClone();
-      return;
+      return false;
     }
-    props.onClose();
+    return true;
+  };
+
+  const handleClose = () => {
+    if (canCloseWizard()) props.onClose();
   };
 
   const renderWizardBody = () => (
@@ -1315,14 +1318,7 @@ export function NextNewConversation(props: {
           subtitle={stepSubtitle()}
           width={modalWidth}
           onEscape={handleBack}
-          onBeforeClose={() => {
-            if (saving()) return false;
-            if (picker.clone()) {
-              void picker.cancelClone();
-              return false;
-            }
-            return true;
-          }}
+          onBeforeClose={canCloseWizard}
           onClose={props.onClose}
           footer={
             <View
@@ -1416,146 +1412,157 @@ export function NextNewConversation(props: {
     >
       <NextBottomSheet
         testID="next-new-conversation-modal"
-        onClose={handleClose}
-        style={{ height: phoneSheetHeight }}
+        onClose={props.onClose}
+        onBeforeClose={canCloseWizard}
+        heightFraction={0.92}
       >
-        <View
-          style={{
-            ...grow,
-            paddingHorizontal: space[16],
-            paddingBottom: space[16],
-            gap: space[12],
-          }}
-        >
-          {/* iOS Sheet Navigation Bar */}
+        {(close) => (
           <View
             style={{
-              ...row,
-              height: phoneHeaderHeight,
-              justifyContent: "space-between",
-              alignItems: "center",
-              gap: space[8],
-              flexShrink: 0,
+              ...grow,
+              paddingHorizontal: space[16],
+              paddingBottom: space[16],
+              gap: space[12],
             }}
           >
-            <If
-              when={canStepBack()}
-              else={
+            {/* iOS Sheet Navigation Bar */}
+            <View
+              style={{
+                ...row,
+                height: phoneHeaderHeight,
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: space[8],
+                flexShrink: 0,
+              }}
+            >
+              <If
+                when={canStepBack()}
+                else={
+                  <View
+                    testID="next-new-conversation-cancel"
+                    role="button"
+                    focusable
+                    accessibilityLabel={text("nextCancel")}
+                    onPress={close}
+                    hoverStyle={{ backgroundColor: c().selectedSoft }}
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      ...row,
+                      height: control.touch,
+                      paddingHorizontal: space[8],
+                      borderRadius: radius.md,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <NextText
+                      variant="small"
+                      tone="muted"
+                      weight={weight.medium}
+                    >
+                      {text("nextCancel")}
+                    </NextText>
+                  </View>
+                }
+              >
                 <View
-                  testID="next-new-conversation-cancel"
+                  testID="next-newconv-step-back"
                   role="button"
                   focusable
-                  accessibilityLabel={text("nextCancel")}
-                  onPress={handleClose}
+                  accessibilityLabel={text("back")}
+                  onPress={() => void handleBack()}
                   hoverStyle={{ backgroundColor: c().selectedSoft }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
                     ...row,
                     height: control.touch,
                     paddingHorizontal: space[8],
+                    gap: space[4],
                     borderRadius: radius.md,
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="small" tone="muted" weight={weight.medium}>
-                    {text("nextCancel")}
+                  <KubaiIcon name="back" sm />
+                  <NextText variant="small" weight={weight.medium}>
+                    {text("back")}
                   </NextText>
                 </View>
-              }
-            >
+              </If>
+
+              <View style={{ flex: 1, minWidth: 0, alignItems: "center" }}>
+                <NextText
+                  variant="body"
+                  weight={weight.bold}
+                  tracking="tight"
+                  lines={1}
+                >
+                  {text("newConversation")}
+                </NextText>
+                <If when={stepSubtitle()}>
+                  {(sub) => (
+                    <NextText variant="caption" tone="muted" lines={1}>
+                      {sub()}
+                    </NextText>
+                  )}
+                </If>
+              </View>
+
               <View
-                testID="next-newconv-step-back"
                 role="button"
                 focusable
-                accessibilityLabel={text("back")}
-                onPress={() => void handleBack()}
+                accessibilityLabel={text("close")}
+                onPress={close}
                 hoverStyle={{ backgroundColor: c().selectedSoft }}
                 focusVisibleStyle={focusRing(c())}
                 style={{
-                  ...row,
+                  width: control.touch,
                   height: control.touch,
-                  paddingHorizontal: space[8],
-                  gap: space[4],
                   borderRadius: radius.md,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
                   cursor: "pointer",
                 }}
               >
-                <KubaiIcon name="back" sm />
-                <NextText variant="small" weight={weight.medium}>
-                  {text("back")}
+                <KubaiIcon name="close" sm tone="muted" />
+              </View>
+            </View>
+
+            {renderWizardBody()}
+
+            {/* Thumb-zone full-width primary CTA in Step 2 */}
+            <If when={inStepTwo()}>
+              <View
+                testID="next-new-conversation-create"
+                role="button"
+                focusable
+                accessibilityLabel={text("nextCreate")}
+                accessibilityState={{ disabled: !canCreate() }}
+                onPress={() => void create()}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  height: control.touch,
+                  borderRadius: radius.lg,
+                  borderCurve: "continuous",
+                  backgroundColor: c().button,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                  opacity: canCreate() ? 1 : opacity.disabled,
+                  cursor: canCreate() ? "pointer" : "default",
+                }}
+              >
+                <NextText
+                  variant="body"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                >
+                  {saving() ? text("nextLoading") : text("nextCreate")}
                 </NextText>
               </View>
             </If>
-
-            <View style={{ flex: 1, minWidth: 0, alignItems: "center" }}>
-              <NextText
-                variant="body"
-                weight={weight.bold}
-                tracking="tight"
-                lines={1}
-              >
-                {text("newConversation")}
-              </NextText>
-              <If when={stepSubtitle()}>
-                {(sub) => (
-                  <NextText variant="caption" tone="muted" lines={1}>
-                    {sub()}
-                  </NextText>
-                )}
-              </If>
-            </View>
-
-            <View
-              role="button"
-              focusable
-              accessibilityLabel={text("close")}
-              onPress={handleClose}
-              hoverStyle={{ backgroundColor: c().selectedSoft }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                width: control.touch,
-                height: control.touch,
-                borderRadius: radius.md,
-                alignItems: "center",
-                justifyContent: "center",
-                flexShrink: 0,
-                cursor: "pointer",
-              }}
-            >
-              <KubaiIcon name="close" sm tone="muted" />
-            </View>
           </View>
-
-          {renderWizardBody()}
-
-          {/* Thumb-zone full-width primary CTA in Step 2 */}
-          <If when={inStepTwo()}>
-            <View
-              testID="next-new-conversation-create"
-              role="button"
-              focusable
-              accessibilityLabel={text("nextCreate")}
-              accessibilityState={{ disabled: !canCreate() }}
-              onPress={() => void create()}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                height: control.touch,
-                borderRadius: radius.lg,
-                borderCurve: "continuous",
-                backgroundColor: c().button,
-                alignItems: "center",
-                justifyContent: "center",
-                flexShrink: 0,
-                opacity: canCreate() ? 1 : opacity.disabled,
-                cursor: canCreate() ? "pointer" : "default",
-              }}
-            >
-              <NextText variant="body" tone="buttonInk" weight={weight.strong}>
-                {saving() ? text("nextLoading") : text("nextCreate")}
-              </NextText>
-            </View>
-          </If>
-        </View>
+        )}
       </NextBottomSheet>
     </If>
   );

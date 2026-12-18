@@ -29,3 +29,4 @@ bun run --cwd apps/eta test test/places.test.ts
 - Agents pinned to another machine stay disabled in Step 2; switching machines in Step 1 recalculates compatible members.
 - GitHub repo listing only enables when `capabilities().gh === "ready"`.
 - Directory search completes from known parent folders (`apps/eta/src/places/`); selecting zero members keeps Create disabled.
+- On phones the wizard is a bottom sheet: Cancel, Close, the scrim, Escape and dragging it down share one rule. While a clone runs they cancel the clone and leave the sheet open; while the conversation is being created they do nothing.

@@ -1,13 +1,15 @@
-import type { JSX, ViewStyle } from "nsh";
+import type { JSX } from "nsh";
 import {
+  cleanup,
+  createMotion,
   Overlay,
   PanResponder,
-  reduceMotion,
   signal,
   View,
   windowSize,
 } from "nsh";
 import { createDismissable } from "../../shared/dismissable";
+import { motion } from "../../shared/motion";
 import { colors, fill, nextElevation } from "../../shared/theme";
 import { border, layer, radius, space } from "../../shared/tokens";
 
@@ -21,11 +23,20 @@ const msPerSecond = 1000;
 const dismissRatio = 0.3;
 const flingVelocityPerSecond = 850;
 const restingReleaseMs = 100;
-const dragThreshold = 4;
-const sheetSpring = "spring(420, 34)" as const;
+const minExitMs = 120;
+const sheetSpring = { stiffness: 420, damping: 34 } as const;
 
 function rubberBand(offset: number): number {
   return -((-offset) ** 0.72);
+}
+
+function unrubberBand(displayed: number): number {
+  return displayed < 0 ? -((-displayed) ** (1 / 0.72)) : displayed;
+}
+
+export function followPosition(shown: number, fingerDy: number): number {
+  const free = unrubberBand(shown) + fingerDy;
+  return free < 0 ? rubberBand(free) : free;
 }
 
 export function releaseDismisses(
@@ -41,63 +52,168 @@ export function releaseDismisses(
   );
 }
 
+function scrimAt(y: number, height: number): number {
+  return 1 - Math.min(1, Math.max(0, y / height));
+}
+
+function exitMs(fromY: number, height: number): number {
+  const remaining = Math.min(1, Math.max(0, (height - fromY) / height));
+  return Math.max(minExitMs, motion.dialogOut.phone * remaining);
+}
+
 /**
  * Apple-style fluid bottom sheet:
  * - Tracks vertical drag 1:1 from pointer-down
  * - Rubber-bands gently when pulled past the top edge
  * - Projects release velocity forward (`displacement + velocity * 180 ms`, velocity in points per second) so a quick downward flick dismisses cleanly
- * - Settles with an interruptible native spring (`spring(420, 34)`)
+ * - Settles back with an interruptible native spring (`spring(420, 34)`)
+ * - Dismisses by sliding down and fading the scrim, then calls `onClose`; `onBeforeClose` returning false keeps it open and snaps it back
+ * - Hands `children` a `close` function so content can dismiss through the same exit
  */
 export function NextBottomSheet(props: {
   testID?: string;
   heightFraction?: number;
   backgroundColor?: string;
   onClose: () => void;
-  style?: ViewStyle;
-  children?: JSX.Element;
+  onBeforeClose?: () => boolean;
+  children: (close: () => void) => JSX.Element;
 }) {
   const c = colors();
   const el = () => nextElevation(c());
-  const dragY = signal(0);
-  const dragging = signal(false);
-  let lastMoveAt = 0;
-
   const sheetHeight = () =>
     Math.round(windowSize().height * (props.heightFraction ?? 0.86));
 
-  const responder = PanResponder.create({
-    onStartShouldSetPanResponder: () => false,
-    onMoveShouldSetPanResponder: (_e, g) =>
-      Math.abs(g.dy) > dragThreshold && Math.abs(g.dy) > Math.abs(g.dx),
-    onPanResponderGrant: (e) => {
-      lastMoveAt = e.timestamp;
-      dragging.set(true);
+  const enterHeight = sheetHeight();
+  const panel = createMotion({
+    enter: {
+      keyframes: { translateY: [enterHeight, 0] },
+      duration: motion.dialogIn.phone,
+      easing: motion.open,
     },
-    onPanResponderMove: (e, g) => {
-      lastMoveAt = e.timestamp;
-      dragY.set(g.dy < 0 ? rubberBand(g.dy) : g.dy);
-    },
-    onPanResponderRelease: (e, g) => {
-      dragging.set(false);
-      const vy = e.timestamp - lastMoveAt > restingReleaseMs ? 0 : g.vy;
-      if (releaseDismisses(g.dy, vy, sheetHeight())) {
-        props.onClose();
-        return;
-      }
-      dragY.set(0);
-    },
-    onPanResponderTerminate: () => {
-      dragging.set(false);
-      dragY.set(0);
+  });
+  const scrim = createMotion({
+    enter: {
+      keyframes: { opacity: [0, 1] },
+      duration: motion.dialogIn.phone,
+      easing: motion.open,
     },
   });
 
-  const scrimOpacity = () => {
-    const progress = Math.max(0, Math.min(1, dragY() / sheetHeight()));
-    return 1 - progress * 0.85;
+  const leaving = signal(false);
+  let gone = false;
+  cleanup(() => {
+    gone = true;
+    panel.stop();
+    scrim.stop();
+  });
+
+  const springBack = () => {
+    void panel.play({
+      keyframes: { translateY: [0] },
+      spring: sheetSpring,
+    });
+    void scrim.play({
+      keyframes: { opacity: [1] },
+      spring: sheetSpring,
+    });
   };
 
-  createDismissable({ onDismiss: props.onClose });
+  const exit = async () => {
+    leaving.set(true);
+    const height = sheetHeight();
+    const [fromY, fromScrim] = await Promise.all([
+      panel.translateY.getValue(),
+      scrim.opacity.getValue(),
+    ]);
+    const duration = exitMs(fromY, height);
+    await Promise.all([
+      scrim.play({
+        keyframes: { opacity: [fromScrim, 0] },
+        duration,
+        easing: motion.close,
+      }),
+      panel.play({
+        keyframes: { translateY: [fromY, height] },
+        duration,
+        easing: motion.close,
+      }),
+    ]);
+    if (!gone) props.onClose();
+  };
+
+  const canClose = () => !leaving() && props.onBeforeClose?.() !== false;
+
+  const requestClose = () => {
+    if (canClose()) void exit();
+  };
+
+  let grabbed: Promise<number> | undefined;
+  let lastMoveAt = 0;
+
+  const grab = () => {
+    if (!grabbed) {
+      grabbed = Promise.all([
+        panel.translateY.stop(),
+        scrim.opacity.stop(),
+      ]).then(([position]) => position.value);
+    }
+    return grabbed;
+  };
+
+  const showAt = (shown: number, dy: number) => {
+    const displacement = followPosition(shown, dy);
+    panel.translateY.set(displacement);
+    scrim.opacity.set(scrimAt(displacement, sheetHeight()));
+    return displacement;
+  };
+
+  const endGesture = (onShown: (shown: number) => void) => {
+    const pending = grab();
+    grabbed = undefined;
+    void pending.then((shown) => {
+      if (!leaving()) onShown(shown);
+    });
+  };
+
+  const responder = PanResponder.create({
+    onStartShouldSetPanResponder: () => !leaving(),
+    onPanResponderGrant: (e) => {
+      lastMoveAt = e.timestamp;
+      if (!leaving()) void grab();
+    },
+    onPanResponderMove: (e, g) => {
+      if (leaving()) return;
+      lastMoveAt = e.timestamp;
+      const dy = g.dy;
+      void grab().then((shown) => {
+        if (leaving()) return;
+        showAt(shown, dy);
+      });
+    },
+    onPanResponderRelease: (e, g) => {
+      if (leaving()) return;
+      const dy = g.dy;
+      const vy = e.timestamp - lastMoveAt > restingReleaseMs ? 0 : g.vy;
+      endGesture((shown) => {
+        const displacement = showAt(shown, dy);
+        if (
+          dy > 0 &&
+          releaseDismisses(displacement, vy, sheetHeight()) &&
+          canClose()
+        ) {
+          void exit();
+          return;
+        }
+        springBack();
+      });
+    },
+    onPanResponderTerminate: () => {
+      if (leaving()) return;
+      endGesture(() => springBack());
+    },
+  });
+
+  createDismissable({ onDismiss: requestClose });
 
   return (
     <Overlay style={{ ...fill, zIndex: layer.modal }}>
@@ -111,21 +227,15 @@ export function NextBottomSheet(props: {
         <View
           role="button"
           accessibilityLabel="Close"
-          onPress={props.onClose}
+          onPress={requestClose}
           style={{
             ...fill,
             backgroundColor: el().scrim,
-            opacity: scrimOpacity(),
-            ...(dragging() || reduceMotion()
-              ? {}
-              : {
-                  transitionProperty: "opacity",
-                  transitionDuration: 200,
-                  transitionTimingFunction: "ease-out",
-                }),
+            ...scrim.style,
           }}
         />
         <View
+          testID="next-bottom-sheet-panel"
           style={{
             position: "relative",
             width: "100%",
@@ -138,14 +248,8 @@ export function NextBottomSheet(props: {
             borderTopWidth: el().isDark ? border.hair : 0,
             borderColor: el().popoverBorder,
             overflow: "hidden",
-            transform: [{ translateY: dragY() }],
-            ...(dragging() || reduceMotion()
-              ? {}
-              : {
-                  transitionProperty: "transform",
-                  transitionTimingFunction: sheetSpring,
-                }),
-            ...props.style,
+            ...panel.style,
+            pointerEvents: leaving() ? "none" : "auto",
           }}
         >
           <View
@@ -170,7 +274,9 @@ export function NextBottomSheet(props: {
               }}
             />
           </View>
-          <View style={{ flex: 1, minHeight: 0 }}>{props.children}</View>
+          <View style={{ flex: 1, minHeight: 0 }}>
+            {props.children(requestClose)}
+          </View>
         </View>
       </View>
     </Overlay>
