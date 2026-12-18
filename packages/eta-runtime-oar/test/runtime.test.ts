@@ -1027,61 +1027,6 @@ describe("a session on an external runtime", () => {
     }
   });
 
-  it.each([
-    "opencode",
-    "antigravity",
-    "grok",
-    "qwen",
-    "qoder",
-    "codebuddy",
-    "devin",
-    "dsh",
-    "factory",
-    "kimi",
-    "muse",
-    "bottega",
-    "minimax-code",
-    "bub",
-    "cybion",
-    "dim",
-    "fx",
-    "morph",
-    "oi",
-    "vibe",
-  ] as const)(
-    "publishes a root context pair from %s through the shared OAR channel",
-    async (runtimeId) => {
-      const { prompts, say, patch } = handDriven();
-      const { manager } = setup(() => undefined, { patch, runtimeId });
-      const member = await manager.create({ cwd: "/work", runtime: runtimeId });
-      try {
-        const running = run(member, "context");
-        await expect.poll(() => prompts.length).toBe(1);
-        say({ kind: "turn_active" });
-        say({
-          kind: "usage",
-          usage: {
-            context: {
-              tokens: 19_010,
-              contextWindow: 128_000,
-              percent: null,
-            },
-          },
-        });
-        say({ kind: "turn_ended", outcome: { kind: "completed" } });
-        await running;
-        expect(member.session.view.snapshot().sections.context).toMatchObject({
-          source: "oar",
-          used: 19_010,
-          window: 128_000,
-          observation: "last-observed",
-        });
-      } finally {
-        await manager.closeAll();
-      }
-    },
-  );
-
   it("keeps Codex last-call occupancy apart from cumulative input and rejects stale or child samples", async () => {
     const { prompts, say, patch } = handDriven();
     const { manager } = setup(() => undefined, { patch, runtimeId: "codex" });

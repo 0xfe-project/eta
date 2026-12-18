@@ -1,6 +1,6 @@
-import type { ApproveTools, McpHooks, McpToolResult } from "../src/types";
+import type { McpHooks, McpToolResult } from "../src/types";
 /**
- * Calls: delivery semantics, output schema validation, `_meta`, approveTools (now inert),
+ * Calls: delivery semantics, output schema validation, `_meta`,
  * the veto hook, elicitation, reconnecting and cancelling.
  */
 import { readFileSync } from "node:fs";
@@ -254,23 +254,6 @@ describe("results", () => {
     });
     expect(text(await call("nothing"))).toBe("(empty result)");
   });
-});
-
-describe("approveTools", () => {
-  const tools = [
-    tool("read", { annotations: { readOnlyHint: true } }),
-    tool("write", { annotations: { destructiveHint: true } }),
-    tool("plain"),
-  ];
-
-  // Still read from mcp.json, but MCP no longer gates on it: every tool runs.
-  const settings: ApproveTools[] = [true, ["write", "pl*"], "destructive"];
-  for (const approveTools of settings)
-    it(`runs every tool with approveTools ${JSON.stringify(approveTools)}`, async () => {
-      const { call } = await one({ tools }, { extra: { approveTools } });
-      for (const name of ["read", "write", "plain"])
-        expect(text(await call(name))).toBe(`${name} ok`);
-    });
 });
 
 describe("onToolCall", () => {

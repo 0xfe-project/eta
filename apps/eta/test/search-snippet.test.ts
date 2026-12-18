@@ -1,33 +1,38 @@
 import type { SearchHit } from "@eta/client-contracts";
-import { describe, expect, it } from "vitest";
+import type { SearchWorld } from "./support/search-world";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openSearch, searchWorld } from "./support/search-world";
+
+let world: SearchWorld;
+let search: ReturnType<typeof openSearch>;
+let conversationId: string;
+
+beforeAll(() => {
+  world = searchWorld();
+  search = openSearch(world);
+  conversationId = world.group("snippets");
+});
+
+afterAll(() => {
+  search.close();
+  world.close();
+});
 
 function hitOf(
   text: string,
   query: string,
   snippetBefore?: number,
 ): SearchHit | undefined {
-  const world = searchWorld();
-  try {
-    const conversationId = world.group("snippets");
-    const row = world.timeline.append({
-      conversationId,
-      kind: "message",
-      author: "user",
-      text,
-    });
-    const search = openSearch(world);
-    try {
-      search.writer.sync({ full: true });
-      return search.reader
-        .search({ query, snippetBefore })
-        .hits.find((hit) => hit.messageId === row.id);
-    } finally {
-      search.close();
-    }
-  } finally {
-    world.close();
-  }
+  const row = world.timeline.append({
+    conversationId,
+    kind: "message",
+    author: "user",
+    text,
+  });
+  search.writer.sync({ full: false });
+  return search.reader
+    .search({ query, snippetBefore })
+    .hits.find((hit) => hit.messageId === row.id);
 }
 
 describe("snippets", () => {

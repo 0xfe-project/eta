@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process";
 import {
+  linkSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -103,5 +105,26 @@ describe("gen-extensions", () => {
     expect(generate(root).status).toBe(0);
     expect(statSync(out).mtimeMs).not.toBe(old.getTime());
     expect(readFileSync(out, "utf8")).toContain('from "./ext/b"');
+  });
+
+  it("replaces a changed file atomically for open readers without leaving temp files", () => {
+    const root = makeApp({ "a.ts": module("a") });
+    expect(generate(root).status).toBe(0);
+    const out = join(root, "src", "extensions.gen.ts");
+    const before = readFileSync(out, "utf8");
+
+    const reader = join(root, "reader.ts");
+    linkSync(out, reader);
+
+    writeFileSync(join(root, "src", "ext", "b.ts"), module("b"));
+    const run = generate(root);
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(0);
+    expect(readFileSync(out, "utf8")).toContain('from "./ext/b"');
+    expect(readFileSync(reader, "utf8")).toBe(before);
+    expect(readdirSync(join(root, "src")).sort()).toEqual([
+      "ext",
+      "extensions.gen.ts",
+    ]);
   });
 });

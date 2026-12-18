@@ -4,8 +4,8 @@ import { grow, Label, row, SmoothScroll } from "../../components";
 import { icon, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { stepRows } from "../../shared/task-steps";
 import { TaskGlyph } from "./status";
-import { stepRows } from "./task-steps";
 
 const stepPreviewLength = 120;
 

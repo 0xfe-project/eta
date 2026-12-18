@@ -10,7 +10,7 @@
  * right now and in what order. It is not a board task: a board task is a unit of
  * work that outlives the conversation, and it is proposed with `draft_task`.
  */
-import type { AgentMessage, Task, TaskStatus } from "@eta/core";
+import type { Task, TaskStatus } from "@eta/core";
 
 /** What the step tools answer with after a write. */
 export const STEP_UPDATE_SUCCESS =
@@ -34,22 +34,6 @@ export function formatTaskReminder(
       ? `${text}\n\n${renderCurrentSteps(tasks)}`
       : text;
   return `<system-reminder>\n${body}\n</system-reminder>`;
-}
-
-/**
- * A `<system-reminder>` wrapped as a user message (kept for callers that build
- * standalone reminder messages; `openSession` attaches reminders directly to
- * `tool_result` so interleaved CoT and prompt-cache breakpoints stay intact).
- */
-export function taskReminderMessage(
-  text: string = STEP_REVIEW_PROMPT,
-  tasks?: readonly Task[],
-): AgentMessage {
-  return {
-    role: "user",
-    content: formatTaskReminder(text, tasks),
-    timestamp: Date.now(),
-  } as AgentMessage;
 }
 
 /** Render the live step list into the system prompt block. */

@@ -23,7 +23,7 @@ const TITLE_VARIANTS = new Set<TextVariant>(["subtitle", "title", "display"]);
  * body/small/caption emphasis tops out at `550`, and titles/headings (`subtitle`,
  * `title`, `display`) top out at `600`.
  */
-export function nextFontWeight(
+function nextFontWeight(
   requested: number | undefined,
   variant: TextVariant = "small",
 ): number {

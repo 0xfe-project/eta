@@ -10,6 +10,7 @@ import { SessionLog } from "@eta/core/session";
 import { MemoryStorage } from "@eta/core/storage";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { describe, expect, it } from "vitest";
+import { renderCurrentSteps } from "../src/index";
 import { openSession } from "../src/open";
 import { journaledKernel } from "../src/testing";
 import { createStepTools } from "../src/tools/tasks";
@@ -83,6 +84,20 @@ describe("step tools", () => {
     expect(textOf(updated)).not.toContain("<current_steps>");
     const after = textOf(await tools.execute("list_steps", {}, call));
     expect(after).toContain("[x] t1: write the tests");
+  });
+
+  it("renders all four step states in <current_steps>", () => {
+    const { kernel } = session();
+    const a = kernel.tasks.create("pending task");
+    const b = kernel.tasks.create("doing task");
+    kernel.tasks.update(b.task.id, { status: "in_progress" });
+    const c = kernel.tasks.create("done task");
+    kernel.tasks.update(c.task.id, { status: "completed" });
+    const d = kernel.tasks.create("killed task");
+    kernel.tasks.update(d.task.id, { status: "cancelled" });
+    expect(renderCurrentSteps(kernel.tasks.list())).toBe(
+      `<current_steps>\n[ ] ${a.task.id}: pending task\n[~] ${b.task.id}: doing task\n[x] ${c.task.id}: done task\n[-] ${d.task.id}: killed task\n</current_steps>`,
+    );
   });
 
   it("delivers one authoritative post-batch <current_steps> on the last tool_result even when parallel update_step calls settle out of order", async () => {

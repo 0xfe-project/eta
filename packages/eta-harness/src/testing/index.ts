@@ -1,12 +1,6 @@
 /**
- * @eta/harness/testing — what a package needs to smoke-test itself against a
- * real provider through the assembled session, without copying the script.
+ * @eta/harness/testing — journaling helpers for harness and storage tests.
  */
 
 export { SESSION_CONFIG, TASKS_STATE } from "../journaling";
 export { type JournaledKernel, journaledKernel } from "./journaling";
-export {
-  runSmokeScenario,
-  type SmokeOptions,
-  type SmokeReport,
-} from "./smoke-scenario";

@@ -252,7 +252,7 @@ function taskPillTone(status: string): ResolvedAttachment["pillTone"] {
  * Resting and hover chrome for `AttachmentTile` cards inside `next-att-tray`.
  * Keeps resting `shadow.btn` (`cardStyle`) with zero `shadow.float` halo and constant border widths.
  */
-export function attachmentTileStyles(
+function attachmentTileStyles(
   c: typeof light,
   options?: { highlighted?: boolean; clickable?: boolean },
 ): { style: ViewStyle; hoverStyle: ViewStyle } {

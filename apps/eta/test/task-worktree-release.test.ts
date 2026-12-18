@@ -15,11 +15,13 @@ const sh = async (cmd: string) => {
   return r.stdout;
 };
 
-beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "eta-worktree-"));
-  await sh(
+const initRepo = () =>
+  sh(
     `cd '${dir}' && mkdir repo && cd repo && git init -q && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init`,
   );
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "eta-worktree-"));
 });
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
@@ -37,6 +39,7 @@ describe("removeWorktree", () => {
   it(
     "removes a clean worktree and keeps its branch",
     async () => {
+      await initRepo();
       const made = await make();
       expect(existsSync(made.path)).toBe(true);
       const said = await removeWorktree(transport, {
@@ -57,6 +60,7 @@ describe("removeWorktree", () => {
   it(
     "leaves a worktree with uncommitted work",
     async () => {
+      await initRepo();
       const made = await make();
       await writeFile(join(made.path, "wip.txt"), "unsaved");
       const said = await removeWorktree(transport, {

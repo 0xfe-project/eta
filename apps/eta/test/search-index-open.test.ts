@@ -1,9 +1,12 @@
+import type { SearchResult } from "@eta/client-contracts";
 import type { SearchWorld } from "./support/search-world";
 import { mkdirSync, rmSync, statSync } from "node:fs";
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isCorrupt, SuspectDamageError } from "../src/search/corruption";
+import { SearchIndexReader } from "../src/search/reader";
 import { SearchIndexWriter } from "../src/search/writer";
+import { trackingOpener } from "./support/search-fakes";
 import {
   addDamageableMessages,
   allPages,
@@ -167,5 +170,88 @@ describe("a writer that meets an error it cannot judge", () => {
 
     search = openSearch(world, () => 0);
     expect(allPages(search.reader, "mainword", 100).hits).toHaveLength(300);
+  });
+});
+
+describe("search reader lock & opener error handling", () => {
+  it("answers as if there were no index file while locked, without reporting damage, and reads again once unlocked", () => {
+    const readers: SearchIndexReader[] = [];
+    const sent = world.timeline.append({
+      conversationId: world.group("读取"),
+      kind: "message",
+      author: "user",
+      text: "甲 lockedword",
+    }).id;
+    search.writer.sync({ full: true });
+    search.close();
+
+    const opener = trackingOpener();
+    let reports = 0;
+    const reader = new SearchIndexReader(
+      world.indexPath,
+      world.db,
+      () => 0,
+      opener.open,
+      () => {
+        reports += 1;
+      },
+    );
+    readers.push(reader);
+
+    const holder = new Database(world.indexPath);
+    holder.run("PRAGMA locking_mode = EXCLUSIVE");
+    holder.run("BEGIN EXCLUSIVE");
+    try {
+      const total = world.db
+        .query<{ n: number }, []>("SELECT count(*) AS n FROM message")
+        .get()!.n;
+      const expected: SearchResult = {
+        hits: [],
+        indexing: { indexed: 0, total },
+      };
+      expect(reader.search({ query: "lockedword" })).toEqual(expected);
+      expect(reports).toBe(0);
+    } finally {
+      try {
+        holder.run("ROLLBACK");
+      } catch {
+        // already rolled back
+      }
+      holder.close();
+    }
+    try {
+      expect(
+        reader.search({ query: "lockedword" }).hits.map((h) => h.messageId),
+      ).toEqual([sent]);
+    } finally {
+      for (const r of readers) r.close();
+    }
+  });
+
+  it("throws when the index opener throws an unknown error", () => {
+    world.timeline.append({
+      conversationId: world.group("读取"),
+      kind: "message",
+      author: "user",
+      text: "甲 openerword",
+    });
+    search.writer.sync({ full: true });
+    search.close();
+
+    const reader = new SearchIndexReader(
+      world.indexPath,
+      world.db,
+      () => 0,
+      () => {
+        throw new Error("opener broke");
+      },
+    );
+    try {
+      expect(() => reader.search({ query: "openerword" })).toThrow(
+        "opener broke",
+      );
+    } finally {
+      reader.close();
+    }
   });
 });

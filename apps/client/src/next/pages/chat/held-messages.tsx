@@ -35,7 +35,7 @@ const expandedListMaxHeight = 280;
 
 type Busy = "pull" | "drop";
 
-export type HeldActionTone =
+type HeldActionTone =
   | "secondary"
   | "destructive"
   | "destructiveOnTint"
@@ -45,7 +45,7 @@ export type HeldActionTone =
  * Resting and hover button chrome for `NextHeldMessages` actions using Next tonal tokens.
  * Keeps `borderWidth: border.hair` constant across rest and hover so buttons never shift layout.
  */
-export function heldActionButtonStyles(
+function heldActionButtonStyles(
   c: typeof light,
   tone: HeldActionTone,
   disabled = false,

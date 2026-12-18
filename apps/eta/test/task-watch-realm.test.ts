@@ -25,10 +25,6 @@ import {
   runWatchRealm,
   validateEsmWatchMachine,
   validateWatchScript,
-  WATCH_REALM_ASYNC_TIMEOUT_MS,
-  WATCH_REALM_MAX_CALLS,
-  WATCH_REALM_SYNC_TIMEOUT_MS,
-  WATCH_REALM_VARS_CAP,
 } from "../src/watches/realm";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
@@ -101,13 +97,6 @@ const okHttpProbe =
 // ---- Unit tests -------------------------------------------------------------------------------
 
 describe("validateEsmWatchMachine", () => {
-  it("exports the configured timeout, quota and vars cap defaults", () => {
-    expect(WATCH_REALM_SYNC_TIMEOUT_MS).toBe(2_000);
-    expect(WATCH_REALM_ASYNC_TIMEOUT_MS).toBe(15_000);
-    expect(WATCH_REALM_MAX_CALLS).toBe(5);
-    expect(WATCH_REALM_VARS_CAP).toBe(16 * 1024);
-  });
-
   it("rejects syntax errors via realm.parses without running the script", () => {
     const result = validateEsmWatchMachine(
       baseSpec(

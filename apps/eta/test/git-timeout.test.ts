@@ -10,7 +10,7 @@ let opened = 0;
 let closed = 0;
 let repo = "";
 // Long enough that a loaded machine still gets `git` to connect before the limit; the test is about the kill, not the speed.
-const LIMIT_MS = 3000;
+const LIMIT_MS = 400;
 
 beforeEach(() => {
   opened = 0;

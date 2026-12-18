@@ -17,7 +17,6 @@ import {
   bottegaRuntime,
   codebuddyRuntime,
   createRuntimeRegistry,
-  defaultRuntimes,
   devinRuntime,
   dshRuntime,
   factoryRuntime,
@@ -441,15 +440,7 @@ const BRIDGES_MCP = new Set([
 const NO_MCP = new Set(["bottega", "morph", "cybion"]);
 
 describe("defaultRuntimes alignment", () => {
-  it("exposes all 15 built-in OAR defaultRuntimes plus all 8 community runtimes (23 total), excluding cursor and pi-durable", () => {
-    const defaultIds = defaultRuntimes
-      .list()
-      .map((runtime) => runtime.id)
-      .sort();
-    expect(defaultIds).toHaveLength(15);
-    expect(defaultIds).not.toContain("cursor");
-    expect(defaultIds).not.toContain("pi-durable");
-
+  it("exposes all 23 runtimes via createDefaultOarRegistry, excluding cursor and pi-durable", () => {
     const registryIds = createDefaultOarRegistry()
       .list()
       .map((runtime) => runtime.id)
@@ -1640,45 +1631,6 @@ describe("new built-in OAR runtime quirks (qoder, codebuddy, devin, dsh, factory
     );
     expect((await run(created, "follow up")).status).toBe("completed");
     expect(turns[1]!.input).toBe("follow up");
-    await manager.closeAll();
-  });
-
-  it("supports host tools and manual compaction declaration on qoder", async () => {
-    const manager = new SessionManager({
-      store: new MemorySessionStore(),
-      modelsFor: () => {
-        throw new Error("an eta model was asked for");
-      },
-      runtimes: createOarRuntimes({
-        registry: createRuntimeRegistry([
-          asReal(
-            "qoder",
-            scriptedRuntime({
-              id: "qoder",
-              turn: async (turn) => {
-                await turn.tool("mcp__eta__echo", "{}", () => "echoed");
-                turn.say("qoder ok");
-              },
-            }),
-          ),
-        ]),
-      }),
-      sessionTools: () => [echo],
-    });
-
-    const created = await manager.create({ cwd: "/work", runtime: "qoder" });
-    expect((await run(created, "hello")).status).toBe("completed");
-    expect(created.session.view.snapshot().sections.compaction).toMatchObject({
-      manual: { supported: true },
-    });
-    expect(
-      created.session.journaling
-        .transcript()
-        .some(
-          (message) =>
-            message.role === "toolResult" && message.toolName === "echo",
-        ),
-    ).toBe(true);
     await manager.closeAll();
   });
 

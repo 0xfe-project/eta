@@ -1605,3 +1605,164 @@ describe("disconnecting a toolkit", () => {
     ).not.toContain(KEY);
   });
 });
+
+describe("composio >1 MiB toolkit catalog caching", () => {
+  it("caches a >1.5 MiB Composio toolkit list and serves read(cached), toolkitsOf, add and logoOf after restart", async () => {
+    const filler = "x".repeat(450);
+    const bigToolkits = Array.from({ length: 3000 }, (_, i) => ({
+      slug: i === 0 ? "hackernews" : `toolkit_${i}`,
+      name: i === 0 ? "Hacker News" : `Toolkit ${i}`,
+      auth_schemes: i === 0 ? ["NO_AUTH"] : ["OAUTH2"],
+      composio_managed_auth_schemes: i === 0 ? [] : ["OAUTH2"],
+      no_auth: i === 0,
+      meta: {
+        description: `${filler}-${i}`,
+        logo: `https://cdn.example.com/logo-${i}.png`,
+      },
+    }));
+    const localServer: ReturnType<typeof Bun.serve> = Bun.serve({
+      port: 0,
+      fetch: (request): Response => {
+        const url = new URL(request.url);
+        if (url.pathname === "/api/v3/toolkits") {
+          const offset = Number(url.searchParams.get("cursor") ?? 0);
+          const page = bigToolkits.slice(offset, offset + 100);
+          const next =
+            offset + 100 < bigToolkits.length ? String(offset + 100) : null;
+          return new Response(
+            JSON.stringify({ items: page, next_cursor: next }),
+            { headers: { "content-type": "application/json" } },
+          );
+        }
+        if (
+          request.method === "POST" &&
+          url.pathname === "/api/v3.1/tool_router/session"
+        ) {
+          return new Response(
+            JSON.stringify({
+              session_id: "sess-hn",
+              mcp: {
+                type: "http",
+                url: `http://127.0.0.1:${localServer.port}/tool_router/sess-hn/mcp`,
+              },
+              config: {
+                toolkits: { enabled: ["hackernews"] },
+                manage_connections: { enable_connection_removal: false },
+                workbench: { enable: false },
+              },
+            }),
+            { status: 201, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("{}", { status: 404 });
+      },
+    });
+    const db = openDatabase(":memory:");
+    try {
+      applyMigrations(db, loadMigrations());
+      const key = Buffer.alloc(32, 9);
+      const make = () =>
+        new Composio({
+          db,
+          key,
+          settings: new SettingStore(db),
+          cache: new CatalogCache(db, {
+            maxRowBytes: 8 * 1024 * 1024,
+            maxTotalBytes: 16 * 1024 * 1024,
+          }),
+          baseUrl: `http://127.0.0.1:${localServer.port}`,
+        });
+
+      const first = make();
+      first.setKey("ck_test_large_cache_key");
+      const refreshed = await first.read(first.source(), "refresh");
+      expect(refreshed.toolkits).toHaveLength(3000);
+
+      const second = make();
+      const cached = await second.read(second.source(), "cached");
+      expect(cached.toolkits).toHaveLength(3000);
+      expect(second.toolkitsOf(["hackernews", "toolkit_2999"])).toHaveLength(2);
+      expect(second.logoOf("toolkit_2999")).toBe(
+        "https://cdn.example.com/logo-2999.png",
+      );
+      expect(await second.add("hackernews")).toEqual({ status: "ready" });
+      expect(second.has("@composio/hackernews")).toBe(true);
+    } finally {
+      localServer.stop(true);
+      db.close();
+    }
+  });
+});
+
+describe("composio onChange notifications", () => {
+  it("notifies listeners on key, add, remove and clearKey changes and stops after unsubscribe", async () => {
+    const db = openDatabase(":memory:");
+    try {
+      applyMigrations(db, loadMigrations());
+      handler = (request, url) => {
+        if (url.pathname === "/api/v3/toolkits")
+          return json({
+            items: [
+              {
+                slug: "hackernews",
+                name: "Hacker News",
+                no_auth: true,
+                auth_schemes: ["NO_AUTH"],
+                composio_managed_auth_schemes: [],
+                meta: {},
+              },
+            ],
+            next_cursor: null,
+          });
+        if (
+          request.method === "POST" &&
+          url.pathname === "/api/v3.1/tool_router/session"
+        )
+          return json(
+            {
+              session_id: "sess-1",
+              mcp: {
+                type: "http",
+                url: `http://127.0.0.1:${server.port}/tool_router/sess-1/mcp`,
+              },
+              config: {
+                toolkits: { enabled: ["hackernews"] },
+                manage_connections: { enable_connection_removal: false },
+                workbench: { enable: false },
+              },
+            },
+            201,
+          );
+        return json({}, 404);
+      };
+
+      const composio = new Composio({
+        db,
+        key: Buffer.alloc(32, 5),
+        settings: new SettingStore(db),
+        cache: new CatalogCache(db, { maxRowBytes: 8 * 1024 * 1024 }),
+        baseUrl: `http://127.0.0.1:${server.port}`,
+      });
+      let notifications = 0;
+      const off = composio.onChange(() => {
+        notifications++;
+      });
+
+      composio.setKey("ck_test_notify_key");
+      expect(notifications).toBe(1);
+      await composio.read(composio.source(), "refresh");
+      await composio.add("hackernews");
+      expect(notifications).toBe(2);
+      composio.remove("hackernews");
+      expect(notifications).toBe(3);
+      composio.clearKey();
+      expect(notifications).toBe(4);
+
+      off();
+      composio.setKey("ck_test_notify_key_2");
+      expect(notifications).toBe(4);
+    } finally {
+      db.close();
+    }
+  });
+});

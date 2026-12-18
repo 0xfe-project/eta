@@ -1,15 +1,9 @@
 import { TRPC_CAPABILITY_HEADER } from "@eta/client-contracts";
 import { lifecycle } from "nsh";
 import { expect, test } from "nsh/test";
-import {
-  environmentManager,
-  focusManager,
-  installQueryRuntime,
-  onlineManager,
-} from "tanstack-query-nsh";
+import { focusManager, onlineManager } from "tanstack-query-nsh";
 import {
   bindHostToQueryRuntime,
-  createEtaQueryClient,
   createScopedQueryClient,
   getQueryClientsForOrigin,
   registerOriginClientLifecycle,
@@ -17,47 +11,6 @@ import {
 import { createTransport } from "../src/api/transport";
 import { probeTrpcCapabilityForHost } from "../src/api/trpc";
 import { createHost } from "../src/services/host";
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-test("installQueryRuntime forces non-server mode even without window and enables timers", async () => {
-  expect(typeof (globalThis as { window?: unknown }).window).toBe("undefined");
-  installQueryRuntime();
-  expect(environmentManager.isServer()).toBe(false);
-
-  const host = createHost();
-  host.state.update((prev) => ({ ...prev, status: "open" }));
-  const client = createEtaQueryClient(host);
-
-  try {
-    let calls = 0;
-    const key = ["runtime", "timers"] as const;
-    const value = await client.fetchQuery({
-      queryKey: key,
-      queryFn: async () => {
-        calls += 1;
-        return `tick-${calls}`;
-      },
-      staleTime: 20,
-      gcTime: 45,
-    });
-    expect(value).toBe("tick-1");
-    expect(
-      client.getQueryCache().find({ queryKey: key })?.isStaleByTime(20),
-    ).toBe(false);
-
-    await sleep(30);
-    const staleQuery = client.getQueryCache().find({ queryKey: key });
-    expect(staleQuery).toBeDefined();
-    expect(staleQuery?.isStaleByTime(20)).toBe(true);
-
-    // Waiting past gcTime (45ms from settle) must garbage-collect unmounted entries.
-    await sleep(50);
-    expect(client.getQueryCache().find({ queryKey: key })).toBeUndefined();
-  } finally {
-    client.clear();
-  }
-});
 
 test("bindHostToQueryRuntime bridges WS online status, cold-start HTTP capability, pause flag, and nsh lifecycle", async () => {
   const host = createHost();

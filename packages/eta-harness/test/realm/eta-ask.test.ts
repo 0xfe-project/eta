@@ -125,3 +125,90 @@ export default 1;`,
     ).toBe(true);
   });
 });
+
+describe("eta.ask 并发执行", () => {
+  it("promise.all 并发 3 个 eta.ask 真正并发执行", async () => {
+    const callLog: Array<{ seq: number; time: number; prompt: string }> = [];
+    let seq = 0;
+    let running = 0;
+    let peak = 0;
+    const hooks: Hooks = {
+      ask: async (request: AskRequest): Promise<AskResult> => {
+        const mySeq = seq++;
+        callLog.push({
+          seq: mySeq,
+          time: Date.now(),
+          prompt: request.prompt,
+        });
+        running += 1;
+        peak = Math.max(peak, running);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        running -= 1;
+        return {
+          text: `Answer ${mySeq}: ${request.prompt}`,
+          effects: [],
+          stack: request.parentStack ?? ["main"],
+          status: "completed",
+        };
+      },
+    };
+
+    const agent = new Agent({ root, hooks });
+    const result = await agent.run(
+      `import eta from "eta";
+const results = await Promise.all([
+  eta.ask("A"),
+  eta.ask("B"),
+  eta.ask("C")
+]);
+export default results;`,
+      { identifier: join(root, "concurrent3.js") },
+    );
+
+    expect(callLog.length).toBe(3);
+    expect(peak).toBe(3);
+    expect(result.value).toHaveLength(3);
+  });
+
+  it("并发超过 5 个时排队等待", async () => {
+    const runningCount: number[] = [];
+    let currentRunning = 0;
+    const hooks: Hooks = {
+      ask: async (request: AskRequest): Promise<AskResult> => {
+        currentRunning++;
+        runningCount.push(currentRunning);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        currentRunning--;
+        return {
+          text: `Answer: ${request.prompt}`,
+          effects: [],
+          stack: request.parentStack ?? ["main"],
+          status: "completed",
+        };
+      },
+    };
+
+    const agent = new Agent({ root, hooks });
+    const result = await agent.run(
+      `import eta from "eta";
+const results = await Promise.all([
+  eta.ask("1"),
+  eta.ask("2"),
+  eta.ask("3"),
+  eta.ask("4"),
+  eta.ask("5"),
+  eta.ask("6"),
+  eta.ask("7"),
+  eta.ask("8"),
+  eta.ask("9"),
+  eta.ask("10")
+]);
+export default results.length;`,
+      { identifier: join(root, "concurrent10.js") },
+    );
+
+    expect(Math.max(...runningCount)).toBe(5);
+    expect(runningCount).toHaveLength(10);
+    expect(result.value).toBe(10);
+  });
+});

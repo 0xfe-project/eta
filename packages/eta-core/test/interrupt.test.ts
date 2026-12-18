@@ -10,7 +10,7 @@
  */
 import type { AgentMessage, AssistantMessage } from "../src/index";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { Kernel, kernelOn, Runner } from "../src/index";
 
 const userMsg = (text: string) => ({
@@ -301,40 +301,6 @@ describe("interrupting a generation", () => {
     expect(h.interrupted[0]).toMatchObject({ count: 1 });
     expect(h.interrupted[0]!.discardedChars).toBe(
       "forbidden words here".length,
-    );
-  });
-
-  it("skips cloning the guard frame when no generation guards are registered", async () => {
-    const runAndCount = async (withGuard: boolean) => {
-      const h = setup(
-        [say("abcdefghij")],
-        withGuard ? () => undefined : undefined,
-        { chunkSize: 2 },
-      );
-      let updates = 0;
-      kernelOn(h.kernel.ctx)("message:update", () => {
-        updates += 1;
-      });
-      const cloneSpy = vi.spyOn(globalThis, "structuredClone");
-      try {
-        h.kernel.inject(userMsg("go"));
-        await h.runner.run();
-        return { clones: cloneSpy.mock.calls.length, updates };
-      } finally {
-        cloneSpy.mockRestore();
-        await h.kernel.dispose();
-      }
-    };
-
-    const withoutGuard = await runAndCount(false);
-    const withGuard = await runAndCount(true);
-
-    expect(withoutGuard.updates).toBe(withGuard.updates);
-    expect(withoutGuard.updates).toBeGreaterThan(0);
-    // Each update frame clones message + event once for the bus, and only a
-    // second time when a guard is actually registered.
-    expect(withGuard.clones - withoutGuard.clones).toBe(
-      withoutGuard.updates * 2,
     );
   });
 

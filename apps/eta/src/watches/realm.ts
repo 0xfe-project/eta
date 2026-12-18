@@ -40,7 +40,7 @@ export const WATCH_REALM_ASYNC_TIMEOUT_MS = 15_000;
 /** Maximum read-only adapter calls allowed in one tick. */
 export const WATCH_REALM_MAX_CALLS = 5;
 /** Maximum UTF-8 bytes for persisted `vars` (16 KiB). */
-export const WATCH_REALM_VARS_CAP = WATCH_CHECKPOINT_CAP;
+const WATCH_REALM_VARS_CAP = WATCH_CHECKPOINT_CAP;
 
 /** Allowed module specifiers inside watch scripts. */
 const WATCH_SCRIPT_ALLOWED_IMPORTS = ["eta:watch"] as const;

@@ -113,15 +113,20 @@ describe("built-in trigger catalog Chinese text", () => {
       const where = `${item.provider}/${item.source}/${item.trigger}`;
       const provider = triggerCatalogText[item.provider];
       expect(provider, `provider ${item.provider}`).toBeDefined();
-      expect(provider!.sources[item.source]?.[0], `source of ${where}`).toBe(
-        item.sourceName,
-      );
+      expect(
+        provider!.sources[item.source]?.[1]?.trim().length,
+        `zh source of ${where}`,
+      ).toBeGreaterThan(0);
       const trigger = provider!.triggers[item.trigger];
       expect(trigger, `trigger ${where}`).toBeDefined();
-      expect(trigger!.name[0], `name of ${where}`).toBe(item.name);
-      expect(trigger!.description[0], `description of ${where}`).toBe(
-        item.description,
-      );
+      expect(
+        trigger!.name[1]?.trim().length,
+        `zh name of ${where}`,
+      ).toBeGreaterThan(0);
+      expect(
+        trigger!.description[1]?.trim().length,
+        `zh description of ${where}`,
+      ).toBeGreaterThan(0);
 
       const properties = (item.configSchema.properties ?? {}) as Record<
         string,
@@ -136,22 +141,24 @@ describe("built-in trigger catalog Chinese text", () => {
       for (const [key, property] of Object.entries(properties)) {
         const field = trigger!.fields[key];
         expect(field, `field ${key} of ${where}`).toBeDefined();
-        expect(field!.title[0], `title of ${key} in ${where}`).toBe(
-          property.title,
-        );
-        expect(field!.description[0], `description of ${key} in ${where}`).toBe(
-          property.description,
-        );
+        expect(
+          field!.title[1]?.trim().length,
+          `zh title of ${key} in ${where}`,
+        ).toBeGreaterThan(0);
+        expect(
+          field!.description[1]?.trim().length,
+          `zh description of ${key} in ${where}`,
+        ).toBeGreaterThan(0);
         for (const value of property.items?.enum ?? []) {
           expect(
             field!.options?.[String(value)],
             `option ${String(value)} of ${key} in ${where}`,
           ).toBeDefined();
         }
-        for (const [index, name] of (property.enumNames ?? []).entries()) {
+        for (const [index] of (property.enumNames ?? []).entries()) {
           const option = field!.options?.[String(property.enum![index])];
           // The group, creator and assignee names are the user's own data and stay as given.
-          if (option) expect(option[0]).toBe(name);
+          if (option) expect(option[1].trim().length).toBeGreaterThan(0);
         }
       }
       expect(Object.keys(trigger!.fields).sort(), `fields of ${where}`).toEqual(

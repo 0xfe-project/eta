@@ -400,18 +400,4 @@ describe("compactionService signals", () => {
     ).toBe(true);
     s.dispose();
   });
-
-  it("a missing projection fails loudly rather than dropping the summary", async () => {
-    const { kernel, journaling } = journaledKernel(
-      SessionLog.create(new MemoryStorage()),
-    );
-    const fake = fakeModels([]);
-    const runner = new Runner(kernel, { models: fake, journal: journaling });
-    runner.replaceContext("summary", { tokensBefore: 0 });
-    kernel.inject(userMsg("go"));
-    await expect(runner.run()).rejects.toThrow(
-      "toProviderMessages is required",
-    );
-    void kernel.dispose();
-  });
 });

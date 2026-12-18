@@ -126,7 +126,7 @@ const EXTENSIONS = [lineEnds, MENTION_EXT, FILE_EXT, PASTE_EXT];
 const NEXT_PROSE_LEADING_BUMP = space[2];
 
 /** Relaxed Next UI (Colorful) prose line-height without mutating Legacy `typeScale`. */
-export function nextProseLineHeight(face: TextFace): number {
+function nextProseLineHeight(face: TextFace): number {
   return face.prose + NEXT_PROSE_LEADING_BUMP;
 }
 

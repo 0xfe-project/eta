@@ -11,7 +11,12 @@ import { Database } from "bun:sqlite";
 import { describe, expect, it } from "vitest";
 import { AgentStore } from "../src/agents/store";
 import { resolveNamed } from "../src/conversations/routing";
-import { databasePath } from "../src/db";
+import {
+  applyMigrations,
+  databasePath,
+  loadMigrations,
+  openDatabase,
+} from "../src/db";
 import { resolveAssignee } from "../src/tasks/assignee";
 import { tempDir, testHost } from "./support/host";
 
@@ -22,10 +27,9 @@ describe("the first start of Captain", () => {
   it("leaves no agent row, project or directory behind when making it fails, and works next time", async () => {
     const dataDir = await tempDir();
     // The schema, without Captain.
-    const plain = await testHost({ dataDir, captain: false });
-    await plain.close();
+    const db = openDatabase(databasePath(dataDir));
+    applyMigrations(db, loadMigrations());
     // Writing the base prompt — the last row of Captain's creation — fails.
-    const db = new Database(databasePath(dataDir));
     db.run(`CREATE TRIGGER fail_base BEFORE INSERT ON captain_prompt_version
             WHEN NEW.kind = 'base' BEGIN SELECT RAISE(ABORT, 'disk on fire'); END`);
     db.close();
@@ -58,15 +62,15 @@ describe("the first start of Captain", () => {
     ).toBe(1);
   });
 
-  it("is made even when a user agent is already called Captain", async () => {
+  it("is made and reached by @Captain and assignee resolution even when a user agent is already called Captain", async () => {
     const dataDir = await tempDir();
-    const plain = await testHost({ dataDir, captain: false });
-    const db = plain.db;
+    const db = openDatabase(databasePath(dataDir));
+    applyMigrations(db, loadMigrations());
     db.run(
       `INSERT INTO agent (id, name, instructions, persona, runtime, model, created_at, updated_at)
        VALUES ('user-captain', 'captain', '', '', 'eta', 'fake:fake-model', 1, 1)`,
     );
-    await plain.close();
+    db.close();
 
     const host = await testHost({ dataDir, captain: true });
     const identity = host.product.captain.identity()!;
@@ -82,19 +86,8 @@ describe("the first start of Captain", () => {
       { id: "user-captain", role: null },
       { id: identity.agentId, role: "captain" },
     ]);
-  });
 
-  it("is who @Captain and an assignment by name reach, when a user agent is already called Captain", async () => {
-    const dataDir = await tempDir();
-    const plain = await testHost({ dataDir, captain: false });
-    plain.db.run(
-      `INSERT INTO agent (id, name, instructions, persona, runtime, model, created_at, updated_at)
-       VALUES ('user-captain', 'captain', '', '', 'eta', 'fake:fake-model', 1, 1)`,
-    );
-    await plain.close();
-
-    const host = await testHost({ dataDir, captain: true });
-    const captain = host.product.captain.identity()!.agentId;
+    const captain = identity.agentId;
     const agents = new AgentStore(host.db);
     // The user agent first, as in a group it joined first: the one a first match used to take.
     const members = agents

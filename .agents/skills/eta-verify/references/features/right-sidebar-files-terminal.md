@@ -15,7 +15,7 @@ Open a project conversation and pick Files or Terminal in the right sidebar. Exp
 ## How to verify
 
 ```sh
-bun run --cwd apps/client test test/next-right-sidebar-files.test.tsx
+bun run --cwd apps/client test test/next-chat.test.tsx
 bun run --cwd apps/client test test/next-terminal-tab.test.tsx
 ```
 

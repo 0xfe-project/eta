@@ -44,16 +44,6 @@ async function skill(
   );
 }
 
-async function git(cwd: string, ...args: string[]): Promise<void> {
-  const child = Bun.spawn(["git", ...args], {
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-    env: process.env,
-  });
-  await child.exited;
-}
-
 describe("where skills live", () => {
   it("walks up from the working directory, closest first, and adds the user's own", async () => {
     const root = await scratch();
@@ -76,7 +66,7 @@ describe("where skills live", () => {
     const repo = join(root, "repo");
     const inner = join(repo, "packages", "inner");
     await mkdir(inner, { recursive: true });
-    await git(repo, "init", "-q");
+    await mkdir(join(repo, ".git"), { recursive: true });
     // A submodule is named by its path in `.gitmodules`; the checkout itself need not exist for
     // discovery to know where its skills would live.
     await writeFile(
