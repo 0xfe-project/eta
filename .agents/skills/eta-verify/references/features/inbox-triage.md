@@ -7,8 +7,8 @@ Unified pending-items queue (`NextInboxPage` + `NextInboxPreview`) for resolving
 - `six-variants`: unified triage across `question`, `review` task, `blocked` task, `task_draft`, `captain` proposal, and `routine` report/failure.
 - `filter-and-keys`: calm `312px` `role="listbox"` rail with short filter segments + `SegOption.meta` tabular counts (`All · Ask · Tasks · System` / `全部 · 提问 · 任务 · 提案`), sibling `24×24px` `↗` row trigger, `j`/`k` and `Up`/`Down` selection, `o` to open deliverable PR, `1–9` option keys, `Cmd/Ctrl+Enter` primary resolution, and `Enter` to open the source target.
 - `structured-pr-deliverables`: `InboxDeliverablesStrip` (`next-inbox-deliverables`) fed by `BoardTaskDetail.pullRequests` (`workspace.branch` / `github_pr` watch probe + `finish_task` summary fallback) with state glyph, `#number` / `repo#number`, title, `head → base`, `+add −del`, expandable CI checks drawer, compact `#number ✓` badge on `InboxListRow`, inline `20px` `#number` chips in `NextMarkdown`, and collapsed `Referenced` caption for historical/superseded PRs.
-- `pinned-triage-dock`: flush `44px` preview header with `< 1/N >` queue stepper and secondary `Open` action, plus a pinned bottom Triage Dock (`next-inbox-triage-dock`) holding one primary CTA per variant.
-- `inline-resolution`: `inbox.answer`, approve/reject Captain proposal, confirm/discard task draft, review/return task, mark routine seen, and batch mark-routines-read button.
+- `pinned-triage-dock`: flush `44px` preview header with `< 1/N >` queue stepper and secondary `Open` action, plus a pinned bottom Triage Dock (`next-inbox-triage-dock`) holding one primary CTA per variant. For `review` and `blocked` tasks, the dock intentionally offers only safe actions (`Mark Done`, `Open task`, and `Rerun` with confirmation) with no inline send-back/rework input box.
+- `inline-resolution`: `inbox.answer`, approve/reject Captain proposal, confirm/discard task draft, mark task done, and mark routine seen (plus batch mark-routines-read button).
 - `per-item-isolation`: independent preview loading and error/retry states per item.
 
 ## How to get to it (user POV)

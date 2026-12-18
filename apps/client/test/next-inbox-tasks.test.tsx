@@ -29,14 +29,21 @@ test("NextInboxPage previews all 5 variants, supports full actions, and jumps to
   await app.press("id:next-inbox-submit-answer");
   await app.waitFor("id:next-inbox-review-controls");
 
-  // Variant 2: In Review task shows executor summary, PR #1398 chip, and clickable artifact
+  // Variant 2: In Review task shows executor summary, PR #1398 chip, clickable artifact, and safe dock (no inline rework input)
   await app.waitFor("id:next-inbox-task-summary");
   await app.waitFor("id:next-inbox-pr-1398");
   await app.waitFor("id:next-inbox-artifact-art-1");
+  expect(app.shows("id:next-inbox-mark-done")).toBe(true);
+  expect(app.shows("id:next-inbox-review-open-task")).toBe(true);
+  expect(app.shows("id:next-inbox-review-input")).toBe(false);
+  expect(app.shows("id:next-inbox-send-back")).toBe(false);
 
-  // Variant 3: Blocked task opens rerun confirmation modal
+  // Variant 3: Blocked task opens rerun confirmation modal and omits inline wake/rework input
   await app.press("id:next-inbox-row-t:task-814");
   await app.waitFor("id:next-inbox-blocked-controls");
+  expect(app.shows("id:next-inbox-blocked-open-task")).toBe(true);
+  expect(app.shows("id:next-inbox-blocked-input")).toBe(false);
+  expect(app.shows("id:next-inbox-blocked-reply")).toBe(false);
   await app.press("id:next-inbox-rerun");
   await app.waitFor("id:next-inbox-rerun-confirm-modal");
   await app.press("id:next-inbox-rerun-confirm-submit");

@@ -1401,28 +1401,6 @@ export function NextInboxPreview(props: {
     }
   }
 
-  async function sendTaskComment() {
-    if (
-      (props.item.variant !== "review" && props.item.variant !== "blocked") ||
-      busy()
-    ) {
-      return;
-    }
-    const content = replyText().trim();
-    if (!content) return;
-    const taskId = props.item.task.id;
-    busyAction.set("comment");
-    const res = await host.action(() =>
-      host.call("tasks", "comment", {
-        taskId,
-        body: content,
-        clientId: crypto.randomUUID(),
-      }),
-    );
-    if (res !== undefined) replyText.set("");
-    busyAction.set("");
-  }
-
   async function requestRerunBlockedTask() {
     if (props.item.variant !== "blocked" || busy()) return;
     const task = props.item.task;
@@ -1508,12 +1486,9 @@ export function NextInboxPreview(props: {
         return;
       case "review":
         if (!taskReady()) return;
-        if (replyText().trim()) await sendTaskComment();
-        else await requestMarkTaskDone();
+        await requestMarkTaskDone();
         return;
       case "blocked":
-        if (!taskReady()) return;
-        if (replyText().trim()) await sendTaskComment();
         return;
       case "draft":
         await confirmDraft();
@@ -1571,11 +1546,9 @@ export function NextInboxPreview(props: {
       case "proposal":
         return uiText("pendingKeysProposal", { send: sendShortcut });
       case "review":
-        return uiText("pendingKeysTask", { send: sendShortcut });
+        return `${uiText("pendingKeysBlocked")} · ${sendShortcut} ${text("nextInboxMarkDone")}`;
       case "blocked":
-        return isTaskWaitingOnCancelled(props.item.task)
-          ? uiText("pendingKeysBlocked")
-          : uiText("pendingKeysReply", { send: sendShortcut });
+        return uiText("pendingKeysBlocked");
       case "draft":
         return uiText("pendingKeysProposal", { send: sendShortcut });
       case "routine":
@@ -2275,7 +2248,7 @@ export function NextInboxPreview(props: {
               </View>
             </If>
 
-            {/* Review task dock */}
+            {/* Review task dock: safe actions only (no inline rework/send-back input) */}
             <If when={props.item.variant === "review"}>
               <View style={{ ...row, gap: space[8] }}>
                 <View
@@ -2312,70 +2285,73 @@ export function NextInboxPreview(props: {
                   </NextText>
                 </View>
 
-                <Input
-                  testID="next-inbox-review-input"
-                  accessibilityLabel={text("nextSendBackPlaceholder")}
-                  value={replyText()}
-                  onChange={({ value }) => replyText.set(value)}
-                  submitBehavior="submit"
-                  onSubmit={() => void sendTaskComment()}
-                  placeholder={text("nextSendBackPlaceholder")}
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    height: control.md,
-                    paddingHorizontal: space[8],
-                    borderRadius: radius.md,
-                    backgroundColor: c().surface,
-                    borderWidth: border.hair,
-                    borderColor: c().border,
-                    fontFamily: fontFamily(fonts().interface, nextSansFont),
-                    fontSize: replyFontSize,
-                    color: c().ink,
-                    placeholderColor: c().faint,
-                  }}
-                />
-
-                <If when={replyText().trim().length > 0}>
-                  <View
-                    testID="next-inbox-send-back"
-                    role="button"
-                    focusable
-                    accessibilityState={{
-                      disabled: busy(),
-                      busy: busyAction() === "comment",
-                    }}
-                    onPress={() => void sendTaskComment()}
-                    hoverStyle={
-                      busy()
-                        ? undefined
-                        : { backgroundColor: nextElevation(c()).cardHover }
+                <View
+                  testID="next-inbox-review-open-task"
+                  role="button"
+                  focusable
+                  onPress={() => {
+                    if (props.item.variant === "review") {
+                      props.onOpenTaskPage(props.item.task.id);
                     }
-                    focusVisibleStyle={focusRing(c())}
-                    style={{
-                      ...row,
-                      height: control.md,
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.md,
-                      ...nextElevation(c()).cardStyle,
-                      opacity: busy() ? opacity.disabled : 1,
-                      cursor: busy() ? "default" : "pointer",
-                    }}
-                  >
-                    <NextText variant="small" weight={weight.medium}>
-                      {text("nextSendBack")}
-                    </NextText>
-                  </View>
-                </If>
+                  }}
+                  hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    height: control.md,
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.md,
+                    ...nextElevation(c()).cardStyle,
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText variant="small" tone="ink" weight={weight.medium}>
+                    {uiText("pendingOpenTask")}
+                  </NextText>
+                  <KubaiIcon name="external" sm tone="mutedInk" />
+                </View>
               </View>
             </If>
 
-            {/* Blocked task dock */}
+            {/* Blocked task dock: safe actions only (no inline wake/rework input) */}
             <If when={props.item.variant === "blocked"}>
               <If
                 when={waitsOnCancelled()}
                 else={
                   <View style={{ ...row, gap: space[8] }}>
+                    <View
+                      testID="next-inbox-blocked-open-task"
+                      role="button"
+                      focusable
+                      onPress={() => {
+                        if (props.item.variant === "blocked") {
+                          props.onOpenTaskPage(props.item.task.id);
+                        }
+                      }}
+                      hoverStyle={{ opacity: opacity.hover }}
+                      focusVisibleStyle={focusRing(c())}
+                      style={{
+                        ...row,
+                        gap: space[4],
+                        height: control.md,
+                        paddingHorizontal: space[12],
+                        borderRadius: radius.md,
+                        backgroundColor: c().button,
+                        boxShadow: [...shadowSet().primary],
+                        cursor: "pointer",
+                      }}
+                    >
+                      <NextText
+                        variant="small"
+                        tone="buttonInk"
+                        weight={weight.strong}
+                      >
+                        {uiText("pendingOpenTask")}
+                      </NextText>
+                      <KubaiIcon name="external" sm tone="buttonInk" />
+                    </View>
+
                     <View
                       testID="next-inbox-rerun"
                       role="button"
@@ -2407,65 +2383,6 @@ export function NextInboxPreview(props: {
                         {text("nextInboxRerun")}
                       </NextText>
                     </View>
-
-                    <Input
-                      testID="next-inbox-blocked-input"
-                      accessibilityLabel={text("nextWakeExecutorPlaceholder")}
-                      value={replyText()}
-                      onChange={({ value }) => replyText.set(value)}
-                      submitBehavior="submit"
-                      onSubmit={() => void sendTaskComment()}
-                      placeholder={text("nextWakeExecutorPlaceholder")}
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        height: control.md,
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.md,
-                        backgroundColor: c().surface,
-                        borderWidth: border.hair,
-                        borderColor: c().border,
-                        fontFamily: fontFamily(fonts().interface, nextSansFont),
-                        fontSize: replyFontSize,
-                        color: c().ink,
-                        placeholderColor: c().faint,
-                      }}
-                    />
-
-                    <If when={replyText().trim().length > 0}>
-                      <View
-                        testID="next-inbox-blocked-reply"
-                        role="button"
-                        focusable
-                        accessibilityState={{
-                          disabled: busy(),
-                          busy: busyAction() === "comment",
-                        }}
-                        onPress={() => void sendTaskComment()}
-                        hoverStyle={
-                          busy() ? undefined : { opacity: opacity.hover }
-                        }
-                        focusVisibleStyle={focusRing(c())}
-                        style={{
-                          ...row,
-                          height: control.md,
-                          paddingHorizontal: space[12],
-                          borderRadius: radius.md,
-                          backgroundColor: c().button,
-                          boxShadow: [...shadowSet().primary],
-                          opacity: busy() ? opacity.disabled : 1,
-                          cursor: busy() ? "default" : "pointer",
-                        }}
-                      >
-                        <NextText
-                          variant="small"
-                          tone="buttonInk"
-                          weight={weight.strong}
-                        >
-                          {text("nextInboxWakeReply")}
-                        </NextText>
-                      </View>
-                    </If>
                   </View>
                 }
               >
