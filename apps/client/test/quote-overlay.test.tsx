@@ -131,6 +131,34 @@ test("UI: dragging off Quote dismisses the orphaned button without quoting", asy
   expect(app.shows("text:count:0")).toBe(true);
 });
 
+test("UI: a selection cleared before pressStart still quotes from the mounted button", async () => {
+  const app = await open(fixture, {
+    platform: "macos",
+    width: 900,
+    height: 700,
+    locale: "en-US",
+  });
+
+  await app.press("label:Select reply");
+  await app.waitFor("label:Quote");
+  // The next pointer-down empties the selection before pressStart. Arming
+  // itself does not clear, so the button is still mounted.
+  await app.press("label:Desktop order");
+  expect(app.shows("label:Quote")).toBe(true);
+  await app.press("id:outside-area");
+  await app.waitUntil(() => !app.shows("label:Quote"));
+  expect(app.shows("text:count:0")).toBe(true);
+
+  await app.press("label:Select reply");
+  await app.waitFor("label:Quote");
+  await app.press("label:Desktop order");
+  expect(app.shows("label:Quote")).toBe(true);
+  await app.press("label:Quote");
+  await app.waitFor("text:quoted:Quoted reply line");
+  expect(app.shows("text:count:1")).toBe(true);
+  expect(app.shows("text:phase:button-up")).toBe(true);
+});
+
 test("UI: scrolling the list and clicking outside dismiss the Quote overlay", async () => {
   const app = await open(fixture, {
     platform: "macos",
