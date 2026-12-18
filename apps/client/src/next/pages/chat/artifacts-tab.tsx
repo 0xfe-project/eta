@@ -503,10 +503,10 @@ export function NextArtifactsTab(props: {
         }
       >
         <View style={{ gap: space[1] }}>
-          <Each of={view().rows} key={(row) => row.artifact.id}>
-            {(row) => (
+          <Each of={view().rows} key={(entry) => entry.artifact.id}>
+            {(entry) => (
               <View style={{ gap: space[1] }}>
-                <If when={row().heading}>
+                <If when={entry().heading}>
                   <View
                     style={{
                       paddingTop: space[8],
@@ -519,13 +519,13 @@ export function NextArtifactsTab(props: {
                       tone="muted"
                       weight={weight.medium}
                     >
-                      {row().group ? dayGroupLabel(row().group!) : ""}
+                      {entry().group ? dayGroupLabel(entry().group!) : ""}
                     </NextText>
                   </View>
                 </If>
 
                 {(() => {
-                  const art = () => row().artifact;
+                  const art = () => entry().artifact;
                   const latestVer = () => art().versions[0]?.number;
                   const pub = () =>
                     art().publisherAgentId
@@ -587,6 +587,7 @@ export function NextArtifactsTab(props: {
                         </NextText>
                         <If when={latestVer() !== undefined}>
                           <View
+                            testID={`next-artifact-version-${art().id}`}
                             style={{
                               paddingHorizontal: space[4],
                               paddingVertical: space[1],
@@ -607,6 +608,7 @@ export function NextArtifactsTab(props: {
                       </View>
 
                       <View
+                        testID={`next-artifact-meta-${art().id}`}
                         style={{
                           ...row,
                           gap: space[4],
@@ -620,6 +622,7 @@ export function NextArtifactsTab(props: {
                         </NextText>
                         <If when={tNum() && art().taskId}>
                           <View
+                            testID={`next-artifact-task-${art().id}`}
                             role="button"
                             onPress={() => props.onOpenTask(art().taskId!)}
                             style={{ cursor: "pointer" }}
