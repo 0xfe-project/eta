@@ -103,3 +103,35 @@ test("Next palette: New task carries the query as its title (#58 row 7)", async 
   await app.press("id:next-create-submit");
   await app.waitFor("text:created:zzquery");
 });
+
+test("Next palette: Escape removes the panel before the clock moves", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "zh-CN",
+    clock: {},
+  });
+  await app.waitFor("id:next-chat-page");
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:next-search-palette");
+  app.clock!.pause();
+
+  await app.keyboard.press("escape");
+  expect(app.shows("id:next-search-palette")).toBe(false);
+});
+
+test("Next palette: pressing ⌘K again removes the panel before the clock moves", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "zh-CN",
+    clock: {},
+  });
+  await app.waitFor("id:next-chat-page");
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:next-search-palette");
+  app.clock!.pause();
+
+  await app.keyboard.press("mod+k");
+  expect(app.shows("id:next-search-palette")).toBe(false);
+});
