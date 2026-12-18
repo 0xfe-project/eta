@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 const fixture = "./fixtures/next-automations.tsx";
 
-test("AutomationsPage renders single-column duty roster, attention cards with unified 打开, and collapsed paused section", async () => {
+test("AutomationsPage renders Rules | Runs tabs, Needs you card, calm hairline rows, and collapsed Paused disclosure", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 800,
@@ -10,9 +10,9 @@ test("AutomationsPage renders single-column duty roster, attention cards with un
   });
 
   expect(app.texts()).toContain("自动化");
-  expect(app.texts()).toContain("需要关注");
-  expect(app.texts()).toContain("值班中");
-  expect(app.texts()).toContain("已暂停");
+  expect(app.texts()).toContain("规则");
+  expect(app.texts()).toContain("运行记录");
+  expect(app.texts()).toContain("需要你");
   expect(app.texts()).toContain("打开");
   expect(app.texts()).toContain("每日 PR 与 CI 巡检");
   expect(app.texts()).toContain("每夜依赖安全审计");
@@ -22,9 +22,25 @@ test("AutomationsPage renders single-column duty roster, attention cards with un
   await app.press("id:next-auto-paused-toggle");
   await app.waitFor("text:周报汇总草稿");
   expect(app.texts()).toContain("周报汇总草稿");
+
+  // Switch to cross-routine Runs activity feed
+  await app.press("role:tab[运行记录]");
+  await app.waitFor("id:next-auto-runs-view");
+  expect(app.texts()).toContain("全部");
+  expect(app.texts()).toContain("失败");
+  expect(app.texts()).toContain("运行中");
+  expect(app.texts()).toContain("已跳过");
+
+  // Filter Runs to Failed only
+  await app.press("id:next-auto-runs-filter-failed");
+  await app.waitFor("id:next-auto-runs-view");
+
+  // Switch back to Rules
+  await app.press("role:tab[规则]");
+  await app.waitFor("id:next-auto-rules-view");
 });
 
-test("Report Reader Modal renders full Markdown via NextMarkdown, supports feedback submission, and supports retry on failure", async () => {
+test("In-page Report view shows vertical Recent runs rail, inline collapsible Brief vN, feedback composer, and retry", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 800,
@@ -32,67 +48,87 @@ test("Report Reader Modal renders full Markdown via NextMarkdown, supports feedb
   });
 
   await app.press("id:next-auto-attn-open-r1");
-  await app.waitFor("id:next-auto-report-modal");
+  await app.waitFor("id:next-auto-report-view");
   expect(app.texts()).toContain("全部 6 条 PR CI 绿，1 条待审");
   expect(app.texts()).toContain("巡检结论");
   expect(app.texts()).toContain("执行成功");
 
-  // Submit report correction/feedback via the report reader modal
+  // Vertical Recent runs rail
+  await app.waitFor("id:next-auto-runs-rail");
+
+  // Inline collapsible Brief vN (no nested modal!)
+  await app.waitFor("id:next-auto-brief-header");
+  expect(app.texts()).toContain("要求 v1");
+  await app.press("id:next-auto-brief-read-btn");
+  await app.waitFor("id:next-auto-brief-body");
+  await app.press("id:next-auto-brief-read-btn");
+  await app.waitFor("id:next-auto-brief-body", { state: "gone" });
+
+  // Submit feedback to revise brief
   await app.waitFor("id:next-auto-feedback-form");
   await app.type("id:next-auto-feedback-input", "补充展示 PR 链接与负责人");
   await app.press("id:next-auto-feedback-send");
   await app.waitFor("text:补充展示 PR 链接与负责人");
   expect(app.texts()).toContain("补充展示 PR 链接与负责人");
 
-  // Close modal
-  await app.press("label:Close");
+  // Return via breadcrumb
+  await app.press("id:next-auto-breadcrumb-back");
+  await app.waitFor("id:next-auto-rules-view");
 
-  // Open failed routine report and verify Retry button is available
+  // Open failed routine report and verify Retry button works
   await app.press("id:next-auto-attn-open-r2");
   await app.waitFor("id:next-auto-report-retry-btn");
   await app.press("id:next-auto-report-retry-btn");
   await app.waitFor("text:手动触发完成，无新增异常");
-  await app.press("label:Close");
+
+  // Pause from the single Active toggle in document header
+  await app.press("id:next-auto-doc-toggle");
+  await app.press("id:next-auto-breadcrumb-back");
+  await app.waitFor("id:next-auto-rules-view");
+  await app.waitFor("text:2 运行中");
 });
 
-test("Rule Create/Edit Modal creates, edits, toggles, deletes, and configures event triggers", async () => {
+test("In-page Configuration and + New use Capy sentence-chip Triggers and Prompt | ESM Script Instructions composer", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 800,
     locale: "zh-CN",
   });
 
-  // Toggle r2 to paused (r1, r2, r5 are on duty; r2 leaves)
-  await app.press("id:next-auto-toggle-r2");
-  await app.waitFor("text:2 运行中");
-
-  // Open Rule Create Modal
+  // Open + New in-page composer
   await app.press("id:next-auto-new-btn");
-  await app.waitFor("id:next-auto-editor-modal");
-  expect(app.texts()).toContain("新建自动化");
-  expect(app.texts()).toContain("定时");
-  expect(app.texts()).toContain("事件触发");
-  expect(app.texts()).toContain("定时 + 事件");
+  await app.waitFor("id:next-auto-config-view");
+  await app.waitFor("id:next-auto-triggers-card");
+  await app.waitFor("id:next-auto-instructions-card");
+  await app.waitFor("id:next-auto-trigger-row-schedule");
 
+  // Switch between Prompt and ESM Script modes to verify 3-gate strip
+  await app.press("id:next-auto-mode-script");
+  await app.waitFor("id:next-auto-verify-strip");
+  expect(app.texts()).toContain("AST 白名单: —");
+  expect(app.texts()).toContain("TLA+/TLC: —");
+  expect(app.texts()).toContain("只读预检: —");
+
+  // Switch back to Prompt and create a rule
+  await app.press("id:next-auto-mode-prompt");
+  await app.waitFor("id:next-auto-brief-input");
   await app.type("id:next-auto-name-input", "发版前冒烟检查");
   await app.type("id:next-auto-brief-input", "检查 typecheck 与核心测试");
   await app.press("id:next-auto-save-btn");
+  await app.waitFor("id:next-auto-rules-view");
   await app.waitFor("text:发版前冒烟检查");
-  expect(app.texts()).toContain("发版前冒烟检查");
 
-  // Open Rule Edit Modal for r1 and verify edit title + delete confirmation flow
+  // Open r1 Configuration and verify two-step delete
   await app.press("id:next-auto-settings-r1");
-  await app.waitFor("id:next-auto-editor-modal");
-  expect(app.texts()).toContain("自动化设置");
-  expect(app.texts()).toContain("删除自动化");
+  await app.waitFor("id:next-auto-config-view");
+  await app.waitFor("id:next-auto-delete-btn");
   await app.press("id:next-auto-delete-btn");
   await app.waitFor("text:确认删除");
   await app.press("id:next-auto-delete-btn");
-  // r5 (event trigger) stays on duty next to the created rule; r1 left with the delete
-  await app.waitFor("text:2 运行中");
+  await app.waitFor("id:next-auto-rules-view");
 });
 
-test("Webhook routine editor manages secret reveal, custom secret, and credential rotation", async () => {
+test("Webhook routine Configuration manages secret reveal, custom secret, and rotation inline", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 800,
@@ -107,105 +143,57 @@ test("Webhook routine editor manages secret reveal, custom secret, and credentia
   expect(app.texts()).toContain(
     "http://example.invalid/hooks/wh_tok_initial_4",
   );
-  // Secret starts masked until toggled
   expect(app.texts()).not.toContain("whsec_initial_4444");
   await app.press("id:next-auto-webhook-toggle-secret");
   await app.waitFor("text:whsec_initial_4444");
 
-  // Save a custom secret
   await app.type("id:next-auto-webhook-custom-secret", "whsec_custom_1234");
   await app.press("id:next-auto-webhook-save-secret");
   await app.waitFor("text:whsec_custom_1234");
 
-  // Rotate webhook URL + secret with inline confirm
   await app.press("id:next-auto-webhook-rotate-btn");
   await app.waitFor("id:next-auto-webhook-rotate-confirm");
   await app.press("id:next-auto-webhook-rotate-confirm");
   await app.waitFor("text:http://example.invalid/hooks/wh_tok_rotated_4");
-  // Secret re-masks after rotation until explicitly revealed again
   expect(app.texts()).not.toContain("whsec_rotated_9999");
   await app.press("id:next-auto-webhook-toggle-secret");
   await app.waitFor("text:whsec_rotated_9999");
-  expect(app.texts()).toContain("whsec_rotated_9999");
 });
 
-test("Duty rows show next-run countdown and per-provider trigger observations", async () => {
+test("Rules rows show anomaly notices only on errors and Configuration warns on missing trigger provider key", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 800,
     locale: "zh-CN",
   });
 
-  // Scheduled row shows its next run ("in 6 hours")
   await app.waitFor("id:next-auto-row-r1");
-  expect(app.texts()).toContain("下次 · 6 小时后");
-
-  // A healthy row does not grow a second line for provider counts.
   expect(
     app.texts().some((t) => t.startsWith("正在监听 3 个路径 · 最近事件 ·")),
   ).toBe(false);
 
-  // An abnormal trigger keeps the fallback and the error on the row.
   await app.waitFor("id:next-auto-row-r5");
   await app.waitFor("id:next-auto-notice-r5");
   expect(app.texts()).toContain("已降级：webhook 不可用，已回退轮询");
   expect(app.texts()).toContain("权限被拒绝，无法监听该目录");
 
-  // The check and file counts open with the report, not under the row.
   await app.press("id:next-auto-row-r5");
-  await app.waitFor("id:next-auto-report-modal");
+  await app.waitFor("id:next-auto-report-view");
   await app.waitFor("id:next-auto-observation-r5");
   expect(
     app.texts().some((t) => t.startsWith("正在监听 3 个路径 · 最近事件 ·")),
   ).toBe(true);
-});
 
-test("Report reader toggles the routine and reads the brief in its own dialog", async () => {
-  const app = await open(fixture, {
-    width: 1280,
-    height: 800,
-    locale: "zh-CN",
-  });
+  await app.press("id:next-auto-breadcrumb-back");
+  await app.waitFor("id:next-auto-rules-view");
 
-  await app.press("id:next-auto-attn-open-r1");
-  await app.waitFor("id:next-auto-report-modal");
-
-  // Brief version header with an inline preview and a dedicated reading dialog
-  await app.waitFor("id:next-auto-brief-header");
-  expect(app.texts()).toContain("要求 v1");
-  expect(app.texts()).toContain(
-    "每天早上 9 点检查所有打开的 PR 和 CI 状态，异常时汇报。",
-  );
-  await app.press("id:next-auto-brief-read-btn");
-  await app.waitFor("id:next-auto-brief-modal");
-  expect(app.texts()).toContain("定时任务说明");
-  await app.keyboard.press("Escape");
-  await app.waitFor("id:next-auto-brief-modal", { state: "gone" });
-
-  // Pause from inside the report: the row moves to the paused section
-  await app.press("id:next-auto-report-toggle");
-  await app.waitFor("text:2 运行中");
-  await app.press("label:Close");
-  await app.press("id:next-auto-paused-toggle");
-  await app.waitFor("text:每日 PR 与 CI 巡检");
-  expect(app.texts()).toContain("每日 PR 与 CI 巡检");
-});
-
-test("Rule editor warns about a trigger provider and opens the plugin settings", async () => {
-  const app = await open(fixture, {
-    width: 1280,
-    height: 800,
-    locale: "zh-CN",
-  });
-
+  // Add event trigger in + New and check provider setup warning
   await app.press("id:next-auto-new-btn");
-  await app.waitFor("id:next-auto-editor-modal");
-  // Switch to event triggers: the catalog loads and github is selected by
-  // default, which makes the catalog report that it needs a key
-  await app.press("role:tab[事件触发]");
+  await app.waitFor("id:next-auto-config-view");
+  await app.press("id:next-auto-add-trigger-btn");
+  await app.waitFor("id:next-auto-trigger-row-event");
   await app.waitFor("id:next-auto-provider-warning-github");
   expect(app.texts()).toContain("Github 需要配置 API 密钥");
-  expect(app.texts()).toContain("请前往「设置 → 插件」配置密钥，再回来刷新。");
   await app.press("id:next-auto-provider-open-github");
   await app.waitFor("text:settings");
 });

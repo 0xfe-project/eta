@@ -5,8 +5,7 @@ import type {
   RoutineSummary,
   RunView,
 } from "@eta/client-contracts";
-import type { SegOption } from "../../ui/seg-control";
-import { effect, Scroll, signal, View } from "nsh";
+import { effect, signal, View } from "nsh";
 import { Input } from "nsh/base";
 import { uiText } from "../../../i18n";
 import { useAgentMentions } from "../../../services/agent-mentions";
@@ -30,6 +29,7 @@ import {
 } from "../../../shared/routines/schedule";
 import {
   colors,
+  focusRing,
   fontFamily,
   Fonts,
   nextElevation,
@@ -48,45 +48,30 @@ import {
   weight,
 } from "../../../shared/tokens";
 import {
-  CaptainBloomAvatar,
-  Modal,
+  KubaiIcon,
   NextMarkdown,
   NextSpinner,
   NextStatusBanner,
   NextText,
-  SegControl,
 } from "../../ui";
-import {
-  AutoButton,
-  AutoIconButton,
-  StatusPill,
-  TogglePill,
-} from "./automations-controls";
+import { AutoButton, StatusDot, StatusPill } from "./automations-controls";
 
-// design-value: concept v73 .modal-reading is 880px wide, 80vh tall (max 86vh)
-const readingModalWidth = 880;
-// design-value: the brief dialog reads narrower than the report itself
-const briefModalWidth = 640;
-// design-value: concept v73 .report-doc padding is 18px 22px
-const reportDocPadY = 18;
-const reportDocPadX = 22;
-// design-value: spacious minimum reading height inside the 80vh modal
-const reportDocMinHeight = 360;
+const reportMaxWidth = 960;
+const runsRailWidth = 220;
+const runsRailRowHeight = 36;
+const reportDocMinHeight = 280;
 
-export function ReportReaderModal(props: {
+export function RuleReportView(props: {
   routine: RoutineSummary;
   initialRunId?: string;
   canRetry?: boolean;
   retrying?: boolean;
+  phone?: boolean;
   onRetry?: () => void;
-  /** Whether the connection may pause / resume the routine from here. */
-  canToggle?: boolean;
-  onToggle?: () => void;
-  onEdit?: () => void;
-  onClose: () => void;
 }) {
   const host = useHost();
   const c = colors();
+  const el = () => nextElevation(c());
   const fonts = Fonts();
   const type = textFaces();
   const agentMentions = useAgentMentions();
@@ -97,7 +82,7 @@ export function ReportReaderModal(props: {
   const feedback = signal("");
   const sendingFeedback = signal(false);
   const feedbackError = signal("");
-  const readingBrief = signal(false);
+  const briefExpanded = signal(false);
 
   const liveInfo = () =>
     host.section<RoutineInfo>(target(), "info") ?? props.routine;
@@ -139,22 +124,14 @@ export function ReportReaderModal(props: {
 
   const activeRun = () => runs()[selectedIdx()];
 
-  const runOptions = (): SegOption<number>[] =>
-    runs().map((run, idx) => ({
-      value: idx,
-      label: formatRunStamp(run.startedAt),
-      meta: formatRunDuration(run),
-      dotColor:
-        run.status === "failed"
-          ? c().red
-          : run.status === "running"
-            ? c().blue
-            : runIsOk(run.status)
-              ? c().green
-              : c().strong,
-    }));
-
-  const subtitle = () => `Captain · ${formatRunCount(runs().length)}`;
+  const runDotTone = (run: RunView): "green" | "blue" | "red" | "strong" =>
+    run.status === "failed"
+      ? "red"
+      : run.status === "running"
+        ? "blue"
+        : runIsOk(run.status)
+          ? "green"
+          : "strong";
 
   const markdownBody = () => {
     const run = activeRun();
@@ -203,65 +180,139 @@ export function ReportReaderModal(props: {
     }
   }
 
+  function prefillFixFeedback() {
+    const run = activeRun();
+    if (!run) return;
+    const reason = run.error?.trim() || runHeadline(run);
+    if (!feedback().trim()) {
+      feedback.set(`Fix failure: ${reason}`);
+    }
+  }
+
   return (
-    <Modal
-      testID="next-auto-report-modal"
-      title={props.routine.name}
-      subtitle={subtitle()}
-      subtitleMono
-      width={readingModalWidth}
-      headerLeading={<CaptainBloomAvatar size={avatar.md} />}
-      headerActions={
-        props.onEdit || props.onToggle ? (
-          <View style={{ ...row, gap: space[8], alignItems: "center" }}>
-            <If when={props.onToggle}>
-              <View style={{ ...row, gap: space[4], alignItems: "center" }}>
-                <NextText variant="caption" tone="muted">
-                  {liveInfo().enabled ? uiText("pause") : uiText("resume")}
-                </NextText>
-                <TogglePill
-                  testID="next-auto-report-toggle"
-                  on={liveInfo().enabled}
-                  disabled={!props.canToggle}
-                  label={
-                    liveInfo().enabled ? uiText("pause") : uiText("resume")
-                  }
-                  onToggle={() => props.onToggle?.()}
-                />
-              </View>
-            </If>
-            <If when={props.onEdit}>
-              <View style={{ ...row, gap: space[4] }}>
-                <If when={props.routine.trigger?.provider === "webhook"}>
-                  <AutoButton
-                    testID="next-auto-report-webhook-btn"
-                    label="Webhook"
-                    icon="lock"
-                    variant="secondary"
-                    compact
-                    onPress={() => props.onEdit?.()}
-                  />
-                </If>
-                <AutoIconButton
-                  testID="next-auto-report-settings-btn"
-                  icon="settings"
-                  label={uiText("autoRuleSettings")}
-                  onPress={() => props.onEdit?.()}
-                />
-              </View>
-            </If>
-          </View>
-        ) : undefined
-      }
-      panelStyle={{
-        // design-value: concept v73 .modal-reading height is 80vh
-        height: "80%",
-        // design-value: concept v73 .modal-reading max-height is 86vh
-        maxHeight: "86%",
+    <View
+      testID="next-auto-report-view"
+      style={{
+        width: "100%",
+        maxWidth: reportMaxWidth,
+        gap: space[20],
+        ...(props.phone
+          ? {}
+          : { ...row, alignItems: "flex-start", gap: space[20] }),
       }}
-      onClose={props.onClose}
     >
-      <View style={{ gap: space[16], paddingTop: space[4] }}>
+      {/* Left 220px vertical Recent Runs rail */}
+      <If when={runs().length > 0}>
+        <View
+          testID="next-auto-runs-rail"
+          style={{
+            width: props.phone ? "100%" : runsRailWidth,
+            flexShrink: 0,
+            gap: space[6],
+          }}
+        >
+          <View
+            style={{
+              ...row,
+              justifyContent: "space-between",
+              paddingHorizontal: space[4],
+            }}
+          >
+            <NextText
+              variant="caption"
+              tone="faint"
+              weight={weight.strong}
+              tracking="caps"
+              mono
+            >
+              {uiText("autoRecentRuns")}
+            </NextText>
+            <NextText variant="caption" tone="faint" mono tabular>
+              {formatRunCount(runs().length)}
+            </NextText>
+          </View>
+          <View
+            testID="next-auto-run-selector"
+            role="listbox"
+            accessibilityLabel={uiText("autoRecentRuns")}
+            style={{
+              backgroundColor: el().recessed,
+              borderWidth: border.hair,
+              borderColor: c().border,
+              borderRadius: radius.lg,
+              borderCurve: "continuous",
+              overflow: "hidden",
+            }}
+          >
+            <Each
+              of={runs().map((run, idx) => ({ run, idx }))}
+              key={(entry) => entry.run.id}
+            >
+              {(entry) => {
+                const isSelected = () => entry().idx === selectedIdx();
+                const isFirst = () => entry().idx === 0;
+                const run = () => entry().run;
+                return (
+                  <View
+                    testID={`next-auto-run-rail-item-${run().id}`}
+                    role="option"
+                    accessibilityLabel={formatRunStamp(run().startedAt)}
+                    accessibilityState={{ selected: isSelected() }}
+                    onPress={() => {
+                      selectedRunId.set(run().id);
+                      feedback.set("");
+                      feedbackError.set("");
+                    }}
+                    hoverStyle={
+                      isSelected()
+                        ? undefined
+                        : { backgroundColor: c().selectedSoft }
+                    }
+                    focusVisibleStyle={focusRing(c(), "inset")}
+                    style={{
+                      ...row,
+                      height: runsRailRowHeight,
+                      paddingHorizontal: space[12],
+                      gap: space[8],
+                      backgroundColor: isSelected()
+                        ? c().canvas
+                        : "transparent",
+                      borderTopWidth: isFirst() ? 0 : border.hair,
+                      borderTopColor: c().border,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <StatusDot tone={runDotTone(run())} />
+                    <NextText
+                      variant="caption"
+                      tone={isSelected() ? "ink" : "muted"}
+                      weight={isSelected() ? weight.strong : weight.regular}
+                      mono
+                      tabular
+                      lines={1}
+                      style={{ flex: 1, minWidth: 0 }}
+                    >
+                      {formatRunStamp(run().startedAt)}
+                    </NextText>
+                    <NextText
+                      variant="caption"
+                      tone="faint"
+                      mono
+                      tabular
+                      lines={1}
+                    >
+                      {formatRunDuration(run())}
+                    </NextText>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
+        </View>
+      </If>
+
+      {/* Right reading & feedback column */}
+      <View style={{ flex: 1, minWidth: 0, width: "100%", gap: space[16] }}>
         <If when={props.routine.trigger}>
           {(trigger) => (
             <View testID={`next-auto-observation-${props.routine.id}`}>
@@ -271,77 +322,97 @@ export function ReportReaderModal(props: {
             </View>
           )}
         </If>
+
+        {/* Inline collapsible Brief vN disclosure (zero nested modal) */}
         <If when={currentBrief()}>
           {(brief) => (
             <View
               testID="next-auto-brief-header"
               style={{
-                ...row,
-                gap: space[8],
-                alignItems: "center",
-                paddingVertical: space[4],
-                paddingHorizontal: space[12],
-                borderRadius: radius.lg,
                 backgroundColor: c().canvas,
                 borderWidth: border.hair,
                 borderColor: c().border,
+                borderRadius: radius.lg,
+                borderCurve: "continuous",
+                overflow: "hidden",
               }}
             >
-              <NextText
-                variant="caption"
-                tone="mutedInk"
-                weight={weight.strong}
-                mono
+              <View
+                style={{
+                  ...row,
+                  minHeight: control.md,
+                  gap: space[8],
+                  paddingVertical: space[4],
+                  paddingHorizontal: space[12],
+                }}
               >
-                {uiText("briefV", { value1: brief().version })}
-              </NextText>
-              <NextText
-                variant="caption"
-                tone="muted"
-                lines={1}
-                style={{ flex: 1, minWidth: 0 }}
-              >
-                {brief().text}
-              </NextText>
-              <AutoButton
-                testID="next-auto-brief-read-btn"
-                label={uiText("readBrief")}
-                variant="quiet"
-                compact
-                onPress={() => readingBrief.set(true)}
-              />
+                <KubaiIcon
+                  name={briefExpanded() ? "down" : "right"}
+                  sm
+                  tone="muted"
+                />
+                <NextText
+                  variant="caption"
+                  tone="mutedInk"
+                  weight={weight.strong}
+                  mono
+                >
+                  {uiText("briefV", { value1: brief().version })}
+                </NextText>
+                <NextText
+                  variant="caption"
+                  tone="muted"
+                  lines={1}
+                  style={{ flex: 1, minWidth: 0 }}
+                >
+                  {brief().text}
+                </NextText>
+                <AutoButton
+                  testID="next-auto-brief-read-btn"
+                  label={
+                    briefExpanded()
+                      ? uiText("autoHideBrief")
+                      : uiText("readBrief")
+                  }
+                  variant="quiet"
+                  compact
+                  onPress={() => briefExpanded.set(!briefExpanded())}
+                />
+              </View>
+              <If when={briefExpanded()}>
+                <View
+                  testID="next-auto-brief-body"
+                  style={{
+                    borderTopWidth: border.hair,
+                    borderTopColor: c().border,
+                    backgroundColor: el().recessed,
+                    paddingVertical: space[12],
+                    paddingHorizontal: space[16],
+                  }}
+                >
+                  <NextMarkdown
+                    text={{ text: brief().text, mentions: agentMentions() }}
+                    label={uiText("routineBrief")}
+                  />
+                </View>
+              </If>
             </View>
           )}
         </If>
 
-        <If when={runs().length > 0}>
-          <Scroll horizontal scrollbar={false}>
-            <SegControl
-              testID="next-auto-run-selector"
-              value={selectedIdx()}
-              options={runOptions()}
-              onChange={(idx) => {
-                const chosen = runs()[idx];
-                if (chosen) {
-                  selectedRunId.set(chosen.id);
-                  feedback.set("");
-                  feedbackError.set("");
-                }
-              }}
-            />
-          </Scroll>
-        </If>
-
+        {/* Report document */}
         <If
           when={activeRun()}
           else={
             <View
               style={{
                 minHeight: reportDocMinHeight,
-                paddingVertical: reportDocPadY,
-                paddingHorizontal: reportDocPadX,
+                paddingVertical: space[24],
+                paddingHorizontal: space[20],
                 borderRadius: radius.lg,
-                ...nextElevation(c()).surfaceStyle,
+                borderWidth: border.hair,
+                borderColor: c().border,
+                backgroundColor: c().canvas,
                 alignItems: "center",
                 justifyContent: "center",
               }}
@@ -354,16 +425,21 @@ export function ReportReaderModal(props: {
         >
           {(run) => {
             const badge = () => runStatusBadge(run());
+            const isFailed = () => run().status === "failed";
+            const isSkipped = () => run().status === "skipped";
             return (
               <View
                 testID="next-auto-report-doc"
                 style={{
                   minHeight: reportDocMinHeight,
-                  paddingVertical: reportDocPadY,
-                  paddingHorizontal: reportDocPadX,
+                  paddingVertical: space[20],
+                  paddingHorizontal: space[24],
                   borderRadius: radius.lg,
-                  ...nextElevation(c()).surfaceStyle,
-                  gap: space[12],
+                  borderCurve: "continuous",
+                  borderWidth: border.hair,
+                  borderColor: c().border,
+                  backgroundColor: c().canvas,
+                  gap: space[16],
                 }}
               >
                 <View
@@ -383,10 +459,9 @@ export function ReportReaderModal(props: {
                       {runHeadline(run())}
                     </NextText>
                     <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
-                      <StatusPill
-                        label={runStartedByLabel(run().startedBy)}
-                        tone={run().startedBy === "trigger" ? "blue" : "muted"}
-                      />
+                      <NextText variant="caption" tone="muted" mono tabular>
+                        {`${uiText("autoTriggeredBy", { source: runStartedByLabel(run().startedBy) })} · ${formatRunDuration(run())}`}
+                      </NextText>
                       <If
                         when={
                           run().startedBy === "trigger"
@@ -395,7 +470,7 @@ export function ReportReaderModal(props: {
                         }
                       >
                         {(trigger) => (
-                          <NextText variant="caption" tone="muted" mono>
+                          <NextText variant="caption" tone="faint" mono>
                             {triggerTargetLabel(trigger())}
                           </NextText>
                         )}
@@ -418,23 +493,21 @@ export function ReportReaderModal(props: {
                 <If when={!markdownBody() && errorBody()}>
                   <View
                     style={{
-                      padding: space[12],
+                      padding: space[16],
                       borderRadius: radius.md,
-                      backgroundColor: c().canvas,
+                      backgroundColor: isFailed() ? c().redFill : el().recessed,
                       gap: space[12],
                     }}
                   >
-                    <NextText variant="small" tone="mutedInk" mono>
+                    <NextText
+                      variant="small"
+                      tone={isFailed() ? "red" : "mutedInk"}
+                      mono
+                    >
                       {errorBody()}
                     </NextText>
-                    <If
-                      when={
-                        (run().status === "failed" ||
-                          run().status === "skipped") &&
-                        props.onRetry
-                      }
-                    >
-                      <View style={{ ...row }}>
+                    <If when={(isFailed() || isSkipped()) && props.onRetry}>
+                      <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
                         <AutoButton
                           testID="next-auto-report-retry-btn"
                           label={uiText("retry")}
@@ -444,6 +517,15 @@ export function ReportReaderModal(props: {
                           disabled={!props.canRetry || props.retrying}
                           onPress={() => props.onRetry?.()}
                         />
+                        <If when={isFailed()}>
+                          <AutoButton
+                            testID="next-auto-report-fix-btn"
+                            label={uiText("autoFixWithFeedback")}
+                            variant="quiet"
+                            compact
+                            onPress={prefillFixFeedback}
+                          />
+                        </If>
                       </View>
                     </If>
                   </View>
@@ -461,42 +543,19 @@ export function ReportReaderModal(props: {
           }}
         </If>
 
+        {/* Feedback history + composer */}
         <If when={activeRun() && activeRun()!.status !== "running"}>
-          <View
-            testID="next-auto-feedback-section"
-            style={{
-              ...nextElevation(c()).surfaceStyle,
-              borderRadius: radius.lg,
-              padding: space[16],
-              gap: space[12],
-            }}
-          >
-            <View
-              style={{
-                ...row,
-                justifyContent: "space-between",
-                gap: space[8],
-              }}
-            >
-              <NextText
-                variant="caption"
-                tone="mutedInk"
-                weight={weight.strong}
-              >
-                {uiText("feedback")}
-              </NextText>
-              <If when={isRevising()}>
-                <View style={{ ...row, gap: space[4] }}>
-                  <NextSpinner size={icon.sm} tone="blue" />
-                  <NextText variant="caption" tone="blue">
-                    {uiText("updatingTheBrief")}
-                  </NextText>
-                </View>
-              </If>
-            </View>
-
-            <If when={(activeRun()?.feedback.length ?? 0) > 0}>
+          <View testID="next-auto-feedback-section" style={{ gap: space[12] }}>
+            <If when={(activeRun()?.feedback.length ?? 0) > 0 || isRevising()}>
               <View style={{ gap: space[8] }}>
+                <If when={isRevising()}>
+                  <View style={{ ...row, gap: space[4] }}>
+                    <NextSpinner size={icon.sm} tone="blue" />
+                    <NextText variant="caption" tone="blue">
+                      {uiText("updatingTheBrief")}
+                    </NextText>
+                  </View>
+                </If>
                 <Each
                   of={activeRun()?.feedback ?? []}
                   key={(entry) => entry.id}
@@ -507,7 +566,9 @@ export function ReportReaderModal(props: {
                       <View
                         testID={`next-auto-feedback-item-${entry().id}`}
                         style={{
-                          ...nextElevation(c()).cardStyle,
+                          borderWidth: border.hair,
+                          borderColor: c().border,
+                          backgroundColor: c().canvas,
                           borderRadius: radius.md,
                           padding: space[12],
                           gap: space[4],
@@ -572,62 +633,54 @@ export function ReportReaderModal(props: {
 
             <View
               testID="next-auto-feedback-form"
-              style={{ ...row, gap: space[8], alignItems: "center" }}
+              style={{
+                ...el().composerStyle,
+                borderRadius: radius.lg,
+                borderCurve: "continuous",
+                overflow: "hidden",
+              }}
             >
-              <Input
-                testID="next-auto-feedback-input"
-                accessibilityLabel={uiText("feedback")}
-                value={feedback()}
-                placeholder={uiText("feedbackEGSkipFundingNews")}
-                onChange={({ value }) => feedback.set(value)}
-                onSubmit={() => void sendFeedback()}
-                focusStyle={{ borderColor: c().strong }}
+              <View
                 style={{
-                  flex: 1,
-                  minWidth: 0,
-                  height: control.lg,
+                  ...row,
+                  gap: space[8],
                   paddingHorizontal: space[12],
-                  color: c().ink,
-                  placeholderColor: c().faint,
-                  backgroundColor: c().canvas,
-                  fontFamily: fontFamily(fonts().interface, nextSansFont),
-                  ...textStyle(type("small")),
-                  borderWidth: border.hair,
-                  borderColor: c().border,
-                  borderRadius: radius.md,
+                  paddingVertical: space[8],
+                  alignItems: "center",
                 }}
-              />
-              <AutoButton
-                testID="next-auto-feedback-send"
-                label={uiText("sendFeedback")}
-                icon="send"
-                variant="primary"
-                compact
-                disabled={!canSend()}
-                onPress={() => void sendFeedback()}
-              />
+              >
+                <Input
+                  testID="next-auto-feedback-input"
+                  accessibilityLabel={uiText("feedback")}
+                  value={feedback()}
+                  placeholder={uiText("autoFeedbackPlaceholder")}
+                  onChange={({ value }) => feedback.set(value)}
+                  onSubmit={() => void sendFeedback()}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    height: control.md,
+                    color: c().ink,
+                    placeholderColor: c().faint,
+                    backgroundColor: "transparent",
+                    fontFamily: fontFamily(fonts().interface, nextSansFont),
+                    ...textStyle(type("small")),
+                  }}
+                />
+                <AutoButton
+                  testID="next-auto-feedback-send"
+                  label={uiText("autoReviseBrief")}
+                  icon="send"
+                  variant="primary"
+                  compact
+                  disabled={!canSend()}
+                  onPress={() => void sendFeedback()}
+                />
+              </View>
             </View>
           </View>
         </If>
-
-        <If when={readingBrief() ? currentBrief() : undefined}>
-          {(brief) => (
-            <Modal
-              testID="next-auto-brief-modal"
-              title={uiText("routineBrief")}
-              subtitle={uiText("briefV", { value1: brief().version })}
-              subtitleMono
-              width={briefModalWidth}
-              onClose={() => readingBrief.set(false)}
-            >
-              <NextMarkdown
-                text={{ text: brief().text, mentions: agentMentions() }}
-                label={uiText("routineBrief")}
-              />
-            </Modal>
-          )}
-        </If>
       </View>
-    </Modal>
+    </View>
   );
 }

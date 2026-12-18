@@ -1,5 +1,5 @@
+import type { RoutineSummary } from "@eta/client-contracts";
 import type { ViewStyle } from "nsh";
-import type { HealthBarState } from "../../../shared/routines/automations";
 import type { KubaiIconName } from "../../ui/kubai-icon";
 import { signal, View } from "nsh";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
@@ -18,12 +18,6 @@ const toggleWidth = 30;
 const toggleHeight = 17;
 // design-value: concept v73 .toggle-knob is 13px
 const toggleKnobSize = 13;
-
-// design-value: concept v73 .h-bar is 4x11px with 1px radius
-const healthBarWidth = 4;
-// design-value: concept v73 .h-bar height is 11px
-const healthBarHeight = 11;
-const healthBarRadius = 1;
 
 // design-value: concept v73 .dot is 6x6px with 1px radius
 const statusDotSize = 6;
@@ -78,42 +72,48 @@ export function TogglePill(props: {
   );
 }
 
-export function HealthStrip(props: {
-  bars: readonly HealthBarState[];
-  label: string;
+export function StatusDot(props: {
+  tone: "green" | "blue" | "red" | "warning" | "strong";
 }) {
   const c = colors();
-  const barColor = (state: HealthBarState) => {
-    switch (state) {
-      case "ok":
+  const bg = () => {
+    switch (props.tone) {
+      case "green":
         return c().green;
-      case "fail":
-        return c().red;
-      case "running":
+      case "blue":
         return c().blue;
-      case "skip":
+      case "red":
+        return c().red;
+      case "warning":
+        return c().warning;
+      case "strong":
         return c().strong;
     }
   };
   return (
     <View
-      accessibilityLabel={props.label}
-      style={{ ...row, gap: space[2], flexShrink: 0 }}
-    >
-      <Each of={props.bars} key={(_, index) => String(index)}>
-        {(state) => (
-          <View
-            style={{
-              width: healthBarWidth,
-              height: healthBarHeight,
-              borderRadius: healthBarRadius,
-              backgroundColor: barColor(state()),
-            }}
-          />
-        )}
-      </Each>
-    </View>
+      style={{
+        width: statusDotSize,
+        height: statusDotSize,
+        borderRadius: radius.pill,
+        backgroundColor: bg(),
+        flexShrink: 0,
+      }}
+    />
   );
+}
+
+/** Leading 16px trigger-kind glyph for calm Pure Graphite rows. */
+export function triggerGlyphName(
+  routine: Pick<RoutineSummary, "schedule" | "trigger">,
+): KubaiIconName {
+  const provider = routine.trigger?.provider;
+  if (provider === "webhook") return "globe";
+  if (provider === "watch") return "terminal";
+  if (provider === "file-watch") return "folder";
+  if (provider === "web-monitor") return "monitor";
+  if (provider && routine.schedule === null) return "workflow";
+  return "routines";
 }
 
 export function UnreadSquareDot(props: { tone: "blue" | "red" }) {
