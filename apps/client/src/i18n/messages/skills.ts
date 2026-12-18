@@ -124,6 +124,7 @@ export const skillsMessages = {
   skillFilesToggle: ["Files", "文件"],
   skillMoreActions: ["More actions", "更多操作"],
   skillCopyCode: ["Copy", "复制"],
+  skillCodeLines: ["{{count}} lines", "{{count}} 行"],
   skillNoFiles: ["No files", "无文件"],
   skillSearchPlaceholder: [
     "Search skills, /trigger, or origin…",

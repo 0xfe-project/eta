@@ -971,7 +971,7 @@ export function NextSkillDetail(props: {
                     </View>
                   </FactRow>
                   <FactRow label={uiText("skillPathLabel")}>
-                    <NextText variant="caption" tone="muted" mono lines={2}>
+                    <NextText variant="caption" tone="muted" mono lines={1}>
                       {fullPath()}
                     </NextText>
                   </FactRow>

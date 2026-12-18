@@ -338,7 +338,7 @@ function NextSkillCodeViewer(props: { path: string; text: string }) {
         }}
       >
         <NextText variant="caption" tone="faint" mono tabular lines={1}>
-          {`${props.path} · ${lines().length}`}
+          {`${props.path} · ${uiText("skillCodeLines", { count: String(lines().length) })}`}
         </NextText>
         <View
           testID="next-skills-code-copy"

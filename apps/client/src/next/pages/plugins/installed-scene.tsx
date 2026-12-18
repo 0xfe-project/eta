@@ -660,7 +660,7 @@ export function InstalledScene(props: {
                   cursor: "pointer",
                 }}
               >
-                <KubaiIcon name="plus" sm />
+                <KubaiIcon name="plus" sm tone="muted" />
                 <If when={!props.headerLeading}>
                   <NextText variant="caption" weight={weight.medium}>
                     {uiText("addFromGit")}
@@ -686,7 +686,7 @@ export function InstalledScene(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <KubaiIcon name="refresh" sm />
+                  <KubaiIcon name="refresh" sm tone="muted" />
                 </View>
               </If>
             </View>
@@ -741,7 +741,7 @@ export function InstalledScene(props: {
                 else={
                   <NextEmptyState
                     testID="next-plugins-installed-empty"
-                    size="card"
+                    size="page"
                     load={pluginsLoad}
                     status={
                       query().trim() &&
@@ -762,18 +762,19 @@ export function InstalledScene(props: {
                           ? "未找到匹配的插件"
                           : "No matching plugins"
                         : uiText("noPluginsYet"),
-                      actions: !query().trim()
-                        ? [
-                            {
-                              label: uiText("browseMarket"),
-                              onPress: props.onOpenMarket,
-                            },
-                            {
-                              label: uiText("addFromGit"),
-                              onPress: props.onAddGit,
-                            },
-                          ]
-                        : undefined,
+                      actions:
+                        isPhone() && !query().trim()
+                          ? [
+                              {
+                                label: uiText("browseMarket"),
+                                onPress: props.onOpenMarket,
+                              },
+                              {
+                                label: uiText("addFromGit"),
+                                onPress: props.onAddGit,
+                              },
+                            ]
+                          : undefined,
                     }}
                   />
                 }
@@ -1076,6 +1077,19 @@ export function InstalledScene(props: {
                               ? "选择一个已安装插件查看详情"
                               : "Select a plugin"
                             : uiText("noPluginsYet"),
+                        actions:
+                          plugins().length === 0 && composioItems().length === 0
+                            ? [
+                                {
+                                  label: uiText("browseMarket"),
+                                  onPress: props.onOpenMarket,
+                                },
+                                {
+                                  label: uiText("addFromGit"),
+                                  onPress: props.onAddGit,
+                                },
+                              ]
+                            : undefined,
                       }}
                     />
                   }

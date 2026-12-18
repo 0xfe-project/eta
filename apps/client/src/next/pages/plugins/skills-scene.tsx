@@ -57,9 +57,8 @@ import { buildSkillMarkdown, skillSlug } from "./skill-helpers";
 // design-value: concept v73 .tonal-list width is 312px
 const listWidth = 312;
 const targetMenuWidth = 248;
-const targetChipMaxWidth = 88; // design-value: compact target chip leaves room for 4 scope pills in 312px rail
+const targetChipMaxWidth = 128; // design-value: target chip sits beside path caption with room for host/project names
 const dotSize = 6;
-const pathCaptionHeight = 16;
 
 type ScopeFilter = "all" | "project" | "personal" | "plugin";
 
@@ -615,7 +614,7 @@ export function NextSkillsScene(props: {
                     cursor: "pointer",
                   }}
                 >
-                  <KubaiIcon name="plus" sm />
+                  <KubaiIcon name="plus" sm tone="muted" />
                 </View>
               </If>
               <View
@@ -636,7 +635,7 @@ export function NextSkillsScene(props: {
                   cursor: "pointer",
                 }}
               >
-                <KubaiIcon name="refresh" sm />
+                <KubaiIcon name="refresh" sm tone="muted" />
               </View>
             </View>
           </View>
@@ -711,7 +710,7 @@ export function NextSkillsScene(props: {
                       focusVisibleStyle={focusRing(c(), "inset")}
                       style={{
                         height: control.sm,
-                        paddingHorizontal: space[4],
+                        paddingHorizontal: space[8],
                         borderRadius: radius.md,
                         backgroundColor: active()
                           ? c().selected
@@ -733,6 +732,46 @@ export function NextSkillsScene(props: {
                 }}
               </Each>
             </View>
+          </View>
+
+          {/* Single 24px Root Path Caption + Target Popover Row */}
+          <View
+            style={{
+              ...row,
+              height: control.sm,
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: space[8],
+              paddingLeft: space[4],
+              flexShrink: 0,
+            }}
+          >
+            <If when={activeRootCaption()} else={<View style={{ flex: 1 }} />}>
+              <View
+                role="button"
+                focusable
+                accessibilityLabel={uiText("skillCopyPath")}
+                onPress={copyRootPath}
+                hoverStyle={{ opacity: opacity.muted }}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  justifyContent: "center",
+                  cursor: "pointer",
+                  overflow: "hidden",
+                }}
+              >
+                <NextText
+                  variant="caption"
+                  tone="faint"
+                  mono
+                  lines={1}
+                  style={{ fontFamily: nextMonoFont }}
+                >
+                  {pathCopied() ? uiText("skillCopied") : activeRootCaption()}
+                </NextText>
+              </View>
+            </If>
 
             <NextPopover
               open={targetOpen()}
@@ -884,34 +923,6 @@ export function NextSkillsScene(props: {
               </View>
             </NextPopover>
           </View>
-
-          {/* Single 16px Hairline Root Path Caption */}
-          <If when={activeRootCaption()}>
-            <View
-              role="button"
-              focusable
-              accessibilityLabel={uiText("skillCopyPath")}
-              onPress={copyRootPath}
-              hoverStyle={{ opacity: opacity.muted }}
-              style={{
-                height: pathCaptionHeight,
-                justifyContent: "center",
-                paddingHorizontal: space[4],
-                cursor: "pointer",
-                flexShrink: 0,
-              }}
-            >
-              <NextText
-                variant="caption"
-                tone="faint"
-                mono
-                lines={1}
-                style={{ fontFamily: nextMonoFont }}
-              >
-                {pathCopied() ? uiText("skillCopied") : activeRootCaption()}
-              </NextText>
-            </View>
-          </If>
 
           {/* WAI-ARIA Listbox Skill Rows */}
           <NextScroll

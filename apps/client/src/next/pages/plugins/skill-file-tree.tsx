@@ -6,6 +6,7 @@ import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
   border,
   control,
+  icon,
   opacity,
   radius,
   space,
@@ -306,7 +307,10 @@ export function NextSkillFileTree(props: {
                       cursor: isBlocked() ? "default" : "pointer",
                     }}
                   >
-                    <If when={isDir()}>
+                    <If
+                      when={isDir()}
+                      else={<View style={{ width: icon.sm, flexShrink: 0 }} />}
+                    >
                       <KubaiIcon
                         name={node().expanded ? "down" : "right"}
                         sm
