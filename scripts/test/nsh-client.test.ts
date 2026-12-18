@@ -1,5 +1,6 @@
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -8,15 +9,18 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   assertUniqueHarmonyosCargoCrates,
   buildHarmonyosDependencies,
+  buildHarmonyosResolve,
   cargoLockVersionsOf,
   defaultClientTestJobs,
   defaultSccacheDir,
   detectLinuxLlvmAr,
+  HARMONYOS_FILE_DIALOGS_STUB,
+  HARMONYOS_FILE_DIALOGS_STUB_PATH,
   HARMONYOS_RUNNER_LOCK_FILE,
   HARMONYOS_STUBBED_MODULES,
   HARMONYOS_SYSTEM_SAVE_STUB,
@@ -416,23 +420,20 @@ describe("nsh-client HarmonyOS staging dependencies and stubbed imports", () => 
     expect(uiSdk?.exports?.["nsh-ui-sdk/primitives"]).toBeDefined();
   });
 
-  it("isolates HarmonyOS-stubbed modules (nsh-file-dialogs, nsh-extra) to their stubbed files", () => {
+  it("isolates HarmonyOS file-stubbed nsh-extra to its stubbed file", () => {
     const clientDir = join(root, "apps", "client");
     const srcDir = join(clientDir, "src");
-    const stubbedEntries = Object.entries(HARMONYOS_STUBBED_MODULES);
-    const importRe = (mod: string) =>
-      new RegExp(`from\\s+["']${mod}(?:/[^"']*)?["']`);
+    const allowedRel = HARMONYOS_STUBBED_MODULES["nsh-extra"];
+    const importRe = /from\s+["']nsh-extra(?:\/[^"']*)?["']/;
 
     for (const file of walkTsFiles(srcDir)) {
       const rel = file.slice(clientDir.length + 1).replaceAll("\\", "/");
+      if (rel === allowedRel) continue;
       const content = readFileSync(file, "utf8");
-      for (const [mod, allowedRel] of stubbedEntries) {
-        if (rel === allowedRel) continue;
-        expect(
-          importRe(mod).test(content),
-          `${rel} must not statically import ${mod} (only ${allowedRel} is stubbed for HarmonyOS)`,
-        ).toBe(false);
-      }
+      expect(
+        importRe.test(content),
+        `${rel} must not statically import nsh-extra (only ${allowedRel} is stubbed for HarmonyOS)`,
+      ).toBe(false);
     }
 
     expect(HARMONYOS_SYSTEM_SAVE_STUB).toContain(
@@ -441,5 +442,53 @@ describe("nsh-client HarmonyOS staging dependencies and stubbed imports", () => 
     expect(HARMONYOS_SYSTEM_SAVE_STUB).toContain(
       "export async function revealSaved",
     );
+  });
+
+  it("configures resolve.alias for nsh-file-dialogs pointing to a valid HarmonyOS stub", async () => {
+    const defaultResolve = buildHarmonyosResolve();
+    expect(defaultResolve.alias).toEqual({
+      "nsh-file-dialogs": HARMONYOS_FILE_DIALOGS_STUB_PATH,
+    });
+
+    const mergedResolve = buildHarmonyosResolve({
+      alias: { "custom-module": "./custom.ts" },
+      extensions: [".tsx", ".ts"],
+    });
+    expect(mergedResolve).toEqual({
+      extensions: [".tsx", ".ts"],
+      alias: {
+        "custom-module": "./custom.ts",
+        "nsh-file-dialogs": HARMONYOS_FILE_DIALOGS_STUB_PATH,
+      },
+    });
+
+    const stagingDir = mkdtempSync(join(tmpdir(), "eta-hm-stub-test-"));
+    try {
+      const stubRelPath = defaultResolve.alias!["nsh-file-dialogs"]!;
+      const stubAbsPath = join(stagingDir, stubRelPath);
+      mkdirSync(dirname(stubAbsPath), { recursive: true });
+      writeFileSync(stubAbsPath, HARMONYOS_FILE_DIALOGS_STUB);
+      expect(existsSync(stubAbsPath)).toBe(true);
+
+      const mod = (await import(pathToFileURL(stubAbsPath).href)) as {
+        FileDialogs: {
+          isAvailable: boolean;
+          available: () => boolean;
+          save: () => Promise<string | null>;
+          reveal: (path: string) => Promise<void>;
+          open: () => Promise<string | null>;
+        };
+      };
+      expect(mod.FileDialogs).toBeDefined();
+      expect(mod.FileDialogs.isAvailable).toBe(false);
+      expect(mod.FileDialogs.available()).toBe(false);
+      await expect(mod.FileDialogs.save()).resolves.toBeNull();
+      await expect(
+        mod.FileDialogs.reveal("/tmp/demo"),
+      ).resolves.toBeUndefined();
+      await expect(mod.FileDialogs.open()).resolves.toBeNull();
+    } finally {
+      rmSync(stagingDir, { recursive: true, force: true });
+    }
   });
 });

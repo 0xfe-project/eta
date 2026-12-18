@@ -23,9 +23,13 @@ import { writeClientIcons } from "./client-icons";
 import {
   assertUniqueHarmonyosCargoCrates,
   buildHarmonyosDependencies,
+  buildHarmonyosResolve,
+  HARMONYOS_FILE_DIALOGS_STUB,
+  HARMONYOS_FILE_DIALOGS_STUB_PATH,
   HARMONYOS_STUBBED_MODULES,
   HARMONYOS_SYSTEM_SAVE_STUB,
   HARMONYOS_SYSTEM_SHARE_STUB,
+  type NshResolveConfig,
   resolveNshClientArgs,
   resolveNshClientEnv,
   seedHarmonyosRunnerCargoLock,
@@ -43,6 +47,7 @@ const meta = (await Bun.file(join(cwd, "nsh.json")).json()) as {
   icon: Record<string, string>;
   capabilities: { process: { execute: string[] } };
   dependencies: Record<string, unknown>;
+  resolve?: NshResolveConfig;
 };
 
 const granted = meta.capabilities.process.execute;
@@ -200,7 +205,11 @@ try {
       )
         cpSync(join(cwd, file), join(staging, file), { recursive: true });
     }
-    // nsh-file-dialogs has no build for HarmonyOS: saves there go through the share sheet.
+    // nsh-file-dialogs has no build for HarmonyOS: alias it to a no-op stub
+    // so any module importing it bundles cleanly, and keep system-save.ts stubbed.
+    const fileDialogsStubPath = join(staging, HARMONYOS_FILE_DIALOGS_STUB_PATH);
+    mkdirSync(dirname(fileDialogsStubPath), { recursive: true });
+    writeFileSync(fileDialogsStubPath, HARMONYOS_FILE_DIALOGS_STUB);
     writeFileSync(
       join(staging, HARMONYOS_STUBBED_MODULES["nsh-file-dialogs"]),
       HARMONYOS_SYSTEM_SAVE_STUB,
@@ -245,6 +254,7 @@ try {
             "../web/public/Eta-Logo.png",
         ),
         dependencies: buildHarmonyosDependencies(meta.dependencies),
+        resolve: buildHarmonyosResolve(meta.resolve),
         harmonyos: {
           permissions: [
             {

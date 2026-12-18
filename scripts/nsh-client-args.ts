@@ -316,6 +316,47 @@ export async function showShare(content: { title: string; files: string[] }): Pr
 }
 `;
 
+export const HARMONYOS_FILE_DIALOGS_STUB_PATH =
+  "./harmonyos-stubs/nsh-file-dialogs.ts";
+
+export const HARMONYOS_FILE_DIALOGS_STUB = `/** HarmonyOS has no nsh-file-dialogs build. */
+export const FileDialogs = {
+  isAvailable: false as const,
+  available(): boolean {
+    return false;
+  },
+  async save(): Promise<string | null> {
+    return null;
+  },
+  async reveal(): Promise<void> {},
+  async open(): Promise<string | null> {
+    return null;
+  },
+};
+`;
+
+export interface NshResolveConfig {
+  alias?: Record<string, string>;
+  [key: string]: unknown;
+}
+
+/**
+ * Builds the `resolve` block for staged HarmonyOS `nsh.json`, aliasing
+ * `nsh-file-dialogs` to a HarmonyOS no-op stub while preserving any existing
+ * `resolve` and `resolve.alias` entries.
+ */
+export function buildHarmonyosResolve(
+  metaResolve?: NshResolveConfig,
+): NshResolveConfig {
+  return {
+    ...metaResolve,
+    alias: {
+      ...metaResolve?.alias,
+      "nsh-file-dialogs": HARMONYOS_FILE_DIALOGS_STUB_PATH,
+    },
+  };
+}
+
 /**
  * Resolves the `dependencies` block written into staged HarmonyOS `nsh.json`.
  * Includes `nsh-platform-harmonyos` plus every HarmonyOS-compatible dependency
