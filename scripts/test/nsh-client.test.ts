@@ -15,11 +15,16 @@ import {
   defaultClientTestJobs,
   defaultSccacheDir,
   detectLinuxLlvmAr,
+  extractClientTestShardArgs,
   HARMONYOS_RUNNER_LOCK_FILE,
   isCiEnvironment,
+  listClientTestFiles,
+  parseClientTestShard,
+  partitionClientTestFiles,
   resolveNshClientArgs,
   resolveNshClientEnv,
   seedHarmonyosRunnerCargoLock,
+  stageShardedClientWorkspace,
 } from "../nsh-client-args";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -153,27 +158,44 @@ describe("nsh-client argument resolution", () => {
     }
   });
 
-  it("wires CI passthrough and nsh-client-args.ts inputs in apps/client/turbo.json", () => {
+  it("wires CI passthrough and sharding config in apps/client/turbo.json", () => {
     const turbo = JSON.parse(
       stripJsonComments(
         readFileSync(join(root, "apps", "client", "turbo.json"), "utf8"),
       ),
     ) as {
       tasks: {
-        typecheck: { inputs?: string[]; passThroughEnv?: string[] };
-        test: { inputs?: string[]; passThroughEnv?: string[] };
+        typecheck: {
+          env?: string[];
+          inputs?: string[];
+          passThroughEnv?: string[];
+        };
+        test: {
+          dependsOn?: string[];
+          env?: string[];
+          inputs?: string[];
+          passThroughEnv?: string[];
+        };
       };
     };
 
     for (const envKey of [
       "CI",
+      "NSH_HOME",
       "RUSTC_WRAPPER",
       "SCCACHE_*",
       "AR_wasm32_unknown_unknown",
+      "TEMP",
+      "TMP",
     ]) {
       expect(turbo.tasks.typecheck.passThroughEnv).toContain(envKey);
       expect(turbo.tasks.test.passThroughEnv).toContain(envKey);
     }
+    expect(turbo.tasks.test.env).toContain("ETA_CLIENT_TEST_SHARD");
+    expect(turbo.tasks.test.passThroughEnv).not.toContain(
+      "ETA_CLIENT_TEST_SHARD",
+    );
+    expect(turbo.tasks.test.dependsOn).toEqual(["$TURBO_EXTENDS$"]);
     expect(turbo.tasks.typecheck.inputs).toContain("$TURBO_ROOT$/.nsh_version");
     expect(turbo.tasks.typecheck.inputs).toContain(
       "$TURBO_ROOT$/scripts/nsh-client-args.ts",
@@ -182,6 +204,191 @@ describe("nsh-client argument resolution", () => {
     expect(turbo.tasks.test.inputs).toContain(
       "$TURBO_ROOT$/scripts/nsh-client-args.ts",
     );
+  });
+});
+
+describe("nsh-client test sharding and workspace staging", () => {
+  it("parses valid <index>/<total> shard specs and rejects invalid ones", () => {
+    expect(parseClientTestShard(undefined)).toBeUndefined();
+    expect(parseClientTestShard("")).toBeUndefined();
+    expect(parseClientTestShard("   ")).toBeUndefined();
+
+    expect(parseClientTestShard("1/2")).toEqual({ index: 1, total: 2 });
+    expect(parseClientTestShard(" 2/2 ")).toEqual({ index: 2, total: 2 });
+    expect(parseClientTestShard("1/1")).toEqual({ index: 1, total: 1 });
+
+    for (const bad of [
+      "0/2",
+      "3/2",
+      "1/0",
+      "1/-2",
+      "-1/2",
+      "abc",
+      "1",
+      "1/2/3",
+    ]) {
+      expect(() => parseClientTestShard(bad)).toThrow();
+    }
+  });
+
+  it("extracts --shard and ETA_CLIENT_TEST_SHARD without breaking explicit paths or flags", () => {
+    expect(
+      extractClientTestShardArgs(["check"], { ETA_CLIENT_TEST_SHARD: "1/2" }),
+    ).toEqual({
+      args: ["check"],
+      shard: undefined,
+    });
+
+    expect(extractClientTestShardArgs(["test", "--shard", "1/2"], {})).toEqual({
+      args: ["test"],
+      shard: { index: 1, total: 2 },
+    });
+
+    expect(
+      extractClientTestShardArgs(["test", "--shard=2/2", "-j", "1"], {
+        ETA_CLIENT_TEST_SHARD: "1/2",
+      }),
+    ).toEqual({
+      args: ["test", "-j", "1"],
+      shard: { index: 2, total: 2 },
+    });
+
+    expect(
+      extractClientTestShardArgs(["test", "--filter", "composer"], {
+        ETA_CLIENT_TEST_SHARD: "2/2",
+      }),
+    ).toEqual({
+      args: ["test", "--filter", "composer"],
+      shard: { index: 2, total: 2 },
+    });
+
+    expect(
+      extractClientTestShardArgs(["test", "--shard", "1/2", "--help"], {}),
+    ).toEqual({
+      args: ["test", "--help"],
+      shard: undefined,
+    });
+
+    expect(
+      extractClientTestShardArgs(["test", "test/add-source.test.tsx"], {
+        ETA_CLIENT_TEST_SHARD: "1/2",
+      }),
+    ).toEqual({
+      args: ["test", "test/add-source.test.tsx"],
+      shard: undefined,
+    });
+
+    expect(
+      extractClientTestShardArgs(["test", "--", "test/add-source.test.tsx"], {
+        ETA_CLIENT_TEST_SHARD: "1/2",
+      }),
+    ).toEqual({
+      args: ["test", "--", "test/add-source.test.tsx"],
+      shard: undefined,
+    });
+
+    expect(() => extractClientTestShardArgs(["test", "--shard"], {})).toThrow(
+      /Missing value/,
+    );
+    expect(() =>
+      extractClientTestShardArgs(
+        ["test", "--shard", "--", "test/a.test.ts"],
+        {},
+      ),
+    ).toThrow(/Missing value/);
+    expect(() => extractClientTestShardArgs(["test", "--shard="], {})).toThrow(
+      /Missing value/,
+    );
+    expect(() =>
+      extractClientTestShardArgs(
+        ["test", "--shard", "1/2", "test/add-source.test.tsx"],
+        {},
+      ),
+    ).toThrow(/Cannot combine --shard/);
+    expect(() =>
+      extractClientTestShardArgs(
+        ["test", "--shard=1/2", "--", "test/add-source.test.tsx"],
+        {},
+      ),
+    ).toThrow(/Cannot combine --shard/);
+  });
+
+  it("deterministically partitions 100% of apps/client/test files across 2 shards with zero overlap", () => {
+    const allFiles = listClientTestFiles(join(root, "apps", "client", "test"));
+    expect(allFiles.length).toBeGreaterThanOrEqual(200);
+
+    const shard1 = partitionClientTestFiles(allFiles, { index: 1, total: 2 });
+    const shard2 = partitionClientTestFiles(allFiles, { index: 2, total: 2 });
+
+    expect(shard1.length + shard2.length).toBe(allFiles.length);
+    expect(Math.abs(shard1.length - shard2.length)).toBeLessThanOrEqual(1);
+
+    const shard2Set = new Set(shard2);
+    expect(shard1.filter((file) => shard2Set.has(file))).toEqual([]);
+    expect(
+      [...shard1, ...shard2].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual(allFiles);
+  });
+
+  it("stages sharded apps/client workspaces preserving relative fixture and monorepo links", () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), "eta-shard-stage-test-"));
+    try {
+      const shard1 = stageShardedClientWorkspace({
+        repoRoot: root,
+        shard: { index: 1, total: 2 },
+        tempRoot,
+      });
+      const shard2 = stageShardedClientWorkspace({
+        repoRoot: root,
+        shard: { index: 2, total: 2 },
+        tempRoot,
+      });
+
+      expect(shard1.stagedClientDir.replaceAll("\\", "/")).toMatch(
+        /\/apps\/client$/,
+      );
+      expect(shard2.stagedClientDir.replaceAll("\\", "/")).toMatch(
+        /\/apps\/client$/,
+      );
+
+      const stagedFiles1 = listClientTestFiles(
+        join(shard1.stagedClientDir, "test"),
+      );
+      const stagedFiles2 = listClientTestFiles(
+        join(shard2.stagedClientDir, "test"),
+      );
+      expect(stagedFiles1).toEqual(shard1.selectedFiles);
+      expect(stagedFiles2).toEqual(shard2.selectedFiles);
+      expect(stagedFiles1.length + stagedFiles2.length).toBe(shard1.totalFiles);
+
+      for (const staged of [shard1, shard2]) {
+        expect(existsSync(join(staged.stagedClientDir, "App.tsx"))).toBe(true);
+        expect(existsSync(join(staged.stagedClientDir, "nsh.json"))).toBe(true);
+        expect(existsSync(join(staged.stagedClientDir, "src"))).toBe(true);
+        expect(existsSync(join(staged.stagedClientDir, "scripts"))).toBe(true);
+        expect(
+          existsSync(
+            join(staged.stagedClientDir, "test", "composer-fixture.tsx"),
+          ),
+        ).toBe(true);
+        expect(
+          existsSync(join(staged.stagedClientDir, "test", "paste-pixel.bmp")),
+        ).toBe(true);
+        expect(
+          existsSync(
+            join(staged.stagedClientDir, "test", "fixtures", "pixel.png"),
+          ),
+        ).toBe(true);
+        expect(
+          existsSync(
+            join(staged.stagingRoot, "test", "fixtures", "member-context.ts"),
+          ),
+        ).toBe(true);
+        expect(existsSync(join(staged.stagingRoot, "packages"))).toBe(true);
+      }
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
   });
 });
 

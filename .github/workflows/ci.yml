@@ -3,10 +3,10 @@
 # Releases (`release.yml`, `release-desktop.yml`) and Nightly (`nightly.yml`) invoke it
 # via `workflow_call` (`all: true`, and `force: true` for Nightly).
 #
-# Each OS runs as a single unsharded job driving Turborepo directly (`--continue`) so
-# every failing package/task reports in one run without duplicate checkouts/installs.
-# The static tasks (typecheck, lint, knip) are platform-independent and run on Linux
-# only; build and the tests run on every OS.
+# Each OS splits Backend (`@eta/app`, `@eta/tui`, `@eta/daemon`, `packages/*`, root tasks)
+# and Client (`@eta/client`, sharded 2-way on `test`) onto separate runners so macOS's
+# 3-core runner no longer serializes everything in one job. The static tasks (typecheck,
+# lint, knip) run once on Linux; build and the tests run on every OS.
 name: CI
 
 on:
@@ -55,7 +55,8 @@ jobs:
       scope: ${{ steps.plan.outputs.scope }}
       scm_base: ${{ steps.plan.outputs.scm_base }}
       task_count: ${{ steps.plan.outputs.task_count }}
-      matrix: ${{ steps.plan.outputs.matrix }}
+      backend_matrix: ${{ steps.plan.outputs.backend_matrix }}
+      client_matrix: ${{ steps.plan.outputs.client_matrix }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -130,7 +131,13 @@ jobs:
           if [[ -n "$scope" ]]; then args+=("$scope"); fi
           bunx "turbo@$version" run "${args[@]}" --dry=json > "$RUNNER_TEMP/plan.json"
 
+          read -ra plat_tasks <<< "$TURBO_TASKS_PLATFORM"
+          plat_args=("${plat_tasks[@]}")
+          if [[ -n "$scope" ]]; then plat_args+=("$scope"); fi
+          bunx "turbo@$version" run "${plat_args[@]}" --dry=json > "$RUNNER_TEMP/plan-platform.json"
+
           PLAN_JSON="$RUNNER_TEMP/plan.json" \
+          PLAN_PLATFORM_JSON="$RUNNER_TEMP/plan-platform.json" \
           SCOPE_FLAG="$scope" \
           SCOPE_LABEL="${scope:-all}" \
           SCM_BASE="$scm_base" \
@@ -138,24 +145,125 @@ jobs:
           bun -e '
             import { appendFileSync, readFileSync } from "node:fs";
             const plan = JSON.parse(readFileSync(process.env.PLAN_JSON!, "utf8"));
+            const platformPlan = JSON.parse(
+              readFileSync(process.env.PLAN_PLATFORM_JSON!, "utf8"),
+            );
             const taskIds = plan.tasks
               .filter((t) => t.command !== "<NONEXISTENT>")
               .map((t) => String(t.taskId))
               .sort();
+            const platformTaskIds = platformPlan.tasks
+              .filter((t) => t.command !== "<NONEXISTENT>")
+              .map((t) => String(t.taskId))
+              .sort();
+
             const inputAll = process.env.INPUT_ALL === "true";
             const inputForce = process.env.INPUT_FORCE === "true";
             const platforms = process.env.INPUT_PLATFORMS || "all";
+
+            const backendLinuxTasks = taskIds.filter((id) => !id.startsWith("@eta/client#"));
+            const backendPlatformTasks = platformTaskIds.filter(
+              (id) => !id.startsWith("@eta/client#"),
+            );
+            const clientLinuxTasks = taskIds.filter((id) => id.startsWith("@eta/client#"));
+            const clientPlatformTasks = platformTaskIds.filter((id) =>
+              id.startsWith("@eta/client#"),
+            );
+
             const hasTasks = taskIds.length > 0;
-            const hasClient = inputAll || taskIds.some((id) => id.startsWith("@eta/client#"));
+            const hasBackendLinux = inputAll || backendLinuxTasks.length > 0;
+            const hasBackendPlatform = inputAll || backendPlatformTasks.length > 0;
+            const hasClient = inputAll || clientLinuxTasks.length > 0;
+            const hasClientPlatform = inputAll || clientPlatformTasks.length > 0;
+            const hasClientTest = inputAll || clientLinuxTasks.includes("@eta/client#test");
             const hasMeta = process.env.HAS_META === "true";
             const scmBase = process.env.SCM_BASE || "";
 
-            const include = [{ os: "ubuntu-latest", name: "Linux", timeout: 60 }];
-            if (hasTasks && platforms !== "linux") {
-              include.push(
-                { os: "windows-latest", name: "Windows", timeout: 90 },
-                { os: "macos-latest", name: "macOS", timeout: 90 },
+            const backendInclude = [
+              { os: "ubuntu-latest", name: "Backend (Linux)", timeout: 60, has_tasks: hasBackendLinux },
+            ];
+            if (hasBackendPlatform && platforms !== "linux") {
+              backendInclude.push(
+                { os: "windows-latest", name: "Backend (Windows)", timeout: 60, has_tasks: true },
+                { os: "macos-latest", name: "Backend (macOS)", timeout: 60, has_tasks: true },
               );
+            }
+
+            const clientInclude = [];
+            if (!hasClient) {
+              // Placeholder keeps matrix evaluation valid before `if: has_client == 'true'` skips the job.
+              clientInclude.push({
+                os: "ubuntu-latest",
+                name: "Client (Linux, 1/2)",
+                timeout: 60,
+                shard: "1/2",
+                cache_scope: "client-1",
+                tasks: "build typecheck test",
+              });
+            } else if (hasClientTest) {
+              clientInclude.push(
+                {
+                  os: "ubuntu-latest",
+                  name: "Client (Linux, 1/2)",
+                  timeout: 60,
+                  shard: "1/2",
+                  cache_scope: "client-1",
+                  tasks: "build typecheck test",
+                },
+                {
+                  os: "ubuntu-latest",
+                  name: "Client (Linux, 2/2)",
+                  timeout: 60,
+                  shard: "2/2",
+                  cache_scope: "client-2",
+                  tasks: "build lint test",
+                },
+              );
+              if (hasClientPlatform && platforms !== "linux") {
+                clientInclude.push(
+                  {
+                    os: "windows-latest",
+                    name: "Client (Windows, 1/2)",
+                    timeout: 60,
+                    shard: "1/2",
+                    cache_scope: "client-1",
+                    tasks: "build test",
+                  },
+                  {
+                    os: "windows-latest",
+                    name: "Client (Windows, 2/2)",
+                    timeout: 60,
+                    shard: "2/2",
+                    cache_scope: "client-2",
+                    tasks: "build test",
+                  },
+                  {
+                    os: "macos-latest",
+                    name: "Client (macOS, 1/2)",
+                    timeout: 60,
+                    shard: "1/2",
+                    cache_scope: "client-1",
+                    tasks: "build test",
+                  },
+                  {
+                    os: "macos-latest",
+                    name: "Client (macOS, 2/2)",
+                    timeout: 60,
+                    shard: "2/2",
+                    cache_scope: "client-2",
+                    tasks: "build test",
+                  },
+                );
+              }
+            } else {
+              clientInclude.push({
+                os: "ubuntu-latest",
+                name: "Client (Linux)",
+                timeout: 60,
+                shard: "",
+                cache_scope: "client-1",
+                tasks: "build typecheck lint",
+              });
             }
 
             appendFileSync(
@@ -167,7 +275,8 @@ jobs:
                 "scope=" + (process.env.SCOPE_FLAG || ""),
                 "scm_base=" + scmBase,
                 "task_count=" + taskIds.length,
-                "matrix=" + JSON.stringify({ include }),
+                "backend_matrix=" + JSON.stringify({ include: backendInclude }),
+                "client_matrix=" + JSON.stringify({ include: clientInclude }),
               ].join("\n") + "\n",
             );
 
@@ -176,7 +285,8 @@ jobs:
               "### Turbo CI Plan",
               "- Scope: " + q + process.env.SCOPE_LABEL + q + (inputForce ? " (" + q + "--force" + q + ")" : ""),
               ...(scmBase ? ["- SCM base (" + q + "TURBO_SCM_BASE" + q + "): " + q + scmBase + q] : []),
-              "- OS matrix: " + include.map((m) => q + m.name + q).join(", "),
+              "- Backend matrix: " + backendInclude.map((m) => q + m.name + q).join(", "),
+              "- Client matrix: " + (hasClient ? clientInclude.map((m) => q + m.name + q).join(", ") : "_Skipped_"),
               "- Flags: " + q + "has_tasks=" + hasTasks + q + ", " + q + "has_client=" + hasClient + q + ", " + q + "has_meta=" + hasMeta + q,
               "- Planned tasks (" + taskIds.length + "):",
               ...(hasTasks ? taskIds.map((id) => "  - " + q + id + q) : ["  - _None (dprint + meta checks only)_"]),
@@ -185,7 +295,7 @@ jobs:
             appendFileSync(process.env.GITHUB_STEP_SUMMARY!, summary);
           '
 
-  verify:
+  verify-backend:
     name: ${{ matrix.name }}
     needs: plan
     runs-on: ${{ matrix.os }}
@@ -194,7 +304,7 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.backend_matrix) }}
     defaults:
       run:
         shell: bash
@@ -219,51 +329,8 @@ jobs:
         id: prepare
         uses: ./.github/actions/prepare
         with:
-          restore-turbo-cache: ${{ needs.plan.outputs.has_tasks == 'true' && !inputs.force }}
-
-      - name: Set up nsh
-        if: needs.plan.outputs.has_client == 'true'
-        uses: ./.github/actions/setup-nsh
-
-      - name: Set up sccache
-        id: sccache
-        if: needs.plan.outputs.has_client == 'true'
-        uses: mozilla-actions/sccache-action@v0.0.11
-        with:
-          version: v0.21.0
-
-      - name: Configure sccache
-        if: steps.sccache.outcome == 'success'
-        run: |
-          {
-            echo "RUSTC_WRAPPER=sccache"
-            echo "SCCACHE_GHA_ENABLED=true"
-            echo "SCCACHE_IDLE_TIMEOUT=0"
-            echo "CARGO_INCREMENTAL=0"
-          } >> "$GITHUB_ENV"
-
-      - name: Read Rust toolchain version
-        id: rust-version
-        if: needs.plan.outputs.has_client == 'true'
-        run: |
-          rustc_ver=$(rustc -vV | awk '/^release:/{rel=$2} /^host:/{host=$2} END{print rel "-" host}')
-          echo "version=$rustc_ver" >> "$GITHUB_OUTPUT"
-
-      - name: Cache nsh Rust artifacts
-        if: needs.plan.outputs.has_client == 'true'
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.nsh/builds
-            ~/.nsh/nshms
-            ~/.nsh/target/describe
-            ~/.nsh/target/runner
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: nsh-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-version.outputs.version }}-${{ hashFiles('.nsh_version') }}-${{ hashFiles('.github/actions/setup-nsh/action.yml', 'apps/client/nsh.json', 'apps/client/nsh.lock') }}
-          restore-keys: |
-            nsh-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-version.outputs.version }}-${{ hashFiles('.nsh_version') }}-
+          cache-scope: backend
+          restore-turbo-cache: ${{ matrix.has_tasks && !inputs.force }}
 
       - name: Cache dprint
         if: matrix.os == 'ubuntu-latest'
@@ -287,15 +354,9 @@ jobs:
           "TEMP=$tmp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "TMP=$tmp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      # Pre-start the daemon outside Turbo's per-task Windows Job Objects so the
-      # server (and its stats) survive across `@eta/client:typecheck` and `test`.
-      - name: Start sccache server
-        if: steps.sccache.outcome == 'success'
-        run: sccache --start-server
-
       - name: Turbo
         id: turbo
-        if: needs.plan.outputs.has_tasks == 'true'
+        if: matrix.has_tasks
         env:
           CI: "1"
           MSYS_NO_PATHCONV: "1"
@@ -315,7 +376,156 @@ jobs:
           else
             read -ra tasks <<< "$TURBO_TASKS_PLATFORM"
           fi
-          args=("${tasks[@]}" --continue --concurrency=50%)
+          args=("${tasks[@]}" --filter='!@eta/client' --continue --concurrency=50%)
+          if [[ -n "$SCOPE" ]]; then args+=("$SCOPE"); fi
+          if [[ -n "$FORCE" ]]; then args+=("$FORCE"); fi
+          bunx turbo run "${args[@]}"
+
+      - name: The checks left tracked files as they were
+        if: ${{ !cancelled() && (steps.turbo.outcome == 'success' || steps.turbo.outcome == 'failure') }}
+        run: |
+          changed=$(git status --porcelain --untracked-files=no)
+          if [[ -n $changed ]]; then
+            echo "::error::The checks changed tracked files; commit what they wrote:"
+            echo "$changed"
+            git diff
+            exit 1
+          fi
+
+      - name: Did Turborepo cache anything
+        id: turbo-new
+        if: ${{ !cancelled() && !inputs.force && matrix.has_tasks && (steps.turbo.outcome == 'success' || steps.turbo.outcome == 'failure') }}
+        run: |
+          if [[ -n $(find .turbo/cache -type f -newer "$RUNNER_TEMP/turbo-start" -print -quit 2>/dev/null) ]]; then
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save Turborepo
+        if: ${{ !cancelled() && !inputs.force && matrix.has_tasks && steps.turbo-new.outputs.new }}
+        uses: actions/cache/save@v6
+        with:
+          path: .turbo/cache
+          key: ${{ steps.prepare.outputs.turbo-cache-key }}
+
+  verify-client:
+    name: ${{ matrix.name }}
+    needs: plan
+    if: needs.plan.outputs.has_client == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.client_matrix) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+
+      - name: Prepare
+        id: prepare
+        uses: ./.github/actions/prepare
+        with:
+          cache-scope: ${{ matrix.cache_scope }}
+          restore-turbo-cache: ${{ !inputs.force }}
+
+      - name: Set up nsh
+        uses: ./.github/actions/setup-nsh
+
+      - name: Set up sccache
+        id: sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: v0.21.0
+
+      - name: Configure sccache
+        if: steps.sccache.outcome == 'success'
+        run: |
+          {
+            echo "RUSTC_WRAPPER=sccache"
+            echo "SCCACHE_GHA_ENABLED=true"
+            echo "SCCACHE_IDLE_TIMEOUT=0"
+            echo "CARGO_INCREMENTAL=0"
+          } >> "$GITHUB_ENV"
+
+      - name: Read Rust toolchain version
+        id: rust-version
+        run: |
+          rustc_ver=$(rustc -vV | awk '/^release:/{rel=$2} /^host:/{host=$2} END{print rel "-" host}')
+          echo "version=$rustc_ver" >> "$GITHUB_OUTPUT"
+
+      - name: Restore nsh Rust artifacts
+        id: nsh-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.nsh/builds
+            ~/.nsh/nshms
+            ~/.nsh/target/describe/nsh-app-*
+            ~/.nsh/target/debug/nsh-app-*
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: nsh-rust-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-version.outputs.version }}-${{ hashFiles('.nsh_version') }}-${{ hashFiles('.github/actions/setup-nsh/action.yml', 'apps/client/nsh.json', 'apps/client/nsh.lock') }}
+          restore-keys: |
+            nsh-rust-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-version.outputs.version }}-${{ hashFiles('.nsh_version') }}-
+            nsh-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-version.outputs.version }}-${{ hashFiles('.nsh_version') }}-
+
+      - name: Prune stale nsh build outputs on cache miss
+        if: steps.nsh-cache.outputs.cache-hit != 'true'
+        run: rm -rf ~/.nsh/builds ~/.nsh/target/describe ~/.nsh/target/debug
+
+      - name: Use long temp path on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP "turbo-tmp"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          "TEMP=$tmp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "TMP=$tmp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      # Pre-start the daemon outside Turbo's per-task Windows Job Objects so the
+      # server (and its stats) survive across `@eta/client:typecheck` and `test`.
+      - name: Start sccache server
+        if: steps.sccache.outcome == 'success'
+        run: sccache --start-server
+
+      - name: Turbo
+        id: turbo
+        env:
+          CI: "1"
+          MSYS_NO_PATHCONV: "1"
+          SCM_BASE: ${{ needs.plan.outputs.scm_base }}
+          SCOPE: ${{ needs.plan.outputs.scope }}
+          FORCE: ${{ inputs.force && '--force' || '' }}
+          CLIENT_TASKS: ${{ matrix.tasks }}
+          ETA_CLIENT_TEST_SHARD: ${{ matrix.shard }}
+        run: |
+          touch "$RUNNER_TEMP/turbo-start"
+          if [[ -n "$SCM_BASE" ]]; then
+            export TURBO_SCM_BASE="$SCM_BASE"
+          fi
+          if [[ -z "$ETA_CLIENT_TEST_SHARD" ]]; then
+            unset ETA_CLIENT_TEST_SHARD
+          fi
+          read -ra tasks <<< "$CLIENT_TASKS"
+          args=("${tasks[@]}" --filter=@eta/client --continue --concurrency=1)
           if [[ -n "$SCOPE" ]]; then args+=("$SCOPE"); fi
           if [[ -n "$FORCE" ]]; then args+=("$FORCE"); fi
           bunx turbo run "${args[@]}"
@@ -336,16 +546,32 @@ jobs:
             exit 1
           fi
 
+      # Save only from shard 1/2 (or unsharded) after a green run so Linux shard 1/2's
+      # superset (target/describe + target/debug) never races with shard 2/2.
+      - name: Save nsh Rust artifacts
+        if: ${{ !cancelled() && !inputs.force && matrix.shard != '2/2' && steps.nsh-cache.outputs.cache-hit != 'true' && steps.turbo.outcome == 'success' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.nsh/builds
+            ~/.nsh/nshms
+            ~/.nsh/target/describe/nsh-app-*
+            ~/.nsh/target/debug/nsh-app-*
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: nsh-rust-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-version.outputs.version }}-${{ hashFiles('.nsh_version') }}-${{ hashFiles('.github/actions/setup-nsh/action.yml', 'apps/client/nsh.json', 'apps/client/nsh.lock') }}
+
       - name: Did Turborepo cache anything
         id: turbo-new
-        if: ${{ !cancelled() && !inputs.force && needs.plan.outputs.has_tasks == 'true' && (steps.turbo.outcome == 'success' || steps.turbo.outcome == 'failure') }}
+        if: ${{ !cancelled() && !inputs.force && (steps.turbo.outcome == 'success' || steps.turbo.outcome == 'failure') }}
         run: |
           if [[ -n $(find .turbo/cache -type f -newer "$RUNNER_TEMP/turbo-start" -print -quit 2>/dev/null) ]]; then
             echo "new=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Save Turborepo
-        if: ${{ !cancelled() && !inputs.force && needs.plan.outputs.has_tasks == 'true' && steps.turbo-new.outputs.new }}
+        if: ${{ !cancelled() && !inputs.force && steps.turbo-new.outputs.new }}
         uses: actions/cache/save@v6
         with:
           path: .turbo/cache
@@ -392,17 +618,19 @@ jobs:
 
   # The one status to require: every planned OS and meta job passed.
   check:
-    needs: [plan, verify, ci-meta]
+    needs: [plan, verify-backend, verify-client, ci-meta]
     if: always() && !cancelled()
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions: {}
     env:
       PLAN_RESULT: ${{ needs.plan.result }}
-      VERIFY_RESULT: ${{ needs.verify.result }}
+      BACKEND_RESULT: ${{ needs.verify-backend.result }}
+      CLIENT_RESULT: ${{ needs.verify-client.result }}
       META_RESULT: ${{ needs.ci-meta.result }}
       TASK_COUNT: ${{ needs.plan.outputs.task_count }}
       HAS_TASKS: ${{ needs.plan.outputs.has_tasks }}
+      HAS_CLIENT: ${{ needs.plan.outputs.has_client }}
       HAS_META: ${{ needs.plan.outputs.has_meta }}
     steps:
       - name: Summarize and enforce gate
@@ -412,8 +640,9 @@ jobs:
             echo ""
             echo "| Job | Result |"
             echo "| --- | --- |"
-            echo "| \`plan\` | \`${PLAN_RESULT}\` (tasks: ${TASK_COUNT:-0}, has_tasks: ${HAS_TASKS:-false}, has_meta: ${HAS_META:-false}) |"
-            echo "| \`verify\` | \`${VERIFY_RESULT}\` |"
+            echo "| \`plan\` | \`${PLAN_RESULT}\` (tasks: ${TASK_COUNT:-0}, has_tasks: ${HAS_TASKS:-false}, has_client: ${HAS_CLIENT:-false}, has_meta: ${HAS_META:-false}) |"
+            echo "| \`verify-backend\` | \`${BACKEND_RESULT}\` |"
+            echo "| \`verify-client\` | \`${CLIENT_RESULT}\` |"
             echo "| \`ci-meta\` | \`${META_RESULT}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -421,11 +650,23 @@ jobs:
             echo "::error::plan job did not succeed ($PLAN_RESULT)."
             exit 1
           fi
-          if [[ "$VERIFY_RESULT" != "success" ]]; then
-            echo "::error::One or more OS verification jobs did not pass ($VERIFY_RESULT)."
+          if [[ "$BACKEND_RESULT" != "success" ]]; then
+            echo "::error::One or more backend verification jobs did not pass ($BACKEND_RESULT)."
             exit 1
           fi
-          if [[ "$META_RESULT" != "success" && "$META_RESULT" != "skipped" ]]; then
+          if [[ "$HAS_CLIENT" == "true" && "$CLIENT_RESULT" != "success" ]]; then
+            echo "::error::One or more client verification jobs did not pass ($CLIENT_RESULT)."
+            exit 1
+          fi
+          if [[ "$HAS_CLIENT" != "true" && "$CLIENT_RESULT" != "success" && "$CLIENT_RESULT" != "skipped" ]]; then
+            echo "::error::Client verification job ended in unexpected state ($CLIENT_RESULT)."
+            exit 1
+          fi
+          if [[ "$HAS_META" == "true" && "$META_RESULT" != "success" ]]; then
             echo "::error::ci-meta job did not pass ($META_RESULT)."
+            exit 1
+          fi
+          if [[ "$HAS_META" != "true" && "$META_RESULT" != "success" && "$META_RESULT" != "skipped" ]]; then
+            echo "::error::ci-meta job ended in unexpected state ($META_RESULT)."
             exit 1
           fi

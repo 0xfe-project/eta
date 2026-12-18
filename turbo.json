@@ -74,6 +74,8 @@
         "scripts/**",
         "package.json",
         "turbo.json",
+        "apps/client/turbo.json",
+        ".github/actions/*/action.yml",
         ".github/workflows/ci.yml",
         "apps/*/package.json",
         "packages/*/package.json"

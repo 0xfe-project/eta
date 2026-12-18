@@ -1,3 +1,4 @@
+import type { StagedClientWorkspace } from "./nsh-client-args";
 import {
   copyFileSync,
   cpSync,
@@ -5,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -22,14 +24,20 @@ import {
 import { writeClientIcons } from "./client-icons";
 import {
   assertUniqueHarmonyosCargoCrates,
+  extractClientTestShardArgs,
   resolveNshClientArgs,
   resolveNshClientEnv,
   seedHarmonyosRunnerCargoLock,
+  stageShardedClientWorkspace,
 } from "./nsh-client-args";
 
 const root = resolve(import.meta.dir, "..");
 const cwd = join(root, "apps", "client");
-const args = resolveNshClientArgs(process.argv.slice(2), process.env);
+const { args: shardStrippedArgs, shard } = extractClientTestShardArgs(
+  process.argv.slice(2),
+  process.env,
+);
+const args = resolveNshClientArgs(shardStrippedArgs, process.env);
 const nsh = process.env.ETA_NSH ?? "nsh";
 const fromClient = createRequire(join(cwd, "package.json"));
 const meta = (await Bun.file(join(cwd, "nsh.json")).json()) as {
@@ -162,6 +170,7 @@ const manifest =
   !args.includes("-h") &&
   !!(updateUrl || updateKey);
 let staging: string | undefined;
+let shardStaging: StagedClientWorkspace | undefined;
 let harmonyosRunnerLock: string | undefined;
 const flatpakState = join(cwd, ".flatpak-builder");
 const hadFlatpakState = existsSync(flatpakState);
@@ -355,13 +364,35 @@ try {
     );
   }
   const nshEnv = resolveNshClientEnv({ env: process.env, target });
-  await run(nsh, command, cwd, nshEnv);
+  if (args[0] === "test" && shard && shard.total > 1) {
+    shardStaging = stageShardedClientWorkspace({ repoRoot: root, shard });
+    process.stdout.write(
+      `[nsh-client] shard ${shard.index}/${shard.total}: running ${shardStaging.selectedFiles.length}/${shardStaging.totalFiles} test files\n`,
+    );
+    if (shardStaging.selectedFiles.length > 0) {
+      await run(nsh, command, shardStaging.stagedClientDir, nshEnv);
+    }
+  } else {
+    await run(nsh, command, cwd, nshEnv);
+  }
   if (harmonyos && harmonyosRunnerLock && existsSync(harmonyosRunnerLock)) {
     assertUniqueHarmonyosCargoCrates(
       await Bun.file(harmonyosRunnerLock).text(),
     );
   }
 } finally {
+  if (shardStaging) {
+    const origLock = join(cwd, "nsh.lock");
+    const stagedLock = join(shardStaging.stagedClientDir, "nsh.lock");
+    if (existsSync(stagedLock)) {
+      const stagedText = readFileSync(stagedLock, "utf8");
+      const origText = existsSync(origLock)
+        ? readFileSync(origLock, "utf8")
+        : "";
+      if (stagedText !== origText) writeFileSync(origLock, stagedText);
+    }
+    rmSync(shardStaging.stagingRoot, { recursive: true, force: true });
+  }
   if (staging) rmSync(staging, { recursive: true, force: true });
   if (linuxFlatpak && !hadFlatpakState)
     rmSync(flatpakState, { recursive: true, force: true });

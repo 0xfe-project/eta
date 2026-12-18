@@ -296,4 +296,62 @@ describe("workspace check coverage contract", () => {
     expect([...ciTasks].sort()).toEqual(expectedSorted);
     expect(new Set(ciTasks).size).toBe(ciTasks.length);
   });
+
+  it("splits Backend and Client across ci.yml while preserving workflow_call, gate, and full task coverage", () => {
+    const ciText = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
+    const ci = Bun.YAML.parse(ciText) as {
+      on?: {
+        workflow_call?: {
+          inputs?: Record<string, unknown>;
+        };
+      };
+      jobs?: Record<
+        string,
+        {
+          needs?: string[];
+          steps?: Array<{ name?: string; run?: string }>;
+        }
+      >;
+    };
+
+    expect(Object.keys(ci.on?.workflow_call?.inputs ?? {}).sort()).toEqual([
+      "all",
+      "force",
+      "platforms",
+    ]);
+
+    expect(ci.jobs?.plan).toBeDefined();
+    expect(ci.jobs?.["verify-backend"]).toBeDefined();
+    expect(ci.jobs?.["verify-client"]).toBeDefined();
+    expect(ci.jobs?.["ci-meta"]).toBeDefined();
+    expect(ci.jobs?.check?.needs).toEqual(
+      expect.arrayContaining([
+        "plan",
+        "verify-backend",
+        "verify-client",
+        "ci-meta",
+      ]),
+    );
+
+    const backendTurboRun =
+      ci.jobs?.["verify-backend"]?.steps?.find((s) => s.name === "Turbo")
+        ?.run ?? "";
+    expect(backendTurboRun).toContain("--filter='!@eta/client'");
+
+    const clientTurboRun =
+      ci.jobs?.["verify-client"]?.steps?.find((s) => s.name === "Turbo")?.run ??
+      "";
+    expect(clientTurboRun).toContain("--filter=@eta/client");
+    expect(clientTurboRun).toContain("ETA_CLIENT_TEST_SHARD");
+
+    expect(ciText).toContain("Client (Linux, 1/2)");
+    expect(ciText).toContain("Client (Linux, 2/2)");
+    expect(ciText).toContain("Client (Windows, 1/2)");
+    expect(ciText).toContain("Client (Windows, 2/2)");
+    expect(ciText).toContain("Client (macOS, 1/2)");
+    expect(ciText).toContain("Client (macOS, 2/2)");
+    expect(ciText).toContain("build typecheck test");
+    expect(ciText).toContain("build lint test");
+    expect(ciText).toContain("~/.nsh/target/debug/nsh-app-*");
+  });
 });

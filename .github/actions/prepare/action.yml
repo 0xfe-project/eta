@@ -8,6 +8,9 @@ inputs:
   restore-turbo-cache:
     description: Whether to restore .turbo/cache for this OS runner.
     default: "true"
+  cache-scope:
+    description: Lane name isolating .turbo/cache archives across parallel jobs (e.g. backend, client-1, client-2).
+    default: all
 
 outputs:
   turbo-cache-key:
@@ -25,7 +28,9 @@ runs:
     - name: Name the Turborepo cache
       id: turbo-key
       shell: bash
-      run: echo "key=turbo-$RUNNER_OS-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      env:
+        CACHE_SCOPE: ${{ inputs.cache-scope }}
+      run: echo "key=turbo-${CACHE_SCOPE}-$RUNNER_OS-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
     - name: Restore Turborepo
       if: inputs.restore-turbo-cache == 'true'
@@ -34,5 +39,6 @@ runs:
         path: .turbo/cache
         key: ${{ steps.turbo-key.outputs.key }}
         restore-keys: |
-          turbo-${{ runner.os }}-${{ github.sha }}-
+          turbo-${{ inputs.cache-scope }}-${{ runner.os }}-${{ github.sha }}-
+          turbo-${{ inputs.cache-scope }}-${{ runner.os }}-
           turbo-${{ runner.os }}-

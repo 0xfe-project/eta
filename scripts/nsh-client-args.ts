@@ -2,11 +2,16 @@ import {
   accessSync,
   constants,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
 } from "node:fs";
-import { availableParallelism, homedir } from "node:os";
+import { availableParallelism, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 
@@ -68,6 +73,342 @@ export function resolveNshClientArgs(
     String(defaultClientTestJobs(env)),
     ...rawArgs.slice(1),
   ];
+}
+
+export interface ClientTestShard {
+  index: number;
+  total: number;
+}
+
+const NSH_TEST_VALUE_FLAGS = new Set([
+  "-j",
+  "--jobs",
+  "--filter",
+  "--junit",
+  "--target",
+  "--browser",
+  "--web-host",
+  "--device",
+  "--display",
+]);
+
+const CLIENT_TEST_IGNORED_DIRS = new Set([
+  ".git",
+  ".nsh",
+  ".turbo",
+  "dist",
+  "node_modules",
+  "out",
+]);
+
+function compareCodepoint(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function isClientTestFile(fileName: string): boolean {
+  return fileName.endsWith(".test.ts") || fileName.endsWith(".test.tsx");
+}
+
+/**
+ * Parses a 1-based `<index>/<total>` shard specification, returning `undefined`
+ * when unset or blank and throwing on malformed or out-of-range values.
+ */
+export function parseClientTestShard(
+  raw: string | undefined,
+): ClientTestShard | undefined {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed === "") return undefined;
+  const match = /^(\d+)\/(\d+)$/.exec(trimmed);
+  if (!match) {
+    throw new Error(
+      `Invalid test shard "${raw}" (expected <index>/<total>, e.g. 1/2).`,
+    );
+  }
+  const index = Number(match[1]);
+  const total = Number(match[2]);
+  if (
+    !Number.isSafeInteger(index) ||
+    !Number.isSafeInteger(total) ||
+    total < 1 ||
+    index < 1 ||
+    index > total
+  ) {
+    throw new Error(
+      `Invalid test shard "${raw}" (require 1 <= index <= total and total >= 1).`,
+    );
+  }
+  return { index, total };
+}
+
+/**
+ * Strips `--shard` flags (which `nsh test` does not understand) and resolves
+ * the active test shard from `--shard` or `ETA_CLIENT_TEST_SHARD`.
+ */
+export function extractClientTestShardArgs(
+  rawArgs: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+): { args: string[]; shard: ClientTestShard | undefined } {
+  if (rawArgs[0] !== "test") {
+    return { args: [...rawArgs], shard: undefined };
+  }
+
+  const separator = rawArgs.indexOf("--");
+  const flagEnd = separator === -1 ? rawArgs.length : separator;
+  const stripped: string[] = ["test"];
+  let hasCliShard = false;
+  let cliShardRaw: string | undefined;
+  let hasHelp = false;
+  let hasPositionalPath = separator !== -1 && separator + 1 < rawArgs.length;
+
+  for (let i = 1; i < flagEnd; i += 1) {
+    const arg = rawArgs[i]!;
+    if (arg === "--shard") {
+      const next = i + 1 < flagEnd ? rawArgs[i + 1] : undefined;
+      if (next === undefined) {
+        throw new Error(
+          "Missing value for --shard (expected <index>/<total>).",
+        );
+      }
+      hasCliShard = true;
+      cliShardRaw = next;
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("--shard=")) {
+      const value = arg.slice("--shard=".length);
+      if (value.trim() === "") {
+        throw new Error(
+          "Missing value for --shard (expected <index>/<total>).",
+        );
+      }
+      hasCliShard = true;
+      cliShardRaw = value;
+      continue;
+    }
+
+    stripped.push(arg);
+    if (arg === "--help" || arg === "-h") {
+      hasHelp = true;
+      continue;
+    }
+    if (NSH_TEST_VALUE_FLAGS.has(arg)) {
+      if (i + 1 < flagEnd) {
+        stripped.push(rawArgs[i + 1]!);
+        i += 1;
+      }
+      continue;
+    }
+    if (!arg.startsWith("-")) {
+      hasPositionalPath = true;
+    }
+  }
+
+  if (separator !== -1) {
+    stripped.push(...rawArgs.slice(separator));
+  }
+
+  if (hasHelp) {
+    return { args: stripped, shard: undefined };
+  }
+
+  if (hasCliShard) {
+    const shard = parseClientTestShard(cliShardRaw);
+    if (hasPositionalPath) {
+      throw new Error("Cannot combine --shard with an explicit test path.");
+    }
+    return { args: stripped, shard };
+  }
+
+  if (hasPositionalPath) {
+    return { args: stripped, shard: undefined };
+  }
+
+  return {
+    args: stripped,
+    shard: parseClientTestShard(env.ETA_CLIENT_TEST_SHARD),
+  };
+}
+
+/**
+ * Lists all client test files (`*.test.ts`, `*.test.tsx`) under `clientTestDir`
+ * as POSIX relative paths in deterministic codepoint order.
+ */
+export function listClientTestFiles(clientTestDir: string): string[] {
+  if (!existsSync(clientTestDir)) return [];
+  const found: string[] = [];
+
+  const walk = (dir: string, prefix: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (CLIENT_TEST_IGNORED_DIRS.has(entry.name)) continue;
+        walk(join(dir, entry.name), rel);
+      } else if (entry.isFile() && isClientTestFile(entry.name)) {
+        found.push(rel);
+      }
+    }
+  };
+
+  walk(clientTestDir, "");
+  return found.sort(compareCodepoint);
+}
+
+/**
+ * Deterministically partitions sorted test files across `shard.total` shards
+ * using interleaved modulo assignment (`idx % total === index - 1`).
+ */
+export function partitionClientTestFiles(
+  files: readonly string[],
+  shard: ClientTestShard,
+): string[] {
+  if (
+    !Number.isSafeInteger(shard.index) ||
+    !Number.isSafeInteger(shard.total) ||
+    shard.total < 1 ||
+    shard.index < 1 ||
+    shard.index > shard.total
+  ) {
+    throw new Error(
+      `Invalid test shard ${String(shard.index)}/${String(shard.total)}.`,
+    );
+  }
+  const sorted = Array.from(new Set(files)).sort(compareCodepoint);
+  return sorted.filter((_, idx) => idx % shard.total === shard.index - 1);
+}
+
+export interface StagedClientWorkspace {
+  stagingRoot: string;
+  stagedClientDir: string;
+  selectedFiles: string[];
+  totalFiles: number;
+}
+
+function linkDirectory(source: string, destination: string): void {
+  symlinkSync(
+    source,
+    destination,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+}
+
+function copyDirectory(source: string, destination: string): void {
+  cpSync(source, destination, { recursive: true, dereference: true });
+}
+
+/**
+ * Stages a temporary `<root>/apps/client` mirror containing only the test files
+ * assigned to `shard`, while preserving ancestor paths (`packages`, `test`,
+ * `node_modules`) and relative fixture/asset URLs.
+ */
+export function stageShardedClientWorkspace(options: {
+  repoRoot: string;
+  shard: ClientTestShard;
+  tempRoot?: string;
+}): StagedClientWorkspace {
+  const { repoRoot, shard } = options;
+  const clientDir = join(repoRoot, "apps", "client");
+  const clientTestDir = join(clientDir, "test");
+  const allFiles = listClientTestFiles(clientTestDir);
+  const selectedFiles = partitionClientTestFiles(allFiles, shard);
+  const selectedSet = new Set(selectedFiles);
+
+  const stagingRoot = mkdtempSync(
+    join(
+      options.tempRoot ?? tmpdir(),
+      `eta-client-shard-${shard.index}of${shard.total}-`,
+    ),
+  );
+
+  try {
+    for (const topDir of ["node_modules", "packages", "test"]) {
+      const src = join(repoRoot, topDir);
+      if (existsSync(src)) {
+        linkDirectory(src, join(stagingRoot, topDir));
+      }
+    }
+
+    const stagedClientDir = join(stagingRoot, "apps", "client");
+    mkdirSync(stagedClientDir, { recursive: true });
+
+    const skippedClientEntries = new Set([
+      ".nsh",
+      "dist",
+      "out",
+      "target",
+      "test",
+    ]);
+    for (const entry of readdirSync(clientDir, { withFileTypes: true })) {
+      if (skippedClientEntries.has(entry.name)) continue;
+      const src = join(clientDir, entry.name);
+      const dst = join(stagedClientDir, entry.name);
+      if (entry.name === "node_modules") {
+        linkDirectory(src, dst);
+      } else if (entry.isDirectory()) {
+        // Copy internal client trees (src, assets, scripts, ...) so nsh's bundler
+        // sees every asset's realpath inside stagedClientDir rather than outside it.
+        copyDirectory(src, dst);
+      } else if (entry.isFile()) {
+        copyFileSync(src, dst);
+      } else if (entry.isSymbolicLink()) {
+        if (statSync(src).isDirectory()) copyDirectory(src, dst);
+        else copyFileSync(src, dst);
+      }
+    }
+
+    const iconsDir = join(clientDir, ".nsh", "icons");
+    if (existsSync(iconsDir)) {
+      mkdirSync(join(stagedClientDir, ".nsh"), { recursive: true });
+      copyDirectory(iconsDir, join(stagedClientDir, ".nsh", "icons"));
+    }
+
+    const populateTestDir = (
+      srcDir: string,
+      dstDir: string,
+      relPrefix: string,
+    ) => {
+      mkdirSync(dstDir, { recursive: true });
+      for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
+        const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+        const src = join(srcDir, entry.name);
+        const dst = join(dstDir, entry.name);
+        if (entry.isDirectory()) {
+          if (CLIENT_TEST_IGNORED_DIRS.has(entry.name)) continue;
+          const dirPrefix = `${rel}/`;
+          const containsTests = allFiles.some((file) =>
+            file.startsWith(dirPrefix),
+          );
+          if (!containsTests) {
+            copyDirectory(src, dst);
+          } else {
+            populateTestDir(src, dst, rel);
+          }
+        } else if (entry.isFile()) {
+          if (isClientTestFile(entry.name)) {
+            if (selectedSet.has(rel)) {
+              copyFileSync(src, dst);
+            }
+          } else {
+            copyFileSync(src, dst);
+          }
+        }
+      }
+    };
+
+    if (existsSync(clientTestDir)) {
+      populateTestDir(clientTestDir, join(stagedClientDir, "test"), "");
+    }
+
+    return {
+      stagingRoot,
+      stagedClientDir,
+      selectedFiles,
+      totalFiles: allFiles.length,
+    };
+  } catch (error) {
+    rmSync(stagingRoot, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 export const HARMONYOS_RUNNER_LOCK_FILE = "harmonyos-runner.Cargo.lock";

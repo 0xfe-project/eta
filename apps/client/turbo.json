@@ -13,12 +13,14 @@
     "typecheck": {
       "env": ["ETA_NSH"],
       // Forward `CI` (so `scripts/nsh-client-args.ts` skips local `sccache` defaults on CI),
-      // `sccache`, Linux wasm `llvm-ar`, and GitHub Actions cache env vars through Turbo Strict
-      // Mode to `nsh` -> `cargo` -> `rustc` without splitting Turbo task cache keys.
+      // `NSH_HOME`, `sccache`, Linux wasm `llvm-ar`, Windows short-temp overrides, and GitHub
+      // Actions cache env vars through Turbo Strict Mode to `nsh` -> `cargo` -> `rustc` without
+      // splitting Turbo task cache keys.
       // CI also pre-starts `sccache --start-server` before `turbo run` so Turbo's
       // Windows Job Objects do not terminate the daemon between tasks.
       "passThroughEnv": [
         "CI",
+        "NSH_HOME",
         "RUSTC_WRAPPER",
         "CARGO_INCREMENTAL",
         "SCCACHE_*",
@@ -26,7 +28,9 @@
         "ACTIONS_CACHE_SERVICE_V2",
         "ACTIONS_CACHE_URL",
         "ACTIONS_RESULTS_URL",
-        "ACTIONS_RUNTIME_TOKEN"
+        "ACTIONS_RUNTIME_TOKEN",
+        "TEMP",
+        "TMP"
       ],
       "inputs": [
         "$TURBO_EXTENDS$",
@@ -37,12 +41,15 @@
       ]
     },
     "test": {
-      "env": ["ETA_NSH"],
+      // Include `ETA_CLIENT_TEST_SHARD` in the task hash so sharded CI runs (`1/2`, `2/2`)
+      // and local unsharded runs never collide on the same Turborepo cache entry.
+      "env": ["ETA_NSH", "ETA_CLIENT_TEST_SHARD"],
       // `scripts/nsh-client-args.ts` reads `CI` to pick `-j 1` on CI runners under
       // Turbo Strict Mode without splitting cache keys from local runs. Also forward
-      // sccache and GitHub Actions cache env vars to `nsh` -> `cargo` -> `rustc`.
+      // `NSH_HOME`, `sccache`, temp overrides, and GitHub Actions cache env vars.
       "passThroughEnv": [
         "CI",
+        "NSH_HOME",
         "RUSTC_WRAPPER",
         "CARGO_INCREMENTAL",
         "SCCACHE_*",
@@ -50,12 +57,14 @@
         "ACTIONS_CACHE_SERVICE_V2",
         "ACTIONS_CACHE_URL",
         "ACTIONS_RESULTS_URL",
-        "ACTIONS_RUNTIME_TOKEN"
+        "ACTIONS_RUNTIME_TOKEN",
+        "TEMP",
+        "TMP"
       ],
-      // `nsh check` and `nsh test` both compile the nshm `describe` crates into
-      // `~/.nsh/target/describe`. Ordering `test` after `typecheck` avoids
-      // running those Cargo builds concurrently on a cold cache.
-      "dependsOn": ["$TURBO_EXTENDS$", "typecheck"],
+      // `nsh check` compiles `unify: false` into `~/.nsh/target/describe`, whereas `nsh test`
+      // compiles `unify: true` into `~/.nsh/target/debug`. Do not depend on `typecheck` here
+      // so Windows, macOS, and Client shard 2/2 skip redundant `nsh check` work.
+      "dependsOn": ["$TURBO_EXTENDS$"],
       "inputs": [
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/.nsh_version",
