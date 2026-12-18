@@ -19,11 +19,13 @@ Use this skill whenever opening or updating a pull request in `0xfe-project/eta`
 Before pushing:
 
 ```bash
+eval "$(nshvm env)" && nshvm use # Before any apps/client check, test, or screenshot (if missing: nshvm install "$(cat .nsh_version)")
 git status -s
 git log --oneline origin/main..HEAD
 ```
 
 - Run the verification scope matching the task's `eta-fast-ship` tier (`dprint` + targeted checks for Tier S; targeted + single client test pass + `knip` for Tier M; `bun run check:affected` for Tier L / cross-package changes).
+- **Never** skip `typecheck`, `nsh test`, or UI PR screenshots as a GAP due to a stale default `nsh` binary when `nshvm` can switch to or install `.nsh_version`.
 - Confirm the branch has only intended commits and no temporary files or PNGs.
 - Push your branch to `origin`:
   ```bash

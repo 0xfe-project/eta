@@ -9,6 +9,22 @@ Read `docs/README.md` inside that installed package first, then read the relevan
 This block is written and re-added by `turbo` before repository-scoped commands when an AI agent is detected. In the Turborepo source repository, its template is defined in `crates/turborepo-cli/src/cli/agent_guidance.rs`. Removing the managed block while updates are enabled means a later qualifying invocation will add it again. Set `"agentGuidance": false` in the root `turbo.json` or `turbo.jsonc` to opt out; this does not remove an existing block. Keep the block committed with your work to avoid an uncommitted change on the next agent invocation.
 <!-- END:turborepo-agent-rules -->
 
+## NSH Version (`nshvm`)
+
+Before running ANY `apps/client` or `nsh` command (`typecheck`, `test`, `package:web`, `nsh check`, screenshots, etc.), activate the version pinned in `.nsh_version`:
+
+```bash
+eval "$(nshvm env)" && nshvm use
+```
+
+If that version is not installed yet, install it first:
+
+```bash
+nshvm install "$(cat .nsh_version)" && nshvm use
+```
+
+Never skip `typecheck`, `nsh test`, verification, or PR screenshots as a GAP due to a stale or mismatched default `nsh` binary when `nshvm` can switch to or install `.nsh_version`.
+
 ## Feature Verification
 
 After modifying any Eta feature, follow [`.agents/skills/eta-verify/SKILL.md`](.agents/skills/eta-verify/SKILL.md): read the matching surface doc under `.agents/skills/eta-verify/references/features/`, verify real user paths and persisted side effects, and sync-update the feature doc if behavior or gotchas changed.

@@ -17,6 +17,15 @@ Verify changes in `0xfe-project/eta` against real user paths, backend persistenc
 
 ## Launch an isolated instance
 
+Always activate the pinned `nsh` version from `.nsh_version` first before any `apps/client` command (`dev`, `package:web`, `typecheck`, `nsh test`, or screenshots):
+
+```bash
+eval "$(nshvm env)" && nshvm use
+# If missing: nshvm install "$(cat .nsh_version)" && nshvm use
+```
+
+**Never** skip `typecheck`, `nsh test`, or UI verification/screenshots as a GAP due to a stale default `nsh` binary when `nshvm` can switch to or install `.nsh_version`.
+
 Always use a temporary `HOME` and non-default ports so verification never reads or mutates `~/.eta` or collides with a running host on `8787` / dev server on `3000`.
 
 ### Option A: Live dev server (fast iteration)
@@ -34,6 +43,8 @@ curl -fsS -o /dev/null http://127.0.0.1:13000/
 `bun run --cwd apps/client package:web` writes `index.html` under `apps/client/dist/Eta` (not `apps/client/dist`). Omit `--no-llm` or `--no-web` when verifying model gateways or web search.
 
 ```bash
+eval "$(nshvm env)" && nshvm use
+export NSH_HOME="${NSH_HOME:-$HOME/.nsh}"
 bun run --cwd apps/client package:web
 VERIFY_HOME="$(mktemp -d /tmp/eta-verify-home.XXXXXX)"
 HOME="$VERIFY_HOME" bun apps/eta/src/main.ts \
@@ -47,7 +58,7 @@ curl -fsS http://127.0.0.1:18787/up
 ## Driving and automated checks
 
 - **Web UI**: drive with `agent-browser --session eta-verify` (or `bunx agent-browser`) using `snapshot -i`, `click`, `fill`, `press`, `wait --text`, `wait --fn`, and `reload`. See `.agents/skills/eta-screenshot/SKILL.md` for viewport (`1280 800`, `1024 768`, `390 844`), light/dark media, and screenshot hygiene.
-- **Client headless `nsh test`**: `bun run --cwd apps/client test test/<file>.test.tsx` (or `bun run --cwd apps/client test`).
+- **Client headless `nsh test`**: after `eval "$(nshvm env)" && nshvm use`, run `bun run --cwd apps/client test test/<file>.test.tsx` (or `bun run --cwd apps/client test`).
 - **Host Vitest suite**: `bun run --cwd apps/eta test test/<file>.test.ts` (or `bun run --cwd apps/eta test`).
 - **Repo checks**: `bun run check:affected` and `bun --bun dprint check`.
 

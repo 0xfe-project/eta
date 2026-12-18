@@ -14,9 +14,8 @@ Run all commands from the repository root.
 ### 1. Activate the pinned `nsh` and build the web bundle
 
 ```bash
-# Activate the version pinned in .nsh_version (currently 0.9.0)
-eval "$(nshvm env)"
-nshvm use
+# Activate the version pinned in .nsh_version (if missing: nshvm install "$(cat .nsh_version)")
+eval "$(nshvm env)" && nshvm use
 
 # On Linux, Cargo's wasm32-unknown-unknown build needs llvm-ar (often version-suffixed)
 AR_BIN="$(command -v llvm-ar || { ls /usr/bin/llvm-ar-[0-9]* /usr/lib/llvm-*/bin/llvm-ar 2>/dev/null || true; } | sort -V | tail -n1)"
@@ -92,7 +91,7 @@ When tuning color palettes, light/dark modes, typography, or spacing interactive
 ## Six Pitfalls to Avoid
 
 1. **`nshvm` / `.nsh_version` and `NSH_HOME` mismatches**
-   - The repository pins its Native Shell version in `.nsh_version` (`0.9.0`), and `scripts/nsh-client.ts` invokes `process.env.ETA_NSH ?? "nsh"`. Always activate the pinned binary first (`eval "$(nshvm env)" && nshvm use`), or pass `ETA_NSH="$HOME/.local/share/nshvm/versions/$(cat .nsh_version)/bin/nsh"`.
+   - The repository pins its Native Shell version in `.nsh_version`, and `scripts/nsh-client.ts` invokes `process.env.ETA_NSH ?? "nsh"`. Always activate the pinned binary first (`eval "$(nshvm env)" && nshvm use`, or `nshvm install "$(cat .nsh_version)" && nshvm use` if missing), or pass `ETA_NSH="$HOME/.local/share/nshvm/versions/$(cat .nsh_version)/bin/nsh"`. Never skip builds or previews due to a mismatched default `nsh`.
    - `nsh` stores installed `nshms`, cached runtimes, and build artifacts under `NSH_HOME` (defaulting to `$HOME/.nsh`). If you isolate `HOME` (for example `HOME="$VERIFY_HOME"`) or point `NSH_HOME` at another version's directory, `nsh` cannot resolve `nshms` or prebuilt targets. Preserve `export NSH_HOME="$HOME/.nsh"` before changing `HOME`, and avoid mixing caches from a different `nsh` release.
 
 2. **Linux `llvm-ar` requirement for `wasm32-unknown-unknown`**
