@@ -345,6 +345,8 @@ export function NextRightSidebar(props: {
   project?: ProjectView;
   dockedTaskId: string;
   onSelectTask: (taskId: string) => void;
+  onLocateTaskInChat?: (taskId: string, anchorMessageId?: string) => void;
+  onOpenTaskPage?: (taskId: string) => void;
   onCreateTask: () => void;
   onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
   onOpenCaptain: () => void;
@@ -683,6 +685,8 @@ export function NextRightSidebar(props: {
               tasks={props.tasks}
               dockedTaskId={props.dockedTaskId}
               onSelectTask={props.onSelectTask}
+              onLocateTaskInChat={props.onLocateTaskInChat}
+              onOpenTaskPage={props.onOpenTaskPage}
               onCreateTask={props.onCreateTask}
             />
           </View>

@@ -2,6 +2,7 @@ import type {
   BoardTaskDetail,
   BoardTaskStatus,
   BoardTaskView,
+  TaskActivityView,
   TaskRunView,
 } from "@eta/client-contracts";
 import { signal, View } from "nsh";
@@ -62,6 +63,10 @@ import {
   NextTaskCancelModal,
   NextTaskDeleteModal,
 } from "./task-action-modals";
+import {
+  taskAnchorMessageId,
+  taskLinkedConversationId,
+} from "./task-detail-shared";
 import { NextTaskReturnModal } from "./task-return-modal";
 import { NextTaskStatusPicker } from "./task-status-picker";
 import { NextTaskUsageSection } from "./task-usage-section";
@@ -98,7 +103,11 @@ function isRunActive(run: TaskRunView): boolean {
 export function NextTaskDetailModal(props: {
   taskId: string;
   onClose: () => void;
-  onOpenInChat: (conversationId: string | null, taskId: string) => void;
+  onOpenInChat: (
+    conversationId: string | null,
+    taskId: string,
+    focus?: { messageId?: string; seq?: number; cardKey?: string },
+  ) => void;
   onSelectTask?: (id: string) => void;
   onCreateSubtask?: (parentId: string) => void;
   onDeleted?: () => void;
@@ -435,16 +444,35 @@ export function NextTaskDetailModal(props: {
             );
         };
 
+        const linkedConvId = () =>
+          taskLinkedConversationId({
+            conversationId: item().conversationId,
+            originConversationId: detail()?.originConversationId,
+          });
+        const linkedGroupName = () => {
+          const cid = linkedConvId();
+          return cid ? host.conversation(cid)?.name : undefined;
+        };
+        const anchorMsgId = () =>
+          taskAnchorMessageId(
+            item(),
+            host.list<TaskActivityView>(target(), "activity"),
+          );
+        const modalSubtitle = () => {
+          const groupPrefix = linkedGroupName()
+            ? `#${linkedGroupName()} › `
+            : "";
+          return parentCrumb()
+            ? `${groupPrefix}#${item().number} / ${parentCrumb()}`
+            : `${groupPrefix}#${item().number}`;
+        };
+
         return (
           <>
             <Modal
               testID="next-task-detail-modal"
               title={item().title}
-              subtitle={
-                parentCrumb()
-                  ? `#${item().number} / ${parentCrumb()}`
-                  : `#${item().number}`
-              }
+              subtitle={modalSubtitle()}
               width={modalWidth}
               onClose={props.onClose}
               headerActions={
@@ -476,32 +504,41 @@ export function NextTaskDetailModal(props: {
               footer={
                 <>
                   <View style={{ ...row, gap: space[4] }}>
-                    <View
-                      testID="next-modal-open-chat"
-                      role="button"
-                      onPress={() => {
-                        props.onOpenInChat(item().conversationId, item().id);
-                        props.onClose();
-                      }}
-                      hoverStyle={{
-                        backgroundColor: nextElevation(c()).cardHover,
-                      }}
-                      focusVisibleStyle={focusRing(c())}
-                      style={{
-                        ...row,
-                        gap: space[4],
-                        height: control.md,
-                        paddingHorizontal: space[12],
-                        borderRadius: radius.md,
-                        ...nextElevation(c()).cardStyle,
-                        cursor: "pointer",
-                      }}
-                    >
-                      <KubaiIcon name="external" sm />
-                      <NextText variant="small" weight={weight.medium}>
-                        {text("nextOpen")}
-                      </NextText>
-                    </View>
+                    <If when={linkedConvId()}>
+                      {(convId) => (
+                        <View
+                          testID="next-modal-open-chat"
+                          role="button"
+                          onPress={() => {
+                            const msgId = anchorMsgId();
+                            props.onOpenInChat(
+                              convId(),
+                              item().id,
+                              msgId ? { messageId: msgId } : undefined,
+                            );
+                            props.onClose();
+                          }}
+                          hoverStyle={{
+                            backgroundColor: nextElevation(c()).cardHover,
+                          }}
+                          focusVisibleStyle={focusRing(c())}
+                          style={{
+                            ...row,
+                            gap: space[4],
+                            height: control.md,
+                            paddingHorizontal: space[12],
+                            borderRadius: radius.md,
+                            ...nextElevation(c()).cardStyle,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <KubaiIcon name="external" sm />
+                          <NextText variant="small" weight={weight.medium}>
+                            {text("nextOpen")}
+                          </NextText>
+                        </View>
+                      )}
+                    </If>
 
                     <View
                       testID="next-modal-rerun"

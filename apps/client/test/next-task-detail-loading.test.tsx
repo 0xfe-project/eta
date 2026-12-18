@@ -67,14 +67,18 @@ test("NextTaskDetailPane and DockedTaskDetail show NextDetailSkeleton when summa
   await app.press("id:next-docked-goal-toggle");
   expect(app.texts().join(" ")).toContain("end-of-goal");
 
-  // External wait banner docked in Zone C & dependency row
+  // External wait banner docked in Zone C & 1-line graph disclosure strip
   expect(
     app.shows("id:next-docked-composer-zone >> id:next-docked-external-wait"),
   ).toBe(true);
   expect(
     app.shows("id:next-docked-scroll >> id:next-docked-external-wait"),
   ).toBe(false);
-  expect(app.shows("id:next-docked-edge-task-2")).toBe(true);
+  expect(app.shows("id:next-docked-graph-toggle")).toBe(true);
+  expect(app.shows("id:next-docked-graph-edge-task-2")).toBe(false);
+  await app.press("id:next-docked-graph-toggle");
+  await app.waitFor("id:next-docked-graph-edge-task-2");
+  expect(app.shows("id:next-docked-graph-edge-task-2")).toBe(true);
 
   // All 7 statuses in status picker
   await app.press("id:next-docked-status-btn");

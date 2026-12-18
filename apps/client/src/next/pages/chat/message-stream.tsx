@@ -53,7 +53,7 @@ import {
 import { createQuoteSelection } from "../../../app/quote-selection";
 import { uiText, useText } from "../../../i18n";
 import { AttachmentFiles } from "../../../services/attachment-files";
-import { follow, useHost } from "../../../services/host";
+import { follow, relativeTime, useHost } from "../../../services/host";
 import { PictureModes } from "../../../services/picture-mode";
 import {
   resolveMediaPictures,
@@ -2457,6 +2457,15 @@ export function NextMessageStream(props: {
   ): ResolvedAttachment {
     const execId = taskExecutorId(task);
     const assignee = execId ? (host.agent(execId)?.name ?? "") : "";
+    const baseMeta = assignee || text("nextUnassigned");
+    const replyMeta =
+      task.comments > 0
+        ? `${
+            task.comments === 1
+              ? uiText("oneTaskReply")
+              : uiText("taskReplyCount", { count: task.comments })
+          } · ${relativeTime(task.updatedAt)}`
+        : "";
     return {
       key,
       kind: "task",
@@ -2464,7 +2473,7 @@ export function NextMessageStream(props: {
       pillText: taskStatusLabel(task.status),
       pillTone: taskPillTone(task.status),
       title: task.title,
-      meta: assignee || text("nextUnassigned"),
+      meta: replyMeta ? `${baseMeta} · ${replyMeta}` : baseMeta,
       task,
       taskId: task.id,
     };

@@ -121,6 +121,7 @@ export function NextChatPage(props: {
   captainProblem?: unknown;
   onRetryCaptain?: () => void;
   onDockedTaskChange?: (taskId: string) => void;
+  onOpenTaskPage?: (taskId?: string) => void;
   onNavigateCaptain: () => void;
   onNewConversation?: () => void;
   onPending?: (focus?: string) => void;
@@ -728,6 +729,17 @@ export function NextChatPage(props: {
     }
   }
 
+  function locateTaskInChat(taskId: string, anchorMessageId?: string) {
+    let messageId = anchorMessageId;
+    if (!messageId) {
+      const matched = messages().find((m) => m.data?.taskId === taskId);
+      messageId = matched?.id;
+    }
+    if (!messageId) return;
+    if (responsive().narrowRightRail) narrowRightDrawerOpen.set(false);
+    void jumpToTarget({ messageId });
+  }
+
   const renderRightSidebar = (mode?: "drawer" | "sheet") => (
     <NextRightSidebar
       tab={rightTab()}
@@ -756,6 +768,8 @@ export function NextChatPage(props: {
       project={project()}
       dockedTaskId={dockedTaskId()}
       onSelectTask={openDockedTask}
+      onLocateTaskInChat={locateTaskInChat}
+      onOpenTaskPage={props.onOpenTaskPage}
       onCreateTask={() => creatingTask.set(true)}
       onOpenArtifact={(artifact, version) =>
         previewArtifact.set({ artifact, version })

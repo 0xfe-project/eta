@@ -50,7 +50,11 @@ export function NextTasksPage(props: {
   initialTaskId?: string;
   /** A new task the search palette starts from its query: opens the create form on it. */
   createTaskDraft?: { title: string };
-  onOpenTaskInChat: (conversationId: string | null, taskId: string) => void;
+  onOpenTaskInChat: (
+    conversationId: string | null,
+    taskId: string,
+    focus?: { messageId?: string; seq?: number; cardKey?: string },
+  ) => void;
   /** The user closed the detail. The workspace must forget the remembered id. */
   onDetailClosed?: () => void;
 }) {

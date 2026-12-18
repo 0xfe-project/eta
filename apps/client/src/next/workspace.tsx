@@ -397,9 +397,23 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     link("chat", id);
   }
 
-  function openTaskInChat(conversationId: string | null, taskId: string) {
+  function openTaskInChat(
+    conversationId: string | null,
+    taskId: string,
+    focus?: { messageId?: string; seq?: number; cardKey?: string },
+  ) {
     rememberPlace("task", taskId);
-    if (conversationId) conversation.set(conversationId);
+    if (conversationId) {
+      conversation.set(conversationId);
+      if (focus?.messageId || focus?.seq !== undefined || focus?.cardKey) {
+        chatFocusToken += 1;
+        chatFocus.set({
+          conversationId,
+          ...focus,
+          token: chatFocusToken,
+        });
+      }
+    }
     dockedTask.set(taskId);
     phoneChatOpen.set(true);
     page.set("chat");
@@ -646,6 +660,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
               }
               onRetryCaptain={() => void openCaptain()}
               onDockedTaskChange={dockedTask.set}
+              onOpenTaskPage={openTaskPage}
               onNavigateCaptain={() => {
                 phoneChatOpen.set(true);
                 navigate("captain");

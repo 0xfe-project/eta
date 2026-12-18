@@ -122,6 +122,11 @@ function NextTaskCommentBody(
   const canSend = () => !input.disabled();
   const shadowSet = () => nextShadowFor(c());
 
+  const placeholder = () =>
+    props.task?.number
+      ? uiText("replyToTaskPlaceholder", { number: props.task.number })
+      : text("nextCommentPlaceholder");
+
   return (
     <View
       testID="next-task-comment-box"
@@ -145,7 +150,7 @@ function NextTaskCommentBody(
         </NextText>
       </If>
 
-      {/* Main Composer Card */}
+      {/* Main Composer Card (2-row layout: full-width route caption + action toolbar) */}
       <View
         style={{
           position: "relative",
@@ -153,15 +158,15 @@ function NextTaskCommentBody(
           borderRadius: radius.lg,
           paddingVertical: space[8],
           paddingHorizontal: space[12],
-          gap: space[8],
+          gap: space[4],
         }}
       >
         <TaskCommentInputField
           controller={input}
           surface="next"
           testID={props.inputTestID ?? "next-task-detail-comment-input"}
-          label={text("nextCommentPlaceholder")}
-          placeholder={text("nextCommentPlaceholder")}
+          label={placeholder()}
+          placeholder={placeholder()}
           variant={props.compact ? "small" : undefined}
           minHeight={textareaMinHeight}
           maxHeight={textareaMaxHeight}
@@ -169,6 +174,14 @@ function NextTaskCommentBody(
           padding={editorPad}
         />
 
+        {/* Row 1: Dedicated 10px wake-route caption line (never truncates in 268px dock) */}
+        <View testID="next-task-comment-wake-preview" style={{ minWidth: 0 }}>
+          <NextText variant="caption" tone={note() ? "ink" : "muted"} lines={1}>
+            {wakeHint()}
+          </NextText>
+        </View>
+
+        {/* Row 2: Uncluttered action toolbar */}
         <View
           style={{
             ...row,
@@ -176,7 +189,7 @@ function NextTaskCommentBody(
             gap: space[8],
           }}
         >
-          <View style={{ ...row, gap: space[4], flex: 1, minWidth: 0 }}>
+          <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
             <If when={input.takesFiles()}>
               <View
                 testID="next-task-comment-attach-btn"
@@ -198,18 +211,6 @@ function NextTaskCommentBody(
                 <KubaiIcon name="plus" sm />
               </View>
             </If>
-            <View
-              testID="next-task-comment-wake-preview"
-              style={{ flex: 1, minWidth: 0 }}
-            >
-              <NextText
-                variant="caption"
-                tone={note() ? "ink" : "muted"}
-                lines={1}
-              >
-                {wakeHint()}
-              </NextText>
-            </View>
           </View>
 
           <View style={{ ...row, gap: space[4], flexShrink: 0 }}>

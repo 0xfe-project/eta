@@ -72,7 +72,7 @@ function TaskQuestionCard(props: { item: InteractionView }) {
         gap: space[8],
         padding: space[12],
         borderRadius: radius.lg,
-        ...nextElevation(c()).surfaceStyle,
+        ...nextElevation(c()).cardStyle,
       }}
     >
       <View style={{ ...row, justifyContent: "space-between", gap: space[8] }}>

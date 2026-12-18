@@ -1,6 +1,6 @@
 import type { ViewLayout } from "nsh/test";
 import { expect, open, test } from "nsh/test";
-import { palette } from "../src/shared/theme";
+import { nextElevation, palette } from "../src/shared/theme";
 
 const fixture = "./fixtures/next-task-timeline-artifacts.tsx";
 
@@ -40,7 +40,9 @@ const artifactRows = [
 
 for (const scheme of ["light", "dark"] as const) {
   for (const mode of ["compact", "pane"] as const) {
-    test(`artifact events read as plain activity lines, not boxed cards (${mode}, ${scheme})`, async () => {
+    test(`artifact events render as 32px deliverable cards while deleted artifacts remain plain lines (${mode}, ${scheme})`, async () => {
+      const pal = palette(scheme);
+      const el = nextElevation(pal);
       const app = await open(fixture, {
         platform: "macos",
         width: 640,
@@ -52,45 +54,34 @@ for (const scheme of ["light", "dark"] as const) {
       await app.waitFor("id:next-task-event-ev-dep");
       for (const row of artifactRows) await app.waitFor(row);
 
-      // Each artifact event is the same row as a dependency event: same style, no fill, no box.
-      const lineStyle = app.viewStyle("id:next-task-event-ev-dep");
-      for (const row of artifactRows) {
-        expect(app.viewStyle(row)).toEqual(lineStyle);
-        expect(app.viewStyle(row)?.backgroundColor ?? null).toBeNull();
-      }
-      const dep = app.layout("id:next-task-event-ev-dep")!;
-      for (const row of artifactRows)
-        expect(Math.abs(app.layout(row)!.x - dep.x)).toBeLessThan(0.5);
-      if (mode === "pane") {
-        // With room for one line, every activity line is one caption line tall.
-        for (const row of artifactRows)
-          expect(Math.abs(app.layout(row)!.height - dep.height)).toBeLessThan(
-            0.5,
-          );
-      }
-
-      // The clickable artifact title sits inline in its line, unfilled at rest.
+      // Active artifact events render as 32px clickable deliverable cards with card fill.
       for (const id of ["art-spec", "art-notes"]) {
-        const link = `id:next-task-artifact-${id}`;
-        expect(app.shows(link)).toBe(true);
+        const chip = `id:next-task-artifact-${id}`;
+        expect(app.shows(chip)).toBe(true);
         expect(
-          inside(app.layout(link)!, app.layout(`id:next-task-event-ev-${id}`)!),
+          inside(app.layout(chip)!, app.layout(`id:next-task-event-ev-${id}`)!),
         ).toBe(true);
-        expect(app.viewStyle(link)?.backgroundColor ?? null).toBeNull();
+        expect(app.layout(chip)!.height).toBeGreaterThanOrEqual(32);
+        expect(app.viewStyle(chip)?.backgroundColor).toBe(rgbaHex(el.card));
       }
       for (const shown of ["Ada", "v2", "v3", "v1"])
         expect(app.texts()).toContain(shown);
       expect(app.shows("label:Open artifact “Design spec”")).toBe(true);
 
-      // A deleted artifact keeps its line and its note, and is not clickable.
+      // A deleted artifact keeps its plain activity line and note, and is not clickable.
+      const lineStyle = app.viewStyle("id:next-task-event-ev-dep");
+      expect(app.viewStyle("id:next-task-event-ev-art-gone")).toEqual(
+        lineStyle,
+      );
       await app.waitFor("id:next-task-artifact-deleted-ev-art-gone");
       expect(app.shows("id:next-task-artifact-art-gone")).toBe(false);
       expect(app.texts()).toContain("published artifact “Old draft”");
     });
   }
 
-  test(`artifact title opens the preview at its version, calm hover (${scheme})`, async () => {
+  test(`artifact deliverable card opens the preview at its version, calm hover (${scheme})`, async () => {
     const pal = palette(scheme);
+    const el = nextElevation(pal);
     const app = await open(fixture, {
       platform: "macos",
       width: 640,
@@ -109,9 +100,7 @@ for (const scheme of ["light", "dark"] as const) {
     ];
     const before = Object.fromEntries(tracked.map((s) => [s, app.layout(s)!]));
     await app.hover(link);
-    expect(app.viewStyle(link)?.backgroundColor).toBe(
-      rgbaHex(pal.selectedSoft),
-    );
+    expect(app.viewStyle(link)?.backgroundColor).toBe(rgbaHex(el.cardHover));
     for (const [s, b] of Object.entries(before)) {
       const a = app.layout(s)!;
       expect(Math.abs(a.x - b.x)).toBeLessThan(0.5);
