@@ -1,15 +1,9 @@
 import type { Theme, UiVersion } from "../../shared/appearance-types";
 import { colorScheme, View } from "nsh";
 import { colors, focusRing, Icon, Label, palette, row } from "../../components";
-import {
-  icon,
-  nextShadow,
-  radius,
-  space,
-  weight,
-} from "../../components/tokens";
+import { icon, radius, space, weight } from "../../components/tokens";
 import { uiText, useText } from "../../i18n";
-import { isDarkCanvas } from "../../shared/theme";
+import { nextShadowFor } from "../../shared/theme";
 
 // design-value: mini preview frame dimensions for side-by-side onboarding style comparison
 const previewHeight = 148;
@@ -71,8 +65,7 @@ function resolvedMode(theme: Theme): "light" | "dark" {
 /** Mini window preview illustrating the Colorful interface aesthetic. */
 function ColorfulPreview(props: { mode: "light" | "dark" }) {
   const p = () => palette(props.mode);
-  const shadowSet = () =>
-    isDarkCanvas(p().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(p());
 
   return (
     <View

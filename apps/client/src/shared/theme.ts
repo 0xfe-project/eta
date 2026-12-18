@@ -152,12 +152,63 @@ export function nextIconHues(isDark: boolean): NextIconHues {
   return isDark ? nextIconHuesDark : nextIconHuesLight;
 }
 
+interface NextShadowEntry {
+  readonly x: number;
+  readonly y: number;
+  readonly blur: number;
+  readonly spread?: number;
+  readonly color: string;
+}
+
+interface NextShadowSet {
+  readonly btn: readonly NextShadowEntry[];
+  readonly primary: readonly NextShadowEntry[];
+  readonly float: readonly NextShadowEntry[];
+  readonly composer: readonly NextShadowEntry[];
+  readonly boardDetail: readonly NextShadowEntry[];
+}
+
+function darkPaletteRgba(c: typeof light, alpha: number): string {
+  const hex = mixHex("#000000", c.surface, 0.65).replace("#", "");
+  if (hex.length < 6) return `rgba(0, 0, 0, ${alpha})`;
+  const r = Number.parseInt(hex.slice(0, 2), 16);
+  const g = Number.parseInt(hex.slice(2, 4), 16);
+  const b = Number.parseInt(hex.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+/**
+ * Palette-aware shadow tokens for Next UI (`src/next/`).
+ *
+ * - Light palettes and Default Dark (`#0c0c0d`) keep `nextShadow.light` / `nextShadow.dark` 100% unchanged.
+ * - Non-default dark palettes derive a deeply darkened hue from `c.surface` with softer opacities so
+ *   elevated controls do not cast harsh pitch-black halos on lighter/tinted dark canvases.
+ */
+export function nextShadowFor(c: typeof light): NextShadowSet {
+  if (!isDarkCanvas(c.canvas)) return nextShadow.light;
+  if (c.canvas.toLowerCase() === "#0c0c0d") return nextShadow.dark;
+  const rgba = (alpha: number) => darkPaletteRgba(c, alpha);
+  return {
+    btn: [
+      { x: 0, y: 2, blur: 6, spread: -1, color: rgba(0.24) },
+      { x: 0, y: 1, blur: 2, color: rgba(0.16) },
+    ],
+    primary: [{ x: 0, y: 2, blur: 6, color: rgba(0.22) }],
+    float: [
+      { x: 0, y: 18, blur: 44, spread: -8, color: rgba(0.44) },
+      { x: 0, y: 6, blur: 16, spread: -4, color: rgba(0.26) },
+    ],
+    composer: [{ x: 0, y: 2, blur: 8, color: rgba(0.22) }],
+    boardDetail: [{ x: -8, y: 0, blur: 28, color: rgba(0.28) }],
+  };
+}
+
 /**
  * Multi-step tonal elevation tokens for Next UI (`src/next/`).
  *
  * - Light mode keeps every surface, border, and shadow 100% identical to `light` / `nextShadow.light`.
  * - Dark mode establishes a clear tonal elevation ladder (`canvas` < `recessed` < `card` < `popover` < `cardHover`)
- *   with crisp subtle 1px borders and deep ambient drop shadows, supporting both the default dark palette
+ *   with crisp subtle 1px borders and ambient drop shadows, supporting both the default dark palette
  *   and custom dark palettes (Catppuccin, Nord, Tokyo Night, etc.).
  */
 export interface NextElevation {
@@ -176,7 +227,7 @@ export interface NextElevation {
   railBorder: string;
   scrim: string;
   badgeInk: string;
-  shadow: typeof nextShadow.light | typeof nextShadow.dark;
+  shadow: NextShadowSet;
   cardStyle: ViewStyle;
   /** Border-matched transparent style for inactive controls that toggle `cardStyle`. */
   cardGhostStyle: ViewStyle;
@@ -231,7 +282,7 @@ export function nextElevation(c: typeof light): NextElevation {
   }
 
   const isDefaultDark = c.canvas.toLowerCase() === "#0c0c0d";
-  const shadow = nextShadow.dark;
+  const shadow = nextShadowFor(c);
   const recessed = isDefaultDark ? "#131315" : mixHex(c.ink, c.canvas, 0.05);
   const card = isDefaultDark ? "#1b1b1e" : mixHex(c.ink, c.canvas, 0.09);
   const cardHover = isDefaultDark ? "#252529" : mixHex(c.ink, c.canvas, 0.14);
@@ -260,7 +311,7 @@ export function nextElevation(c: typeof light): NextElevation {
     surfaceBorder,
     popoverBorder,
     railBorder,
-    scrim: "rgba(0, 0, 0, 0.64)",
+    scrim: isDefaultDark ? "rgba(0, 0, 0, 0.64)" : darkPaletteRgba(c, 0.56),
     badgeInk: isDefaultDark ? "#0a0a0a" : c.canvas,
     shadow,
     cardStyle: {

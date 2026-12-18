@@ -31,16 +31,15 @@ import {
   focusRing,
   fontFamily,
   Fonts,
-  isDarkCanvas,
   nextElevation,
   nextSansFont,
+  nextShadowFor,
   row,
 } from "../../../shared/theme";
 import { showToast } from "../../../shared/toast-store";
 import {
   avatar,
   control,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -134,8 +133,7 @@ export function NextTaskDetailModal(props: {
   const summary = () => host.tasks().find((t) => t.id === props.taskId);
   const task = () => detail() ?? summary();
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
 
   /**
    * Moves the status ahead of the host: every place that shows the task shows it at once. If the

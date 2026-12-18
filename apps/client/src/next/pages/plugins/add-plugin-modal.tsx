@@ -6,16 +6,15 @@ import { messageOfError } from "../../../shared/plugins-logic";
 import {
   colors,
   focusRing,
-  isDarkCanvas,
   nextElevation,
   nextMonoFont,
+  nextShadowFor,
   row,
   textFaces,
   textStyle,
 } from "../../../shared/theme";
 import {
   control,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -30,8 +29,7 @@ export function AddPluginModal(props: { onClose: () => void }) {
   const host = useHost();
   const c = colors();
   const type = textFaces();
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
 
   const repo = signal("");
   const rev = signal("");

@@ -46,17 +46,16 @@ import {
   colors,
   focusRing,
   grow,
-  isDarkCanvas,
   nextElevation,
   nextMonoFont,
   nextSansFont,
+  nextShadowFor,
   row,
   textFaces,
   textStyle,
 } from "../../../shared/theme";
 import {
   control,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -119,8 +118,7 @@ export function InstalledScene(props: {
   const c = colors();
   const type = textFaces();
   const isZh = () => formatLocale().startsWith("zh");
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
 
   const query = signal("");
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;

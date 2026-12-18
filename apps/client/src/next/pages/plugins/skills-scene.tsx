@@ -16,17 +16,12 @@ import {
   grow,
   nextElevation,
   nextSansFont,
+  nextShadowFor,
   row,
   textFaces,
   textStyle,
 } from "../../../shared/theme";
-import {
-  control,
-  nextShadow,
-  radius,
-  space,
-  weight,
-} from "../../../shared/tokens";
+import { control, radius, space, weight } from "../../../shared/tokens";
 import {
   KubaiIcon,
   NextEmptyState,
@@ -249,8 +244,7 @@ export function NextSkillsScene(props: {
     />
   );
 
-  const shadowSet = () =>
-    nextElevation(c()).isDark ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
   const el = nextElevation(c());
 
   const skillRows = () => (

@@ -25,9 +25,9 @@ import {
   fontFamily,
   Fonts,
   grow,
-  isDarkCanvas,
   nextElevation,
   nextSansFont,
+  nextShadowFor,
   row,
 } from "../../../shared/theme";
 import {
@@ -35,7 +35,6 @@ import {
   border,
   control,
   layer,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -123,8 +122,7 @@ export function NextTaskDetailPane(props: {
     tasksApi.mutations.unarchive(transport),
   );
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
 
   /** Why the last status change failed, said under the status until the menu opens again. */
   const statusError = signal("");

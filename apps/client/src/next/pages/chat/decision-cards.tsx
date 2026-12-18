@@ -34,9 +34,9 @@ import {
   focusRing,
   fontFamily,
   Fonts,
-  isDarkCanvas,
   nextElevation,
   nextSansFont,
+  nextShadowFor,
   row,
   textFaces,
   textStyle,
@@ -45,7 +45,6 @@ import {
   avatar,
   border,
   control,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -201,8 +200,7 @@ export function NextProposalCard(props: {
   const text = useText();
   const busy = signal<"" | "approve" | "reject">("");
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
 
   const kindLabel = () => {
     const key = proposalKindKey(props.operation.kind);
@@ -448,8 +446,7 @@ export function NextQuestionCard(props: {
     }
   });
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
 
   const isPending = () => props.interaction.status === "pending";
   const canSubmit = () =>
@@ -815,8 +812,7 @@ export function NextTaskDraftModal(props: {
     }
   });
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
 
   const assigneeId = () => data().assignee ?? props.draft.agentId;
   const assigneeName = () =>
@@ -1250,8 +1246,7 @@ export function NextPendingJumpBar(props: {
     }
   });
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
 
   const activeIndex = () => {
     const items = props.items;
