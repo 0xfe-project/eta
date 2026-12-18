@@ -8,6 +8,7 @@ Persistent workspace shell: left rail, utility nav order, groups, `Cmd/Ctrl+K` p
 - `sidebar-toggle-resize`: hide/show (`Cmd/Ctrl+B`, `Cmd/Ctrl+\`) and drag-resize (`eta.sidebar.width`).
 - `utility-nav-order`: drag-reorder items between `pinned` (`next-nav-pending`, `next-nav-tasks`) and `More` (`next-nav-routines`, `next-nav-plugins`, `next-nav-usage`).
 - `conversation-rows`: Captain and group rows with unread/active badges and empty preview fallback.
+- `collapsed-rail`: the collapsed Colorful rail stays at 56px with single-line hover tooltips (`nextHintTooltip`) on each collapsed item (Captain status, pinned items, groups with unread count, New group, Settings) and a compact `···` (`next-nav-more`) button that opens a `NextPopover` (`next-nav-more-popover`) for More items.
 - `group-actions`: context menu to rename, reset context, or archive a conversation.
 - `search-palette`: `Cmd/Ctrl+K` switcher across groups, tasks, messages, agents, artifacts, and quick actions.
 - `host-switcher`: `ETA ⌄` (`next-host-btn`) popover plus reconnecting banner and client update notice.
@@ -21,6 +22,7 @@ Open desktop/tablet workspace (`width >= 600px`). Press `Cmd/Ctrl+B` or `Cmd/Ctr
 ```sh
 bun run --cwd apps/client test test/captain-context-menu.test.tsx
 bun run --cwd apps/client test test/next-shell-stack2.test.tsx
+bun run --cwd apps/client test test/next-collapsed-sidebar-peek.test.tsx
 bun run --cwd apps/eta test conversation-reset-context
 bun run --cwd apps/client test test/desktop-window.test.tsx
 bun run --cwd apps/client test test/next-shell-parity.test.tsx
@@ -36,7 +38,7 @@ bun run --cwd apps/client test test/next-drag-customization.test.tsx
 ## Gotchas
 
 - Colorful auto-collapses the sidebar below 1080px and uses its phone layout below 600px. Both interface styles support phone layouts.
-- Collapse and reopen both Minimalist and Colorful. Check that the chat stays at the same height, the rail contains the expand button beneath the controls, and the sidebar returns to its previous width. While collapsed, use the plus above the groups to open creation and `Cmd/Ctrl+K` to search.
+- Collapse and reopen both Minimalist and Colorful. Check that the chat stays at the same height, the rail contains the expand button beneath the controls, and the sidebar returns to its previous width. While collapsed, use the plus above the groups to open creation and `Cmd/Ctrl+K` to search. Hover collapsed Colorful items to check single-line tooltips, and click `···` (`next-nav-more`) to open the More popover, navigate to a More item, and confirm it closes.
 - Check for a single top-left control cluster when collapsing, reconnecting, opening Settings and resizing. Hover to check the marks. Native window buttons use system hit-testing, so verify minimize, restore, maximize and close on a disposable platform window.
 - Empty conversations show a localized fallback string in `NextSidebar` and must never render blank.
 - Active chat card borders clip if horizontal list padding shrinks; native desktop context menus differ from web and need manual checks.
