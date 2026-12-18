@@ -4,11 +4,13 @@ import type {
   UsageWindow,
 } from "@eta/client-contracts";
 import type { Layout } from "../../components";
+import type { EstimatedUsageCosts } from "../../shared/usage-model";
 import type { PaletteColorKey, TrendBucket } from "./format";
 import { signal, View } from "nsh";
 import { colors, focusRing, Label, row } from "../../components";
 import { control, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
+import { applyEstimatedBucketCosts } from "../../shared/usage-model";
 import { Segmented } from "../../ui";
 import { HintBox } from "../tasks/usage";
 import {
@@ -120,6 +122,7 @@ export function TrendCard(props: {
   totals: UsageTotals;
   days: readonly UsageDayBucket[];
   asOf: number;
+  estimatedCosts?: EstimatedUsageCosts;
   providerFilter: string;
   providersOrder: readonly string[];
   providerName: (id: string) => string;
@@ -127,7 +130,10 @@ export function TrendCard(props: {
   const c = colors();
   const chosenMetric = signal<ChartMetric>("tokens");
   /** No price in the window (subscriptions and gateways report none): no cost chart of zeros. */
-  const showCost = () => props.totals.cost > 0;
+  const showCost = () =>
+    props.estimatedCosts
+      ? (props.estimatedCosts.totalCost ?? 0) > 0
+      : props.totals.cost > 0;
   const metric = (): ChartMetric =>
     chosenMetric() === "cost" && !showCost() ? "tokens" : chosenMetric();
   const granularity = signal<ChartGranularity>("daily");
@@ -139,17 +145,21 @@ export function TrendCard(props: {
 
   const buckets = () => {
     const dim = effectiveGranularity();
-    if (dim === "heatmap") {
-      return buildTrendBuckets(
-        buildCalendarDays(props.days, props.asOf, 30),
-        "daily",
-      );
-    }
-    const span = props.window === "30d" ? 30 : 7;
-    return buildTrendBuckets(
-      buildCalendarDays(props.days, props.asOf, span),
-      dim,
-    );
+    const raw =
+      dim === "heatmap"
+        ? buildTrendBuckets(
+            buildCalendarDays(props.days, props.asOf, 30),
+            "daily",
+          )
+        : buildTrendBuckets(
+            buildCalendarDays(
+              props.days,
+              props.asOf,
+              props.window === "30d" ? 30 : 7,
+            ),
+            dim,
+          );
+    return applyEstimatedBucketCosts(raw, props.estimatedCosts);
   };
 
   const activeBucket = () => {
@@ -162,7 +172,8 @@ export function TrendCard(props: {
 
   const totalReadout = () => {
     if (effectiveGranularity() === "heatmap") return "30d";
-    if (metric() === "cost") return formatUsd(props.totals.cost);
+    if (metric() === "cost")
+      return formatUsd(props.estimatedCosts?.totalCost ?? props.totals.cost);
     if (metric() === "requests")
       return uiText("usageReqCount", {
         count: formatInt(props.totals.requests),

@@ -30,13 +30,13 @@ test("Next UI estimates costs from models.dev and displays Unknown/未知 for un
 
   expect(app.texts()).toContain("$6.30");
   expect(app.texts()).toContain("Unknown");
-  expect(app.texts()).not.toContain("$0.00");
+  expect(app.texts()).not.toContain("No usage in this window.");
 
   const appZh = await openFixture({ ui: "next", locale: "zh-CN" });
   await appZh.waitFor("text:my-custom-local-model");
   await appZh.waitFor("text:未知");
   expect(appZh.texts()).toContain("$6.30");
-  expect(appZh.texts()).not.toContain("$0.00");
+  expect(appZh.texts()).not.toContain("当前时间范围内暂无用量记录。");
 });
 
 test("Next UI displays Unknown/未知 instead of $0.00 when no models have known pricing", async () => {

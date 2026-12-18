@@ -331,6 +331,98 @@ export function formatEstimatedCost(cost: number | null): string {
   return cost === null ? uiText("usageUnknownPrice") : formatUsd(cost);
 }
 
+/**
+ * Distributes `models.dev` estimated provider costs across trend buckets whose
+ * backend-reported cost is `0`, preserving backend values on buckets that already
+ * report positive cost. Because `UsageDayBucket` does not carry per-provider token
+ * counts, unpriced buckets receive each provider's remaining estimated cost weighted
+ * by `bucket.total / unpricedTotalTokens`.
+ */
+export function applyEstimatedBucketCosts(
+  buckets: readonly TrendBucket[],
+  estimatedCosts: EstimatedUsageCosts | undefined,
+): TrendBucket[] {
+  if (
+    !estimatedCosts ||
+    !estimatedCosts.hasCatalog ||
+    estimatedCosts.totalCost === null ||
+    estimatedCosts.totalCost <= 0
+  ) {
+    return buckets.slice();
+  }
+
+  let unpricedTokens = 0;
+  let reportedCost = 0;
+  const reportedByProvider = new Map<string, number>();
+
+  for (const bucket of buckets) {
+    if (bucket.cost > 0) {
+      reportedCost += bucket.cost;
+      for (const [pid, amount] of Object.entries(bucket.costByProvider)) {
+        if (amount > 0) {
+          reportedByProvider.set(
+            pid,
+            (reportedByProvider.get(pid) ?? 0) + amount,
+          );
+        }
+      }
+    } else if (bucket.total > 0) {
+      unpricedTokens += bucket.total;
+    }
+  }
+
+  if (unpricedTokens <= 0) {
+    return buckets.slice();
+  }
+
+  const remainingProviders: Array<[string, number]> = [];
+  for (const [pid, estCost] of estimatedCosts.providerCosts.entries()) {
+    if (estCost === null || estCost <= 0) continue;
+    const remaining = estCost - (reportedByProvider.get(pid) ?? 0);
+    if (remaining > 0) {
+      remainingProviders.push([pid, remaining]);
+    }
+  }
+
+  const remainingTotal =
+    remainingProviders.length > 0
+      ? 0
+      : Math.max(0, estimatedCosts.totalCost - reportedCost);
+
+  if (remainingProviders.length === 0 && remainingTotal <= 0) {
+    return buckets.slice();
+  }
+
+  const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
+
+  return buckets.map((bucket) => {
+    if (bucket.cost > 0 || bucket.total <= 0) return bucket;
+    const share = bucket.total / unpricedTokens;
+    if (remainingProviders.length > 0) {
+      const costByProvider: Record<string, number> = {
+        ...bucket.costByProvider,
+      };
+      let costSum = 0;
+      for (const [pid, remaining] of remainingProviders) {
+        const allocated = round6(remaining * share);
+        if (allocated > 0) {
+          costByProvider[pid] = allocated;
+          costSum += allocated;
+        }
+      }
+      return {
+        ...bucket,
+        cost: round6(costSum),
+        costByProvider,
+      };
+    }
+    return {
+      ...bucket,
+      cost: round6(remainingTotal * share),
+    };
+  });
+}
+
 export interface QuotaRowModel {
   key: string;
   label: string;
