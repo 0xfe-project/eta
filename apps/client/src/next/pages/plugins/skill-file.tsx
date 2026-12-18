@@ -1,19 +1,32 @@
 import type { SkillFileContent } from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
 import type { TextViewBlock, TextViewInline } from "nsh/base";
-import { cleanup, computed, effect, Image, signal, View } from "nsh";
-import { TextView } from "nsh/base";
+import {
+  cleanup,
+  Clipboard,
+  computed,
+  effect,
+  Image,
+  signal,
+  Text,
+  View,
+} from "nsh";
+import { ScrollView, TextView } from "nsh/base";
 import { uiText } from "../../../i18n";
 import {
   colors,
+  focusRing,
   fontFamily,
   Fonts,
   monoFontFamily,
+  nextElevation,
+  nextMonoFont,
   nextSansFont,
+  row,
   textFaces,
 } from "../../../shared/theme";
-import { space } from "../../../shared/tokens";
-import { NextText } from "../../ui";
+import { border, control, radius, space, weight } from "../../../shared/tokens";
+import { KubaiIcon, NextText } from "../../ui";
 import { buildNextMarkdownStyles } from "../../ui/markdown";
 
 // Reading mechanics (link resolution, heading anchors, keyboard links) are
@@ -268,6 +281,140 @@ function NextSkillMarkdownImage(props: {
   );
 }
 
+const codeLineNumberWidth = 44;
+const codeCopyHeight = 20;
+const codeFontSize = 12;
+const codeLineHeight = 18; // design-value: spec #1145 code viewer uses 12/18 nextMonoFont
+
+function NextSkillCodeViewer(props: { path: string; text: string }) {
+  const c = colors();
+  const el = () => nextElevation(c());
+  const fonts = Fonts();
+  const copied = signal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => {
+    if (timer) clearTimeout(timer);
+  });
+
+  const lines = computed(() => {
+    const raw = props.text.replace(/\r\n/g, "\n");
+    const split = raw.split("\n");
+    if (split.length > 1 && split.at(-1) === "") split.pop();
+    return split;
+  });
+
+  const mono = () => monoFontFamily(fonts()) || nextMonoFont;
+
+  const copy = () => {
+    void Clipboard.setString(props.text).then(() => {
+      copied.set(true);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => copied.set(false), 1600);
+    });
+  };
+
+  return (
+    <View
+      testID="next-skills-code-viewer"
+      style={{
+        backgroundColor: el().recessed,
+        borderWidth: border.hair,
+        borderColor: el().isDark ? el().surfaceBorder : c().border,
+        borderRadius: radius.lg,
+        overflow: "hidden",
+      }}
+    >
+      <View
+        style={{
+          ...row,
+          height: control.md,
+          paddingHorizontal: space[12],
+          borderBottomWidth: border.hair,
+          borderColor: el().isDark ? el().surfaceBorder : c().border,
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: space[8],
+        }}
+      >
+        <NextText variant="caption" tone="faint" mono tabular lines={1}>
+          {`${props.path} · ${lines().length}`}
+        </NextText>
+        <View
+          testID="next-skills-code-copy"
+          role="button"
+          focusable
+          accessibilityLabel={uiText("skillCopyCode")}
+          onPress={copy}
+          hoverStyle={{ backgroundColor: c().selected }}
+          focusVisibleStyle={focusRing(c())}
+          style={{
+            ...row,
+            height: codeCopyHeight,
+            paddingHorizontal: space[8],
+            borderRadius: radius.sm,
+            gap: space[4],
+            alignItems: "center",
+            cursor: "pointer",
+          }}
+        >
+          <KubaiIcon name={copied() ? "check" : "copy"} sm tone="muted" />
+          <NextText variant="caption" tone="muted" weight={weight.medium}>
+            {copied() ? uiText("skillCopied") : uiText("skillCopyCode")}
+          </NextText>
+        </View>
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator>
+        <View
+          style={{
+            paddingVertical: space[12],
+            paddingRight: space[16],
+            minWidth: "100%",
+          }}
+        >
+          <Each of={lines()}>
+            {(line, idx) => (
+              <View style={{ ...row, alignItems: "flex-start" }}>
+                <View
+                  style={{
+                    width: codeLineNumberWidth,
+                    paddingRight: space[12],
+                    flexShrink: 0,
+                    alignItems: "flex-end",
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontFamily: mono(),
+                      fontSize: codeFontSize,
+                      lineHeight: codeLineHeight,
+                      color: c().faint,
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {String(idx() + 1)}
+                  </Text>
+                </View>
+                <Text
+                  selectable
+                  style={{
+                    fontFamily: mono(),
+                    fontSize: codeFontSize,
+                    lineHeight: codeLineHeight,
+                    color: c().ink,
+                    whiteSpace: "pre",
+                  }}
+                >
+                  {line() || " "}
+                </Text>
+              </View>
+            )}
+          </Each>
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
 export function NextSkillFile(props: {
   content: SkillFileContent;
   path: string;
@@ -338,9 +485,23 @@ export function NextSkillFile(props: {
           <If
             when={markdown()}
             else={
-              <NextText variant="body" style={{ color: c().ink }}>
-                {text()}
-              </NextText>
+              props.content.kind === "unsupported" ? (
+                <View
+                  style={{
+                    padding: space[16],
+                    borderRadius: radius.lg,
+                    backgroundColor: nextElevation(c()).recessed,
+                    borderWidth: border.hair,
+                    borderColor: c().border,
+                  }}
+                >
+                  <NextText variant="small" tone="muted">
+                    {text()}
+                  </NextText>
+                </View>
+              ) : (
+                <NextSkillCodeViewer path={props.path} text={text()} />
+              )
             }
           >
             <TextView
