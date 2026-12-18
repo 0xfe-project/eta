@@ -401,38 +401,6 @@ export function taskThread(
   return out;
 }
 
-/** A dependency line's mark: linked, unlinked, broken, or back. */
-export function dependencyIcon(entry: TaskActivityView) {
-  const edge = dependencyEntry(entry.data);
-  if (!edge) return undefined;
-  if (edge.action === "blocked")
-    return { name: "warning" as const, tone: "red" as const };
-  if (edge.action === "unblocked")
-    return { name: "refresh" as const, tone: "muted" as const };
-  if (edge.action === "removed" || edge.action === "deleted")
-    return { name: "linkBreak" as const, tone: "muted" as const };
-  return { name: "link" as const, tone: "muted" as const };
-}
-
-/** A watch line's mark: waiting, woken, timed out, blocked/failed, or cancelled. */
-export function watchIcon(entry: TaskActivityView) {
-  const watch = watchEntry(entry.data);
-  if (!watch) return undefined;
-  switch (watch.event) {
-    case "parked":
-      return { name: "refresh" as const, tone: "blue" as const };
-    case "woken":
-      return { name: "check" as const, tone: "green" as const };
-    case "timed_out":
-      return { name: "warning" as const, tone: "warning" as const };
-    case "blocked":
-    case "failed":
-      return { name: "warning" as const, tone: "red" as const };
-    case "cancelled":
-      return { name: "close" as const, tone: "muted" as const };
-  }
-}
-
 /** Text tone for a compact timeline activity line. */
 export function activityTone(
   entry: TaskActivityView,
