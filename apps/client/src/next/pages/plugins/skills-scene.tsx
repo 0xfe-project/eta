@@ -57,7 +57,7 @@ import { buildSkillMarkdown, skillSlug } from "./skill-helpers";
 // design-value: concept v73 .tonal-list width is 312px
 const listWidth = 312;
 const targetMenuWidth = 248;
-const targetChipMaxWidth = 112; // design-value: compact target chip leaves room for 4 scope pills in 312px rail
+const targetChipMaxWidth = 88; // design-value: compact target chip leaves room for 4 scope pills in 312px rail
 const dotSize = 6;
 const pathCaptionHeight = 16;
 
@@ -689,7 +689,7 @@ export function NextSkillsScene(props: {
                 ...row,
                 gap: space[2],
                 alignItems: "center",
-                minWidth: 0,
+                flexShrink: 0,
               }}
             >
               <Each of={scopePills} key={(p) => p.value}>
@@ -711,7 +711,7 @@ export function NextSkillsScene(props: {
                       focusVisibleStyle={focusRing(c(), "inset")}
                       style={{
                         height: control.sm,
-                        paddingHorizontal: space[8],
+                        paddingHorizontal: space[4],
                         borderRadius: radius.md,
                         backgroundColor: active()
                           ? c().selected
@@ -754,15 +754,22 @@ export function NextSkillsScene(props: {
                     ...row,
                     height: control.sm,
                     maxWidth: targetChipMaxWidth,
+                    minWidth: 0,
                     paddingHorizontal: space[4],
                     borderRadius: radius.md,
                     alignItems: "center",
                     gap: space[2],
                     cursor: "pointer",
-                    flexShrink: 0,
+                    flexShrink: 1,
+                    overflow: "hidden",
                   }}
                 >
-                  <NextText variant="caption" tone="muted" lines={1}>
+                  <NextText
+                    variant="caption"
+                    tone="muted"
+                    lines={1}
+                    style={{ flexShrink: 1, minWidth: 0 }}
+                  >
                     {targetChipLabel()}
                   </NextText>
                   <KubaiIcon name="down" sm tone="muted" />

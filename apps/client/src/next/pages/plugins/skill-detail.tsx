@@ -607,6 +607,7 @@ export function NextSkillDetail(props: {
               alignItems: "center",
               minWidth: 0,
               flex: 1,
+              overflow: "hidden",
             }}
           >
             <If when={isPhone()}>
@@ -626,11 +627,23 @@ export function NextSkillDetail(props: {
                 onPress={previousFile}
               />
             </If>
-            <NextText variant="caption" tone="mutedInk" mono lines={1}>
+            <NextText
+              variant="caption"
+              tone="mutedInk"
+              mono
+              lines={1}
+              style={{ flexShrink: 1, minWidth: 0 }}
+            >
               {`${props.skill.name} / ${fileName()}`}
             </NextText>
-            <If when={fileSizeText()}>
-              <NextText variant="caption" tone="faint" mono tabular>
+            <If when={fileSizeText() && !treeOpen()}>
+              <NextText
+                variant="caption"
+                tone="faint"
+                mono
+                tabular
+                style={{ flexShrink: 0 }}
+              >
                 {fileSizeText()}
               </NextText>
             </If>
@@ -645,17 +658,21 @@ export function NextSkillDetail(props: {
               flexShrink: 0,
             }}
           >
-            <ToolbarChip
-              testID="next-skills-trigger-copy"
-              label={
-                triggerCopy.flag() ? uiText("skillCopied") : `/${displayName()}`
-              }
-              mono
-              active={triggerCopy.flag()}
-              subtle={!triggerCopy.flag()}
-              accessibilityLabel={uiText("skillCopyTrigger")}
-              onPress={() => triggerCopy.copy(`/${displayName()} `)}
-            />
+            <If when={!treeOpen()}>
+              <ToolbarChip
+                testID="next-skills-trigger-copy"
+                label={
+                  triggerCopy.flag()
+                    ? uiText("skillCopied")
+                    : `/${displayName()}`
+                }
+                mono
+                active={triggerCopy.flag()}
+                subtle={!triggerCopy.flag()}
+                accessibilityLabel={uiText("skillCopyTrigger")}
+                onPress={() => triggerCopy.copy(`/${displayName()} `)}
+              />
+            </If>
             <If when={!isPhone() && !editing()}>
               <If
                 when={
@@ -690,17 +707,44 @@ export function NextSkillDetail(props: {
               />
             </If>
             <If when={!isPhone()}>
-              <ToolbarChip
+              <View
                 testID="next-skills-copy-path"
-                label={
-                  pathCopy.flag()
-                    ? uiText("skillCopied")
-                    : uiText("skillCopyPath")
-                }
-                iconName={pathCopy.flag() ? "check" : "copy"}
-                subtle
+                role="button"
+                focusable
+                accessibilityLabel={uiText("skillCopyPath")}
                 onPress={() => pathCopy.copy(fullPath())}
-              />
+                hoverStyle={{ backgroundColor: c().selected }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  width: treeOpen() ? control.sm : undefined,
+                  height: control.sm,
+                  paddingHorizontal: treeOpen() ? 0 : space[8],
+                  borderRadius: radius.md,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: space[4],
+                  cursor: "pointer",
+                  flexShrink: 0,
+                }}
+              >
+                <KubaiIcon
+                  name={pathCopy.flag() ? "check" : "copy"}
+                  sm
+                  tone="muted"
+                />
+                <If when={!treeOpen()}>
+                  <NextText
+                    variant="caption"
+                    tone="mutedInk"
+                    weight={weight.medium}
+                  >
+                    {pathCopy.flag()
+                      ? uiText("skillCopied")
+                      : uiText("skillCopyPath")}
+                  </NextText>
+                </If>
+              </View>
             </If>
             <NextPopover
               open={menuOpen()}
