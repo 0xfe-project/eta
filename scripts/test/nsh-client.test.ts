@@ -21,6 +21,7 @@ import {
   HARMONYOS_STUBBED_MODULES,
   HARMONYOS_SYSTEM_SHARE_STUB,
   isCiEnvironment,
+  resolveDesktopUpdateArchiveName,
   resolveNshClientArgs,
   resolveNshClientEnv,
   seedHarmonyosRunnerCargoLock,
@@ -461,5 +462,84 @@ describe("nsh-client HarmonyOS staging dependencies and stubbed imports", () => 
     expect(HARMONYOS_SYSTEM_SHARE_STUB).toContain(
       "export async function showShare",
     );
+  });
+});
+
+describe("nsh-client desktop update archive resolution", () => {
+  it("reuses the archive emitted by NSH when present", () => {
+    expect(
+      resolveDesktopUpdateArchiveName({
+        name: "Eta",
+        version: "0.2.0-rc.28",
+        target: "macos",
+        files: ["Eta.app", "Eta-0.2.0-rc.28-macos-aarch64.tar.gz"],
+        nodeArch: "arm64",
+      }),
+    ).toBe("Eta-0.2.0-rc.28-macos-aarch64.tar.gz");
+
+    expect(
+      resolveDesktopUpdateArchiveName({
+        name: "Eta",
+        version: "0.2.0-rc.28",
+        target: "windows",
+        files: ["Eta.zip", "Eta-0.2.0-rc.28-windows-x86_64.zip"],
+        nodeArch: "x64",
+      }),
+    ).toBe("Eta-0.2.0-rc.28-windows-x86_64.zip");
+  });
+
+  it("derives the expected macOS archive name when NSH 0.10.0 skips unsigned bundles", () => {
+    expect(
+      resolveDesktopUpdateArchiveName({
+        name: "Eta",
+        version: "0.2.0-rc.28",
+        target: "macos",
+        files: ["Eta.app", "Eta.zip"],
+        nodeArch: "arm64",
+      }),
+    ).toBe("Eta-0.2.0-rc.28-macos-aarch64.tar.gz");
+
+    expect(
+      resolveDesktopUpdateArchiveName({
+        name: "Eta",
+        version: "0.2.0-rc.28",
+        target: "macos",
+        files: ["Eta.app"],
+        nodeArch: "x64",
+      }),
+    ).toBe("Eta-0.2.0-rc.28-macos-x86_64.tar.gz");
+
+    expect(
+      resolveDesktopUpdateArchiveName({
+        name: "Eta",
+        version: "0.2.0-rc.28",
+        target: "macos",
+        files: ["Eta.app"],
+        arch: "aarch64",
+        nodeArch: "x64",
+      }),
+    ).toBe("Eta-0.2.0-rc.28-macos-aarch64.tar.gz");
+  });
+
+  it("still throws when non-macOS targets do not emit an update archive", () => {
+    expect(() =>
+      resolveDesktopUpdateArchiveName({
+        name: "Eta",
+        version: "0.2.0-rc.28",
+        target: "linux",
+        files: ["Eta.tar.gz"],
+        nodeArch: "x64",
+      }),
+    ).toThrow("NSH did not emit a desktop update archive.");
+
+    expect(() =>
+      resolveDesktopUpdateArchiveName({
+        name: "Eta",
+        version: "0.2.0-rc.28",
+        target: "windows",
+        files: ["Eta.zip"],
+        nodeArch: "x64",
+      }),
+    ).toThrow("NSH did not emit a desktop update archive.");
   });
 });
