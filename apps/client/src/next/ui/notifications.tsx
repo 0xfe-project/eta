@@ -38,10 +38,12 @@ import {
   nextElevation,
   row,
 } from "../../shared/theme";
+import { toastMotion } from "../../shared/toast-motion";
 import {
   activeToasts,
   dismissToast,
   hasToasts,
+  runToastAction,
   showToast,
 } from "../../shared/toast-store";
 import {
@@ -124,6 +126,7 @@ function NextToastStack(props: { phone: () => boolean }) {
         <Each of={activeToasts()} key={(toast) => toast.id}>
           {(toast) => {
             const badge = () => toastBadge(toast().tone);
+            const presence = toastMotion(toast().id);
             return (
               <View
                 role="alert"
@@ -147,6 +150,7 @@ function NextToastStack(props: { phone: () => boolean }) {
                   ...el().popoverStyle,
                   cursor: "pointer",
                   pointerEvents: "auto",
+                  ...presence,
                 }}
               >
                 <View
@@ -180,10 +184,7 @@ function NextToastStack(props: { phone: () => boolean }) {
                     <View
                       role="button"
                       accessibilityLabel={action().label}
-                      onPress={() => {
-                        dismissToast(toast().id);
-                        action().onPress();
-                      }}
+                      onPress={() => runToastAction(toast().id)}
                       hoverStyle={{ backgroundColor: el().cardHover }}
                       focusVisibleStyle={focusRing(c())}
                       style={{

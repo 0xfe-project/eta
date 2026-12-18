@@ -319,3 +319,56 @@ test("NextHostRestartScreen, NextLocalFileViewer, NextLightbox, NextWorkspaceSke
   expect(app.shows("id:next-workspace-skeleton")).toBe(false);
   await app.press("label:Skeleton Hide");
 });
+
+test("a pressed Next toast plays its exit and leaves once the exit ends", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+    platform: "macos",
+    clock: {},
+  });
+  await app.press("label:Show Toast");
+  await app.clock!.runFor(300);
+  expect(app.shows("id:toast")).toBe(true);
+  app.clock!.pause();
+  await app.press("id:toast");
+  await app.clock!.runFor(100);
+  expect(app.shows("id:toast")).toBe(true);
+  await app.clock!.runFor(300);
+  expect(app.shows("id:toast")).toBe(false);
+});
+
+test("pressing a Next toast action twice runs the action once", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+    platform: "macos",
+    clock: {},
+  });
+  await app.press("label:Show Toast");
+  await app.clock!.runFor(300);
+  app.clock!.pause();
+  await app.press("id:toast >> label:Undo");
+  await app.press("id:toast >> label:Undo");
+  await app.clock!.runFor(400);
+  expect(counterValue(app, "Undo")).toBe(1);
+  expect(app.shows("id:toast")).toBe(false);
+});
+
+test("a Next toast plays its exit when its duration passes", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+    platform: "macos",
+    clock: {},
+  });
+  app.clock!.pause();
+  await app.press("label:Show Toast");
+  await app.clock!.runFor(6050);
+  expect(app.shows("id:toast")).toBe(true);
+  await app.clock!.runFor(300);
+  expect(app.shows("id:toast")).toBe(false);
+});

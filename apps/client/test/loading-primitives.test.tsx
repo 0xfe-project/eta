@@ -48,12 +48,14 @@ test("short confirmation toast auto-dismisses at 3000ms while Undo toast stays 6
     clock: {},
   });
 
+  app.clock!.pause();
   await app.press("label:Short toast");
   expect(app.shows("text:Copied")).toBe(true);
   await app.clock!.runFor(2900);
   expect(app.shows("text:Copied")).toBe(true);
-  await app.clock!.runFor(200);
+  await app.clock!.runFor(300);
   expect(app.shows("text:Copied")).toBe(false);
+  app.clock!.resume();
 
   await app.press("label:Undo toast");
   expect(app.shows("text:Archived task")).toBe(true);

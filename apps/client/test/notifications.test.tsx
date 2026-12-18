@@ -335,3 +335,22 @@ test("initially mounted NativeDialog keeps NotificationHost priority over later-
   expect(app.shows("id:toast")).toBe(false);
   expect(app.shows("text:Settings")).toBe(true);
 });
+
+test("a pressed legacy toast plays its exit and its action runs once", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+    platform: "web",
+    clock: {},
+  });
+  await app.press("label:Schedule notifications");
+  await app.clock!.runFor(300);
+  expect(app.shows("id:toast")).toBe(true);
+  app.clock!.pause();
+  await app.press("id:toast >> label:Undo");
+  await app.press("id:toast >> label:Undo");
+  await app.clock!.runFor(400);
+  expect(counterValue(app, "Undo")).toBe(1);
+  expect(app.shows("id:toast")).toBe(false);
+});
