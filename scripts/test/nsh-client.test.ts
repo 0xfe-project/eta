@@ -80,24 +80,32 @@ describe("nsh-client argument resolution", () => {
     }
   });
 
-  it("defaults to -j 1 when CI is truthy", () => {
+  it("defaults to -j 1 on CI runners with fewer than 4 cores and -j 2 on 4+ cores", () => {
     for (const env of [{ CI: "1" }, { CI: "true" }, { CI: "TRUE" }]) {
       expect(isCiEnvironment(env)).toBe(true);
-      expect(defaultClientTestJobs(env)).toBe(1);
-      expect(resolveNshClientArgs(["test"], env)).toEqual(["test", "-j", "1"]);
+      expect(defaultClientTestJobs(env, 2)).toBe(1);
+      expect(defaultClientTestJobs(env, 3)).toBe(1);
+      expect(defaultClientTestJobs(env, 4)).toBe(2);
+      const expected = String(defaultClientTestJobs(env));
+      expect(resolveNshClientArgs(["test"], env)).toEqual([
+        "test",
+        "-j",
+        expected,
+      ]);
     }
   });
 
   it("places the default -j flag immediately after test, before paths and --", () => {
+    const ciJobs = String(defaultClientTestJobs({ CI: "1" }));
     expect(
       resolveNshClientArgs(["test", "test/add-source.test.tsx"], { CI: "1" }),
-    ).toEqual(["test", "-j", "1", "test/add-source.test.tsx"]);
+    ).toEqual(["test", "-j", ciJobs, "test/add-source.test.tsx"]);
 
     expect(
       resolveNshClientArgs(["test", "--", "test/add-source.test.tsx"], {
         CI: "1",
       }),
-    ).toEqual(["test", "-j", "1", "--", "test/add-source.test.tsx"]);
+    ).toEqual(["test", "-j", ciJobs, "--", "test/add-source.test.tsx"]);
   });
 
   it("respects explicit -j and --jobs flags in both CI and local environments", () => {

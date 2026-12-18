@@ -82,4 +82,58 @@ describe("a Windows terminal's exit", () => {
     await vi.advanceTimersByTimeAsync(EXIT_CODE_WAIT_MS);
     expect(onExit).toHaveBeenCalledExactlyOnceWith(null);
   });
+
+  it("terminates the conout worker on exit and kills unready agents immediately", async () => {
+    const terminate = vi.fn(async () => 0);
+    const agentKill = vi.fn();
+    const close = vi.fn();
+    const errorListeners: ((err: unknown) => void)[] = [];
+    let fireExit: (event: { exitCode: number }) => void = () => undefined;
+    const fakePty = {
+      _isReady: false,
+      _close: close,
+      _agent: {
+        exitCode: undefined,
+        _$onProcessExit: () => undefined,
+        kill: agentKill,
+        _conoutSocketWorker: {
+          _worker: { terminate },
+        },
+      },
+      on: (event: string, listener: (err: unknown) => void) => {
+        if (event === "error") errorListeners.push(listener);
+      },
+      onData: () => ({ dispose: () => undefined }),
+      onExit: (listener: (event: { exitCode: number }) => void) => {
+        fireExit = listener;
+        return { dispose: () => undefined };
+      },
+      write: () => undefined,
+      resize: () => undefined,
+      kill: () => undefined,
+    };
+
+    const live = openWindows(
+      {
+        file: "cmd.exe",
+        args: [],
+        cwd: ".",
+        env: {},
+        cols: 80,
+        rows: 24,
+        onData: () => undefined,
+        onExit: () => undefined,
+      },
+      () => fakePty as unknown as IPty,
+    );
+
+    expect(errorListeners).toHaveLength(1);
+    live.kill();
+    expect(close).toHaveBeenCalledOnce();
+    expect(agentKill).toHaveBeenCalledOnce();
+
+    fireExit({ exitCode: 0 });
+    await live.settled;
+    expect(terminate).toHaveBeenCalledOnce();
+  });
 });

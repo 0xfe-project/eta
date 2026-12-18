@@ -6,7 +6,7 @@ import {
   mkdirSync,
   readdirSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { availableParallelism, homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 
@@ -26,14 +26,17 @@ export function isCiEnvironment(env: NodeJS.ProcessEnv = process.env): boolean {
  *
  * Each test file runs on its own QuickJS engine, and `nsh-testing` hardcodes a
  * 5 s `WAIT` budget for first render (`crates/nsh-testing/src/headless/mod.rs`).
- * On CI runners (2-4 cores) where Turbo runs sibling tasks concurrently, `-j 2`
- * oversubscribes CPU during cold starts and pushes first render past 5 s.
- * Run serially (`-j 1`) on CI while keeping `-j 2` on local developer machines.
+ * On 2-3 core CI runners (e.g. macOS) where Turbo runs sibling tasks concurrently,
+ * `-j 2` oversubscribes CPU during cold starts and pushes first render past 5 s.
+ * On 4+ core runners (Linux/Windows CI and local machines), `-j 2` is safe and
+ * cuts the 299-file client test suite roughly in half.
  */
 export function defaultClientTestJobs(
   env: NodeJS.ProcessEnv = process.env,
+  parallelism = availableParallelism(),
 ): number {
-  return isCiEnvironment(env) ? 1 : 2;
+  if (!isCiEnvironment(env)) return 2;
+  return parallelism >= 4 ? 2 : 1;
 }
 
 /**

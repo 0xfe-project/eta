@@ -150,7 +150,9 @@ describe("projects terminal", () => {
     const w = await world();
     const project = await w.project();
     const id = await exercise(w, project.id, project.path);
+    const pid = await pidOf(w.client, id);
     await w.client.call("projects", "terminalClose", { terminalId: id });
+    await until(() => gone(pid));
   });
 
   it("kills the shell when the terminal closes", async () => {
@@ -274,12 +276,14 @@ describe("projects terminal", () => {
     ).rejects.toThrow(/ended/);
 
     const id = await open(w.client, project.id);
+    const pid = await pidOf(w.client, id);
     const huge = "x".repeat(TERMINAL_LIMITS.maxInputBytes + 1);
     await expect(send(w.client, id, huge)).rejects.toThrow(/too large/);
     expect(Buffer.byteLength(huge)).toBeGreaterThan(
       TERMINAL_LIMITS.maxInputBytes,
     );
     await w.client.call("projects", "terminalClose", { terminalId: id });
+    await until(() => gone(pid));
   });
 
   it("refuses an SSH machine's project", async () => {
@@ -350,6 +354,7 @@ describe("a daemon's terminal", () => {
     await send(w.client, id, "printf 'still-%s\\n' here\n");
     await until(() => output(w.client, id).includes("still-here"));
     await w.client.call("projects", "terminalClose", { terminalId: id });
+    await until(() => gone(pid));
   });
 
   it("ends with its daemon", async () => {

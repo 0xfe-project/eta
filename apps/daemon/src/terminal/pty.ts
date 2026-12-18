@@ -15,6 +15,8 @@ export interface LivePty {
   resize: (cols: number, rows: number) => void;
   /** End the process. A second call does nothing. */
   kill: () => void;
+  /** Resolves once the process and any native ConPTY worker threads have exited. */
+  settled?: Promise<void>;
 }
 
 export interface OpenPty {
@@ -78,7 +80,7 @@ function openPosix(input: OpenPty): LivePty {
     proc.kill("SIGKILL");
     throw new Error("this machine cannot open a terminal");
   }
-  void proc.exited.then((code) => {
+  const settled = proc.exited.then((code) => {
     const rest = decoder.decode();
     if (rest !== "") input.onData(rest);
     input.onExit(code);
@@ -106,6 +108,7 @@ function openPosix(input: OpenPty): LivePty {
       timer.unref();
       void proc.exited.then(() => clearTimeout(timer));
     },
+    settled,
   };
 }
 
@@ -117,14 +120,36 @@ export const EXIT_CODE_WAIT_MS = 2_000;
  * fires `exit` when ConPTY's output pipe closes and reads the status from here, while a native
  * thread posts that status back separately. When the pipe closes first, `exit` carries no status.
  */
+interface ConoutWorker {
+  dispose?: () => void;
+  _worker?: { terminate?: () => Promise<number> };
+  _drainTimeout?: ReturnType<typeof setTimeout>;
+}
+
 interface ConptyAgent {
   exitCode: number | undefined;
   _$onProcessExit: (code: number) => void;
+  kill?: () => void;
+  _conoutSocketWorker?: ConoutWorker;
+}
+
+interface WindowsPtyInternals extends IPty {
+  _agent?: ConptyAgent;
+  _isReady?: boolean;
+  _close?: () => void;
+  on?: (event: string, listener: (err: unknown) => void) => void;
 }
 
 export function openWindows(input: OpenPty, spawn: NodePtySpawn): LivePty {
   let killed = false;
   let exited = false;
+  let workerTerminated = false;
+  let killFallback: ReturnType<typeof setTimeout> | undefined;
+  let resolveSettled!: () => void;
+  const settled = new Promise<void>((resolve) => {
+    resolveSettled = resolve;
+  });
+
   const pty = spawn(input.file, input.args, {
     name: "xterm-256color",
     cols: input.cols,
@@ -135,13 +160,38 @@ export function openWindows(input: OpenPty, spawn: NodePtySpawn): LivePty {
     // Without it, ending a shell forks a Node script to list the console's processes, and a
     // compiled host forked like that starts another host instead.
     useConptyDll: true,
-  });
+  }) as WindowsPtyInternals;
+
+  // `node-pty` rethrows any non-EIO socket error unless at least two `error` listeners exist
+  // (it registers one itself), which crashes the worker during teardown.
+  pty.on?.("error", () => undefined);
+
+  const terminateConoutWorker = async (): Promise<void> => {
+    if (workerTerminated) return;
+    workerTerminated = true;
+    const conout = pty._agent?._conoutSocketWorker;
+    if (conout === undefined) return;
+    if (conout._drainTimeout !== undefined) {
+      clearTimeout(conout._drainTimeout);
+      conout._drainTimeout = undefined;
+    }
+    if (typeof conout._worker?.terminate === "function") {
+      try {
+        await conout._worker.terminate();
+      } catch {
+        // Already terminated.
+      }
+      return;
+    }
+    conout.dispose?.();
+  };
+
   pty.onData((data) => {
     if (data !== "") input.onData(data);
   });
   // The status as the agent hears it, for an `exit` that came before it.
   const heard = new Promise<number>((resolve) => {
-    const agent = (pty as IPty & { _agent?: ConptyAgent })._agent;
+    const agent = pty._agent;
     if (agent === undefined) return;
     const hear = agent._$onProcessExit.bind(agent);
     agent._$onProcessExit = (code) => {
@@ -151,19 +201,27 @@ export function openWindows(input: OpenPty, spawn: NodePtySpawn): LivePty {
   });
   pty.onExit(({ exitCode }) => {
     exited = true;
+    if (killFallback !== undefined) {
+      clearTimeout(killFallback);
+      killFallback = undefined;
+    }
     // `node-pty` types the status as a number; on Windows it can be undefined (see `ConptyAgent`).
     const code = exitCode as number | undefined;
     if (code !== undefined) {
       input.onExit(code);
+      void terminateConoutWorker().then(resolveSettled);
       return;
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const none = new Promise<null>((resolve) => {
       timer = setTimeout(resolve, EXIT_CODE_WAIT_MS, null);
+      timer.unref();
     });
-    void Promise.race([heard, none]).then((status) => {
+    void Promise.race([heard, none]).then(async (status) => {
       clearTimeout(timer);
       input.onExit(status);
+      await terminateConoutWorker();
+      resolveSettled();
     });
   });
   // After `exit` the pipes are closed, while the status may still be on its way.
@@ -177,8 +235,24 @@ export function openWindows(input: OpenPty, spawn: NodePtySpawn): LivePty {
     kill() {
       if (killed) return;
       killed = true;
-      // Windows rejects an explicit signal; the default ends the console.
-      pty.kill();
+      // `WindowsTerminal.kill()` defers `_agent.kill()` until the first `data` event (`_isReady`).
+      // If a terminal is closed before it prints anything, kill the agent immediately so ConPTY
+      // and its worker thread do not linger past test/process teardown.
+      if (pty._isReady === false && pty._agent?.kill !== undefined) {
+        pty._close?.();
+        pty._agent.kill();
+      } else {
+        // Windows rejects an explicit signal; the default ends the console.
+        pty.kill();
+      }
+      if (!exited) {
+        killFallback = setTimeout(() => {
+          killFallback = undefined;
+          void terminateConoutWorker().then(resolveSettled);
+        }, 1_000);
+        killFallback.unref();
+      }
     },
+    settled,
   };
 }
