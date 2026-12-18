@@ -1,7 +1,7 @@
 import type { JSX, ViewStyle } from "nsh";
 import { cleanup, Overlay, signal, View, windowSize } from "nsh";
 import { createDismissable } from "../../shared/dismissable";
-import { fade, fadeIn, fadeOut, motion, passing } from "../../shared/motion";
+import { dialogPresence } from "../../shared/motion";
 import { NEXT_PHONE_WIDTH } from "../../shared/next-responsive";
 import { NotificationDepth } from "../../shared/notification-depth";
 import {
@@ -51,10 +51,7 @@ export function Modal(props: {
   const c = colors();
   const el = () => nextElevation(c());
 
-  const shade = passing();
-  const lift = passing();
-  void shade.play(fade(1, motion.dialogIn.window));
-  void lift.play(fadeIn("below", motion.dialogIn.window));
+  const presence = dialogPresence("below", "window", true);
 
   const leaving = signal(false);
   let gone = false;
@@ -66,10 +63,7 @@ export function Modal(props: {
     if (props.dismissible === false || leaving()) return;
     if (props.onBeforeClose?.() === false) return;
     leaving.set(true);
-    void Promise.all([
-      shade.play(fade(0, motion.dialogOut.window)),
-      lift.play(fadeOut("below", motion.dialogOut.window)),
-    ]).then(() => {
+    void presence.leave().then(() => {
       if (!gone) props.onClose();
     });
   };
@@ -103,7 +97,7 @@ export function Modal(props: {
               style={{
                 ...fill,
                 backgroundColor: el().scrim,
-                ...shade.style(),
+                ...presence.scrim(),
                 pointerEvents: leaving() ? "none" : "auto",
               }}
               onPress={props.dismissible === false ? undefined : close}
@@ -126,7 +120,7 @@ export function Modal(props: {
                 borderCurve: "continuous",
                 overflow: "hidden",
                 ...props.panelStyle,
-                ...lift.style(),
+                ...presence.panel(),
                 pointerEvents: leaving() ? "none" : "auto",
               }}
             >
