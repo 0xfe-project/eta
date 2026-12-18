@@ -49,11 +49,23 @@ export function fadeIn(from: MotionFrom, duration: number): MotionSpec {
   };
 }
 
-export function fadeOut(from: MotionFrom, duration: number): MotionSpec {
+export function fadeOut(
+  from: MotionFrom,
+  duration: number,
+  shown = 1,
+): MotionSpec {
   const [channel, end] = away(from);
   return {
-    keyframes: { opacity: [1, 0], [channel]: [0, end] },
-    duration,
+    keyframes: { opacity: [shown, 0], [channel]: [end * (1 - shown), end] },
+    duration: duration * shown,
+    easing: motion.close,
+  };
+}
+
+function scrimOut(duration: number, shown: number): MotionSpec {
+  return {
+    keyframes: { opacity: [shown, 0] },
+    duration: duration * shown,
     easing: motion.close,
   };
 }
@@ -168,14 +180,7 @@ export function pushed() {
       leaving.set(true);
       const from = await moving.shown();
       if (run !== runs) return;
-      await moving.play({
-        keyframes: {
-          opacity: [from, 0],
-          translateX: [motion.shift * (1 - from), motion.shift],
-        },
-        duration: motion.pageOut * from,
-        easing: motion.close,
-      });
+      await moving.play(fadeOut("end", motion.pageOut, from));
       if (run === runs) leaving.set(false);
     },
     swap(from: MotionFrom) {
@@ -188,6 +193,32 @@ export function pushed() {
       ++runs;
       under.set(false);
       leaving.set(false);
+    },
+  };
+}
+
+type DialogPace = "phone" | "window";
+
+export function dialogPresence(
+  from: MotionFrom,
+  pace: DialogPace,
+  animated: boolean,
+) {
+  const scrim = passing();
+  const panel = passing();
+  if (animated) {
+    void scrim.play(fade(1, motion.dialogIn[pace]));
+    void panel.play(fadeIn(from, motion.dialogIn[pace]));
+  }
+  return {
+    scrim: scrim.style,
+    panel: panel.style,
+    async leave() {
+      const shown = await panel.shown();
+      await Promise.all([
+        scrim.play(scrimOut(motion.dialogOut[pace], shown)),
+        panel.play(fadeOut(from, motion.dialogOut[pace], shown)),
+      ]);
     },
   };
 }
