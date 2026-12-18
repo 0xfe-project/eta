@@ -14,13 +14,12 @@ import { isActiveRunStatus } from "../../../shared/task-runs";
 import {
   colors,
   focusRing,
-  isDarkCanvas,
   nextElevation,
+  nextShadowFor,
   row,
 } from "../../../shared/theme";
 import {
   control,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -121,8 +120,7 @@ function NextTaskCommentBody(
     );
 
   const canSend = () => !input.disabled();
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
 
   return (
     <View

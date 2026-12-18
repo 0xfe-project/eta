@@ -12,11 +12,16 @@ import {
 } from "nsh";
 import { uiText } from "../../i18n";
 import { motion } from "../../shared/motion";
-import { colors, focusRing, nextElevation, row } from "../../shared/theme";
+import {
+  colors,
+  focusRing,
+  nextElevation,
+  nextShadowFor,
+  row,
+} from "../../shared/theme";
 import {
   control,
   icon,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -144,8 +149,7 @@ function ActionPill(props: {
   spinning: boolean;
 }) {
   const c = colors();
-  const isDark = () => nextElevation(c()).isDark;
-  const shadow = () => (isDark() ? nextShadow.dark : nextShadow.light);
+  const shadow = () => nextShadowFor(c());
 
   return (
     <View

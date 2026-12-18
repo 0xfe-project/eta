@@ -17,17 +17,11 @@ import {
 import {
   colors,
   focusRing,
-  isDarkCanvas,
   nextElevation,
+  nextShadowFor,
   row,
 } from "../../../shared/theme";
-import {
-  nextShadow,
-  opacity,
-  radius,
-  space,
-  weight,
-} from "../../../shared/tokens";
+import { opacity, radius, space, weight } from "../../../shared/tokens";
 import { KubaiIcon, Modal, NextStatusBanner, NextText } from "../../ui";
 import { NextPluginLogo } from "./plugin-logo";
 
@@ -61,8 +55,7 @@ export function MarketPreviewModal(props: {
 }) {
   const c = colors();
   const isZh = () => formatLocale().startsWith("zh");
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
 
   const isComposio = () => props.target.kind === "composio";
   const name = () =>

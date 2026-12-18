@@ -18,15 +18,14 @@ import {
   focusRing,
   fontFamily,
   Fonts,
-  isDarkCanvas,
   nextElevation,
   nextSansFont,
+  nextShadowFor,
   row,
 } from "../../../shared/theme";
 import {
   avatar,
   control,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -91,8 +90,7 @@ export function CreateTaskModal(props: {
     }
   };
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
 
   const groups = () =>
     host

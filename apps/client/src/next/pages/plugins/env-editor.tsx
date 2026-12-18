@@ -7,16 +7,15 @@ import { looksSecret, secretLabel } from "../../../shared/plugins-logic";
 import {
   colors,
   focusRing,
-  isDarkCanvas,
   nextElevation,
   nextMonoFont,
+  nextShadowFor,
   row,
   textFaces,
   textStyle,
 } from "../../../shared/theme";
 import {
   control,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -76,8 +75,7 @@ export function NextPluginEnvEditor(props: {
   const c = colors();
   const type = textFaces();
   const isZh = () => formatLocale().startsWith("zh");
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
 
   const mine = () =>
     (props.item.env ?? []).filter((one) => one.server === props.server);

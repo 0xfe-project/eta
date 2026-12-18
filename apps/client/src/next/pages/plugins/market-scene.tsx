@@ -37,17 +37,11 @@ import {
   colors,
   focusRing,
   grow,
-  isDarkCanvas,
   nextElevation,
+  nextShadowFor,
   row,
 } from "../../../shared/theme";
-import {
-  nextShadow,
-  opacity,
-  radius,
-  space,
-  weight,
-} from "../../../shared/tokens";
+import { opacity, radius, space, weight } from "../../../shared/tokens";
 import { chunkRows } from "../../../shared/usage-format";
 import {
   Modal,
@@ -89,8 +83,7 @@ export function MarketScene(props: {
   const text = useText();
   const isZh = () => formatLocale().startsWith("zh");
   const marketSettled = settled(() => !props.loading);
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
 
   const sourceFilter = signal<string>("__all__");
   const limit = signal(initialLimit);

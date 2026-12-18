@@ -52,16 +52,15 @@ import {
   fontFamily,
   Fonts,
   grow,
-  isDarkCanvas,
   nextElevation,
   nextSansFont,
+  nextShadowFor,
   row,
 } from "../../../shared/theme";
 import {
   avatar,
   border,
   control,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -354,8 +353,7 @@ function InboxTaskPreviewBody(props: {
   const c = colors();
   const fonts = Fonts();
   const text = useText();
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
 
   const taskLoad = useSubscription(() =>
     tasksApi.subscriptions.detail(props.item.task.id),
@@ -871,8 +869,7 @@ function InboxRoutinePreviewBody(props: {
 }) {
   const c = colors();
   const text = useText();
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
 
   const routineLoad = useSubscription(() => ({
     target: `routines.${props.item.routine.id}`,
@@ -1060,8 +1057,7 @@ export function NextInboxPreview(props: {
     editingDraft() ||
     Boolean(previewArtifact());
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
 
   const questionSourceTargets = () => {
     if (

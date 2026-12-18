@@ -47,10 +47,10 @@ import {
   focusRing,
   fontFamily,
   Fonts,
-  isDarkCanvas,
   nextElevation,
   nextMonoFont,
   nextSansFont,
+  nextShadowFor,
   row,
   textFaces,
   textStyle,
@@ -59,7 +59,6 @@ import {
   avatar,
   border,
   control,
-  nextShadow,
   radius,
   space,
   weight,
@@ -185,8 +184,7 @@ export function RuleEditorModal(props: {
   const c = colors();
   const fonts = Fonts();
   const type = textFaces();
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
 
   const editing = props.routine;
   const target = () => (editing ? `routines.${editing.id}` : undefined);

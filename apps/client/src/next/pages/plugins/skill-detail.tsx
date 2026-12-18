@@ -15,12 +15,11 @@ import {
   colors,
   focusRing,
   grow,
-  isDarkCanvas,
+  nextShadowFor,
   row,
 } from "../../../shared/theme";
 import {
   control,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -52,8 +51,7 @@ export function NextSkillDetail(props: {
   onClose: () => void;
 }) {
   const c = colors();
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
   const handle = signal("");
   const files = signal<SkillFileEntry[]>([]);
   const file = signal<SkillFileContent>();

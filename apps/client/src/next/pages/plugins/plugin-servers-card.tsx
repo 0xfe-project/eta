@@ -20,13 +20,12 @@ import {
 import {
   colors,
   focusRing,
-  isDarkCanvas,
   nextElevation,
+  nextShadowFor,
   row,
 } from "../../../shared/theme";
 import {
   control,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -42,8 +41,7 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
   const host = useHost();
   const c = colors();
   const isZh = () => formatLocale().startsWith("zh");
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
 
   const testing = signal(false);
   const testResult = signal<PluginTestResult | undefined>(undefined);

@@ -16,16 +16,15 @@ import {
 import {
   colors,
   focusRing,
-  isDarkCanvas,
   nextElevation,
   nextMonoFont,
+  nextShadowFor,
   row,
   textFaces,
   textStyle,
 } from "../../../shared/theme";
 import {
   control,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -65,8 +64,7 @@ export function NextPluginHeadersEditor(props: {
   const host = useHost();
   const c = colors();
   const type = textFaces();
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextShadowFor(c());
   const mine = () =>
     (props.item.headers ?? []).filter(
       (header) => header.server === props.server,
