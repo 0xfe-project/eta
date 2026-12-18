@@ -291,6 +291,8 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     if (next === "settings" && page() !== "settings") {
       previousPage.set(page());
     }
+    // Sidebar and phone tabs open Tasks with no id, so drop the last one.
+    if (next === "tasks") focusedTask.set("");
     page.set(next);
     link(next, next === "chat" ? conversation() || undefined : undefined);
   }
@@ -424,6 +426,8 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     if (taskId) {
       rememberPlace("task", taskId);
       focusedTask.set(taskId);
+    } else {
+      focusedTask.set("");
     }
     page.set("tasks");
     link("tasks");
@@ -664,6 +668,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
               initialTaskId={focusedTask()}
               createTaskDraft={createTaskDraft()}
               onOpenTaskInChat={openTaskInChat}
+              onDetailClosed={() => focusedTask.set("")}
             />
           </If>
           <If when={page() === "routines"}>

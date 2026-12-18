@@ -69,17 +69,21 @@ test("NextTasksPage supports List/Board switching, Display Options, Detail pane,
     locale: "zh-CN",
   });
 
-  // Navigate to Tasks (任务)
+  // Navigate to Tasks (任务). The detail stays closed until a row is opened.
   await app.press("id:next-nav-tasks");
   await app.waitFor("id:next-tasks-page");
   await app.waitFor("id:next-tasks-list");
   await app.waitFor("id:next-tasks-status-tabs");
-  await app.waitFor("id:next-task-detail-pane");
+  await app.waitFor("id:next-tasks-row-task-811");
+  expect(app.shows("id:next-task-detail-pane")).toBe(false);
 
   // Shows active tasks and real token usage (18.4k), hides done by default
   expect(app.texts()).toContain("Rebase and merge #1322");
   expect(app.texts()).toContain("18.4k");
   expect(app.texts()).not.toContain("Fix Windows setup-nsh unzip");
+
+  await app.press("id:next-tasks-row-task-811");
+  await app.waitFor("id:next-task-detail-pane");
 
   // Open Display Options popover, toggle Show completed, and switch to Kanban Board
   await app.press("id:next-tasks-display-btn");
@@ -135,4 +139,38 @@ test("NextTasksPage supports List/Board switching, Display Options, Detail pane,
   await app.waitFor("id:next-create-parent-btn");
   await app.waitFor("id:next-create-deps-btn");
   await app.press("id:next-create-cancel");
+});
+
+test("entering Tasks does not restore a task detail opened earlier", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "zh-CN",
+  });
+
+  await app.press("id:next-nav-pending");
+  await app.waitFor("id:next-inbox-page");
+  await app.press("id:next-inbox-row-t:task-810");
+  await app.waitFor("id:next-inbox-open-tasks-btn");
+  await app.press("id:next-inbox-open-tasks-btn");
+  await app.waitFor("id:next-task-detail-pane");
+  expect(app.texts()).toContain("Upgrade nsh-file-dialogs to 0.9.0");
+
+  // Already on Tasks: the sidebar entry has no id, so the detail closes.
+  await app.press("id:next-nav-tasks");
+  await app.waitFor("id:next-task-detail-pane", { state: "gone" });
+
+  await app.press("id:next-nav-pending");
+  await app.press("id:next-inbox-row-t:task-810");
+  await app.waitFor("id:next-inbox-open-tasks-btn");
+  await app.press("id:next-inbox-open-tasks-btn");
+  await app.waitFor("id:next-task-detail-pane");
+  await app.press("id:next-task-detail-close-btn");
+  await app.waitFor("id:next-task-detail-pane", { state: "gone" });
+
+  await app.press("id:next-nav-pending");
+  await app.press("id:next-nav-tasks");
+  await app.waitFor("id:next-tasks-page");
+  await app.waitFor("id:next-tasks-row-task-811");
+  expect(app.shows("id:next-task-detail-pane")).toBe(false);
 });
