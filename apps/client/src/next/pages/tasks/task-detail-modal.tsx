@@ -63,12 +63,12 @@ import {
   NextTaskCancelModal,
   NextTaskDeleteModal,
 } from "./task-action-modals";
+import { NextTaskReturnModal } from "./task-return-modal";
+import { NextTaskStatusPicker } from "./task-status-picker";
 import {
   taskAnchorMessageId,
   taskLinkedConversationId,
-} from "./task-detail-shared";
-import { NextTaskReturnModal } from "./task-return-modal";
-import { NextTaskStatusPicker } from "./task-status-picker";
+} from "./task-thread-scroll";
 import { NextTaskUsageSection } from "./task-usage-section";
 import { NextTaskPlanSubgraph } from "./tasks-plan";
 
