@@ -298,8 +298,10 @@ function copyDirectory(source: string, destination: string): void {
 
 /**
  * Stages a temporary `<root>/apps/client` mirror containing only the test files
- * assigned to `shard`, while preserving ancestor paths (`packages`, `test`,
- * `node_modules`) and relative fixture/asset URLs.
+ * assigned to `shard`, preserving ancestor paths (`packages`, `test`,
+ * `node_modules`) while copying internal client subdirectories (`src`, `assets`,
+ * `scripts`, `test/fixtures`) so `nsh`'s bundler sees every imported asset's
+ * `realpath` strictly inside `stagedClientDir`.
  */
 export function stageShardedClientWorkspace(options: {
   repoRoot: string;
