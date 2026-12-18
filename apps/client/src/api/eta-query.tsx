@@ -30,6 +30,7 @@ import {
   problemText,
 } from "../services/problem-text";
 import { settled } from "../shared/pending";
+import { showToast } from "../shared/toast-store";
 import {
   isTrpcHttpDisabledForHost,
   isTrpcHttpProbedForHost,
@@ -124,8 +125,17 @@ function routeError(
     logProblem(error);
   }
   if (policy === "global") {
-    host.error.set(problemText(error));
-    host.errorDetail.set(problemHasDetail(error) ? problemDetail(error) : "");
+    const title = problemText(error);
+    const detail = problemHasDetail(error) ? problemDetail(error) : "";
+    host.error.set(title);
+    host.errorDetail.set(detail);
+    if (title && !isConnectionWireError(error)) {
+      showToast({
+        title,
+        ...(detail ? { body: detail } : {}),
+        tone: "red",
+      });
+    }
   }
 }
 

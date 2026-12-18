@@ -27,7 +27,9 @@ function readable(text: string): boolean {
 
 /** Whether the failure is the connection's: no host to ask, or it went away mid-call. */
 function offlineProblem(problem: unknown): boolean {
-  if (wireErrorOf(problem)?.code === "disconnected") return true;
+  const code = wireErrorOf(problem)?.code;
+  if (code === "disconnected") return true;
+  if (code === "server" || code === "timeout") return false;
   const text = problemDetail(problem);
   return /not connected|connection (?:closed|lost|refused|reset)|socket|ECONN|ENOTCONN|EPIPE|network|fetch failed|failed to fetch|connect to an eta host first/i.test(
     text,

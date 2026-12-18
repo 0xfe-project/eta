@@ -20,6 +20,7 @@ import {
 } from "../src/api/trpc";
 import { createHost, Host } from "../src/services/host";
 import { problemDetail, problemText } from "../src/services/problem-text";
+import { activeToasts, dismissToast } from "../src/shared/toast-store";
 
 interface SocketController {
   host: ReturnType<typeof createHost>;
@@ -703,9 +704,10 @@ test("SPA-fallback guard latches HTTP disabled on 200 text/html and 404 text/pla
     } catch (error) {
       htmlErr = error;
     }
-    expect(wireErrorOf(htmlErr)?.code).toBe("disconnected");
-    expect(problemDetail(htmlErr)).toBe("tRPC HTTP unavailable");
+    expect(wireErrorOf(htmlErr)?.code).toBe("server");
+    expect(problemDetail(htmlErr)).toBe("HTTP 200: tRPC HTTP unavailable");
     expect(problemDetail(htmlErr)).not.toContain("<");
+    expect(ctrl.host.disconnected()).toBe(false);
     expect(isTrpcHttpDisabledForHost(ctrl.host)).toBe(true);
     expect(isTrpcHttpAvailable(ctrl.host)).toBe(false);
 
@@ -722,7 +724,7 @@ test("SPA-fallback guard latches HTTP disabled on 200 text/html and 404 text/pla
     expect(isTrpcHttpDisabledForHost(ctrl.host)).toBe(false);
     expect(isTrpcHttpAvailable(ctrl.host)).toBe(true);
 
-    // 404 text/plain also latches disabled
+    // 404 text/plain also latches disabled and maps to WireError("server") without noteBlocked
     nextResponse = () =>
       new Response("not found", {
         status: 404,
@@ -733,9 +735,190 @@ test("SPA-fallback guard latches HTTP disabled on 200 text/html and 404 text/pla
         { window: "7d", provider: null },
         { context: { preferHttp: true } },
       ),
-    ).rejects.toThrow("tRPC HTTP unavailable");
+    ).rejects.toThrow("HTTP 404: not found");
     expect(isTrpcHttpDisabledForHost(ctrl.host)).toBe(true);
   } finally {
+    for (const toast of activeToasts()) dismissToast(toast.id);
+    ctrl.host.start(null);
+  }
+});
+
+test("HTTP 404, 500, and 502 non-JSON responses map to WireError(server), log, toast, and do not trigger noteBlocked, while network errors still trigger noteBlocked", async () => {
+  const clearToasts = () => {
+    for (const toast of activeToasts()) dismissToast(toast.id);
+  };
+  clearToasts();
+
+  const warnCalls: unknown[][] = [];
+  const origWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnCalls.push(args);
+  };
+
+  const ctrl = createSocketHost();
+  ctrl.greet({ trpc: true });
+  // Drop WS so any false noteBlocked() immediately flips host.disconnected() to true.
+  ctrl.drop();
+
+  let mode: "404" | "500" | "502" | "json502" | "network" = "500";
+  const trpc = createEtaTrpcClient(ctrl.host, {
+    fetch: (async () => {
+      if (mode === "404") {
+        return new Response("Not Found", {
+          status: 404,
+          statusText: "Not Found",
+          headers: { "content-type": "text/plain; charset=utf-8" },
+        });
+      }
+      if (mode === "500") {
+        return new Response("Internal Server Error: upstream panic", {
+          status: 500,
+          statusText: "Internal Server Error",
+          headers: { "content-type": "text/plain" },
+        });
+      }
+      if (mode === "502") {
+        return new Response(
+          "<html><body><h1>502 Bad Gateway</h1></body></html>",
+          {
+            status: 502,
+            statusText: "Bad Gateway",
+            headers: { "content-type": "text/html" },
+          },
+        );
+      }
+      if (mode === "json502") {
+        return new Response(JSON.stringify({ error: "bad gateway" }), {
+          status: 502,
+          statusText: "Bad Gateway",
+          headers: { "content-type": "application/json" },
+        });
+      }
+      throw new TypeError("Failed to fetch");
+    }) as typeof fetch,
+  });
+
+  try {
+    // 1. 500 non-JSON
+    mode = "500";
+    let err500: unknown;
+    try {
+      await trpc.usage.query.query({ window: "7d", provider: null });
+    } catch (error) {
+      err500 = error;
+    }
+    expect(wireErrorOf(err500)?.code).toBe("server");
+    expect(problemDetail(err500)).toContain("HTTP 500");
+    expect(ctrl.host.disconnected()).toBe(false);
+    expect(warnCalls.length).toBeGreaterThan(0);
+    expect(JSON.stringify(warnCalls.at(-1))).toContain("usage.query");
+    expect(JSON.stringify(warnCalls.at(-1))).toContain("500");
+    expect(
+      activeToasts().some(
+        (t) => t.tone === "red" && t.body?.includes("HTTP 500"),
+      ),
+    ).toBe(true);
+
+    // 2. 502 HTML non-JSON
+    clearToasts();
+    mode = "502";
+    let err502: unknown;
+    try {
+      await trpc.usage.query.query({ window: "7d", provider: null });
+    } catch (error) {
+      err502 = error;
+    }
+    expect(wireErrorOf(err502)?.code).toBe("server");
+    expect(problemDetail(err502)).toBe("HTTP 502: Bad Gateway");
+    expect(problemDetail(err502)).not.toContain("<");
+    expect(ctrl.host.disconnected()).toBe(false);
+    expect(
+      activeToasts().some(
+        (t) => t.tone === "red" && t.body?.includes("HTTP 502"),
+      ),
+    ).toBe(true);
+
+    // 3. JSON 502 without tRPC err.data.code
+    clearToasts();
+    mode = "json502";
+    let errJson502: unknown;
+    try {
+      await trpc.usage.query.query({ window: "7d", provider: null });
+    } catch (error) {
+      errJson502 = error;
+    }
+    expect(wireErrorOf(errJson502)?.code).toBe("server");
+    expect(problemDetail(errJson502)).toContain("HTTP 502");
+    expect(ctrl.host.disconnected()).toBe(false);
+    expect(
+      activeToasts().some(
+        (t) => t.tone === "red" && t.body?.includes("HTTP 502"),
+      ),
+    ).toBe(true);
+
+    // 4. 404 non-JSON
+    clearToasts();
+    mode = "404";
+    let err404: unknown;
+    try {
+      await trpc.usage.query.query({ window: "7d", provider: null });
+    } catch (error) {
+      err404 = error;
+    }
+    expect(wireErrorOf(err404)?.code).toBe("server");
+    expect(problemDetail(err404)).toBe("HTTP 404: Not Found");
+    expect(ctrl.host.disconnected()).toBe(false);
+    expect(
+      activeToasts().some(
+        (t) => t.tone === "red" && t.body?.includes("HTTP 404"),
+      ),
+    ).toBe(true);
+
+    // 5. Genuine fetch network error -> WireError("disconnected") + host.noteBlocked()
+    clearToasts();
+    ctrl.host.start({ origin: "http://example.invalid", token: "tok-123" });
+    ctrl.greet({ trpc: true });
+    ctrl.drop();
+    mode = "network";
+    let netErr: unknown;
+    try {
+      await trpc.usage.query.query({ window: "7d", provider: null });
+    } catch (error) {
+      netErr = error;
+    }
+    expect(wireErrorOf(netErr)?.code).toBe("disconnected");
+    expect(ctrl.host.disconnected()).toBe(true);
+  } finally {
+    console.warn = origWarn;
+    clearToasts();
+    ctrl.host.start(null);
+  }
+});
+
+test("legacy-host 200 text/html or 404 falls back to WS cleanly when WS is open without false noteBlocked", async () => {
+  const ctrl = createSocketHost();
+  ctrl.greet({ trpc: true });
+
+  const trpc = createEtaTrpcClient(ctrl.host, {
+    fetch: (async () =>
+      new Response("<!doctype html><html><body>SPA</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      })) as typeof fetch,
+  });
+
+  const origWarn = console.warn;
+  console.warn = () => {};
+  try {
+    const queryPromise = trpc.places.list.query({ path: "/ws-fallback" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    ctrl.replyOk("c1", { entries: [] });
+    const result = await queryPromise;
+    expect(result).toEqual({ entries: [] });
+    expect(ctrl.host.disconnected()).toBe(false);
+    expect(isTrpcHttpDisabledForHost(ctrl.host)).toBe(true);
+  } finally {
+    console.warn = origWarn;
     ctrl.host.start(null);
   }
 });
