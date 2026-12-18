@@ -1,6 +1,7 @@
 export { ArtifactPreviewModal } from "./artifact-preview-modal";
 export { NextBottomSheet } from "./bottom-sheet";
 export { NextDisclosure } from "./disclosure";
+export { NextFileTreeRow } from "./file-tree";
 export { KubaiIcon } from "./kubai-icon";
 export { NextEmptyState } from "./load-state";
 export {

@@ -2,17 +2,9 @@ import type { SkillFileEntry } from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
 import { computed, effect, signal, View } from "nsh";
 import { uiText } from "../../../i18n";
-import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
-import {
-  border,
-  control,
-  icon,
-  opacity,
-  radius,
-  space,
-  weight,
-} from "../../../shared/tokens";
-import { KubaiIcon, NextScroll, NextText } from "../../ui";
+import { colors, nextElevation, row } from "../../../shared/theme";
+import { border, control, space, weight } from "../../../shared/tokens";
+import { NextFileTreeRow, NextScroll, NextText } from "../../ui";
 import {
   formatSkillSize,
   joinSkillPath,
@@ -21,7 +13,6 @@ import {
 
 // design-value: spec #1145 right-docked bundle file tree width is 200px
 const treeWidth = 200;
-const treeRowHeight = 28; // control.md
 
 interface FlattenedTreeNode {
   path: string;
@@ -217,7 +208,7 @@ export function NextSkillFileTree(props: {
         <View
           role="tree"
           accessibilityLabel={uiText("files")}
-          style={{ padding: space[8], gap: space[2] }}
+          style={{ padding: space[8], gap: space[1] }}
         >
           <If
             when={nodes().length > 0}
@@ -240,9 +231,9 @@ export function NextSkillFileTree(props: {
                 const sizeText = () =>
                   !isDir() && !isBlocked() && node().entry.size > 0
                     ? formatSkillSize(node().entry.size)
-                    : "";
+                    : undefined;
                 return (
-                  <View
+                  <NextFileTreeRow
                     ref={(elRef) => {
                       const p = node().path;
                       if (elRef) itemRefs.set(p, elRef);
@@ -250,14 +241,14 @@ export function NextSkillFileTree(props: {
                     }}
                     testID={`next-skills-tree-item:${node().path}`}
                     role="treeitem"
-                    focusable={!isBlocked() && isFocusable()}
-                    accessibilityLabel={node().name}
-                    accessibilityState={{
-                      selected: isSelected(),
-                      expanded: isDir() ? node().expanded : undefined,
-                      disabled: isBlocked(),
-                    }}
+                    name={node().name}
+                    dir={isDir()}
+                    depth={node().depth}
+                    expanded={node().expanded}
+                    selected={isSelected()}
                     disabled={isBlocked()}
+                    focusable={isFocusable()}
+                    trailing={sizeText()}
                     onPress={() => {
                       focusedPath.set(node().path);
                       if (isDir()) void toggleDirectory(node().path);
@@ -284,59 +275,7 @@ export function NextSkillFileTree(props: {
                         handleKeyDown(node(), key);
                       }
                     }}
-                    hoverStyle={
-                      isBlocked() || isSelected()
-                        ? undefined
-                        : { backgroundColor: c().selectedSoft }
-                    }
-                    focusVisibleStyle={
-                      isBlocked() ? undefined : focusRing(c(), "inset")
-                    }
-                    style={{
-                      ...row,
-                      height: treeRowHeight,
-                      paddingLeft: space[8] + node().depth * space[12],
-                      paddingRight: space[8],
-                      gap: space[4],
-                      borderRadius: radius.md,
-                      alignItems: "center",
-                      opacity: isBlocked() ? opacity.disabled : 1,
-                      backgroundColor: isSelected()
-                        ? c().selected
-                        : "transparent",
-                      cursor: isBlocked() ? "default" : "pointer",
-                    }}
-                  >
-                    <If
-                      when={isDir()}
-                      else={<View style={{ width: icon.sm, flexShrink: 0 }} />}
-                    >
-                      <KubaiIcon
-                        name={node().expanded ? "down" : "right"}
-                        sm
-                        tone="muted"
-                      />
-                    </If>
-                    <KubaiIcon
-                      name={isDir() ? "folder" : "file"}
-                      sm
-                      tone={isSelected() ? "ink" : "muted"}
-                    />
-                    <NextText
-                      variant="caption"
-                      tone={isSelected() ? "ink" : "mutedInk"}
-                      weight={isSelected() ? weight.strong : weight.regular}
-                      lines={1}
-                      style={{ flex: 1, minWidth: 0 }}
-                    >
-                      {node().name}
-                    </NextText>
-                    <If when={sizeText()}>
-                      <NextText variant="caption" tone="faint" mono tabular>
-                        {sizeText()}
-                      </NextText>
-                    </If>
-                  </View>
+                  />
                 );
               }}
             </Each>
