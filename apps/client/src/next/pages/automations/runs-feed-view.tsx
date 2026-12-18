@@ -346,7 +346,12 @@ export function RunsFeedView(props: {
                                     tabular
                                     lines={1}
                                   >
-                                    {`${formatRunDuration(run())} · ${formatRunStamp(run().startedAt)}`}
+                                    {[
+                                      formatRunDuration(run()),
+                                      formatRunStamp(run().startedAt),
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ")}
                                   </NextText>
                                 </View>
                               </>
@@ -394,7 +399,13 @@ export function RunsFeedView(props: {
                               }
                               lines={1}
                             >
-                              {`${runHeadline(run())} · ${runSourceLabel(routine(), run())} · ${formatRunDuration(run())}`}
+                              {[
+                                runHeadline(run()),
+                                runSourceLabel(routine(), run()),
+                                formatRunDuration(run()),
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
                             </NextText>
                           </If>
                         </View>

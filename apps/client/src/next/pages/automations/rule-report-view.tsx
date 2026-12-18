@@ -373,7 +373,14 @@ export function RuleReportView(props: {
                     </NextText>
                     <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
                       <NextText variant="caption" tone="muted" mono tabular>
-                        {`${uiText("autoTriggeredBy", { source: runStartedByLabel(run().startedBy) })} · ${formatRunDuration(run())}`}
+                        {[
+                          uiText("autoTriggeredBy", {
+                            source: runStartedByLabel(run().startedBy),
+                          }),
+                          formatRunDuration(run()),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </NextText>
                       <If
                         when={
