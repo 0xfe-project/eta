@@ -1,10 +1,16 @@
 import type {
+  MachineView,
   ProjectDirectoryListing,
+  ProjectFileContent,
   ProjectView,
 } from "@eta/client-contracts";
+import type { ContextMenuEvent, Point } from "nsh";
+import type { MenuItem } from "nsh/desktop";
 import type { EmptyStatus } from "../../../shared/pending";
-import { computed, effect, Image, signal, untracked, View } from "nsh";
+import { computed, effect, Image, Overlay, signal, untracked, View } from "nsh";
+import { FileDialogs } from "nsh-file-dialogs";
 import { Input } from "nsh/base";
+import { isAvailable as desktopAvailable, Menu } from "nsh/desktop";
 import { useQuery } from "tanstack-query-nsh";
 import { projectsApi } from "../../../api/domains/projects";
 import {
@@ -12,8 +18,9 @@ import {
   useSettledQueryStatus,
 } from "../../../api/eta-query";
 import { useTransport } from "../../../api/transport";
-import { useText } from "../../../i18n";
+import { uiText, useText } from "../../../i18n";
 import { problemText } from "../../../services/problem-text";
+import { onThisMachine } from "../../../shared/diagnostics-format";
 import { fileIconUrl, parentDirectory } from "../../../shared/file-format";
 import {
   colors,
@@ -24,7 +31,14 @@ import {
   nextSansFont,
   row,
 } from "../../../shared/theme";
-import { control, radius, space, weight } from "../../../shared/tokens";
+import { showToast } from "../../../shared/toast-store";
+import {
+  control,
+  opacity,
+  radius,
+  space,
+  weight,
+} from "../../../shared/tokens";
 import {
   KubaiIcon,
   NextEmptyState,
@@ -41,6 +55,15 @@ const guideOffset = 10;
 const chevronSize = 14;
 const fileIconSize = 15;
 const searchFontSize = 12;
+/** `FileDialogs.save` rejects contents above 64 MiB. */
+const saveAsMaxBytes = 64 * 1024 * 1024;
+
+interface FileMenuAction {
+  id: string;
+  label: string;
+  disabled?: boolean;
+  onSelect: () => void;
+}
 
 interface VisibleFileNode {
   path: string;
@@ -48,6 +71,45 @@ interface VisibleFileNode {
   dir: boolean;
   depth: number;
   size?: number;
+}
+
+function entryBaseName(path: string): string {
+  const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return slash === -1 ? path : path.slice(slash + 1);
+}
+
+/** The path the file manager on this machine can show, spelled the way the project stores it. */
+function absoluteProjectPath(projectPath: string, relative: string): string {
+  const windows = projectPath.includes("\\");
+  const base = windows
+    ? projectPath.replace(/[\\/]+$/, "")
+    : projectPath.replace(/\/+$/, "");
+  if (!relative) return base;
+  return `${base}${windows ? "\\" : "/"}${relative.replaceAll("/", windows ? "\\" : "/")}`;
+}
+
+async function dialogsAvailable(): Promise<boolean> {
+  try {
+    // Headless tests stand in with a function, and that call comes back as a promise
+    // even though the real export returns a boolean at once. Awaiting covers both.
+    return Boolean(await FileDialogs.available());
+  } catch {
+    return false;
+  }
+}
+
+/** Bytes `FileDialogs.save` can write. A truncated preview or a file without bytes is not the file. */
+function saveAsContents(
+  content: ProjectFileContent,
+): string | Uint8Array | undefined {
+  if (content.size > saveAsMaxBytes) return undefined;
+  if (content.kind === "text") {
+    if (content.truncated) return undefined;
+    return content.text;
+  }
+  if (content.kind === "image" && content.data)
+    return Uint8Array.from(atob(content.data), (char) => char.charCodeAt(0));
+  return undefined;
 }
 
 function sortEntries(entries?: ProjectDirectoryListing["entries"]) {
@@ -81,6 +143,9 @@ export function NextFilesTab(props: {
   const previewFile = signal<{ path: string; size?: number } | undefined>(
     undefined,
   );
+  const webMenu = signal<
+    { at: Point; items: readonly FileMenuAction[] } | undefined
+  >(undefined);
 
   const el = () => nextElevation(c());
 
@@ -122,6 +187,7 @@ export function NextFilesTab(props: {
     expanded.set({});
     query.set("");
     previewFile.set(undefined);
+    webMenu.set(undefined);
   });
 
   function toggleDir(path: string) {
@@ -164,6 +230,112 @@ export function NextFilesTab(props: {
     if (!path) return;
     expanded.update((prev) => ({ ...prev, [path]: true }));
     loadSubdirectory(projectId(), path);
+  }
+
+  // Same gate as the preview's reveal button: the dialog runs on this machine, and only a
+  // primary machine's project lives on the disk it can show.
+  function revealable(dialogs: boolean): boolean {
+    const project = props.project;
+    if (!dialogs || !onThisMachine(transport.host.address())) return false;
+    if (!project?.machineId) return false;
+    const machine = transport.host
+      .list<MachineView>("machines")
+      .find((item) => item.id === project.machineId);
+    return machine?.kind === "primary";
+  }
+
+  function reveal(relative: string) {
+    const project = props.project;
+    if (!project) {
+      showToast({ title: uiText("fileRevealFailed"), tone: "red" });
+      return;
+    }
+    void FileDialogs.reveal(absoluteProjectPath(project.path, relative)).catch(
+      () => showToast({ title: uiText("fileRevealFailed"), tone: "red" }),
+    );
+  }
+
+  async function saveAs(node: VisibleFileNode) {
+    const id = projectId();
+    const name = entryBaseName(node.path);
+    const fail = () =>
+      showToast({ title: uiText("fileSaveFailed", { name }), tone: "red" });
+    if (!id) {
+      fail();
+      return;
+    }
+    let content: ProjectFileContent;
+    try {
+      content = await untracked(getClient).fetchQuery(
+        projectsApi.queries.readFile(transport, id, node.path),
+      );
+    } catch {
+      fail();
+      return;
+    }
+    if (projectId() !== id) return;
+    const contents = saveAsContents(content);
+    if (contents === undefined) {
+      fail();
+      return;
+    }
+    try {
+      const saved = await FileDialogs.save(name, contents);
+      if (!saved) return;
+      showToast({ title: uiText("fileSaved", { name }) });
+    } catch {
+      fail();
+    }
+  }
+
+  function fileMenu(node: VisibleFileNode, dialogs: boolean): FileMenuAction[] {
+    const actions: FileMenuAction[] = [
+      {
+        id: "open",
+        label: uiText("filesContextOpen"),
+        onSelect: () => {
+          if (node.dir) openDirectory(node.path);
+          else previewFile.set({ path: node.path, size: node.size });
+        },
+      },
+      {
+        id: "reveal",
+        label: uiText("filesContextReveal"),
+        disabled: !revealable(dialogs),
+        onSelect: () => reveal(node.path),
+      },
+    ];
+    if (!node.dir) {
+      actions.push({
+        id: "save",
+        label: uiText("filesContextSaveAs"),
+        disabled: !dialogs,
+        onSelect: () => void saveAs(node),
+      });
+    }
+    if (props.onMention) {
+      actions.push({
+        id: "mention",
+        label: uiText("filesMention"),
+        onSelect: () => props.onMention?.(node.path),
+      });
+    }
+    return actions;
+  }
+
+  async function openFileMenu(event: ContextMenuEvent, node: VisibleFileNode) {
+    const dialogs = await dialogsAvailable();
+    const items = fileMenu(node, dialogs);
+    if (desktopAvailable) {
+      const popup: MenuItem[] = items.map((item) => ({
+        label: item.label,
+        disabled: item.disabled,
+        onSelect: item.onSelect,
+      }));
+      void Menu.popup(popup, event.pagePosition);
+      return;
+    }
+    webMenu.set({ at: event.pagePosition, items });
   }
 
   // Reloads the root and every folder already in the tree; folders never opened stay unopened.
@@ -436,6 +608,7 @@ export function NextFilesTab(props: {
                             });
                           }
                         }}
+                        onContextMenu={(event) => openFileMenu(event, node())}
                         hoverStyle={
                           isSelected()
                             ? undefined
@@ -534,6 +707,68 @@ export function NextFilesTab(props: {
                   onMention={props.onMention}
                   onClose={() => previewFile.set(undefined)}
                 />
+              )}
+            </If>
+
+            <If when={webMenu()}>
+              {(menu) => (
+                <Overlay
+                  anchor={menu().at}
+                  placement="bottom"
+                  align="start"
+                  offset={space[2]}
+                  onPressOutside={() => webMenu.set(undefined)}
+                  onCancel={() => webMenu.set(undefined)}
+                >
+                  <View
+                    testID="next-file-context-menu"
+                    style={{
+                      padding: space[4],
+                      borderRadius: radius.md,
+                      gap: space[2],
+                      ...el().popoverStyle,
+                    }}
+                  >
+                    <Each of={menu().items}>
+                      {(entry) => {
+                        const item = entry();
+                        return (
+                          <View
+                            testID={`next-file-menu-${item.id}`}
+                            role="menuitem"
+                            disabled={item.disabled}
+                            onPress={() => {
+                              if (item.disabled) return;
+                              webMenu.set(undefined);
+                              item.onSelect();
+                            }}
+                            hoverStyle={
+                              item.disabled
+                                ? undefined
+                                : { backgroundColor: el().cardHover }
+                            }
+                            style={{
+                              paddingVertical: space[4],
+                              paddingHorizontal: space[8],
+                              borderRadius: radius.sm,
+                              opacity: item.disabled
+                                ? opacity.disabled
+                                : undefined,
+                              cursor: item.disabled ? "default" : "pointer",
+                            }}
+                          >
+                            <NextText
+                              variant="small"
+                              tone={item.disabled ? "muted" : "ink"}
+                            >
+                              {item.label}
+                            </NextText>
+                          </View>
+                        );
+                      }}
+                    </Each>
+                  </View>
+                </Overlay>
               )}
             </If>
           </>
