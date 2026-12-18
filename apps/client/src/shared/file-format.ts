@@ -1,3 +1,6 @@
+import type { FileIconName } from "./file-icons";
+import { FILE_ICONS } from "./file-icons";
+
 const LANGUAGES: Record<string, string> = {
   bash: "bash",
   c: "c",
@@ -109,10 +112,26 @@ export function parentDirectory(path: string): string {
   return slash < 0 ? "" : path.slice(0, slash);
 }
 
-const FILE_ICON_BASE =
-  "https://cdn.jsdelivr.net/npm/material-icon-theme@5.16.0/icons";
+type DirIconBase =
+  | "folder-app"
+  | "folder-client"
+  | "folder-src"
+  | "folder-views"
+  | "folder-components"
+  | "folder-packages"
+  | "folder-test"
+  | "folder-scripts"
+  | "folder-docs"
+  | "folder-images"
+  | "folder-i18n"
+  | "folder-config"
+  | "folder-shared"
+  | "folder-api"
+  | "folder-ui"
+  | "folder-routes"
+  | "folder-base";
 
-const DIR_ICON_MAP: Record<string, string> = {
+const DIR_ICON_MAP: Record<string, DirIconBase> = {
   apps: "folder-app",
   client: "folder-client",
   src: "folder-src",
@@ -134,7 +153,7 @@ const DIR_ICON_MAP: Record<string, string> = {
   navigation: "folder-routes",
 };
 
-const EXT_ICON_MAP: Record<string, string> = {
+const EXT_ICON_MAP: Record<string, FileIconName> = {
   tsx: "react_ts",
   jsx: "react",
   ts: "typescript",
@@ -173,8 +192,8 @@ const EXT_ICON_MAP: Record<string, string> = {
 };
 
 /**
- * Resolves a `vscode-material-icon-theme` SVG URL for a file or folder node,
- * matching concept v73's modern IDE file tree.
+ * Resolves a locally bundled `material-icon-theme` inline SVG data URI for a
+ * file or folder node, matching concept v73's modern IDE file tree.
  */
 export function fileIconUrl(node: {
   name: string;
@@ -183,24 +202,23 @@ export function fileIconUrl(node: {
 }): string {
   const base = (node.name.split("/").pop() ?? node.name).toLowerCase();
   if (node.dir) {
-    const iconName = DIR_ICON_MAP[base] ?? "folder-base";
-    return `${FILE_ICON_BASE}/${iconName}${node.open ? "-open" : ""}.svg`;
+    const iconName: DirIconBase = DIR_ICON_MAP[base] ?? "folder-base";
+    const key: FileIconName = node.open ? `${iconName}-open` : iconName;
+    return FILE_ICONS[key];
   }
-  if (base === "package.json") return `${FILE_ICON_BASE}/nodejs.svg`;
+  if (base === "package.json") return FILE_ICONS.nodejs;
   if (base.startsWith("tsconfig") && base.endsWith(".json"))
-    return `${FILE_ICON_BASE}/tsconfig.svg`;
+    return FILE_ICONS.tsconfig;
   if (base === "dockerfile" || base.startsWith("dockerfile."))
-    return `${FILE_ICON_BASE}/docker.svg`;
-  if (base === ".gitignore" || base === ".gitattributes")
-    return `${FILE_ICON_BASE}/git.svg`;
-  if (base.startsWith("eslint")) return `${FILE_ICON_BASE}/eslint.svg`;
-  if (base === "bun.lock" || base === "bun.lockb")
-    return `${FILE_ICON_BASE}/bun.svg`;
+    return FILE_ICONS.docker;
+  if (base === ".gitignore" || base === ".gitattributes") return FILE_ICONS.git;
+  if (base.startsWith("eslint")) return FILE_ICONS.eslint;
+  if (base === "bun.lock" || base === "bun.lockb") return FILE_ICONS.bun;
   const dot = base.lastIndexOf(".");
   if (dot > 0 && dot < base.length - 1) {
     const ext = base.slice(dot + 1);
     const mapped = EXT_ICON_MAP[ext];
-    if (mapped) return `${FILE_ICON_BASE}/${mapped}.svg`;
+    if (mapped) return FILE_ICONS[mapped];
   }
-  return `${FILE_ICON_BASE}/document.svg`;
+  return FILE_ICONS.document;
 }
