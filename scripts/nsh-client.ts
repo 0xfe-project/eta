@@ -24,7 +24,6 @@ import {
   assertUniqueHarmonyosCargoCrates,
   buildHarmonyosDependencies,
   HARMONYOS_STUBBED_MODULES,
-  HARMONYOS_SYSTEM_SAVE_STUB,
   HARMONYOS_SYSTEM_SHARE_STUB,
   resolveNshClientArgs,
   resolveNshClientEnv,
@@ -200,13 +199,7 @@ try {
       )
         cpSync(join(cwd, file), join(staging, file), { recursive: true });
     }
-    // nsh-file-dialogs has no build for HarmonyOS: saves there go through the share sheet.
-    writeFileSync(
-      join(staging, HARMONYOS_STUBBED_MODULES["nsh-file-dialogs"]),
-      HARMONYOS_SYSTEM_SAVE_STUB,
-    );
-
-    // nsh-extra has no build for it either, so Share is stubbed as unavailable.
+    // nsh-extra has no build for HarmonyOS, so Share is stubbed as unavailable.
     writeFileSync(
       join(staging, HARMONYOS_STUBBED_MODULES["nsh-extra"]),
       HARMONYOS_SYSTEM_SHARE_STUB,

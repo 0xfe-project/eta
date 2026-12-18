@@ -290,22 +290,8 @@ export function assertUniqueHarmonyosCargoCrates(
  * are replaced in `.nsh/harmonyos-source-*` staging by file-level stubs.
  */
 export const HARMONYOS_STUBBED_MODULES = {
-  "nsh-file-dialogs": "src/shared/system-save.ts",
   "nsh-extra": "src/pages/chat/artifacts/system-share.ts",
 } as const;
-
-export const HARMONYOS_SYSTEM_SAVE_STUB = `/** HarmonyOS has no nsh-file-dialogs build. Saves go through the share sheet. */
-export function fileDialogsAvailable(): boolean {
-  return false;
-}
-export async function hasSaveDialog(): Promise<boolean> {
-  return false;
-}
-export async function saveWithDialog(): Promise<string | null> {
-  return null;
-}
-export async function revealSaved(): Promise<void> {}
-`;
 
 export const HARMONYOS_SYSTEM_SHARE_STUB = `/** HarmonyOS has no nsh-extra build. Nothing shares there. */
 export async function shareAvailable(): Promise<boolean> {

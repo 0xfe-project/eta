@@ -19,7 +19,7 @@ import {
   detectLinuxLlvmAr,
   HARMONYOS_RUNNER_LOCK_FILE,
   HARMONYOS_STUBBED_MODULES,
-  HARMONYOS_SYSTEM_SAVE_STUB,
+  HARMONYOS_SYSTEM_SHARE_STUB,
   isCiEnvironment,
   resolveNshClientArgs,
   resolveNshClientEnv,
@@ -392,7 +392,7 @@ function walkTsFiles(dir: string): string[] {
 }
 
 describe("nsh-client HarmonyOS staging dependencies and stubbed imports", () => {
-  it("keeps nsh-ui-sdk in HarmonyOS dependencies and harmonyos.nsh.lock", () => {
+  it("keeps nsh-ui-sdk and nsh-file-dialogs in HarmonyOS dependencies and harmonyos.nsh.lock", () => {
     const clientDir = join(root, "apps", "client");
     const meta = JSON.parse(
       readFileSync(join(clientDir, "nsh.json"), "utf8"),
@@ -402,6 +402,13 @@ describe("nsh-client HarmonyOS staging dependencies and stubbed imports", () => 
     const harmonyDeps = buildHarmonyosDependencies(meta.dependencies);
     expect(harmonyDeps["nsh-platform-harmonyos"]).toBeDefined();
     expect(harmonyDeps["nsh-ui-sdk"]).toEqual(meta.dependencies["nsh-ui-sdk"]);
+    expect(harmonyDeps["nsh-file-dialogs"]).toEqual(
+      meta.dependencies["nsh-file-dialogs"],
+    );
+    expect(HARMONYOS_STUBBED_MODULES["nsh-extra"]).toBe(
+      "src/pages/chat/artifacts/system-share.ts",
+    );
+    expect(Object.keys(HARMONYOS_STUBBED_MODULES)).toEqual(["nsh-extra"]);
     for (const stubbed of Object.keys(HARMONYOS_STUBBED_MODULES)) {
       expect(harmonyDeps[stubbed]).toBeUndefined();
     }
@@ -409,14 +416,27 @@ describe("nsh-client HarmonyOS staging dependencies and stubbed imports", () => 
     const lock = JSON.parse(
       readFileSync(join(clientDir, "harmonyos.nsh.lock"), "utf8"),
     ) as {
-      packages: { name: string; exports?: Record<string, string> }[];
+      packages: {
+        name: string;
+        version?: string;
+        commit?: string;
+        exports?: Record<string, string>;
+      }[];
     };
     const uiSdk = lock.packages.find((pkg) => pkg.name === "nsh-ui-sdk");
     expect(uiSdk?.exports?.["nsh-ui-sdk"]).toBeDefined();
     expect(uiSdk?.exports?.["nsh-ui-sdk/primitives"]).toBeDefined();
+    const fileDialogs = lock.packages.find(
+      (pkg) => pkg.name === "nsh-file-dialogs",
+    );
+    expect(fileDialogs).toMatchObject({
+      name: "nsh-file-dialogs",
+      version: "0.3.0",
+      commit: "8f5ac7902506cd8dabe3ad14e4ed81d9096e2f09",
+    });
   });
 
-  it("isolates HarmonyOS-stubbed modules (nsh-file-dialogs, nsh-extra) to their stubbed files", () => {
+  it("isolates HarmonyOS-stubbed modules (nsh-extra) to their stubbed files", () => {
     const clientDir = join(root, "apps", "client");
     const srcDir = join(clientDir, "src");
     const stubbedEntries = Object.entries(HARMONYOS_STUBBED_MODULES);
@@ -435,11 +455,11 @@ describe("nsh-client HarmonyOS staging dependencies and stubbed imports", () => 
       }
     }
 
-    expect(HARMONYOS_SYSTEM_SAVE_STUB).toContain(
-      "export function fileDialogsAvailable",
+    expect(HARMONYOS_SYSTEM_SHARE_STUB).toContain(
+      "export async function shareAvailable",
     );
-    expect(HARMONYOS_SYSTEM_SAVE_STUB).toContain(
-      "export async function revealSaved",
+    expect(HARMONYOS_SYSTEM_SHARE_STUB).toContain(
+      "export async function showShare",
     );
   });
 });
