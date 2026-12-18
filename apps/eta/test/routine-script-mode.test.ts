@@ -106,6 +106,9 @@ async function setupWorld(
     routines: { timer: false, ...options.routines },
     ...options,
   });
+  // Stop background CaptainSupervisor so creating `in_review` test tasks does not
+  // schedule a 150ms debounced `task_in_review` Captain wake into `requests`.
+  w.host.product.captainSupervisor.stop();
   w.client.subscribe("routines");
   const act = async <A extends keyof RoutineArgs, R = unknown>(
     action: A,
