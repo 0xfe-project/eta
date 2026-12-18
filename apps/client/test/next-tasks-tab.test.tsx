@@ -280,3 +280,44 @@ test("NextTaskLiveRunStrip hides finished/delivered runs and only shows active r
   expect(app.shows("id:next-task-live-log-run-live")).toBe(true);
   expect(app.shows("id:next-task-live-stop-run-live")).toBe(true);
 });
+
+test("section card rows sit flush against card top/bottom edges with toolbar alignment", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+  });
+  await app.waitFor("id:next-tasks-toolbar");
+
+  const toolbar = app.layout("id:next-tasks-toolbar")!;
+  const needsCard = app.layout("id:next-tasks-section-taskNeedsYou-card")!;
+  const needsRow = app.layout("id:next-task-row-task-2")!;
+  expect(needsRow.y).toBe(needsCard.y);
+  expect(needsRow.y + needsRow.height).toBe(needsCard.y + needsCard.height);
+  expect(needsRow.x).toBe(needsCard.x);
+  expect(needsRow.width).toBe(needsCard.width);
+  expect(needsRow.x).toBe(toolbar.x);
+
+  // Switch to Recently updated and expand Completed section
+  await app.press("id:next-tasks-sort-btn");
+  await app.waitFor("id:next-tasks-sort-updated");
+  await app.press("id:next-tasks-sort-updated");
+  await app.waitFor("id:next-tasks-updated-card");
+
+  const updatedCard = app.layout("id:next-tasks-updated-card")!;
+  const firstUpdatedRow = app.layout("id:next-task-row-task-3")!;
+  const lastUpdatedRow = app.layout("id:next-task-row-task-2")!;
+  expect(firstUpdatedRow.y).toBe(updatedCard.y);
+  expect(lastUpdatedRow.y + lastUpdatedRow.height).toBe(
+    updatedCard.y + updatedCard.height,
+  );
+  expect(firstUpdatedRow.x).toBe(toolbar.x);
+
+  await app.press("id:next-tasks-done-toggle");
+  await app.waitFor("id:next-tasks-done-card");
+  const doneCard = app.layout("id:next-tasks-done-card")!;
+  const doneRow = app.layout("id:next-task-row-task-4")!;
+  expect(doneRow.y).toBe(doneCard.y);
+  expect(doneRow.y + doneRow.height).toBe(doneCard.y + doneCard.height);
+  expect(doneRow.x).toBe(toolbar.x);
+});
