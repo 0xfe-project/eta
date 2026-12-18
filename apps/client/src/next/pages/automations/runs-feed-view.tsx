@@ -192,6 +192,7 @@ export function RunsFeedView(props: {
           <NextSelect
             testID="next-auto-runs-routine-filter"
             label={uiText("autoRunsAllRoutines")}
+            fullWidth
             value={routineFilter()}
             options={routineOptions()}
             onChange={(value) => routineFilter.set(value)}

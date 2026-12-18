@@ -153,10 +153,10 @@ function ChipTimeField(props: {
         alignItems: "center",
         justifyContent: "space-between",
         width: timeChipWidth,
-        height: control.sm,
+        height: control.md,
         paddingHorizontal: space[8],
         borderRadius: radius.md,
-        backgroundColor: c().selected,
+        backgroundColor: c().canvas,
         borderWidth: border.hair,
         borderColor: c().border,
       }}
@@ -833,6 +833,7 @@ export function RuleConfigView(props: {
                     <NextSelect
                       testID="next-auto-freq-select"
                       label={uiText("scheduleFrequency")}
+                      fullWidth
                       value={scheduleChoice()}
                       options={scheduleChoiceOptions}
                       onChange={(value) => {
@@ -866,6 +867,7 @@ export function RuleConfigView(props: {
                       <NextSelect
                         testID="next-auto-hourly-select"
                         label={uiText("repeatEvery")}
+                        fullWidth
                         value={String(every())}
                         options={HOURLY_STEPS.map((step) => ({
                           value: String(step),
@@ -897,6 +899,7 @@ export function RuleConfigView(props: {
                     <NextSelect
                       testID="next-auto-tz-select"
                       label={uiText("autoTimezoneLabel")}
+                      fullWidth
                       value={timezone()}
                       options={zoneOptions()}
                       onChange={(v) => timezone.set(v)}
@@ -1034,6 +1037,7 @@ export function RuleConfigView(props: {
                       <NextSelect
                         testID="next-auto-provider-select"
                         label={uiText("autoTriggerProviderLabel")}
+                        fullWidth
                         value={`${triggerProvider()}::${triggerSource()}`}
                         options={triggerSources().map((src) => ({
                           value: `${src.provider}::${src.source}`,
@@ -1056,6 +1060,7 @@ export function RuleConfigView(props: {
                       <NextSelect
                         testID="next-auto-event-select"
                         label={uiText("autoTriggerEventLabel")}
+                        fullWidth
                         value={triggerSlug()}
                         options={eventsForSource().map((item) => ({
                           value: item.trigger,
@@ -1584,6 +1589,7 @@ export function RuleConfigView(props: {
                   <NextSelect
                     testID="next-auto-deliver-select"
                     label={uiText("autoTargetAgentLabel")}
+                    fullWidth
                     value={targetGroupId()}
                     options={deliverOptions()}
                     onChange={(v) => {
