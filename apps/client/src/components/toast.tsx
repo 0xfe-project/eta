@@ -1,6 +1,11 @@
 import { View } from "nsh";
 import { uiText } from "../i18n";
-import { activeToasts, dismissToast } from "../shared/toast-store";
+import { toastMotion } from "../shared/toast-motion";
+import {
+  activeToasts,
+  dismissToast,
+  runToastAction,
+} from "../shared/toast-store";
 import { StatusDot } from "./status-dot";
 import { Label } from "./text";
 import { colors, focusRing, row, textFaces } from "./theme";
@@ -25,81 +30,82 @@ export function ToastStack(props: { phone: () => boolean }) {
         }}
       >
         <Each of={activeToasts()} key={(toast) => toast.id}>
-          {(toast) => (
-            <View
-              role="alert"
-              testID="toast"
-              accessibilityLabel={[toast().title, toast().body]
-                .filter(Boolean)
-                .join(". ")}
-              accessibilityHint={uiText("dismiss")}
-              onPress={() => dismissToast(toast().id)}
-              style={{
-                ...row,
-                alignItems: "flex-start",
-                width: props.phone() ? "100%" : toastWidth,
-                maxWidth: "100%",
-                gap: space[8],
-                paddingVertical: space[12],
-                paddingHorizontal: space[16],
-                borderWidth: 1,
-                borderColor: c().border,
-                backgroundColor: c().canvas,
-                boxShadow: [shadow.float],
-                cursor: "pointer",
-                pointerEvents: "auto",
-              }}
-            >
+          {(toast) => {
+            const presence = toastMotion(toast().id);
+            return (
               <View
+                role="alert"
+                testID="toast"
+                accessibilityLabel={[toast().title, toast().body]
+                  .filter(Boolean)
+                  .join(". ")}
+                accessibilityHint={uiText("dismiss")}
+                onPress={() => dismissToast(toast().id)}
                 style={{
-                  height: type("small").line,
-                  justifyContent: "center",
-                  flexShrink: 0,
+                  ...row,
+                  alignItems: "flex-start",
+                  width: props.phone() ? "100%" : toastWidth,
+                  maxWidth: "100%",
+                  gap: space[8],
+                  paddingVertical: space[12],
+                  paddingHorizontal: space[16],
+                  borderWidth: 1,
+                  borderColor: c().border,
+                  backgroundColor: c().canvas,
+                  boxShadow: [shadow.float],
+                  cursor: "pointer",
+                  pointerEvents: "auto",
+                  ...presence,
                 }}
               >
-                <StatusDot
-                  testID="toast-dot"
-                  color={c()[toast().tone ?? "green"]}
-                />
-              </View>
-              <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                <Label variant="small" weight={weight.regular}>
-                  {toast().title}
-                </Label>
-                <If when={toast().body}>
-                  {(body) => (
-                    <Label variant="small" tone="mutedInk">
-                      {body()}
-                    </Label>
+                <View
+                  style={{
+                    height: type("small").line,
+                    justifyContent: "center",
+                    flexShrink: 0,
+                  }}
+                >
+                  <StatusDot
+                    testID="toast-dot"
+                    color={c()[toast().tone ?? "green"]}
+                  />
+                </View>
+                <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                  <Label variant="small" weight={weight.regular}>
+                    {toast().title}
+                  </Label>
+                  <If when={toast().body}>
+                    {(body) => (
+                      <Label variant="small" tone="mutedInk">
+                        {body()}
+                      </Label>
+                    )}
+                  </If>
+                </View>
+                <If when={toast().action}>
+                  {(action) => (
+                    <View
+                      role="button"
+                      accessibilityLabel={action().label}
+                      onPress={() => runToastAction(toast().id)}
+                      hoverStyle={{ backgroundColor: c().selected }}
+                      focusVisibleStyle={focusRing(c())}
+                      style={{
+                        alignSelf: "center",
+                        paddingHorizontal: space[8],
+                        paddingVertical: space[4],
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Label variant="small" weight={weight.strong}>
+                        {action().label}
+                      </Label>
+                    </View>
                   )}
                 </If>
               </View>
-              <If when={toast().action}>
-                {(action) => (
-                  <View
-                    role="button"
-                    accessibilityLabel={action().label}
-                    onPress={() => {
-                      dismissToast(toast().id);
-                      action().onPress();
-                    }}
-                    hoverStyle={{ backgroundColor: c().selected }}
-                    focusVisibleStyle={focusRing(c())}
-                    style={{
-                      alignSelf: "center",
-                      paddingHorizontal: space[8],
-                      paddingVertical: space[4],
-                      cursor: "pointer",
-                    }}
-                  >
-                    <Label variant="small" weight={weight.strong}>
-                      {action().label}
-                    </Label>
-                  </View>
-                )}
-              </If>
-            </View>
-          )}
+            );
+          }}
         </Each>
       </View>
     </If>

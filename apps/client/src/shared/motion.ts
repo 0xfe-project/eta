@@ -21,6 +21,8 @@ export const motion = {
   menuIn: 240,
   menuOut: 160,
   menuScale: 0.96,
+  toastIn: 240,
+  toastOut: 160,
   fold: 260,
   shift: space[16],
   open: [0.32, 0.72, 0, 1] as Easing,
