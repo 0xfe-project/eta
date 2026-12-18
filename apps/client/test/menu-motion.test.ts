@@ -32,3 +32,23 @@ test("the model popup cap is the room beside the trigger, and never more than 31
   expect(modelPopupLimit({ y: 40, height: 32 }, 200, 20, 0)).toBe(118);
   expect(modelPopupLimit({ y: 0, height: 80 }, 40, 0, 0)).toBe(312);
 });
+
+type Curve = [number, number, number, number];
+
+function progressAt(curve: Curve, time: number) {
+  const [x1, y1, x2, y2] = curve;
+  const along = (a: number, b: number, s: number) =>
+    3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s;
+  let low = 0;
+  let high = 1;
+  for (let step = 0; step < 60; step++) {
+    const mid = (low + high) / 2;
+    if (along(x1, x2, mid) < time) low = mid;
+    else high = mid;
+  }
+  return along(y1, y2, (low + high) / 2);
+}
+
+test("a closing motion covers more than half its distance in the first half of its time", () => {
+  expect(progressAt(motion.close as Curve, 0.5)).toBeGreaterThan(0.5);
+});

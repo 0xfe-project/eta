@@ -24,7 +24,7 @@ export const motion = {
   fold: 260,
   shift: space[16],
   open: [0.32, 0.72, 0, 1] as Easing,
-  close: [0.32, 0, 0.67, 0] as Easing,
+  close: [0.23, 1, 0.32, 1] as Easing,
   avatarFlick: 60,
   avatarSettle: 160,
   avatarFade: 120,
