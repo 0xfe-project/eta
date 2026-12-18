@@ -1,4 +1,5 @@
 import type {
+  BoardTaskDetail,
   BoardTaskView,
   CaptainOperationView,
   InboxResponse,
@@ -9,6 +10,7 @@ import type {
   RoutineTrigger,
   TaskActivityView,
   TaskMoveAnswer,
+  TaskPullRequestView,
   TaskRunChoices,
 } from "@eta/client-contracts";
 import { draftData, taskExecutorId } from "./chat-helpers";
@@ -123,6 +125,143 @@ export type ProposalKindKey =
   | "proposalNewRoutine";
 
 const pullPattern = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/g;
+
+const richPullPattern =
+  /https:\/\/(?:github\.com|[\w.-]+\.ghe\.com|git\.[\w.-]+)\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:[/#][^\s)>\]"'`]*)?/g;
+
+const singlePullPattern =
+  /^https:\/\/(?:github\.com|[\w.-]+\.ghe\.com|git\.[\w.-]+)\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:[/#][^\s)>\]"'`]*)?$/;
+
+export interface ParsedPullRequestUrl {
+  /** Canonical PR URL without subpath/anchor fragments. */
+  url: string;
+  /** `owner/name`. */
+  repo: string;
+  number: number;
+}
+
+/** Parses a GitHub or GitHub Enterprise pull request URL into canonical `{ url, repo, number }`. */
+export function parsePullRequestUrl(raw: string): ParsedPullRequestUrl | null {
+  const trimmed = raw.trim();
+  const match = singlePullPattern.exec(trimmed);
+  if (!match) return null;
+  const repo = match[1]!;
+  const number = Number(match[2]);
+  if (!Number.isFinite(number) || number <= 0) return null;
+  const originMatch = /^https:\/\/[^/]+/.exec(trimmed);
+  const origin = originMatch ? originMatch[0] : "https://github.com";
+  return {
+    url: `${origin}/${repo}/pull/${number}`,
+    repo,
+    number,
+  };
+}
+
+/** Formats `#number` for same-repo PRs or `repo#number` for cross-repo PRs. */
+export function formatPrShortRef(
+  pr: { repo: string; number: number; isCrossRepo?: boolean },
+  primaryRepo?: string,
+): string {
+  const cross =
+    pr.isCrossRepo ??
+    Boolean(primaryRepo && pr.repo.toLowerCase() !== primaryRepo.toLowerCase());
+  if (!cross) return `#${pr.number}`;
+  return `${pr.repo}#${pr.number}`;
+}
+
+function collectPullUrls(
+  texts: readonly (string | null | undefined)[],
+): ParsedPullRequestUrl[] {
+  const seen = new Map<string, ParsedPullRequestUrl>();
+  for (const text of texts) {
+    for (const match of (text ?? "").matchAll(richPullPattern)) {
+      const parsed = parsePullRequestUrl(match[0]);
+      if (!parsed) continue;
+      const key = `${parsed.repo.toLowerCase()}#${parsed.number}`;
+      if (!seen.has(key)) seen.set(key, parsed);
+    }
+  }
+  return [...seen.values()];
+}
+
+/**
+ * Separates structured deliverable PRs from historical/superseded PR links:
+ * 1. Host-supplied `detail.pullRequests` (bound to `workspace.branch` / `github_pr` probe) lead.
+ * 2. PR URLs in the executor's `finish_task` summary merge in as fallback deliverables (older hosts).
+ * 3. PR URLs appearing only in `description` or earlier comments stay in `referenced` and are
+ *    never promoted to top-level Deliverables.
+ */
+export function extractTaskPulls(input: {
+  detail?: BoardTaskDetail;
+  summary?: string | null;
+  description?: string | null;
+  comments?: readonly (string | null | undefined)[];
+  primaryRepo?: string;
+}): {
+  deliverables: TaskPullRequestView[];
+  referenced: TaskPullRequestView[];
+} {
+  const deliverables: TaskPullRequestView[] = [];
+  const deliverableKeys = new Set<string>();
+
+  for (const pr of input.detail?.pullRequests ?? []) {
+    const key = `${pr.repo.toLowerCase()}#${pr.number}`;
+    if (deliverableKeys.has(key)) continue;
+    deliverableKeys.add(key);
+    deliverables.push({ ...pr });
+  }
+
+  for (const parsed of collectPullUrls([input.summary])) {
+    const key = `${parsed.repo.toLowerCase()}#${parsed.number}`;
+    if (deliverableKeys.has(key)) continue;
+    deliverableKeys.add(key);
+    deliverables.push({
+      url: parsed.url,
+      repo: parsed.repo,
+      number: parsed.number,
+      state: "open",
+      source: "summary",
+    });
+  }
+
+  const primaryRepo =
+    input.primaryRepo ??
+    (deliverables.length > 0 ? deliverables[0]!.repo : undefined);
+
+  const annotate = (pr: TaskPullRequestView): TaskPullRequestView => ({
+    ...pr,
+    isCrossRepo:
+      pr.isCrossRepo ??
+      Boolean(
+        primaryRepo && pr.repo.toLowerCase() !== primaryRepo.toLowerCase(),
+      ),
+  });
+
+  const referenced: TaskPullRequestView[] = [];
+  const referencedKeys = new Set<string>();
+  for (const parsed of collectPullUrls([
+    input.description,
+    ...(input.comments ?? []),
+  ])) {
+    const key = `${parsed.repo.toLowerCase()}#${parsed.number}`;
+    if (deliverableKeys.has(key) || referencedKeys.has(key)) continue;
+    referencedKeys.add(key);
+    referenced.push(
+      annotate({
+        url: parsed.url,
+        repo: parsed.repo,
+        number: parsed.number,
+        state: "open",
+        source: "summary",
+      }),
+    );
+  }
+
+  return {
+    deliverables: deliverables.map(annotate),
+    referenced,
+  };
+}
 
 /** The newest report (`sent`) or failure (`failed`) a routine has for the user. */
 export function latestAttentionRun(

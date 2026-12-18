@@ -13,7 +13,7 @@ import type { NextShownPicture } from "./markdown-pictures";
 import { isPictureType } from "@eta/client-contracts";
 import { DOC_NODES, lineCount } from "@eta/client-contracts/composer-doc";
 import { fileSize } from "@eta/client-contracts/composer-draft";
-import { computed, context, signal, Text, untracked, View } from "nsh";
+import { computed, context, openUrl, signal, Text, untracked, View } from "nsh";
 import { TextView } from "nsh/base";
 import {
   selectedText,
@@ -26,6 +26,10 @@ import { Host } from "../../services/host";
 import { MarkdownPicture, useShownLocal } from "../../services/local-files";
 import { PictureModes } from "../../services/picture-mode";
 import { useAttachmentPictures } from "../../services/pictures";
+import {
+  formatPrShortRef,
+  parsePullRequestUrl,
+} from "../../shared/inbox-items";
 import {
   lineEnds,
   neededExtensions,
@@ -100,6 +104,66 @@ function sameViewSource(
 const EMPTY: TextViewDocument = { blocks: [] };
 const pasteChipMaxWidth = 280;
 const NEXT_PICTURE = "nextPicture";
+const NEXT_PR_CHIP = "nextPrChip";
+const PR_CHIP_HEIGHT = 20;
+const PR_URL_GLOBAL =
+  /https:\/\/(?:github\.com|[\w.-]+\.ghe\.com|git\.[\w.-]+)\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:[/#][^\s)>\]"'`]*)?/g;
+
+function inlinePlainText(nodes: readonly TextViewInline[]): string {
+  return nodes
+    .map((child) => {
+      if (child.type === "text") return child.text;
+      if (child.type === "code") return child.code;
+      if ("content" in child && Array.isArray(child.content)) {
+        return inlinePlainText(child.content);
+      }
+      return "";
+    })
+    .join("");
+}
+
+function isBarePrLink(url: string, label: string): boolean {
+  const a = url.trim().replace(/\/+$/, "");
+  const b = label.trim().replace(/\/+$/, "");
+  return a !== "" && a === b;
+}
+
+function splitBarePrUrls(
+  text: string,
+  primaryRepo?: string,
+): TextViewInline[] | undefined {
+  if (!text.includes("/pull/")) return undefined;
+  const out: TextViewInline[] = [];
+  let lastIndex = 0;
+  let matched = false;
+  for (const match of text.matchAll(PR_URL_GLOBAL)) {
+    const raw = match[0];
+    const start = match.index ?? 0;
+    const parsed = parsePullRequestUrl(raw);
+    if (!parsed) continue;
+    matched = true;
+    if (start > lastIndex) {
+      out.push({ type: "text", text: text.slice(lastIndex, start) });
+    }
+    out.push({
+      type: "custom",
+      name: NEXT_PR_CHIP,
+      attributes: {
+        url: parsed.url,
+        repo: parsed.repo,
+        number: String(parsed.number),
+        label: formatPrShortRef(parsed, primaryRepo),
+      },
+      text: formatPrShortRef(parsed, primaryRepo),
+    });
+    lastIndex = start + raw.length;
+  }
+  if (!matched) return undefined;
+  if (lastIndex < text.length) {
+    out.push({ type: "text", text: text.slice(lastIndex) });
+  }
+  return out;
+}
 
 /** Test-only hook letting headless tests trigger `TextView`'s selection handler on a rendered `NextMarkdown`. */
 export const MarkdownSelectionTestHook = context<
@@ -284,6 +348,7 @@ export function NextMarkdown(props: {
   selectable?: boolean;
   onMentionPress?: (agentId: string) => void;
   onSelectionChange?: (event: TextSelection) => void;
+  primaryRepo?: string;
   style?: ViewStyle;
 }) {
   const c = colors();
@@ -367,10 +432,12 @@ export function NextMarkdown(props: {
       )
     );
   });
+  const hasPrLinks = computed(() => source().markdown.includes("/pull/"));
   const direct = computed(() => {
     const current = source();
     return (
       !hasPictures() &&
+      !hasPrLinks() &&
       openedPastes().size === 0 &&
       readsDirectly(current.markdown, current.stands)
     );
@@ -403,7 +470,8 @@ export function NextMarkdown(props: {
     const opened = openedPastes();
     const hasPics = pictures().length > 0;
     const expanded = expandedPictures();
-    if (!hasPics && opened.size === 0) return doc;
+    const hasPrs = hasPrLinks();
+    if (!hasPics && !hasPrs && opened.size === 0) return doc;
     return swapInline(doc, (node) => {
       if (hasPics) {
         const picture = pictureOf(node);
@@ -419,6 +487,32 @@ export function NextMarkdown(props: {
                 },
               ];
         }
+      }
+      if (hasPrs && node.type === "link") {
+        const label = inlinePlainText(node.content);
+        if (isBarePrLink(node.url, label)) {
+          const parsed = parsePullRequestUrl(node.url);
+          if (parsed) {
+            const shortRef = formatPrShortRef(parsed, props.primaryRepo);
+            return [
+              {
+                type: "custom",
+                name: NEXT_PR_CHIP,
+                attributes: {
+                  url: parsed.url,
+                  repo: parsed.repo,
+                  number: String(parsed.number),
+                  label: shortRef,
+                },
+                text: shortRef,
+              },
+            ];
+          }
+        }
+      }
+      if (hasPrs && node.type === "text") {
+        const replaced = splitBarePrUrls(node.text, props.primaryRepo);
+        if (replaced) return replaced;
       }
       if (
         opened.size > 0 &&
@@ -526,6 +620,45 @@ export function NextMarkdown(props: {
                     weight={weight.medium}
                   >
                     {`@${label}`}
+                  </NextText>
+                </View>
+              );
+            }
+            if (node.name === NEXT_PR_CHIP) {
+              const url = node.attributes?.url ?? "";
+              const repo = node.attributes?.repo ?? "";
+              const number = node.attributes?.number ?? "";
+              const chipLabel =
+                node.attributes?.label ?? (number ? `#${number}` : url);
+              return (
+                <View
+                  testID={`next-pr-chip-${number || "link"}`}
+                  role="button"
+                  accessibilityLabel={repo ? `${repo}#${number}` : url}
+                  onPress={() => {
+                    if (url) void openUrl(url);
+                  }}
+                  hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+                  focusVisibleStyle={focusRing(c(), "inset")}
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    height: PR_CHIP_HEIGHT,
+                    paddingHorizontal: space[4],
+                    borderRadius: radius.sm,
+                    backgroundColor: c().selected,
+                    cursor: "pointer",
+                  }}
+                >
+                  <KubaiIcon name="gitBranch" sm tone="mutedInk" />
+                  <NextText
+                    variant="caption"
+                    tone="ink"
+                    weight={weight.medium}
+                    mono
+                    tabular
+                  >
+                    {chipLabel}
                   </NextText>
                 </View>
               );

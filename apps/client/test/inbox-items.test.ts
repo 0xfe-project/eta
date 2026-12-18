@@ -22,10 +22,13 @@ import {
   extractProposalFields,
   extractPullRequests,
   extractRecentTaskActivity,
+  extractTaskPulls,
   extractTaskSummaryComment,
   filterInboxItems,
+  formatPrShortRef,
   isTaskWaitingOnCancelled,
   latestAttentionRun,
+  parsePullRequestUrl,
   proposalDisplayTitle,
   proposalKindKey,
   recentAttentionRuns,
@@ -282,6 +285,94 @@ test("extractTaskSummaryComment, extractRecentTaskActivity, extractPullRequests,
     ),
   ).toBe(true);
   expect(isTaskWaitingOnCancelled(makeTask({ status: "blocked" }))).toBe(false);
+});
+
+test("parsePullRequestUrl, formatPrShortRef, and extractTaskPulls separate deliverables from referenced PRs", () => {
+  expect(
+    parsePullRequestUrl(
+      "https://github.com/0xfe-project/eta/pull/1594/files#diff-123",
+    ),
+  ).toEqual({
+    url: "https://github.com/0xfe-project/eta/pull/1594",
+    repo: "0xfe-project/eta",
+    number: 1594,
+  });
+  expect(parsePullRequestUrl("https://acme.ghe.com/core/api/pull/42")).toEqual({
+    url: "https://acme.ghe.com/core/api/pull/42",
+    repo: "core/api",
+    number: 42,
+  });
+  expect(
+    parsePullRequestUrl("https://github.com/0xfe-project/eta/issues/1"),
+  ).toBeNull();
+
+  expect(
+    formatPrShortRef(
+      { repo: "0xfe-project/eta", number: 1594 },
+      "0xfe-project/eta",
+    ),
+  ).toBe("#1594");
+  expect(
+    formatPrShortRef(
+      { repo: "0xfe-project/nsh", number: 94 },
+      "0xfe-project/eta",
+    ),
+  ).toBe("0xfe-project/nsh#94");
+
+  const result = extractTaskPulls({
+    detail: {
+      ...makeTask(),
+      description:
+        "Fix regression from https://github.com/0xfe-project/eta/pull/1510",
+      artifacts: [],
+      projectId: null,
+      workspace: {
+        mode: "worktree",
+        base: null,
+        path: null,
+        branch: "eta/task-101",
+      },
+      originConversationId: null,
+      runs: [],
+      pullRequests: [
+        {
+          url: "https://github.com/0xfe-project/eta/pull/1594",
+          repo: "0xfe-project/eta",
+          number: 1594,
+          title: "Redesign Next UI Inbox",
+          state: "open",
+          headBranch: "eta/task-101",
+          baseBranch: "main",
+          additions: 412,
+          deletions: 128,
+          checksSummary: { pass: 14, fail: 0, pending: 0, total: 14 },
+          source: "branch",
+        },
+      ],
+    },
+    summary:
+      "Opened https://github.com/0xfe-project/eta/pull/1594 and companion https://github.com/0xfe-project/nsh/pull/94.",
+    description:
+      "Fix regression from https://github.com/0xfe-project/eta/pull/1510",
+    comments: [
+      "Superseded draft https://github.com/0xfe-project/eta/pull/1589",
+    ],
+  });
+
+  // Deliverables: host-bound PR #1594 (keeps rich metadata) + summary fallback cross-repo #94
+  expect(result.deliverables.map((p) => `${p.repo}#${p.number}`)).toEqual([
+    "0xfe-project/eta#1594",
+    "0xfe-project/nsh#94",
+  ]);
+  expect(result.deliverables[0]?.title).toBe("Redesign Next UI Inbox");
+  expect(result.deliverables[0]?.isCrossRepo).toBe(false);
+  expect(result.deliverables[1]?.isCrossRepo).toBe(true);
+
+  // Referenced: description #1510 and older comment #1589 never promoted to deliverables
+  expect(result.referenced.map((p) => `${p.repo}#${p.number}`)).toEqual([
+    "0xfe-project/eta#1510",
+    "0xfe-project/eta#1589",
+  ]);
 });
 
 test("extractProposalFields formats create_group and create_routine cleanly", () => {
