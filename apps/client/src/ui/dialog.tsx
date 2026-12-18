@@ -135,6 +135,7 @@ export function Modal(props: {
   headerActions?: JSX.Element;
   blurBackdrop?: boolean;
   modalFocus?: boolean;
+  instant?: boolean;
   panelStyle?: ViewStyle;
   /** A centred dialog's distance from the top of the window, in place of the middle: a palette
    * whose height follows its results stays where it opened. */
@@ -154,8 +155,10 @@ export function Modal(props: {
   const pace = props.phone ? "phone" : "window";
   const shade = passing();
   const lift = passing();
-  void shade.play(fade(1, motion.dialogIn[pace]));
-  void lift.play(fadeIn(from, motion.dialogIn[pace]));
+  if (!props.instant) {
+    void shade.play(fade(1, motion.dialogIn[pace]));
+    void lift.play(fadeIn(from, motion.dialogIn[pace]));
+  }
   const leaving = signal(false);
   let gone = false;
   cleanup(() => {
@@ -164,6 +167,10 @@ export function Modal(props: {
   const close = () => {
     if (props.dismissible === false || leaving()) return;
     if (props.onBeforeClose?.() === false) return;
+    if (props.instant) {
+      props.onClose();
+      return;
+    }
     leaving.set(true);
     void Promise.all([
       shade.play(fade(0, motion.dialogOut[pace])),
