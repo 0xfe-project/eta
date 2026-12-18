@@ -20,6 +20,12 @@ import {
 import { observable } from "@trpc/server/observable";
 import { signal, untracked } from "nsh";
 import { isConnectionWireError, useHost } from "../services/host";
+import {
+  problemDetail,
+  problemHasDetail,
+  problemText,
+} from "../services/problem-text";
+import { showToast } from "../shared/toast-store";
 
 export interface EtaTrpcCallContext extends Record<string, unknown> {
   timeoutMs?: number;
@@ -108,6 +114,56 @@ function connectionKeyFor(
     ? host.subscriptionWire?.()
     : untracked(() => host.subscriptionWire?.());
   return `${address.origin}|${wireKeyOf(state, wire)}`;
+}
+
+function isHttpDisabledUntracked(host: HostInstance): boolean {
+  const key = connectionKeyFor(host, false);
+  if (!key) return false;
+  return untracked(stateForHost(host).httpDisabledKey) === key;
+}
+
+function formatNonJsonHttpReason(
+  status: number,
+  statusText: string,
+  contentType: string,
+  bodyText: string,
+  isUnavailableStatus: boolean,
+): string {
+  if (status === 200) {
+    return "HTTP 200: tRPC HTTP unavailable";
+  }
+  const normalizedBody = bodyText.replace(/\s+/g, " ").trim();
+  const isHtml =
+    contentType.includes("text/html") || normalizedBody.startsWith("<");
+  const trimmedStatusText = statusText.trim();
+  if (isHtml) {
+    const reason =
+      trimmedStatusText ||
+      (isUnavailableStatus
+        ? "tRPC HTTP unavailable"
+        : "unexpected HTML response");
+    return `HTTP ${status}: ${reason}`;
+  }
+  const snippet = normalizedBody.slice(0, 120);
+  const reason =
+    snippet ||
+    trimmedStatusText ||
+    (isUnavailableStatus ? "tRPC HTTP unavailable" : "");
+  return reason ? `HTTP ${status}: ${reason}` : `HTTP ${status}`;
+}
+
+function logTrpcHttpFailure(
+  path: string,
+  status: number,
+  contentType: string,
+  snippet: string,
+): void {
+  console.warn("[eta][trpc] HTTP error response", {
+    path,
+    status,
+    contentType: contentType || "(none)",
+    snippet: snippet.slice(0, 200),
+  });
 }
 
 function latchHttpDisabled(host: HostInstance, key: string | undefined): void {
@@ -492,23 +548,30 @@ function createEtaHttpLinks(
       response.headers.get("content-type")?.toLowerCase() ?? "";
     if (!contentType.includes("application/json")) {
       const bodyText = await response.text().catch(() => "");
-      if (
+      const procedurePath =
+        parsed.pathname.replace(/^\/trpc\/?/, "") || parsed.pathname;
+      const isUnavailableStatus =
         response.status === 200 ||
         response.status === 404 ||
-        response.status === 405
-      ) {
+        response.status === 405;
+      logTrpcHttpFailure(
+        procedurePath,
+        response.status,
+        contentType,
+        bodyText.replace(/\s+/g, " ").trim(),
+      );
+      if (isUnavailableStatus) {
         latchHttpDisabled(host, key);
-        throw new WireError("disconnected", "tRPC HTTP unavailable");
-      }
-      if (response.status === 401 || response.status === 403) {
-        throw new WireError(
-          "server",
-          bodyText.trim() || `HTTP ${response.status}`,
-        );
       }
       throw new WireError(
-        "disconnected",
-        bodyText.trim() || `HTTP ${response.status}`,
+        "server",
+        formatNonJsonHttpReason(
+          response.status,
+          response.statusText,
+          contentType,
+          bodyText,
+          isUnavailableStatus,
+        ),
       );
     }
 
@@ -598,7 +661,7 @@ function createRoutingLink(
                 : httpSingleTransportLink;
             runDirect(queryLink, (err) => {
               if (
-                isConnectionWireError(err) &&
+                (isConnectionWireError(err) || isHttpDisabledUntracked(host)) &&
                 ctx?.preferHttp !== true &&
                 isWsReadyUntracked(host)
               ) {
@@ -714,20 +777,36 @@ function createErrorNormalizeLink(
                 shape = err.shape as EtaTrpcErrorShape | undefined;
                 normalized = new WireError("server", err.message, problem);
               } else {
-                const status = (
-                  err.meta?.response as { status?: unknown } | undefined
-                )?.status;
-                if (status === 404) {
-                  latchHttpDisabled(host, connectionKey);
-                  normalized = new WireError(
-                    "disconnected",
-                    "tRPC HTTP unavailable",
-                  );
-                } else if (status === 401 || status === 403) {
-                  normalized = new WireError(
-                    "server",
-                    err.message || `HTTP ${status}`,
-                  );
+                const response = err.meta?.response as
+                  | {
+                      status?: unknown;
+                      statusText?: unknown;
+                      headers?: { get?: (name: string) => string | null };
+                    }
+                  | undefined;
+                const status =
+                  typeof response?.status === "number"
+                    ? response.status
+                    : undefined;
+                if (status !== undefined) {
+                  if (status === 404 || status === 405) {
+                    latchHttpDisabled(host, connectionKey);
+                  }
+                  const statusText =
+                    typeof response?.statusText === "string"
+                      ? response.statusText.trim()
+                      : "";
+                  const detail = err.message?.trim() || statusText;
+                  const message = detail
+                    ? detail.startsWith(`HTTP ${status}`)
+                      ? detail
+                      : `HTTP ${status}: ${detail}`
+                    : `HTTP ${status}`;
+                  const contentType =
+                    response?.headers?.get?.("content-type")?.toLowerCase() ??
+                    "";
+                  logTrpcHttpFailure(op.path, status, contentType, detail);
+                  normalized = new WireError("server", message);
                 } else if (
                   (err.cause as { name?: unknown } | undefined)?.name ===
                     "TimeoutError" ||
@@ -743,12 +822,25 @@ function createErrorNormalizeLink(
               }
             }
 
-            if (
-              !silent &&
-              untracked(host.subscriptionWire) === activeWire &&
-              isConnectionWireError(normalized)
-            ) {
-              host.noteBlocked();
+            if (!silent) {
+              if (
+                untracked(host.subscriptionWire) === activeWire &&
+                isConnectionWireError(normalized)
+              ) {
+                host.noteBlocked();
+              } else if (!isConnectionWireError(normalized)) {
+                const title = problemText(normalized);
+                if (title) {
+                  const detail = problemHasDetail(normalized)
+                    ? problemDetail(normalized)
+                    : "";
+                  showToast({
+                    title,
+                    ...(detail ? { body: detail } : {}),
+                    tone: "red",
+                  });
+                }
+              }
             }
 
             observer.error(wrapWithTrpcClientError(normalized, shape, meta));
