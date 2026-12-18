@@ -72,11 +72,11 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   await app.press("id:next-recipient-neon");
   await app.press("id:next-recipient-neon");
 
-  // 4. Members tab shows 2-column member grid (generation rate, steps, running task, context), Inspect, Action Menu, Invite
+  // 4. Members tab shows 2-column member grid (generation rate, steps, context), Inspect, Action Menu, Invite
   expect(app.texts()).toContain("64 tok/s");
   expect(app.texts()).toContain("ctx —");
   expect(app.texts()).toContain("1/2 ▸");
-  expect(app.texts()).toContain("#817");
+  expect(app.count("id:next-member-stop-neon")).toBe(1);
   await app.press("id:next-member-inspect-neon");
   await app.waitFor("id:next-member-inspect-modal");
   const inspectBox = app.layout("id:next-member-inspect-modal")!;

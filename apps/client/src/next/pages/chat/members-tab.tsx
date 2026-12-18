@@ -832,8 +832,9 @@ function MemberCard(props: {
                 }
               >
                 <View
+                  testID={`next-member-running-tasks-${props.member.agentId}`}
                   role="button"
-                  accessibilityLabel={`#${props.runningTasks[0]!.number}`}
+                  accessibilityLabel={`${props.runningTasks.length} ${text("tasks")}`}
                   onPress={() => props.onOpenTask(props.runningTasks[0]!.id)}
                   hoverStyle={{ backgroundColor: c().selected }}
                   focusVisibleStyle={focusRing(c())}
@@ -852,7 +853,7 @@ function MemberCard(props: {
                     tabular
                     lines={1}
                   >
-                    {`#${props.runningTasks[0]!.number}`}
+                    {`${props.runningTasks.length} ${text("tasks")}`}
                   </NextText>
                 </View>
               </If>
@@ -995,59 +996,6 @@ function MemberCard(props: {
           </If>
         </View>
       </If>
-
-      <If when={props.runningTasks.length > 0}>
-        <View style={{ gap: space[4] }}>
-          <Each of={props.runningTasks} key={(tk) => tk.id}>
-            {(tk) => {
-              const dotColor = () =>
-                tk().status === "blocked"
-                  ? c().red
-                  : tk().status === "in_review"
-                    ? c().blue
-                    : c().green;
-              return (
-                <View
-                  role="button"
-                  accessibilityLabel={`#${tk().number} ${tk().title}`}
-                  onPress={() => props.onOpenTask(tk().id)}
-                  hoverStyle={{ backgroundColor: c().selected }}
-                  focusVisibleStyle={focusRing(c(), "inset")}
-                  style={{
-                    ...row,
-                    gap: space[4],
-                    paddingVertical: space[4],
-                    paddingHorizontal: space[4],
-                    borderRadius: radius.sm,
-                    ...el().surfaceStyle,
-                    cursor: "pointer",
-                  }}
-                >
-                  <View
-                    style={{
-                      width: dotSize,
-                      height: dotSize,
-                      borderRadius: radius.pill,
-                      backgroundColor: dotColor(),
-                      flexShrink: 0,
-                    }}
-                  />
-                  <NextText variant="caption" tone="faint" mono>
-                    {`#${tk().number}`}
-                  </NextText>
-                  <NextText
-                    variant="caption"
-                    lines={1}
-                    style={{ flex: 1, minWidth: 0 }}
-                  >
-                    {tk().title}
-                  </NextText>
-                </View>
-              );
-            }}
-          </Each>
-        </View>
-      </If>
     </TonalCard>
   );
 }
@@ -1098,7 +1046,7 @@ function ChannelAccountFace(props: {
  * Right-sidebar Members tab matching concept v73:
  * - Header bar with member count and "+ 邀请成员" button
  * - Rich agent cards with stable context ring avatar, "查看" inspect button, "⋯" action menu,
- *   step progress, and simultaneous running tasks
+ *   step progress, and compact running task count
  * - Dedicated Captain card (status + last reply only)
  */
 export function NextMembersTab(props: {
@@ -1155,14 +1103,12 @@ export function NextMembersTab(props: {
   };
 
   const tasksForMember = (agentId: string) =>
-    props.tasks
-      .filter(
-        (t) =>
-          !t.archivedAt &&
-          taskExecutorId(t) === agentId &&
-          (t.status === "in_progress" || isActiveRun(t.runStatus)),
-      )
-      .slice(0, 3);
+    props.tasks.filter(
+      (t) =>
+        !t.archivedAt &&
+        taskExecutorId(t) === agentId &&
+        (t.status === "in_progress" || isActiveRun(t.runStatus)),
+    );
 
   const openTaskCountForMember = (agentId: string) =>
     props.tasks.filter(

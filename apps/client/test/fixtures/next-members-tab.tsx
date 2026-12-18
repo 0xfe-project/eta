@@ -47,6 +47,7 @@ function Fixture() {
   const conversationIdSignal = signal("conv-eta");
   const subCount = signal(0);
   const unsubCount = signal(0);
+  const openedTaskId = signal("");
 
   const list = <T,>(items: T[]) => ({
     sections: { list: items },
@@ -324,12 +325,16 @@ function Fixture() {
     );
   }
 
-  function clearExecutorWork() {
+  function setExecutorIdle() {
     membersSignal.update((prev) =>
       prev.map((m) =>
         m.agentId === "executor" ? { ...m, status: "idle" } : m,
       ),
     );
+  }
+
+  function clearExecutorWork() {
+    setExecutorIdle();
     tasksSignal.set([]);
     host.state.update((s) => ({
       ...s,
@@ -490,6 +495,14 @@ function Fixture() {
               >
                 <NextText>Load member tasks</NextText>
               </View>
+              <View
+                testID="test-idle-executor"
+                role="button"
+                accessibilityLabel="Idle executor"
+                onPress={setExecutorIdle}
+              >
+                <NextText>Idle executor</NextText>
+              </View>
             </View>
             <View testID="test-avatar" onPress={() => finishAvatar()}>
               <NextText>Load avatar</NextText>
@@ -498,6 +511,7 @@ function Fixture() {
               <NextText>Rebind</NextText>
             </View>
             <NextText>{"asked:" + calls().join(",")}</NextText>
+            <NextText>{`opened:${openedTaskId()}`}</NextText>
             <View testID="test-sub-counts">
               <NextText>{`subs:${subCount()} unsubs:${unsubCount()}`}</NextText>
             </View>
@@ -518,7 +532,7 @@ function Fixture() {
             tasks={tasksSignal()}
             artifacts={[]}
             dockedTaskId=""
-            onSelectTask={() => {}}
+            onSelectTask={openedTaskId.set}
             onCreateTask={() => {}}
             onOpenArtifact={() => {}}
             onOpenCaptain={() => {}}
