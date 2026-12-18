@@ -15,6 +15,10 @@ test("Automations page removes header debug switches, supports report feedback, 
   await app.press("label:自动化");
   await app.waitFor("id:next-automations-page");
 
+  // The desktop defaults to the week calendar; the roster is the 列表 view.
+  await app.press("label:列表");
+  await app.waitFor("id:next-auto-active-sec");
+
   // Chrome cleanup: top-right debug switches must be absent
   expect(app.shows("id:next-theme-seg")).toBe(false);
   expect(app.shows("id:next-switch-legacy-btn")).toBe(false);

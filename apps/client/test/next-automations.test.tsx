@@ -9,6 +9,10 @@ test("AutomationsPage renders single-column duty roster, attention cards with un
     locale: "zh-CN",
   });
 
+  // The desktop defaults to the week calendar; the roster is the 列表 view.
+  await app.press("label:列表");
+  await app.waitFor("id:next-auto-active-sec");
+
   expect(app.texts()).toContain("自动化");
   expect(app.texts()).toContain("需要关注");
   expect(app.texts()).toContain("值班中");
@@ -30,6 +34,10 @@ test("Report Reader Modal renders full Markdown via NextMarkdown, supports feedb
     height: 800,
     locale: "zh-CN",
   });
+
+  // The desktop defaults to the week calendar; the roster is the 列表 view.
+  await app.press("label:列表");
+  await app.waitFor("id:next-auto-active-sec");
 
   await app.press("id:next-auto-attn-open-r1");
   await app.waitFor("id:next-auto-report-modal");
@@ -61,6 +69,10 @@ test("Rule Create/Edit Modal creates, edits, toggles, deletes, and configures ev
     height: 800,
     locale: "zh-CN",
   });
+
+  // The desktop defaults to the week calendar; the roster is the 列表 view.
+  await app.press("label:列表");
+  await app.waitFor("id:next-auto-active-sec");
 
   // Toggle r2 to paused (r1, r2, r5 are on duty; r2 leaves)
   await app.press("id:next-auto-toggle-r2");
@@ -98,6 +110,10 @@ test("Webhook routine editor manages secret reveal, custom secret, and credentia
     height: 800,
     locale: "zh-CN",
   });
+
+  // The desktop defaults to the week calendar; the roster is the 列表 view.
+  await app.press("label:列表");
+  await app.waitFor("id:next-auto-active-sec");
 
   await app.press("id:next-auto-paused-toggle");
   await app.waitFor("id:next-auto-settings-r4");

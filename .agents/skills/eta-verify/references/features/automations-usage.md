@@ -5,6 +5,7 @@ Scheduled/triggered routines (`AutomationsPage`) and spend/token/quota analytics
 ## Sub-features
 
 - `automations-roster`: attention cards, active/paused duty roster with health strips, Run/Toggle/Mark-read, and `ReportReaderModal` (brief versions + feedback).
+- `automations-week-calendar`: desktop (`width >= NEXT_PHONE_WIDTH`) defaults to a full-page day/week calendar (`CalendarView`) — status rail with counts that double as block filters, month toolbar with today/step buttons and the viewer's local clock, an events band, and an hour grid scrolled to near the current time. Trigger-only routines and schedules firing more than 4 times a day stay in the band; paused routines still occupy their slots in gray. Block press opens `ReportReaderModal` and a selection strip (toggle/run/settings). The phone keeps the roster; 列表 (List) shows the roster on the desktop.
 - `rule-and-triggers`: `RuleEditorModal` with cron/timezone schedules and triggers (Composio, webhook, RSS, web-monitor, file-watch, eta-events, watch).
 - `script-mode`: Code-First `execution.mode = "script"` running ESM `check(ctx)` / `run(ctx)` inside `@eta/harness` `Realm` (`"eta:routine"` exporting `routine`, `"eta:ai"` exporting `ai`, `"eta:watch"` exporting `github`/`http`/`board`, never `eta`), enforced by a 3-gate Pre-Creation Verification Gate (`routines.verifyScript`: AST/import/budget audit + TLA+/TLC model check + read-only dry-run).
 - `webhook-panel`: `NextWebhookPanel` endpoint URL/curl copy, masked secret reveal, custom secret, and rotation.
@@ -18,6 +19,7 @@ Open Automations (`next-nav-routines`) or Usage (`next-nav-usage`) from the side
 
 ```sh
 bun run --cwd apps/client test test/next-automations-usage-stack6.test.tsx
+bun run --cwd apps/client test test/next-automations-week-calendar.test.tsx
 bun run --cwd apps/eta test test/routines.test.ts test/watch-triggers.test.ts test/routine-script-mode.test.ts test/usage.test.ts
 ```
 
@@ -26,6 +28,7 @@ bun run --cwd apps/eta test test/routines.test.ts test/watch-triggers.test.ts te
 - For webhook triggers, test `routines.webhookInfo`, secret set/rotate, and inbound HTTP trigger execution.
 - For `watch` triggers, verify bad syntax / forbidden imports fail pre-save validation, 0-match ticks produce 0 runs, and matched payloads appear in `PromptTriggerBatch`.
 - On Usage, switch time windows and provider filters, trigger Refresh, and confirm metrics match `usage` in `eta.sqlite`.
+- On the week calendar, confirm a daily routine draws one block per day, a `*/30` cron and a trigger-only routine stay in the events band, a paused routine occupies its slot in gray, and 列表 switches back to the roster. Desktop roster tests must press 列表/List first.
 
 ## Gotchas
 
@@ -34,3 +37,5 @@ bun run --cwd apps/eta test test/routines.test.ts test/watch-triggers.test.ts te
 - `NextWebhookPanel` resets stale state when switching away from `provider === "webhook"` and guards out-of-order responses.
 - Scripted routines (`execution.mode = "script"`) that perform writes, loops, or AI calls require a companion `tlaSpec` or `workflowGraph` verified by Gate 1 (`tlc` or embedded TLA+ checker) before saving/enabling; pure read-only `check(ctx)` scripts skip TLA+.
 - `usage.query` and `usage.subscriptions` run `unordered` so slow CLI checks do not block requests; unreported zero tokens render `—`, not `0`.
+- The calendar's grid times come from `nextRunAfter` in `@eta/client-contracts` (`routine-clock`, croner) — the same arithmetic the host clock uses; do not reimplement parsing in the client.
+- The client runtime accepts fewer `Intl` time zones than the host: a routine whose zone the client cannot format still draws its grid times (the plan loop skips it on throw) but shows no second-clock label; do not let a foreign zone crash the calendar.

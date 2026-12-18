@@ -36,6 +36,7 @@
   "dependencies": {
     "@eta/client-wire-proto": "*",
     "@trpc/server": "11.36.15",
+    "croner": "10.0.1",
     "diff": "^9.0.0",
     "git-url-parse": "16.1.0",
     "hosted-git-info": "10.1.1",
