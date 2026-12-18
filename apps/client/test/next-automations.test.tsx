@@ -40,7 +40,7 @@ test("AutomationsPage renders Rules | Runs tabs, Needs you card, calm hairline r
   await app.waitFor("id:next-auto-rules-view");
 });
 
-test("In-page Report view shows vertical Recent runs rail, inline collapsible Brief vN, feedback composer, and retry", async () => {
+test("In-page Report view shows vertical Recent runs rail, inline collapsible Brief vN, and retry without feedback composer", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 800,
@@ -56,7 +56,7 @@ test("In-page Report view shows vertical Recent runs rail, inline collapsible Br
   // Vertical Recent runs rail
   await app.waitFor("id:next-auto-runs-rail");
 
-  // Inline collapsible Brief vN (no nested modal!)
+  // Inline collapsible Brief vN (no nested modal)
   await app.waitFor("id:next-auto-brief-header");
   expect(app.texts()).toContain("要求 v1");
   await app.press("id:next-auto-brief-read-btn");
@@ -64,20 +64,17 @@ test("In-page Report view shows vertical Recent runs rail, inline collapsible Br
   await app.press("id:next-auto-brief-read-btn");
   await app.waitFor("id:next-auto-brief-body", { state: "gone" });
 
-  // Submit feedback to revise brief
-  await app.waitFor("id:next-auto-feedback-form");
-  await app.type("id:next-auto-feedback-input", "补充展示 PR 链接与负责人");
-  await app.press("id:next-auto-feedback-send");
-  await app.waitFor("text:补充展示 PR 链接与负责人");
-  expect(app.texts()).toContain("补充展示 PR 链接与负责人");
+  // Feedback/revise composer is removed
+  expect(app.shows("id:next-auto-feedback-form")).toBe(false);
 
   // Return via breadcrumb
   await app.press("id:next-auto-breadcrumb-back");
   await app.waitFor("id:next-auto-rules-view");
 
-  // Open failed routine report and verify Retry button works
+  // Open failed routine report and verify Retry button works without Fix with feedback
   await app.press("id:next-auto-attn-open-r2");
   await app.waitFor("id:next-auto-report-retry-btn");
+  expect(app.shows("id:next-auto-report-fix-btn")).toBe(false);
   await app.press("id:next-auto-report-retry-btn");
   await app.waitFor("text:手动触发完成，无新增异常");
 

@@ -463,12 +463,6 @@ export const routinesMessages = {
   autoDayYesterday: ["YESTERDAY", "昨天"],
   autoDayEarlier: ["EARLIER", "更早"],
   autoRecentRuns: ["Recent runs", "最近运行"],
-  autoFixWithFeedback: ["Fix with feedback", "用反馈修正"],
-  autoFeedbackPlaceholder: [
-    "Tell Captain what to adjust for next time…",
-    "告诉 Captain 下次需要调整什么…",
-  ],
-  autoReviseBrief: ["Revise brief", "修订指令"],
   autoHideBrief: ["Hide brief", "收起指令"],
   autoTriggersTitle: ["Triggers", "触发器"],
   autoTriggersHelper: [

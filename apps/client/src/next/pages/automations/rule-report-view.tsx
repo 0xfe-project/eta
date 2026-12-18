@@ -1,19 +1,10 @@
-import type {
-  BriefView,
-  RoutineInfo,
-  RoutineResults,
-  RoutineSummary,
-  RunView,
-} from "@eta/client-contracts";
+import type { BriefView, RoutineSummary, RunView } from "@eta/client-contracts";
 import { effect, signal, View } from "nsh";
-import { Input } from "nsh/base";
 import { uiText } from "../../../i18n";
 import { useAgentMentions } from "../../../services/agent-mentions";
 import { follow, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import {
-  canSubmitRunFeedback,
-  feedbackRevisionMeta,
   formatRunCount,
   formatRunDuration,
   formatRunStamp,
@@ -27,33 +18,9 @@ import {
   runStartedByLabel,
   triggerTargetLabel,
 } from "../../../shared/routines/schedule";
-import {
-  colors,
-  focusRing,
-  fontFamily,
-  Fonts,
-  nextElevation,
-  nextSansFont,
-  row,
-  textFaces,
-  textStyle,
-} from "../../../shared/theme";
-import {
-  avatar,
-  border,
-  control,
-  icon,
-  radius,
-  space,
-  weight,
-} from "../../../shared/tokens";
-import {
-  KubaiIcon,
-  NextMarkdown,
-  NextSpinner,
-  NextStatusBanner,
-  NextText,
-} from "../../ui";
+import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
+import { border, control, radius, space, weight } from "../../../shared/tokens";
+import { KubaiIcon, NextMarkdown, NextText } from "../../ui";
 import { AutoButton, StatusDot, StatusPill } from "./automations-controls";
 
 const reportMaxWidth = 960;
@@ -72,23 +39,13 @@ export function RuleReportView(props: {
   const host = useHost();
   const c = colors();
   const el = () => nextElevation(c());
-  const fonts = Fonts();
-  const type = textFaces();
   const agentMentions = useAgentMentions();
   const target = () => `routines.${props.routine.id}`;
   follow(target);
 
   const selectedRunId = signal<string | undefined>(props.initialRunId);
-  const feedback = signal("");
-  const sendingFeedback = signal(false);
-  const feedbackError = signal("");
   const briefExpanded = signal(false);
 
-  const liveInfo = () =>
-    host.section<RoutineInfo>(target(), "info") ?? props.routine;
-  const isRevising = () => Boolean(liveInfo().revising);
-  const canFeedbackOp = () =>
-    host.can("routines.feedback") || host.state().ops.length === 0;
   const briefs = () => host.list<BriefView>(target(), "briefs");
   const currentBrief = () => briefs()[0];
 
@@ -146,48 +103,6 @@ export function RuleReportView(props: {
     if (run.status === "skipped") return uiText("theRoutineWasSkipped");
     return "";
   };
-
-  const canSend = () =>
-    canSubmitRunFeedback({
-      runStatus: activeRun()?.status,
-      text: feedback(),
-      revising: isRevising(),
-      sending: sendingFeedback(),
-      canFeedback: canFeedbackOp(),
-    });
-
-  async function sendFeedback() {
-    const run = activeRun();
-    if (!run || !canSend()) return;
-    const targetRoutineId = props.routine.id;
-    const targetRunId = run.id;
-    const trimmed = feedback().trim();
-    sendingFeedback.set(true);
-    feedbackError.set("");
-    try {
-      await host.call<RoutineResults["feedback"]>("routines", "feedback", {
-        routineId: targetRoutineId,
-        runId: targetRunId,
-        text: trimmed,
-      });
-      if (activeRun()?.id === targetRunId) {
-        feedback.set("");
-      }
-    } catch (error) {
-      feedbackError.set(problemText(error));
-    } finally {
-      sendingFeedback.set(false);
-    }
-  }
-
-  function prefillFixFeedback() {
-    const run = activeRun();
-    if (!run) return;
-    const reason = run.error?.trim() || runHeadline(run);
-    if (!feedback().trim()) {
-      feedback.set(`Fix failure: ${reason}`);
-    }
-  }
 
   return (
     <View
@@ -260,8 +175,6 @@ export function RuleReportView(props: {
                     accessibilityState={{ selected: isSelected() }}
                     onPress={() => {
                       selectedRunId.set(run().id);
-                      feedback.set("");
-                      feedbackError.set("");
                     }}
                     hoverStyle={
                       isSelected()
@@ -311,7 +224,7 @@ export function RuleReportView(props: {
         </View>
       </If>
 
-      {/* Right reading & feedback column */}
+      {/* Right reading column */}
       <View style={{ flex: 1, minWidth: 0, width: "100%", gap: space[16] }}>
         <If when={props.routine.trigger}>
           {(trigger) => (
@@ -517,15 +430,6 @@ export function RuleReportView(props: {
                           disabled={!props.canRetry || props.retrying}
                           onPress={() => props.onRetry?.()}
                         />
-                        <If when={isFailed()}>
-                          <AutoButton
-                            testID="next-auto-report-fix-btn"
-                            label={uiText("autoFixWithFeedback")}
-                            variant="quiet"
-                            compact
-                            onPress={prefillFixFeedback}
-                          />
-                        </If>
                       </View>
                     </If>
                   </View>
@@ -541,144 +445,6 @@ export function RuleReportView(props: {
               </View>
             );
           }}
-        </If>
-
-        {/* Feedback history + composer */}
-        <If when={activeRun() && activeRun()!.status !== "running"}>
-          <View testID="next-auto-feedback-section" style={{ gap: space[12] }}>
-            <If when={(activeRun()?.feedback.length ?? 0) > 0 || isRevising()}>
-              <View style={{ gap: space[8] }}>
-                <If when={isRevising()}>
-                  <View style={{ ...row, gap: space[4] }}>
-                    <NextSpinner size={icon.sm} tone="blue" />
-                    <NextText variant="caption" tone="blue">
-                      {uiText("updatingTheBrief")}
-                    </NextText>
-                  </View>
-                </If>
-                <Each
-                  of={activeRun()?.feedback ?? []}
-                  key={(entry) => entry.id}
-                >
-                  {(entry) => {
-                    const status = () => feedbackRevisionMeta(entry());
-                    return (
-                      <View
-                        testID={`next-auto-feedback-item-${entry().id}`}
-                        style={{
-                          borderWidth: border.hair,
-                          borderColor: c().border,
-                          backgroundColor: c().canvas,
-                          borderRadius: radius.md,
-                          padding: space[12],
-                          gap: space[4],
-                        }}
-                      >
-                        <View
-                          style={{
-                            ...row,
-                            justifyContent: "space-between",
-                            gap: space[8],
-                          }}
-                        >
-                          <View style={{ ...row, gap: space[8] }}>
-                            <View
-                              style={{
-                                width: avatar.md,
-                                height: avatar.md,
-                                borderRadius: radius.pill,
-                                backgroundColor: c().selected,
-                                alignItems: "center",
-                                justifyContent: "center",
-                                flexShrink: 0,
-                              }}
-                            >
-                              <NextText
-                                variant="caption"
-                                tone="ink"
-                                weight={weight.strong}
-                              >
-                                {uiText("me").slice(0, 1).toUpperCase()}
-                              </NextText>
-                            </View>
-                            <NextText variant="small" weight={weight.strong}>
-                              {uiText("me")}
-                            </NextText>
-                          </View>
-                          <NextText variant="caption" tone="faint" mono tabular>
-                            {formatRunStamp(entry().createdAt)}
-                          </NextText>
-                        </View>
-                        <NextText variant="small" tone="ink">
-                          {entry().text}
-                        </NextText>
-                        <NextText variant="caption" tone={status().tone}>
-                          {status().label}
-                        </NextText>
-                      </View>
-                    );
-                  }}
-                </Each>
-              </View>
-            </If>
-
-            <If when={feedbackError()}>
-              <NextStatusBanner
-                testID="next-auto-feedback-error"
-                tone="danger"
-                compact
-                message={feedbackError()}
-              />
-            </If>
-
-            <View
-              testID="next-auto-feedback-form"
-              style={{
-                ...el().composerStyle,
-                borderRadius: radius.lg,
-                borderCurve: "continuous",
-                overflow: "hidden",
-              }}
-            >
-              <View
-                style={{
-                  ...row,
-                  gap: space[8],
-                  paddingHorizontal: space[12],
-                  paddingVertical: space[8],
-                  alignItems: "center",
-                }}
-              >
-                <Input
-                  testID="next-auto-feedback-input"
-                  accessibilityLabel={uiText("feedback")}
-                  value={feedback()}
-                  placeholder={uiText("autoFeedbackPlaceholder")}
-                  onChange={({ value }) => feedback.set(value)}
-                  onSubmit={() => void sendFeedback()}
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    height: control.md,
-                    color: c().ink,
-                    placeholderColor: c().faint,
-                    backgroundColor: "transparent",
-                    fontFamily: fontFamily(fonts().interface, nextSansFont),
-                    ...textStyle(type("small")),
-                  }}
-                />
-                <AutoButton
-                  testID="next-auto-feedback-send"
-                  label={uiText("autoReviseBrief")}
-                  icon="send"
-                  variant="primary"
-                  compact
-                  disabled={!canSend()}
-                  onPress={() => void sendFeedback()}
-                />
-              </View>
-            </View>
-          </View>
         </If>
       </View>
     </View>
