@@ -25,13 +25,16 @@ Coordinators should declare the tier explicitly in `draft_task` (and executors s
 # 1. Fast worktree dependency install (~5s vs ~2m)
 bun install --frozen-lockfile --ignore-scripts
 
-# 2. Targeted tests while iterating (e.g. ~10s for specific client test files)
+# 2. Activate pinned nsh from .nsh_version (install first if missing: nshvm install "$(cat .nsh_version)")
+eval "$(nshvm env)" && nshvm use
+
+# 3. Targeted tests while iterating (e.g. ~10s for specific client test files)
 bun run --cwd apps/client test test/<target>.test.tsx
 
 # Or changed tests via Turbo/Vitest for non-client packages
 bunx turbo run test:changed
 
-# 3. Formatting, mandatory knip (~3s), and targeted typecheck & lint before push
+# 4. Formatting, mandatory knip (~3s), and targeted typecheck & lint before push
 bun --bun dprint check
 bun run knip # Mandatory before pushing any PR (catches unused exports like //#knip in ~3s instead of failing a 20m 3-platform CI run)
 bun run --cwd apps/client typecheck && bun run --cwd apps/client lint
@@ -44,18 +47,20 @@ Do **not** run the full 1,781-test client suite, `package:web`, or Playwright on
 #### Tier M (10-15 min)
 
 ```bash
-# 1. Iterate with targeted tests only
+# 1. Activate pinned nsh from .nsh_version before ANY client command (install if missing: nshvm install "$(cat .nsh_version)")
+eval "$(nshvm env)" && nshvm use
+
+# 2. Iterate with targeted tests only
 bun run --cwd apps/client test test/<target>.test.tsx
 
-# 2. Before push: run full client suite AT MOST ONCE + mandatory static checks
+# 3. Before push: run full client suite AT MOST ONCE + mandatory static checks
 bun run --cwd apps/client typecheck
 bun run --cwd apps/client lint
 bun run --cwd apps/client test
 bun --bun dprint check
 bun run knip # Mandatory before pushing any PR (~3s locally vs 20m 3-platform CI failure on unused exports like //#knip)
 
-# 3. Capture After screenshots in one command (uses shared NSH_HOME + sccache)
-eval "$(nshvm env)" && nshvm use
+# 4. Capture After screenshots in one command (uses shared NSH_HOME + sccache)
 export NSH_HOME="${NSH_HOME:-$HOME/.nsh}"
 AR_BIN="$(command -v llvm-ar || { ls /usr/bin/llvm-ar-[0-9]* /usr/lib/llvm-*/bin/llvm-ar 2>/dev/null || true; } | sort -V | tail -n1)"
 RUSTC_WRAPPER="$(command -v sccache || true)" AR_wasm32_unknown_unknown="$AR_BIN" \
@@ -77,6 +82,7 @@ bun .agents/skills/eta-screenshot/scripts/capture-ui.ts \
 
 #### Tier L (Full `eta-verify`)
 
+- Activate the pinned `nsh` version before any client command: `eval "$(nshvm env)" && nshvm use` (or `nshvm install "$(cat .nsh_version)" && nshvm use` if missing).
 - Follow `.agents/skills/eta-verify/SKILL.md`: match affected areas in `.agents/skills/eta-verify/references/features/`, boot an isolated `HOME` instance, verify SQLite/file/reload persistence, and sync-update the feature reference docs.
 - Run `bun run check:affected` (or `bun run check` when shared contracts, root config, or build tooling changed).
 
@@ -99,7 +105,7 @@ When drafting a task from a conversation (`draft_task`):
 - **Fast dependency installs**: always run `bun install --frozen-lockfile --ignore-scripts` (~5s vs ~2m for full lifecycle hooks). Only run `bun run prepare` if `.git/hooks` / `lefthook` is missing on a fresh clone.
 - **Keep warm `nsh` and Rust caches**:
   - **Never** set `NSH_HOME=/tmp/...`. Always preserve `export NSH_HOME="${NSH_HOME:-$HOME/.nsh}"` **before** overriding `HOME="$SHOT_HOME"` for an isolated host.
-  - Activate the version pinned in `.nsh_version` (`0.9.0`) via `eval "$(nshvm env)" && nshvm use`.
+  - Activate the version pinned in `.nsh_version` via `eval "$(nshvm env)" && nshvm use` (or `nshvm install "$(cat .nsh_version)" && nshvm use` if missing). **Never** skip `typecheck`, `nsh test`, or UI PR screenshots as a GAP due to a stale default `nsh` binary.
   - Pass `RUSTC_WRAPPER="$(command -v sccache || true)"` and Linux `AR_wasm32_unknown_unknown="$AR_BIN"` when building `package:web`.
 - **Avoid wasted search errors and repeated file reads**:
   - When `rg` is not installed in the environment, use `git grep -n` (fastest on tracked repo files) or `grep -rnE` directly instead of calling `rg`, hitting `command not found`, and retrying.

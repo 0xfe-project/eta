@@ -9,7 +9,7 @@ Use this skill whenever you need real screenshots of the `eta` client UI (for ta
 
 ## Prerequisites & Warm Build Caches
 
-- `bun` (repo package manager) and pinned `nsh` from `.nsh_version` (currently `0.9.0` via `nshvm`; override binary with `ETA_NSH`).
+- `bun` (repo package manager) and pinned `nsh` from `.nsh_version` via `nshvm` (install first with `nshvm install "$(cat .nsh_version)"` if missing; override binary with `ETA_NSH`). **Never** skip `package:web` or UI PR screenshots as a GAP due to a stale default `nsh` binary.
 - **Always preserve warm caches** (`NSH_HOME` and `sccache`) before running `package:web` or isolating `HOME`:
   - **Never** set `NSH_HOME=/tmp/...` — doing so forces cold Rust/Cargo/nshm rebuilds (2+ minutes).
   - Preserve `export NSH_HOME="${NSH_HOME:-$HOME/.nsh}"` before overriding `HOME`.
