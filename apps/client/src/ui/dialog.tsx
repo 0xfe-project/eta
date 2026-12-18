@@ -15,7 +15,7 @@ import {
   ElementPickerOverlay,
   PickerLayer,
 } from "../components/element-picker";
-import { fade, fadeIn, fadeOut, motion, passing } from "../components/motion";
+import { dialogPresence } from "../components/motion";
 import {
   NotificationDepth,
   NotificationHost,
@@ -153,12 +153,7 @@ export function Modal(props: {
   const from =
     props.phonePage || (props.side && !props.phone) ? "end" : "below";
   const pace = props.phone ? "phone" : "window";
-  const shade = passing();
-  const lift = passing();
-  if (!props.instant) {
-    void shade.play(fade(1, motion.dialogIn[pace]));
-    void lift.play(fadeIn(from, motion.dialogIn[pace]));
-  }
+  const presence = dialogPresence(from, pace, !props.instant);
   const leaving = signal(false);
   let gone = false;
   cleanup(() => {
@@ -172,10 +167,7 @@ export function Modal(props: {
       return;
     }
     leaving.set(true);
-    void Promise.all([
-      shade.play(fade(0, motion.dialogOut[pace])),
-      lift.play(fadeOut(from, motion.dialogOut[pace])),
-    ]).then(() => {
+    void presence.leave().then(() => {
       if (!gone) props.onClose();
     });
   };
@@ -206,7 +198,7 @@ export function Modal(props: {
     boxShadow: centred() ? [shadow.popover] : undefined,
     ...(props.compact ? { padding: space[16] } : {}),
     ...props.panelStyle,
-    ...lift.style(),
+    ...presence.panel(),
     pointerEvents: leaving() ? "none" : "auto",
   });
   const backdropStyle = (): ViewStyle => {
@@ -234,7 +226,7 @@ export function Modal(props: {
         style={{
           ...fill,
           ...backdropStyle(),
-          ...shade.style(),
+          ...presence.scrim(),
           pointerEvents: leaving() ? "none" : "auto",
         }}
         onPress={props.dismissible === false ? undefined : close}

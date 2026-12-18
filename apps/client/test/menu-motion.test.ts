@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { menuMotion, motion } from "../src/components/motion";
+import { fadeOut, menuMotion, motion } from "../src/components/motion";
 import { modelPopupLimit } from "../src/ui/select";
 
 test("an upward menu grows from its bottom edge and does not translate", () => {
@@ -21,6 +21,14 @@ test("reduced motion leaves a menu where it is", () => {
     style: {},
     starting: undefined,
     ending: undefined,
+  });
+});
+
+test("a dialog closed before it fully opened exits from the opacity it shows", () => {
+  expect(fadeOut("below", motion.dialogOut.window, 0.4)).toEqual({
+    keyframes: { opacity: [0.4, 0], translateY: [9.6, 16] },
+    duration: 72,
+    easing: motion.close,
   });
 });
 
