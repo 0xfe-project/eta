@@ -211,7 +211,7 @@ test("222 steps render a visible, non-overflowing proportional progress bar", as
   expect(done!.width + active!.width).toBeLessThanOrEqual(track!.width + 1);
 });
 
-test("member cards exclude in_review and blocked tasks and cap in_progress tasks to 3", async () => {
+test("member cards omit stacked running task list, keep uniform height, and show clickable compact count beside ctx", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 800,
@@ -220,17 +220,44 @@ test("member cards exclude in_review and blocked tasks and cap in_progress tasks
 
   await app.waitFor("id:next-member-card-executor");
   await app.press("id:test-load-member-tasks");
-  await app.waitFor("text:In-progress task 1");
+  await app.waitFor("id:next-member-card-executor");
 
-  const texts = app.texts();
-  expect(texts).toContain("In-progress task 1");
-  expect(texts).toContain("In-progress task 2");
-  expect(texts).toContain("In-progress task 3");
-  expect(texts).not.toContain("In-progress task 4");
-  expect(texts).not.toContain("In-progress task 5");
-  expect(texts).not.toContain("Review task excluded");
-  expect(texts).not.toContain("Second review task excluded");
-  expect(texts).not.toContain("Blocked task excluded");
+  // Stacked task list rows are removed completely
+  const workingTexts = app.texts();
+  expect(workingTexts).not.toContain("In-progress task 1");
+  expect(workingTexts).not.toContain("In-progress task 2");
+  expect(workingTexts).not.toContain("In-progress task 3");
+  expect(workingTexts).not.toContain("In-progress task 4");
+  expect(workingTexts).not.toContain("In-progress task 5");
+  expect(workingTexts).not.toContain("Review task excluded");
+  expect(workingTexts).not.toContain("Second review task excluded");
+  expect(workingTexts).not.toContain("Blocked task excluded");
+
+  // While streaming, Stop stays in the footer and Steward remains on opus
+  expect(app.count("id:next-member-stop-executor")).toBe(1);
+  expect(app.count("id:next-member-running-tasks-executor")).toBe(0);
+  expect(workingTexts).toContain("Steward");
+
+  // Once executor is idle, compact task count (5 Tasks, excluding in_review & blocked) appears beside ctx
+  await app.press("id:test-idle-executor");
+  await app.waitFor("id:next-member-running-tasks-executor");
+  expect(app.count("id:next-member-stop-executor")).toBe(0);
+  expect(app.texts()).toContain("5 Tasks");
+  expect(app.texts()).toContain("ctx 68%");
+
+  // Clicking the compact task count opens the first running task
+  await app.press("id:next-member-running-tasks-executor");
+  await app.waitFor("text:opened:task-901");
+
+  // Removing steps leaves executor at exact uniform idle height even with 5 running tasks
+  await app.press("id:test-clear-executor");
+  await app.press("id:test-load-member-tasks");
+  await app.waitFor("id:next-member-running-tasks-executor");
+  const opusHeight = app.layout("id:next-member-card-opus")?.height;
+  const executorHeight = app.layout("id:next-member-card-executor")?.height;
+  expect(opusHeight).toBeDefined();
+  expect(executorHeight).toBeDefined();
+  expect(Math.abs(executorHeight! - opusHeight!)).toBeLessThanOrEqual(1);
 });
 
 function members(scenario: string) {
