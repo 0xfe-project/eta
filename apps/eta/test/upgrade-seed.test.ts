@@ -31,6 +31,7 @@ import {
   loadMigrations,
   openDatabase,
 } from "../src/db";
+import { UsageStore } from "../src/usage/store";
 import { tempDir } from "./support/host";
 
 const SEEDS = fileURLToPath(
@@ -113,6 +114,7 @@ describe("the seeds a release upgrades", () => {
       expect(
         problemsIn(manifest, db, readFileSync(join(dataDir, "secret.key"))),
       ).toEqual([]);
+      expect(new UsageStore(db).prune()).toBe(0);
 
       // A board at rest. A task left in review whose run never delivered its summary is run again
       // by whatever host starts on the data, so a seed that ended that way would change every time

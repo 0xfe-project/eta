@@ -1,6 +1,7 @@
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -11,11 +12,14 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   assertUniqueHarmonyosCargoCrates,
+  buildHarmonyosDependencies,
   cargoLockVersionsOf,
   defaultClientTestJobs,
   defaultSccacheDir,
   detectLinuxLlvmAr,
   HARMONYOS_RUNNER_LOCK_FILE,
+  HARMONYOS_STUBBED_MODULES,
+  HARMONYOS_SYSTEM_SAVE_STUB,
   isCiEnvironment,
   resolveNshClientArgs,
   resolveNshClientEnv,
@@ -370,6 +374,72 @@ version = "0.7.0"
     ]);
     expect(() => assertUniqueHarmonyosCargoCrates(duplicate)).toThrow(
       /ohos-xcomponent-binding: 0\.6\.3, 0\.7\.0/,
+    );
+  });
+});
+
+function walkTsFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...walkTsFiles(full));
+    } else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+describe("nsh-client HarmonyOS staging dependencies and stubbed imports", () => {
+  it("keeps nsh-ui-sdk in HarmonyOS dependencies and harmonyos.nsh.lock", () => {
+    const clientDir = join(root, "apps", "client");
+    const meta = JSON.parse(
+      readFileSync(join(clientDir, "nsh.json"), "utf8"),
+    ) as {
+      dependencies: Record<string, unknown>;
+    };
+    const harmonyDeps = buildHarmonyosDependencies(meta.dependencies);
+    expect(harmonyDeps["nsh-platform-harmonyos"]).toBeDefined();
+    expect(harmonyDeps["nsh-ui-sdk"]).toEqual(meta.dependencies["nsh-ui-sdk"]);
+    for (const stubbed of Object.keys(HARMONYOS_STUBBED_MODULES)) {
+      expect(harmonyDeps[stubbed]).toBeUndefined();
+    }
+
+    const lock = JSON.parse(
+      readFileSync(join(clientDir, "harmonyos.nsh.lock"), "utf8"),
+    ) as {
+      packages: { name: string; exports?: Record<string, string> }[];
+    };
+    const uiSdk = lock.packages.find((pkg) => pkg.name === "nsh-ui-sdk");
+    expect(uiSdk?.exports?.["nsh-ui-sdk"]).toBeDefined();
+    expect(uiSdk?.exports?.["nsh-ui-sdk/primitives"]).toBeDefined();
+  });
+
+  it("isolates HarmonyOS-stubbed modules (nsh-file-dialogs, nsh-extra) to their stubbed files", () => {
+    const clientDir = join(root, "apps", "client");
+    const srcDir = join(clientDir, "src");
+    const stubbedEntries = Object.entries(HARMONYOS_STUBBED_MODULES);
+    const importRe = (mod: string) =>
+      new RegExp(`from\\s+["']${mod}(?:/[^"']*)?["']`);
+
+    for (const file of walkTsFiles(srcDir)) {
+      const rel = file.slice(clientDir.length + 1).replaceAll("\\", "/");
+      const content = readFileSync(file, "utf8");
+      for (const [mod, allowedRel] of stubbedEntries) {
+        if (rel === allowedRel) continue;
+        expect(
+          importRe(mod).test(content),
+          `${rel} must not statically import ${mod} (only ${allowedRel} is stubbed for HarmonyOS)`,
+        ).toBe(false);
+      }
+    }
+
+    expect(HARMONYOS_SYSTEM_SAVE_STUB).toContain(
+      "export function fileDialogsAvailable",
+    );
+    expect(HARMONYOS_SYSTEM_SAVE_STUB).toContain(
+      "export async function revealSaved",
     );
   });
 });

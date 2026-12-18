@@ -5,6 +5,15 @@ import { FileDialogs } from "nsh-file-dialogs";
  * HarmonyOS packaging replaces this file: that target has no `nsh-file-dialogs` build.
  */
 
+/** Whether the system file dialogs module is available on this platform. */
+export function fileDialogsAvailable(): boolean {
+  try {
+    return FileDialogs.available();
+  } catch {
+    return false;
+  }
+}
+
 /** Whether saves here ask where, in the system's save dialog. */
 export async function hasSaveDialog(): Promise<boolean> {
   try {

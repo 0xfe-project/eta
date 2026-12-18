@@ -19,7 +19,6 @@ import {
   untracked,
   View,
 } from "nsh";
-import { FileDialogs } from "nsh-file-dialogs";
 import { TextView } from "nsh/base";
 import { useQuery } from "tanstack-query-nsh";
 import { projectsApi } from "../../api/domains/projects";
@@ -47,6 +46,7 @@ import {
   setKnownPictureSize,
 } from "../../shared/picture-viewer-state";
 import { screenInsets } from "../../shared/safe-area";
+import { fileDialogsAvailable, revealSaved } from "../../shared/system-save";
 import {
   colors,
   fill,
@@ -886,8 +886,7 @@ export function NextFilePreviewModal(props: {
   // Only a file on this machine's own disk can the file manager here show: the dialog runs where
   // the client runs, and a project on a daemon or SSH machine keeps its files elsewhere.
   const revealable = () => {
-    if (!FileDialogs.available() || !onThisMachine(host.address()))
-      return false;
+    if (!fileDialogsAvailable() || !onThisMachine(host.address())) return false;
     if (listing()) return false;
     const machineId =
       where()?.machine ??
@@ -901,7 +900,7 @@ export function NextFilePreviewModal(props: {
   const reveal = () => {
     const path = revealedPath();
     if (!path) return;
-    void FileDialogs.reveal(path).catch(() =>
+    void revealSaved(path).catch(() =>
       showToast({ title: uiText("fileRevealFailed"), tone: "red" }),
     );
   };
