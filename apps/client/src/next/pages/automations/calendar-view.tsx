@@ -421,9 +421,9 @@ export function CalendarView(props: {
     }
   });
 
-  /** Put the grid around the viewer's clock: two hours above `at` at the top edge. */
+  /** Put the grid around the viewer's clock: two hours above `at`'s time of day at the top edge. */
   const scrollNear = (at: number) => {
-    scrollToY(((at - days()[0]!) / 3_600_000 - 2) * hourH);
+    scrollToY(((at - startOfDay(at)) / 3_600_000 - 2) * hourH);
   };
 
   const upcoming = () =>
@@ -631,7 +631,12 @@ export function CalendarView(props: {
   };
 
   return (
-    <View testID="next-auto-calendar" style={{ ...grow, minWidth: 0, ...row }}>
+    // Stretch (not `row`'s center) so the rail and the grid column fill the height;
+    // a centered column would collapse the grid's flex:1 to zero.
+    <View
+      testID="next-auto-calendar"
+      style={{ ...grow, flexDirection: "row", alignItems: "stretch" }}
+    >
       {/* Status rail: counts double as block filters; upcoming scrolls the grid to the day. */}
       <View
         style={{
