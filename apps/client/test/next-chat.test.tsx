@@ -111,6 +111,24 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   // 6. Artifacts tab + Advanced Filter Popover
   await app.press("id:next-rtab-artifacts");
   await app.waitFor("id:next-artifact-row-art-1");
+  const artRowBox = app.layout("id:next-artifact-row-art-1")!;
+  const artTitleBox = app.layout(
+    "id:next-artifact-row-art-1 >> text:Swiss Redesign Prototype",
+  )!;
+  const artVerBox = app.layout("id:next-artifact-version-art-1")!;
+  const artMetaBox = app.layout("id:next-artifact-meta-art-1")!;
+  const artTaskBox = app.layout("id:next-artifact-task-art-1")!;
+  const centerY = (box: ViewLayout) => box.y + box.height / 2;
+  // Title line: icon (to the left of title), title, and compact version pill sit on the same horizontal row
+  expect(artTitleBox.x).toBeGreaterThan(artRowBox.x + 20);
+  expect(Math.abs(centerY(artVerBox) - centerY(artTitleBox))).toBeLessThan(2);
+  expect(artTitleBox.x).toBeLessThan(artVerBox.x);
+  expect(artVerBox.width).toBeLessThan(60);
+  expect(artVerBox.width).toBeLessThan(artRowBox.width / 2);
+  // Metadata line: publisher/time and task link sit horizontally on the same row
+  expect(Math.abs(centerY(artMetaBox) - centerY(artTaskBox))).toBeLessThan(2);
+  expect(artTaskBox.x).toBeGreaterThan(artMetaBox.x + 24);
+  expect(artMetaBox.y).toBeGreaterThan(artTitleBox.y);
   await app.press("id:next-artifacts-filter-btn");
   await app.waitFor("id:next-artifacts-filter-popover");
   await app.press("id:next-artifacts-task-only-toggle");
