@@ -7,11 +7,12 @@ import {
   computed,
   effect,
   Image,
+  Scroll,
   signal,
   Text,
   View,
 } from "nsh";
-import { ScrollView, TextView } from "nsh/base";
+import { TextView } from "nsh/base";
 import { uiText } from "../../../i18n";
 import {
   colors,
@@ -306,7 +307,7 @@ function NextSkillCodeViewer(props: { path: string; text: string }) {
   const mono = () => monoFontFamily(fonts()) || nextMonoFont;
 
   const copy = () => {
-    void Clipboard.setString(props.text).then(() => {
+    void Clipboard.writeText(props.text).then(() => {
       copied.set(true);
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => copied.set(false), 1600);
@@ -363,7 +364,7 @@ function NextSkillCodeViewer(props: { path: string; text: string }) {
           </NextText>
         </View>
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator>
+      <Scroll horizontal>
         <View
           style={{
             paddingVertical: space[12],
@@ -388,20 +389,18 @@ function NextSkillCodeViewer(props: { path: string; text: string }) {
                       fontSize: codeFontSize,
                       lineHeight: codeLineHeight,
                       color: c().faint,
-                      fontVariantNumeric: "tabular-nums",
+                      fontVariant: ["tabular-nums"],
                     }}
                   >
                     {String(idx() + 1)}
                   </Text>
                 </View>
                 <Text
-                  selectable
                   style={{
                     fontFamily: mono(),
                     fontSize: codeFontSize,
                     lineHeight: codeLineHeight,
                     color: c().ink,
-                    whiteSpace: "pre",
                   }}
                 >
                   {line() || " "}
@@ -410,7 +409,7 @@ function NextSkillCodeViewer(props: { path: string; text: string }) {
             )}
           </Each>
         </View>
-      </ScrollView>
+      </Scroll>
     </View>
   );
 }

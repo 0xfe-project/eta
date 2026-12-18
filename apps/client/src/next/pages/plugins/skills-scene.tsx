@@ -424,7 +424,7 @@ export function NextSkillsScene(props: {
   const copyRootPath = () => {
     const text = activeRootCaption();
     if (!text) return;
-    void Clipboard.setString(text).then(() => {
+    void Clipboard.writeText(text).then(() => {
       pathCopied.set(true);
       if (copyTimer) clearTimeout(copyTimer);
       copyTimer = setTimeout(() => pathCopied.set(false), 1600);
@@ -967,15 +967,27 @@ export function NextSkillsScene(props: {
                   {(item) => {
                     const active = () => selectedKey() === item().key;
                     const focusable = () => activeFocusKey() === item().key;
-                    const hasDiag = () =>
-                      item().kind === "fs" &&
-                      item().summary.diagnostics.length > 0;
-                    const originText = () =>
-                      item().kind === "plugin"
-                        ? `Plugin · ${item().pluginName}`
-                        : item().scope === "project"
+                    const hasDiag = () => {
+                      const entry = item();
+                      return (
+                        entry.kind === "fs" &&
+                        entry.summary.diagnostics.length > 0
+                      );
+                    };
+                    const originText = () => {
+                      const entry = item();
+                      return entry.kind === "plugin"
+                        ? `Plugin · ${entry.pluginName}`
+                        : entry.scope === "project"
                           ? uiText("project2")
                           : uiText("personal");
+                    };
+                    const rowTestId = () => {
+                      const entry = item();
+                      return entry.kind === "fs"
+                        ? `next-skills-item:${entry.summary.path}`
+                        : `next-skills-plugin-item:${entry.pluginName}:${entry.name}`;
+                    };
                     return (
                       <View
                         ref={(elRef) => {
@@ -983,14 +995,9 @@ export function NextSkillsScene(props: {
                           if (elRef) rowRefs.set(k, elRef);
                           else rowRefs.delete(k);
                         }}
-                        testID={
-                          item().kind === "fs"
-                            ? `next-skills-item:${item().summary.path}`
-                            : `next-skills-plugin-item:${item().pluginName}:${item().name}`
-                        }
+                        testID={rowTestId()}
                         role="option"
-                        focusable
-                        tabIndex={focusable() ? 0 : -1}
+                        focusable={focusable()}
                         accessibilityLabel={item().name}
                         accessibilityState={{ selected: active() }}
                         onPress={() => {

@@ -83,7 +83,7 @@ function useCopyFlag() {
     if (timer) clearTimeout(timer);
   });
   const copy = (value: string) => {
-    void Clipboard.setString(value).then(() => {
+    void Clipboard.writeText(value).then(() => {
       flag.set(true);
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => flag.set(false), 1600);
@@ -835,9 +835,8 @@ export function NextSkillDetail(props: {
             {/* Editorial Hero + Hairline Facts Strip (SKILL.md only) */}
             <If when={showingSkillMd() && !editing()}>
               <View style={{ gap: space[20] }}>
-                <View style={{ gap: space[8] }}>
+                <View testID="next-skills-hero-title" style={{ gap: space[8] }}>
                   <NextText
-                    testID="next-skills-hero-title"
                     variant="title"
                     weight={weight.bold}
                     tracking="tight"
@@ -847,7 +846,6 @@ export function NextSkillDetail(props: {
                   <NextText
                     variant="body"
                     tone={displayDescription() ? "mutedInk" : "faint"}
-                    prose
                   >
                     {displayDescription() || uiText("skillMissingDescription")}
                   </NextText>
@@ -864,18 +862,18 @@ export function NextSkillDetail(props: {
                             scope: props.shadowedBy!,
                           })
                     }
-                    description={
+                    detail={
                       diagnostics().length > 0
                         ? diagnostics().join(" · ")
                         : undefined
                     }
-                    action={
-                      isWritable() && file()?.kind === "text"
-                        ? {
-                            label: uiText("skillEditFrontmatter"),
-                            onPress: enterEditMode,
-                          }
-                        : undefined
+                    trailing={
+                      isWritable() && file()?.kind === "text" ? (
+                        <ToolbarChip
+                          label={uiText("skillEditFrontmatter")}
+                          onPress={enterEditMode}
+                        />
+                      ) : undefined
                     }
                   />
                 </If>
@@ -1539,19 +1537,13 @@ export function NextPluginSkillDetail(props: {
             gap: space[20],
           }}
         >
-          <View style={{ gap: space[8] }}>
-            <NextText
-              testID="next-skills-hero-title"
-              variant="title"
-              weight={weight.bold}
-              tracking="tight"
-            >
+          <View testID="next-skills-hero-title" style={{ gap: space[8] }}>
+            <NextText variant="title" weight={weight.bold} tracking="tight">
               {props.name}
             </NextText>
             <NextText
               variant="body"
               tone={props.description ? "mutedInk" : "faint"}
-              prose
             >
               {props.description || uiText("skillMissingDescription")}
             </NextText>

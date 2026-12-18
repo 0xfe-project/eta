@@ -249,8 +249,7 @@ export function NextSkillFileTree(props: {
                     }}
                     testID={`next-skills-tree-item:${node().path}`}
                     role="treeitem"
-                    focusable={!isBlocked()}
-                    tabIndex={isFocusable() ? 0 : -1}
+                    focusable={!isBlocked() && isFocusable()}
                     accessibilityLabel={node().name}
                     accessibilityState={{
                       selected: isSelected(),
