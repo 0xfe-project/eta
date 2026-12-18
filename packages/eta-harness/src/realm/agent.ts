@@ -100,7 +100,10 @@ export class Agent {
 
     const done = (async () => {
       for (const { source, id } of toEval) {
-        await realm.evaluate(source, { identifier: id });
+        // The source of a capability is its function's toString(): an
+        // instrumented wake would persist our calls in env.js and make the
+        // next define compare unequal.
+        await realm.evaluate(source, { identifier: id, guard: false });
       }
     })()
       .then(() => {

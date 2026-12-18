@@ -179,6 +179,28 @@ describe("realm", () => {
     expect((error as Error).message).toMatch(/timed out/i);
   });
 
+  it("a loop that resumes after an await is cut off by the timeout", async () => {
+    const realm = new Realm({ name: "test" });
+    const error = await realm
+      .evaluate(`await Promise.resolve(); while (true) {}`, {
+        timeoutMs: 100,
+      })
+      .catch((e: Error) => e);
+    expect((error as Error).message).toMatch(/timed out/i);
+  });
+
+  it("a wait does not count against the deadline", async () => {
+    const realm = new Realm({ name: "test" });
+    (realm.context as Record<string, unknown>).wait = realm.wrap(
+      (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
+    );
+    const result = await realm.evaluate(
+      `await wait(250);\nlet sum = 0;\nfor (let i = 0; i < 1000; i++) sum += i;\nexport default sum;`,
+      { timeoutMs: 100 },
+    );
+    expect(result.value).toBe(499500);
+  });
+
   it("two realms do not share globals", async () => {
     const a = new Realm({ name: "a" });
     const b = new Realm({ name: "b" });

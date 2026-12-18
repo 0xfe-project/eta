@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import process from "node:process";
 import * as vm from "node:vm";
+import { BUDGET_AWAIT, BUDGET_CHECK, guardRealmSource } from "./budget";
 
 /**
  * One binding call, as the host saw it.
@@ -53,8 +54,17 @@ export interface EffectScopeHandle {
 export interface EvaluateOptions {
   /** Where the source claims to live. Shows up in stack traces and effect rows. */
   identifier?: string;
-  /** Wall clock for the synchronous part. A module parked on `await` is not covered. */
+  /**
+   * Wall clock for one synchronous run: the initial evaluation, and each
+   * continuation after an await. The wait itself is not counted.
+   */
   timeoutMs?: number;
+  /**
+   * Bound loop bodies and awaits in the source to the deadline too (default
+   * true). False for an env.js wake: the source a capability is defined from
+   * is its function's `toString()`, and that must not pick up our calls.
+   */
+  guard?: boolean;
   /** Receives a scope handle before module evaluation starts so the caller can synchronously seal & snapshot effects on abort. */
   onScope?: (handle: EffectScopeHandle) => void;
 }
@@ -176,6 +186,14 @@ export class Realm {
   #killed = false;
   /** The module being evaluated. Effects are attributed to it. */
   #identifier = "env.js";
+  /** The deadline the synchronous piece now running has to meet (see budget.ts). */
+  #deadline: number | undefined;
+  /** The time a deadline reset (after an await) starts from. */
+  #budgetMs = DEFAULT_TIMEOUT_MS;
+  /** The transformed source's columns mapped back to the script the caller wrote. */
+  #positions:
+    | ((line: number, column: number) => { line: number; column: number })
+    | undefined;
 
   constructor(options: RealmOptions = {}) {
     this.#name = options.name ?? "realm";
@@ -183,6 +201,7 @@ export class Realm {
     this.#authorize = options.authorize;
 
     this.#context = vm.createContext({});
+    this.#installBudget();
     this.#installConsole(options.onConsole);
     this.#linker = options.mounts?.(this);
   }
@@ -472,6 +491,10 @@ export class Realm {
     if (this.#killed) throw new Error(`realm "${this.#name}" was killed`);
     const identifier = options.identifier ?? "esm.js";
     const started = Date.now();
+    const budgetMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const previousDeadline = this.#deadline;
+    const previousBudgetMs = this.#budgetMs;
+    const previousPositions = this.#positions;
     const scope: EffectScope = {
       identifier,
       completed: [],
@@ -488,7 +511,15 @@ export class Realm {
 
     try {
       return await this.#effectScope.run(scope, async () => {
-        const module = new vm.SourceTextModule(source, {
+        const guarded =
+          options.guard === false
+            ? {
+                source,
+                original: (line: number, column: number) => ({ line, column }),
+              }
+            : guardRealmSource(source);
+        this.#positions = guarded.original;
+        const module = new vm.SourceTextModule(guarded.source, {
           context: this.#context,
           identifier,
           importModuleDynamically: async (specifier: string) => {
@@ -506,9 +537,17 @@ export class Realm {
         await module.link((specifier: string, referencing: vm.Module) =>
           resolve(specifier, referencing.identifier),
         );
-        await module.evaluate({
-          timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        // The vm timeout stops the synchronous part of evaluate(). Arm our own
+        // deadline only once evaluate() has returned — its promise may still
+        // be pending on a top-level await — so the two never race in the sync
+        // part (a timeout that fires twice rejects a promise nobody awaits).
+        this.#budgetMs = budgetMs;
+        this.#deadline = undefined;
+        const evaluation = module.evaluate({
+          timeout: budgetMs,
         });
+        this.#deadline = performance.now() + budgetMs;
+        await evaluation;
 
         const namespace = module.namespace as Record<string, unknown>;
         return {
@@ -521,6 +560,9 @@ export class Realm {
       });
     } finally {
       this.#identifier = previousIdentifier;
+      this.#deadline = previousDeadline;
+      this.#budgetMs = previousBudgetMs;
+      this.#positions = previousPositions;
     }
   }
 
@@ -542,6 +584,36 @@ export class Realm {
     }
     scope.inFlight.clear();
     return scope.completed.slice();
+  }
+
+  /**
+   * Two realm globals that carry the evaluation's deadline into continuations
+   * the vm timeout cannot see. `guardRealmSource` puts the calls in the source;
+   * both are plain closures with the realm's own prototypes (like every other
+   * binding).
+   */
+  #installBudget(): void {
+    const context = this.#context as Record<string, unknown>;
+    context[BUDGET_CHECK] = this.wrap(() => {
+      if (this.#deadline !== undefined && performance.now() > this.#deadline) {
+        throw new Error(`Script execution timed out after ${this.#budgetMs}ms`);
+      }
+    });
+    context[BUDGET_AWAIT] = this.wrap((value: unknown) => {
+      const reset = (): void => {
+        this.#deadline = performance.now() + this.#budgetMs;
+      };
+      return Promise.resolve(value).then(
+        (resolved) => {
+          reset();
+          return resolved;
+        },
+        (error) => {
+          reset();
+          throw error;
+        },
+      );
+    });
   }
 
   /**
@@ -585,6 +657,11 @@ export class Realm {
   #callsite(): Effect["at"] {
     const identifier =
       this.#effectScope.getStore()?.identifier ?? this.#identifier;
+    const original = (
+      line: number,
+      column: number,
+    ): { line: number; column: number } =>
+      this.#positions?.(line, column) ?? { line, column };
     const stack = (new Error("callsite").stack ?? "").split("\n").slice(1);
     let afterWrapper = false;
     for (const raw of stack) {
@@ -595,23 +672,25 @@ export class Realm {
       if (!afterWrapper) continue;
       const source = SOURCE_FRAME.exec(raw);
       if (source !== null) {
+        const at = original(Number(source[1]), Number(source[2]));
         return {
           identifier: basename(identifier),
-          line: Number(source[1]),
-          column: Number(source[2]),
+          line: at.line,
+          column: at.column,
         };
       }
       const match = FRAME.exec(raw);
       if (match === null) continue;
       const file = match[2] ?? "";
       if (file.startsWith("node:") || file.startsWith("internal/")) continue;
+      const at = original(Number(match[3]), Number(match[4]));
       return {
         identifier:
           file === "unknown" || file.length === 0
             ? basename(identifier)
             : basename(file),
-        line: Number(match[3]),
-        column: Number(match[4]),
+        line: at.line,
+        column: at.column,
       };
     }
     return { identifier: basename(identifier), line: 0, column: 0 };
