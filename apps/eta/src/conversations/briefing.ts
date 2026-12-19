@@ -30,7 +30,7 @@ const BACKGROUND =
 
 /** What a member named in a task's result is told to do with it. */
 const TASK_RESULT =
-  "(This is a task's result, posted here by its executor, and you are named in it. The user is often away: follow it up yourself. Read the work (get_task shows the task and its timeline) and check it against what the task asked and what was agreed here. If it is good, say so here. If it is not, comment on the task what is missing: that carries the executor on. Tell the user only what needs their decision.)";
+  "(This is a task's result posted here by its executor, and you are named to review it because the user is often away. Do not rubber-stamp or rely solely on the executor's self-report: call get_task to read the original goal, decided, acceptance criteria, and timeline. Perform an actual review of the deliverable — for code/PR tasks, inspect the real diff and PR (gh pr diff / git diff / gh pr view, plus CI and mergeable status) for correctness, edge cases, regressions, architecture simplicity, scope discipline, and test coverage; for artifact/UI/research tasks, inspect the published artifact (read_artifact / screenshots) directly. Verify completeness against both the task's acceptance criteria and what was agreed here, catching silent omissions or avoidable GAPs. If anything is missing, buggy, or dirty, send concrete rework feedback via comment_task (leaving wake unset so the executor resumes); if it genuinely passes, report briefly here what you checked and surface only items that need the user's decision.)";
 
 /** What a member named in a mid-task `ask_group` question is told to do with it. */
 const TASK_QUESTION =
