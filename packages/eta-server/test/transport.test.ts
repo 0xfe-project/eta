@@ -461,6 +461,42 @@ describe("the Bun binding", () => {
     });
   });
 
+  it("answers on a second address with the same gate and routes, until that listener stops", async () => {
+    const { deps } = harness();
+    const wire = serveWire(
+      { wire: deps.wire, mounted: deps.mounted },
+      {
+        port: 0,
+        authorize: (request) =>
+          request.headers.get("authorization") === "Bearer let-me-in"
+            ? undefined
+            : new Response("nope", { status: 401 }),
+        fetch: () => new Response("served"),
+      },
+    );
+    server = wire;
+    const extra = wire.listen({ hostname: "127.0.0.1", port: 0 });
+    expect(extra.port).not.toBe(wire.port);
+    const origin = `http://127.0.0.1:${extra.port}`;
+
+    expect((await fetch(`${origin}/page`)).status).toBe(401);
+    const page = await fetch(`${origin}/page`, {
+      headers: { authorization: "Bearer let-me-in" },
+    });
+    expect(await page.text()).toBe("served");
+    // A port taken already is refused, not shared.
+    expect(() =>
+      wire.listen({ hostname: "127.0.0.1", port: extra.port }),
+    ).toThrow();
+
+    extra.stop();
+    await expect(fetch(`${origin}/page`)).rejects.toThrow();
+    // The main port answers on.
+    expect((await fetch(`http://127.0.0.1:${wire.port}/page`)).status).toBe(
+      401,
+    );
+  });
+
   it("answers 404 for anything that is not the socket, when the host serves nothing else", async () => {
     const { deps } = harness();
     const wire = serveWire(
