@@ -29,7 +29,7 @@ import { uiText, useText } from "../../../i18n";
 import { relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { problemText } from "../../../services/problem-text";
-import { CopyButton } from "../../../ui";
+import { ConfirmDialog, CopyButton } from "../../../ui";
 import { emptyStyle, SectionHeader } from "../section";
 import { AddMachine } from "./add-machine";
 import { MachineDetail, machineSystem } from "./machine-detail";
@@ -608,6 +608,139 @@ function TailscaleHttpsRow(props: {
   );
 }
 
+/** The host's access token: hidden until shown, copied, or replaced after a confirmation. */
+function AccessTokenRow(props: {
+  addresses: MachineResults["addresses"];
+  phone: boolean;
+  onChange: (next: MachineResults["addresses"]) => void;
+}) {
+  const host = useHost();
+  const c = colors();
+  const shown = signal(false);
+  const confirming = signal(false);
+  const rotating = signal(false);
+  const rotateError = signal("");
+  const token = () => props.addresses.accessToken;
+  const size = () => (props.phone ? control.md : control.sm);
+
+  async function rotate() {
+    if (rotating()) return;
+    rotating.set(true);
+    rotateError.set("");
+    try {
+      const result = await host.call<MachineResults["rotateAccessToken"]>(
+        "machines",
+        "rotateAccessToken",
+        {},
+      );
+      await syncLocalSessionAuth(host, result.accessToken);
+      props.onChange({ ...props.addresses, accessToken: result.accessToken });
+      confirming.set(false);
+    } catch (err) {
+      rotateError.set(problemText(err));
+    } finally {
+      rotating.set(false);
+    }
+  }
+
+  return (
+    <View
+      testID="access-token-row"
+      style={{ borderBottomWidth: 1, borderColor: c().border }}
+    >
+      <View
+        style={{
+          ...row,
+          alignItems: "flex-start",
+          gap: space[8],
+          paddingHorizontal: space[16],
+          paddingVertical: space[8],
+        }}
+      >
+        <View
+          style={{
+            width: props.phone ? control.md : space[24],
+            height: props.phone ? control.md : space[24],
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Icon name="lock" size={icon.md} tone="muted" />
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+          <Label weight={weight.regular}>{uiText("accessToken")}</Label>
+          <If
+            when={token()}
+            else={
+              <Label variant="small" tone="muted">
+                {uiText("accessTokenOff")}
+              </Label>
+            }
+          >
+            {(value) => (
+              <Label
+                variant="small"
+                mono
+                tone="mutedInk"
+                lines={1}
+                style={{ flex: 1, minWidth: 0 }}
+              >
+                {shown() ? value() : "•".repeat(value().length)}
+              </Label>
+            )}
+          </If>
+        </View>
+        <If when={token()}>
+          <View style={{ ...row, gap: space[8], height: space[24] }}>
+            <CopyButton
+              value={() => token() ?? ""}
+              label={uiText("copy")}
+              copiedLabel={uiText("copied")}
+              iconOnly
+              tone="ghost"
+              size={control.sm}
+            />
+            <Button
+              label={
+                shown() ? uiText("accessTokenHide") : uiText("accessTokenShow")
+              }
+              size={size()}
+              onPress={() => shown.set(!shown())}
+            />
+            <If when={host.can("machines.rotateAccessToken")}>
+              <Button
+                label={uiText("accessTokenRegenerate")}
+                size={size()}
+                onPress={() => {
+                  rotateError.set("");
+                  confirming.set(true);
+                }}
+              />
+            </If>
+          </View>
+        </If>
+      </View>
+      <If when={confirming()}>
+        <ConfirmDialog
+          title={uiText("accessTokenRegenerateTitle")}
+          description={uiText("accessTokenRegenerateWarning")}
+          confirmLabel={
+            rotating()
+              ? uiText("accessTokenRegenerating")
+              : uiText("accessTokenRegenerate")
+          }
+          tone="danger"
+          phone={props.phone}
+          busy={rotating()}
+          error={rotateError()}
+          onConfirm={() => void rotate()}
+          onClose={() => confirming.set(false)}
+        />
+      </If>
+    </View>
+  );
+}
+
 export function Machines(props: {
   machines: MachineView[];
   layout: Layout;
@@ -688,11 +821,18 @@ export function Machines(props: {
         <SmoothScroll style={grow} scrollbar={false}>
           <If when={addresses()}>
             {(info) => (
-              <TailscaleHttpsRow
-                addresses={info()}
-                phone={phone()}
-                onChange={addresses.set}
-              />
+              <>
+                <TailscaleHttpsRow
+                  addresses={info()}
+                  phone={phone()}
+                  onChange={addresses.set}
+                />
+                <AccessTokenRow
+                  addresses={info()}
+                  phone={phone()}
+                  onChange={addresses.set}
+                />
+              </>
             )}
           </If>
           <If when={!visible().length}>

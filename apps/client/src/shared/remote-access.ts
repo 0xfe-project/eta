@@ -258,6 +258,9 @@ export function mergeTailscaleServeResult(
     listeningHost: prev?.listeningHost ?? "127.0.0.1",
     port: prev?.port ?? 0,
     tailscaleServe: result.tailscaleServe,
+    ...(result.accessToken === undefined
+      ? {}
+      : { accessToken: result.accessToken }),
   };
 }
 
