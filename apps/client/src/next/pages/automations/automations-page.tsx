@@ -1385,7 +1385,13 @@ export function AutomationsPage(props: {
       <PushStack
         testID="next-auto-stack"
         open={inDocMode()}
-        animated={isPhone()}
+        animated
+        travel={isPhone() ? undefined : 24}
+        parallaxRatio={isPhone() ? undefined : 0}
+        scrimOpacity={isPhone() ? undefined : 0}
+        fade={!isPhone()}
+        enterDuration={isPhone() ? undefined : 180}
+        exitDuration={isPhone() ? undefined : 140}
         onBack={backToList}
         backPriority="detail"
         base={renderListLayer}
