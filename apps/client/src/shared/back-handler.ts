@@ -26,10 +26,53 @@ interface BackHandlerEntry {
   onProgress?: (event: BackProgressEvent) => void;
 }
 
+interface NativeNavStackEntry {
+  priority: BackPriority;
+  enabled: () => boolean;
+}
+
 const entries = signal<BackHandlerEntry[]>([]);
+const nativeStacks = signal<NativeNavStackEntry[]>([]);
 const nativeListeners: symbol[] = [];
 const nativeProgressListeners: symbol[] = [];
 const nativeProgressCount = signal(0);
+
+function highestActiveNativeStackTier(): number {
+  const stacks = nativeStacks();
+  let best = PRIORITY_ORDER.length;
+  for (let i = 0; i < stacks.length; i++) {
+    const stack = stacks[i]!;
+    if (!stack.enabled()) continue;
+    const idx = PRIORITY_ORDER.indexOf(stack.priority);
+    if (idx !== -1 && idx < best) best = idx;
+  }
+  return best;
+}
+
+/**
+ * Registers an active native `<NavStack>` so Android `BackHandler` defers
+ * lower-priority JS back handlers and detaches native `"progress"` listeners
+ * while the stack owns the top-most back interaction (allowing Android's
+ * built-in Predictive Back preview and native stack pop without double-pop).
+ */
+export function registerNativeNavStack(options: {
+  enabled: () => boolean;
+  priority?: BackPriority;
+}): () => void {
+  const entry: NativeNavStackEntry = {
+    priority: options.priority ?? "detail",
+    enabled: options.enabled,
+  };
+  nativeStacks.update((all) => [...all, entry]);
+  let disposed = false;
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    nativeStacks.update((all) => all.filter((item) => item !== entry));
+  };
+  cleanup(dispose);
+  return dispose;
+}
 
 let activeGesture: {
   entry: BackHandlerEntry | null;
@@ -144,11 +187,13 @@ export function registerBackHandler(options: {
       callUnsub(fn);
     };
 
+    const myTier = PRIORITY_ORDER.indexOf(priority);
     const wantsProgress = computed(
       () =>
         !disposed &&
         enabled() &&
-        (priority !== "root" || options.onProgress !== undefined),
+        (priority !== "root" || options.onProgress !== undefined) &&
+        myTier <= highestActiveNativeStackTier(),
     );
 
     if (untracked(wantsProgress)) attachProgress();
@@ -193,6 +238,12 @@ export function hasActiveBackHandler(onlyPriority?: BackPriority): boolean {
     const entry = all[i]!;
     if (onlyPriority && entry.priority !== onlyPriority) continue;
     if (entry.enabled()) return true;
+  }
+  const stacks = nativeStacks();
+  for (let i = stacks.length - 1; i >= 0; i--) {
+    const stack = stacks[i]!;
+    if (onlyPriority && stack.priority !== onlyPriority) continue;
+    if (stack.enabled()) return true;
   }
   return false;
 }
@@ -254,12 +305,20 @@ export function dispatchBackProgress(event: BackProgressEvent): boolean {
 export function dispatchBackPress(onlyPriority?: BackPriority): boolean {
   const all = entries();
   const tiers = onlyPriority ? [onlyPriority] : PRIORITY_ORDER;
+  const nativeTier = onlyPriority
+    ? PRIORITY_ORDER.length
+    : highestActiveNativeStackTier();
   for (const tier of tiers) {
     for (let i = all.length - 1; i >= 0; i--) {
       const entry = all[i]!;
       if (entry.priority !== tier) continue;
       if (!entry.enabled()) continue;
       if (entry.onBack()) return true;
+    }
+    if (!onlyPriority && PRIORITY_ORDER.indexOf(tier) >= nativeTier) {
+      // Yield to NSH's native `<NavStack>` so the system pops the top route
+      // instead of falling through to lower-priority JS handlers (tab/root).
+      return false;
     }
   }
   return false;

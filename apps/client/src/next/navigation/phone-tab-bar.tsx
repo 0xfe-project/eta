@@ -1,6 +1,11 @@
 import type { Page } from "../../shared/routes";
 import type { KubaiIconName } from "../ui/kubai-icon";
-import { View } from "nsh";
+import { platform, View } from "nsh";
+import {
+  Icon,
+  isAvailable as isNativeTabBarAvailable,
+  TabBar,
+} from "nsh/mobile";
 import { useText } from "../../i18n";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
 import {
@@ -21,41 +26,112 @@ const badgeLineHeight = 12;
 
 export type PhoneTabId = "chat" | "pending" | "tasks" | "more";
 
+/**
+ * Native `<TabBar>` (`UITabBar` / iOS 26 Liquid Glass) is enabled ONLY on iOS.
+ * Android explicitly keeps the custom `NextPhoneTabBar`, and Desktop/Web keep
+ * their existing behavior unchanged.
+ */
+export function useNativePhoneTabBar(): boolean {
+  return platform.os === "ios" && isNativeTabBarAvailable;
+}
+
 const PHONE_TABS: readonly {
   id: PhoneTabId;
   icon: KubaiIconName;
   labelKey: "chat" | "pending" | "tasks" | "more";
+  iosSymbol: string;
+  iosSelectedSymbol: string;
 }[] = [
-  { id: "chat", icon: "chat", labelKey: "chat" },
-  { id: "pending", icon: "bell", labelKey: "pending" },
-  { id: "tasks", icon: "tasks", labelKey: "tasks" },
-  { id: "more", icon: "more", labelKey: "more" },
+  {
+    id: "chat",
+    icon: "chat",
+    labelKey: "chat",
+    iosSymbol: "bubble.left.and.bubble.right",
+    iosSelectedSymbol: "bubble.left.and.bubble.right.fill",
+  },
+  {
+    id: "pending",
+    icon: "bell",
+    labelKey: "pending",
+    iosSymbol: "bell",
+    iosSelectedSymbol: "bell.fill",
+  },
+  {
+    id: "tasks",
+    icon: "tasks",
+    labelKey: "tasks",
+    iosSymbol: "checklist",
+    iosSelectedSymbol: "checklist",
+  },
+  {
+    id: "more",
+    icon: "more",
+    labelKey: "more",
+    iosSymbol: "ellipsis.circle",
+    iosSelectedSymbol: "ellipsis.circle.fill",
+  },
 ];
+
+export function resolvePhoneTabId(page: Page): PhoneTabId {
+  if (page === "pending") return "pending";
+  if (page === "tasks") return "tasks";
+  if (
+    page === "more" ||
+    page === "routines" ||
+    page === "plugins" ||
+    page === "market" ||
+    page === "usage" ||
+    page === "settings"
+  ) {
+    return "more";
+  }
+  return "chat";
+}
+
+export function resolvePhoneTabIndex(page: Page): number {
+  const id = resolvePhoneTabId(page);
+  const idx = PHONE_TABS.findIndex((tab) => tab.id === id);
+  return idx >= 0 ? idx : 0;
+}
+
+export function formatPhoneTabBadge(pendingCount: number): string | undefined {
+  if (pendingCount <= 0) return undefined;
+  return pendingCount > 99 ? "99+" : String(pendingCount);
+}
 
 export function NextPhoneTabBar(props: {
   page: Page;
   pendingCount: number;
+  hidden?: boolean;
   onSelect: (tab: PhoneTabId) => void;
 }) {
   const c = colors();
   const el = () => nextElevation(c());
   const text = useText();
 
-  const activeTab = (): PhoneTabId => {
-    if (props.page === "pending") return "pending";
-    if (props.page === "tasks") return "tasks";
-    if (
-      props.page === "more" ||
-      props.page === "routines" ||
-      props.page === "plugins" ||
-      props.page === "market" ||
-      props.page === "usage" ||
-      props.page === "settings"
-    ) {
-      return "more";
-    }
-    return "chat";
-  };
+  const activeTab = (): PhoneTabId => resolvePhoneTabId(props.page);
+
+  const pendingBadge = () => formatPhoneTabBadge(props.pendingCount);
+
+  if (useNativePhoneTabBar()) {
+    return (
+      <TabBar
+        testID="next-phone-tab-bar"
+        items={PHONE_TABS.map((tab) => ({
+          title: text(tab.labelKey),
+          icon: <Icon symbol={tab.iosSymbol} />,
+          selectedIcon: <Icon symbol={tab.iosSelectedSymbol} />,
+          badge: tab.id === "pending" ? pendingBadge() : undefined,
+        }))}
+        selectedIndex={resolvePhoneTabIndex(props.page)}
+        hidden={props.hidden ?? false}
+        onChange={({ index }) => {
+          const tab = PHONE_TABS[index];
+          if (tab) props.onSelect(tab.id);
+        }}
+      />
+    );
+  }
 
   return (
     <View
