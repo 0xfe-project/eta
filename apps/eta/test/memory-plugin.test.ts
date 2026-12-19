@@ -23,6 +23,7 @@ import { memoryPlugin } from "../src/memory/plugin";
 import { memorySettings } from "../src/memory/settings";
 import { ProjectStore } from "../src/projects/store";
 import { SettingStore } from "../src/settings/store";
+import { until } from "./support/client";
 import { tempDir } from "./support/host";
 
 const openDbs: Database[] = [];
@@ -241,9 +242,15 @@ describe("memory governance plugin", () => {
       effect: (fn: () => unknown) => fn(),
     }) as () => void;
 
-    await new Promise((resolve) => setTimeout(resolve, 60));
-
-    const migrated = await readFile(memPath, "utf8");
+    let migrated = "";
+    await until(
+      async () => {
+        migrated = await readFile(memPath, "utf8");
+        return migrated.includes("<!-- eta-memory v2 -->");
+      },
+      undefined,
+      () => `MEMORY.md is still:\n${migrated}`,
+    );
     expect(migrated).toContain("<!-- eta-memory v2 -->");
     expect(migrated).toContain("## pinned\n- Never drop tables");
     expect(migrated).toContain("Use bun");
