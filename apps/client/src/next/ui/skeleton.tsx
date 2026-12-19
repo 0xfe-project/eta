@@ -24,26 +24,11 @@ const barWidth = {
 const shimmerWidth = 64;
 const shimmerTravel = 384;
 const SHIMMER_MS = 1200;
+const MIN_SHIMMER_WIDTH = 24; // design-value: skip shimmer sweep on tiny <=24px icon/avatar squares
 
-/**
- * Delays skeleton rendering by `motion.reveal` (300 ms) so fast loads never flash a placeholder.
- */
-function NextRevealed(props: { children: JSX.Element }) {
-  const shown = shownWhile(() => true);
-  return <If when={shown()}>{props.children}</If>;
-}
+type ShimmerMotion = ReturnType<typeof createMotion>;
 
-/**
- * Tonal skeleton bar using Next UI surface tokens with a 1.2s shimmer sweep (static when
- * `reduceMotion()` is enabled).
- */
-function NextSkeletonBar(props: {
-  width: ViewStyle["width"];
-  height: number;
-  pill?: boolean;
-  style?: ViewStyle;
-}) {
-  const c = colors();
+function useSharedShimmer(): ShimmerMotion {
   const sweep = createMotion();
   effect(() => {
     if (reduceMotion()) {
@@ -59,6 +44,42 @@ function NextSkeletonBar(props: {
     });
   });
   cleanup(() => sweep.stop());
+  return sweep;
+}
+
+/**
+ * Delays skeleton rendering by `motion.reveal` (300 ms) so fast loads never flash a placeholder,
+ * and hosts a single shared shimmer `createMotion()` driver for all bars inside.
+ */
+function NextRevealed(props: {
+  children: (sweep: ShimmerMotion) => JSX.Element;
+}) {
+  const shown = shownWhile(() => true);
+  return (
+    <If when={shown()}>
+      {(() => {
+        const sweep = useSharedShimmer();
+        return props.children(sweep);
+      })()}
+    </If>
+  );
+}
+
+/**
+ * Tonal skeleton bar using Next UI surface tokens driven by a shared 1.2s shimmer sweep
+ * (static when `reduceMotion()` is enabled or for tiny `<= 24px` bars).
+ */
+function NextSkeletonBar(props: {
+  width: ViewStyle["width"];
+  height: number;
+  sweep: ShimmerMotion;
+  pill?: boolean;
+  style?: ViewStyle;
+}) {
+  const c = colors();
+  const animate = () =>
+    !reduceMotion() &&
+    !(typeof props.width === "number" && props.width <= MIN_SHIMMER_WIDTH);
 
   return (
     <View
@@ -73,7 +94,7 @@ function NextSkeletonBar(props: {
         ...props.style,
       }}
     >
-      <If when={!reduceMotion()}>
+      <If when={animate()}>
         <View
           style={{
             position: "absolute",
@@ -83,7 +104,7 @@ function NextSkeletonBar(props: {
             width: shimmerWidth,
             backgroundColor: c().surface,
             opacity: opacity.muted,
-            transform: sweep.transform,
+            transform: props.sweep.transform,
           }}
         />
       </If>
@@ -105,53 +126,79 @@ export function NextListSkeleton(props: {
 
   return (
     <NextRevealed>
-      <View
-        role="progressbar"
-        accessibilityLabel={props.label}
-        accessibilityState={{ busy: true }}
-        style={{ paddingVertical: space[8], gap: space[4], ...props.style }}
-      >
-        <Each of={items()}>
-          {(width) => (
-            <View
-              style={{
-                ...row,
-                height: props.compact ? space[32] : barHeight.row,
-                flexShrink: 0,
-                paddingHorizontal: space[8],
-                gap: space[12],
-              }}
-            >
-              <NextSkeletonBar width={icon.md} height={icon.md} pill />
-              <NextSkeletonBar
-                width={props.compact ? Math.min(width(), 140) : width()}
-                height={barHeight.line}
-              />
-              <If when={!props.compact}>
-                <View style={{ marginLeft: "auto" }}>
-                  <NextSkeletonBar
-                    width={barWidth.trailing}
-                    height={barHeight.line}
-                  />
-                </View>
-              </If>
-            </View>
-          )}
-        </Each>
-      </View>
+      {(sweep) => (
+        <View
+          role="progressbar"
+          accessibilityLabel={props.label}
+          accessibilityState={{ busy: true }}
+          style={{ paddingVertical: space[8], gap: space[4], ...props.style }}
+        >
+          <Each of={items()}>
+            {(width) => (
+              <View
+                style={{
+                  ...row,
+                  height: props.compact ? space[32] : barHeight.row,
+                  flexShrink: 0,
+                  paddingHorizontal: space[8],
+                  gap: space[12],
+                }}
+              >
+                <NextSkeletonBar
+                  width={icon.md}
+                  height={icon.md}
+                  sweep={sweep}
+                  pill
+                />
+                <NextSkeletonBar
+                  width={props.compact ? Math.min(width(), 140) : width()}
+                  height={barHeight.line}
+                  sweep={sweep}
+                />
+                <If when={!props.compact}>
+                  <View style={{ marginLeft: "auto" }}>
+                    <NextSkeletonBar
+                      width={barWidth.trailing}
+                      height={barHeight.line}
+                      sweep={sweep}
+                    />
+                  </View>
+                </If>
+              </View>
+            )}
+          </Each>
+        </View>
+      )}
     </NextRevealed>
   );
 }
 
-function MessageBars(props: { width: number }) {
+function MessageBars(props: { width: number; sweep: ShimmerMotion }) {
   return (
     <View style={{ gap: space[8] }}>
       <View style={{ ...row, gap: space[8] }}>
-        <NextSkeletonBar width={avatar.sm} height={avatar.sm} pill />
-        <NextSkeletonBar width={barWidth.name} height={barHeight.line} />
+        <NextSkeletonBar
+          width={avatar.sm}
+          height={avatar.sm}
+          sweep={props.sweep}
+          pill
+        />
+        <NextSkeletonBar
+          width={barWidth.name}
+          height={barHeight.line}
+          sweep={props.sweep}
+        />
       </View>
-      <NextSkeletonBar width="100%" height={barHeight.line} />
-      <NextSkeletonBar width={props.width} height={barHeight.line} />
+      <NextSkeletonBar
+        width="100%"
+        height={barHeight.line}
+        sweep={props.sweep}
+      />
+      <NextSkeletonBar
+        width={props.width}
+        height={barHeight.line}
+        sweep={props.sweep}
+      />
     </View>
   );
 }
@@ -163,18 +210,24 @@ export function NextMessagesSkeleton(props: {
 }) {
   return (
     <NextRevealed>
-      <View
-        role="progressbar"
-        accessibilityLabel={props.label}
-        accessibilityState={{ busy: true }}
-        style={{ padding: space[16], gap: space[20], ...props.style }}
-      >
-        <MessageBars width={barWidth.message} />
-        <View style={{ alignItems: "flex-end" }}>
-          <NextSkeletonBar width={barWidth.reply} height={barHeight.reply} />
+      {(sweep) => (
+        <View
+          role="progressbar"
+          accessibilityLabel={props.label}
+          accessibilityState={{ busy: true }}
+          style={{ padding: space[16], gap: space[20], ...props.style }}
+        >
+          <MessageBars width={barWidth.message} sweep={sweep} />
+          <View style={{ alignItems: "flex-end" }}>
+            <NextSkeletonBar
+              width={barWidth.reply}
+              height={barHeight.reply}
+              sweep={sweep}
+            />
+          </View>
+          <MessageBars width={barWidth.reply} sweep={sweep} />
         </View>
-        <MessageBars width={barWidth.reply} />
-      </View>
+      )}
     </NextRevealed>
   );
 }
@@ -188,23 +241,37 @@ export function NextQuoteSkeleton(props: {
   const c = colors();
   return (
     <NextRevealed>
-      <View
-        testID={props.testID}
-        role="progressbar"
-        accessibilityLabel={props.label}
-        accessibilityState={{ busy: true }}
-        style={{
-          gap: space[8],
-          paddingLeft: space[12],
-          borderLeftWidth: border.thick,
-          borderColor: c().border,
-          ...props.style,
-        }}
-      >
-        <NextSkeletonBar width={barWidth.meta} height={barHeight.line} />
-        <NextSkeletonBar width={barWidth.message} height={barHeight.line} />
-        <NextSkeletonBar width={barWidth.reply} height={barHeight.line} />
-      </View>
+      {(sweep) => (
+        <View
+          testID={props.testID}
+          role="progressbar"
+          accessibilityLabel={props.label}
+          accessibilityState={{ busy: true }}
+          style={{
+            gap: space[8],
+            paddingLeft: space[12],
+            borderLeftWidth: border.thick,
+            borderColor: c().border,
+            ...props.style,
+          }}
+        >
+          <NextSkeletonBar
+            width={barWidth.meta}
+            height={barHeight.line}
+            sweep={sweep}
+          />
+          <NextSkeletonBar
+            width={barWidth.message}
+            height={barHeight.line}
+            sweep={sweep}
+          />
+          <NextSkeletonBar
+            width={barWidth.reply}
+            height={barHeight.line}
+            sweep={sweep}
+          />
+        </View>
+      )}
     </NextRevealed>
   );
 }
@@ -216,22 +283,36 @@ export function NextDetailSkeleton(props: {
 }) {
   return (
     <NextRevealed>
-      <View
-        role="progressbar"
-        accessibilityLabel={props.label}
-        accessibilityState={{ busy: true }}
-        style={{ padding: space[16], gap: space[12], ...props.style }}
-      >
-        <NextSkeletonBar width={barWidth.title} height={barHeight.title} />
-        <NextSkeletonBar width={barWidth.meta} height={barHeight.line} />
-        <View style={{ gap: space[8], paddingTop: space[12] }}>
-          <Each of={[212, 364, 184, 364, 120]}>
-            {(width) => (
-              <NextSkeletonBar width={width()} height={barHeight.line} />
-            )}
-          </Each>
+      {(sweep) => (
+        <View
+          role="progressbar"
+          accessibilityLabel={props.label}
+          accessibilityState={{ busy: true }}
+          style={{ padding: space[16], gap: space[12], ...props.style }}
+        >
+          <NextSkeletonBar
+            width={barWidth.title}
+            height={barHeight.title}
+            sweep={sweep}
+          />
+          <NextSkeletonBar
+            width={barWidth.meta}
+            height={barHeight.line}
+            sweep={sweep}
+          />
+          <View style={{ gap: space[8], paddingTop: space[12] }}>
+            <Each of={[212, 364, 184, 364, 120]}>
+              {(width) => (
+                <NextSkeletonBar
+                  width={width()}
+                  height={barHeight.line}
+                  sweep={sweep}
+                />
+              )}
+            </Each>
+          </View>
         </View>
-      </View>
+      )}
     </NextRevealed>
   );
 }
@@ -248,38 +329,51 @@ export function NextCardSkeleton(props: {
 
   return (
     <NextRevealed>
-      <View
-        role="progressbar"
-        accessibilityLabel={props.label}
-        accessibilityState={{ busy: true }}
-        style={{ gap: space[12], ...props.style }}
-      >
-        <Each of={cards()}>
-          {() => (
-            <View
-              style={{
-                ...nextElevation(c()).surfaceStyle,
-                borderRadius: radius.lg,
-                padding: space[12],
-                gap: space[8],
-              }}
-            >
-              <View style={{ ...row, gap: space[8] }}>
-                <NextSkeletonBar width={avatar.md} height={avatar.md} pill />
+      {(sweep) => (
+        <View
+          role="progressbar"
+          accessibilityLabel={props.label}
+          accessibilityState={{ busy: true }}
+          style={{ gap: space[12], ...props.style }}
+        >
+          <Each of={cards()}>
+            {() => (
+              <View
+                style={{
+                  ...nextElevation(c()).surfaceStyle,
+                  borderRadius: radius.lg,
+                  padding: space[12],
+                  gap: space[8],
+                }}
+              >
+                <View style={{ ...row, gap: space[8] }}>
+                  <NextSkeletonBar
+                    width={avatar.md}
+                    height={avatar.md}
+                    sweep={sweep}
+                    pill
+                  />
+                  <NextSkeletonBar
+                    width={barWidth.title}
+                    height={barHeight.line}
+                    sweep={sweep}
+                  />
+                </View>
                 <NextSkeletonBar
-                  width={barWidth.title}
+                  width="100%"
                   height={barHeight.line}
+                  sweep={sweep}
+                />
+                <NextSkeletonBar
+                  width={barWidth.message}
+                  height={barHeight.line}
+                  sweep={sweep}
                 />
               </View>
-              <NextSkeletonBar width="100%" height={barHeight.line} />
-              <NextSkeletonBar
-                width={barWidth.message}
-                height={barHeight.line}
-              />
-            </View>
-          )}
-        </Each>
-      </View>
+            )}
+          </Each>
+        </View>
+      )}
     </NextRevealed>
   );
 }
