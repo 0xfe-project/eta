@@ -1,7 +1,7 @@
 import type { CaptainOperationView } from "@eta/client-contracts";
 import type { Navigation } from "./routes";
 import { Image, View } from "nsh";
-import { colors, Label, row, sizes } from "../components";
+import { colors, focusRing, Label, row, sizes } from "../components";
 import { pickerTarget } from "../components/element-picker";
 import { phoneTabPaths } from "../components/icons";
 import { avatar, border, icon, space, weight } from "../components/tokens";
@@ -61,6 +61,7 @@ export function PhoneTabItem(props: {
       accessibilityState={{ selected: props.selected }}
       onPress={() => props.onPress()}
       activeStyle={{ backgroundColor: c().selectedSoft }}
+      focusVisibleStyle={focusRing(c(), "inset")}
       style={{
         flex: 1,
         height: sizes.phoneNav - border.hair,

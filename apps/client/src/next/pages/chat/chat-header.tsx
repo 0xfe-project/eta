@@ -7,6 +7,7 @@ import {
   avatar,
   border,
   control,
+  opacity,
   radius,
   space,
   weight,
@@ -77,6 +78,7 @@ export function NextChatHeader(props: {
             hoverStyle={
               canHover ? { backgroundColor: el().cardHover } : undefined
             }
+            activeStyle={{ opacity: opacity.hover }}
             focusVisibleStyle={focusRing(c())}
             style={{
               width: control.touch,
@@ -190,6 +192,7 @@ export function NextChatHeader(props: {
           hoverStyle={
             canHover ? { backgroundColor: el().cardHover } : undefined
           }
+          activeStyle={{ opacity: opacity.hover }}
           focusVisibleStyle={focusRing(c())}
           style={{
             width: props.phone ? control.touch : control.md,

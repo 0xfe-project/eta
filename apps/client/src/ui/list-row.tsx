@@ -84,6 +84,7 @@ export function ListRow(props: {
       accessibilityState={press.accessibilityState()}
       onPress={press.press}
       hoverStyle={press.hoverStyle()}
+      activeStyle={press.activeStyle()}
       focusVisibleStyle={press.focusVisibleStyle()}
       style={baseStyle()}
     >

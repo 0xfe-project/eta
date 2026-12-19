@@ -69,6 +69,7 @@ export function NextDisclosure(props: NextDisclosureProps) {
             ? undefined
             : { backgroundColor: el().cardHover }
         }
+        activeStyle={props.disabled ? undefined : { opacity: opacity.hover }}
         focusVisibleStyle={props.disabled ? undefined : focusRing(c())}
         style={{
           ...row,

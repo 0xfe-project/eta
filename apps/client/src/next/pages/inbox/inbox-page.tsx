@@ -35,6 +35,7 @@ import {
   avatar,
   border,
   control,
+  opacity,
   radius,
   space,
   weight,
@@ -86,6 +87,7 @@ function InboxListRow(props: {
       onMouseEnter={() => hovered.set(canHover)}
       onMouseLeave={() => hovered.set(false)}
       onPress={props.onSelect}
+      activeStyle={{ opacity: opacity.hover }}
       focusVisibleStyle={focusRing(c(), "inset")}
       style={{
         paddingVertical: space[8],

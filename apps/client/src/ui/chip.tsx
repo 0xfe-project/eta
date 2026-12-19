@@ -108,6 +108,7 @@ export function Chip(props: {
           onMouseEnter={press.onMouseEnter}
           onMouseLeave={press.onMouseLeave}
           onPress={press.press}
+          activeStyle={press.activeStyle()}
           focusVisibleStyle={press.focusVisibleStyle()}
           style={{
             ...row,
@@ -140,6 +141,7 @@ export function Chip(props: {
           onMouseLeave={removePress.onMouseLeave}
           onPress={removePress.press}
           hoverStyle={removePress.hoverStyle()}
+          activeStyle={removePress.activeStyle()}
           focusVisibleStyle={removePress.focusVisibleStyle()}
           style={{
             width: space[16],

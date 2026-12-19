@@ -53,6 +53,7 @@ export const Disclosure = definePrimitive({
           onMouseLeave={press.onMouseLeave}
           onPress={press.press}
           hoverStyle={press.hoverStyle()}
+          activeStyle={press.activeStyle()}
           focusVisibleStyle={press.focusVisibleStyle()}
           style={{ ...row, gap: space[4], cursor: "pointer", ...props.style }}
         >

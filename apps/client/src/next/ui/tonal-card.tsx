@@ -2,7 +2,7 @@ import type { JSX, ViewStyle } from "nsh";
 import { View } from "nsh";
 import { canHover } from "../../shared/pointer";
 import { colors, focusRing, nextElevation } from "../../shared/theme";
-import { radius, space } from "../../shared/tokens";
+import { opacity, radius, space } from "../../shared/tokens";
 
 // design-value: concept v73 .card padding is 10px 12px and gap is 7px (tightened to grid-friendly 8/12)
 const cardPadY = space[8];
@@ -46,6 +46,7 @@ export function TonalCard(props: {
           : undefined
       }
       focusVisibleStyle={props.onPress ? focusRing(c()) : undefined}
+      activeStyle={props.onPress ? { opacity: opacity.hover } : undefined}
       style={{
         ...(elevated() ? el().cardStyle : el().surfaceStyle),
         borderRadius: radius.lg,
