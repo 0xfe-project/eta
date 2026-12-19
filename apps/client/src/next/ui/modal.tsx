@@ -1,6 +1,7 @@
 import type { Edges, JSX, ViewStyle } from "nsh";
 import {
   cleanup,
+  createMotion,
   Overlay,
   reduceMotion,
   safeArea,
@@ -11,7 +12,7 @@ import {
 import { uiText } from "../../i18n";
 import { registerBackHandler } from "../../shared/back-handler";
 import { createDismissable } from "../../shared/dismissable";
-import { dialogPresence } from "../../shared/motion";
+import { dialogPresence, motion } from "../../shared/motion";
 import {
   NEXT_DESKTOP_WIDTH,
   NEXT_PHONE_WIDTH,
@@ -45,6 +46,11 @@ const defaultModalWidth = 560;
 const phoneModalMaxHeight = "92%" as const;
 const tabletModalMaxHeight = "88%" as const;
 const desktopModalMaxHeight = "82%" as const;
+const BACK_END_FALLBACK_MS = 32;
+const FS_SCRUB_SCALE_DELTA = 0.05;
+const FS_SCRUB_SHIFT_X = 14;
+const FS_SCRUB_SHIFT_Y = 8;
+const FS_SCRUB_OPACITY_DELTA = 0.18;
 
 /** Responsive outer margin around centered Next UI modals across phone, tablet, and desktop. */
 export function nextModalPadding(width = windowSize().width): number {
@@ -98,11 +104,20 @@ export function Modal(props: {
 
   const leaving = signal(false);
   let gone = false;
+  let backEndTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearBackEndTimer = () => {
+    if (backEndTimer !== undefined) {
+      clearTimeout(backEndTimer);
+      backEndTimer = undefined;
+    }
+  };
   cleanup(() => {
     gone = true;
+    clearBackEndTimer();
   });
 
   const close = () => {
+    clearBackEndTimer();
     if (props.dismissible === false || leaving()) return;
     if (props.onBeforeClose?.() === false) return;
     leaving.set(true);
@@ -122,10 +137,35 @@ export function Modal(props: {
     priority: "overlay",
     enabled: () => !leaving(),
     onBack: () => {
-      if (props.onBack ? props.onBack() : props.onEscape?.()) return true;
+      clearBackEndTimer();
+      if (props.onBack ? props.onBack() : props.onEscape?.()) {
+        void presence.cancelScrub();
+        return true;
+      }
       if (props.dismissible === false) return true;
-      close();
+      if (props.onBeforeClose?.() === false) {
+        void presence.cancelScrub();
+        return true;
+      }
+      leaving.set(true);
+      void presence.leave().then(() => {
+        if (!gone) props.onClose();
+      });
       return true;
+    },
+    onProgress: (event) => {
+      clearBackEndTimer();
+      if (leaving() || reduceMotion() || props.dismissible === false) return;
+      if (event.phase === "start" || event.phase === "move") {
+        presence.scrub(event.progress, event.edge);
+      } else if (event.phase === "cancel") {
+        void presence.cancelScrub();
+      } else if (event.phase === "end") {
+        backEndTimer = setTimeout(() => {
+          backEndTimer = undefined;
+          if (!leaving()) void presence.cancelScrub();
+        }, BACK_END_FALLBACK_MS);
+      }
     },
   });
 
@@ -337,6 +377,55 @@ export function NextFullscreenOverlay(props: {
 }) {
   const parentDepth = NotificationDepth();
   const overlayDepth = () => parentDepth() + 1;
+  const previewMotion = createMotion();
+  const scrubActive = signal(false);
+  let gone = false;
+  let cancelRuns = 0;
+  let scrubSnap: {
+    opacity: number;
+    tx: number;
+    ty: number;
+    scale: number;
+  } | null = null;
+  let backEndTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearBackEndTimer = () => {
+    if (backEndTimer !== undefined) {
+      clearTimeout(backEndTimer);
+      backEndTimer = undefined;
+    }
+  };
+  cleanup(() => {
+    gone = true;
+    ++cancelRuns;
+    clearBackEndTimer();
+    void previewMotion.stop();
+  });
+
+  const cancelPreview = () => {
+    const snap = scrubSnap;
+    if (!snap) return;
+    scrubSnap = null;
+    const run = ++cancelRuns;
+    if (gone || reduceMotion()) {
+      scrubActive.set(false);
+      return;
+    }
+    void previewMotion
+      .play({
+        keyframes: {
+          opacity: [snap.opacity, 1],
+          translateX: [snap.tx, 0],
+          translateY: [snap.ty, 0],
+          scale: [snap.scale, 1],
+        },
+        duration: motion.dialogOut.window,
+        easing: motion.open,
+      })
+      .then(() => {
+        if (!gone && run === cancelRuns) scrubActive.set(false);
+      });
+  };
+
   createDismissable({
     onDismiss: () => props.onDismiss?.(),
     enabled: () => Boolean(props.dismissible && props.onDismiss),
@@ -346,15 +435,63 @@ export function NextFullscreenOverlay(props: {
     priority: "overlay",
     enabled: () => props.active !== false,
     onBack: () => {
-      if (props.dismissible && props.onDismiss) props.onDismiss();
+      clearBackEndTimer();
+      if (props.dismissible && props.onDismiss) {
+        scrubSnap = null;
+        props.onDismiss();
+      }
       return true;
+    },
+    onProgress: (event) => {
+      clearBackEndTimer();
+      if (
+        props.active === false ||
+        !props.dismissible ||
+        !props.onDismiss ||
+        reduceMotion()
+      ) {
+        return;
+      }
+      if (event.phase === "start" || event.phase === "move") {
+        ++cancelRuns;
+        void previewMotion.stop();
+        const p = Number.isFinite(event.progress)
+          ? Math.max(0, Math.min(1, event.progress))
+          : 0;
+        const opacity = 1 - FS_SCRUB_OPACITY_DELTA * p;
+        const tx = Math.round(
+          (event.edge === "right" ? -1 : 1) * FS_SCRUB_SHIFT_X * p,
+        );
+        const ty = Math.round(FS_SCRUB_SHIFT_Y * p);
+        const scale = 1 - FS_SCRUB_SCALE_DELTA * p;
+        scrubSnap = { opacity, tx, ty, scale };
+        previewMotion.opacity.set(opacity);
+        previewMotion.translateX.set(tx);
+        previewMotion.translateY.set(ty);
+        previewMotion.scale.set(scale);
+        scrubActive.set(true);
+      } else if (event.phase === "cancel") {
+        cancelPreview();
+      } else if (event.phase === "end") {
+        backEndTimer = setTimeout(() => {
+          backEndTimer = undefined;
+          cancelPreview();
+        }, BACK_END_FALLBACK_MS);
+      }
     },
   });
   return (
     <>
       <Overlay style={{ ...fill, zIndex: props.zIndex ?? layer.modal }}>
         <NotificationDepth.Provider value={overlayDepth}>
-          {props.children}
+          <View
+            style={{
+              ...fill,
+              ...(scrubActive() ? previewMotion.style : {}),
+            }}
+          >
+            {props.children}
+          </View>
         </NotificationDepth.Provider>
       </Overlay>
       <NextNotificationHost

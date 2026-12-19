@@ -1,6 +1,9 @@
 import { mount, signal, Text, View } from "nsh";
 import { PushStack } from "../../src/next/ui/push-stack";
-import { registerBackHandler } from "../../src/shared/back-handler";
+import {
+  dispatchBackProgress,
+  registerBackHandler,
+} from "../../src/shared/back-handler";
 import { createLeavingSnapshot } from "../../src/shared/push-transition";
 import { grow } from "../../src/shared/theme";
 
@@ -28,6 +31,55 @@ function PushTransitionFixture() {
         onPress={() => animated.set(!animated())}
       >
         <Text>Toggle Animated</Text>
+      </View>
+      <View
+        testID="scrub-start-left"
+        role="button"
+        onPress={() => {
+          dispatchBackProgress({
+            phase: "start",
+            progress: 0.05,
+            edge: "left",
+          });
+          dispatchBackProgress({ phase: "move", progress: 0.5, edge: "left" });
+        }}
+      >
+        <Text>Scrub Left</Text>
+      </View>
+      <View
+        testID="scrub-cancel-left"
+        role="button"
+        onPress={() =>
+          dispatchBackProgress({ phase: "cancel", progress: 0.5, edge: "left" })
+        }
+      >
+        <Text>Cancel Left</Text>
+      </View>
+      <View
+        testID="scrub-end-left"
+        role="button"
+        onPress={() => {
+          dispatchBackProgress({ phase: "start", progress: 0.1, edge: "left" });
+          dispatchBackProgress({ phase: "move", progress: 1, edge: "left" });
+          dispatchBackProgress({ phase: "end", progress: 1, edge: "left" });
+        }}
+      >
+        <Text>End Left</Text>
+      </View>
+      <View
+        testID="scrub-end-right"
+        role="button"
+        onPress={() => {
+          dispatchBackProgress({
+            phase: "start",
+            progress: 0.1,
+            edge: "right",
+          });
+          dispatchBackProgress({ phase: "move", progress: 1, edge: "right" });
+          dispatchBackProgress({ phase: "end", progress: 1, edge: "right" });
+        }}
+      >
+        <Text>End Right</Text>
       </View>
       <PushStack
         testID="push-stack"
