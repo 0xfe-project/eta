@@ -70,6 +70,7 @@ import {
   processStepCount,
   shownProcessSteps,
 } from "../../shared/process-helpers";
+import { showShare, useShareAvailable } from "../../shared/system-share";
 import { Card, Popover } from "../../ui";
 import { subtasksOf, TaskSummary } from "../tasks/status";
 import { Proposal, Question } from "./approvals";
@@ -282,6 +283,7 @@ export function Message(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const canShare = useShareAvailable();
   /** The reply's whole run is open in the run panel. */
   const process = signal(false);
   /** The live process window can be collapsed by the reader. */
@@ -300,6 +302,8 @@ export function Message(props: {
   );
   let action: ViewRef | undefined;
   let reply: ViewRef | undefined;
+  let shareUserBtn: ViewRef | undefined;
+  let shareReplyBtn: ViewRef | undefined;
   effect(() => {
     const message = item();
     if (
@@ -629,6 +633,30 @@ export function Message(props: {
                 onInsertClose={props.onInsertClose}
                 insertPanel={props.insertPanel}
               />
+              <If when={canShare() && item().text.trim() !== ""}>
+                <Button
+                  label={uiText("share")}
+                  accessibilityLabel={uiText("shareMessage")}
+                  icon="share"
+                  tone="ghost"
+                  size={control.sm}
+                  iconSize={icon.sm}
+                  labelVariant="caption"
+                  labelTone="muted"
+                  controlRef={(node) => {
+                    shareUserBtn = node;
+                  }}
+                  style={{ gap: space[4], paddingHorizontal: space[4] }}
+                  onPress={() => {
+                    const value = item().text;
+                    if (!value.trim()) return;
+                    void showShare({
+                      text: value,
+                      anchor: shareUserBtn,
+                    }).catch(() => undefined);
+                  }}
+                />
+              </If>
             </View>
           </If>
         </View>
@@ -1306,6 +1334,31 @@ export function Message(props: {
                   })
                 }
               />
+              <If when={canShare()}>
+                <Button
+                  label={uiText("share")}
+                  accessibilityLabel={uiText("shareMessage")}
+                  icon="share"
+                  tone="ghost"
+                  size={control.sm}
+                  iconSize={icon.sm}
+                  labelVariant="caption"
+                  labelTone="muted"
+                  controlRef={(node) => {
+                    shareReplyBtn = node;
+                  }}
+                  style={{ gap: space[4], paddingHorizontal: space[4] }}
+                  onPress={() => {
+                    const value = answer();
+                    if (!value) return;
+                    void showShare({
+                      title: host.agent(item().agentId)?.name ?? undefined,
+                      text: value,
+                      anchor: shareReplyBtn,
+                    }).catch(() => undefined);
+                  }}
+                />
+              </If>
             </If>
             <If when={!active() && props.onRetry}>
               <Button

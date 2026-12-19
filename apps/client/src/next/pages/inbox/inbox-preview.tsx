@@ -8,6 +8,7 @@ import type {
   TaskResults,
   TimelineSection,
 } from "@eta/client-contracts";
+import type { ViewRef } from "nsh";
 import type {
   NextInboxItem,
   RoutineDeepLink,
@@ -39,7 +40,9 @@ import {
   toggleQuestionOption,
 } from "../../../shared/inbox-items";
 import { routineTime } from "../../../shared/routines/schedule";
+import { buildTaskSharePayload } from "../../../shared/share-format";
 import { sendShortcut } from "../../../shared/shortcuts";
+import { showShare, useShareAvailable } from "../../../shared/system-share";
 import {
   extractActivityArtifactRef,
   taskBlockReason,
@@ -275,6 +278,8 @@ function InboxDeliverablePrRow(props: {
 }) {
   const c = colors();
   const text = useText();
+  const canShare = useShareAvailable();
+  let sharePrBtnRef: ViewRef | undefined;
   const checksOpen = signal(false);
   const copiedBranch = signal(false);
 
@@ -410,6 +415,43 @@ function InboxDeliverablePrRow(props: {
               </NextText>
             </View>
           )}
+        </If>
+
+        <If when={canShare()}>
+          <View
+            ref={(node) => {
+              sharePrBtnRef = node;
+            }}
+            testID={`next-inbox-pr-share-${props.pr.number}`}
+            role="button"
+            focusable
+            accessibilityLabel={uiText("sharePullRequest", {
+              ref: shortRef(),
+            })}
+            onPress={() =>
+              void showShare({
+                title: props.pr.title
+                  ? `${shortRef()} ${props.pr.title}`
+                  : shortRef(),
+                url: props.pr.url,
+                anchor: sharePrBtnRef,
+              }).catch(() => undefined)
+            }
+            hoverStyle={{ backgroundColor: c().selectedSoft }}
+            focusVisibleStyle={focusRing(c(), "inset")}
+            style={{
+              ...row,
+              width: control.sm,
+              height: control.sm,
+              justifyContent: "center",
+              borderRadius: radius.md,
+              ...nextElevation(c()).cardStyle,
+              flexShrink: 0,
+              cursor: "pointer",
+            }}
+          >
+            <KubaiIcon name="share" sm tone="mutedInk" />
+          </View>
         </If>
 
         <View
@@ -692,6 +734,9 @@ function InboxTaskPreviewBody(props: {
   agentName: string;
   onReadyChange: (ready: boolean) => void;
   onPrimaryPrChange: (pr: TaskPullRequestView | undefined) => void;
+  onSharePayloadChange?: (
+    payload: { title: string; text: string; url?: string } | undefined,
+  ) => void;
   onPreviewArtifact: (art: {
     id: string;
     title: string;
@@ -739,6 +784,18 @@ function InboxTaskPreviewBody(props: {
     const ready = taskLoad.status() === "ready";
     props.onReadyChange(ready);
     props.onPrimaryPrChange(ready ? deliverables()[0] : undefined);
+    props.onSharePayloadChange?.(
+      ready
+        ? buildTaskSharePayload({
+            number: props.item.task.number,
+            title: props.item.task.title,
+            statusLabel: taskStatusLabel(props.item.task.status),
+            summary: taskSummary()?.body,
+            description: taskDetail()?.description,
+            primaryPrUrl: deliverables()[0]?.url,
+          })
+        : undefined,
+    );
   });
 
   const taskArtifacts = () => {
@@ -1239,6 +1296,11 @@ export function NextInboxPreview(props: {
   const taskReady = signal(false);
   const routineReady = signal(false);
   const primaryPr = signal<TaskPullRequestView | undefined>(undefined);
+  const taskSharePayload = signal<
+    { title: string; text: string; url?: string } | undefined
+  >(undefined);
+  const canShare = useShareAvailable();
+  let shareTaskDockRef: ViewRef | undefined;
 
   const busy = () => !!busyAction();
 
@@ -1290,6 +1352,7 @@ export function NextInboxPreview(props: {
       taskReady.set(false);
       routineReady.set(false);
       primaryPr.set(undefined);
+      taskSharePayload.set(undefined);
     }
   });
 
@@ -1951,6 +2014,9 @@ export function NextInboxPreview(props: {
                 agentName={agentName()}
                 onReadyChange={(ready) => taskReady.set(ready)}
                 onPrimaryPrChange={(pr) => primaryPr.set(pr)}
+                onSharePayloadChange={(payload) =>
+                  taskSharePayload.set(payload)
+                }
                 onPreviewArtifact={(art) => previewArtifact.set(art)}
               />
             )}
@@ -2311,6 +2377,51 @@ export function NextInboxPreview(props: {
                   </NextText>
                   <KubaiIcon name="external" sm tone="mutedInk" />
                 </View>
+
+                <If when={canShare()}>
+                  <View
+                    ref={(node) => {
+                      shareTaskDockRef = node;
+                    }}
+                    testID="next-inbox-share-task"
+                    role="button"
+                    focusable
+                    accessibilityLabel={uiText("shareTask")}
+                    onPress={() => {
+                      if (props.item.variant !== "review") return;
+                      const payload =
+                        taskSharePayload() ??
+                        buildTaskSharePayload({
+                          number: props.item.task.number,
+                          title: props.item.task.title,
+                          statusLabel: taskStatusLabel(props.item.task.status),
+                          primaryPrUrl: primaryPr()?.url,
+                        });
+                      void showShare({
+                        ...payload,
+                        anchor: shareTaskDockRef,
+                      }).catch(() => undefined);
+                    }}
+                    hoverStyle={{
+                      backgroundColor: nextElevation(c()).cardHover,
+                    }}
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      ...row,
+                      gap: space[4],
+                      height: control.md,
+                      paddingHorizontal: space[12],
+                      borderRadius: radius.md,
+                      ...nextElevation(c()).cardStyle,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <KubaiIcon name="share" sm />
+                    <NextText variant="small" tone="ink" weight={weight.medium}>
+                      {uiText("share")}
+                    </NextText>
+                  </View>
+                </If>
               </View>
             </If>
 
@@ -2383,6 +2494,57 @@ export function NextInboxPreview(props: {
                         {text("nextInboxRerun")}
                       </NextText>
                     </View>
+
+                    <If when={canShare()}>
+                      <View
+                        ref={(node) => {
+                          shareTaskDockRef = node;
+                        }}
+                        testID="next-inbox-share-task"
+                        role="button"
+                        focusable
+                        accessibilityLabel={uiText("shareTask")}
+                        onPress={() => {
+                          if (props.item.variant !== "blocked") return;
+                          const payload =
+                            taskSharePayload() ??
+                            buildTaskSharePayload({
+                              number: props.item.task.number,
+                              title: props.item.task.title,
+                              statusLabel: taskStatusLabel(
+                                props.item.task.status,
+                              ),
+                              primaryPrUrl: primaryPr()?.url,
+                            });
+                          void showShare({
+                            ...payload,
+                            anchor: shareTaskDockRef,
+                          }).catch(() => undefined);
+                        }}
+                        hoverStyle={{
+                          backgroundColor: nextElevation(c()).cardHover,
+                        }}
+                        focusVisibleStyle={focusRing(c())}
+                        style={{
+                          ...row,
+                          gap: space[4],
+                          height: control.md,
+                          paddingHorizontal: space[12],
+                          borderRadius: radius.md,
+                          ...nextElevation(c()).cardStyle,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <KubaiIcon name="share" sm />
+                        <NextText
+                          variant="small"
+                          tone="ink"
+                          weight={weight.medium}
+                        >
+                          {uiText("share")}
+                        </NextText>
+                      </View>
+                    </If>
                   </View>
                 }
               >
@@ -2417,6 +2579,57 @@ export function NextInboxPreview(props: {
                       {uiText("pendingDecideOnTask")}
                     </NextText>
                   </View>
+
+                  <If when={canShare()}>
+                    <View
+                      ref={(node) => {
+                        shareTaskDockRef = node;
+                      }}
+                      testID="next-inbox-share-task"
+                      role="button"
+                      focusable
+                      accessibilityLabel={uiText("shareTask")}
+                      onPress={() => {
+                        if (props.item.variant !== "blocked") return;
+                        const payload =
+                          taskSharePayload() ??
+                          buildTaskSharePayload({
+                            number: props.item.task.number,
+                            title: props.item.task.title,
+                            statusLabel: taskStatusLabel(
+                              props.item.task.status,
+                            ),
+                            primaryPrUrl: primaryPr()?.url,
+                          });
+                        void showShare({
+                          ...payload,
+                          anchor: shareTaskDockRef,
+                        }).catch(() => undefined);
+                      }}
+                      hoverStyle={{
+                        backgroundColor: nextElevation(c()).cardHover,
+                      }}
+                      focusVisibleStyle={focusRing(c())}
+                      style={{
+                        ...row,
+                        gap: space[4],
+                        height: control.md,
+                        paddingHorizontal: space[12],
+                        borderRadius: radius.md,
+                        ...nextElevation(c()).cardStyle,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <KubaiIcon name="share" sm />
+                      <NextText
+                        variant="small"
+                        tone="ink"
+                        weight={weight.medium}
+                      >
+                        {uiText("share")}
+                      </NextText>
+                    </View>
+                  </If>
                 </View>
               </If>
             </If>

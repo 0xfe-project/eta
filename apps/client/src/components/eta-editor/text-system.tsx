@@ -2,7 +2,7 @@ import type {
   DocNode,
   SerializedDraft,
 } from "@eta/client-contracts/composer-doc";
-import type { JSX, ViewStyle } from "nsh";
+import type { JSX, ViewRef, ViewStyle } from "nsh";
 import type {
   TextViewDocument,
   TextViewSelectionEvent,
@@ -16,6 +16,7 @@ import type { ShownText } from "./view-source";
 import { computed, Text, untracked, View } from "nsh";
 import { TextView } from "nsh/base";
 import { MarkdownPicture, useShownLocal } from "../../services/local-files";
+import { useLegacyCodeBlockActions } from "../text";
 import { createEtaEditor, EtaEditor } from "./editor";
 import { baseText, partsOf, useTextTheme, viewLook } from "./look";
 import { docToStoredMarkdown, markdownToDoc } from "./markdown";
@@ -232,8 +233,16 @@ export function createTextSystem(plugins: TextPlugin[]): TextSystem {
       // This text's selection, for an editor that keeps the focus meanwhile (./shown-selection).
       const self = {};
       takeShownCopies(self);
+      let rootRef: ViewRef | undefined;
+      const codeActions = useLegacyCodeBlockActions({
+        baseActions: own.codeBlockActions,
+        fallbackAnchor: () => rootRef,
+      });
       return (
         <View
+          ref={(node) => {
+            rootRef = node;
+          }}
           accessibilityLabel={props.label}
           testID="eta-text"
           style={props.style}
@@ -270,7 +279,9 @@ export function createTextSystem(plugins: TextPlugin[]): TextSystem {
                 )
               );
             }}
-            codeBlockActions={own.codeBlockActions ?? [{ id: "copy" }]}
+            codeBlockActions={codeActions.actions()}
+            renderCodeBlockAction={codeActions.renderAction}
+            onCodeBlockAction={codeActions.onAction}
           />
           {shown.flatMap((part) => (part.after ? [part.after(read)] : []))}
         </View>

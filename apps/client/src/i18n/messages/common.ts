@@ -155,6 +155,7 @@ export const commonMessages = {
   selected: ["Selected", "已选"],
   selectModel: ["Select model", "选择模型"],
   send: ["Send", "发送"],
+  share: ["Share", "分享"],
   sessionUnavailable: ["Session unavailable", "会话不可用"],
   source: ["Source", "选来源"],
   starting: ["Starting", "启动中"],

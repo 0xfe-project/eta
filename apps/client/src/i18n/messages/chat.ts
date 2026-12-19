@@ -29,6 +29,8 @@ export const chatMessages = {
   ],
   contextCompactions: ["compacted {{count}}×", "已压缩 {{count}} 次"],
   copyBlock: ["Copy {{name}}", "复制 {{name}}"],
+  shareMessage: ["Share message", "分享消息"],
+  shareCode: ["Share code", "分享代码"],
   memberWorking: ["working", "工作中"],
   memberBackground: ["{{count}} in background", "后台 · {{count}}"],
   backgroundWork: ["In the background · {{count}}", "后台任务 · {{count}}"],

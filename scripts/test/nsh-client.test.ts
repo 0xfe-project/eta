@@ -407,7 +407,7 @@ describe("nsh-client HarmonyOS staging dependencies and stubbed imports", () => 
       meta.dependencies["nsh-file-dialogs"],
     );
     expect(HARMONYOS_STUBBED_MODULES["nsh-extra"]).toBe(
-      "src/pages/chat/artifacts/system-share.ts",
+      "src/shared/system-share.ts",
     );
     expect(Object.keys(HARMONYOS_STUBBED_MODULES)).toEqual(["nsh-extra"]);
     for (const stubbed of Object.keys(HARMONYOS_STUBBED_MODULES)) {
@@ -456,12 +456,23 @@ describe("nsh-client HarmonyOS staging dependencies and stubbed imports", () => 
       }
     }
 
-    expect(HARMONYOS_SYSTEM_SHARE_STUB).toContain(
-      "export async function shareAvailable",
+    const shareSource = readFileSync(
+      join(clientDir, HARMONYOS_STUBBED_MODULES["nsh-extra"]),
+      "utf8",
     );
-    expect(HARMONYOS_SYSTEM_SHARE_STUB).toContain(
-      "export async function showShare",
-    );
+    const exportedFns = [
+      ...shareSource.matchAll(/export\s+(?:async\s+)?function\s+(\w+)/g),
+    ].map((match) => match[1]!);
+    expect(exportedFns).toEqual([
+      "shareAvailable",
+      "useShareAvailable",
+      "showShare",
+    ]);
+    for (const fnName of exportedFns) {
+      expect(HARMONYOS_SYSTEM_SHARE_STUB).toMatch(
+        new RegExp(`export\\s+(?:async\\s+)?function\\s+${fnName}\\b`),
+      );
+    }
   });
 });
 

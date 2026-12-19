@@ -1,4 +1,4 @@
-import type { WebViewDownload, WebViewRef } from "nsh";
+import type { ViewRef, WebViewDownload, WebViewRef } from "nsh";
 import type {
   ArtifactFileExtension,
   SavedFile,
@@ -16,11 +16,8 @@ import {
 import { homedir } from "os";
 import { cleanup, platform, signal, WebView } from "nsh";
 import { namedDownloadDir } from "../pages/chat/artifacts/system-downloads";
-import {
-  shareAvailable,
-  showShare,
-} from "../pages/chat/artifacts/system-share";
 import { artifactFilename } from "../shared/artifact-preview";
+import { shareAvailable, showShare } from "../shared/system-share";
 
 // NSH expands these placeholders when its file and share APIs access app storage and the home directory.
 const exportsDirectory = `\${dataDir}/artifact-exports`;
@@ -253,6 +250,7 @@ export function createFileSaver() {
     name: string,
     mime: string,
     request?: AbortSignal,
+    anchor?: ViewRef | null,
   ): Promise<SavedFile | undefined> {
     if (closed || active)
       throw new Error("Another file export is in progress.");
@@ -352,7 +350,7 @@ export function createFileSaver() {
       await write(path);
       if (stopped()) return;
       if (sharing) {
-        const result = await showShare({ title: name, files: [path] });
+        const result = await showShare({ title: name, files: [path], anchor });
         keep = platform.os === "android" && result.action === "shared";
         if (folder)
           return { path: "", name, downloads: false, outside: folder.shown };
@@ -395,12 +393,14 @@ export function createArtifactFileSaver() {
       version: number,
       extension: ArtifactFileExtension,
       request?: AbortSignal,
+      anchor?: ViewRef | null,
     ) =>
       saver.save(
         bytes,
         artifactFilename(title, version, extension),
         extension === "pdf" ? "application/pdf" : "application/zip",
         request,
+        anchor,
       ),
   };
 }

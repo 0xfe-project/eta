@@ -2,15 +2,24 @@ import type {
   BoardTaskDetail,
   BoardTaskStatus,
   BoardTaskView,
+  TaskActivityView,
   TaskRunView,
 } from "@eta/client-contracts";
-import { signal, View } from "nsh";
+import type { ViewRef } from "nsh";
+import { openUrl, signal, View } from "nsh";
 import { Input } from "nsh/base";
 import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { isBrowserPickerModifier } from "../../../shared/browsers";
 import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
+import {
+  extractTaskPulls,
+  extractTaskSummaryComment,
+  formatPrShortRef,
+} from "../../../shared/inbox-items";
 import { openArtifactInBrowser } from "../../../shared/preview-url";
+import { buildTaskSharePayload } from "../../../shared/share-format";
+import { showShare, useShareAvailable } from "../../../shared/system-share";
 import {
   activeExternalWait,
   externalWaitPhase,
@@ -107,6 +116,8 @@ export function NextTaskDetailModal(props: {
   const c = colors();
   const fonts = Fonts();
   const text = useText();
+  const canShare = useShareAvailable();
+  let shareBtnRef: ViewRef | undefined;
 
   const editingTitle = signal(false);
   const titleDraft = signal("");
@@ -130,6 +141,7 @@ export function NextTaskDetailModal(props: {
   follow(target);
 
   const detail = () => host.section<BoardTaskDetail>(target(), "task");
+  const activity = () => host.list<TaskActivityView>(target(), "activity");
   const summary = () => host.tasks().find((t) => t.id === props.taskId);
   const task = () => detail() ?? summary();
 
@@ -415,6 +427,21 @@ export function NextTaskDetailModal(props: {
         const dependsOn = () => detail()?.dependsOn ?? item().dependsOn ?? [];
         const dependents = () => detail()?.dependents ?? [];
         const artifacts = () => detail()?.artifacts ?? [];
+        const taskSummary = () => extractTaskSummaryComment(activity(), item());
+        const pullGroups = () => {
+          const summaryId = taskSummary()?.id;
+          const otherComments = activity()
+            .filter((ev) => ev.kind === "comment" && ev.id !== summaryId)
+            .map((ev) => ev.body);
+          return extractTaskPulls({
+            detail: detail(),
+            summary: taskSummary()?.body,
+            description: detail()?.description,
+            comments: otherComments,
+          });
+        };
+        const deliverables = () => pullGroups().deliverables;
+        const primaryRepo = () => deliverables()[0]?.repo;
         const watch = () => detail()?.watchDetail ?? activeExternalWait(item());
         const blockError = () => taskBlockReason(item(), detail());
         const stuckEdges = () =>
@@ -448,29 +475,69 @@ export function NextTaskDetailModal(props: {
               width={modalWidth}
               onClose={props.onClose}
               headerActions={
-                <View
-                  testID="next-modal-edit-title-btn"
-                  role="button"
-                  accessibilityLabel={text("nextEdit")}
-                  onPress={() => {
-                    titleDraft.set(item().title);
-                    editingTitle.set(!editingTitle());
-                  }}
-                  hoverStyle={{ backgroundColor: c().selected }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    ...row,
-                    gap: space[4],
-                    height: control.sm,
-                    paddingHorizontal: space[8],
-                    borderRadius: radius.md,
-                    cursor: "pointer",
-                  }}
-                >
-                  <KubaiIcon name="pencil" sm />
-                  <NextText variant="caption" tone="mutedInk">
-                    {text("nextEdit")}
-                  </NextText>
+                <View style={{ ...row, gap: space[4] }}>
+                  <If when={canShare()}>
+                    <View
+                      ref={(node) => {
+                        shareBtnRef = node;
+                      }}
+                      testID="next-modal-share-task-btn"
+                      role="button"
+                      accessibilityLabel={uiText("shareTask")}
+                      onPress={() =>
+                        void showShare({
+                          ...buildTaskSharePayload({
+                            number: item().number,
+                            title: item().title,
+                            statusLabel: taskStatusLabel(item().status),
+                            summary: taskSummary()?.body,
+                            description: detail()?.description,
+                            primaryPrUrl: deliverables()[0]?.url,
+                          }),
+                          anchor: shareBtnRef,
+                        }).catch(() => undefined)
+                      }
+                      hoverStyle={{ backgroundColor: c().selected }}
+                      focusVisibleStyle={focusRing(c())}
+                      style={{
+                        ...row,
+                        gap: space[4],
+                        height: control.sm,
+                        paddingHorizontal: space[8],
+                        borderRadius: radius.md,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <KubaiIcon name="share" sm />
+                      <NextText variant="caption" tone="mutedInk">
+                        {uiText("share")}
+                      </NextText>
+                    </View>
+                  </If>
+                  <View
+                    testID="next-modal-edit-title-btn"
+                    role="button"
+                    accessibilityLabel={text("nextEdit")}
+                    onPress={() => {
+                      titleDraft.set(item().title);
+                      editingTitle.set(!editingTitle());
+                    }}
+                    hoverStyle={{ backgroundColor: c().selected }}
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      ...row,
+                      gap: space[4],
+                      height: control.sm,
+                      paddingHorizontal: space[8],
+                      borderRadius: radius.md,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <KubaiIcon name="pencil" sm />
+                    <NextText variant="caption" tone="mutedInk">
+                      {text("nextEdit")}
+                    </NextText>
+                  </View>
                 </View>
               }
               footer={
@@ -1358,6 +1425,135 @@ export function NextTaskDetailModal(props: {
                     </View>
                   </If>
                 </View>
+
+                {/* Deliverable Pull Requests */}
+                <If when={deliverables().length > 0}>
+                  <View
+                    testID="next-modal-deliverables"
+                    style={{ gap: space[8] }}
+                  >
+                    <NextText
+                      variant="caption"
+                      tone="muted"
+                      weight={weight.strong}
+                    >
+                      {text("nextInboxDeliverables")}
+                    </NextText>
+                    <View
+                      style={{
+                        ...nextElevation(c()).surfaceStyle,
+                        borderRadius: radius.lg,
+                        padding: space[4],
+                        gap: space[4],
+                      }}
+                    >
+                      <Each
+                        of={deliverables()}
+                        key={(pr) => `${pr.repo}#${pr.number}`}
+                      >
+                        {(pr) => {
+                          const shortRef = () =>
+                            formatPrShortRef(pr(), primaryRepo());
+                          let prShareRef: ViewRef | undefined;
+                          return (
+                            <View
+                              style={{
+                                ...row,
+                                justifyContent: "space-between",
+                                gap: space[8],
+                                paddingVertical: space[8],
+                                paddingHorizontal: space[8],
+                                borderRadius: radius.md,
+                                backgroundColor: c().canvas,
+                                boxShadow: [...shadowSet().btn],
+                              }}
+                            >
+                              <View
+                                testID={`next-modal-pr-${pr().number}`}
+                                role="button"
+                                accessibilityLabel={
+                                  pr().title
+                                    ? `${shortRef()} ${pr().title}`
+                                    : shortRef()
+                                }
+                                onPress={() =>
+                                  void host.action(() => openUrl(pr().url))
+                                }
+                                style={{
+                                  ...row,
+                                  gap: space[8],
+                                  flex: 1,
+                                  minWidth: 0,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <KubaiIcon
+                                  name="gitBranch"
+                                  sm
+                                  tone="mutedInk"
+                                />
+                                <NextText
+                                  variant="caption"
+                                  weight={weight.medium}
+                                  mono
+                                  tabular
+                                  style={{ flexShrink: 0 }}
+                                >
+                                  {shortRef()}
+                                </NextText>
+                                <If when={pr().title}>
+                                  <NextText
+                                    variant="caption"
+                                    tone="muted"
+                                    lines={1}
+                                    style={{ flex: 1, minWidth: 0 }}
+                                  >
+                                    {pr().title}
+                                  </NextText>
+                                </If>
+                              </View>
+                              <If when={canShare()}>
+                                <View
+                                  ref={(node) => {
+                                    prShareRef = node;
+                                  }}
+                                  testID={`next-modal-pr-share-${pr().number}`}
+                                  role="button"
+                                  accessibilityLabel={uiText(
+                                    "sharePullRequest",
+                                    { ref: shortRef() },
+                                  )}
+                                  onPress={() =>
+                                    void showShare({
+                                      title: pr().title
+                                        ? `${shortRef()} ${pr().title}`
+                                        : shortRef(),
+                                      url: pr().url,
+                                      anchor: prShareRef,
+                                    }).catch(() => undefined)
+                                  }
+                                  hoverStyle={{ backgroundColor: c().selected }}
+                                  focusVisibleStyle={focusRing(c(), "inset")}
+                                  style={{
+                                    width: control.sm,
+                                    height: control.sm,
+                                    borderRadius: radius.md,
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    flexShrink: 0,
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  <KubaiIcon name="share" sm tone="mutedInk" />
+                                </View>
+                              </If>
+                            </View>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  </View>
+                </If>
 
                 {/* Artifacts */}
                 <If when={artifacts().length > 0}>

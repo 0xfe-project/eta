@@ -1,3 +1,4 @@
+import type { ViewRef } from "nsh";
 import type { Layout } from "../../components";
 import { signal, View } from "nsh";
 import {
@@ -15,6 +16,14 @@ import { control, icon, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { FileScope } from "../../services/local-files";
+import { taskStatusLabel } from "../../shared/chat-helpers";
+import {
+  extractTaskPulls,
+  extractTaskSummaryComment,
+  formatPrShortRef,
+} from "../../shared/inbox-items";
+import { buildTaskSharePayload } from "../../shared/share-format";
+import { showShare, useShareAvailable } from "../../shared/system-share";
 import { ArtifactPreview } from "../chat/artifacts/preview";
 import { TaskMenu, TaskMenuItem } from "./menu";
 import { TaskPlan } from "./plan";
@@ -42,6 +51,8 @@ export function TaskDetail(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const canShare = useShareAvailable();
+  let moreTriggerRef: ViewRef | undefined;
   const state = createTaskDetailState(props);
   /** The desktop page, which edits its title and description in place and
    * starts over from its rail. */
@@ -100,6 +111,47 @@ export function TaskDetail(props: {
               ),
           ),
       });
+    if (canShare()) {
+      const activity = state.activity();
+      const summary = extractTaskSummaryComment(activity, item);
+      const otherComments = activity
+        .filter((ev) => ev.kind === "comment" && ev.id !== summary?.id)
+        .map((ev) => ev.body);
+      const { deliverables } = extractTaskPulls({
+        detail: item,
+        summary: summary?.body,
+        description: item.description,
+        comments: otherComments,
+      });
+      const primaryRepo = deliverables[0]?.repo;
+      list.push({
+        label: uiText("shareTask"),
+        run: () =>
+          void showShare({
+            ...buildTaskSharePayload({
+              number: item.number,
+              title: item.title,
+              statusLabel: taskStatusLabel(item.status),
+              summary: summary?.body,
+              description: item.description,
+              primaryPrUrl: deliverables[0]?.url,
+            }),
+            anchor: moreTriggerRef,
+          }).catch(() => undefined),
+      });
+      for (const pr of deliverables) {
+        const shortRef = formatPrShortRef(pr, primaryRepo);
+        list.push({
+          label: uiText("sharePullRequest", { ref: shortRef }),
+          run: () =>
+            void showShare({
+              title: pr.title ? `${shortRef} ${pr.title}` : shortRef,
+              url: pr.url,
+              anchor: moreTriggerRef,
+            }).catch(() => undefined),
+        });
+      }
+    }
     list.push(
       item.archivedAt
         ? {
@@ -118,6 +170,9 @@ export function TaskDetail(props: {
   /** The header's … button, filled muted while hovered or open. */
   const MoreTrigger = (trigger: { onPress?: () => void }) => (
     <View
+      ref={(node) => {
+        moreTriggerRef = node;
+      }}
       role={trigger.onPress ? "button" : undefined}
       accessibilityLabel={uiText("taskActions")}
       onPress={trigger.onPress}

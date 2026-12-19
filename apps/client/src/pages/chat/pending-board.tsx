@@ -10,7 +10,7 @@ import type {
   TaskActivityView,
   TimelineSection,
 } from "@eta/client-contracts";
-import type { JSX } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 import type { Layout } from "../../components";
 import type { LoadState } from "../../services/load-status";
 import type { PendingKind } from "./pending-row";
@@ -38,11 +38,14 @@ import { uiText } from "../../i18n";
 import { CaptainFace } from "../../navigation/captain";
 import { follow, relativeTime, useHost } from "../../services/host";
 import { openExternalLink } from "../../shared/browsers";
+import { taskStatusLabel } from "../../shared/chat-helpers";
 import {
   extractPullRequests,
   latestAttentionRun,
   proposalDisplayTitle,
 } from "../../shared/inbox-items";
+import { buildTaskSharePayload } from "../../shared/share-format";
+import { showShare, useShareAvailable } from "../../shared/system-share";
 import { Chip } from "../../ui/chip";
 import { routineTime } from "../routines/schedule";
 import { TaskActivity } from "../tasks/activity";
@@ -651,6 +654,8 @@ export function PendingBoard(props: {
       (task.createdBy.kind === "agent" ? task.createdBy.agentId : null);
     const executor = executorName(task);
     const artifact = signal<{ view: ArtifactView; version?: number }>();
+    const canShare = useShareAvailable();
+    let shareTaskBtnRef: ViewRef | undefined;
     effect(() => view.onDialog(review() !== undefined || !!artifact()));
     cleanup(() => view.onDialog(false));
     const comments = () =>
@@ -743,6 +748,31 @@ export function PendingBoard(props: {
         title={`#${task.number} ${task.title}`}
         leading={<TaskGlyph status={task.status} size={icon.md} />}
         layout={view.layout}
+        headerActions={
+          <If when={canShare()}>
+            <Button
+              label={uiText("share")}
+              accessibilityLabel={uiText("shareTask")}
+              icon="share"
+              controlRef={(node) => {
+                shareTaskBtnRef = node;
+              }}
+              onPress={() =>
+                void showShare({
+                  ...buildTaskSharePayload({
+                    number: task.number,
+                    title: task.title,
+                    statusLabel: taskStatusLabel(task.status),
+                    summary: summary()?.body,
+                    description: full()?.description,
+                    primaryPrUrl: pulls()[0]?.url,
+                  }),
+                  anchor: shareTaskBtnRef,
+                }).catch(() => undefined)
+              }
+            />
+          </If>
+        }
         openLabel={uiText("pendingOpenTask")}
         onOpen={view.onTask ? openTask : undefined}
         foot={
@@ -870,20 +900,49 @@ export function PendingBoard(props: {
         <If when={pulls().length + artifacts().length}>
           <View style={{ ...row, flexWrap: "wrap", gap: space[8] }}>
             <Each of={pulls()}>
-              {(pull) => (
-                <Button
-                  label={uiText("pendingPullRequest", {
-                    number: pull().number,
-                  })}
-                  accessibilityLabel={pull().url}
-                  icon="branch"
-                  end="external"
-                  tooltip={pull().url}
-                  onPress={() =>
-                    void host.action(() => openExternalLink(pull().url))
-                  }
-                />
-              )}
+              {(pull) => {
+                let prShareRef: ViewRef | undefined;
+                return (
+                  <View style={{ ...row, gap: space[4] }}>
+                    <Button
+                      label={uiText("pendingPullRequest", {
+                        number: pull().number,
+                      })}
+                      accessibilityLabel={pull().url}
+                      icon="branch"
+                      end="external"
+                      tooltip={pull().url}
+                      onPress={() =>
+                        void host.action(() => openExternalLink(pull().url))
+                      }
+                    />
+                    <If when={canShare()}>
+                      <Button
+                        label={uiText("sharePullRequest", {
+                          ref: `#${pull().number}`,
+                        })}
+                        icon="share"
+                        iconOnly
+                        tooltip={uiText("sharePullRequest", {
+                          ref: `#${pull().number}`,
+                        })}
+                        controlRef={(node) => {
+                          prShareRef = node;
+                        }}
+                        onPress={() =>
+                          void showShare({
+                            title: uiText("pendingPullRequest", {
+                              number: pull().number,
+                            }),
+                            url: pull().url,
+                            anchor: prShareRef,
+                          }).catch(() => undefined)
+                        }
+                      />
+                    </If>
+                  </View>
+                );
+              }}
             </Each>
             <Each of={artifacts()} key={(item) => item.ref.artifactId}>
               {(item) => (
@@ -1056,6 +1115,7 @@ export function PendingBoard(props: {
     title: string;
     leading: JSX.Element;
     layout: Layout;
+    headerActions?: JSX.Element;
     openLabel: string;
     onOpen?: () => void;
     foot?: JSX.Element;
@@ -1075,6 +1135,7 @@ export function PendingBoard(props: {
           leading={frame.leading}
           layout={frame.layout}
         >
+          {frame.headerActions}
           <If when={frame.onOpen}>
             <Button
               label={frame.openLabel}

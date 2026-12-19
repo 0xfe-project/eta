@@ -1,5 +1,6 @@
 import type { BoardTaskStatus, TaskRunView } from "@eta/client-contracts";
-import { signal, View } from "nsh";
+import type { ViewRef } from "nsh";
+import { openUrl, signal, View } from "nsh";
 import { Input } from "nsh/base";
 import { useMutation } from "tanstack-query-nsh";
 import { tasksApi } from "../../../api/domains/tasks";
@@ -9,6 +10,13 @@ import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
 import { resolveAgentAvatarSeed } from "../../../shared/etavatar";
+import {
+  extractTaskPulls,
+  extractTaskSummaryComment,
+  formatPrShortRef,
+} from "../../../shared/inbox-items";
+import { buildTaskSharePayload } from "../../../shared/share-format";
+import { showShare, useShareAvailable } from "../../../shared/system-share";
 import {
   activeExternalWait,
   externalWaitPhase,
@@ -93,6 +101,8 @@ export function NextTaskDetailPane(props: {
   const c = colors();
   const fonts = Fonts();
   const text = useText();
+  const canShare = useShareAvailable();
+  let shareBtnRef: ViewRef | undefined;
 
   const editingTitle = signal(false);
   const titleDraft = signal("");
@@ -284,6 +294,21 @@ export function NextTaskDetailPane(props: {
         const runTag = () => taskRunTag(item());
         const blockError = () => taskBlockReason(item(), detail());
         const watch = () => detail()?.watchDetail ?? activeExternalWait(item());
+        const taskSummary = () => extractTaskSummaryComment(activity(), item());
+        const pullGroups = () => {
+          const summaryId = taskSummary()?.id;
+          const otherComments = activity()
+            .filter((ev) => ev.kind === "comment" && ev.id !== summaryId)
+            .map((ev) => ev.body);
+          return extractTaskPulls({
+            detail: item(),
+            summary: taskSummary()?.body,
+            description: item().description,
+            comments: otherComments,
+          });
+        };
+        const deliverables = () => pullGroups().deliverables;
+        const primaryRepo = () => deliverables()[0]?.repo;
 
         return (
           <View
@@ -420,6 +445,42 @@ export function NextTaskDetailPane(props: {
                     >
                       Done
                     </NextText>
+                  </View>
+                </If>
+
+                <If when={canShare()}>
+                  <View
+                    ref={(node) => {
+                      shareBtnRef = node;
+                    }}
+                    testID="next-task-detail-share-btn"
+                    role="button"
+                    accessibilityLabel={uiText("shareTask")}
+                    onPress={() =>
+                      void showShare({
+                        ...buildTaskSharePayload({
+                          number: item().number,
+                          title: item().title,
+                          statusLabel: taskStatusLabel(item().status),
+                          summary: taskSummary()?.body,
+                          description: item().description,
+                          primaryPrUrl: deliverables()[0]?.url,
+                        }),
+                        anchor: shareBtnRef,
+                      }).catch(() => undefined)
+                    }
+                    hoverStyle={{ backgroundColor: c().selectedSoft }}
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      width: control.sm,
+                      height: control.sm,
+                      borderRadius: radius.md,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <KubaiIcon name="share" sm />
                   </View>
                 </If>
 
@@ -654,6 +715,110 @@ export function NextTaskDetailPane(props: {
                       </NextText>
                     </NextStatusBanner>
                   )}
+                </If>
+
+                {/* Deliverable PRs */}
+                <If when={deliverables().length > 0}>
+                  <View
+                    testID="next-task-pane-deliverables"
+                    style={{ gap: space[4] }}
+                  >
+                    <Each
+                      of={deliverables()}
+                      key={(pr) => `${pr.repo}#${pr.number}`}
+                    >
+                      {(pr) => {
+                        const shortRef = () =>
+                          formatPrShortRef(pr(), primaryRepo());
+                        let prShareRef: ViewRef | undefined;
+                        return (
+                          <View style={{ ...row, gap: space[4], minWidth: 0 }}>
+                            <View
+                              testID={`next-task-pane-pr-${pr().number}`}
+                              role="button"
+                              accessibilityLabel={
+                                pr().title
+                                  ? `${shortRef()} ${pr().title}`
+                                  : shortRef()
+                              }
+                              onPress={() =>
+                                void host.action(() => openUrl(pr().url))
+                              }
+                              hoverStyle={{ backgroundColor: c().selectedSoft }}
+                              focusVisibleStyle={focusRing(c(), "inset")}
+                              style={{
+                                ...row,
+                                flex: 1,
+                                minWidth: 0,
+                                gap: space[4],
+                                paddingVertical: space[4],
+                                paddingHorizontal: space[8],
+                                borderRadius: radius.md,
+                                ...nextElevation(c()).surfaceStyle,
+                                cursor: "pointer",
+                              }}
+                            >
+                              <KubaiIcon name="gitBranch" sm tone="mutedInk" />
+                              <NextText
+                                variant="caption"
+                                tone="ink"
+                                weight={weight.medium}
+                                mono
+                                tabular
+                                style={{ flexShrink: 0 }}
+                              >
+                                {shortRef()}
+                              </NextText>
+                              <If when={pr().title}>
+                                <NextText
+                                  variant="caption"
+                                  tone="muted"
+                                  lines={1}
+                                  style={{ flex: 1, minWidth: 0 }}
+                                >
+                                  {pr().title}
+                                </NextText>
+                              </If>
+                            </View>
+                            <If when={canShare()}>
+                              <View
+                                ref={(node) => {
+                                  prShareRef = node;
+                                }}
+                                testID={`next-task-pane-pr-share-${pr().number}`}
+                                role="button"
+                                accessibilityLabel={uiText("sharePullRequest", {
+                                  ref: shortRef(),
+                                })}
+                                onPress={() =>
+                                  void showShare({
+                                    title: pr().title
+                                      ? `${shortRef()} ${pr().title}`
+                                      : shortRef(),
+                                    url: pr().url,
+                                    anchor: prShareRef,
+                                  }).catch(() => undefined)
+                                }
+                                hoverStyle={{ backgroundColor: c().selected }}
+                                focusVisibleStyle={focusRing(c(), "inset")}
+                                style={{
+                                  width: control.sm,
+                                  height: control.sm,
+                                  borderRadius: radius.md,
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  flexShrink: 0,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <KubaiIcon name="share" sm tone="mutedInk" />
+                              </View>
+                            </If>
+                          </View>
+                        );
+                      }}
+                    </Each>
+                  </View>
                 </If>
 
                 {/* Description box (Markdown + inline edit) */}

@@ -4,7 +4,7 @@ import type {
   ProjectFileContent,
   ProjectFileEntry,
 } from "@eta/client-contracts";
-import type { ScrollRef } from "nsh";
+import type { ScrollRef, ViewRef } from "nsh";
 import type { TextViewLinkPressEvent } from "nsh/base";
 import type { ViewedPicture } from "../../shared/picture-viewer-state";
 import {
@@ -76,7 +76,7 @@ import {
 } from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
 import { NextEmptyState } from "./load-state";
-import { buildNextMarkdownStyles } from "./markdown";
+import { buildNextMarkdownStyles, useNextCodeBlockActions } from "./markdown";
 import { Modal, NextFullscreenOverlay } from "./modal";
 import { NextScroll } from "./scroll";
 import { SegControl } from "./seg-control";
@@ -711,6 +711,8 @@ function NextMarkdownPreview(props: {
   const fonts = Fonts();
   const face = textFaces();
   const refused = signal<string | undefined>(undefined);
+  let rootRef: ViewRef | undefined;
+  const codeActions = useNextCodeBlockActions(() => rootRef);
 
   const styles = computed(() =>
     buildNextMarkdownStyles(
@@ -746,6 +748,9 @@ function NextMarkdownPreview(props: {
     <View style={grow}>
       <NextScroll style={grow}>
         <View
+          ref={(node) => {
+            rootRef = node;
+          }}
           testID="next-file-markdown-preview"
           style={{
             ...el().surfaceStyle,
@@ -760,6 +765,9 @@ function NextMarkdownPreview(props: {
             links="report"
             onLinkPress={press}
             styles={styles()}
+            codeBlockActions={codeActions.actions()}
+            renderCodeBlockAction={codeActions.renderAction}
+            onCodeBlockAction={codeActions.onAction}
             renderImage={({ src, alt }) => {
               const image = resolvePreviewImageTarget(
                 props.path,
