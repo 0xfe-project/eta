@@ -1,6 +1,9 @@
 import type { JSX } from "nsh";
-import type { BackPriority } from "../../shared/back-handler";
-import { effect, View, windowSize } from "nsh";
+import type {
+  BackPriority,
+  BackProgressEvent,
+} from "../../shared/back-handler";
+import { cleanup, effect, View, windowSize } from "nsh";
 import { registerBackHandler } from "../../shared/back-handler";
 import { motion } from "../../shared/motion";
 import {
@@ -10,6 +13,8 @@ import {
   MIN_PUSH_TRAVEL_PX,
 } from "../../shared/push-transition";
 import { colors, fill, grow } from "../../shared/theme";
+
+const END_FALLBACK_MS = 32;
 
 export interface PushStackProps {
   /** Whether the pushed layer is currently open. */
@@ -30,6 +35,8 @@ export interface PushStackProps {
   exitDuration?: number;
   /** Optional Android/hardware back handler invoked when `open` is true. */
   onBack?: () => void;
+  /** Optional guard allowing the caller to temporarily disable back interception. */
+  backEnabled?: boolean;
   /** BackHandler priority tier (default `"detail"`). */
   backPriority?: BackPriority;
   /** Optional testID for the outer container. */
@@ -44,9 +51,10 @@ export interface PushStackProps {
 
 /**
  * Declarative two-layer push/pop navigation container.
- * Mounts both layers only while animating so idle views carry zero off-screen
- * layout or scroll cost, blocks pointer events on a leaving layer, and wires
- * `registerBackHandler` when `onBack` is supplied.
+ * Mounts both layers only while animating or scrubbing so idle views carry zero
+ * off-screen layout or scroll cost, blocks pointer events on a leaving or
+ * scrubbed layer, and wires `registerBackHandler` (including Android 14+
+ * predictive-back `onProgress` preview) when `onBack` is supplied.
  */
 export function PushStack(props: PushStackProps) {
   const c = colors();
@@ -62,10 +70,20 @@ export function PushStack(props: PushStackProps) {
     exitDuration: () => props.exitDuration ?? motion.pageOut,
   });
 
+  let endFallbackTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearEndFallback = () => {
+    if (endFallbackTimer !== undefined) {
+      clearTimeout(endFallbackTimer);
+      endFallbackTimer = undefined;
+    }
+  };
+  cleanup(clearEndFallback);
+
   let prevOpen = props.open;
   effect(() => {
     const isOpen = props.open;
     const isAnimated = props.animated !== false;
+    clearEndFallback();
     if (!isAnimated) {
       prevOpen = isOpen;
       tx.settle();
@@ -80,10 +98,29 @@ export function PushStack(props: PushStackProps) {
   if (props.onBack) {
     registerBackHandler({
       priority: props.backPriority ?? "detail",
-      enabled: () => props.open,
+      enabled: () => props.open && (props.backEnabled ?? true),
       onBack: () => {
+        clearEndFallback();
         props.onBack?.();
         return true;
+      },
+      onProgress: (event: BackProgressEvent) => {
+        clearEndFallback();
+        if (props.animated === false || !props.open) return;
+        if (event.phase === "start" || event.phase === "move") {
+          tx.scrub(event.progress, event.edge);
+        } else if (event.phase === "cancel") {
+          void tx.cancelScrub();
+        } else if (event.phase === "end") {
+          // Keep scrubbed frame alive across the 0ms gap until "press" triggers `onBack` -> `tx.leave()`.
+          // If `onBack` never closes `props.open`, recover cleanly after 2 frames.
+          endFallbackTimer = setTimeout(() => {
+            endFallbackTimer = undefined;
+            if (props.open && tx.scrubbing()) {
+              void tx.cancelScrub();
+            }
+          }, END_FALLBACK_MS);
+        }
       },
     });
   }
@@ -108,6 +145,7 @@ export function PushStack(props: PushStackProps) {
           style={{
             ...grow,
             minHeight: 0,
+            pointerEvents: props.open ? "none" : "auto",
             ...tx.underStyle(),
           }}
         >
@@ -132,7 +170,7 @@ export function PushStack(props: PushStackProps) {
           style={{
             ...fill,
             backgroundColor: c().canvas,
-            pointerEvents: tx.leaving() ? "none" : "auto",
+            pointerEvents: tx.leaving() || tx.scrubbing() ? "none" : "auto",
             ...tx.topStyle(),
           }}
         >

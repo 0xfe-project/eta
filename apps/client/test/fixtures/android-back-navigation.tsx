@@ -10,7 +10,9 @@ import {
   NextText,
 } from "../../src/next/ui";
 import {
+  dispatchBackProgress,
   exitAppOnBack,
+  isProgressListenerAttached,
   registerBackHandler,
 } from "../../src/shared/back-handler";
 import { palette, Palette } from "../../src/shared/theme";
@@ -47,15 +49,6 @@ function Fixture() {
   const settingsSectionOpen = signal(false);
   const taskDetailOpen = signal(false);
 
-  registerBackHandler({
-    priority: "drawer",
-    enabled: () => chainActive() && narrowSidebar(),
-    onBack: () => {
-      narrowSidebar.set(false);
-      lastEvent.set("closed-narrow-sidebar");
-      return true;
-    },
-  });
   registerBackHandler({
     priority: "detail",
     enabled: () => chainActive() && taskDetailOpen(),
@@ -126,6 +119,37 @@ function Fixture() {
   const onboardStep = signal(2);
   const onboardWorking = signal(false);
 
+  // Scenario 8: Predictive Back scrub / cancel / end helpers
+  const runScrubCancel = () => {
+    dispatchBackProgress({ phase: "start", progress: 0.1, edge: "left" });
+    dispatchBackProgress({ phase: "move", progress: 0.6, edge: "left" });
+    dispatchBackProgress({ phase: "cancel", progress: 0.6, edge: "left" });
+  };
+  const runScrubHold = () => {
+    dispatchBackProgress({ phase: "start", progress: 0.1, edge: "left" });
+    dispatchBackProgress({ phase: "move", progress: 0.7, edge: "left" });
+  };
+  const runScrubEnd = () => {
+    dispatchBackProgress({ phase: "start", progress: 0.1, edge: "left" });
+    dispatchBackProgress({ phase: "move", progress: 0.85, edge: "left" });
+    dispatchBackProgress({ phase: "end", progress: 0.85, edge: "left" });
+  };
+  const drawerProgressCount = signal(0);
+  const lastDrawerPhase = signal("none");
+  registerBackHandler({
+    priority: "drawer",
+    enabled: () => chainActive() && narrowSidebar(),
+    onBack: () => {
+      narrowSidebar.set(false);
+      lastEvent.set("closed-narrow-sidebar");
+      return true;
+    },
+    onProgress: (ev) => {
+      drawerProgressCount.update((n) => n + 1);
+      lastDrawerPhase.set(`${ev.phase}:${ev.progress.toFixed(1)}`);
+    },
+  });
+
   const btn = (id: string, label: string, onPress: () => void) => (
     <View
       testID={id}
@@ -147,6 +171,12 @@ function Fixture() {
         >
           <NextText variant="caption">{`event:${lastEvent()}`}</NextText>
           <NextText variant="caption">{`exits:${exitCount()}`}</NextText>
+          <NextText variant="caption">
+            {`progressAttached:${isProgressListenerAttached()}`}
+          </NextText>
+          <NextText variant="caption">
+            {`drawerProg:${drawerProgressCount()}|${lastDrawerPhase()}`}
+          </NextText>
           <NextText variant="caption">
             {`page:${page()}|chat:${phoneChatOpen()}|task:${taskDetailOpen()}|sec:${settingsSectionOpen()}|sb:${narrowSidebar()}|rs:${rightSheetOpen()}|rt:${rightSheetDockedTask()}`}
           </NextText>
@@ -203,6 +233,15 @@ function Fixture() {
           {btn("open-legacy-menu", "Open Legacy Menu", () => {
             legacyMenuOpen.set(true);
           })}
+          {btn("pb-scrub-hold", "PB Scrub Hold", runScrubHold)}
+          {btn("open-drawer-only", "Open Drawer Only", () => {
+            chainActive.set(true);
+            narrowSidebar.set(true);
+            rightSheetOpen.set(false);
+            rightSheetDockedTask.set("");
+            phoneChatOpen.set(false);
+            page.set("chat");
+          })}
 
           <MenuFrame
             open={legacyMenuOpen()}
@@ -234,6 +273,8 @@ function Fixture() {
                 {btn("toggle-modal-busy", "Unlock Modal", () => {
                   nextModalBusy.set(false);
                 })}
+                {btn("modal-pb-cancel", "Modal PB Cancel", runScrubCancel)}
+                {btn("modal-pb-end", "Modal PB End", runScrubEnd)}
                 <NextPopover
                   open={nextPopoverOpen()}
                   onOpenChange={nextPopoverOpen.set}
@@ -286,6 +327,8 @@ function Fixture() {
                   {btn("sheet-unlock", "Unlock Sheet", () =>
                     nextSheetBusy.set(false),
                   )}
+                  {btn("sheet-pb-cancel", "Sheet PB Cancel", runScrubCancel)}
+                  {btn("sheet-pb-end", "Sheet PB End", runScrubEnd)}
                 </View>
               )}
             </NextBottomSheet>
@@ -301,6 +344,8 @@ function Fixture() {
                 {btn("fs-allow-dismiss", "Allow Dismiss", () =>
                   fsDismissible.set(true),
                 )}
+                {btn("fs-pb-cancel", "FS PB Cancel", runScrubCancel)}
+                {btn("fs-pb-end", "FS PB End", runScrubEnd)}
               </View>
             </NextFullscreenOverlay>
           </If>
