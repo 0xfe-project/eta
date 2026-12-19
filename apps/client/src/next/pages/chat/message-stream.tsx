@@ -2150,6 +2150,10 @@ export function NextMessageStream(props: {
       id: m.agentId,
       name: host.agent(m.agentId)?.name ?? m.agentId,
     }));
+    const captain = host.captain();
+    if (captain && !named.some((m) => m.id === captain.id)) {
+      named.push({ id: captain.id, name: captain.name });
+    }
     return named.map((m) => ({
       id: m.id,
       label: mentionLabel(m, named),

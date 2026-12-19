@@ -3,6 +3,10 @@ import type {
   MemberView,
   MessageView,
 } from "@eta/client-contracts";
+import {
+  composerTarget,
+  mentionedMembers,
+} from "@eta/client-contracts/composer-target";
 import { expect, test } from "nsh/test";
 import {
   applyCompletionItem,
@@ -281,4 +285,167 @@ test("shownMessageIds includes absorbed mergedIds so deliveries settles coalesce
     shown,
   });
   expect(pending.map((entry) => entry.message.id)).toEqual(["m4"]);
+});
+
+test("composerTarget and mentionedMembers resolve non-member @Captain without pulling Captain into @everyone or steward routing", () => {
+  const members = [
+    { id: "neon", name: "Neon" },
+    { id: "gold", name: "Gold" },
+  ];
+  const captain = { id: "captain", name: "Captain" };
+
+  // Explicit @Captain / @captain resolves to Captain even when Captain is not in members.
+  expect(
+    composerTarget({
+      text: "@Captain please review",
+      members,
+      extra: [captain],
+      steward: members[0],
+      sticky: undefined,
+    }),
+  ).toEqual({
+    kind: "members",
+    ids: ["captain"],
+    mentions: ["captain"],
+    sticky: ["captain"],
+  });
+  expect(
+    composerTarget({
+      text: "check with @captain",
+      members,
+      extra: [captain],
+      steward: members[0],
+      sticky: undefined,
+    }),
+  ).toEqual({
+    kind: "members",
+    ids: ["captain"],
+    mentions: ["captain"],
+    sticky: ["captain"],
+  });
+
+  // Written order preserved when mixing members and extra Captain.
+  expect(mentionedMembers("@Neon and @Captain", members, [captain])).toEqual([
+    "neon",
+    "captain",
+  ]);
+
+  // Plain text without @Captain keeps steward routing.
+  expect(
+    composerTarget({
+      text: "hello team",
+      members,
+      extra: [captain],
+      steward: members[0],
+      sticky: undefined,
+    }),
+  ).toEqual({
+    kind: "steward",
+    ids: ["neon"],
+    mentions: [],
+    sticky: undefined,
+  });
+
+  // @everyone / @所有人 and sticky "everyone" exclude non-member Captain.
+  expect(
+    composerTarget({
+      text: "@everyone standup",
+      members,
+      extra: [captain],
+      steward: members[0],
+      sticky: undefined,
+    }),
+  ).toEqual({
+    kind: "everyone",
+    ids: ["neon", "gold"],
+    mentions: ["neon", "gold"],
+    sticky: "everyone",
+  });
+  expect(
+    composerTarget({
+      text: "@所有人 同步进度",
+      members,
+      extra: [captain],
+      steward: members[0],
+      sticky: undefined,
+    }),
+  ).toEqual({
+    kind: "everyone",
+    ids: ["neon", "gold"],
+    mentions: ["neon", "gold"],
+    sticky: "everyone",
+  });
+  expect(
+    composerTarget({
+      text: "follow up",
+      members,
+      extra: [captain],
+      steward: members[0],
+      sticky: "everyone",
+    }),
+  ).toEqual({
+    kind: "everyone",
+    ids: ["neon", "gold"],
+    mentions: ["neon", "gold"],
+    sticky: "everyone",
+  });
+
+  // Combining @everyone and explicit @Captain includes both members and Captain.
+  expect(
+    composerTarget({
+      text: "@everyone and @Captain",
+      members,
+      extra: [captain],
+      steward: members[0],
+      sticky: undefined,
+    }),
+  ).toEqual({
+    kind: "everyone",
+    ids: ["neon", "gold", "captain"],
+    mentions: ["neon", "gold", "captain"],
+    sticky: "everyone",
+  });
+
+  // Deduplicates when Captain is already a member.
+  expect(
+    mentionedMembers("@Captain check", [...members, captain], [captain]),
+  ).toEqual(["captain"]);
+  expect(
+    composerTarget({
+      text: "@everyone check",
+      members: [...members, captain],
+      extra: [captain],
+      steward: members[0],
+      sticky: undefined,
+    }),
+  ).toEqual({
+    kind: "everyone",
+    ids: ["neon", "gold", "captain"],
+    mentions: ["neon", "gold", "captain"],
+    sticky: "everyone",
+  });
+
+  // waitsForOf does not hold an explicit @Captain message behind a busy steward.
+  const busyMembers: MemberView[] = [
+    { agentId: "neon", sessionId: "s1", status: "working", lastSeq: 1 },
+    { agentId: "gold", sessionId: "s2", status: "idle", lastSeq: 1 },
+  ];
+  expect(
+    waitsForOf({
+      kind: "group",
+      members: busyMembers,
+      steward: "neon",
+      mentions: ["captain"],
+      captainId: "captain",
+    }),
+  ).toEqual([]);
+  expect(
+    waitsForOf({
+      kind: "group",
+      members: busyMembers,
+      steward: "neon",
+      mentions: [],
+      captainId: "captain",
+    }),
+  ).toEqual(["neon"]);
 });

@@ -776,6 +776,31 @@ export class Engine {
     let message!: MessageView;
     let nobody = false;
     this.#db.transaction(() => {
+      if (
+        conversation.kind === "group" &&
+        (input.author ?? "user") !== "captain"
+      ) {
+        const captain = this.#agents.captain();
+        if (captain !== undefined) {
+          const participants = this.#conversations.participants(
+            conversation.id,
+          );
+          mentions = mentions.map((entry) => {
+            if (entry === captain.id) return captain.id;
+            if (participants.some((p) => p.agentId === entry)) return entry;
+            const trimmed = entry.trim().replace(/^@/, "");
+            return trimmed.toLowerCase() === captain.name.toLowerCase()
+              ? captain.id
+              : entry;
+          });
+          if (
+            mentions.includes(captain.id) &&
+            !participants.some((p) => p.agentId === captain.id)
+          ) {
+            this.#conversations.addParticipant(conversation.id, captain.id);
+          }
+        }
+      }
       const routing = this.#policies.of(conversation.kind).route({
         members: this.#conversations
           .participants(conversation.id)
@@ -1101,6 +1126,7 @@ export class Engine {
         text: "You can only mention other members while you are answering a message.",
       };
     }
+    const conversation = this.#conversations.get(input.conversationId);
     const members = this.#conversations
       .participants(input.conversationId)
       .flatMap((participant) => {
@@ -1109,9 +1135,27 @@ export class Engine {
           ? []
           : [{ id: agent.id, name: agent.name, systemRole: agent.systemRole }];
       });
-    const { ids, unknown } = resolveNamed(input.names, members, input.agentId);
+    const captain =
+      conversation?.kind === "group" ? this.#agents.captain() : undefined;
+    const mentionable =
+      captain !== undefined &&
+      !members.some((member) => member.id === captain.id)
+        ? [
+            ...members,
+            {
+              id: captain.id,
+              name: captain.name,
+              systemRole: captain.systemRole,
+            },
+          ]
+        : members;
+    const { ids, unknown } = resolveNamed(
+      input.names,
+      mentionable,
+      input.agentId,
+    );
     if (ids.length === 0) {
-      const others = members
+      const others = mentionable
         .filter((member) => member.id !== input.agentId)
         .map((member) => member.name);
       return {
@@ -1139,6 +1183,15 @@ export class Engine {
         this.#timeline.countMentions(input.conversationId, root),
       );
       if (verdict === "capped") return;
+      if (
+        captain !== undefined &&
+        ids.includes(captain.id) &&
+        !this.#conversations
+          .participants(input.conversationId)
+          .some((participant) => participant.agentId === captain.id)
+      ) {
+        this.#conversations.addParticipant(input.conversationId, captain.id);
+      }
       for (const id of ids)
         woken.push(
           this.#timeline.queueReply(input.conversationId, id, message),
@@ -1155,7 +1208,7 @@ export class Engine {
       this.#schedule(input.conversationId, reply.agentId!, reply.id);
     this.#changed([input.conversationId]);
 
-    const names = ids.map((id) => nameIn(members, id)).join(", ");
+    const names = ids.map((id) => nameIn(mentionable, id)).join(", ");
     if (verdict === "capped") {
       return {
         ok: true,
