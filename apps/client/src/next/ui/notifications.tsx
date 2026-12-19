@@ -560,7 +560,7 @@ function NextHostErrorAlert(props: {
         cursor: "pointer",
       }}
     >
-      <KubaiIcon name={errorDetailsOpen() ? "down" : "right"} sm />
+      <KubaiIcon name="down" sm rotateDeg={errorDetailsOpen() ? 0 : -90} />
       <NextText variant="caption" tone="mutedInk" weight={weight.medium}>
         {errorDetailsOpen() ? uiText("hideDetails") : uiText("showDetails")}
       </NextText>

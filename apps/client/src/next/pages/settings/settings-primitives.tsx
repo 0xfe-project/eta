@@ -383,6 +383,13 @@ export function SetToggle(props: {
                 : 0,
             },
           ],
+          ...(reduceMotion()
+            ? {}
+            : {
+                transitionProperty: "transform",
+                transitionDuration: 150,
+                transitionTimingFunction: "cubic-bezier(0.32, 0.72, 0, 1)",
+              }),
         }}
       />
     </View>

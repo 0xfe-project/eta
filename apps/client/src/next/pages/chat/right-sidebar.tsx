@@ -33,6 +33,7 @@ import { PaneHandle } from "../../../app/split-pane";
 import { navigationFill } from "../../../desktop/material";
 import { useText } from "../../../i18n";
 import { registerBackHandler } from "../../../shared/back-handler";
+import { menuEnter } from "../../../shared/motion";
 import {
   isDefaultRightTabOrder,
   moveRightTab,
@@ -742,54 +743,58 @@ export function NextRightSidebar(props: {
 
       {/* Web context menu fallback */}
       <If when={webMenu()}>
-        {(menu) => (
-          <Overlay
-            anchor={menu().at}
-            placement="bottom"
-            align="start"
-            offset={space[2]}
-            onPressOutside={() => webMenu.set(null)}
-            onCancel={() => webMenu.set(null)}
-          >
-            <View
-              testID="next-rtab-context-menu"
-              style={{
-                padding: space[4],
-                borderRadius: radius.md,
-                ...el().popoverStyle,
-              }}
+        {(menu) => {
+          const enter = menuEnter("top left");
+          return (
+            <Overlay
+              anchor={menu().at}
+              placement="bottom"
+              align="start"
+              offset={space[2]}
+              onPressOutside={() => webMenu.set(null)}
+              onCancel={() => webMenu.set(null)}
             >
               <View
-                role="menuitem"
-                disabled={menu().disabled}
-                onPress={() => {
-                  if (menu().disabled) return;
-                  webMenu.set(null);
-                  resetRightTabOrder();
-                }}
-                hoverStyle={
-                  menu().disabled
-                    ? undefined
-                    : { backgroundColor: el().cardHover }
-                }
+                testID="next-rtab-context-menu"
                 style={{
-                  paddingVertical: space[4],
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.sm,
-                  opacity: menu().disabled ? opacity.disabled : undefined,
-                  cursor: menu().disabled ? "default" : "pointer",
+                  padding: space[4],
+                  borderRadius: radius.md,
+                  ...el().popoverStyle,
+                  ...enter(),
                 }}
               >
-                <NextText
-                  variant="small"
-                  tone={menu().disabled ? "muted" : "ink"}
+                <View
+                  role="menuitem"
+                  disabled={menu().disabled}
+                  onPress={() => {
+                    if (menu().disabled) return;
+                    webMenu.set(null);
+                    resetRightTabOrder();
+                  }}
+                  hoverStyle={
+                    menu().disabled
+                      ? undefined
+                      : { backgroundColor: el().cardHover }
+                  }
+                  style={{
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.sm,
+                    opacity: menu().disabled ? opacity.disabled : undefined,
+                    cursor: menu().disabled ? "default" : "pointer",
+                  }}
                 >
-                  {text("nextResetDefaultOrder")}
-                </NextText>
+                  <NextText
+                    variant="small"
+                    tone={menu().disabled ? "muted" : "ink"}
+                  >
+                    {text("nextResetDefaultOrder")}
+                  </NextText>
+                </View>
               </View>
-            </View>
-          </Overlay>
-        )}
+            </Overlay>
+          );
+        }}
       </If>
     </View>
   );

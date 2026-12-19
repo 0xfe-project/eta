@@ -1,5 +1,5 @@
 import type { JSX, ViewRef, ViewStyle } from "nsh";
-import { View } from "nsh";
+import { reduceMotion, View } from "nsh";
 import { row } from "../components/theme";
 import { icon, space } from "../components/tokens";
 import {
@@ -56,11 +56,24 @@ export const Disclosure = definePrimitive({
           focusVisibleStyle={press.focusVisibleStyle()}
           style={{ ...row, gap: space[4], cursor: "pointer", ...props.style }}
         >
-          <Icon
-            name={state.open() ? "down" : "right"}
-            size={icon.sm}
-            tone={state.open() ? "muted" : "faint"}
-          />
+          <View
+            style={{
+              transform: [{ rotate: state.open() ? "90deg" : "0deg" }],
+              ...(reduceMotion()
+                ? {}
+                : {
+                    transitionProperty: "transform",
+                    transitionDuration: 140,
+                    transitionTimingFunction: "cubic-bezier(0.23, 1, 0.32, 1)",
+                  }),
+            }}
+          >
+            <Icon
+              name="right"
+              size={icon.sm}
+              tone={state.open() ? "muted" : "faint"}
+            />
+          </View>
           <If
             when={props.children}
             else={

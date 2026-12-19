@@ -117,6 +117,19 @@ export function menuMotion(
   };
 }
 
+export function menuEnter(
+  origin: ViewStyle["transformOrigin"] = "top left",
+): () => ViewStyle {
+  if (reduceMotion()) return () => ({});
+  const enter = passing();
+  void enter.play({
+    keyframes: { opacity: [0, 1], scale: [motion.menuScale, 1] },
+    duration: motion.menuIn,
+    easing: motion.close,
+  });
+  return () => ({ transformOrigin: origin, ...enter.style() });
+}
+
 function curve(points: Easing) {
   return `cubic-bezier(${(points as number[]).join(", ")})` as const;
 }

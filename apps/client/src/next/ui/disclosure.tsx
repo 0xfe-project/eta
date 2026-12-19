@@ -100,9 +100,10 @@ export function NextDisclosure(props: NextDisclosureProps) {
               </If>
             </View>
             <KubaiIcon
-              name={state().open ? "down" : "right"}
+              name="down"
               size={icon.sm}
               tone="muted"
+              rotateDeg={state().open ? 0 : -90}
             />
           </>
         )}

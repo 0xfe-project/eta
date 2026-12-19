@@ -36,6 +36,7 @@ import { registerBackHandler } from "../../shared/back-handler";
 import { resolveAgentAvatarSeed } from "../../shared/etavatar";
 import { buildInboxItems } from "../../shared/inbox-items";
 import { messageTime } from "../../shared/message-time";
+import { menuEnter } from "../../shared/motion";
 import {
   isDefaultSidebarNavLayout,
   moveSidebarNavItem,
@@ -1534,93 +1535,97 @@ export function NextSidebar(props: SidebarProps) {
 
       {/* Web context menu fallback */}
       <If when={webMenu()}>
-        {(menu) => (
-          <Overlay
-            anchor={menu().at}
-            placement="bottom"
-            align="start"
-            offset={space[2]}
-            onPressOutside={() => webMenu.set(null)}
-            onCancel={() => webMenu.set(null)}
-          >
-            <View
-              testID={menu().testID}
-              style={{
-                padding: space[4],
-                borderRadius: radius.md,
-                gap: space[2],
-                ...el().popoverStyle,
-              }}
+        {(menu) => {
+          const enter = menuEnter("top left");
+          return (
+            <Overlay
+              anchor={menu().at}
+              placement="bottom"
+              align="start"
+              offset={space[2]}
+              onPressOutside={() => webMenu.set(null)}
+              onCancel={() => webMenu.set(null)}
             >
-              <Each of={menu().items}>
-                {(entry) => {
-                  const item = entry();
-                  if ("type" in item) {
+              <View
+                testID={menu().testID}
+                style={{
+                  padding: space[4],
+                  borderRadius: radius.md,
+                  gap: space[2],
+                  ...el().popoverStyle,
+                  ...enter(),
+                }}
+              >
+                <Each of={menu().items}>
+                  {(entry) => {
+                    const item = entry();
+                    if ("type" in item) {
+                      return (
+                        <View
+                          style={{
+                            height: border.hair,
+                            backgroundColor: el().surfaceBorder,
+                            marginVertical: space[2],
+                          }}
+                        />
+                      );
+                    }
                     return (
                       <View
-                        style={{
-                          height: border.hair,
-                          backgroundColor: el().surfaceBorder,
-                          marginVertical: space[2],
+                        role="menuitem"
+                        disabled={item.disabled}
+                        onPress={() => {
+                          if (item.disabled) return;
+                          webMenu.set(null);
+                          item.onSelect();
                         }}
-                      />
+                        hoverStyle={
+                          item.disabled
+                            ? undefined
+                            : { backgroundColor: el().cardHover }
+                        }
+                        style={{
+                          paddingVertical: space[4],
+                          paddingHorizontal: space[8],
+                          borderRadius: radius.sm,
+                          opacity: item.disabled ? opacity.disabled : undefined,
+                          cursor: item.disabled ? "default" : "pointer",
+                        }}
+                      >
+                        <NextText
+                          variant="small"
+                          tone={
+                            item.disabled
+                              ? "muted"
+                              : item.tone === "red"
+                                ? "red"
+                                : "ink"
+                          }
+                        >
+                          {item.label}
+                        </NextText>
+                      </View>
                     );
-                  }
-                  return (
-                    <View
-                      role="menuitem"
-                      disabled={item.disabled}
-                      onPress={() => {
-                        if (item.disabled) return;
-                        webMenu.set(null);
-                        item.onSelect();
-                      }}
-                      hoverStyle={
-                        item.disabled
-                          ? undefined
-                          : { backgroundColor: el().cardHover }
-                      }
+                  }}
+                </Each>
+                <If when={menu().note}>
+                  {(note) => (
+                    <NextText
+                      variant="caption"
+                      tone="muted"
                       style={{
                         paddingVertical: space[4],
                         paddingHorizontal: space[8],
-                        borderRadius: radius.sm,
-                        opacity: item.disabled ? opacity.disabled : undefined,
-                        cursor: item.disabled ? "default" : "pointer",
                       }}
                     >
-                      <NextText
-                        variant="small"
-                        tone={
-                          item.disabled
-                            ? "muted"
-                            : item.tone === "red"
-                              ? "red"
-                              : "ink"
-                        }
-                      >
-                        {item.label}
-                      </NextText>
-                    </View>
-                  );
-                }}
-              </Each>
-              <If when={menu().note}>
-                {(note) => (
-                  <NextText
-                    variant="caption"
-                    tone="muted"
-                    style={{
-                      paddingVertical: space[4],
-                      paddingHorizontal: space[8],
-                    }}
-                  >
-                    {note()}
-                  </NextText>
-                )}
-              </If>
-            </View>
-          </Overlay>
-        )}
+                      {note()}
+                    </NextText>
+                  )}
+                </If>
+              </View>
+            </Overlay>
+          );
+        }}
       </If>
 
       <If when={renamingGroup()}>

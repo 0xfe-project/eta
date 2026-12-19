@@ -23,6 +23,7 @@ import { problemText } from "../../../services/problem-text";
 import { registerBackHandler } from "../../../shared/back-handler";
 import { onThisMachine } from "../../../shared/diagnostics-format";
 import { parentDirectory } from "../../../shared/file-format";
+import { menuEnter } from "../../../shared/motion";
 import {
   colors,
   focusRing,
@@ -622,65 +623,69 @@ export function NextFilesTab(props: {
             </If>
 
             <If when={webMenu()}>
-              {(menu) => (
-                <Overlay
-                  anchor={menu().at}
-                  placement="bottom"
-                  align="start"
-                  offset={space[2]}
-                  onPressOutside={() => webMenu.set(undefined)}
-                  onCancel={() => webMenu.set(undefined)}
-                >
-                  <View
-                    testID="next-file-context-menu"
-                    style={{
-                      padding: space[4],
-                      borderRadius: radius.md,
-                      gap: space[2],
-                      ...el().popoverStyle,
-                    }}
+              {(menu) => {
+                const enter = menuEnter("top left");
+                return (
+                  <Overlay
+                    anchor={menu().at}
+                    placement="bottom"
+                    align="start"
+                    offset={space[2]}
+                    onPressOutside={() => webMenu.set(undefined)}
+                    onCancel={() => webMenu.set(undefined)}
                   >
-                    <Each of={menu().items}>
-                      {(entry) => {
-                        const item = entry();
-                        return (
-                          <View
-                            testID={`next-file-menu-${item.id}`}
-                            role="menuitem"
-                            disabled={item.disabled}
-                            onPress={() => {
-                              if (item.disabled) return;
-                              webMenu.set(undefined);
-                              item.onSelect();
-                            }}
-                            hoverStyle={
-                              item.disabled
-                                ? undefined
-                                : { backgroundColor: el().cardHover }
-                            }
-                            style={{
-                              paddingVertical: space[4],
-                              paddingHorizontal: space[8],
-                              borderRadius: radius.sm,
-                              opacity: item.disabled
-                                ? opacity.disabled
-                                : undefined,
-                              cursor: item.disabled ? "default" : "pointer",
-                            }}
-                          >
-                            <NextText
-                              variant="small"
-                              tone={item.disabled ? "muted" : "ink"}
-                            >
-                              {item.label}
-                            </NextText>
-                          </View>
-                        );
+                    <View
+                      testID="next-file-context-menu"
+                      style={{
+                        padding: space[4],
+                        borderRadius: radius.md,
+                        gap: space[2],
+                        ...el().popoverStyle,
+                        ...enter(),
                       }}
-                    </Each>
-                  </View>
-                </Overlay>
-              )}
+                    >
+                      <Each of={menu().items}>
+                        {(entry) => {
+                          const item = entry();
+                          return (
+                            <View
+                              testID={`next-file-menu-${item.id}`}
+                              role="menuitem"
+                              disabled={item.disabled}
+                              onPress={() => {
+                                if (item.disabled) return;
+                                webMenu.set(undefined);
+                                item.onSelect();
+                              }}
+                              hoverStyle={
+                                item.disabled
+                                  ? undefined
+                                  : { backgroundColor: el().cardHover }
+                              }
+                              style={{
+                                paddingVertical: space[4],
+                                paddingHorizontal: space[8],
+                                borderRadius: radius.sm,
+                                opacity: item.disabled
+                                  ? opacity.disabled
+                                  : undefined,
+                                cursor: item.disabled ? "default" : "pointer",
+                              }}
+                            >
+                              <NextText
+                                variant="small"
+                                tone={item.disabled ? "muted" : "ink"}
+                              >
+                                {item.label}
+                              </NextText>
+                            </View>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  </Overlay>
+                );
+              }}
             </If>
           </>
         )}

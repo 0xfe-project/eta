@@ -14,6 +14,7 @@ import {
   effect,
   Image,
   keymap,
+  reduceMotion,
   Scroll,
   signal,
   untracked,
@@ -40,6 +41,7 @@ import {
   resolvePreviewImageTarget,
   resolvePreviewLinkAction,
 } from "../../shared/file-preview-helpers";
+import { motion, passing } from "../../shared/motion";
 import {
   fitPictureBox,
   getKnownPictureSize,
@@ -196,6 +198,15 @@ function NextLightboxOverlay(props: {
     onDismiss: () => props.onIndex(undefined),
   });
 
+  const enterBackdrop = passing();
+  if (!reduceMotion()) {
+    void enterBackdrop.play({
+      keyframes: { opacity: [0, 1] },
+      duration: motion.dialogIn.window,
+      easing: motion.open,
+    });
+  }
+
   const unbindKeys = keymap.bind(
     { left: () => step(-1), right: () => step(1) },
     { when: "always", overFocused: true },
@@ -226,6 +237,7 @@ function NextLightboxOverlay(props: {
           gap: space[12],
           // design-value: dark glass lightbox backdrop for crisp contrast in both light and dark themes
           backgroundColor: "rgba(10, 10, 12, 0.92)",
+          ...enterBackdrop.style(),
           ...gesture.backdropStyle,
         }}
       >
