@@ -19,10 +19,10 @@ export interface ComposerTarget {
   sticky: StickyTarget | undefined;
 }
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const written = (text: string, label: string) =>
+const written = (text: string, label: string, ignoreCase = false) =>
   new RegExp(
     `(?:^|[\\s，。！？、,:;!?])@${escaped(label)}(?=\\s|[，。！？、,:;!?]|$)`,
-    "u",
+    ignoreCase ? "iu" : "u",
   ).exec(text);
 // Both aliases remain valid in saved drafts after switching language.
 const everyoneMention = (text: string) =>
@@ -38,13 +38,30 @@ export function mentionLabel(member: Member, members: readonly Member[]) {
 }
 
 /** Resolve explicit mentions in their written order; a bare message has no targets. */
-export function mentionedMembers(text: string, members: readonly Member[]) {
+export function mentionedMembers(
+  text: string,
+  members: readonly Member[],
+  extra: readonly Member[] = [],
+) {
   const everyone = everyoneMention(text);
-  const ordered = members.flatMap((p) => {
-    const named = written(text, mentionLabel(p, members));
+  const memberIds = new Set(members.map((member) => member.id));
+  const extraIds = new Set(extra.map((member) => member.id));
+  const extraOnly = extra.filter(
+    (candidate, index) =>
+      !memberIds.has(candidate.id) &&
+      extra.findIndex((other) => other.id === candidate.id) === index,
+  );
+  const candidates =
+    extraOnly.length > 0 ? [...members, ...extraOnly] : members;
+  const ordered = candidates.flatMap((p) => {
+    const named = written(
+      text,
+      mentionLabel(p, candidates),
+      extraIds.has(p.id),
+    );
     const index = Math.min(
       named?.index ?? Infinity,
-      everyone?.index ?? Infinity,
+      memberIds.has(p.id) ? (everyone?.index ?? Infinity) : Infinity,
     );
     return Number.isFinite(index) ? [{ id: p.id, index }] : [];
   });
@@ -58,11 +75,13 @@ export function mentionedMembers(text: string, members: readonly Member[]) {
 export function composerTarget({
   text,
   members,
+  extra = [],
   steward,
   sticky,
 }: {
   text: string;
   members: readonly Member[];
+  extra?: readonly Member[] | undefined;
   steward: Member | undefined;
   sticky: StickyTarget | undefined;
 }): ComposerTarget {
@@ -71,7 +90,7 @@ export function composerTarget({
       ? { kind: "none", ids: [], mentions: [], sticky: undefined }
       : { kind: "steward", ids: [steward.id], mentions: [], sticky: undefined };
   const all = members.map((member) => member.id);
-  const named = mentionedMembers(text, members);
+  const named = mentionedMembers(text, members, extra);
   if (everyoneMention(text) !== undefined && named.length > 0)
     return {
       kind: "everyone",

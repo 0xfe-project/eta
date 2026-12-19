@@ -5,7 +5,7 @@
 ## Sub-features
 
 - `rich-editor`: `EtaEditor` Markdown lists, code fences, paste blocks, and quote selection from stream text.
-- `recipients-mentions`: sticky recipient bar plus `@` member/agent and `#` file/context mentions.
+- `recipients-mentions`: sticky recipient bar plus `@` member/agent (always including `@Captain` in groups with lazy join on send, without adding Captain to sticky pills beforehand) and `#` file/context mentions.
 - `attachments`: `+` file/image picker and clipboard image paste (`MAX_ATTACHMENTS`).
 - `held-outbox`: `NextHeldMessages` live queued-messages card and failed-outbox retry/discard controls.
 - `blocked-and-drafts`: archived/empty blocked banner (`next-composer-blocked`) and per-conversation `Storage` drafts (`eta.composer.v2.*`).

@@ -413,6 +413,7 @@ export function NextChatPage(props: {
                   members: memberViews,
                   steward,
                   mentions: item.mentions,
+                  captainId: host.captain()?.id,
                 }),
               },
         ),
