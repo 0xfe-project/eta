@@ -105,7 +105,10 @@ export function LegacySuggestionList(props: EditorSuggestionListProps) {
                   lines={1}
                   tone={props.selected() === i() ? "canvas" : "ink"}
                   style={{
-                    flexShrink: entry().kind === "skill" ? 0 : 1,
+                    flexShrink:
+                      entry().kind === "task" || entry().kind === "skill"
+                        ? 0
+                        : 1,
                     minWidth: 0,
                   }}
                 >
