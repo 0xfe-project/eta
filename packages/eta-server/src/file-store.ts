@@ -174,8 +174,24 @@ export class FileSessionStore implements SessionStore {
    */
   private async writeMeta(directory: string, meta: SessionMeta): Promise<void> {
     const temporary = join(directory, `${META_FILE}.tmp`);
+    const target = join(directory, META_FILE);
     await writeFile(temporary, `${JSON.stringify(meta, null, "\t")}\n`, "utf8");
-    await rename(temporary, join(directory, META_FILE));
+    // On Windows (NTFS), rename over a file held briefly open by a concurrent reader
+    // fails with EPERM/EACCES/EBUSY. Retry briefly before giving up.
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await rename(temporary, target);
+        return;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (
+          attempt >= 5 ||
+          (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")
+        )
+          throw error;
+        await new Promise((resolve) => setTimeout(resolve, 10 * 2 ** attempt));
+      }
+    }
   }
 
   /** A journal for one session's directory, replayed and ready to write. */

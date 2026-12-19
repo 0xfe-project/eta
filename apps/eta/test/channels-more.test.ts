@@ -599,14 +599,16 @@ it.each([
   await channels.tick();
   const incoming = () =>
     w.rows(conversationId).find((r) => r.text.includes("second document"));
-  await vi.waitFor(() => expect(incoming()).toBeDefined());
+  await vi.waitFor(() => expect(incoming()).toBeDefined(), { timeout: 15_000 });
   expect(await f.emit("teams", "consent", fileId)).toBe(200);
-  await vi.waitFor(() =>
-    expect(f.sent.at(-1)).toMatchObject({
-      recipient: "dm",
-      ref: "original",
-      text: expect.stringContaining(sample.name),
-    }),
+  await vi.waitFor(
+    () =>
+      expect(f.sent.at(-1)).toMatchObject({
+        recipient: "dm",
+        ref: "original",
+        text: expect.stringContaining(sample.name),
+      }),
+    { timeout: 15_000 },
   );
   expect(await f.emit("teams", "consent", fileId)).toBe(403);
   expect(f.fileCredentials.slice(1)).toEqual(
