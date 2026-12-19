@@ -11,6 +11,7 @@ import type { JSX, ViewStyle } from "nsh";
 import type { ChatWidth } from "../../../shared/appearance-types";
 import type { ChatFocusTarget } from "../../../shared/chat-decisions";
 import type { HistoryWindow } from "../../../shared/history-window";
+import type { SheetDetent } from "../../ui";
 import type { NextRightTab } from "./right-sidebar";
 import {
   cleanup,
@@ -77,6 +78,7 @@ import {
   row,
 } from "../../../shared/theme";
 import {
+  border,
   control,
   icon,
   layer,
@@ -136,6 +138,7 @@ export function NextChatPage(props: {
   const text = useText();
   const el = () => nextElevation(c());
   const narrowRightDrawerOpen = signal(false);
+  const rightSheetDetent = signal<SheetDetent>("medium");
   const responsive = () =>
     resolveNextResponsiveLayout({
       width: windowSize().width,
@@ -1098,6 +1101,98 @@ export function NextChatPage(props: {
           >
             <NextBottomSheet
               testID="next-right-sidebar-sheet"
+              accessibilityLabel={conversation()?.name ?? text("chat")}
+              detents={["medium", "large"]}
+              detent={
+                dockedTaskId() ||
+                rightTab() === "files" ||
+                rightTab() === "terminal"
+                  ? "large"
+                  : rightSheetDetent()
+              }
+              onDetentChange={(next) => rightSheetDetent.set(next)}
+              footer={
+                !dockedTaskId() && rightTab() === "tasks" ? (
+                  <View
+                    style={{
+                      paddingHorizontal: space[16],
+                      paddingTop: space[8],
+                      paddingBottom: space[12],
+                      borderTopWidth: border.hair,
+                      borderColor: c().border,
+                    }}
+                  >
+                    <View
+                      testID="next-right-sheet-new-task-btn"
+                      role="button"
+                      focusable
+                      accessibilityLabel={text("nextNewTask")}
+                      onPress={() => creatingTask.set(true)}
+                      hoverStyle={{ opacity: opacity.hover }}
+                      focusVisibleStyle={focusRing(c())}
+                      style={{
+                        ...row,
+                        justifyContent: "center",
+                        gap: space[8],
+                        height: control.touch,
+                        borderRadius: radius.lg,
+                        backgroundColor: c().button,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <KubaiIcon name="plus" sm tone="buttonInk" />
+                      <NextText
+                        variant="small"
+                        tone="buttonInk"
+                        weight={weight.strong}
+                      >
+                        {text("nextNewTask")}
+                      </NextText>
+                    </View>
+                  </View>
+                ) : !dockedTaskId() &&
+                  rightTab() === "members" &&
+                  (info()?.kind ?? conversation()?.kind) === "group" &&
+                  !(info()?.archived ?? conversation()?.archived) ? (
+                  <View
+                    style={{
+                      paddingHorizontal: space[16],
+                      paddingTop: space[8],
+                      paddingBottom: space[12],
+                      borderTopWidth: border.hair,
+                      borderColor: c().border,
+                    }}
+                  >
+                    <View
+                      testID="next-right-sheet-invite-btn"
+                      role="button"
+                      focusable
+                      accessibilityLabel={uiText("inviteAgents")}
+                      onPress={() => inviteOpen.set(true)}
+                      hoverStyle={{ opacity: opacity.hover }}
+                      focusVisibleStyle={focusRing(c())}
+                      style={{
+                        ...row,
+                        justifyContent: "center",
+                        gap: space[8],
+                        height: control.touch,
+                        borderRadius: radius.lg,
+                        backgroundColor: c().button,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <KubaiIcon name="plus" sm tone="buttonInk" />
+                      <NextText
+                        variant="small"
+                        tone="buttonInk"
+                        weight={weight.strong}
+                      >
+                        {uiText("inviteAgents")}
+                      </NextText>
+                    </View>
+                  </View>
+                ) : undefined
+              }
               onEscape={() => {
                 if (dockedTaskId()) {
                   setDockedTaskId("");
@@ -1105,7 +1200,10 @@ export function NextChatPage(props: {
                 }
                 return false;
               }}
-              onClose={() => narrowRightDrawerOpen.set(false)}
+              onClose={() => {
+                rightSheetDetent.set("medium");
+                narrowRightDrawerOpen.set(false);
+              }}
             >
               {(close) => renderRightSidebar("sheet", close)}
             </NextBottomSheet>
