@@ -1,5 +1,11 @@
 import type { Easing, KeyframeValue, MotionSpec, ViewStyle } from "nsh";
-import { createMotion, LayoutAnimation, reduceMotion, signal } from "nsh";
+import {
+  cleanup,
+  createMotion,
+  LayoutAnimation,
+  reduceMotion,
+  signal,
+} from "nsh";
 import { space } from "./tokens";
 
 export const motion = {
@@ -195,12 +201,22 @@ export function pushed() {
   const under = signal(false);
   const leaving = signal(false);
   let runs = 0;
+  cleanup(() => {
+    ++runs;
+    under.set(false);
+    leaving.set(false);
+  });
   return {
     style: moving.style,
     under: () => under(),
     leaving: () => leaving(),
     async enter() {
       const run = ++runs;
+      if (reduceMotion()) {
+        under.set(false);
+        leaving.set(false);
+        return;
+      }
       const wasLeaving = leaving();
       leaving.set(false);
       under.set(true);
@@ -215,6 +231,11 @@ export function pushed() {
     },
     async leave() {
       const run = ++runs;
+      if (reduceMotion()) {
+        under.set(false);
+        leaving.set(false);
+        return;
+      }
       under.set(false);
       leaving.set(true);
       const from = await moving.shown();
@@ -226,6 +247,7 @@ export function pushed() {
       ++runs;
       under.set(false);
       leaving.set(false);
+      if (reduceMotion()) return;
       void moving.play(fadeIn(from, motion.pageIn), true);
     },
     settle() {
