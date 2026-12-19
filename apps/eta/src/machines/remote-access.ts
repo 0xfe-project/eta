@@ -60,9 +60,9 @@ interface TailscaleServePreference {
  * Whether this host also listens on every interface, and on which port. The port stays when it is
  * turned off, so turning it on again gives other devices the same address.
  */
-export const LAN_ACCESS_SETTING_KEY = "remote.lan";
+const LAN_ACCESS_SETTING_KEY = "remote.lan";
 /** The port tried first; one already taken gives way to any free port, which is then kept. */
-export const DEFAULT_LAN_PORT = 8787;
+const DEFAULT_LAN_PORT = 8787;
 
 interface LanAccessPreference {
   enabled: boolean;
