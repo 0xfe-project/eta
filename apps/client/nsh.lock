@@ -50,6 +50,14 @@
       "module": "nsh-fonts"
     },
     {
+      "name": "nsh-mdns",
+      "version": "0.1.2",
+      "source": "git+https://github.com/Fldicoahkiin/nsh-mdns?tag=v0.1.2",
+      "commit": "254562595766dbc0038c933427dcb556eabf40b7",
+      "dir": "github.com/Fldicoahkiin/nsh-mdns/0.1.2",
+      "module": "nsh-mdns"
+    },
+    {
       "name": "nsh-ui-sdk",
       "version": "0.11.0",
       "source": "git+https://github.com/realmorrisliu/nsh-ui-sdk?rev=648d829e1bfaf96109163317ca74e5b9277afd1b",
