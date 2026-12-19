@@ -367,6 +367,8 @@ export function NextTaskDetailPane(props: {
                       fontFamily: fontFamily(fonts().interface, nextSansFont),
                       fontSize: composerFontSize,
                       color: c().ink,
+                      placeholderColor: c().faint,
+                      caretColor: c().ink,
                     }}
                   />
                 </If>
@@ -703,6 +705,8 @@ export function NextTaskDetailPane(props: {
                             ),
                             fontSize: composerFontSize,
                             color: c().ink,
+                            placeholderColor: c().faint,
+                            caretColor: c().ink,
                           }}
                         />
                         <View

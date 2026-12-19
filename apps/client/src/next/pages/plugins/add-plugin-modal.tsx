@@ -162,6 +162,7 @@ export function AddPluginModal(props: {
             fontFamily: nextMonoFont,
             color: c().ink,
             placeholderColor: c().faint,
+            caretColor: c().ink,
           }}
         />
       </View>

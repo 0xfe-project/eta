@@ -239,12 +239,13 @@ export function NextPluginEnvEditor(props: {
     }
   }
 
-  const inputStyle = {
+  const inputStyle = () => ({
     ...textStyle(type("small")),
     fontFamily: nextMonoFont,
     color: c().ink,
     placeholderColor: c().faint,
-  };
+    caretColor: c().ink,
+  });
 
   return (
     <View
@@ -352,7 +353,7 @@ export function NextPluginEnvEditor(props: {
                           : {}),
                       });
                     }}
-                    style={inputStyle}
+                    style={inputStyle()}
                   />
                 </View>
 
@@ -393,7 +394,7 @@ export function NextPluginEnvEditor(props: {
                     }
                     disabled={off()}
                     onChange={({ value }) => patch(d().id, { value })}
-                    style={{ flex: 1, minWidth: 0, ...inputStyle }}
+                    style={{ flex: 1, minWidth: 0, ...inputStyle() }}
                   />
                   {/* Reserved 24px slot so toggling reveal causes 0px reflow */}
                   <View
@@ -524,7 +525,7 @@ export function NextPluginEnvEditor(props: {
             onChange={({ value }) => pasteText.set(value)}
             style={{
               minHeight: pasteTextareaMinHeight,
-              ...inputStyle,
+              ...inputStyle(),
             }}
           />
           <View style={{ ...row, justifyContent: "flex-end", gap: space[8] }}>

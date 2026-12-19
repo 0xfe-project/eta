@@ -615,6 +615,7 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
     fontFamily: fontFamily(fonts().interface, nextSansFont),
     color: c().ink,
     placeholderColor: c().faint,
+    caretColor: c().ink,
     backgroundColor: el().isDark ? el().input : c().canvas,
     borderWidth: border.hair,
     borderColor: invalid ? c().red : c().border,
@@ -1191,6 +1192,7 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                             fontFamily: monoFontFamily(fonts(), nextMonoFont),
                             color: c().ink,
                             placeholderColor: c().faint,
+                            caretColor: c().ink,
                             backgroundColor: el().isDark
                               ? el().input
                               : c().canvas,
@@ -1805,6 +1807,7 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                   fontFamily: monoFontFamily(fonts(), nextMonoFont),
                   color: c().ink,
                   placeholderColor: c().faint,
+                  caretColor: c().ink,
                   backgroundColor: el().isDark ? el().input : c().canvas,
                   borderWidth: border.hair,
                   borderColor: pasteError() ? c().red : c().border,

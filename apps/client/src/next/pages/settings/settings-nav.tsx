@@ -1,7 +1,9 @@
+import type { InputStyle } from "nsh";
 import type {
   SettingsSearchMatch,
   SettingsSectionId,
 } from "../../../shared/settings-sections";
+import type { light, TextFace } from "../../../shared/theme";
 import { View } from "nsh";
 import { Input } from "nsh/base";
 import { formatLocale, useText } from "../../../i18n";
@@ -12,8 +14,11 @@ import {
 import {
   colors,
   focusRing,
+  fontFamily,
+  Fonts,
   grow,
   nextElevation,
+  nextSansFont,
   row,
   textFaces,
   textStyle,
@@ -31,6 +36,25 @@ export interface SettingsBadge {
   tone?: "warning" | "red";
 }
 
+export function settingsSearchInputStyle(
+  c: typeof light,
+  face: TextFace,
+  interfaceFont = "",
+): InputStyle {
+  return {
+    ...textStyle(face),
+    fontFamily: fontFamily(interfaceFont, nextSansFont),
+    color: c.ink,
+    placeholderColor: c.faint,
+    caretColor: c.ink,
+    backgroundColor: "transparent",
+    borderWidth: 0,
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 0,
+  };
+}
+
 export function SettingsNav(props: {
   active: SettingsSectionId;
   query: string;
@@ -43,6 +67,7 @@ export function SettingsNav(props: {
   phone?: boolean;
 }) {
   const c = colors();
+  const fonts = Fonts();
   const text = useText();
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
   const type = textFaces();
@@ -114,15 +139,11 @@ export function SettingsNav(props: {
             const first = rowMatches()[0];
             if (first && props.onJumpRow) props.onJumpRow(first);
           }}
-          style={{
-            ...textStyle(type("small")),
-            color: c().ink,
-            backgroundColor: "transparent",
-            borderWidth: 0,
-            flex: 1,
-            minWidth: 0,
-            paddingHorizontal: 0,
-          }}
+          style={settingsSearchInputStyle(
+            c(),
+            type("small"),
+            fonts().interface,
+          )}
         />
         <If when={searching()}>
           <View

@@ -208,6 +208,7 @@ export function NextWebhookPanel(props: { routine: RoutineSummary }) {
     paddingHorizontal: space[8],
     color: c().ink,
     placeholderColor: c().faint,
+    caretColor: c().ink,
     backgroundColor: c().canvas,
     fontFamily: fontFamily(fonts().interface, nextSansFont),
     ...textStyle(type("small")),

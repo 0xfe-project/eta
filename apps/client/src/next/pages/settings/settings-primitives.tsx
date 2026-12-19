@@ -1,4 +1,5 @@
-import type { JSX, ViewRef, ViewStyle } from "nsh";
+import type { InputStyle, JSX, ViewRef, ViewStyle } from "nsh";
+import type { light, TextFace } from "../../../shared/theme";
 import type { NextStatusBannerTone } from "../../ui";
 import type { KubaiIconName } from "../../ui/kubai-icon";
 import {
@@ -13,10 +14,12 @@ import { Input } from "nsh/base";
 import {
   colors,
   focusRing,
+  fontFamily,
   Fonts,
   monoFontFamily,
   nextElevation,
   nextMonoFont,
+  nextSansFont,
   row,
   textFaces,
   textStyle,
@@ -656,6 +659,42 @@ export function SetIconButton(props: {
 }
 
 /**
+ * Pure style builder for `SetInput`, keeping text, placeholder, and caret colors reactive.
+ */
+export function setInputStyle(options: {
+  c: typeof light;
+  face: TextFace;
+  font?: string;
+  invalid?: boolean;
+  multiline?: boolean;
+  style?: InputStyle;
+}): InputStyle {
+  return {
+    ...textStyle(options.face),
+    ...(options.font ? { fontFamily: options.font } : {}),
+    color: options.c.ink,
+    placeholderColor: options.c.faint,
+    caretColor: options.c.ink,
+    backgroundColor: nextElevation(options.c).isDark
+      ? nextElevation(options.c).input
+      : options.c.canvas,
+    borderWidth: border.hair,
+    borderColor: options.invalid ? options.c.red : options.c.border,
+    borderRadius: radius.md,
+    paddingHorizontal: space[12],
+    ...(options.multiline
+      ? {
+          minHeight: formTextareaMinHeight,
+          paddingVertical: space[8],
+        }
+      : {
+          height: formInputHeight,
+        }),
+    ...options.style,
+  };
+}
+
+/**
  * Single-line or multi-line input styled for Settings forms and modals.
  */
 export function SetInput(props: {
@@ -671,13 +710,15 @@ export function SetInput(props: {
   onSubmit?: () => void;
   onBlur?: () => void;
   testID?: string;
-  style?: ViewStyle;
+  style?: InputStyle;
 }) {
   const c = colors();
   const type = textFaces();
   const fonts = Fonts();
   const font = () =>
-    props.mono ? monoFontFamily(fonts(), nextMonoFont) : undefined;
+    props.mono
+      ? monoFontFamily(fonts(), nextMonoFont)
+      : fontFamily(fonts().interface, nextSansFont);
 
   return (
     <Input
@@ -693,27 +734,14 @@ export function SetInput(props: {
       onSubmit={props.onSubmit}
       onBlur={props.onBlur}
       focusStyle={{ borderColor: props.invalid ? c().red : c().strong }}
-      style={{
-        ...textStyle(type("small")),
-        ...(font() ? { fontFamily: font() } : {}),
-        color: c().ink,
-        backgroundColor: nextElevation(c()).isDark
-          ? nextElevation(c()).input
-          : c().canvas,
-        borderWidth: border.hair,
-        borderColor: props.invalid ? c().red : c().border,
-        borderRadius: radius.md,
-        paddingHorizontal: space[12],
-        ...(props.multiline
-          ? {
-              minHeight: formTextareaMinHeight,
-              paddingVertical: space[8],
-            }
-          : {
-              height: formInputHeight,
-            }),
-        ...props.style,
-      }}
+      style={setInputStyle({
+        c: c(),
+        face: type("small"),
+        font: font(),
+        invalid: props.invalid,
+        multiline: props.multiline,
+        style: props.style,
+      })}
     />
   );
 }

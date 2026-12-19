@@ -33,6 +33,27 @@ interface ShotSpec {
   ui: UiMode;
 }
 
+interface ShotActionSpec {
+  shot?: string;
+  selector: string;
+}
+
+interface ShotFillSpec {
+  shot?: string;
+  selector: string;
+  value: string;
+}
+
+interface InputStyleSnapshot {
+  ariaLabel: string;
+  placeholder: string;
+  value: string;
+  hasPhClass: boolean;
+  color: string;
+  placeholderColor: string;
+  caretColor: string;
+}
+
 interface CliConfig {
   webDir: string;
   outDir: string;
@@ -40,6 +61,9 @@ interface CliConfig {
   scale: number;
   seed: SeedPreset;
   ui: UiMode;
+  locale: string;
+  clicks: ShotActionSpec[];
+  fills: ShotFillSpec[];
   html: boolean;
   title: string;
   fullPage: boolean;
@@ -69,6 +93,7 @@ interface CapturedShot {
   theme: ThemeMode;
   ui: UiMode;
   bytes: number;
+  inputs?: InputStyleSnapshot[];
 }
 
 interface PlaywrightPage {
@@ -99,6 +124,8 @@ interface PlaywrightPage {
     first: () => {
       isVisible: (options?: { timeout?: number }) => Promise<boolean>;
       click: (options?: { timeout?: number }) => Promise<void>;
+      fill: (value: string, options?: { timeout?: number }) => Promise<void>;
+      focus: (options?: { timeout?: number }) => Promise<void>;
     };
   };
 }
@@ -193,6 +220,9 @@ function usageText(): string {
     "                       name:route[@WxH][@light|dark][@legacy|next]",
     "                       Example: chat-dark:/chat@1280x800@dark,tasks-m:tasks@phone@light",
     "  --ui <legacy|next>   Default UI shell version (default: legacy)",
+    '  --locale <bcp47>     Browser context locale (default: "en-US")',
+    "  --click <spec>       Repeatable click before capture: [shotName:]selector",
+    "  --fill <spec>        Repeatable fill before capture: [shotName:]selector=value",
     "  --scale <number>     Device scale factor (default: 2)",
     "  --seed <preset>      Seed preset: none | basic | rich (default: basic)",
     "  --html               Generate self-contained <out>/index.html for publish_artifact",
@@ -406,6 +436,54 @@ function defaultOutDir(): string {
   return `/tmp/eta-shots/capture-${stamp}`;
 }
 
+function parseShotAction(raw: string): ShotActionSpec {
+  const colonIdx = raw.indexOf(":");
+  if (colonIdx > 0) {
+    const candidate = raw.slice(0, colonIdx).trim();
+    const rest = raw.slice(colonIdx + 1).trim();
+    if (/^[a-z0-9._-]+$/i.test(candidate) && rest.length > 0) {
+      return { shot: candidate, selector: rest };
+    }
+  }
+  const selector = raw.trim();
+  if (!selector) failCli(`empty --click spec "${raw}"`);
+  return { selector };
+}
+
+function parseShotFill(raw: string): ShotFillSpec {
+  let bracketDepth = 0;
+  let quote: string | undefined;
+  let eqIdx = -1;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (quote) {
+      if (ch === "\\" && i + 1 < raw.length) {
+        i++;
+      } else if (ch === quote) {
+        quote = undefined;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "[") {
+      bracketDepth++;
+    } else if (ch === "]" && bracketDepth > 0) {
+      bracketDepth--;
+    } else if (ch === "=" && bracketDepth === 0) {
+      eqIdx = i;
+      break;
+    }
+  }
+  if (eqIdx <= 0) {
+    failCli(
+      `invalid --fill spec "${raw}" (expected [shotName:]selector=value)`,
+    );
+  }
+  const target = parseShotAction(raw.slice(0, eqIdx));
+  return { ...target, value: raw.slice(eqIdx + 1) };
+}
+
 function parseCli(argv: string[]): CliConfig {
   let values: {
     "web-dir"?: string;
@@ -415,6 +493,9 @@ function parseCli(argv: string[]): CliConfig {
     themes?: string;
     shots?: string;
     ui?: string;
+    locale?: string;
+    click?: string[];
+    fill?: string[];
     scale?: string;
     seed?: string;
     html?: boolean;
@@ -439,6 +520,9 @@ function parseCli(argv: string[]): CliConfig {
         themes: { type: "string" },
         shots: { type: "string" },
         ui: { type: "string" },
+        locale: { type: "string" },
+        click: { type: "string", multiple: true },
+        fill: { type: "string", multiple: true },
         scale: { type: "string" },
         seed: { type: "string" },
         html: { type: "boolean", default: false },
@@ -509,6 +593,9 @@ function parseCli(argv: string[]): CliConfig {
     scale,
     seed,
     ui,
+    locale: values.locale?.trim() || "en-US",
+    clicks: (values.click ?? []).map(parseShotAction),
+    fills: (values.fill ?? []).map(parseShotFill),
     html: values.html ?? false,
     title: values.title?.trim() || "Eta UI Captures",
     fullPage: values["full-page"] ?? false,
@@ -1049,8 +1136,37 @@ function resolveTargetUrl(
   return url.href;
 }
 
-function storageInitEntries(ui: UiMode): Record<string, string> {
-  return buildEtaStorageInitEntries({ ui });
+function storageInitEntries(
+  ui: UiMode,
+  theme: ThemeMode,
+): Record<string, string> {
+  return buildEtaStorageInitEntries({ ui, theme });
+}
+
+async function inspectVisibleInputs(
+  page: PlaywrightPage,
+): Promise<InputStyleSnapshot[]> {
+  return page.evaluate(
+    `(() => {
+      const results = [];
+      for (const el of document.querySelectorAll("input, textarea")) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const style = getComputedStyle(el);
+        const phStyle = getComputedStyle(el, "::placeholder");
+        results.push({
+          ariaLabel: el.getAttribute("aria-label") || "",
+          placeholder: el.getAttribute("placeholder") || "",
+          value: el.value || "",
+          hasPhClass: el.classList.contains("nsh-ph"),
+          color: style.color,
+          placeholderColor: phStyle.color,
+          caretColor: style.caretColor,
+        });
+      }
+      return results;
+    })()`,
+  );
 }
 
 async function dismissOnboardingIfOpen(page: PlaywrightPage): Promise<void> {
@@ -1439,18 +1555,21 @@ async function main(): Promise<void> {
         deviceScaleFactor: config.scale,
         colorScheme: shot.theme,
         reducedMotion: "reduce",
-        locale: "en-US",
+        locale: config.locale,
       });
       try {
-        await context.addInitScript((entries: Record<string, string>) => {
-          for (const [k, v] of Object.entries(entries)) {
-            try {
-              window.localStorage.setItem(k, v);
-            } catch {
-              // Ignore restricted storage contexts.
+        await context.addInitScript(
+          (entries: Record<string, string>) => {
+            for (const [k, v] of Object.entries(entries)) {
+              try {
+                window.localStorage.setItem(k, v);
+              } catch {
+                // Ignore restricted storage contexts.
+              }
             }
-          }
-        }, storageInitEntries(shot.ui));
+          },
+          storageInitEntries(shot.ui, shot.theme),
+        );
 
         const page = await context.newPage();
         const targetUrl = resolveTargetUrl(
@@ -1477,6 +1596,22 @@ async function main(): Promise<void> {
         if (config.seed === "none") {
           await dismissOnboardingIfOpen(page);
         }
+        for (const action of config.clicks) {
+          if (action.shot && action.shot !== shot.name) continue;
+          await page
+            .locator(action.selector)
+            .first()
+            .click({ timeout: config.timeoutMs });
+          await page.waitForTimeout(250);
+        }
+        for (const action of config.fills) {
+          if (action.shot && action.shot !== shot.name) continue;
+          const loc = page.locator(action.selector).first();
+          await loc.focus({ timeout: config.timeoutMs });
+          await loc.fill(action.value, { timeout: config.timeoutMs });
+          await page.waitForTimeout(300);
+        }
+        const inputs = await inspectVisibleInputs(page);
 
         const fileName = `${String(idx + 1).padStart(2, "0")}-${sanitizeSlug(shot.name)}.png`;
         const outPath = join(config.outDir, fileName);
@@ -1497,6 +1632,7 @@ async function main(): Promise<void> {
           theme: shot.theme,
           ui: shot.ui,
           bytes: buffer.byteLength,
+          inputs,
         };
         captured.push(entry);
         logInfo(

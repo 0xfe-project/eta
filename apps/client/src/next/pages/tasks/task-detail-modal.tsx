@@ -667,6 +667,8 @@ export function NextTaskDetailModal(props: {
                         fontFamily: fontFamily(fonts().interface, nextSansFont),
                         fontSize: inputFontSize,
                         color: c().ink,
+                        placeholderColor: c().faint,
+                        caretColor: c().ink,
                       }}
                     />
                     <View
@@ -900,6 +902,8 @@ export function NextTaskDetailModal(props: {
                           ),
                           fontSize: inputFontSize,
                           color: c().ink,
+                          placeholderColor: c().faint,
+                          caretColor: c().ink,
                         }}
                       />
                       <View

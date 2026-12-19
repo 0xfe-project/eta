@@ -778,6 +778,7 @@ export function NextSearchPalette(
                 height: "100%",
                 color: c().ink,
                 placeholderColor: c().faint,
+                caretColor: c().ink,
                 fontSize: inputFontSize(),
                 fontFamily: fontFamily(
                   fonts().interface || nextSansFont,

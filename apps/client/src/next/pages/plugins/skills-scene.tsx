@@ -660,6 +660,7 @@ export function NextSkillsScene(props: {
             fontFamily: nextSansFont,
             color: c().ink,
             placeholderColor: c().faint,
+            caretColor: c().ink,
           }}
         />
       </View>

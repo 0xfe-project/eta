@@ -165,6 +165,7 @@ function TaskQuestionCard(props: { item: InteractionView }) {
             fontSize: replyFontSize,
             color: c().ink,
             placeholderColor: c().faint,
+            caretColor: c().ink,
           }}
         />
         <View
