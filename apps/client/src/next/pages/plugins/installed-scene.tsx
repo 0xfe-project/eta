@@ -773,7 +773,13 @@ export function InstalledScene(props: {
                   <NextEmptyState
                     testID="next-plugins-installed-empty"
                     size="page"
-                    status={pluginsLoad.shown()}
+                    load={pluginsLoad}
+                    status={
+                      query().trim() &&
+                      (plugins().length > 0 || composioItems().length > 0)
+                        ? "empty"
+                        : pluginsLoad.shown()
+                    }
                     loading={
                       <NextListSkeleton
                         label={uiText("loadingPlugins")}
