@@ -21,6 +21,7 @@ import type {
 import type { KubaiIconName } from "../../ui/kubai-icon";
 import {
   cleanup,
+  effect,
   Overlay,
   PanResponder,
   reduceMotion,
@@ -43,6 +44,10 @@ import {
   setRightTabOrder,
 } from "../../../shared/next-layout-order";
 import { canHover } from "../../../shared/pointer";
+import {
+  createLeavingSnapshot,
+  createPushTransition,
+} from "../../../shared/push-transition";
 import {
   colors,
   fill,
@@ -474,6 +479,30 @@ export function NextRightSidebar(props: {
     dragState.set(null);
   }
 
+  const dockedPushTravel = () => Math.max(200, paneWidth("nextPanel"));
+  const dockedPushEnterMs = 200;
+  const dockedPushExitMs = 160;
+  const dockedPushParallax = 0.14;
+  const dockedPushScrim = 0.6;
+  const dockedPush = createPushTransition({
+    travel: dockedPushTravel,
+    parallaxRatio: dockedPushParallax,
+    scrimOpacity: dockedPushScrim,
+    enterDuration: dockedPushEnterMs,
+    exitDuration: dockedPushExitMs,
+  });
+  const leavingDockedTaskId = createLeavingSnapshot(() =>
+    dockedTaskOpen() ? props.dockedTaskId : undefined,
+  );
+  let prevDockedOpen = dockedTaskOpen();
+  effect(() => {
+    const isOpen = dockedTaskOpen();
+    if (isOpen === prevDockedOpen) return;
+    prevDockedOpen = isOpen;
+    if (isOpen) void dockedPush.enter();
+    else void dockedPush.leave();
+  });
+
   return (
     <View
       testID="next-right-sidebar"
@@ -631,73 +660,109 @@ export function NextRightSidebar(props: {
           </If>
         </View>
 
-        <NextScroll
+        <View
           style={{
             ...grow,
-            display:
-              props.tab === "terminal" || dockedTaskOpen() ? "none" : "flex",
-          }}
-          contentStyle={{
-            width: "100%",
-            maxWidth: "100%",
-            minWidth: 0,
-            paddingTop: space[2],
-            paddingHorizontal: space[12],
-            paddingBottom: space[12] + bottomInset(),
-            gap: space[8],
+            position: "relative",
+            overflow: "hidden",
+            minHeight: 0,
+            display: props.tab === "terminal" ? "none" : "flex",
           }}
         >
-          <If when={props.captain && props.tab === "members"}>
-            <NextCaptainModelControls />
-          </If>
-          <NextMembersTab
-            hidden={props.tab !== "members"}
-            captain={props.captain}
-            conversationId={props.conversationId}
-            conversationName={props.conversationName}
-            isGroup={props.isGroup}
-            archived={props.archived}
-            stewardId={props.stewardId}
-            projectMachineId={props.project?.machineId}
-            members={props.members}
-            tasks={props.tasks}
-            onOpenTask={props.onSelectTask}
-            onOpenCaptain={props.onOpenCaptain}
-          />
-          <If when={props.tab === "tasks" && !props.dockedTaskId}>
-            <NextTasksTab
+          <NextScroll
+            style={{
+              ...grow,
+              display:
+                dockedTaskOpen() && !dockedPush.animating() ? "none" : "flex",
+              ...dockedPush.underStyle(),
+            }}
+            contentStyle={{
+              width: "100%",
+              maxWidth: "100%",
+              minWidth: 0,
+              paddingTop: space[2],
+              paddingHorizontal: space[12],
+              paddingBottom: space[12] + bottomInset(),
+              gap: space[8],
+            }}
+          >
+            <If when={props.captain && props.tab === "members"}>
+              <NextCaptainModelControls />
+            </If>
+            <NextMembersTab
+              hidden={props.tab !== "members"}
+              captain={props.captain}
+              conversationId={props.conversationId}
+              conversationName={props.conversationName}
+              isGroup={props.isGroup}
+              archived={props.archived}
+              stewardId={props.stewardId}
+              projectMachineId={props.project?.machineId}
+              members={props.members}
               tasks={props.tasks}
-              dockedTaskId=""
-              onSelectTask={props.onSelectTask}
-              onCreateTask={props.onCreateTask}
-            />
-          </If>
-          <If when={props.tab === "artifacts"}>
-            <NextArtifactsTab
-              artifacts={props.artifacts}
-              tasks={props.tasks}
-              onOpenArtifact={props.onOpenArtifact}
               onOpenTask={props.onSelectTask}
+              onOpenCaptain={props.onOpenCaptain}
             />
-          </If>
-          <If when={props.tab === "files"}>
-            <NextFilesTab
-              project={props.project}
-              onMention={props.onMentionFile}
-            />
-          </If>
-        </NextScroll>
+            <If
+              when={
+                props.tab === "tasks" &&
+                (!props.dockedTaskId || dockedPush.animating())
+              }
+            >
+              <NextTasksTab
+                tasks={props.tasks}
+                dockedTaskId=""
+                onSelectTask={props.onSelectTask}
+                onCreateTask={props.onCreateTask}
+              />
+            </If>
+            <If when={props.tab === "artifacts"}>
+              <NextArtifactsTab
+                artifacts={props.artifacts}
+                tasks={props.tasks}
+                onOpenArtifact={props.onOpenArtifact}
+                onOpenTask={props.onSelectTask}
+              />
+            </If>
+            <If when={props.tab === "files"}>
+              <NextFilesTab
+                project={props.project}
+                onMention={props.onMentionFile}
+              />
+            </If>
+          </NextScroll>
 
-        <If when={dockedTaskOpen()}>
-          <View style={{ ...grow, minHeight: 0, paddingBottom: bottomInset() }}>
-            <NextTasksTab
-              tasks={props.tasks}
-              dockedTaskId={props.dockedTaskId}
-              onSelectTask={props.onSelectTask}
-              onCreateTask={props.onCreateTask}
+          <If when={dockedPush.animating()}>
+            <View
+              style={{
+                ...fill,
+                backgroundColor: c().scrim,
+                pointerEvents: "none",
+                ...dockedPush.scrimStyle(),
+              }}
             />
-          </View>
-        </If>
+          </If>
+
+          <If when={dockedTaskOpen() || dockedPush.leaving()}>
+            <View
+              style={{
+                ...fill,
+                backgroundColor: el().recessed,
+                minHeight: 0,
+                paddingBottom: bottomInset(),
+                pointerEvents: dockedPush.leaving() ? "none" : "auto",
+                ...dockedPush.topStyle(),
+              }}
+            >
+              <NextTasksTab
+                tasks={props.tasks}
+                dockedTaskId={leavingDockedTaskId() ?? ""}
+                onSelectTask={props.onSelectTask}
+                onCreateTask={props.onCreateTask}
+              />
+            </View>
+          </If>
+        </View>
 
         <If when={props.tab === "terminal"}>
           <View
