@@ -14,12 +14,12 @@ export const motion = {
     finishLinearMs: 60,
     minTurnMs: 640,
   },
-  dialogIn: { phone: 360, window: 240 },
-  dialogOut: { phone: 260, window: 180 },
-  pageIn: 320,
-  pageOut: 260,
-  menuIn: 240,
-  menuOut: 160,
+  dialogIn: { phone: 260, window: 180 },
+  dialogOut: { phone: 180, window: 140 },
+  pageIn: 220,
+  pageOut: 180,
+  menuIn: 150,
+  menuOut: 110,
   menuScale: 0.96,
   toastIn: 240,
   toastOut: 160,
@@ -42,11 +42,18 @@ function away(from: MotionFrom) {
   return [channel, from === "start" ? -motion.shift : motion.shift] as const;
 }
 
-export function fadeIn(from: MotionFrom, duration: number): MotionSpec {
+export function fadeIn(
+  from: MotionFrom,
+  duration: number,
+  shown = 0,
+): MotionSpec {
   const [channel, start] = away(from);
   return {
-    keyframes: { opacity: [0, 1], [channel]: [start, 0] },
-    duration,
+    keyframes: {
+      opacity: [shown, 1],
+      [channel]: [start * (1 - shown), 0],
+    },
+    duration: duration * (1 - shown),
     easing: motion.open,
   };
 }
@@ -73,7 +80,7 @@ function scrimOut(duration: number, shown: number): MotionSpec {
 }
 
 export function menuMotion(
-  align: "start" | "end",
+  align: "start" | "center" | "end",
   reduced: boolean,
   placement: "top" | "bottom" | "left" | "right" = "bottom",
 ) {
@@ -82,14 +89,24 @@ export function menuMotion(
     opacity: 0,
     transform: [{ scale: motion.menuScale }],
   };
-  const vertical = placement === "top" ? "bottom" : "top";
-  const horizontal = align === "end" ? "right" : "left";
+  let transformOrigin: ViewStyle["transformOrigin"];
+  if (placement === "left" || placement === "right") {
+    const vertical =
+      align === "end" ? "bottom" : align === "center" ? "center" : "top";
+    const horizontal = placement === "left" ? "right" : "left";
+    transformOrigin = `${vertical} ${horizontal}`;
+  } else {
+    const vertical = placement === "top" ? "bottom" : "top";
+    const horizontal =
+      align === "end" ? "right" : align === "center" ? "center" : "left";
+    transformOrigin = `${vertical} ${horizontal}`;
+  }
   return {
     style: {
-      transformOrigin: `${vertical} ${horizontal}`,
+      transformOrigin,
       transitionProperty: "opacity, transform",
       transitionDuration: motion.menuIn,
-      transitionTimingFunction: curve(motion.open),
+      transitionTimingFunction: curve(motion.close),
     } satisfies ViewStyle,
     starting: away,
     ending: {
@@ -171,9 +188,16 @@ export function pushed() {
     leaving: () => leaving(),
     async enter() {
       const run = ++runs;
+      const wasLeaving = leaving();
       leaving.set(false);
       under.set(true);
-      await moving.play(fadeIn("end", motion.pageIn), true);
+      if (wasLeaving) {
+        const from = await moving.shown();
+        if (run !== runs) return;
+        await moving.play(fadeIn("end", motion.pageIn, from), false);
+      } else {
+        await moving.play(fadeIn("end", motion.pageIn), true);
+      }
       if (run === runs) under.set(false);
     },
     async leave() {
@@ -216,6 +240,7 @@ export function dialogPresence(
     scrim: scrim.style,
     panel: panel.style,
     async leave() {
+      if (!animated || reduceMotion()) return;
       const shown = await panel.shown();
       await Promise.all([
         scrim.play(scrimOut(motion.dialogOut[pace], shown)),

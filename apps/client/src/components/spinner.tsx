@@ -64,7 +64,10 @@ const spinRampDown: MotionSpec = {
 /** A spinner: turns for as long as it is drawn. Draw it through `shownWhile` (pending.ts). */
 export function Spinner(props: { size?: number; tone?: keyof typeof light }) {
   const spin = createMotion();
-  void spin.play({ ...turn, iterations: "infinite" });
+  effect(() => {
+    if (reduceMotion()) spin.stop();
+    else void spin.play({ ...turn, iterations: "infinite" });
+  });
   cleanup(() => spin.stop());
   return (
     <View style={spin.style} accessibilityElementsHidden>

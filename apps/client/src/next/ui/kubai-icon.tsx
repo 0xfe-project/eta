@@ -677,8 +677,13 @@ export function KubaiIcon(props: {
         ...(props.rotateDeg !== undefined
           ? {
               transform: [{ rotate: `${props.rotateDeg}deg` }],
-              transitionProperty: "transform",
-              transitionDuration: 100,
+              ...(reduceMotion()
+                ? {}
+                : {
+                    transitionProperty: "transform",
+                    transitionDuration: 140,
+                    transitionTimingFunction: "cubic-bezier(0.23, 1, 0.32, 1)",
+                  }),
             }
           : {}),
       }}

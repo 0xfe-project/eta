@@ -1,5 +1,5 @@
 import type { JSX, ViewStyle } from "nsh";
-import { cleanup, Overlay, signal, View, windowSize } from "nsh";
+import { cleanup, Overlay, reduceMotion, signal, View, windowSize } from "nsh";
 import { registerBackHandler } from "../../shared/back-handler";
 import { createDismissable } from "../../shared/dismissable";
 import { dialogPresence } from "../../shared/motion";
@@ -56,7 +56,7 @@ export function Modal(props: {
   const c = colors();
   const el = () => nextElevation(c());
 
-  const presence = dialogPresence("below", "window", true);
+  const presence = dialogPresence("below", "window", !reduceMotion());
 
   const leaving = signal(false);
   let gone = false;

@@ -1,4 +1,4 @@
-import { cleanup, createMotion, PanResponder } from "nsh";
+import { cleanup, createMotion, PanResponder, reduceMotion } from "nsh";
 import { motion } from "./motion";
 
 // design-value: Apple WWDC fluid bottom sheet grabber (36x4), velocity projection horizon 180ms
@@ -81,6 +81,7 @@ export function createLightboxGesture(options: {
   let axis: "x" | "y" | null = null;
   let lastMoveAt = 0;
   let suppressPress = false;
+  let dismissing = false;
 
   const springReset = () => {
     void stage.play({
@@ -152,7 +153,27 @@ export function createLightboxGesture(options: {
         const dy = followPosition(0, g.dy);
         const h = options.stageHeight() || lightboxFallbackHeight;
         if (g.dy > 0 && releaseDismisses(dy, vy, h)) {
-          options.onDismiss();
+          if (dismissing) return;
+          dismissing = true;
+          if (reduceMotion()) {
+            options.onDismiss();
+          } else {
+            const exitMs = sheetExitMs(dy, h);
+            void Promise.all([
+              stage.play({
+                keyframes: { translateY: [dy, h] },
+                duration: exitMs,
+                easing: motion.close,
+              }),
+              backdrop.play({
+                keyframes: { opacity: [sheetScrimAt(dy, h), 0] },
+                duration: exitMs,
+                easing: motion.close,
+              }),
+            ]).then(() => {
+              options.onDismiss();
+            });
+          }
         } else {
           springReset();
         }

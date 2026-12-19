@@ -2,15 +2,7 @@ import type { JSX, ViewStyle } from "nsh";
 import type { EmptyStatus } from "../shared/pending";
 import type { EmptyArt } from "./empty-art";
 import type { IconName } from "./icons";
-import {
-  computed,
-  createMotion,
-  Image,
-  motions,
-  signal,
-  untracked,
-  View,
-} from "nsh";
+import { computed, Image, signal, untracked, View } from "nsh";
 import { uiText } from "../i18n";
 import {
   logProblem,
@@ -19,8 +11,8 @@ import {
 } from "../services/problem-text";
 import { Button } from "./controls";
 import { emptyArtPaths } from "./empty-art";
-import { motion } from "./motion";
-import { Icon, Label } from "./text";
+import { SpinningIcon } from "./spinner";
+import { Label } from "./text";
 import { colors, Fonts, monoFontFamily, row, Screen } from "./theme";
 import { control, icon, space, weight } from "./tokens";
 
@@ -360,18 +352,13 @@ function ActionButton(props: {
 
 /** Retry while it runs: its icon turns beside "Retrying…" where the button was. */
 function Retrying(props: { label: string }) {
-  const turn = createMotion({
-    enter: { ...motions.spin, duration: motion.spin, iterations: "infinite" },
-  });
   return (
     <View
       role="progressbar"
       accessibilityLabel={props.label}
       style={{ ...row, height: control.md, gap: space[4] }}
     >
-      <View style={{ opacity: turn.opacity, transform: turn.transform }}>
-        <Icon name="refresh" size={icon.sm} tone="muted" />
-      </View>
+      <SpinningIcon name="refresh" running size={icon.sm} tone="muted" />
       <Label variant="small" tone="muted">
         {props.label}
       </Label>

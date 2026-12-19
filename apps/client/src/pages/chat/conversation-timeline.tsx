@@ -7,7 +7,15 @@ import type { JSX, ListRef, ViewRef } from "nsh";
 import type { GroupedTimelineRow } from "../../shared/chat-timeline";
 import type { DeliveryActions } from "./composer-delivery";
 import type { Focus } from "./history-window";
-import { cleanup, computed, effect, List, signal, View } from "nsh";
+import {
+  cleanup,
+  computed,
+  effect,
+  List,
+  reduceMotion,
+  signal,
+  View,
+} from "nsh";
 import { onWindows } from "../../app/platform";
 import {
   Button,
@@ -589,7 +597,10 @@ export function ConversationTimeline(props: {
                       : "transparent",
                   transitionProperty: "backgroundColor",
                   transitionDuration:
-                    isFlashed() && flashed().fading ? litFade : 0,
+                    isFlashed() && flashed().fading && !reduceMotion()
+                      ? litFade
+                      : 0,
+                  transitionTimingFunction: "ease-out",
                 }}
               >
                 {onWindows ? <View onWheel={glide.onWheel}>{row}</View> : row}
