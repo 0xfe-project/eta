@@ -81,12 +81,13 @@ You can also pass `--attach` directly to `gh pr create` when opening a PR.
 
 If you upload images in the GitHub web editor, GitHub hosts them at `https://github.com/user-attachments/assets/<uuid>` and inserts `![alt](https://github.com/user-attachments/assets/<uuid>)` automatically.
 
-### Screenshot Hygiene
+### Screenshot & Video Hygiene
 
 - Follow `eta-fast-ship`: capture After screenshots with `capture-ui.ts` for Tier M UI changes (only capture a Before baseline when fixing a visual regression).
 - Cover desktop + phone (and tablet when layout changes) in both light and dark themes.
+- **Video-bearing PRs**: follow the mandatory **Recording Human-Readable UI Videos** section in `.agents/skills/eta-screenshot/SKILL.md` and use `.agents/skills/eta-screenshot/scripts/video-helpers.ts` (exact `nsh:dev.eta.client:` keys, realistic seeded data, PR-specific interactions, cursor/ripple/caption overlay, H.264 `.mp4` transcode, and **mandatory pre-upload keyframe inspection via `read_file`** before running `gh pr comment --attach` / `gh pr edit --attach`).
 - Redact any private data (conversations, API keys, hostnames, tokens).
-- Never create any `previews/*` orphan branches or commit `.png` files into the repository.
+- Never create any `previews/*` orphan branches or commit `.png`/`.mp4`/`.webm` files into the repository.
 
 ## 4. Create or Update the PR
 
