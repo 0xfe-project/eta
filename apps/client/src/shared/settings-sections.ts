@@ -645,6 +645,16 @@ export const SETTINGS_ROW_INDEX: readonly SettingsSearchRow[] = [
     keywords: ["tailscale", "https", "serve", "remote", "vpn", "远程访问"],
   },
   {
+    id: "machines-access-token",
+    sectionId: "machines",
+    title: { en: "Access Token", zh: "访问令牌" },
+    description: {
+      en: "Show, copy or regenerate the token other devices connect with",
+      zh: "查看、复制或重新生成其他设备连接用的令牌",
+    },
+    keywords: ["token", "access", "password", "regenerate", "令牌", "密钥"],
+  },
+  {
     id: "machines-nodes",
     sectionId: "machines",
     title: {

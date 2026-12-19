@@ -4,7 +4,7 @@ import type {
   TailscaleServeStatusView,
 } from "@eta/client-contracts";
 import type { HostAddress } from "../../../services/host";
-import { signal, View } from "nsh";
+import { cleanup, Clipboard, signal, View } from "nsh";
 import { normalizeHostOrigin, useSavedHosts } from "../../../app/saved-hosts";
 import { formatLocale, uiText } from "../../../i18n";
 import { relativeTime, useHost } from "../../../services/host";
@@ -47,6 +47,152 @@ import {
 } from "./settings-primitives";
 
 const hostModalWidth = 480;
+/** How long Copy reads "Copied" after a press. */
+const copiedFeedbackMs = 1800;
+
+/** The host's access token: hidden until shown, copied, or replaced after a confirmation. */
+function AccessTokenSection(props: {
+  addresses: MachineResults["addresses"];
+  onChange: (next: MachineResults["addresses"]) => void;
+}) {
+  const host = useHost();
+  const shown = signal(false);
+  const copied = signal(false);
+  const confirming = signal(false);
+  const rotating = signal(false);
+  const rotateError = signal("");
+  const token = () => props.addresses.accessToken;
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(copiedTimer));
+
+  async function copy() {
+    const value = token();
+    if (!value) return;
+    await Clipboard.writeText(value);
+    copied.set(true);
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => copied.set(false), copiedFeedbackMs);
+  }
+
+  async function rotate() {
+    if (rotating()) return;
+    rotating.set(true);
+    rotateError.set("");
+    try {
+      const result = await host.call<MachineResults["rotateAccessToken"]>(
+        "machines",
+        "rotateAccessToken",
+        {},
+      );
+      await syncLocalSessionAuth(host, result.accessToken);
+      props.onChange({ ...props.addresses, accessToken: result.accessToken });
+      confirming.set(false);
+    } catch (cause) {
+      rotateError.set(problemText(cause));
+    } finally {
+      rotating.set(false);
+    }
+  }
+
+  return (
+    <SetSection
+      searchRowId="machines-access-token"
+      testID="next-machines-access-token-section"
+      title={uiText("accessToken")}
+    >
+      <SetRow
+        testID="next-access-token-row"
+        description={
+          token()
+            ? shown()
+              ? token()
+              : "•".repeat(token()?.length ?? 0)
+            : uiText("accessTokenOff")
+        }
+        descriptionMono={Boolean(token())}
+        trailing={
+          <If when={token()}>
+            <View style={{ ...row, gap: space[8] }}>
+              <SetButton
+                testID="next-access-token-toggle"
+                label={
+                  shown()
+                    ? uiText("accessTokenHide")
+                    : uiText("accessTokenShow")
+                }
+                size="sm"
+                onPress={() => shown.set(!shown())}
+              />
+              <SetButton
+                testID="next-access-token-copy"
+                label={copied() ? uiText("copied") : uiText("copy")}
+                icon={copied() ? "check" : "copy"}
+                size="sm"
+                onPress={() => void copy()}
+              />
+              <If when={host.can("machines.rotateAccessToken")}>
+                <SetButton
+                  testID="next-access-token-regenerate"
+                  label={uiText("accessTokenRegenerate")}
+                  size="sm"
+                  onPress={() => {
+                    rotateError.set("");
+                    confirming.set(true);
+                  }}
+                />
+              </If>
+            </View>
+          </If>
+        }
+      />
+      <If when={confirming()}>
+        <Modal
+          testID="next-access-token-regenerate-modal"
+          title={uiText("accessTokenRegenerateTitle")}
+          width={hostModalWidth}
+          dismissible={!rotating()}
+          onClose={() => confirming.set(false)}
+          footer={
+            <View
+              style={{
+                ...row,
+                justifyContent: "flex-end",
+                flex: 1,
+                gap: space[8],
+              }}
+            >
+              <SetButton
+                label={uiText("cancel")}
+                disabled={rotating()}
+                onPress={() => confirming.set(false)}
+              />
+              <SetButton
+                testID="next-access-token-regenerate-confirm"
+                label={
+                  rotating()
+                    ? uiText("accessTokenRegenerating")
+                    : uiText("accessTokenRegenerate")
+                }
+                tone="danger"
+                busy={rotating()}
+                onPress={() => void rotate()}
+              />
+            </View>
+          }
+        >
+          <View style={{ gap: space[12] }}>
+            <NextText variant="small" tone="muted">
+              {uiText("accessTokenRegenerateWarning")}
+            </NextText>
+            <If when={rotateError()}>
+              {(message) => <SetStatusBanner tone="red" text={message()} />}
+            </If>
+          </View>
+        </Modal>
+      </If>
+    </SetSection>
+  );
+}
 
 function MachineListRow(props: {
   item: MachineView;
@@ -543,6 +689,12 @@ export function MachinesSection() {
               </SetRow>
             </If>
           </SetSection>
+        )}
+      </If>
+
+      <If when={addresses()}>
+        {(info) => (
+          <AccessTokenSection addresses={info()} onChange={addresses.set} />
         )}
       </If>
 

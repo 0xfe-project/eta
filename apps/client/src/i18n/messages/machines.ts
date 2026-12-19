@@ -57,6 +57,22 @@ export const machinesMessages = {
     "Connect link copied. It contains your access token.",
     "连接链接已复制，其中包含访问令牌。",
   ],
+  accessTokenHide: ["Hide", "隐藏"],
+  accessTokenOff: [
+    "Only this computer can connect, so there is no token.",
+    "只有本机能连接，所以没有令牌。",
+  ],
+  accessTokenRegenerate: ["Regenerate", "重新生成"],
+  accessTokenRegenerateTitle: [
+    "Regenerate the access token?",
+    "重新生成访问令牌？",
+  ],
+  accessTokenRegenerateWarning: [
+    "The current token stops working at once. Other phones, computers and browsers need the new one; this device switches over by itself.",
+    "当前令牌会立即失效。其他手机、电脑和浏览器需要输入新令牌；这台设备会自动换上。",
+  ],
+  accessTokenRegenerating: ["Regenerating…", "正在重新生成…"],
+  accessTokenShow: ["Show", "显示"],
   connectPhone: ["Connect phone", "连接手机"],
   copyConnectLink: ["Copy connect link", "复制连接链接"],
   copyInstallCommand: ["Copy install command", "复制安装命令"],

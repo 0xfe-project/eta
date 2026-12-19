@@ -229,6 +229,7 @@ export const RPC_METHOD_KINDS = {
     addresses: "query",
     phoneLink: "mutation",
     setTailscaleServe: "mutation",
+    rotateAccessToken: "mutation",
   },
   mcp: {
     connect: "mutation",
