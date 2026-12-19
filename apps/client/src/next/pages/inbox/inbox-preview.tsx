@@ -2170,6 +2170,7 @@ export function NextInboxPreview(props: {
                     fontSize: replyFontSize,
                     color: c().ink,
                     placeholderColor: c().faint,
+                    caretColor: c().ink,
                   }}
                 />
 

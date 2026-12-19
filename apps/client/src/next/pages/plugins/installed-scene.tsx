@@ -654,6 +654,7 @@ export function InstalledScene(props: {
               fontFamily: nextSansFont,
               color: c().ink,
               placeholderColor: c().faint,
+              caretColor: c().ink,
             }}
           />
           <If when={query().trim()}>
@@ -2223,6 +2224,7 @@ export function InstalledScene(props: {
                                                 fontFamily: nextMonoFont,
                                                 color: c().ink,
                                                 placeholderColor: c().faint,
+                                                caretColor: c().ink,
                                               }}
                                             />
                                             <View

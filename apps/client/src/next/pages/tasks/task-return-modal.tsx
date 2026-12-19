@@ -189,6 +189,7 @@ function ReturnModalBody(props: {
               fontSize: inputFontSize,
               color: c().ink,
               placeholderColor: c().faint,
+              caretColor: c().ink,
             }}
           />
         </View>

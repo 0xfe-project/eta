@@ -230,6 +230,7 @@ export function SkillCreateModal(props: {
                 fontFamily: nextMonoFont,
                 color: c().ink,
                 placeholderColor: c().faint,
+                caretColor: c().ink,
               }}
             />
           </View>
@@ -268,6 +269,7 @@ export function SkillCreateModal(props: {
                 fontFamily: nextSansFont,
                 color: c().ink,
                 placeholderColor: c().faint,
+                caretColor: c().ink,
                 minHeight: descMinHeight - space[16],
               }}
             />

@@ -449,6 +449,8 @@ export function NextNewConversation(props: {
                         fontFamily: fontFamily(fonts().interface, nextSansFont),
                         fontSize: inputTextSize,
                         color: c().ink,
+                        placeholderColor: c().faint,
+                        caretColor: c().ink,
                       }}
                     />
                   </View>
@@ -609,6 +611,8 @@ export function NextNewConversation(props: {
                           ),
                           fontSize: inputTextSize,
                           color: c().ink,
+                          placeholderColor: c().faint,
+                          caretColor: c().ink,
                         }}
                       />
                       <View
@@ -1288,6 +1292,8 @@ export function NextNewConversation(props: {
                   fontFamily: fontFamily(fonts().interface, nextSansFont),
                   fontSize: inputTextSize,
                   color: c().ink,
+                  placeholderColor: c().faint,
+                  caretColor: c().ink,
                 }}
               />
             </View>

@@ -1182,6 +1182,8 @@ export function NextSkillDetail(props: {
                         ...textStyle(type("small")),
                         fontFamily: nextMonoFont,
                         color: c().ink,
+                        placeholderColor: c().faint,
+                        caretColor: c().ink,
                       }}
                     />
                   </View>
@@ -1212,6 +1214,8 @@ export function NextSkillDetail(props: {
                         ...textStyle(type("small")),
                         fontFamily: nextSansFont,
                         color: c().ink,
+                        placeholderColor: c().faint,
+                        caretColor: c().ink,
                         minHeight: space[48],
                       }}
                     />
@@ -1331,6 +1335,8 @@ export function NextSkillDetail(props: {
                         ...textStyle(type("small")),
                         fontFamily: nextMonoFont,
                         color: c().ink,
+                        placeholderColor: c().faint,
+                        caretColor: c().ink,
                         minHeight: editorMinHeight,
                       }}
                     />

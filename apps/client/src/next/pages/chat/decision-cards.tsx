@@ -705,6 +705,7 @@ export function NextQuestionCard(props: {
                 ...textStyle(type("small")),
                 color: c().ink,
                 placeholderColor: c().faint,
+                caretColor: c().ink,
               }}
             />
 
@@ -1103,6 +1104,7 @@ export function NextTaskDraftModal(props: {
               ...textStyle(type("small")),
               color: c().ink,
               placeholderColor: c().faint,
+              caretColor: c().ink,
             }}
           />
         </View>
@@ -1196,6 +1198,7 @@ export function NextTaskDraftModal(props: {
                 ...textStyle(type("small")),
                 color: c().ink,
                 placeholderColor: c().faint,
+                caretColor: c().ink,
               }}
             />
           </If>

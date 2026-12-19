@@ -455,6 +455,7 @@ export function NextFilesTab(props: {
                     fontSize: searchFontSize,
                     color: c().ink,
                     placeholderColor: c().faint,
+                    caretColor: c().ink,
                     backgroundColor: "transparent",
                     padding: 0,
                   }}

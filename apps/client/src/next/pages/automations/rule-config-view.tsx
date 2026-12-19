@@ -690,6 +690,7 @@ export function RuleConfigView(props: {
     borderColor: c().border,
     color: c().ink,
     placeholderColor: c().faint,
+    caretColor: c().ink,
     fontFamily: fontFamily(fonts().mono, nextMonoFont),
     ...textStyle(type("caption")),
   });
@@ -749,6 +750,7 @@ export function RuleConfigView(props: {
             borderColor: c().border,
             color: c().ink,
             placeholderColor: c().faint,
+            caretColor: c().ink,
             fontFamily: fontFamily(fonts().interface, nextSansFont),
             ...textStyle(type("body")),
           }}
@@ -1424,6 +1426,7 @@ export function RuleConfigView(props: {
                   backgroundColor: c().canvas,
                   color: c().ink,
                   placeholderColor: c().faint,
+                  caretColor: c().ink,
                   fontFamily: fontFamily(fonts().interface, nextSansFont),
                   ...textStyle(type("small")),
                 }}
@@ -1450,6 +1453,7 @@ export function RuleConfigView(props: {
                   backgroundColor: c().canvas,
                   color: c().ink,
                   placeholderColor: c().faint,
+                  caretColor: c().ink,
                   fontFamily: fontFamily(fonts().mono, nextMonoFont),
                   ...textStyle(type("caption")),
                 }}

@@ -315,6 +315,7 @@ export function NextTasksHeader(props: {
                   fontSize: searchFontSize,
                   color: c().ink,
                   placeholderColor: c().faint,
+                  caretColor: c().ink,
                 }}
               />
             </View>

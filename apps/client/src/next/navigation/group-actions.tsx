@@ -160,6 +160,7 @@ export function NextRenameGroupModal(props: {
             fontFamily: fontFamily(fonts().interface, nextSansFont),
             color: c().ink,
             placeholderColor: c().faint,
+            caretColor: c().ink,
           }}
         />
         <If when={error()}>
