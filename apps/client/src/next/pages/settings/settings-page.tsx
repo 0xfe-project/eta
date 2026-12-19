@@ -29,7 +29,6 @@ import { useSavedHosts } from "../../../app/saved-hosts";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { clientUpdate } from "../../../services/client-update";
 import { follow, useHost } from "../../../services/host";
-import { registerBackHandler } from "../../../shared/back-handler";
 import { needsAttention } from "../../../shared/channel-model";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import {
@@ -45,6 +44,7 @@ import {
 } from "../../../shared/theme";
 import { border, control, radius, space, weight } from "../../../shared/tokens";
 import { KubaiIcon, NextScroll, NextText } from "../../ui";
+import { PushStack } from "../../ui/push-stack";
 import { AgentsSection } from "./crud-agents";
 import { ChannelsSection } from "./crud-channels";
 import { ExternalAgentsSection } from "./crud-external-agents";
@@ -117,14 +117,6 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
   );
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
   const phoneDetailOpen = signal(false);
-  registerBackHandler({
-    priority: "detail",
-    enabled: () => isPhone() && phoneDetailOpen(),
-    onBack: () => {
-      phoneDetailOpen.set(false);
-      return true;
-    },
-  });
   const diagnosticsTab = signal<DiagnosticsTabId>("overview");
   const query = signal("");
 
@@ -329,6 +321,180 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
     );
   };
 
+  const renderNav = () => (
+    <SettingsNav
+      active={activeSection()}
+      query={query()}
+      onQuery={query.set}
+      onSelect={(section) => {
+        activeSection.set(section);
+        if (isPhone()) phoneDetailOpen.set(true);
+      }}
+      onBack={props.onBack}
+      badgeOf={badgeOf}
+      matches={rowMatches()}
+      onJumpRow={jumpToRow}
+      phone={isPhone()}
+    />
+  );
+
+  const renderDetail = () => (
+    <SettingsHighlightContext.Provider
+      value={{ highlightedRowId, registerRow }}
+    >
+      <View style={{ ...grow, backgroundColor: c().canvas }}>
+        <If when={isPhone()}>
+          <View
+            testID="next-settings-phone-back-bar"
+            style={{
+              ...row,
+              height: control.touch,
+              paddingHorizontal: space[8],
+              backgroundColor: c().canvas,
+              borderBottomWidth: border.hair,
+              borderColor: nextElevation(c()).railBorder,
+              flexShrink: 0,
+            }}
+          >
+            <View
+              role="button"
+              focusable
+              accessibilityLabel={text("back")}
+              onPress={() => phoneDetailOpen.set(false)}
+              hoverStyle={{ backgroundColor: c().selectedSoft }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                ...row,
+                height: control.touch,
+                paddingHorizontal: space[8],
+                gap: space[4],
+                borderRadius: radius.md,
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon name="back" sm />
+              <NextText variant="small" weight={weight.medium}>
+                {text("settings")}
+              </NextText>
+            </View>
+          </View>
+        </If>
+        <NextScroll
+          ref={(node) => {
+            scrollRef = node;
+          }}
+          style={grow}
+          scrollbar={false}
+        >
+          <View
+            ref={(node) => {
+              contentRef = node;
+            }}
+            style={{
+              width: "100%",
+              maxWidth: settingsColMaxWidth + space[64],
+              alignSelf: "center",
+              paddingTop: isPhone() ? space[16] : settingsCanvasPadTop,
+              paddingHorizontal: isPhone() ? space[16] : space[32],
+              paddingBottom: space[64],
+              gap: space[24],
+            }}
+          >
+            <View testID="next-settings-title">
+              <NextText variant="title" weight={weight.bold} tracking="tight">
+                {text(currentMeta().message)}
+              </NextText>
+            </View>
+
+            <If when={activeSection() === "appearance"}>
+              <AppearanceSection
+                theme={props.theme}
+                onTheme={props.onTheme}
+                paletteId={props.paletteId}
+                onPalette={props.onPalette}
+                flavor={props.flavor}
+                onFlavor={props.onFlavor}
+                chatWidth={props.chatWidth}
+                onChatWidth={props.onChatWidth}
+                chatRail={props.chatRail}
+                onChatRail={props.onChatRail}
+                onFonts={props.onFonts}
+                uiVersion={props.uiVersion}
+                onUiVersion={props.onUiVersion}
+                iconVariant={props.iconVariant}
+                onIconVariant={props.onIconVariant}
+              />
+            </If>
+            <If when={activeSection() === "agents"}>
+              <AgentsSection
+                onTemplates={props.onTemplates}
+                onOpenMarket={props.onOpenMarketFromAgent}
+                onOpenModels={() => activeSection.set("models")}
+                newAgentIntent={props.newAgentIntent}
+              />
+            </If>
+            <If when={activeSection() === "models"}>
+              <ModelServicesSection />
+            </If>
+            <If when={activeSection() === "external"}>
+              <ExternalAgentsSection />
+            </If>
+            <If when={activeSection() === "mcp"}>
+              <McpServersSection />
+            </If>
+            <If when={activeSection() === "plugins"}>
+              <PluginsSettingsSection
+                onNavigatePlugins={props.onNavigatePlugins}
+              />
+            </If>
+            <If when={activeSection() === "channels"}>
+              <ChannelsSection />
+            </If>
+            <If when={activeSection() === "tasks"}>
+              <TasksSection />
+            </If>
+            <If when={activeSection() === "memory"}>
+              <MemorySection />
+            </If>
+            <If when={activeSection() === "machines"}>
+              <MachinesSection />
+            </If>
+            <If when={activeSection() === "runtimes"}>
+              <RuntimesSection />
+            </If>
+            <If when={activeSection() === "network"}>
+              <NetworkSection />
+            </If>
+            <If when={activeSection() === "archived"}>
+              <ArchivedSection />
+            </If>
+            <If when={activeSection() === "notifications"}>
+              <NotificationsSection notifications={props.notifications} />
+            </If>
+            <If when={activeSection() === "hosts"}>
+              <HostsSection
+                onConnect={props.onConnect}
+                onSwitchHost={props.onSwitchHost}
+              />
+            </If>
+            <If when={activeSection() === "diagnostics"}>
+              <DiagnosticsSection
+                activeTab={diagnosticsTab()}
+                onTabChange={diagnosticsTab.set}
+              />
+            </If>
+            <If when={activeSection() === "updates"}>
+              <UpdatesSection
+                onConnect={props.onConnect}
+                {...props.updatesOverride}
+              />
+            </If>
+          </View>
+        </NextScroll>
+      </View>
+    </SettingsHighlightContext.Provider>
+  );
+
   return (
     <View
       testID="next-settings-page"
@@ -339,182 +505,19 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
         backgroundColor: c().canvas,
       }}
     >
-      <If when={!isPhone() || !phoneDetailOpen()}>
-        <SettingsNav
-          active={activeSection()}
-          query={query()}
-          onQuery={query.set}
-          onSelect={(section) => {
-            activeSection.set(section);
-            if (isPhone()) phoneDetailOpen.set(true);
-          }}
-          onBack={props.onBack}
-          badgeOf={badgeOf}
-          matches={rowMatches()}
-          onJumpRow={jumpToRow}
-          phone={isPhone()}
+      <If when={isPhone()}>
+        <PushStack
+          open={phoneDetailOpen()}
+          animated
+          onBack={() => phoneDetailOpen.set(false)}
+          backPriority="detail"
+          base={renderNav}
+          pushed={renderDetail}
         />
       </If>
-
-      <If when={!isPhone() || phoneDetailOpen()}>
-        <SettingsHighlightContext.Provider
-          value={{ highlightedRowId, registerRow }}
-        >
-          <View style={{ ...grow, backgroundColor: c().canvas }}>
-            <If when={isPhone()}>
-              <View
-                testID="next-settings-phone-back-bar"
-                style={{
-                  ...row,
-                  height: control.touch,
-                  paddingHorizontal: space[8],
-                  backgroundColor: c().canvas,
-                  borderBottomWidth: border.hair,
-                  borderColor: nextElevation(c()).railBorder,
-                  flexShrink: 0,
-                }}
-              >
-                <View
-                  role="button"
-                  focusable
-                  accessibilityLabel={text("back")}
-                  onPress={() => phoneDetailOpen.set(false)}
-                  hoverStyle={{ backgroundColor: c().selectedSoft }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    ...row,
-                    height: control.touch,
-                    paddingHorizontal: space[8],
-                    gap: space[4],
-                    borderRadius: radius.md,
-                    cursor: "pointer",
-                  }}
-                >
-                  <KubaiIcon name="back" sm />
-                  <NextText variant="small" weight={weight.medium}>
-                    {text("settings")}
-                  </NextText>
-                </View>
-              </View>
-            </If>
-            <NextScroll
-              ref={(node) => {
-                scrollRef = node;
-              }}
-              style={grow}
-              scrollbar={false}
-            >
-              <View
-                ref={(node) => {
-                  contentRef = node;
-                }}
-                style={{
-                  width: "100%",
-                  maxWidth: settingsColMaxWidth + space[64],
-                  alignSelf: "center",
-                  paddingTop: isPhone() ? space[16] : settingsCanvasPadTop,
-                  paddingHorizontal: isPhone() ? space[16] : space[32],
-                  paddingBottom: space[64],
-                  gap: space[24],
-                }}
-              >
-                <View testID="next-settings-title">
-                  <NextText
-                    variant="title"
-                    weight={weight.bold}
-                    tracking="tight"
-                  >
-                    {text(currentMeta().message)}
-                  </NextText>
-                </View>
-
-                <If when={activeSection() === "appearance"}>
-                  <AppearanceSection
-                    theme={props.theme}
-                    onTheme={props.onTheme}
-                    paletteId={props.paletteId}
-                    onPalette={props.onPalette}
-                    flavor={props.flavor}
-                    onFlavor={props.onFlavor}
-                    chatWidth={props.chatWidth}
-                    onChatWidth={props.onChatWidth}
-                    chatRail={props.chatRail}
-                    onChatRail={props.onChatRail}
-                    onFonts={props.onFonts}
-                    uiVersion={props.uiVersion}
-                    onUiVersion={props.onUiVersion}
-                    iconVariant={props.iconVariant}
-                    onIconVariant={props.onIconVariant}
-                  />
-                </If>
-                <If when={activeSection() === "agents"}>
-                  <AgentsSection
-                    onTemplates={props.onTemplates}
-                    onOpenMarket={props.onOpenMarketFromAgent}
-                    onOpenModels={() => activeSection.set("models")}
-                    newAgentIntent={props.newAgentIntent}
-                  />
-                </If>
-                <If when={activeSection() === "models"}>
-                  <ModelServicesSection />
-                </If>
-                <If when={activeSection() === "external"}>
-                  <ExternalAgentsSection />
-                </If>
-                <If when={activeSection() === "mcp"}>
-                  <McpServersSection />
-                </If>
-                <If when={activeSection() === "plugins"}>
-                  <PluginsSettingsSection
-                    onNavigatePlugins={props.onNavigatePlugins}
-                  />
-                </If>
-                <If when={activeSection() === "channels"}>
-                  <ChannelsSection />
-                </If>
-                <If when={activeSection() === "tasks"}>
-                  <TasksSection />
-                </If>
-                <If when={activeSection() === "memory"}>
-                  <MemorySection />
-                </If>
-                <If when={activeSection() === "machines"}>
-                  <MachinesSection />
-                </If>
-                <If when={activeSection() === "runtimes"}>
-                  <RuntimesSection />
-                </If>
-                <If when={activeSection() === "network"}>
-                  <NetworkSection />
-                </If>
-                <If when={activeSection() === "archived"}>
-                  <ArchivedSection />
-                </If>
-                <If when={activeSection() === "notifications"}>
-                  <NotificationsSection notifications={props.notifications} />
-                </If>
-                <If when={activeSection() === "hosts"}>
-                  <HostsSection
-                    onConnect={props.onConnect}
-                    onSwitchHost={props.onSwitchHost}
-                  />
-                </If>
-                <If when={activeSection() === "diagnostics"}>
-                  <DiagnosticsSection
-                    activeTab={diagnosticsTab()}
-                    onTabChange={diagnosticsTab.set}
-                  />
-                </If>
-                <If when={activeSection() === "updates"}>
-                  <UpdatesSection
-                    onConnect={props.onConnect}
-                    {...props.updatesOverride}
-                  />
-                </If>
-              </View>
-            </NextScroll>
-          </View>
-        </SettingsHighlightContext.Provider>
+      <If when={!isPhone()}>
+        {renderNav()}
+        {renderDetail()}
       </If>
     </View>
   );
