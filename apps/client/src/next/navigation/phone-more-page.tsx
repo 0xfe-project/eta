@@ -2,6 +2,7 @@ import type { Page } from "../../shared/routes";
 import type { KubaiIconName } from "../ui/kubai-icon";
 import { View } from "nsh";
 import { useText } from "../../i18n";
+import { canHover } from "../../shared/pointer";
 import {
   colors,
   focusRing,
@@ -75,7 +76,10 @@ export function NextPhoneMorePage(props: { onNavigate: (page: Page) => void }) {
                   role="button"
                   accessibilityLabel={text(item().labelKey)}
                   onPress={() => props.onNavigate(item().page)}
-                  hoverStyle={{ backgroundColor: el().cardHover }}
+                  hoverStyle={
+                    canHover ? { backgroundColor: el().cardHover } : undefined
+                  }
+                  activeStyle={{ backgroundColor: el().cardHover }}
                   focusVisibleStyle={focusRing(c(), "inset")}
                   style={{
                     ...row,
@@ -112,7 +116,10 @@ export function NextPhoneMorePage(props: { onNavigate: (page: Page) => void }) {
               role="button"
               accessibilityLabel={text("settings")}
               onPress={() => props.onNavigate("settings")}
-              hoverStyle={{ backgroundColor: el().cardHover }}
+              hoverStyle={
+                canHover ? { backgroundColor: el().cardHover } : undefined
+              }
+              activeStyle={{ backgroundColor: el().cardHover }}
               focusVisibleStyle={focusRing(c(), "inset")}
               style={{
                 ...row,

@@ -3,7 +3,11 @@ import { effect, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
-import { looksSecret, secretLabel } from "../../../shared/plugins-logic";
+import {
+  looksSecret,
+  parseDotEnvBlock,
+  secretLabel,
+} from "../../../shared/plugins-logic";
 import {
   colors,
   focusRing,
@@ -15,6 +19,7 @@ import {
   textStyle,
 } from "../../../shared/theme";
 import {
+  border,
   control,
   opacity,
   radius,
@@ -22,6 +27,7 @@ import {
   weight,
 } from "../../../shared/tokens";
 import { NextText } from "../../ui";
+import { SetToggle } from "../settings/settings-primitives";
 
 interface Draft {
   id: number;
@@ -30,12 +36,11 @@ interface Draft {
   value: string;
   secret: boolean;
   saved: boolean;
+  revealed: boolean;
 }
 
-// design-value: concept v73 .toggle is 30x17 with 13px knob
-const toggleWidth = 30; // design-value: concept v73 .toggle is 30x17
-const toggleHeight = 17; // design-value: concept v73 .toggle is 30x17
-const toggleKnobSize = 13; // design-value: concept v73 .toggle-knob is 13px
+const secretColumnWidth = 84; // design-value: fixed Secret SetToggle + label column width
+const pasteTextareaMinHeight = 68; // design-value: compact multi-line .env paste textarea height
 
 let next = 1;
 const draftOf = (one: PluginEnvView): Draft => ({
@@ -44,6 +49,7 @@ const draftOf = (one: PluginEnvView): Draft => ({
   value: one.secret ? "" : (one.value ?? ""),
   secret: one.secret,
   saved: true,
+  revealed: false,
 });
 
 const missingDraftOf = (name: string): Draft => ({
@@ -52,6 +58,7 @@ const missingDraftOf = (name: string): Draft => ({
   value: "",
   secret: looksSecret(name),
   saved: false,
+  revealed: false,
 });
 
 function buildDrafts(saved: PluginEnvView[], missing: string[]): Draft[] {
@@ -63,9 +70,9 @@ function buildDrafts(saved: PluginEnvView[], missing: string[]): Draft[] {
 }
 
 /**
- * The environment variables of one stdio server, as rows of their own: the saved ones (a secret is
- * never shown again), the ones the server still lacks, and any row the user adds. Ported from the
- * classic tree's EnvEditor; the wire call and the rules are the same.
+ * Unified 28px mono credential row editor for one stdio MCP server's environment variables.
+ * Supports write-only saved secret lock state, reserved-width reveal toggle (0px reflow),
+ * multi-line `.env` paste import, labeled 34x20 SetToggle, and dirty-only Save/Discard.
  */
 export function NextPluginEnvEditor(props: {
   item: PluginView;
@@ -90,6 +97,8 @@ export function NextPluginEnvEditor(props: {
   const problem = signal("");
   const saving = signal(false);
   const note = signal("");
+  const pasteOpen = signal(false);
+  const pasteText = signal("");
 
   const snapshot = () =>
     JSON.stringify([
@@ -110,6 +119,8 @@ export function NextPluginEnvEditor(props: {
         dirty.set(false);
         problem.set("");
         note.set("");
+        pasteOpen.set(false);
+        pasteText.set("");
       });
       return;
     }
@@ -123,17 +134,64 @@ export function NextPluginEnvEditor(props: {
     }
   });
 
-  const patch = (id: number, change: Partial<Draft>) => {
-    dirty.set(true);
-    note.set("");
+  const patch = (id: number, change: Partial<Draft>, markDirty = true) => {
+    if (markDirty) {
+      dirty.set(true);
+      note.set("");
+    }
     drafts.update((all) =>
       all.map((d) => (d.id === id ? { ...d, ...change } : d)),
     );
   };
   const isMissing = (name: string) => missing().includes(name.trim());
 
+  function importDotEnv(raw: string) {
+    const parsed = parseDotEnvBlock(raw);
+    if (parsed.length === 0) return false;
+    dirty.set(true);
+    note.set("");
+    problem.set("");
+    drafts.update((existing) => {
+      const nextRows = [...existing];
+      for (const entry of parsed) {
+        if (locked().includes(entry.name)) continue;
+        const idx = nextRows.findIndex(
+          (r) => r.name.trim() === entry.name || r.name.trim() === "",
+        );
+        if (idx >= 0) {
+          nextRows[idx] = {
+            ...nextRows[idx]!,
+            name: entry.name,
+            value: entry.value,
+            secret: entry.secret,
+            saved: false,
+            revealed: false,
+          };
+        } else {
+          nextRows.push({
+            id: next++,
+            name: entry.name,
+            value: entry.value,
+            secret: entry.secret,
+            saved: false,
+            revealed: false,
+          });
+        }
+      }
+      return nextRows;
+    });
+    return true;
+  }
+
+  function discard() {
+    drafts.set(buildDrafts(mine(), missing()));
+    dirty.set(false);
+    problem.set("");
+    note.set("");
+  }
+
   async function save() {
-    if (saving() || off()) return;
+    if (saving() || off() || !dirty()) return;
     const rows = drafts();
     for (const d of rows) {
       const name = d.name.trim();
@@ -173,6 +231,7 @@ export function NextPluginEnvEditor(props: {
           name: d.name.trim(),
           value: d.secret ? "" : d.value,
           saved: true,
+          revealed: false,
         })),
       );
     } finally {
@@ -181,7 +240,7 @@ export function NextPluginEnvEditor(props: {
   }
 
   const inputStyle = {
-    ...textStyle(type("caption")),
+    ...textStyle(type("small")),
     fontFamily: nextMonoFont,
     color: c().ink,
     placeholderColor: c().faint,
@@ -192,216 +251,474 @@ export function NextPluginEnvEditor(props: {
       testID={`next-plugin-env-editor:${props.server}`}
       style={{
         gap: space[8],
-        padding: space[8],
-        borderRadius: radius.md,
-        ...nextElevation(c()).surfaceStyle,
+        paddingTop: space[8],
+        borderTopWidth: border.hair,
+        borderColor: c().border,
         opacity: off() ? opacity.disabled : 1,
       }}
     >
-      <View style={{ gap: space[2] }}>
-        <NextText variant="caption" weight={weight.strong}>
-          {uiText("envTitle")}
-        </NextText>
-        <NextText variant="caption" tone="muted" lines={2}>
-          {off() ? uiText("envOff") : uiText("envHint")}
-        </NextText>
-        <If when={missing().length}>
-          <NextText variant="caption" tone="warningInk" weight={weight.medium}>
-            {`${uiText("envRequired")}: ${missing().join(", ")}`}
-          </NextText>
-        </If>
-        <If when={locked().length}>
+      {/* Fixed by plugin (lockedEnv) read-only pills */}
+      <If when={locked().length > 0}>
+        <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
           <NextText variant="caption" tone="muted">
-            {`${uiText("envFixed")}: ${locked().join(", ")}`}
+            {isZh() ? "插件固定变量：" : "Fixed by plugin:"}
           </NextText>
-        </If>
-      </View>
-
-      <Each of={drafts()} key={(d) => d.id}>
-        {(d) => (
-          <View
-            testID={`next-plugin-env-row:${props.server}:${d().name || d().id}`}
-            style={{ gap: space[4] }}
-          >
-            <View style={{ ...row, gap: space[8], alignItems: "center" }}>
+          <Each of={locked()} key={(name) => name}>
+            {(name) => (
               <View
                 style={{
-                  flex: 2,
-                  minWidth: 0,
-                  height: control.sm,
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
-                  backgroundColor: c().canvas,
-                  boxShadow: [...shadowSet().btn],
-                  justifyContent: "center",
+                  paddingHorizontal: space[4],
+                  paddingVertical: space[1],
+                  borderRadius: radius.sm,
+                  backgroundColor: c().selected,
                 }}
               >
-                <Input
-                  testID={`next-plugin-env-name:${props.server}:${d().id}`}
-                  accessibilityLabel={`${uiText("envName")} ${d().id}`}
-                  placeholder={uiText("envName")}
-                  value={d().name}
-                  onChange={({ value }) => {
-                    const current = d();
-                    const renamed = current.saved && value !== current.name;
-                    patch(current.id, {
-                      name: value,
-                      ...(renamed ? { saved: false } : {}),
-                      ...(!current.saved || renamed
-                        ? { secret: looksSecret(value) }
-                        : {}),
-                    });
-                  }}
-                  style={inputStyle}
-                />
-              </View>
-              <View
-                style={{
-                  flex: 3,
-                  minWidth: 0,
-                  height: control.sm,
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
-                  backgroundColor: c().canvas,
-                  boxShadow: [...shadowSet().btn],
-                  justifyContent: "center",
-                }}
-              >
-                <Input
-                  testID={`next-plugin-env-input:${props.server}:${d().id}`}
-                  accessibilityLabel={`${d().name || uiText("envName")} · ${uiText("headerValue")}`}
-                  masked={d().secret}
-                  placeholder={
-                    d().secret && d().saved && d().value === ""
-                      ? uiText("valueSaved")
-                      : isMissing(d().name)
-                        ? uiText("envRequiredValue")
-                        : uiText("headerValue")
-                  }
-                  value={d().value}
-                  onChange={({ value }) => patch(d().id, { value })}
-                  style={inputStyle}
-                />
-              </View>
-              {/* Secret toggle: the same words the classic tree's switch carries. */}
-              <View
-                testID={`next-plugin-env-secret:${props.server}:${d().id}`}
-                role="switch"
-                focusable
-                accessibilityLabel={secretLabel(d().name)}
-                accessibilityState={{ checked: d().secret }}
-                onPress={() => patch(d().id, { secret: !d().secret })}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  width: toggleWidth,
-                  height: toggleHeight,
-                  borderRadius: radius.pill,
-                  padding: space[2],
-                  backgroundColor: d().secret ? c().button : c().strong,
-                  justifyContent: d().secret ? "flex-end" : "flex-start",
-                  cursor: "pointer",
-                  flexShrink: 0,
-                }}
-              >
-                <View
-                  style={{
-                    width: toggleKnobSize,
-                    height: toggleKnobSize,
-                    borderRadius: radius.pill,
-                    backgroundColor: c().canvas,
-                  }}
-                />
-              </View>
-              <View
-                testID={`next-plugin-env-remove:${props.server}:${d().id}`}
-                role="button"
-                focusable
-                accessibilityLabel={uiText("envRemove")}
-                onPress={() => {
-                  dirty.set(true);
-                  note.set("");
-                  drafts.update((all) => all.filter((o) => o.id !== d().id));
-                }}
-                hoverStyle={{ backgroundColor: c().redFill }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  paddingVertical: space[2],
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
-                  cursor: "pointer",
-                  flexShrink: 0,
-                }}
-              >
-                <NextText variant="caption" tone="red">
-                  {uiText("envRemove")}
+                <NextText variant="caption" tone="mutedInk" mono>
+                  {name()}
                 </NextText>
               </View>
+            )}
+          </Each>
+        </View>
+      </If>
+
+      {/* Column headers */}
+      <If when={drafts().length > 0}>
+        <View style={{ ...row, gap: space[8], paddingHorizontal: space[2] }}>
+          <View style={{ flex: 2, minWidth: 0 }}>
+            <NextText variant="caption" tone="faint" mono>
+              {isZh() ? "变量名" : "NAME"}
+            </NextText>
+          </View>
+          <View style={{ flex: 3, minWidth: 0 }}>
+            <NextText variant="caption" tone="faint" mono>
+              {isZh() ? "值" : "VALUE"}
+            </NextText>
+          </View>
+          <View style={{ width: secretColumnWidth, flexShrink: 0 }}>
+            <NextText variant="caption" tone="faint" mono>
+              {isZh() ? "密钥" : "SECRET"}
+            </NextText>
+          </View>
+          <View style={{ width: control.sm, flexShrink: 0 }} />
+        </View>
+      </If>
+
+      {/* 28px Mono Credential Rows */}
+      <View style={{ gap: space[8] }}>
+        <Each of={drafts()} key={(d) => d.id}>
+          {(d) => {
+            const canReveal = () => d().secret && d().value.length > 0;
+            return (
+              <View
+                testID={`next-plugin-env-row:${props.server}:${d().name || d().id}`}
+                style={{ ...row, gap: space[8], alignItems: "center" }}
+              >
+                {/* NAME */}
+                <View
+                  style={{
+                    flex: 2,
+                    minWidth: 0,
+                    height: control.md,
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.md,
+                    backgroundColor: nextElevation(c()).input,
+                    borderWidth: border.hair,
+                    borderColor: isMissing(d().name)
+                      ? c().warningLine
+                      : nextElevation(c()).isDark
+                        ? nextElevation(c()).cardBorder
+                        : c().border,
+                    justifyContent: "center",
+                  }}
+                >
+                  <Input
+                    testID={`next-plugin-env-name:${props.server}:${d().id}`}
+                    accessibilityLabel={uiText("envName")}
+                    value={d().name}
+                    placeholder="API_KEY"
+                    disabled={off()}
+                    onChange={({ value }) => {
+                      if (value.includes("\n") && value.includes("=")) {
+                        if (importDotEnv(value)) return;
+                      }
+                      const cur = d();
+                      const renamed = cur.saved && value !== cur.name;
+                      patch(cur.id, {
+                        name: value,
+                        ...(renamed ? { saved: false } : {}),
+                        ...(!cur.saved || renamed
+                          ? { secret: looksSecret(value) }
+                          : {}),
+                      });
+                    }}
+                    style={inputStyle}
+                  />
+                </View>
+
+                {/* VALUE + reserved 24px reveal slot (0px reflow) */}
+                <View
+                  style={{
+                    ...row,
+                    flex: 3,
+                    minWidth: 0,
+                    height: control.md,
+                    paddingLeft: space[8],
+                    paddingRight: space[2],
+                    borderRadius: radius.md,
+                    backgroundColor: nextElevation(c()).input,
+                    borderWidth: border.hair,
+                    borderColor:
+                      isMissing(d().name) && !d().saved && d().value === ""
+                        ? c().warningLine
+                        : nextElevation(c()).isDark
+                          ? nextElevation(c()).cardBorder
+                          : c().border,
+                    gap: space[4],
+                  }}
+                >
+                  <Input
+                    testID={`next-plugin-env-input:${props.server}:${d().id}`}
+                    accessibilityLabel={isZh() ? "变量值" : "Value"}
+                    value={d().value}
+                    masked={d().secret && !d().revealed}
+                    placeholder={
+                      d().secret && d().saved && d().value === ""
+                        ? isZh()
+                          ? "•••• 已保存 · 输入以替换"
+                          : "•••• Saved · type to replace"
+                        : isZh()
+                          ? "值"
+                          : "Value"
+                    }
+                    disabled={off()}
+                    onChange={({ value }) => patch(d().id, { value })}
+                    style={{ flex: 1, minWidth: 0, ...inputStyle }}
+                  />
+                  {/* Reserved 24px slot so toggling reveal causes 0px reflow */}
+                  <View
+                    style={{
+                      width: control.sm,
+                      height: control.sm,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <If when={canReveal()}>
+                      <View
+                        role="button"
+                        focusable
+                        accessibilityLabel={
+                          d().revealed
+                            ? isZh()
+                              ? "隐藏密钥"
+                              : "Hide value"
+                            : isZh()
+                              ? "显示密钥"
+                              : "Reveal value"
+                        }
+                        accessibilityState={{ checked: d().revealed }}
+                        onPress={() =>
+                          patch(d().id, { revealed: !d().revealed }, false)
+                        }
+                        hoverStyle={{ backgroundColor: c().selectedSoft }}
+                        focusVisibleStyle={focusRing(c())}
+                        style={{
+                          width: control.sm,
+                          height: control.sm,
+                          borderRadius: radius.sm,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <NextText variant="caption" tone="muted" mono>
+                          {d().revealed ? "×" : "◉"}
+                        </NextText>
+                      </View>
+                    </If>
+                  </View>
+                </View>
+
+                {/* Labeled 34x20 SetToggle for Secret */}
+                <View
+                  style={{
+                    ...row,
+                    width: secretColumnWidth,
+                    flexShrink: 0,
+                    gap: space[4],
+                  }}
+                >
+                  <SetToggle
+                    testID={`next-plugin-env-secret:${props.server}:${d().id}`}
+                    checked={d().secret}
+                    label={secretLabel(d().name)}
+                    disabled={off()}
+                    onChange={(nextSecret) =>
+                      patch(d().id, {
+                        secret: nextSecret,
+                        revealed: false,
+                      })
+                    }
+                  />
+                  <NextText variant="caption" tone="muted" lines={1}>
+                    {isZh() ? "密钥" : "Secret"}
+                  </NextText>
+                </View>
+
+                {/* Remove row */}
+                <View
+                  testID={`next-plugin-env-remove:${props.server}:${d().id}`}
+                  role="button"
+                  focusable={!off()}
+                  accessibilityLabel={uiText("remove")}
+                  onPress={() => {
+                    if (off()) return;
+                    dirty.set(true);
+                    note.set("");
+                    drafts.update((all) =>
+                      all.filter((rowItem) => rowItem.id !== d().id),
+                    );
+                  }}
+                  hoverStyle={
+                    off() ? undefined : { backgroundColor: c().redFill }
+                  }
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    width: control.sm,
+                    height: control.sm,
+                    borderRadius: radius.sm,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                    cursor: off() ? "default" : "pointer",
+                  }}
+                >
+                  <NextText variant="caption" tone="muted">
+                    ×
+                  </NextText>
+                </View>
+              </View>
+            );
+          }}
+        </Each>
+      </View>
+
+      {/* Optional multi-line .env paste drawer */}
+      <If when={pasteOpen()}>
+        <View
+          style={{
+            gap: space[8],
+            padding: space[8],
+            borderRadius: radius.md,
+            ...nextElevation(c()).surfaceStyle,
+          }}
+        >
+          <Input
+            testID={`next-plugin-env-paste-input:${props.server}`}
+            accessibilityLabel={isZh() ? "粘贴 .env 内容" : "Paste .env lines"}
+            multiline
+            placeholder={"KEY=value\nexport API_TOKEN=secret"}
+            value={pasteText()}
+            onChange={({ value }) => pasteText.set(value)}
+            style={{
+              minHeight: pasteTextareaMinHeight,
+              ...inputStyle,
+            }}
+          />
+          <View style={{ ...row, justifyContent: "flex-end", gap: space[8] }}>
+            <View
+              role="button"
+              focusable
+              onPress={() => {
+                pasteOpen.set(false);
+                pasteText.set("");
+              }}
+              hoverStyle={{ backgroundColor: c().selectedSoft }}
+              style={{
+                height: control.sm,
+                paddingHorizontal: space[8],
+                borderRadius: radius.md,
+                justifyContent: "center",
+                cursor: "pointer",
+              }}
+            >
+              <NextText variant="caption" tone="muted">
+                {uiText("cancel")}
+              </NextText>
+            </View>
+            <View
+              testID={`next-plugin-env-paste-apply:${props.server}`}
+              role="button"
+              focusable
+              onPress={() => {
+                if (importDotEnv(pasteText())) {
+                  pasteOpen.set(false);
+                  pasteText.set("");
+                }
+              }}
+              hoverStyle={{ opacity: opacity.muted }}
+              style={{
+                height: control.sm,
+                paddingHorizontal: space[8],
+                borderRadius: radius.md,
+                backgroundColor: c().button,
+                justifyContent: "center",
+                cursor: "pointer",
+              }}
+            >
+              <NextText
+                variant="caption"
+                tone="buttonInk"
+                weight={weight.strong}
+              >
+                {isZh() ? "导入变量" : "Import .env"}
+              </NextText>
             </View>
           </View>
-        )}
-      </Each>
+        </View>
+      </If>
 
       <If when={problem()}>
         <NextText variant="caption" tone="red">
           {problem()}
         </NextText>
       </If>
+
       <If when={note()}>
         <NextText variant="caption" tone="green">
           {note()}
         </NextText>
       </If>
 
-      <View style={{ ...row, justifyContent: "space-between", gap: space[8] }}>
-        <View
-          testID={`next-plugin-env-add:${props.server}`}
-          role="button"
-          focusable
-          accessibilityLabel={uiText("envAdd")}
-          onPress={() => {
-            dirty.set(true);
-            note.set("");
-            drafts.update((all) => [
-              ...all,
-              { id: next++, name: "", value: "", secret: false, saved: false },
-            ]);
-          }}
-          hoverStyle={{ backgroundColor: c().selected }}
-          focusVisibleStyle={focusRing(c())}
-          style={{
-            ...row,
-            gap: space[4],
-            paddingVertical: space[2],
-            paddingHorizontal: space[8],
-            borderRadius: radius.md,
-            cursor: "pointer",
-          }}
-        >
-          <NextText variant="caption" weight={weight.medium} tone="mutedInk">
-            {`+ ${uiText("envAdd")}`}
-          </NextText>
+      {/* Action footer */}
+      <View
+        style={{
+          ...row,
+          justifyContent: "space-between",
+          gap: space[8],
+          flexWrap: "wrap",
+          paddingTop: space[4],
+        }}
+      >
+        <View style={{ ...row, gap: space[8] }}>
+          <View
+            testID={`next-plugin-env-add:${props.server}`}
+            role="button"
+            focusable={!off()}
+            accessibilityLabel={uiText("envAdd")}
+            onPress={() => {
+              if (off()) return;
+              dirty.set(true);
+              note.set("");
+              drafts.update((all) => [
+                ...all,
+                {
+                  id: next++,
+                  name: "",
+                  value: "",
+                  secret: false,
+                  saved: false,
+                  revealed: false,
+                },
+              ]);
+            }}
+            hoverStyle={
+              off() ? undefined : { backgroundColor: c().selectedSoft }
+            }
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              height: control.sm,
+              paddingHorizontal: space[8],
+              borderRadius: radius.md,
+              backgroundColor: c().canvas,
+              boxShadow: [...shadowSet().btn],
+              justifyContent: "center",
+              cursor: off() ? "default" : "pointer",
+            }}
+          >
+            <NextText variant="caption" weight={weight.medium}>
+              {`+ ${uiText("envAdd")}`}
+            </NextText>
+          </View>
+
+          <View
+            testID={`next-plugin-env-paste:${props.server}`}
+            role="button"
+            focusable={!off()}
+            accessibilityLabel={isZh() ? "粘贴 .env" : "Paste .env"}
+            onPress={() => {
+              if (!off()) pasteOpen.update((v) => !v);
+            }}
+            hoverStyle={
+              off() ? undefined : { backgroundColor: c().selectedSoft }
+            }
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              height: control.sm,
+              paddingHorizontal: space[8],
+              borderRadius: radius.md,
+              justifyContent: "center",
+              cursor: off() ? "default" : "pointer",
+            }}
+          >
+            <NextText variant="caption" tone="muted" weight={weight.medium}>
+              {isZh() ? "粘贴 .env" : "Paste .env"}
+            </NextText>
+          </View>
         </View>
-        <View
-          testID={`next-plugin-env-save:${props.server}`}
-          role="button"
-          focusable
-          accessibilityLabel={uiText("envSave")}
-          onPress={() => void save()}
-          hoverStyle={{ opacity: opacity.muted }}
-          focusVisibleStyle={focusRing(c())}
-          style={{
-            paddingVertical: space[2],
-            paddingHorizontal: space[8],
-            borderRadius: radius.md,
-            backgroundColor: c().button,
-            opacity: saving() ? opacity.disabled : 1,
-            cursor: "pointer",
-          }}
-        >
-          <NextText variant="caption" tone="buttonInk" weight={weight.strong}>
-            {uiText("envSave")}
-          </NextText>
+
+        <View style={{ ...row, gap: space[8] }}>
+          <If when={dirty()}>
+            <View
+              role="button"
+              focusable
+              accessibilityLabel={isZh() ? "放弃更改" : "Discard"}
+              onPress={discard}
+              hoverStyle={{ backgroundColor: c().selectedSoft }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                height: control.sm,
+                paddingHorizontal: space[8],
+                borderRadius: radius.md,
+                justifyContent: "center",
+                cursor: "pointer",
+              }}
+            >
+              <NextText variant="caption" tone="muted">
+                {isZh() ? "放弃" : "Discard"}
+              </NextText>
+            </View>
+          </If>
+
+          <View
+            testID={`next-plugin-env-save:${props.server}`}
+            role="button"
+            focusable={!off() && dirty() && !saving()}
+            accessibilityLabel={uiText("envSave")}
+            accessibilityState={{ disabled: off() || !dirty() || saving() }}
+            onPress={() => void save()}
+            hoverStyle={
+              off() || !dirty() || saving()
+                ? undefined
+                : { opacity: opacity.muted }
+            }
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              height: control.sm,
+              paddingHorizontal: space[12],
+              borderRadius: radius.md,
+              backgroundColor: c().button,
+              opacity: off() || !dirty() || saving() ? opacity.disabled : 1,
+              justifyContent: "center",
+              cursor: off() || !dirty() || saving() ? "default" : "pointer",
+            }}
+          >
+            <NextText variant="caption" tone="buttonInk" weight={weight.strong}>
+              {saving() ? (isZh() ? "保存中…" : "Saving…") : uiText("envSave")}
+            </NextText>
+          </View>
         </View>
       </View>
     </View>

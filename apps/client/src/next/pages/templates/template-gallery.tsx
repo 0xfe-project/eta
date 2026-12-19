@@ -777,16 +777,14 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                   borderRadius: radius.pill,
                   ...(category() === undefined
                     ? el().cardStyle
-                    : { backgroundColor: el().recessed }),
+                    : el().surfaceStyle),
                   cursor: "pointer",
                 }}
               >
                 <NextText
                   variant="caption"
                   tone={category() === undefined ? "ink" : "mutedInk"}
-                  weight={
-                    category() === undefined ? weight.strong : weight.medium
-                  }
+                  weight={weight.medium}
                 >
                   {localizedText("All", "全部")}
                 </NextText>
@@ -807,16 +805,14 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
                         paddingVertical: space[2],
                         paddingHorizontal: space[8],
                         borderRadius: radius.pill,
-                        ...(selected()
-                          ? el().cardStyle
-                          : { backgroundColor: el().recessed }),
+                        ...(selected() ? el().cardStyle : el().surfaceStyle),
                         cursor: "pointer",
                       }}
                     >
                       <NextText
                         variant="caption"
                         tone={selected() ? "ink" : "mutedInk"}
-                        weight={selected() ? weight.strong : weight.medium}
+                        weight={weight.medium}
                       >
                         {categoryName(cat())}
                       </NextText>

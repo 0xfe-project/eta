@@ -5,7 +5,7 @@ import { View } from "nsh";
 import { colors, focusRing, Label, row, RowChevron } from "../components";
 import { AgentFace } from "../components/agent-face";
 import { pickerTarget } from "../components/element-picker";
-import { touchScreen } from "../components/menu";
+import { canHover, touchScreen } from "../components/menu";
 import { StatusDot } from "../components/status-dot";
 import { avatar, space } from "../components/tokens";
 import { relativeTime, useHost } from "../services/host";
@@ -56,7 +56,8 @@ export function GroupRow(props: {
       accessibilityState={{ selected: props.selected }}
       onPress={() => props.onPress()}
       {...menu}
-      hoverStyle={{ backgroundColor: c().selected }}
+      hoverStyle={canHover ? { backgroundColor: c().selected } : undefined}
+      activeStyle={{ backgroundColor: c().selected }}
       focusVisibleStyle={focusRing(c())}
       style={{
         minHeight: phone() ? groupRowHeight.phone : groupRowHeight.regular,
@@ -111,15 +112,20 @@ export function GroupRow(props: {
       </If>
       <If when={!phone()}>
         <View style={{ ...row, gap: space[4] }}>
-          <View style={row}>
+          <View style={{ ...row, flexShrink: 0 }}>
             <Each of={people()}>
               {(person) => <AgentFace id={person().agentId} size={avatar.sm} />}
             </Each>
           </View>
-          <Label variant="subtitle" lines={1} style={{ flex: 1 }}>
+          <Label variant="subtitle" lines={1} style={{ flex: 1, minWidth: 0 }}>
             {props.group.name}
           </Label>
-          <Label variant="caption" tone="muted">
+          <Label
+            variant="caption"
+            tone="muted"
+            lines={1}
+            style={{ flexShrink: 0 }}
+          >
             {time()}
           </Label>
         </View>

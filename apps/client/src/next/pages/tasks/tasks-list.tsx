@@ -180,6 +180,7 @@ export function NextTasksList(props: {
                         ...row,
                         gap: space[8],
                         cursor: "pointer",
+                        flex: 1,
                         minWidth: 0,
                       }}
                     >
@@ -194,10 +195,16 @@ export function NextTasksList(props: {
                         tone="mutedInk"
                         weight={weight.strong}
                         lines={1}
+                        style={{ flexShrink: 1, minWidth: 0 }}
                       >
                         {grp().label}
                       </NextText>
-                      <NextText variant="caption" tone="faint" mono>
+                      <NextText
+                        variant="caption"
+                        tone="faint"
+                        mono
+                        style={{ flexShrink: 0 }}
+                      >
                         {String(grp().items.length)}
                       </NextText>
                     </View>
@@ -288,7 +295,8 @@ export function NextTasksList(props: {
                                 variant="caption"
                                 tone="muted"
                                 mono
-                                style={{ width: idColWidth, flexShrink: 0 }}
+                                lines={1}
+                                style={{ minWidth: idColWidth, flexShrink: 0 }}
                               >
                                 {`#${t().number}`}
                               </NextText>
@@ -410,6 +418,8 @@ export function NextTasksList(props: {
                                     ...row,
                                     gap: space[4],
                                     width: ownerColWidth,
+                                    minWidth: 0,
+                                    overflow: "hidden",
                                     flexShrink: 0,
                                   }}
                                 >
@@ -426,7 +436,7 @@ export function NextTasksList(props: {
                                     variant="caption"
                                     tone="muted"
                                     lines={1}
-                                    style={{ flex: 1 }}
+                                    style={{ flex: 1, minWidth: 0 }}
                                   >
                                     {ownerName()}
                                   </NextText>

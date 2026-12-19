@@ -328,7 +328,16 @@ function ProgressCard(props: {
             <View
               style={{
                 height: space[4],
-                width: `${Math.round((props.entry().progress ?? 0) * 100)}%`,
+                width: "100%",
+                transformOrigin: "left center",
+                transform: [
+                  {
+                    scaleX: Math.min(
+                      1,
+                      Math.max(0, props.entry().progress ?? 0),
+                    ),
+                  },
+                ],
                 backgroundColor: c().ink,
               }}
             />

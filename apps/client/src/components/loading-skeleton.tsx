@@ -73,9 +73,10 @@ export function SkeletonBar(props: {
   style?: ViewStyle;
 }) {
   const c = colors();
+  const tiny = typeof props.width === "number" && props.width <= 24;
   const sweep = createMotion();
   effect(() => {
-    if (reduceMotion()) {
+    if (tiny || reduceMotion()) {
       sweep.stop();
       sweep.reset();
       return;
@@ -102,7 +103,7 @@ export function SkeletonBar(props: {
         ...props.style,
       }}
     >
-      <If when={!reduceMotion()}>
+      <If when={!tiny && !reduceMotion()}>
         <View
           style={{
             position: "absolute",

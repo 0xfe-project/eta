@@ -412,6 +412,7 @@ export function NextArtifactsTab(props: {
                           paddingVertical: space[2],
                           paddingHorizontal: space[8],
                           borderRadius: radius.md,
+                          maxWidth: "100%",
                           backgroundColor: active()
                             ? nextElevation(c()).cardActive
                             : nextElevation(c()).recessed,
@@ -422,6 +423,7 @@ export function NextArtifactsTab(props: {
                           variant="caption"
                           tone={active() ? "ink" : "mutedInk"}
                           weight={weight.medium}
+                          lines={1}
                         >
                           {publisherName(pub().id)}
                         </NextText>
@@ -581,7 +583,7 @@ export function NextArtifactsTab(props: {
                           variant="small"
                           weight={weight.medium}
                           lines={1}
-                          style={{ flex: 1 }}
+                          style={{ flex: 1, minWidth: 0 }}
                         >
                           {art().title}
                         </NextText>
@@ -593,6 +595,7 @@ export function NextArtifactsTab(props: {
                               paddingVertical: space[1],
                               borderRadius: radius.sm,
                               backgroundColor: c().blueFill,
+                              flexShrink: 0,
                             }}
                           >
                             <NextText
@@ -615,7 +618,12 @@ export function NextArtifactsTab(props: {
                           paddingLeft: rowIndent,
                         }}
                       >
-                        <NextText variant="caption" tone="muted" lines={1}>
+                        <NextText
+                          variant="caption"
+                          tone="muted"
+                          lines={1}
+                          style={{ flexShrink: 1, minWidth: 0 }}
+                        >
                           {pub()
                             ? `${pub()} · ${relativeTime(art().updatedAt)}`
                             : relativeTime(art().updatedAt)}
@@ -625,7 +633,7 @@ export function NextArtifactsTab(props: {
                             testID={`next-artifact-task-${art().id}`}
                             role="button"
                             onPress={() => props.onOpenTask(art().taskId!)}
-                            style={{ cursor: "pointer" }}
+                            style={{ cursor: "pointer", flexShrink: 0 }}
                           >
                             <NextText variant="caption" tone="blue" mono>
                               {tNum()}

@@ -317,13 +317,14 @@ export function MemberRun(props: {
             {(state) => (
               <View style={{ ...row, flex: 1, minWidth: 0, gap: space[8] }}>
                 <StatusDot color={state().color} />
-                <Label variant="small" lines={1}>
+                <Label variant="small" tabular lines={1}>
                   {state().word}
                 </Label>
                 <If when={state().took}>
                   <Label
                     variant="small"
                     tone="muted"
+                    tabular
                     lines={1}
                     style={{ flex: 1, minWidth: 0 }}
                   >

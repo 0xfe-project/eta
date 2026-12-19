@@ -43,6 +43,7 @@ export const PLUGIN_ACTIONS = [
   "marketClearCache",
   "marketPreview",
   "marketInstall",
+  "previewGit",
   "composioSetKey",
   "composioClearKey",
   "composioStatus",
@@ -275,8 +276,8 @@ export interface PluginArgs {
   };
   /** Switch an installed plugin on or off for every agent; each agent's own choice is kept. */
   setEnabled: { name: string; enabled: boolean };
-  /** Add a plugin from a git repository; `rev` is a branch, a tag or a commit. */
-  add: { repo: string; rev?: string; path?: string };
+  /** Add a plugin from a git repository; `rev` is a branch, a tag or a commit. Optional `sha` pins the exact previewed commit. */
+  add: { repo: string; rev?: string; path?: string; sha?: string };
   /** Fetch a git source again, resolving its `rev` anew. Without a name, every one. */
   update: { name?: string };
   /** Forget a git source (a local one is a directory the user keeps). */
@@ -315,6 +316,8 @@ export interface PluginArgs {
   marketClearCache: Record<string, never>;
   marketPreview: { name: string; source: string };
   marketInstall: { name: string; source: string; sha: string };
+  /** Read a plugin from an arbitrary git repository at `rev`/`path` before installing. Nothing is installed. */
+  previewGit: { repo: string; rev?: string; path?: string };
   /** Keep the Composio API key, sealed. It is never sent back: `composioStatus` only says that one is set. */
   composioSetKey: { key: string };
   composioClearKey: Record<string, never>;
@@ -425,6 +428,7 @@ export interface PluginResults {
   marketClearCache: { cleared: number; icons: number };
   marketPreview: MarketPreview;
   marketInstall: { name: string };
+  previewGit: MarketPreview;
   add: { name: string };
   update: { names: string[] };
   remove: { name: string };

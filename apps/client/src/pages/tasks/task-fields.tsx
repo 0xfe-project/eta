@@ -1,7 +1,7 @@
 import type { BoardTaskDetail } from "@eta/client-contracts";
 import type { JSX, TextStyle } from "nsh";
 import type { TaskDetailState } from "./task-detail-state";
-import { signal, View } from "nsh";
+import { keyboardFrame, signal, View, windowSize } from "nsh";
 import {
   commentFilesKey,
   createTaskCommentInput,
@@ -157,7 +157,17 @@ function CommentBox(props: {
           label={uiText("comment")}
           placeholder={uiText("commentPlaceholder")}
           minHeight={line() + pad * 2}
-          maxHeight={line() * 6 + pad * 2}
+          maxHeight={
+            props.phone
+              ? Math.max(
+                  line() + pad * 2,
+                  Math.min(
+                    line() * 6 + pad * 2,
+                    (windowSize().height - keyboardFrame().height) * 0.35,
+                  ),
+                )
+              : line() * 6 + pad * 2
+          }
           clip
           padding={{ top: pad, bottom: pad, left: space[12], right: space[12] }}
         />
@@ -442,9 +452,9 @@ export function TaskRail(detail: {
               role="button"
               accessibilityLabel={entry().title}
               onPress={() => detail.onTask(entry().taskId)}
-              style={{ cursor: "pointer", flex: 1 }}
+              style={{ cursor: "pointer", flex: 1, minWidth: 0 }}
             >
-              <Label variant="small" weight={weight.strong}>
+              <Label variant="small" weight={weight.strong} lines={2}>
                 {`#${entry().number} ${entry().title}`}
               </Label>
             </View>
@@ -452,7 +462,12 @@ export function TaskRail(detail: {
         </If>
       </RailRow>
       <RailRow label={uiText("workspace")}>
-        <Label variant="small" weight={weight.strong} style={{ flex: 1 }}>
+        <Label
+          variant="small"
+          weight={weight.strong}
+          lines={2}
+          style={{ flex: 1, minWidth: 0 }}
+        >
           {item().workspace.mode === "worktree"
             ? uiText("taskOwnWorktree")
             : (item().workspace.path ?? uiText("taskProjectDirectory"))}
@@ -657,7 +672,11 @@ function RailRow(props: {
 }) {
   return (
     <View style={{ ...row, alignItems: props.top ? "flex-start" : "center" }}>
-      <Label variant="caption" tone="muted" style={{ width: railLabelWidth }}>
+      <Label
+        variant="caption"
+        tone="muted"
+        style={{ width: railLabelWidth, flexShrink: 0 }}
+      >
         {props.label}
       </Label>
       {props.children}

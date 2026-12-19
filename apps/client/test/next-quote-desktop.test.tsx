@@ -21,7 +21,7 @@ test("Next quote button inserts the selection into the composer when it collapse
   expect(app.shows("id:next-quote-selection-btn")).toBe(true);
   await app.press("id:next-quote-selection-btn");
   await app.waitUntil(() =>
-    app.value("id:next-composer-input").includes("Quoted reply line"),
+    (app.value("id:next-composer-input") ?? "").includes("Quoted reply line"),
   );
   expect(app.shows("text:phase:button-up")).toBe(true);
   await app.waitUntil(() => !app.shows("id:next-quote-selection-btn"));

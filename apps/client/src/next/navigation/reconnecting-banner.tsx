@@ -1,7 +1,7 @@
 import { View } from "nsh";
 import { uiText } from "../../i18n";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
-import { control, radius, space, weight } from "../../shared/tokens";
+import { control, layer, radius, space, weight } from "../../shared/tokens";
 import { NextText } from "../ui";
 
 // design-value: calm status dot diameter in reconnecting banner
@@ -14,6 +14,7 @@ const dotSize = 7;
 export function NextReconnectingBanner(props: {
   onReconnect?: () => void;
   onConnect: () => void;
+  topOffset?: number;
 }) {
   const c = colors();
   const el = () => nextElevation(c());
@@ -24,13 +25,16 @@ export function NextReconnectingBanner(props: {
       accessibilityLiveRegion="polite"
       style={{
         ...row,
-        flexShrink: 0,
+        position: "absolute",
+        top: props.topOffset ?? space[8],
+        left: space[16],
+        right: space[16],
+        zIndex: layer.toast,
         paddingVertical: space[8],
-        paddingHorizontal: space[16],
+        paddingHorizontal: space[12],
         gap: space[8],
-        backgroundColor: el().recessed,
-        borderBottomWidth: 1,
-        borderColor: c().border,
+        borderRadius: radius.lg,
+        ...el().popoverStyle,
       }}
     >
       <View

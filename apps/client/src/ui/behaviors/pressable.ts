@@ -7,6 +7,7 @@ import type {
 import { signal } from "nsh";
 import { canHover } from "../../components/menu";
 import { colors, focusRing } from "../../components/theme";
+import { opacity } from "../../components/tokens";
 
 interface PressableOptions {
   role?: AccessibilityRole;
@@ -61,6 +62,11 @@ export function createPressable(options: PressableOptions) {
     return bg ? { backgroundColor: bg } : undefined;
   };
 
+  const activeStyle = (): ViewStyle | undefined => {
+    if (disabled() || busy()) return undefined;
+    return { opacity: opacity.hover };
+  };
+
   const focusVisibleStyle = () =>
     focusRing(c(), options.focusRingKind ?? "ring");
   const onMouseEnter = () => hovered.set(canHover && !disabled());
@@ -76,6 +82,7 @@ export function createPressable(options: PressableOptions) {
     pressUp,
     accessibilityState,
     hoverStyle,
+    activeStyle,
     focusVisibleStyle,
     onMouseEnter,
     onMouseLeave,
@@ -90,6 +97,7 @@ export function createPressable(options: PressableOptions) {
       ...(options.onPressDown ? { onPressDown: pressDown } : {}),
       ...(options.onPressUp ? { onPressUp: pressUp } : {}),
       hoverStyle: hoverStyle(),
+      activeStyle: activeStyle(),
       focusVisibleStyle: focusVisibleStyle(),
     }),
   };

@@ -732,7 +732,7 @@ export function NextSkillsScene(props: {
                       <NextText
                         variant="caption"
                         tone={active() ? "ink" : "muted"}
-                        weight={active() ? weight.strong : weight.medium}
+                        weight={weight.medium}
                       >
                         {pill().label()}
                       </NextText>

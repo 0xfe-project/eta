@@ -122,7 +122,8 @@ export function NavItem(props: {
         variant={wide() ? (props.compact ? "small" : "body") : "caption"}
         tone={wide() || props.selected ? "ink" : "muted"}
         weight={phone() && props.selected ? weight.strong : weight.regular}
-        style={wide() ? { flex: 1 } : undefined}
+        lines={1}
+        style={wide() ? { flex: 1, minWidth: 0 } : undefined}
       >
         {text(props.item[1])}
       </Label>
@@ -130,13 +131,15 @@ export function NavItem(props: {
         <Label
           variant={wide() ? "small" : "caption"}
           tone={wide() ? "ink" : "buttonInk"}
+          lines={1}
           style={
             wide()
-              ? {}
+              ? { flexShrink: 0 }
               : {
                   position: "absolute",
                   height: badgeHeight,
                   minWidth: badgeHeight,
+                  paddingHorizontal: space[4],
                   textAlign: "center",
                   top: phone() ? 8 : 4,
                   left: phone() ? "56%" : "62%",
@@ -144,7 +147,7 @@ export function NavItem(props: {
                 }
           }
         >
-          {props.count}
+          {(props.count ?? 0) > 99 ? "99+" : props.count}
         </Label>
       </If>
     </View>

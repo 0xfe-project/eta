@@ -351,6 +351,10 @@ test("the transcript follows replies at the bottom and holds its place when scro
   await app.waitFor("text:Answer 20");
   await app.press("label:Start reply");
   await app.waitFor("text:Reply begins.");
+  await app.waitUntil(() => {
+    const nextGap = bottomGap();
+    return nextGap !== null && nextGap >= 0;
+  });
   const gap = bottomGap()!;
   expect(gap).toBeGreaterThanOrEqual(0);
 

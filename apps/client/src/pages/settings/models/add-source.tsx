@@ -568,13 +568,13 @@ function SourceSteps(props: { step: number }) {
               flex: 1,
               alignItems: "center",
               justifyContent: "center",
-              borderBottomWidth: index() === props.step ? border.thick : 0,
-              borderColor: c().ink,
+              borderBottomWidth: border.thick,
+              borderColor: index() === props.step ? c().ink : "transparent",
             }}
           >
             <Label
               variant="small"
-              weight={index() === props.step ? weight.strong : weight.regular}
+              weight={weight.regular}
               tone={index() === props.step ? "ink" : "mutedInk"}
             >
               {index() < props.step

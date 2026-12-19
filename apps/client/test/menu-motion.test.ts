@@ -13,7 +13,22 @@ test("a downward menu still grows from its top edge", () => {
   expect(menuMotion("start", false, "bottom").style.transformOrigin).toBe(
     "top left",
   );
+  expect(menuMotion("center", false, "bottom").style.transformOrigin).toBe(
+    "top center",
+  );
   expect(menuMotion("end", false).style.transformOrigin).toBe("top right");
+});
+
+test("side-placed menus grow from the edge touching their trigger", () => {
+  expect(menuMotion("start", false, "left").style.transformOrigin).toBe(
+    "top right",
+  );
+  expect(menuMotion("center", false, "left").style.transformOrigin).toBe(
+    "center right",
+  );
+  expect(menuMotion("end", false, "right").style.transformOrigin).toBe(
+    "bottom left",
+  );
 });
 
 test("reduced motion leaves a menu where it is", () => {
@@ -27,7 +42,7 @@ test("reduced motion leaves a menu where it is", () => {
 test("a dialog closed before it fully opened exits from the opacity it shows", () => {
   expect(fadeOut("below", motion.dialogOut.window, 0.4)).toEqual({
     keyframes: { opacity: [0.4, 0], translateY: [9.6, 16] },
-    duration: 72,
+    duration: motion.dialogOut.window * 0.4,
     easing: motion.close,
   });
 });

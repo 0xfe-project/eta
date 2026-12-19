@@ -1,11 +1,13 @@
 import { signal, View } from "nsh";
 import { uiText } from "../../../i18n";
 import { shortenHomePath } from "../../../shared/path-format";
+import { canHover } from "../../../shared/pointer";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
   avatar,
   border,
   control,
+  opacity,
   radius,
   space,
   weight,
@@ -73,7 +75,10 @@ export function NextChatHeader(props: {
             focusable
             accessibilityLabel={uiText("back")}
             onPress={() => props.onBack?.()}
-            hoverStyle={{ backgroundColor: el().cardHover }}
+            hoverStyle={
+              canHover ? { backgroundColor: el().cardHover } : undefined
+            }
+            activeStyle={{ opacity: opacity.hover }}
             focusVisibleStyle={focusRing(c())}
             style={{
               width: control.touch,
@@ -151,11 +156,19 @@ export function NextChatHeader(props: {
                 borderRadius: radius.sm,
                 ...el().surfaceStyle,
                 maxWidth: pathChipMaxWidth,
+                minWidth: 0,
                 flexShrink: 1,
+                overflow: "hidden",
               }}
             >
               <KubaiIcon name="folder" sm />
-              <NextText variant="caption" tone="mutedInk" mono lines={1}>
+              <NextText
+                variant="caption"
+                tone="mutedInk"
+                mono
+                lines={1}
+                style={{ flexShrink: 1, minWidth: 0 }}
+              >
                 {path()}
               </NextText>
             </View>
@@ -174,9 +187,12 @@ export function NextChatHeader(props: {
             align: "end",
           })}
           onPress={() => props.onToggleRightSidebar?.()}
-          onMouseEnter={() => toggleHovered.set(true)}
+          onMouseEnter={() => toggleHovered.set(canHover)}
           onMouseLeave={() => toggleHovered.set(false)}
-          hoverStyle={{ backgroundColor: el().cardHover }}
+          hoverStyle={
+            canHover ? { backgroundColor: el().cardHover } : undefined
+          }
+          activeStyle={{ opacity: opacity.hover }}
           focusVisibleStyle={focusRing(c())}
           style={{
             width: props.phone ? control.touch : control.md,

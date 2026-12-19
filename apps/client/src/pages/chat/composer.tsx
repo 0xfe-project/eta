@@ -11,6 +11,7 @@ import {
   textFaces,
 } from "../../components";
 import { pickerTarget } from "../../components/element-picker";
+import { canHover } from "../../components/menu";
 import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
@@ -250,7 +251,17 @@ function ComposerBody(
               accessibilityLabel={uiText("attachFiles")}
               accessibilityState={{ disabled: input.attachDisabled() }}
               onPress={input.pickFiles}
-              hoverStyle={{ opacity: opacity.muted }}
+              hitSlop={
+                props.phone ? (control.touch - control.lg) / 2 : undefined
+              }
+              hoverStyle={
+                canHover && !input.attachDisabled()
+                  ? { opacity: opacity.muted }
+                  : undefined
+              }
+              activeStyle={
+                input.attachDisabled() ? undefined : { opacity: opacity.muted }
+              }
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,

@@ -4,40 +4,41 @@ import type {
   PluginView,
 } from "@eta/client-contracts";
 import { CURSOR_AUTH_HEADER } from "@eta/client-contracts";
-import { cleanup, openUrl, signal, View } from "nsh";
+import { cleanup, effect, openUrl, signal, untracked, View } from "nsh";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { openExternalLink } from "../../../shared/browsers";
 import {
-  formatServerCount,
   formatServerIdentity,
   serverNeedsLogin,
   serverStatusBadge,
   testResultHasTiming,
   testResultLabel,
 } from "../../../shared/plugins-logic";
+import { colors, focusRing, nextShadowFor, row } from "../../../shared/theme";
 import {
-  colors,
-  focusRing,
-  nextElevation,
-  nextShadowFor,
-  row,
-} from "../../../shared/theme";
-import {
+  border,
   control,
   opacity,
   radius,
   space,
   weight,
 } from "../../../shared/tokens";
-import { NextText, TonalCard } from "../../ui";
+import { KubaiIcon, NextText, TonalCard } from "../../ui";
 import { NextPluginEnvEditor } from "./env-editor";
 import { NextPluginHeadersEditor } from "./headers-editor";
 
-const COLLAPSED_TOOLS = 5;
+const COLLAPSED_ITEMS = 6;
+const statusDotSize = 6; // design-value: 6px MCP server health indicator dot
 
-function ServerRow(props: { item: PluginView; server: PluginServerView }) {
+type TestInspectorTab = "tools" | "resources" | "prompts";
+
+function ServerRow(props: {
+  item: PluginView;
+  server: PluginServerView;
+  testAllTick?: number;
+}) {
   const host = useHost();
   const c = colors();
   const isZh = () => formatLocale().startsWith("zh");
@@ -47,10 +48,47 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
   const testResult = signal<PluginTestResult | undefined>(undefined);
   const testedAt = signal<number | undefined>(undefined);
   const authBusy = signal(false);
-  const showAllTools = signal(false);
+  const inspectorTab = signal<TestInspectorTab>("tools");
+  const showAllItems = signal(false);
 
-  // Cursor account sign-in: the host starts it, the browser comes back, the host saves the
-  // credential; a poll follows the session until it is done, failed or cancelled.
+  const serverHeaders = () =>
+    (props.item.headers ?? []).filter((h) => h.server === props.server.name);
+  const serverEnvCount = () =>
+    (props.item.env ?? []).filter((e) => e.server === props.server.name)
+      .length + (props.server.missingEnv?.length ?? 0);
+  const hasPlainHttpBlocked = () =>
+    serverHeaders().some((h) => h.blocked === "plain-http") ||
+    (props.server.plainHttp && serverHeaders().some((h) => !h.plainOk));
+  const needsDrawerAttention = () =>
+    (props.server.missingEnv?.length ?? 0) > 0 ||
+    hasPlainHttpBlocked() ||
+    Boolean(props.server.problem);
+
+  // Collapsible Env/Headers drawer: closed when healthy, auto-open on missingEnv/blocked/problem
+  const drawerOpen = signal(needsDrawerAttention());
+  let lastServerKey = `${props.item.name}\n${props.server.name}`;
+  effect(() => {
+    const key = `${props.item.name}\n${props.server.name}`;
+    const attn = needsDrawerAttention();
+    if (key !== lastServerKey) {
+      lastServerKey = key;
+      untracked(() => drawerOpen.set(attn));
+    } else if (attn && !untracked(drawerOpen)) {
+      untracked(() => drawerOpen.set(true));
+    }
+  });
+
+  // Trigger test when parent clicks "Test servers" in the 44px detail toolbar
+  let seenTick = props.testAllTick ?? 0;
+  effect(() => {
+    const tick = props.testAllTick ?? 0;
+    if (tick > seenTick) {
+      seenTick = tick;
+      untracked(() => void runTest());
+    }
+  });
+
+  // Cursor account sign-in
   const cursorId = signal<string | undefined>(undefined);
   const cursorNote = signal<string | undefined>(undefined);
   let disposed = false;
@@ -59,6 +97,7 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
     disposed = true;
     clearTimeout(cursorTimer);
   });
+
   async function cursorLogin(header: string) {
     await host.action(async () => {
       cursorNote.set(undefined);
@@ -69,7 +108,6 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
       );
       if (disposed) return;
       cursorId.set(started.id);
-      // The page opens on its own; the wait below does not depend on it.
       void openExternalLink(started.url).catch(() => undefined);
       const poll = async () => {
         if (disposed || cursorId() !== started.id) return;
@@ -108,6 +146,7 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
       void poll();
     });
   }
+
   function cursorCancel() {
     const id = cursorId();
     cursorId.set(undefined);
@@ -116,6 +155,7 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
         await host.call("plugins", "cursorLoginCancel", { id });
       });
   }
+
   const isCursor = () =>
     props.server.cursorServer === true || testResult()?.cursorServer === true;
   const cursorSignedIn = () => props.server.cursorSignedIn === true;
@@ -131,6 +171,14 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
     serverStatusBadge(props.item, props.server, testResult(), testedAt());
   const needsLogin = () => serverNeedsLogin(props.server, testResult());
 
+  const dotColor = () => {
+    const t = badge().tone;
+    if (t === "green") return c().green;
+    if (t === "red") return c().red;
+    if (t === "warningInk") return c().warning;
+    return c().faint;
+  };
+
   async function runTest() {
     if (testing()) return;
     testing.set(true);
@@ -144,6 +192,8 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
       if (res) {
         testResult.set(res);
         testedAt.set(Date.now());
+        inspectorTab.set("tools");
+        showAllItems.set(false);
       }
     } finally {
       testing.set(false);
@@ -178,9 +228,45 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
       ? (props.server.command ?? []).join(" ")
       : (props.server.url ?? "");
 
-  const visibleTools = () => {
-    const tools = testResult()?.tools ?? [];
-    return showAllTools() ? tools : tools.slice(0, COLLAPSED_TOOLS);
+  const isStdio = () => props.server.transport === "stdio";
+  const isHttp = () => props.server.transport === "streamable-http";
+  const hasDrawer = () => isStdio() || isHttp();
+
+  const drawerLabel = () => {
+    if (isStdio()) {
+      const count = serverEnvCount();
+      return count > 0
+        ? `${isZh() ? "环境变量" : "Env"} · ${count}`
+        : isZh()
+          ? "环境变量"
+          : "Env";
+    }
+    const count = serverHeaders().length;
+    return count > 0
+      ? `${isZh() ? "请求头" : "Headers"} · ${count}`
+      : isZh()
+        ? "请求头"
+        : "Headers";
+  };
+
+  const activeInspectorList = () => {
+    const res = testResult();
+    if (!res) return [];
+    const list =
+      inspectorTab() === "tools"
+        ? res.tools
+        : inspectorTab() === "resources"
+          ? (res.resources ?? [])
+          : (res.prompts ?? []);
+    return showAllItems() ? list : list.slice(0, COLLAPSED_ITEMS);
+  };
+
+  const activeInspectorTotal = () => {
+    const res = testResult();
+    if (!res) return 0;
+    if (inspectorTab() === "tools") return res.tools.length;
+    if (inspectorTab() === "resources") return (res.resources ?? []).length;
+    return (res.prompts ?? []).length;
   };
 
   return (
@@ -188,11 +274,11 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
       testID={`next-plugin-server:${props.server.name}`}
       variant="elevated"
       style={{
-        padding: space[16],
-        gap: space[12],
+        padding: space[12],
+        gap: space[8],
       }}
     >
-      {/* Top row: name + transport + badge + actions */}
+      {/* Top row: 6px dot + name + transport + status + actions */}
       <View
         style={{
           ...row,
@@ -202,6 +288,15 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
         }}
       >
         <View style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}>
+          <View
+            style={{
+              width: statusDotSize,
+              height: statusDotSize,
+              borderRadius: radius.pill,
+              backgroundColor: dotColor(),
+              flexShrink: 0,
+            }}
+          />
           <NextText variant="small" weight={weight.strong} lines={1}>
             {props.server.name}
           </NextText>
@@ -228,7 +323,7 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
           </NextText>
         </View>
 
-        <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+        <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
           <If
             when={
               props.item.enabled &&
@@ -247,7 +342,7 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
               style={{
                 ...row,
                 height: control.sm,
-                paddingHorizontal: space[12],
+                paddingHorizontal: space[8],
                 borderRadius: radius.md,
                 backgroundColor: c().button,
                 opacity: authBusy() ? opacity.disabled : 1,
@@ -288,6 +383,51 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
             </View>
           </If>
 
+          {/* APG Disclosure button for Env / Headers */}
+          <If when={hasDrawer()}>
+            <View
+              testID={`next-plugin-server-drawer:${props.server.name}`}
+              role="button"
+              focusable
+              accessibilityLabel={drawerLabel()}
+              accessibilityState={{ expanded: drawerOpen() }}
+              onPress={() => drawerOpen.update((v) => !v)}
+              hoverStyle={{ backgroundColor: c().selectedSoft }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                ...row,
+                height: control.sm,
+                paddingHorizontal: space[8],
+                borderRadius: radius.md,
+                backgroundColor: drawerOpen()
+                  ? c().selected
+                  : needsDrawerAttention()
+                    ? c().warningFill
+                    : "transparent",
+                gap: space[4],
+                cursor: "pointer",
+              }}
+            >
+              <NextText
+                variant="caption"
+                tone={
+                  needsDrawerAttention() && !drawerOpen()
+                    ? "warningInk"
+                    : "mutedInk"
+                }
+                weight={weight.medium}
+                mono
+              >
+                {drawerLabel()}
+              </NextText>
+              <KubaiIcon
+                name={drawerOpen() ? "down" : "right"}
+                sm
+                tone="muted"
+              />
+            </View>
+          </If>
+
           <View
             testID={`next-plugin-server-test:${props.server.name}`}
             role="button"
@@ -299,253 +439,282 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
             style={{
               ...row,
               height: control.sm,
-              paddingHorizontal: space[12],
+              paddingHorizontal: space[8],
               borderRadius: radius.md,
-              ...nextElevation(c()).surfaceStyle,
+              backgroundColor: c().canvas,
+              boxShadow: [...shadowSet().btn],
               opacity: testing() ? opacity.disabled : 1,
               cursor: "pointer",
             }}
           >
-            <NextText variant="caption" tone="ink" weight={weight.medium}>
-              {testing()
-                ? isZh()
-                  ? "测试中…"
-                  : "Testing…"
-                : uiText("testConnection")}
+            <NextText variant="caption" weight={weight.medium}>
+              {testing() ? uiText("testing") : isZh() ? "测试" : "Test"}
             </NextText>
           </View>
         </View>
       </View>
 
+      {/* Endpoint / Command */}
       <If when={endpoint()}>
-        <View
-          style={{
-            paddingVertical: space[8],
-            paddingHorizontal: space[12],
-            borderRadius: radius.md,
-            backgroundColor: nextElevation(c()).isDark
-              ? nextElevation(c()).canvas
-              : c().selectedSoft,
-          }}
-        >
-          <NextText variant="caption" tone="mutedInk" mono lines={2}>
-            {endpoint()}
-          </NextText>
-        </View>
+        <NextText variant="caption" tone="muted" mono lines={1}>
+          {endpoint()}
+        </NextText>
       </If>
 
+      {/* Server-level problem */}
       <If when={props.server.problem}>
-        <NextText variant="caption" tone="red">
+        <NextText variant="caption" tone="warningInk">
           {props.server.problem}
         </NextText>
       </If>
 
-      {/* Cursor account sign-in, offered from the host's evidence or the last test */}
-      <If when={cursorOffered()}>
+      {/* Cursor sign-in bar */}
+      <If when={cursorOffered() || cursorId() !== undefined || cursorNote()}>
         <View
           testID={`next-plugin-cursor-login:${props.server.name}`}
-          style={{ gap: space[8] }}
+          style={{ ...row, gap: space[8], flexWrap: "wrap" }}
         >
-          <NextText variant="caption" tone="muted" lines={2}>
-            {cursorSignedIn()
-              ? uiText("cursorReloginNote")
-              : uiText("cursorLoginNote")}
-          </NextText>
-          <View style={{ ...row, gap: space[8] }}>
+          <If when={cursorOffered()}>
             <View
               testID={`next-plugin-cursor-login-btn:${props.server.name}`}
               role="button"
               focusable
-              accessibilityLabel={
-                cursorSignedIn()
-                  ? uiText("cursorRelogin")
-                  : uiText("cursorLogin")
-              }
-              onPress={() =>
-                void cursorLogin(
-                  testResult()?.requiredHeader ?? CURSOR_AUTH_HEADER,
-                )
-              }
+              accessibilityLabel={uiText("cursorLogin")}
+              onPress={() => void cursorLogin(CURSOR_AUTH_HEADER)}
               hoverStyle={{ backgroundColor: c().selected }}
               focusVisibleStyle={focusRing(c())}
               style={{
-                paddingVertical: space[2],
+                height: control.sm,
                 paddingHorizontal: space[8],
                 borderRadius: radius.md,
                 backgroundColor: c().canvas,
                 boxShadow: [...shadowSet().btn],
-                opacity: testing() ? opacity.disabled : 1,
+                justifyContent: "center",
                 cursor: "pointer",
               }}
             >
               <NextText variant="caption" weight={weight.medium}>
-                {cursorSignedIn()
-                  ? uiText("cursorRelogin")
-                  : uiText("cursorLogin")}
+                {uiText("cursorLogin")}
               </NextText>
             </View>
-          </View>
-        </View>
-      </If>
-      <If when={cursorId() !== undefined}>
-        <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
-          <NextText variant="caption" tone="muted">
-            {uiText("cursorLoginWaiting")}
-          </NextText>
-          <View
-            testID={`next-plugin-cursor-cancel:${props.server.name}`}
-            role="button"
-            focusable
-            accessibilityLabel={uiText("cursorLoginCancel")}
-            onPress={cursorCancel}
-            hoverStyle={{ backgroundColor: c().selected }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              paddingVertical: space[2],
-              paddingHorizontal: space[8],
-              borderRadius: radius.md,
-              backgroundColor: c().canvas,
-              boxShadow: [...shadowSet().btn],
-              cursor: "pointer",
-            }}
-          >
-            <NextText variant="caption" weight={weight.medium}>
-              {uiText("cursorLoginCancel")}
+          </If>
+          <If when={cursorId() !== undefined}>
+            <NextText variant="caption" tone="muted">
+              {uiText("cursorLoginWaiting")}
             </NextText>
-          </View>
+            <View
+              testID={`next-plugin-cursor-cancel:${props.server.name}`}
+              role="button"
+              focusable
+              onPress={cursorCancel}
+              style={{
+                height: control.sm,
+                paddingHorizontal: space[8],
+                borderRadius: radius.md,
+                justifyContent: "center",
+                cursor: "pointer",
+              }}
+            >
+              <NextText variant="caption" tone="muted">
+                {uiText("cancel")}
+              </NextText>
+            </View>
+          </If>
+          <If when={cursorNote()}>
+            <NextText variant="caption" tone="muted">
+              {cursorNote()}
+            </NextText>
+          </If>
         </View>
       </If>
-      <If when={cursorNote()}>
-        {(note) => (
-          <NextText variant="caption" tone="muted">
-            {note()}
-          </NextText>
-        )}
-      </If>
 
-      {/* Full environment editor: saved rows, the missing ones, and any row the user adds */}
-      <If
-        when={
-          props.server.transport === "stdio" && props.item.env !== undefined
-        }
-      >
-        <NextPluginEnvEditor item={props.item} server={props.server.name} />
-      </If>
-
-      <If
-        when={
-          props.server.transport !== "stdio" &&
-          Array.isArray(props.item.headers) &&
-          Array.isArray(props.server.headers)
-        }
-      >
-        <NextPluginHeadersEditor
-          item={props.item}
-          server={props.server.name}
-          plainHttp={props.server.plainHttp}
-          declared={props.server.headers}
-        />
-      </If>
-
-      {/* Test result details */}
+      {/* Inline Test Result + Tools / Resources / Prompts Inspector with params */}
       <If when={testResult()}>
         {(res) => {
           const identity = () =>
             formatServerIdentity(res().serverName, res().serverVersion);
+          const ok = () => res().status === "ok";
+          const tabs: () => {
+            key: TestInspectorTab;
+            label: string;
+            count: number;
+          }[] = () => [
+            {
+              key: "tools",
+              label: isZh() ? "工具" : "Tools",
+              count: res().toolCount ?? res().tools.length,
+            },
+            {
+              key: "resources",
+              label: isZh() ? "资源" : "Resources",
+              count: res().resourceCount ?? res().resources?.length ?? 0,
+            },
+            {
+              key: "prompts",
+              label: isZh() ? "提示词" : "Prompts",
+              count: res().promptCount ?? res().prompts?.length ?? 0,
+            },
+          ];
+
           return (
             <View
               testID={`next-plugin-server-result:${props.server.name}`}
               style={{
                 gap: space[8],
-                padding: space[8],
-                borderRadius: radius.md,
-                ...nextElevation(c()).surfaceStyle,
+                paddingTop: space[8],
+                borderTopWidth: border.hair,
+                borderColor: c().border,
               }}
             >
-              <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
-                <NextText
-                  variant="caption"
-                  tone={res().status === "ok" ? "green" : "red"}
-                  weight={weight.strong}
-                >
-                  {testResultLabel(res()) +
-                    (testResultHasTiming(res()) ? ` · ${res().ms} ms` : "")}
-                </NextText>
-                <If when={identity().text}>
-                  <NextText variant="caption" tone="mutedInk" mono>
-                    {identity().text}
+              <View
+                style={{
+                  ...row,
+                  justifyContent: "space-between",
+                  gap: space[8],
+                  flexWrap: "wrap",
+                }}
+              >
+                <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
+                  <NextText
+                    variant="caption"
+                    tone={ok() ? "green" : "red"}
+                    weight={weight.strong}
+                    mono
+                  >
+                    {testResultLabel(res())}
                   </NextText>
-                </If>
-                <If when={res().status === "ok"}>
-                  <NextText variant="caption" tone="muted" mono>
-                    {[
-                      res().toolCount != null
-                        ? formatServerCount("countTool", res().toolCount)
-                        : null,
-                      res().resourceCount != null
-                        ? formatServerCount(
-                            "countResource",
-                            res().resourceCount,
-                          )
-                        : null,
-                      res().promptCount != null
-                        ? formatServerCount("countPrompt", res().promptCount)
-                        : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </NextText>
+                  <If when={testResultHasTiming(res())}>
+                    <NextText variant="caption" tone="muted" mono tabular>
+                      {`${res().ms} ms`}
+                    </NextText>
+                  </If>
+                  <If when={identity().text}>
+                    <NextText variant="caption" tone="mutedInk" mono>
+                      {identity().text}
+                    </NextText>
+                  </If>
+                </View>
+
+                <If when={ok()}>
+                  <View style={{ ...row, gap: space[4] }}>
+                    <Each of={tabs()} key={(t) => t.key}>
+                      {(tab) => {
+                        const active = () => inspectorTab() === tab().key;
+                        return (
+                          <View
+                            role="button"
+                            focusable
+                            onPress={() => {
+                              inspectorTab.set(tab().key);
+                              showAllItems.set(false);
+                            }}
+                            hoverStyle={{ backgroundColor: c().selectedSoft }}
+                            style={{
+                              height: control.sm,
+                              paddingHorizontal: space[8],
+                              borderRadius: radius.sm,
+                              backgroundColor: active()
+                                ? c().selected
+                                : "transparent",
+                              justifyContent: "center",
+                              cursor: "pointer",
+                            }}
+                          >
+                            <NextText
+                              variant="caption"
+                              tone={active() ? "ink" : "muted"}
+                              weight={active() ? weight.strong : weight.medium}
+                              mono
+                              tabular
+                            >
+                              {`${tab().label} (${tab().count})`}
+                            </NextText>
+                          </View>
+                        );
+                      }}
+                    </Each>
+                  </View>
                 </If>
               </View>
+
               <If when={res().message}>
-                <NextText variant="caption" tone="muted">
+                <NextText variant="caption" tone={ok() ? "muted" : "red"}>
                   {res().message}
                 </NextText>
               </If>
-              <If when={res().status === "ok" && res().tools.length > 0}>
+
+              <If when={ok() && activeInspectorList().length > 0}>
                 <View style={{ gap: space[4] }}>
-                  <Each of={visibleTools()} key={(t) => t.name}>
-                    {(tool) => (
+                  <Each of={activeInspectorList()} key={(it) => it.name}>
+                    {(it) => (
                       <View
                         style={{
                           paddingVertical: space[4],
-                          paddingHorizontal: space[8],
-                          borderRadius: radius.sm,
-                          backgroundColor: c().canvas,
+                          borderTopWidth: border.hair,
+                          borderColor: c().border,
                           gap: space[2],
                         }}
                       >
-                        <NextText variant="caption" weight={weight.strong} mono>
-                          {tool().name}
-                        </NextText>
-                        <If when={tool().description}>
+                        <View
+                          style={{
+                            ...row,
+                            gap: space[4],
+                            flexWrap: "wrap",
+                          }}
+                        >
+                          <NextText
+                            variant="caption"
+                            tone="ink"
+                            weight={weight.strong}
+                            mono
+                          >
+                            {it().name}
+                          </NextText>
+                          <Each of={it().params ?? []} key={(p) => p}>
+                            {(param) => (
+                              <View
+                                style={{
+                                  paddingHorizontal: space[4],
+                                  paddingVertical: space[1],
+                                  borderRadius: radius.sm,
+                                  backgroundColor: c().selected,
+                                }}
+                              >
+                                <NextText
+                                  variant="caption"
+                                  tone="mutedInk"
+                                  mono
+                                >
+                                  {param()}
+                                </NextText>
+                              </View>
+                            )}
+                          </Each>
+                        </View>
+                        <If when={it().description}>
                           <NextText variant="caption" tone="muted" lines={2}>
-                            {tool().description}
+                            {it().description}
                           </NextText>
                         </If>
                       </View>
                     )}
                   </Each>
-                  <If when={res().tools.length > COLLAPSED_TOOLS}>
+
+                  <If when={activeInspectorTotal() > COLLAPSED_ITEMS}>
                     <View
                       role="button"
                       focusable
-                      accessibilityLabel={
-                        showAllTools()
-                          ? uiText("showFewerItems")
-                          : uiText("showAllItems", {
-                              count: String(res().tools.length),
-                            })
-                      }
-                      onPress={() => showAllTools.set(!showAllTools())}
-                      style={{ alignSelf: "flex-end", cursor: "pointer" }}
+                      onPress={() => showAllItems.update((v) => !v)}
+                      style={{ alignSelf: "flex-start", cursor: "pointer" }}
                     >
-                      <NextText variant="caption" tone="mutedInk">
-                        {showAllTools()
-                          ? uiText("showFewerItems")
-                          : uiText("showAllItems", {
-                              count: String(res().tools.length),
-                            })}
+                      <NextText variant="caption" tone="blue">
+                        {showAllItems()
+                          ? isZh()
+                            ? "收起"
+                            : "Show fewer"
+                          : isZh()
+                            ? `显示全部 ${activeInspectorTotal()} 项`
+                            : `Show all ${activeInspectorTotal()}`}
                       </NextText>
                     </View>
                   </If>
@@ -555,38 +724,39 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
           );
         }}
       </If>
+
+      {/* Collapsible Env / Headers Editor Drawer */}
+      <If when={drawerOpen() && isStdio()}>
+        <NextPluginEnvEditor item={props.item} server={props.server.name} />
+      </If>
+
+      <If when={drawerOpen() && isHttp()}>
+        <NextPluginHeadersEditor
+          item={props.item}
+          server={props.server.name}
+          plainHttp={props.server.plainHttp}
+          declared={props.server.headers}
+        />
+      </If>
     </TonalCard>
   );
 }
 
-export function PluginServersCard(props: { item: PluginView }) {
-  const isZh = () => formatLocale().startsWith("zh");
+export function PluginServersCard(props: {
+  item: PluginView;
+  testAllTick?: number;
+}) {
   return (
-    <If when={props.item.servers.length > 0}>
-      <View style={{ gap: space[8] }}>
-        <View
-          style={{
-            ...row,
-            gap: space[8],
-            paddingHorizontal: space[2],
-          }}
-        >
-          <NextText variant="small" tone="mutedInk" weight={weight.strong}>
-            {isZh() ? "MCP 服务器" : "MCP Servers"}
-          </NextText>
-          <NextText variant="caption" tone="faint" mono tabular>
-            {props.item.servers.length}
-          </NextText>
-        </View>
-        <View style={{ gap: space[8] }}>
-          <Each
-            of={props.item.servers}
-            key={(srv) => `${props.item.name}\n${srv.name}`}
-          >
-            {(srv) => <ServerRow item={props.item} server={srv()} />}
-          </Each>
-        </View>
-      </View>
-    </If>
+    <View style={{ gap: space[8] }}>
+      <Each of={props.item.servers} key={(s) => s.name}>
+        {(server) => (
+          <ServerRow
+            item={props.item}
+            server={server()}
+            testAllTick={props.testAllTick}
+          />
+        )}
+      </Each>
+    </View>
   );
 }

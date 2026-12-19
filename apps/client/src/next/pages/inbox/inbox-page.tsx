@@ -22,6 +22,7 @@ import {
   stepInboxSelection,
 } from "../../../shared/inbox-items";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
+import { canHover } from "../../../shared/pointer";
 import { pendingTaskRunConfirm } from "../../../shared/task-run-confirm";
 import {
   colors,
@@ -34,6 +35,7 @@ import {
   avatar,
   border,
   control,
+  opacity,
   radius,
   space,
   weight,
@@ -53,8 +55,8 @@ import { NextTaskRunConfirm } from "../tasks/task-run-confirm";
 import {
   inboxItemSubtitle,
   inboxItemTitle,
+  inboxKindSpec,
   NextInboxPreview,
-  pillSpec,
 } from "./inbox-preview";
 
 const listColumnWidth = 312;
@@ -62,6 +64,8 @@ const listColumnWidth = 312;
 const listPadding = 10;
 // design-value: concept v73 .tonal-item horizontal padding is 10px
 const itemPadX = 10;
+// design-value: semantic kind dot inside calm 2-line inbox row
+const kindDotSize = 6;
 
 function InboxListRow(props: {
   item: NextInboxItem;
@@ -74,43 +78,58 @@ function InboxListRow(props: {
   const c = colors();
   const text = useText();
   const hovered = signal(false);
-  const pill = () => pillSpec(props.item, text);
+  const kind = () => inboxKindSpec(props.item, text, c());
+
+  const prBadge = () =>
+    props.item.variant === "review" || props.item.variant === "blocked"
+      ? props.item.task.pullRequest
+      : undefined;
+
+  const checkGlyph = (checks: "pass" | "fail" | "pending" | "none") => {
+    if (checks === "pass") return { sym: "✓", tone: "green" as const };
+    if (checks === "fail") return { sym: "×", tone: "red" as const };
+    if (checks === "pending") return { sym: "·", tone: "warningInk" as const };
+    return null;
+  };
 
   return (
     <View
-      testID={`next-inbox-row-${props.item.id}`}
-      role="button"
-      accessibilityLabel={inboxItemTitle(props.item)}
-      accessibilityState={{ selected: props.active }}
-      onMouseEnter={() => hovered.set(true)}
+      onMouseEnter={() => hovered.set(canHover)}
       onMouseLeave={() => hovered.set(false)}
-      onPress={props.onSelect}
-      focusVisibleStyle={focusRing(c(), "inset")}
-      style={{
-        paddingVertical: space[8],
-        paddingHorizontal: itemPadX,
-        borderRadius: radius.lg,
-        gap: space[4],
-        ...(props.active
-          ? nextElevation(c()).cardStyle
-          : {
-              ...nextElevation(c()).cardGhostStyle,
-              backgroundColor: hovered()
-                ? nextElevation(c()).cardHover
-                : "transparent",
-            }),
-        ...(props.active && props.keyboardFocused
-          ? {
-              outlineWidth: border.thick,
-              outlineOffset: -border.thick,
-              outlineColor: c().ring,
-            }
-          : {}),
-        cursor: "pointer",
-      }}
+      style={{ position: "relative" }}
     >
-      <View style={{ ...row, justifyContent: "space-between", gap: space[8] }}>
-        <View style={{ ...row, gap: space[8] }}>
+      <View
+        testID={`next-inbox-row-${props.item.id}`}
+        role="option"
+        focusable
+        accessibilityLabel={inboxItemTitle(props.item)}
+        accessibilityState={{ selected: props.active }}
+        onPress={props.onSelect}
+        activeStyle={{ opacity: opacity.hover }}
+        focusVisibleStyle={focusRing(c(), "inset")}
+        style={{
+          paddingVertical: space[8],
+          paddingHorizontal: itemPadX,
+          borderRadius: radius.lg,
+          gap: space[4],
+          ...(props.active
+            ? nextElevation(c()).cardStyle
+            : {
+                ...nextElevation(c()).cardGhostStyle,
+                backgroundColor: hovered() ? c().selectedSoft : "transparent",
+              }),
+          ...(props.active && props.keyboardFocused
+            ? {
+                outlineWidth: border.thick,
+                outlineOffset: -border.thick,
+                outlineColor: c().ring,
+              }
+            : {}),
+          cursor: "pointer",
+        }}
+      >
+        {/* Line 1: 16px avatar + 6px semantic kind dot + bold title + tabular relativeTime */}
+        <View style={{ ...row, gap: space[4], minWidth: 0 }}>
           <If
             when={props.item.variant !== "proposal" ? props.item.agentId : null}
             else={
@@ -126,76 +145,142 @@ function InboxListRow(props: {
               <WinkfoldAvatar id={aid()} size={avatar.sm} shape="circle" />
             )}
           </If>
+
           <View
             style={{
-              paddingVertical: space[1],
-              paddingHorizontal: space[4],
+              width: kindDotSize,
+              height: kindDotSize,
               borderRadius: radius.sm,
-              backgroundColor: c()[pill().bg],
+              backgroundColor: kind().dotColor,
+              flexShrink: 0,
+            }}
+          />
+
+          <NextText
+            variant="small"
+            weight={weight.strong}
+            lines={1}
+            style={{ flex: 1, minWidth: 0 }}
+          >
+            {inboxItemTitle(props.item)}
+          </NextText>
+
+          <View
+            style={{
+              flexShrink: 0,
+              paddingLeft: space[4],
+              opacity: hovered() ? 0 : 1,
             }}
           >
-            <NextText
-              variant="caption"
-              tone={pill().tone}
-              weight={weight.strong}
-              mono
-            >
-              {pill().label}
+            <NextText variant="caption" tone="faint" mono tabular>
+              {relativeTime(props.item.timestamp)}
             </NextText>
           </View>
         </View>
 
-        <View style={{ ...row, gap: space[8] }}>
-          <View
-            testID={`next-inbox-row-open-${props.item.id}`}
-            role="button"
-            focusable={hovered() || props.active}
-            accessibilityLabel={text("nextOpen")}
-            onPress={() => {
-              if (hovered() || props.active) props.onOpenTarget();
-            }}
-            hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              ...row,
-              gap: space[2],
-              paddingVertical: space[2],
-              paddingHorizontal: space[4],
-              borderRadius: radius.md,
-              ...nextElevation(c()).cardStyle,
-              opacity: hovered() || props.active ? 1 : 0,
-              pointerEvents: hovered() || props.active ? "auto" : "none",
-              cursor: hovered() || props.active ? "pointer" : "default",
-            }}
+        {/* Line 2: provenance subtitle + compact deliverable PR chip */}
+        <View
+          style={{
+            ...row,
+            justifyContent: "space-between",
+            gap: space[8],
+            paddingLeft: space[20],
+            minWidth: 0,
+          }}
+        >
+          <NextText
+            variant="caption"
+            tone="muted"
+            lines={1}
+            style={{ flex: 1, minWidth: 0 }}
           >
-            <NextText variant="caption" tone="mutedInk" weight={weight.medium}>
-              {text("nextOpen")}
-            </NextText>
-            <KubaiIcon name="external" sm />
-          </View>
-          <NextText variant="caption" tone="faint" mono>
-            {relativeTime(props.item.timestamp)}
+            {props.subtitle}
           </NextText>
+
+          <If when={prBadge()}>
+            {(pr) => {
+              const glyph = () => checkGlyph(pr().checks);
+              return (
+                <View
+                  testID={`next-inbox-row-pr-${pr().number}`}
+                  style={{
+                    ...row,
+                    gap: space[2],
+                    paddingVertical: space[1],
+                    paddingHorizontal: space[4],
+                    borderRadius: radius.sm,
+                    backgroundColor: props.active
+                      ? nextElevation(c()).recessed
+                      : c().selected,
+                    flexShrink: 0,
+                  }}
+                >
+                  <NextText
+                    variant="caption"
+                    tone="mutedInk"
+                    weight={weight.medium}
+                    mono
+                    tabular
+                  >
+                    {`#${pr().number}`}
+                  </NextText>
+                  <If when={glyph()}>
+                    {(g) => (
+                      <NextText
+                        variant="caption"
+                        tone={g().tone}
+                        weight={weight.bold}
+                        mono
+                      >
+                        {g().sym}
+                      </NextText>
+                    )}
+                  </If>
+                </View>
+              );
+            }}
+          </If>
         </View>
       </View>
 
-      <NextText variant="small" weight={weight.strong} lines={2}>
-        {inboxItemTitle(props.item)}
-      </NextText>
-      <NextText variant="caption" tone="muted" lines={1}>
-        {props.subtitle}
-      </NextText>
+      {/* Sibling 24x24px quick-open trigger (never nested inside role="option") */}
+      <View
+        testID={`next-inbox-row-open-${props.item.id}`}
+        role="button"
+        focusable={hovered() || props.active}
+        accessibilityLabel={text("nextOpen")}
+        onPress={() => {
+          if (hovered() || props.active) props.onOpenTarget();
+        }}
+        hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+        focusVisibleStyle={focusRing(c())}
+        style={{
+          ...row,
+          justifyContent: "center",
+          position: "absolute",
+          top: space[4],
+          right: space[8],
+          width: control.sm,
+          height: control.sm,
+          borderRadius: radius.md,
+          ...nextElevation(c()).cardStyle,
+          opacity: hovered() ? 1 : 0,
+          pointerEvents: hovered() ? "auto" : "none",
+          cursor: hovered() ? "pointer" : "default",
+        }}
+      >
+        <KubaiIcon name="external" sm tone="mutedInk" />
+      </View>
     </View>
   );
 }
 
 /**
- * Desktop Inbox (待处理) page matching concept v73:
- * - Dual-sidebar preview layout (`1px solid var(--border)` divider between adjacent `surface` panes)
- * - Category filter tabs with live item counts & smooth in-place selection continuity
- * - Real loading / error + retry / empty-filter / all-caught-up states
- * - Clean interactive resolution controls for all 5 real host variants
- * - Fast one-click `打开` jump to group chat + docked task right sidebar
+ * Desktop Inbox (待处理) page:
+ * - Calm 312px recessed `role="listbox"` rail with short filter tabs & tabular counts
+ * - 2-line rows without 5-hue pill boxes, sibling 24×24px `↗` quick-open trigger
+ * - Keyboard-first `j`/`k` + `↑`/`↓` + `Enter` triage with in-place focus continuity
+ * - Full-width push navigation on phone viewports
  */
 export function NextInboxPage(props: {
   initialFocus?: string;
@@ -214,6 +299,7 @@ export function NextInboxPage(props: {
   const selectedId = signal(props.initialFocus ?? "");
   const keyboardFocused = signal(false);
   const previewModalOpen = signal(false);
+  const markingRoutinesRead = signal(false);
 
   effect(() => {
     const focus = props.initialFocus;
@@ -235,6 +321,12 @@ export function NextInboxPage(props: {
   const counts = () => countInboxGroups(allItems());
   const filtered = () => filterInboxItems(allItems(), filter());
 
+  const unseenRoutines = () =>
+    allItems().filter(
+      (item): item is Extract<NextInboxItem, { variant: "routine" }> =>
+        item.variant === "routine",
+    );
+
   // Preserve in-place selection when the currently selected item is resolved and leaves the list.
   let lastIndex = 0;
   effect(() => {
@@ -250,10 +342,11 @@ export function NextInboxPage(props: {
     }
   });
 
-  const current = (): NextInboxItem | undefined => {
-    const list = filtered();
-    return resolveInboxSelection(list, selectedId(), lastIndex).selected;
-  };
+  const currentSelection = () =>
+    resolveInboxSelection(filtered(), selectedId(), lastIndex);
+
+  const current = (): NextInboxItem | undefined => currentSelection().selected;
+  const currentIndex = (): number => currentSelection().nextIndex;
 
   const modalBlocked = computed(
     () => Boolean(pendingTaskRunConfirm()) || previewModalOpen(),
@@ -275,6 +368,8 @@ export function NextInboxPage(props: {
     {
       up: () => moveSelection(-1),
       down: () => moveSelection(1),
+      k: () => moveSelection(-1),
+      j: () => moveSelection(1),
     },
     { repeat: true, when: "notEditing" },
   );
@@ -289,8 +384,19 @@ export function NextInboxPage(props: {
     { when: "notEditing" },
   );
 
-  function tabLabel(label: string, count: number): string {
-    return count > 0 ? `${label} ${count}` : label;
+  async function markAllRoutinesRead() {
+    const routines = unseenRoutines();
+    if (!routines.length || markingRoutinesRead()) return;
+    markingRoutinesRead.set(true);
+    try {
+      await host.action(async () => {
+        for (const item of routines) {
+          await host.call("routines", "seen", { routineId: item.routine.id });
+        }
+      });
+    } finally {
+      markingRoutinesRead.set(false);
+    }
   }
 
   function rowSubtitle(item: NextInboxItem): string {
@@ -383,22 +489,22 @@ export function NextInboxPage(props: {
               ? c().canvas
               : nextElevation(c()).recessed,
             borderLeftWidth: isPhone() ? 0 : border.hair,
-            borderRightWidth:
-              !isPhone() && nextElevation(c()).isDark ? border.hair : 0,
+            borderRightWidth: isPhone() ? 0 : border.hair,
             borderColor: nextElevation(c()).isDark
               ? nextElevation(c()).railBorder
               : c().border,
-            padding: listPadding,
+            paddingHorizontal: listPadding,
+            paddingBottom: listPadding,
             gap: space[8],
           }}
         >
-          <View style={{ gap: space[8], flexShrink: 0 }}>
+          <View style={{ gap: space[4], flexShrink: 0 }}>
             <View
               style={{
                 ...row,
                 justifyContent: "space-between",
                 gap: space[8],
-                paddingVertical: space[2],
+                height: control.touch,
                 paddingHorizontal: space[4],
               }}
             >
@@ -421,12 +527,40 @@ export function NextInboxPage(props: {
                       tone="mutedInk"
                       weight={weight.strong}
                       mono
+                      tabular
                     >
                       {String(allItems().length)}
                     </NextText>
                   </View>
                 </If>
               </View>
+
+              <If when={unseenRoutines().length > 0}>
+                <View
+                  testID="next-inbox-mark-routines-read"
+                  role="button"
+                  focusable
+                  accessibilityLabel={text("nextInboxMarkRoutinesRead")}
+                  accessibilityState={{
+                    disabled: markingRoutinesRead(),
+                    busy: markingRoutinesRead(),
+                  }}
+                  onPress={() => void markAllRoutinesRead()}
+                  hoverStyle={{ backgroundColor: c().selectedSoft }}
+                  focusVisibleStyle={focusRing(c(), "inset")}
+                  style={{
+                    ...row,
+                    justifyContent: "center",
+                    width: control.sm,
+                    height: control.sm,
+                    borderRadius: radius.md,
+                    opacity: markingRoutinesRead() ? opacity.disabled : 1,
+                    cursor: markingRoutinesRead() ? "default" : "pointer",
+                  }}
+                >
+                  <KubaiIcon name="check" sm tone="mutedInk" />
+                </View>
+              </If>
             </View>
 
             <SegControl<InboxFilterGroup>
@@ -435,28 +569,30 @@ export function NextInboxPage(props: {
               options={[
                 {
                   value: "all",
-                  label: tabLabel(text("nextAll"), counts().all),
+                  label: text("nextAll"),
+                  meta: counts().all > 0 ? counts().all : undefined,
                 },
                 {
                   value: "question",
-                  label: tabLabel(
-                    text("nextInboxQuestionTab"),
-                    counts().question,
-                  ),
+                  label: text("nextInboxQuestionTab"),
+                  meta: counts().question > 0 ? counts().question : undefined,
                 },
                 {
                   value: "task",
-                  label: tabLabel(text("nextInboxTaskTab"), counts().task),
+                  label: text("nextInboxTaskTab"),
+                  meta: counts().task > 0 ? counts().task : undefined,
                 },
                 {
                   value: "other",
-                  label: tabLabel(text("nextInboxOtherTab"), counts().other),
+                  label: text("nextInboxOtherTab"),
+                  meta: counts().other > 0 ? counts().other : undefined,
                 },
               ]}
               onChange={(next) => {
                 filter.set(next);
                 selectedId.set("");
               }}
+              style={{ alignSelf: "stretch" }}
             />
           </View>
 
@@ -465,6 +601,8 @@ export function NextInboxPage(props: {
             scrollbar={false}
           >
             <View
+              role="listbox"
+              accessibilityLabel={text("pending")}
               style={{
                 gap: space[4],
                 paddingHorizontal: listPadding,
@@ -612,16 +750,21 @@ export function NextInboxPage(props: {
             {(item) => (
               <NextInboxPreview
                 item={item()}
+                index={currentIndex()}
+                total={filtered().length}
+                onPrev={() => moveSelection(-1)}
+                onNext={() => moveSelection(1)}
                 onOpenTarget={openTarget}
                 onOpenTaskPage={props.onOpenTaskPage}
                 onOpenRoutines={props.onOpenRoutines}
-                onModalOpenChange={previewModalOpen.set}
+                onModalOpenChange={(open) => previewModalOpen.set(open)}
               />
             )}
           </If>
         </View>
       </If>
 
+      {/* Shared confirmation dialog for Quick Mark Done / Quick Rerun */}
       <NextTaskRunConfirm />
     </View>
   );

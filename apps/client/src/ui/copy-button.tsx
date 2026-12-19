@@ -1,6 +1,6 @@
 import type { ViewStyle } from "nsh";
 import type { light } from "../components/theme";
-import { cleanup, Clipboard, signal } from "nsh";
+import { cleanup, Clipboard, signal, View } from "nsh";
 import { uiText } from "../i18n";
 import { Button } from "./button";
 
@@ -23,6 +23,7 @@ export function CopyButton(props: {
   onError?: (error: unknown) => void;
 }) {
   const copied = signal(false);
+  const lockedWidth = signal(0);
   let timer: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(timer));
 
@@ -41,18 +42,31 @@ export function CopyButton(props: {
   }
 
   return (
-    <Button
-      label={copied() ? (props.copiedLabel ?? uiText("copied")) : props.label}
-      icon={copied() ? "check" : "copy"}
-      iconOnly={props.iconOnly}
-      tone={props.tone}
-      labelTone={props.labelTone}
-      hoverTone={props.hoverTone}
-      size={props.size}
-      disabled={props.disabled}
-      tooltip={props.tooltip}
-      style={props.style}
-      onPress={() => void copy()}
-    />
+    <View
+      onLayout={({ bounds }) => {
+        if (!copied() && bounds.size.width > lockedWidth()) {
+          lockedWidth.set(Math.ceil(bounds.size.width));
+        }
+      }}
+    >
+      <Button
+        label={copied() ? (props.copiedLabel ?? uiText("copied")) : props.label}
+        icon={copied() ? "check" : "copy"}
+        iconOnly={props.iconOnly}
+        tone={props.tone}
+        labelTone={props.labelTone}
+        hoverTone={props.hoverTone}
+        size={props.size}
+        disabled={props.disabled}
+        tooltip={props.tooltip}
+        style={{
+          ...(lockedWidth() > 0 && !props.iconOnly
+            ? { minWidth: lockedWidth() }
+            : {}),
+          ...props.style,
+        }}
+        onPress={() => void copy()}
+      />
+    </View>
   );
 }

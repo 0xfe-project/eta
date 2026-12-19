@@ -7,6 +7,7 @@ import type {
 import { View } from "nsh";
 import { createParts } from "nsh-ui-sdk";
 import { disclosure } from "nsh-ui-sdk/primitives";
+import { canHover } from "../../shared/pointer";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
 import { icon, opacity, radius, space, weight } from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
@@ -64,8 +65,11 @@ export function NextDisclosure(props: NextDisclosureProps) {
           (props.testID ? `${props.testID}-trigger` : undefined)
         }
         hoverStyle={
-          props.disabled ? undefined : { backgroundColor: el().cardHover }
+          !canHover || props.disabled
+            ? undefined
+            : { backgroundColor: el().cardHover }
         }
+        activeStyle={props.disabled ? undefined : { opacity: opacity.hover }}
         focusVisibleStyle={props.disabled ? undefined : focusRing(c())}
         style={{
           ...row,
@@ -100,9 +104,10 @@ export function NextDisclosure(props: NextDisclosureProps) {
               </If>
             </View>
             <KubaiIcon
-              name={state().open ? "down" : "right"}
+              name="down"
               size={icon.sm}
               tone="muted"
+              rotateDeg={state().open ? 0 : -90}
             />
           </>
         )}

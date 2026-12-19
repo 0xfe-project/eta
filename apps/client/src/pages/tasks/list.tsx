@@ -500,11 +500,13 @@ export function TaskTableRow(props: {
       <Label
         variant="caption"
         tone="muted"
+        lines={1}
         style={{
-          width: desktop() ? columnWidth.number : columnWidth.numberTablet,
+          minWidth: desktop() ? columnWidth.number : columnWidth.numberTablet,
+          flexShrink: 0,
         }}
       >{`#${props.item.number}`}</Label>
-      <Label variant="small" lines={1} style={{ flex: 1 }}>
+      <Label variant="small" lines={1} style={{ flex: 1, minWidth: 0 }}>
         {props.item.title}
       </Label>
       <If when={usageShown() && !phone()}>
@@ -570,6 +572,7 @@ export function TaskTableRow(props: {
           lines={1}
           style={{
             width: desktop() ? columnWidth.owner : columnWidth.ownerTablet,
+            flexShrink: 0,
           }}
         >
           {ownerLine(props.item, host.agent)}
@@ -581,6 +584,7 @@ export function TaskTableRow(props: {
           style={{
             width: desktop() ? columnWidth.time : columnWidth.timeTablet,
             textAlign: "right",
+            flexShrink: 0,
           }}
         >
           {phone() ? relativeTime(props.item.updatedAt) : taskTime(props.item)}

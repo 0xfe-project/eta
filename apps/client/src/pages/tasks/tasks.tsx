@@ -24,7 +24,6 @@ import {
 } from "../../components";
 import { AgentFace } from "../../components/agent-face";
 import { EmptyState } from "../../components/empty-state";
-import { foldNext } from "../../components/motion";
 import { avatar, control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
@@ -122,7 +121,6 @@ export function Tasks(props: {
     !archive() &&
     (props.layout !== "desktop" || listGrouping() === "Part of");
   const collapse = (status: string) => {
-    foldNext();
     expanded.update((items) =>
       items.includes(status)
         ? items.filter((entry) => entry !== status)

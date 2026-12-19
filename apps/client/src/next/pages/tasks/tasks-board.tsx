@@ -4,10 +4,11 @@ import type {
   TaskBoardColumn,
   TaskDisplayProps,
 } from "../../../shared/task-facts";
-import { Overlay, PanResponder, Scroll, signal, View } from "nsh";
+import { Overlay, PanResponder, Scroll, signal, View, windowSize } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { taskExecutorId } from "../../../shared/chat-helpers";
+import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import {
   createDropZoneRegistry,
   hitTestDropZone,
@@ -259,13 +260,19 @@ function BoardCard(props: {
         <View
           style={{
             alignSelf: "flex-start",
+            maxWidth: "100%",
             paddingVertical: space[1],
             paddingHorizontal: space[8],
             borderRadius: radius.md,
             backgroundColor: c().redFill,
           }}
         >
-          <NextText variant="caption" tone="red" weight={weight.medium}>
+          <NextText
+            variant="caption"
+            tone="red"
+            weight={weight.medium}
+            lines={2}
+          >
             {blockedReason()
               ? uiText("taskBlockedReason", { title: blockedReason()!.title })
               : uiText("taskNeedsDecision")}
@@ -310,7 +317,7 @@ function BoardCard(props: {
 
       {/* Footer: subtasks / waiting / usage on left, time on right */}
       <View style={{ ...row, justifyContent: "space-between", gap: space[8] }}>
-        <View style={{ ...row, gap: space[4] }}>
+        <View style={{ ...row, gap: space[4], flexShrink: 1, minWidth: 0 }}>
           <If when={subLabel()}>
             {(sub) => (
               <View
@@ -365,7 +372,13 @@ function BoardCard(props: {
         </View>
 
         <If when={props.showProps.time}>
-          <NextText variant="caption" tone="faint" mono>
+          <NextText
+            variant="caption"
+            tone="faint"
+            mono
+            lines={1}
+            style={{ flexShrink: 0 }}
+          >
             {taskCompactTime(props.task)}
           </NextText>
         </If>
@@ -552,16 +565,23 @@ export function NextTasksBoard(props: {
                     flexShrink: 0,
                   }}
                 >
-                  <View style={{ ...row, gap: space[8] }}>
+                  <View style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}>
                     <TaskGlyph status={col().key} />
                     <NextText
                       variant="small"
                       tone="mutedInk"
                       weight={weight.strong}
+                      lines={1}
+                      style={{ flexShrink: 1, minWidth: 0 }}
                     >
                       {col().label}
                     </NextText>
-                    <NextText variant="caption" tone="faint" mono>
+                    <NextText
+                      variant="caption"
+                      tone="faint"
+                      mono
+                      style={{ flexShrink: 0 }}
+                    >
                       {String(col().items.length)}
                     </NextText>
                     <If when={isDropOver()}>
@@ -569,6 +589,7 @@ export function NextTasksBoard(props: {
                         variant="caption"
                         tone="blue"
                         weight={weight.medium}
+                        style={{ flexShrink: 0 }}
                       >
                         {uiText("dropHere")}
                       </NextText>
@@ -586,6 +607,7 @@ export function NextTasksBoard(props: {
                       borderRadius: radius.md,
                       alignItems: "center",
                       justifyContent: "center",
+                      flexShrink: 0,
                       cursor: "pointer",
                     }}
                   >
@@ -616,7 +638,10 @@ export function NextTasksBoard(props: {
                           task={t()}
                           allTasks={props.allTasks}
                           active={props.selectedTaskId === t().id}
-                          draggable={canDragBoardTask(t(), props.allTasks)}
+                          draggable={
+                            windowSize().width >= NEXT_PHONE_WIDTH &&
+                            canDragBoardTask(t(), props.allTasks)
+                          }
                           dragging={draggingTask()?.id === t().id}
                           showProps={props.showProps}
                           onSelect={() => props.onSelectTask(t().id)}
@@ -647,8 +672,12 @@ export function NextTasksBoard(props: {
                 testID="next-board-drag-ghost"
                 style={{
                   position: "absolute",
-                  left: pt().x + space[8],
-                  top: pt().y + space[8],
+                  left: 0,
+                  top: 0,
+                  transform: [
+                    { translateX: pt().x + space[8] },
+                    { translateY: pt().y + space[8] },
+                  ],
                   width: ghostWidth,
                   padding: space[8],
                   borderRadius: radius.lg,

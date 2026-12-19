@@ -1,5 +1,5 @@
 import type { JSX, ViewStyle } from "nsh";
-import { View } from "nsh";
+import { reduceMotion, View } from "nsh";
 import { Checkbox as BaseCheckbox, Switch as BaseSwitch } from "nsh/base";
 import { pickerTarget } from "../components/element-picker";
 import { colors, focusRing, row } from "../components/theme";
@@ -110,7 +110,7 @@ export function ToggleSwitch(props: {
         width: props.compact ? trackWidth.compact : trackWidth.regular,
         height: props.compact ? space[16] : space[20],
         paddingHorizontal: space[2],
-        justifyContent: props.checked ? "flex-end" : "flex-start",
+        justifyContent: "flex-start",
         borderWidth: 1,
         borderColor: props.checked ? c().button : c().strong,
         backgroundColor: props.checked ? c().button : c().canvas,
@@ -123,6 +123,23 @@ export function ToggleSwitch(props: {
           : props.compact
             ? c().muted
             : c().strong,
+        transform: [
+          {
+            translateX: props.checked
+              ? (props.compact ? trackWidth.compact : trackWidth.regular) -
+                2 -
+                space[2] * 2 -
+                thumbSize()
+              : 0,
+          },
+        ],
+        ...(reduceMotion()
+          ? {}
+          : {
+              transitionProperty: "transform",
+              transitionDuration: 150,
+              transitionTimingFunction: "cubic-bezier(0.32, 0.72, 0, 1)",
+            }),
       }}
     />
   );

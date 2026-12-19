@@ -235,7 +235,7 @@ function TextStep(props: {
             : {}),
         }}
       >
-        <KubaiIcon name={open() ? "down" : "right"} sm />
+        <KubaiIcon name="down" sm rotateDeg={open() ? 0 : -90} />
         <NextText variant="caption" tone="faint" mono>
           {label()}
         </NextText>

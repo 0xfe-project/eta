@@ -57,6 +57,7 @@ import {
   weight,
 } from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
+import { NextScroll } from "./scroll";
 import { NextSpinner } from "./spinner";
 import { NextText } from "./text";
 
@@ -560,7 +561,7 @@ function NextHostErrorAlert(props: {
         cursor: "pointer",
       }}
     >
-      <KubaiIcon name={errorDetailsOpen() ? "down" : "right"} sm />
+      <KubaiIcon name="down" sm rotateDeg={errorDetailsOpen() ? 0 : -90} />
       <NextText variant="caption" tone="mutedInk" weight={weight.medium}>
         {errorDetailsOpen() ? uiText("hideDetails") : uiText("showDetails")}
       </NextText>
@@ -663,14 +664,22 @@ function NextHostErrorAlert(props: {
             backgroundColor: el().recessed,
           }}
         >
-          <NextText
-            variant="caption"
-            tone="mutedInk"
-            mono
-            style={{ flex: 1, minWidth: 0, paddingVertical: space[4] }}
+          <NextScroll
+            style={{
+              flex: 1,
+              minWidth: 0,
+              maxHeight: Math.min(240, windowSize().height * 0.35),
+            }}
           >
-            {props.host.errorDetail()}
-          </NextText>
+            <NextText
+              variant="caption"
+              tone="mutedInk"
+              mono
+              style={{ paddingVertical: space[4] }}
+            >
+              {props.host.errorDetail()}
+            </NextText>
+          </NextScroll>
           <View
             role="button"
             accessibilityLabel={uiText("copy")}

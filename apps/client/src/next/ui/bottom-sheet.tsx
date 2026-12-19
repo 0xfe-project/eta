@@ -11,56 +11,27 @@ import {
 import { registerBackHandler } from "../../shared/back-handler";
 import { createDismissable } from "../../shared/dismissable";
 import { motion } from "../../shared/motion";
+import { NotificationDepth } from "../../shared/notification-depth";
+import { screenInsets } from "../../shared/safe-area";
+import {
+  followPosition,
+  releaseDismisses,
+  sheetExitMs,
+  sheetGrabberHeight,
+  sheetGrabberWidth,
+  sheetRestingReleaseMs,
+  sheetScrimAt,
+  sheetSpring,
+} from "../../shared/sheet-gesture";
 import { colors, fill, nextElevation } from "../../shared/theme";
-import { border, layer, radius, space } from "../../shared/tokens";
+import { border, control, layer, radius, space } from "../../shared/tokens";
+import { NextNotificationHost } from "./notifications";
 
-// design-value: Apple WWDC fluid bottom sheet grabber (36x4), continuous 20px top corners, velocity projection horizon 180ms
-const grabberWidth = 36;
-const grabberHeight = 4;
+export { followPosition, releaseDismisses };
+
+// design-value: Apple WWDC fluid bottom sheet continuous 20px top corners
 const sheetCornerRadius = 20;
 const sheetMaxHeight = "94%" as const;
-const velocityProjectionMs = 180;
-const msPerSecond = 1000;
-const dismissRatio = 0.3;
-const flingVelocityPerSecond = 850;
-const restingReleaseMs = 100;
-const minExitMs = 120;
-const sheetSpring = { stiffness: 420, damping: 34 } as const;
-
-function rubberBand(offset: number): number {
-  return -((-offset) ** 0.72);
-}
-
-function unrubberBand(displayed: number): number {
-  return displayed < 0 ? -((-displayed) ** (1 / 0.72)) : displayed;
-}
-
-export function followPosition(shown: number, fingerDy: number): number {
-  const free = unrubberBand(shown) + fingerDy;
-  return free < 0 ? rubberBand(free) : free;
-}
-
-export function releaseDismisses(
-  displacement: number,
-  velocityPerSecond: number,
-  height: number,
-): boolean {
-  const projected =
-    displacement + (velocityPerSecond * velocityProjectionMs) / msPerSecond;
-  return (
-    projected > height * dismissRatio ||
-    velocityPerSecond > flingVelocityPerSecond
-  );
-}
-
-function scrimAt(y: number, height: number): number {
-  return 1 - Math.min(1, Math.max(0, y / height));
-}
-
-function exitMs(fromY: number, height: number): number {
-  const remaining = Math.min(1, Math.max(0, (height - fromY) / height));
-  return Math.max(minExitMs, motion.dialogOut.phone * remaining);
-}
 
 /**
  * Apple-style fluid bottom sheet:
@@ -83,8 +54,16 @@ export function NextBottomSheet(props: {
 }) {
   const c = colors();
   const el = () => nextElevation(c());
-  const sheetHeight = () =>
-    Math.round(windowSize().height * (props.heightFraction ?? 0.86));
+  const insets = screenInsets();
+  const parentDepth = NotificationDepth();
+  const sheetDepth = () => parentDepth() + 1;
+  const sheetHeight = () => {
+    const preferred = Math.round(
+      windowSize().height * (props.heightFraction ?? 0.86),
+    );
+    const available = Math.max(0, windowSize().height - insets().top);
+    return available > 0 ? Math.min(preferred, available) : preferred;
+  };
 
   const enterHeight = sheetHeight();
   const panel = createMotion({
@@ -128,7 +107,7 @@ export function NextBottomSheet(props: {
       panel.translateY.getValue(),
       scrim.opacity.getValue(),
     ]);
-    const duration = exitMs(fromY, height);
+    const duration = sheetExitMs(fromY, height);
     await Promise.all([
       scrim.play({
         keyframes: { opacity: [fromScrim, 0] },
@@ -169,7 +148,7 @@ export function NextBottomSheet(props: {
   const showAt = (shown: number, dy: number) => {
     const displacement = followPosition(shown, dy);
     panel.translateY.set(displacement);
-    scrim.opacity.set(scrimAt(displacement, sheetHeight()));
+    scrim.opacity.set(sheetScrimAt(displacement, sheetHeight()));
     return displacement;
   };
 
@@ -200,7 +179,7 @@ export function NextBottomSheet(props: {
     onPanResponderRelease: (e, g) => {
       if (leaving()) return;
       const dy = g.dy;
-      const vy = e.timestamp - lastMoveAt > restingReleaseMs ? 0 : g.vy;
+      const vy = e.timestamp - lastMoveAt > sheetRestingReleaseMs ? 0 : g.vy;
       endGesture((shown) => {
         const displacement = showAt(shown, dy);
         if (
@@ -238,69 +217,79 @@ export function NextBottomSheet(props: {
   });
 
   return (
-    <Overlay style={{ ...fill, zIndex: layer.modal }}>
-      <View
-        testID={props.testID ?? "next-bottom-sheet"}
-        style={{
-          ...fill,
-          justifyContent: "flex-end",
-        }}
-      >
-        <View
-          role="button"
-          accessibilityLabel="Close"
-          onPress={requestClose}
-          style={{
-            ...fill,
-            backgroundColor: el().scrim,
-            ...scrim.style,
-          }}
-        />
-        <View
-          testID="next-bottom-sheet-panel"
-          style={{
-            position: "relative",
-            width: "100%",
-            height: sheetHeight(),
-            maxHeight: sheetMaxHeight,
-            backgroundColor: props.backgroundColor ?? el().recessed,
-            borderTopLeftRadius: sheetCornerRadius,
-            borderTopRightRadius: sheetCornerRadius,
-            borderCurve: "continuous",
-            borderTopWidth: el().isDark ? border.hair : 0,
-            borderColor: el().popoverBorder,
-            overflow: "hidden",
-            ...panel.style,
-            pointerEvents: leaving() ? "none" : "auto",
-          }}
-        >
+    <>
+      <Overlay style={{ ...fill, zIndex: layer.modal }}>
+        <NotificationDepth.Provider value={sheetDepth}>
           <View
-            {...responder.panHandlers}
-            testID="next-bottom-sheet-handle"
+            testID={props.testID ?? "next-bottom-sheet"}
             style={{
-              width: "100%",
-              paddingTop: space[8],
-              paddingBottom: space[4],
-              alignItems: "center",
-              justifyContent: "center",
-              flexShrink: 0,
-              cursor: "grab",
+              ...fill,
+              justifyContent: "flex-end",
             }}
           >
             <View
+              role="button"
+              accessibilityLabel="Close"
+              onPress={requestClose}
               style={{
-                width: grabberWidth,
-                height: grabberHeight,
-                borderRadius: radius.pill,
-                backgroundColor: c().strong,
+                ...fill,
+                backgroundColor: el().scrim,
+                ...scrim.style,
               }}
             />
+            <View
+              testID="next-bottom-sheet-panel"
+              style={{
+                position: "relative",
+                width: "100%",
+                height: sheetHeight(),
+                maxHeight: sheetMaxHeight,
+                paddingBottom: insets().bottom,
+                paddingLeft: insets().left,
+                paddingRight: insets().right,
+                backgroundColor: props.backgroundColor ?? el().recessed,
+                borderTopLeftRadius: sheetCornerRadius,
+                borderTopRightRadius: sheetCornerRadius,
+                borderCurve: "continuous",
+                borderTopWidth: el().isDark ? border.hair : 0,
+                borderColor: el().popoverBorder,
+                overflow: "hidden",
+                ...panel.style,
+                pointerEvents: leaving() ? "none" : "auto",
+              }}
+            >
+              <View
+                {...responder.panHandlers}
+                testID="next-bottom-sheet-handle"
+                hitSlop={{ top: space[8], bottom: space[12] }}
+                style={{
+                  width: "100%",
+                  minHeight: control.lg,
+                  paddingTop: space[8],
+                  paddingBottom: space[8],
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                  cursor: "grab",
+                }}
+              >
+                <View
+                  style={{
+                    width: sheetGrabberWidth,
+                    height: sheetGrabberHeight,
+                    borderRadius: radius.pill,
+                    backgroundColor: c().strong,
+                  }}
+                />
+              </View>
+              <View style={{ flex: 1, minHeight: 0 }}>
+                {props.children(requestClose)}
+              </View>
+            </View>
           </View>
-          <View style={{ flex: 1, minHeight: 0 }}>
-            {props.children(requestClose)}
-          </View>
-        </View>
-      </View>
-    </Overlay>
+        </NotificationDepth.Provider>
+      </Overlay>
+      <NextNotificationHost active={!leaving()} depth={sheetDepth()} />
+    </>
   );
 }

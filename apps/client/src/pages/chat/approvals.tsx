@@ -6,7 +6,7 @@ import type {
   RoutineTrigger,
 } from "@eta/client-contracts";
 import type { JSX } from "nsh";
-import { keymap, signal, View } from "nsh";
+import { keymap, reduceMotion, signal, View } from "nsh";
 import {
   Button,
   Caption,
@@ -712,7 +712,10 @@ function Choice(props: {
       style={{
         ...row,
         justifyContent: "center",
-        height: control.md,
+        minHeight: control.md,
+        maxWidth: "100%",
+        minWidth: 0,
+        paddingVertical: space[4],
         paddingHorizontal: space[12],
         borderWidth: 1,
         borderColor: props.selected
@@ -729,7 +732,12 @@ function Choice(props: {
         tracking="caps"
         variant="caption"
         tone={tone()}
-        style={{ textTransform: "uppercase", opacity: waiting() ? 0 : 1 }}
+        style={{
+          textTransform: "uppercase",
+          opacity: waiting() ? 0 : 1,
+          flexShrink: 1,
+          minWidth: 0,
+        }}
       >
         {props.label}
       </Label>
@@ -753,14 +761,25 @@ function Choice(props: {
 }
 
 /** The question a jump went to, its card lit up for a moment. */
-const flashing = signal("");
+const flashing = signal<{ id: string; fading: boolean }>({
+  id: "",
+  fading: false,
+});
 let flashTimer: ReturnType<typeof setTimeout> | undefined;
+let flashFadeTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Lights up the card of question `id` for a moment, after a jump to it. */
 export function flashQuestion(id: string) {
   clearTimeout(flashTimer);
-  flashing.set(id);
-  flashTimer = setTimeout(() => flashing.set(""), 1200);
+  clearTimeout(flashFadeTimer);
+  flashing.set({ id, fading: false });
+  flashTimer = setTimeout(() => {
+    flashing.set({ id, fading: true });
+    flashFadeTimer = setTimeout(
+      () => flashing.set({ id: "", fading: false }),
+      reduceMotion() ? 0 : 900,
+    );
+  }, 1200);
 }
 
 function QuestionCard(props: { item: InteractionView }) {
@@ -801,9 +820,17 @@ function QuestionCard(props: { item: InteractionView }) {
         borderColor: c().strong,
         // A jump from the strip above the transcript lights the card up for a moment.
         backgroundColor:
-          flashing() === props.item.id ? c().warningFill : c().canvas,
+          flashing().id === props.item.id && !flashing().fading
+            ? c().warningFill
+            : c().canvas,
         transitionProperty: "backgroundColor",
-        transitionDuration: flashing() === props.item.id ? 0 : 900,
+        transitionDuration:
+          flashing().id === props.item.id &&
+          flashing().fading &&
+          !reduceMotion()
+            ? 900
+            : 0,
+        transitionTimingFunction: "ease-out",
       }}
     >
       <View
@@ -1050,15 +1077,15 @@ function ProposalCard(props: { operation: CaptainOperationView }) {
           variant="small"
           weight={weight.strong}
           lines={1}
-          style={{ flex: 1 }}
+          style={{ flex: 1, minWidth: 0 }}
         >
           {title()}
         </Label>
         <View
           style={{
-            paddingHorizontal: pending() ? space[4] : 0,
-            borderWidth: pending() ? 1 : 0,
-            borderColor: c().strong,
+            paddingHorizontal: space[4],
+            borderWidth: 1,
+            borderColor: pending() ? c().strong : "transparent",
             flexShrink: 0,
           }}
         >

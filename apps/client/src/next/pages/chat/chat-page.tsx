@@ -7,14 +7,18 @@ import type {
   MessageView,
   TimelineSection,
 } from "@eta/client-contracts";
+import type { JSX, ViewStyle } from "nsh";
 import type { ChatWidth } from "../../../shared/appearance-types";
 import type { ChatFocusTarget } from "../../../shared/chat-decisions";
 import type { HistoryWindow } from "../../../shared/history-window";
 import type { NextRightTab } from "./right-sidebar";
 import {
+  cleanup,
   computed,
+  createMotion,
   effect,
   Overlay,
+  reduceMotion,
   safeArea,
   signal,
   untracked,
@@ -51,6 +55,7 @@ import {
   shownRows,
 } from "../../../shared/history-window";
 import { keptMessages } from "../../../shared/kept-messages";
+import { motion } from "../../../shared/motion";
 import {
   rightTabOrder,
   rightTabsHydrated,
@@ -756,13 +761,7 @@ export function NextChatPage(props: {
       }}
       captain={isCaptainConversation()}
       drawer={Boolean(mode)}
-      insets={
-        mode === "drawer"
-          ? drawerInsets
-          : mode === "sheet"
-            ? () => ({ ...drawerInsets(), top: 0 })
-            : undefined
-      }
+      insets={mode === "drawer" ? drawerInsets : undefined}
       onCloseDrawer={
         mode ? (dismiss ?? (() => narrowRightDrawerOpen.set(false))) : undefined
       }
@@ -1086,39 +1085,21 @@ export function NextChatPage(props: {
           <If
             when={responsive().phone}
             else={
-              <Overlay style={{ ...fill, zIndex: layer.modal }}>
-                <DrawerDismiss
-                  onDismiss={() => {
-                    if (dockedTaskId()) {
-                      setDockedTaskId("");
-                      return;
-                    }
-                    narrowRightDrawerOpen.set(false);
-                  }}
-                />
-                <View style={fill}>
-                  <View
-                    testID="next-right-sidebar-backdrop"
-                    style={{ ...fill, backgroundColor: el().scrim }}
-                    onPress={() => narrowRightDrawerOpen.set(false)}
-                  />
-                  <View
-                    testID="next-right-sidebar-drawer"
-                    style={{
-                      position: "absolute",
-                      top: 0,
-                      right: 0,
-                      bottom: 0,
-                      width: drawerWidth(),
-                      ...el().popoverStyle,
-                      borderRadius: 0,
-                      overflow: "hidden",
-                    }}
-                  >
-                    {renderRightSidebar("drawer")}
-                  </View>
-                </View>
-              </Overlay>
+              <NextRightDrawer
+                width={drawerWidth()}
+                scrim={el().scrim}
+                panelStyle={el().popoverStyle}
+                onDismiss={() => {
+                  if (dockedTaskId()) {
+                    setDockedTaskId("");
+                    return false;
+                  }
+                  return true;
+                }}
+                onClose={() => narrowRightDrawerOpen.set(false)}
+              >
+                {renderRightSidebar("drawer")}
+              </NextRightDrawer>
             }
           >
             <NextBottomSheet
@@ -1179,5 +1160,103 @@ export function NextChatPage(props: {
         </If>
       </View>
     </FileScope.Provider>
+  );
+}
+
+/** Animated slide-in/out right sidebar drawer for tablet & narrow-window viewports. */
+function NextRightDrawer(props: {
+  width: number;
+  scrim: string;
+  panelStyle: ViewStyle;
+  onDismiss: () => boolean;
+  onClose: () => void;
+  children?: JSX.Element;
+}) {
+  const scrimMotion = createMotion();
+  const panelMotion = createMotion();
+  const leaving = signal(false);
+  let gone = false;
+  cleanup(() => {
+    gone = true;
+    scrimMotion.stop();
+    panelMotion.stop();
+  });
+
+  if (!reduceMotion()) {
+    void scrimMotion.play({
+      keyframes: { opacity: [0, 1] },
+      duration: motion.dialogIn.window,
+      easing: motion.open,
+    });
+    void panelMotion.play({
+      keyframes: { translateX: [props.width, 0] },
+      duration: motion.dialogIn.window,
+      easing: motion.open,
+    });
+  }
+
+  const close = () => {
+    if (leaving()) return;
+    if (!props.onDismiss()) return;
+    leaving.set(true);
+    if (reduceMotion()) {
+      props.onClose();
+      return;
+    }
+    void Promise.all([
+      scrimMotion.opacity.getValue(),
+      panelMotion.translateX.getValue(),
+    ]).then(([shown, fromX]) => {
+      if (gone) return;
+      const ratio = Math.max(0.2, shown);
+      const duration = motion.dialogOut.window * ratio;
+      void Promise.all([
+        scrimMotion.play({
+          keyframes: { opacity: [shown, 0] },
+          duration,
+          easing: motion.close,
+        }),
+        panelMotion.play({
+          keyframes: { translateX: [fromX, props.width] },
+          duration,
+          easing: motion.close,
+        }),
+      ]).then(() => {
+        if (!gone) props.onClose();
+      });
+    });
+  };
+
+  return (
+    <Overlay style={{ ...fill, zIndex: layer.modal }}>
+      <DrawerDismiss onDismiss={close} />
+      <View style={fill}>
+        <View
+          testID="next-right-sidebar-backdrop"
+          style={{
+            ...fill,
+            backgroundColor: props.scrim,
+            ...scrimMotion.style,
+          }}
+          onPress={close}
+        />
+        <View
+          testID="next-right-sidebar-drawer"
+          style={{
+            position: "absolute",
+            top: 0,
+            right: 0,
+            bottom: 0,
+            width: props.width,
+            ...props.panelStyle,
+            borderRadius: 0,
+            overflow: "hidden",
+            ...panelMotion.style,
+          }}
+        >
+          {props.children}
+        </View>
+      </View>
+    </Overlay>
   );
 }

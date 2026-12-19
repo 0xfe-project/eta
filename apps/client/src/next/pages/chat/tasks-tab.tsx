@@ -1066,7 +1066,7 @@ function TaskTreeRow(props: {
           variant={isChild() ? "caption" : "small"}
           weight={isChild() ? weight.regular : weight.medium}
           lines={1}
-          style={{ flex: 1 }}
+          style={{ flex: 1, minWidth: 0 }}
         >
           {t().title}
         </NextText>
@@ -1076,11 +1076,12 @@ function TaskTreeRow(props: {
         style={{
           ...row,
           gap: space[4],
+          minWidth: 0,
           paddingLeft:
             rowIndent + (props.entry.parent ? chevronButtonSize + space[4] : 0),
         }}
       >
-        <NextText variant="caption" tone="faint" mono>
+        <NextText variant="caption" tone="faint" mono style={{ flexShrink: 0 }}>
           {`#${t().number}`}
         </NextText>
         <If when={execId()}>
@@ -1089,17 +1090,22 @@ function TaskTreeRow(props: {
           )}
         </If>
         <If when={props.timeFirst}>
-          <NextText variant="caption" tone="mutedInk">
+          <NextText variant="caption" tone="mutedInk" style={{ flexShrink: 0 }}>
             {relativeTime(changedAt())}
           </NextText>
-          <NextText variant="caption" tone="faint">
+          <NextText variant="caption" tone="faint" style={{ flexShrink: 0 }}>
             ·
           </NextText>
         </If>
         <If
           when={badge()}
           else={
-            <NextText variant="caption" tone="muted" lines={1}>
+            <NextText
+              variant="caption"
+              tone="muted"
+              lines={1}
+              style={{ flexShrink: 1, minWidth: 0 }}
+            >
               {assigneeName()}
             </NextText>
           }
@@ -1111,6 +1117,7 @@ function TaskTreeRow(props: {
                 paddingHorizontal: space[4],
                 borderRadius: radius.sm,
                 backgroundColor: b().live ? c().greenFill : c().warningFill,
+                flexShrink: 0,
               }}
             >
               <NextText
@@ -1125,7 +1132,11 @@ function TaskTreeRow(props: {
           )}
         </If>
         <If when={needingCount() > 0}>
-          <NextText variant="caption" tone="warningInk">
+          <NextText
+            variant="caption"
+            tone="warningInk"
+            style={{ flexShrink: 0 }}
+          >
             {uiText("subtasksNeedYou", { count: needingCount() })}
           </NextText>
         </If>
@@ -1136,6 +1147,7 @@ function TaskTreeRow(props: {
                 ...row,
                 gap: space[4],
                 marginLeft: props.timeFirst ? "auto" : 0,
+                flexShrink: 0,
               }}
             >
               <View
@@ -1165,7 +1177,7 @@ function TaskTreeRow(props: {
           <NextText
             variant="caption"
             tone="faint"
-            style={{ marginLeft: subText() ? 0 : "auto" }}
+            style={{ marginLeft: subText() ? 0 : "auto", flexShrink: 0 }}
           >
             {relativeTime(changedAt())}
           </NextText>
