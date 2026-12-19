@@ -1,7 +1,7 @@
 import type { BoardTaskDetail } from "@eta/client-contracts";
 import type { JSX, TextStyle } from "nsh";
 import type { TaskDetailState } from "./task-detail-state";
-import { signal, View } from "nsh";
+import { keyboardFrame, signal, View, windowSize } from "nsh";
 import {
   commentFilesKey,
   createTaskCommentInput,
@@ -157,7 +157,17 @@ function CommentBox(props: {
           label={uiText("comment")}
           placeholder={uiText("commentPlaceholder")}
           minHeight={line() + pad * 2}
-          maxHeight={line() * 6 + pad * 2}
+          maxHeight={
+            props.phone
+              ? Math.max(
+                  line() + pad * 2,
+                  Math.min(
+                    line() * 6 + pad * 2,
+                    (windowSize().height - keyboardFrame().height) * 0.35,
+                  ),
+                )
+              : line() * 6 + pad * 2
+          }
           clip
           padding={{ top: pad, bottom: pad, left: space[12], right: space[12] }}
         />

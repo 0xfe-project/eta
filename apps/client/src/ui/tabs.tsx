@@ -2,8 +2,9 @@ import type { ViewStyle } from "nsh";
 import type { TextVariant } from "../components/theme";
 import { View } from "nsh";
 import { pickerTarget } from "../components/element-picker";
+import { canHover } from "../components/menu";
 import { colors, focusRing, row } from "../components/theme";
-import { border, space, weight } from "../components/tokens";
+import { border, opacity, space, weight } from "../components/tokens";
 import { createRovingFocus } from "./behaviors";
 import { Label } from "./text";
 
@@ -93,9 +94,12 @@ export function Tabs<T extends string>(props: {
                 if (!option().disabled) props.onChange(option().value);
               }}
               hoverStyle={
-                sidebar() && !option().disabled
+                canHover && sidebar() && !option().disabled
                   ? { backgroundColor: c().selected }
                   : undefined
+              }
+              activeStyle={
+                option().disabled ? undefined : { opacity: opacity.hover }
               }
               focusVisibleStyle={focusRing(c(), "inset")}
               style={
@@ -213,9 +217,12 @@ export function Segmented<T extends string>(props: {
                 if (!option().disabled) props.onChange(option().value);
               }}
               hoverStyle={
-                active() || option().disabled
+                !canHover || active() || option().disabled
                   ? undefined
                   : { backgroundColor: c().selected }
+              }
+              activeStyle={
+                option().disabled ? undefined : { opacity: opacity.hover }
               }
               focusVisibleStyle={focusRing(c(), "inset")}
               style={{

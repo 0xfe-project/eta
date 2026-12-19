@@ -1,7 +1,8 @@
 import type { InputRef, JSX, TextStyle, ViewStyle } from "nsh";
-import { View } from "nsh";
+import { platform, View } from "nsh";
 import { Input } from "nsh/base";
 import { pickerTarget } from "../components/element-picker";
+import { touchScreen } from "../components/menu";
 import {
   colors,
   fontFamily,
@@ -96,6 +97,15 @@ export function Field(
         backgroundColor: color().canvas,
         fontFamily: fontFamily(fonts().interface),
         ...textStyle(type(props.compact ? "small" : "body")),
+        ...(platform.os === "web" && touchScreen
+          ? {
+              // design-value: iOS Safari auto-zooms web inputs smaller than 16px on focus
+              fontSize: Math.max(
+                16,
+                type(props.compact ? "small" : "body").size,
+              ),
+            }
+          : {}),
         height: props.compact ? control.md : space[32],
         paddingHorizontal: space[8],
         paddingVertical: props.compact ? 0 : space[4],

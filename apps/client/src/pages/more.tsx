@@ -4,6 +4,7 @@ import type { Page } from "../navigation/routes";
 import { View } from "nsh";
 import { useSavedHosts } from "../app/saved-hosts";
 import { colors, grow, Header, Icon, Label, row } from "../components";
+import { canHover } from "../components/menu";
 import { icon, space } from "../components/tokens";
 import { useText } from "../i18n";
 import { useHost } from "../services/host";
@@ -64,7 +65,7 @@ function MoreRow(props: {
       role="button"
       accessibilityLabel={props.title}
       onPress={props.onPress}
-      hoverStyle={{ backgroundColor: c().selected }}
+      hoverStyle={canHover ? { backgroundColor: c().selected } : undefined}
       activeStyle={{ backgroundColor: c().selected }}
       style={{
         ...row,

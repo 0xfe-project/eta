@@ -46,6 +46,7 @@ import {
   setKnownPictureSize,
 } from "../../shared/picture-viewer-state";
 import { screenInsets } from "../../shared/safe-area";
+import { createLightboxGesture } from "../../shared/sheet-gesture";
 import { fileDialogsAvailable, revealSaved } from "../../shared/system-save";
 import {
   colors,
@@ -84,7 +85,6 @@ const fallbackWidth = 240;
 const fallbackHeight = 160;
 const placeholderMinWidth = 160;
 const placeholderMinHeight = 96;
-const swipeThreshold = 48;
 const fileViewerWidth = 840;
 const fileViewerHeight = "80%" as const;
 const lineNumWidth = 44;
@@ -187,6 +187,15 @@ function NextLightboxOverlay(props: {
     props.onIndex(next);
   };
 
+  const gesture = createLightboxGesture({
+    enabled: () => !actual(),
+    canPrev: () => props.index() > 0,
+    canNext: () => props.index() < count() - 1,
+    stageHeight: () => stage().height,
+    onStep: step,
+    onDismiss: () => props.onIndex(undefined),
+  });
+
   const unbindKeys = keymap.bind(
     { left: () => step(-1), right: () => step(1) },
     { when: "always", overFocused: true },
@@ -217,9 +226,11 @@ function NextLightboxOverlay(props: {
           gap: space[12],
           // design-value: dark glass lightbox backdrop for crisp contrast in both light and dark themes
           backgroundColor: "rgba(10, 10, 12, 0.92)",
+          ...gesture.backdropStyle,
         }}
       >
         <View
+          {...gesture.panHandlers}
           role="button"
           testID="picture-stage"
           accessibilityLabel={picture().caption}
@@ -231,14 +242,8 @@ function NextLightboxOverlay(props: {
               height: event.bounds.size.height,
             })
           }
-          onPress={() => actual.update((was) => !was)}
-          onPanEnd={(event) => {
-            if (actual() || event.cancelled) return;
-            const { x, y } = event.translation;
-            if (Math.abs(x) < swipeThreshold || Math.abs(x) < Math.abs(y)) {
-              return;
-            }
-            step(x < 0 ? 1 : -1);
+          onPress={() => {
+            if (!gesture.suppressesPress()) actual.update((was) => !was);
           }}
           style={{
             flex: 1,
@@ -247,6 +252,7 @@ function NextLightboxOverlay(props: {
             justifyContent: "center",
             overflow: "hidden",
             cursor: actual() ? "zoom-out" : "zoom-in",
+            ...gesture.stageStyle,
           }}
         >
           <Each of={[`${picture().key}:${actual()}`]}>

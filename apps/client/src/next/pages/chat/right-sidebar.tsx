@@ -120,6 +120,7 @@ function DraggableRightTab(props: {
   icon: KubaiIconName;
   label: string;
   active: boolean;
+  draggable?: boolean;
   hasThumb: boolean;
   dragDimmed: boolean;
   onSelect: () => void;
@@ -184,6 +185,7 @@ function DraggableRightTab(props: {
 
   const responder = PanResponder.create({
     onStartShouldSetPanResponder: (e, g) => {
+      if (props.draggable === false) return false;
       suppressNextPress = false;
       pressOffset = { x: e.locationX, y: e.locationY };
       originPage = {
@@ -193,6 +195,7 @@ function DraggableRightTab(props: {
       return false;
     },
     onMoveShouldSetPanResponder: (e, g) => {
+      if (props.draggable === false) return false;
       if (Math.abs(g.dx) < tabDragThreshold) return false;
       if (!originPage) {
         originPage = { x: g.x0, y: g.y0 };
@@ -536,7 +539,7 @@ export function NextRightSidebar(props: {
                     transform: [{ translateX: frame().origin.x }],
                     ...(thumbAnimated() && !reduceMotion()
                       ? {
-                          transitionProperty: "transform, width",
+                          transitionProperty: "transform",
                           transitionDuration: segSlideMs,
                           transitionTimingFunction: segEasing,
                         }
@@ -552,6 +555,7 @@ export function NextRightSidebar(props: {
                   icon={tab().icon}
                   label={tab().label}
                   active={props.tab === tab().id}
+                  draggable={!props.drawer}
                   hasThumb={Boolean(activeFrame() && !dragState())}
                   dragDimmed={dragState()?.id === tab().id}
                   onSelect={() => selectTab(tab().id)}

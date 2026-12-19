@@ -83,6 +83,7 @@ export function NextPhoneTabBar(props: {
               accessibilityLabel={text(tab().labelKey)}
               accessibilityState={{ selected: active() }}
               onPress={() => props.onSelect(tab().id)}
+              activeStyle={{ backgroundColor: c().selectedSoft }}
               focusVisibleStyle={focusRing(c(), "inset")}
               style={{
                 flex: 1,

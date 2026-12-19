@@ -1,7 +1,7 @@
 import type { MemberView, MessageView } from "@eta/client-contracts";
 import type { ChatWidth } from "../../../shared/appearance-types";
 import type { Delivery } from "../../../shared/outbox";
-import { computed, View, windowSize } from "nsh";
+import { computed, keyboardFrame, View, windowSize } from "nsh";
 import {
   ChatInputField,
   createChatInput,
@@ -11,6 +11,8 @@ import {
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { chatMaxWidth } from "../../../shared/appearance-types";
+import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
+import { canHover } from "../../../shared/pointer";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
   control,
@@ -360,7 +362,10 @@ function NextComposerBody(
             editable={!isBlocked()}
             autoFocus={input.resume}
             minHeight={editorMinHeight}
-            maxHeight={windowSize().height * 0.35}
+            maxHeight={Math.max(
+              editorMinHeight,
+              (windowSize().height - keyboardFrame().height) * 0.35,
+            )}
             padding={editorPad}
           />
 
@@ -378,15 +383,31 @@ function NextComposerBody(
                 accessibilityLabel={uiText("attachFiles")}
                 accessibilityState={{ disabled: input.attachDisabled() }}
                 onPress={input.pickFiles}
+                hitSlop={
+                  windowSize().width < NEXT_PHONE_WIDTH
+                    ? (control.touch - control.lg) / 2
+                    : undefined
+                }
                 hoverStyle={
+                  canHover && !input.attachDisabled()
+                    ? { backgroundColor: c().selected }
+                    : undefined
+                }
+                activeStyle={
                   input.attachDisabled()
                     ? undefined
-                    : { backgroundColor: c().selected }
+                    : { backgroundColor: c().selected, opacity: opacity.hover }
                 }
                 focusVisibleStyle={focusRing(c())}
                 style={{
-                  width: control.sm,
-                  height: control.sm,
+                  width:
+                    windowSize().width < NEXT_PHONE_WIDTH
+                      ? control.lg
+                      : control.sm,
+                  height:
+                    windowSize().width < NEXT_PHONE_WIDTH
+                      ? control.lg
+                      : control.sm,
                   borderRadius: radius.md,
                   alignItems: "center",
                   justifyContent: "center",
@@ -408,13 +429,26 @@ function NextComposerBody(
                 accessibilityLabel={text("nextSend")}
                 accessibilityState={{ disabled: !input.sendable() }}
                 onPress={input.send}
+                hitSlop={
+                  windowSize().width < NEXT_PHONE_WIDTH
+                    ? (control.touch - control.lg) / 2
+                    : undefined
+                }
                 hoverStyle={
-                  input.sendable() ? { opacity: opacity.hover } : undefined
+                  canHover && input.sendable()
+                    ? { opacity: opacity.hover }
+                    : undefined
+                }
+                activeStyle={
+                  input.sendable() ? { opacity: opacity.muted } : undefined
                 }
                 focusVisibleStyle={focusRing(c())}
                 style={{
                   ...row,
-                  height: control.sm,
+                  height:
+                    windowSize().width < NEXT_PHONE_WIDTH
+                      ? control.lg
+                      : control.sm,
                   paddingHorizontal: space[12],
                   borderRadius: radius.md,
                   backgroundColor: c().button,

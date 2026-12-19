@@ -60,6 +60,7 @@ export function PhoneTabItem(props: {
       accessibilityLabel={text(props.tab[1])}
       accessibilityState={{ selected: props.selected }}
       onPress={() => props.onPress()}
+      activeStyle={{ backgroundColor: c().selectedSoft }}
       style={{
         flex: 1,
         height: sizes.phoneNav - border.hair,

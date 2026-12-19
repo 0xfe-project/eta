@@ -5,6 +5,8 @@ import { createDismissable } from "../../shared/dismissable";
 import { dialogPresence } from "../../shared/motion";
 import { NEXT_PHONE_WIDTH } from "../../shared/next-responsive";
 import { NotificationDepth } from "../../shared/notification-depth";
+import { canHover } from "../../shared/pointer";
+import { screenInsets } from "../../shared/safe-area";
 import {
   colors,
   fill,
@@ -16,6 +18,7 @@ import {
   border,
   control,
   layer,
+  opacity,
   radius,
   space,
   weight,
@@ -88,9 +91,11 @@ export function Modal(props: {
     },
   });
 
+  const insets = screenInsets();
   const parentDepth = NotificationDepth();
   const modalDepth = () => parentDepth() + 1;
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
+  const pad = () => (isPhone() ? space[8] : space[24]);
 
   return (
     <>
@@ -102,7 +107,10 @@ export function Modal(props: {
               zIndex: layer.modal,
               alignItems: "center",
               justifyContent: "center",
-              padding: isPhone() ? space[8] : space[24],
+              paddingTop: insets().top + pad(),
+              paddingBottom: insets().bottom + pad(),
+              paddingLeft: insets().left + pad(),
+              paddingRight: insets().right + pad(),
             }}
           >
             <View
@@ -177,11 +185,24 @@ export function Modal(props: {
                         role="button"
                         accessibilityLabel="Close"
                         onPress={close}
-                        hoverStyle={{ backgroundColor: el().cardHover }}
+                        hitSlop={
+                          isPhone()
+                            ? (control.touch - control.lg) / 2
+                            : undefined
+                        }
+                        hoverStyle={
+                          canHover
+                            ? { backgroundColor: el().cardHover }
+                            : undefined
+                        }
+                        activeStyle={{
+                          backgroundColor: el().cardHover,
+                          opacity: opacity.hover,
+                        }}
                         focusVisibleStyle={focusRing(c())}
                         style={{
-                          width: control.sm,
-                          height: control.sm,
+                          width: isPhone() ? control.lg : control.sm,
+                          height: isPhone() ? control.lg : control.sm,
                           borderRadius: radius.md,
                           alignItems: "center",
                           justifyContent: "center",

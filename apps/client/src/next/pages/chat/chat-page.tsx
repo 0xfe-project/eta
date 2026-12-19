@@ -756,13 +756,7 @@ export function NextChatPage(props: {
       }}
       captain={isCaptainConversation()}
       drawer={Boolean(mode)}
-      insets={
-        mode === "drawer"
-          ? drawerInsets
-          : mode === "sheet"
-            ? () => ({ ...drawerInsets(), top: 0 })
-            : undefined
-      }
+      insets={mode === "drawer" ? drawerInsets : undefined}
       onCloseDrawer={
         mode ? (dismiss ?? (() => narrowRightDrawerOpen.set(false))) : undefined
       }

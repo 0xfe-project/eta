@@ -1,4 +1,6 @@
-import { signal, View } from "nsh";
+import { signal, View, windowSize } from "nsh";
+import { NEXT_PHONE_WIDTH } from "../../shared/next-responsive";
+import { canHover } from "../../shared/pointer";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
 import {
   control,
@@ -91,6 +93,7 @@ export function NextSelect<T extends string>(props: {
   };
 
   const inactive = () => Boolean(props.disabled || props.busy);
+  const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
 
   const trigger = (
     <View
@@ -105,13 +108,19 @@ export function NextSelect<T extends string>(props: {
       onLayout={({ bounds }) => {
         if (bounds.size.width > 0) triggerWidth.set(bounds.size.width);
       }}
-      hoverStyle={inactive() ? undefined : { backgroundColor: el().cardHover }}
+      hitSlop={isPhone() ? (control.touch - control.lg) / 2 : undefined}
+      hoverStyle={
+        !canHover || inactive()
+          ? undefined
+          : { backgroundColor: el().cardHover }
+      }
+      activeStyle={inactive() ? undefined : { backgroundColor: el().cardHover }}
       focusVisibleStyle={focusRing(c())}
       style={{
         ...row,
         justifyContent: "space-between",
         gap: space[8],
-        height: control.md,
+        height: isPhone() ? control.lg : control.md,
         paddingHorizontal: space[12],
         borderRadius: radius.md,
         ...(props.fullWidth
@@ -187,6 +196,11 @@ export function NextSelect<T extends string>(props: {
                   setOpen(false);
                 }}
                 hoverStyle={
+                  !canHover || opt().disabled
+                    ? undefined
+                    : { backgroundColor: el().cardHover }
+                }
+                activeStyle={
                   opt().disabled
                     ? undefined
                     : { backgroundColor: el().cardHover }
@@ -196,7 +210,8 @@ export function NextSelect<T extends string>(props: {
                   ...row,
                   justifyContent: "space-between",
                   gap: space[8],
-                  paddingVertical: space[4],
+                  minHeight: isPhone() ? control.touch : undefined,
+                  paddingVertical: isPhone() ? space[8] : space[4],
                   paddingHorizontal: space[8],
                   borderRadius: radius.sm,
                   backgroundColor: selected() ? el().cardActive : "transparent",

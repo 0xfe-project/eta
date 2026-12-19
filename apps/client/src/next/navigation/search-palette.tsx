@@ -12,7 +12,17 @@ import type {
   SectionKey,
 } from "../../shared/search/model";
 import type { KubaiIconName } from "../ui/kubai-icon";
-import { cleanup, effect, keymap, Overlay, signal, Text, View } from "nsh";
+import {
+  cleanup,
+  effect,
+  keymap,
+  Overlay,
+  platform,
+  signal,
+  Text,
+  View,
+  windowSize,
+} from "nsh";
 import { Input } from "nsh/base";
 import { floatingMaterial } from "../../desktop/material";
 import { localizedText, uiText } from "../../i18n";
@@ -20,6 +30,9 @@ import { follow, relativeTime, useHost } from "../../services/host";
 import { highlightParts } from "../../shared/artifact-filter";
 import { registerBackHandler } from "../../shared/back-handler";
 import { createDismissable } from "../../shared/dismissable";
+import { NEXT_PHONE_WIDTH } from "../../shared/next-responsive";
+import { touchScreen } from "../../shared/pointer";
+import { screenInsets } from "../../shared/safe-area";
 import { messageSearchOf } from "../../shared/search/message-search";
 import {
   jumpSection,
@@ -643,6 +656,26 @@ export function NextSearchPalette(
       "快速跳转群组、任务、页面，或输入 > 执行动作…",
     );
 
+  const insets = screenInsets();
+  const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
+  const preventIosZoom = platform.os === "web" && touchScreen;
+  // design-value: iOS Safari auto-zooms web inputs smaller than 16px on focus
+  const inputFontSize = () =>
+    preventIosZoom || isPhone()
+      ? Math.max(16, searchInputFontSize)
+      : searchInputFontSize;
+  const topPad = () => (isPhone() ? insets().top + space[8] : paletteTop);
+  const bottomPad = () => insets().bottom + space[12];
+  const sidePad = () => (isPhone() ? space[12] : space[24]);
+  const maxResultsHeight = () => {
+    if (!isPhone()) return resultsMaxHeight;
+    // Reserve space for the 48px search input row + ~40px scope chip row + top/bottom insets
+    const chromeHeight = space[48] + space[48];
+    const available =
+      windowSize().height - topPad() - bottomPad() - chromeHeight;
+    return Math.max(space[64] * 2, Math.min(resultsMaxHeight, available));
+  };
+
   return (
     <Overlay style={fill}>
       <View
@@ -650,8 +683,10 @@ export function NextSearchPalette(
           ...fill,
           zIndex: layer.modal,
           alignItems: "center",
-          paddingTop: paletteTop,
-          paddingHorizontal: space[24],
+          paddingTop: topPad(),
+          paddingBottom: bottomPad(),
+          paddingLeft: insets().left + sidePad(),
+          paddingRight: insets().right + sidePad(),
         }}
       >
         <View
@@ -727,7 +762,7 @@ export function NextSearchPalette(
                 height: "100%",
                 color: c().ink,
                 placeholderColor: c().faint,
-                fontSize: searchInputFontSize,
+                fontSize: inputFontSize(),
                 fontFamily: fontFamily(
                   fonts().interface || nextSansFont,
                   "regular",
@@ -803,7 +838,7 @@ export function NextSearchPalette(
           {/* Results list */}
           <NextScroll
             testID="next-search-palette-results"
-            style={{ maxHeight: resultsMaxHeight, flexShrink: 1 }}
+            style={{ maxHeight: maxResultsHeight(), flexShrink: 1 }}
             contentStyle={{ paddingVertical: space[8], gap: space[4] }}
             scrollbar={false}
             onScroll={(event) => {

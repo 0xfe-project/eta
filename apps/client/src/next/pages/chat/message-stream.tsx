@@ -107,6 +107,7 @@ import {
 import { indexInserts } from "../../../shared/insert-message";
 import { activeReply } from "../../../shared/member-status";
 import { messageTime } from "../../../shared/message-time";
+import { canHover, touchScreen } from "../../../shared/pointer";
 import { openArtifactInBrowser } from "../../../shared/preview-url";
 import {
   processStepCount,
@@ -782,10 +783,21 @@ function MessageActionButton(props: {
         align: props.tooltipAlign ?? "center",
       })}
       onPress={props.onPress}
-      onMouseEnter={() => hovered.set(true)}
+      hitSlop={touchScreen ? (control.touch - control.sm) / 2 : undefined}
+      onMouseEnter={() => {
+        if (canHover) hovered.set(true);
+      }}
       onMouseLeave={() => hovered.set(false)}
-      hoverStyle={{
+      hoverStyle={
+        canHover
+          ? {
+              backgroundColor: el().isDark ? el().cardHover : c().selected,
+            }
+          : undefined
+      }
+      activeStyle={{
         backgroundColor: el().isDark ? el().cardHover : c().selected,
+        opacity: opacity.hover,
       }}
       focusVisibleStyle={focusRing(c())}
       style={{
@@ -873,7 +885,7 @@ function UserMessageRow(props: {
     previousId = id;
   });
 
-  const actionsRevealed = () => hovered() || focusWithin();
+  const actionsRevealed = () => !canHover || hovered() || focusWithin();
   const canCopy = () => (props.message.text ?? "").trim() !== "";
 
   return (
@@ -966,7 +978,7 @@ function NextChannelMessageRow(props: {
     previousId = id;
   });
 
-  const actionsRevealed = () => hovered() || focusWithin();
+  const actionsRevealed = () => !canHover || hovered() || focusWithin();
   const parts = () => channelMessageParts(props.message.text ?? "", props.mark);
   const photo = () =>
     channelSenderProfile(
@@ -1225,7 +1237,7 @@ function AgentMessageRow(props: {
     props.message.status !== "failed" &&
     ((props.message.text ?? "").trim() !== "" ||
       attachedFilesOf(props.message).length > 0);
-  const actionsRevealed = () => hovered() || focusWithin();
+  const actionsRevealed = () => !canHover || hovered() || focusWithin();
   const canCopyAnswer = () =>
     !props.hideBody &&
     !active() &&

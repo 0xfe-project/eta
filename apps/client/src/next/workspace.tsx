@@ -43,6 +43,7 @@ import { follow, useHost } from "../services/host";
 import { exitAppOnBack, registerBackHandler } from "../shared/back-handler";
 import { resolveNextResponsiveLayout } from "../shared/next-responsive";
 import { link, workspaceLocation } from "../shared/routes";
+import { keyboardShown } from "../shared/safe-area";
 import { rememberPlace } from "../shared/search/recent";
 import { bindSystemNotifications } from "../shared/system-notifications";
 import { openAgentChat } from "../shared/templates/agent-chat";
@@ -510,6 +511,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
       page() === "usage");
   const showPhoneTabBar = () =>
     isPhone() &&
+    !keyboardShown() &&
     !showPhoneChatDetail() &&
     page() !== "settings" &&
     !isPhoneMoreSubpage();

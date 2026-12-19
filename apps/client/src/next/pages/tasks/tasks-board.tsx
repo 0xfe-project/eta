@@ -4,10 +4,11 @@ import type {
   TaskBoardColumn,
   TaskDisplayProps,
 } from "../../../shared/task-facts";
-import { Overlay, PanResponder, Scroll, signal, View } from "nsh";
+import { Overlay, PanResponder, Scroll, signal, View, windowSize } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { taskExecutorId } from "../../../shared/chat-helpers";
+import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import {
   createDropZoneRegistry,
   hitTestDropZone,
@@ -616,7 +617,10 @@ export function NextTasksBoard(props: {
                           task={t()}
                           allTasks={props.allTasks}
                           active={props.selectedTaskId === t().id}
-                          draggable={canDragBoardTask(t(), props.allTasks)}
+                          draggable={
+                            windowSize().width >= NEXT_PHONE_WIDTH &&
+                            canDragBoardTask(t(), props.allTasks)
+                          }
                           dragging={draggingTask()?.id === t().id}
                           showProps={props.showProps}
                           onSelect={() => props.onSelectTask(t().id)}

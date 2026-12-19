@@ -5,6 +5,7 @@ import { context, platform, reduceMotion, safeArea, signal, View } from "nsh";
 import { Menu, MenuItem, MenuSeparator, Popover, Sheet } from "nsh/base";
 import { registerBackHandler } from "../shared/back-handler";
 import { createDismissable } from "../shared/dismissable";
+import { canHover, touchScreen } from "../shared/pointer";
 import { Compact } from "./density";
 import { EmptyState } from "./empty-state";
 import { menuMotion } from "./motion";
@@ -54,32 +55,7 @@ export function menuEngine(
   return "sheet";
 }
 
-interface MediaQueryHost {
-  matchMedia?: (query: string) => { matches: boolean };
-}
-
-/** Whether a browser's primary pointer matches `query`, else `fallback`. */
-function pointerMatches(query: string, fallback: boolean) {
-  if (platform.os !== "web") return fallback;
-  const match = (globalThis as MediaQueryHost).matchMedia?.(query);
-  return match ? match.matches : fallback;
-}
-
-/**
- * A finger is the pointer: menu rows and tap areas grow to the touch size,
- * whatever the layout (it does not change how a menu shows).
- */
-export const touchScreen = pointerMatches(
-  "(pointer: coarse)",
-  !platform.desktop,
-);
-
-/**
- * The pointer can rest over a view, so hover feedback means something there;
- * a touch would leave it behind. NSH reports no pointer capability, so a
- * native app counts its desktops (a mouse), a browser asks its media query.
- */
-export const canHover = pointerMatches("(hover: hover)", platform.desktop);
+export { canHover, touchScreen };
 
 /** The least height of a menu row a finger presses, in a popup. */
 export const touchRow = 44;
@@ -215,9 +191,9 @@ export function MenuFrame(props: {
       paddingBottom: baseBottom + bottomInset(),
     };
   };
-  const contentBody = (native: boolean) => (
+  const contentBody = (native: boolean, includeSheetChrome = true) => (
     <>
-      <If when={sheet()}>
+      <If when={sheet() && includeSheetChrome}>
         <Grabber />
         {props.sheetHeader}
       </If>
@@ -316,11 +292,13 @@ export function MenuFrame(props: {
           popupStyle={{ ...sheetStyle(), maxHeight: sheetMaxHeight }}
           backdropStyle={{ backgroundColor: c().sheetScrim }}
         >
+          <Grabber />
+          {props.sheetHeader}
           <If
             when={scrollable()}
             else={
               <View role="menu" style={{ flexShrink: 1 }}>
-                {contentBody(false)}
+                {contentBody(false, false)}
               </View>
             }
           >
@@ -329,7 +307,7 @@ export function MenuFrame(props: {
               style={{ flexShrink: 1 }}
               scrollbar={false}
             >
-              {contentBody(false)}
+              {contentBody(false, false)}
             </SmoothScroll>
           </If>
         </Sheet>
