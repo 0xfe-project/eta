@@ -249,7 +249,11 @@ export function NextHostRestartScreen(props: { onConnect: () => void }) {
   return (
     <If when={ctrl.shown()}>
       {(current) => (
-        <NextFullscreenOverlay zIndex={overlayZIndex}>
+        <NextFullscreenOverlay
+          zIndex={overlayZIndex}
+          dismissible={current().state === "rolled-back"}
+          onDismiss={() => ctrl.dismiss(current().id)}
+        >
           <View
             role="alert"
             testID="next-host-updating"

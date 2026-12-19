@@ -18,6 +18,7 @@ import { floatingMaterial } from "../../desktop/material";
 import { localizedText, uiText } from "../../i18n";
 import { follow, relativeTime, useHost } from "../../services/host";
 import { highlightParts } from "../../shared/artifact-filter";
+import { registerBackHandler } from "../../shared/back-handler";
 import { createDismissable } from "../../shared/dismissable";
 import { fade, fadeIn, fadeOut, motion, passing } from "../../shared/motion";
 import { messageSearchOf } from "../../shared/search/message-search";
@@ -509,6 +510,14 @@ export function NextSearchPalette(
   createDismissable({
     onDismiss: close,
     enabled: () => !leaving(),
+  });
+  registerBackHandler({
+    priority: "overlay",
+    enabled: () => !leaving(),
+    onBack: () => {
+      close();
+      return true;
+    },
   });
 
   const scope = signal<Scope>("all");

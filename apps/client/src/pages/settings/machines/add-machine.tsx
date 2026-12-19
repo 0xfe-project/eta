@@ -24,6 +24,7 @@ import {
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import { registerBackHandler } from "../../../shared/back-handler";
 import { Tabs } from "../../../ui";
 import { createDismissable } from "../../../ui/behaviors";
 import { PaneBack } from "../section";
@@ -66,6 +67,14 @@ export function AddMachine(props: { phone: boolean; onClose: () => void }) {
   >;
   const installing = () =>
     Boolean(installId()) && !["done", "failed"].includes(install()?.step ?? "");
+  registerBackHandler({
+    priority: "overlay",
+    enabled: () => !props.phone,
+    onBack: () => {
+      if (!busy() && !installing()) props.onClose();
+      return true;
+    },
+  });
   const installSlow = signal(false);
   effect(() => {
     const active = installing();

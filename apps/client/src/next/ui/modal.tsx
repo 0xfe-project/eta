@@ -1,5 +1,6 @@
 import type { JSX, ViewStyle } from "nsh";
 import { cleanup, Overlay, signal, View, windowSize } from "nsh";
+import { registerBackHandler } from "../../shared/back-handler";
 import { createDismissable } from "../../shared/dismissable";
 import { fade, fadeIn, fadeOut, motion, passing } from "../../shared/motion";
 import { NEXT_PHONE_WIDTH } from "../../shared/next-responsive";
@@ -45,6 +46,7 @@ export function Modal(props: {
   panelStyle?: ViewStyle;
   children?: JSX.Element;
   onEscape?: () => boolean;
+  onBack?: () => boolean;
   onBeforeClose?: () => boolean;
   onClose: () => void;
 }) {
@@ -80,6 +82,16 @@ export function Modal(props: {
       close();
     },
     enabled: () => props.dismissible !== false && !leaving(),
+  });
+  registerBackHandler({
+    priority: "overlay",
+    enabled: () => !leaving(),
+    onBack: () => {
+      if (props.onBack ? props.onBack() : props.onEscape?.()) return true;
+      if (props.dismissible === false) return true;
+      close();
+      return true;
+    },
   });
 
   const parentDepth = NotificationDepth();
@@ -269,6 +281,14 @@ export function NextFullscreenOverlay(props: {
     onDismiss: () => props.onDismiss?.(),
     enabled: () => Boolean(props.dismissible && props.onDismiss),
     overFocused: props.overFocused,
+  });
+  registerBackHandler({
+    priority: "overlay",
+    enabled: () => props.active !== false,
+    onBack: () => {
+      if (props.dismissible && props.onDismiss) props.onDismiss();
+      return true;
+    },
   });
   return (
     <>

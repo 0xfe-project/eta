@@ -1,7 +1,7 @@
-import { cleanup, platform, signal, View, WebView } from "nsh";
-import { BackHandler } from "nsh/mobile";
+import { cleanup, signal, View, WebView } from "nsh";
 import decoder from "../../../assets/qr-decoder.txt?url";
 import { fill, grow } from "../../components";
+import { registerBackHandler } from "../../shared/back-handler";
 import { scannerDocument } from "./scanner-document";
 
 const cameraOrigin = "https://eta-camera.invalid/";
@@ -16,13 +16,13 @@ export function Scanner(props: {
   cleanup(() => {
     closed = true;
   });
-  if (platform.os === "android")
-    cleanup(
-      BackHandler.on("press", () => {
-        props.onClose();
-        return true;
-      }),
-    );
+  registerBackHandler({
+    priority: "overlay",
+    onBack: () => {
+      props.onClose();
+      return true;
+    },
+  });
   function unavailable() {
     if (!closed) props.onUnavailable();
   }

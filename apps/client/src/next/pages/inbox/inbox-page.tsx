@@ -12,6 +12,7 @@ import { computed, effect, keymap, signal, View, windowSize } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
+import { registerBackHandler } from "../../../shared/back-handler";
 import {
   buildInboxItems,
   countInboxGroups,
@@ -350,6 +351,14 @@ export function NextInboxPage(props: {
   const phoneDetailOpen = signal(Boolean(props.initialFocus));
   const showPhonePreview = () =>
     isPhone() && phoneDetailOpen() && Boolean(current());
+  registerBackHandler({
+    priority: "detail",
+    enabled: showPhonePreview,
+    onBack: () => {
+      phoneDetailOpen.set(false);
+      return true;
+    },
+  });
 
   return (
     <View

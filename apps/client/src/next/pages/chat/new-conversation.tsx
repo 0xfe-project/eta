@@ -1416,6 +1416,8 @@ export function NextNewConversation(props: {
     >
       <NextBottomSheet
         testID="next-new-conversation-modal"
+        dismissible={!saving()}
+        onEscape={handleBack}
         onClose={handleClose}
         style={{ height: phoneSheetHeight }}
       >

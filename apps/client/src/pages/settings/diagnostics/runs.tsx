@@ -26,6 +26,7 @@ import { control, space } from "../../../components/tokens";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import { registerBackHandler } from "../../../shared/back-handler";
 import { CopyButton } from "../../../ui";
 import { createDismissable } from "../../../ui/behaviors";
 import { emptyStyle, EntityRow, PaneBack, SectionHeader } from "../section";
@@ -214,6 +215,13 @@ export function RunTimeline(props: {
 }) {
   const host = useHost();
   createDismissable({ onDismiss: props.onClose });
+  registerBackHandler({
+    priority: "overlay",
+    onBack: () => {
+      props.onClose();
+      return true;
+    },
+  });
   const outcome = useOutcome();
   const c = colors();
   const open = signal<ReadonlySet<number>>(new Set());

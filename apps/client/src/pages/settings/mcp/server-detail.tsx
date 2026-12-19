@@ -20,8 +20,8 @@ import { control, space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import { registerBackHandler } from "../../../shared/back-handler";
 import { openExternalLink } from "../../../shared/browsers";
-
 import { CopyButton } from "../../../ui";
 import { createDismissable } from "../../../ui/behaviors";
 import {
@@ -85,6 +85,13 @@ export function McpDetail(props: {
     "",
   );
   const busy = () => !!busyAction();
+  registerBackHandler({
+    priority: "overlay",
+    onBack: () => {
+      if (!busy()) props.onBack();
+      return true;
+    },
+  });
   const feedback = signal("");
   const phone = () => props.layout === "phone";
   const server = props.item;

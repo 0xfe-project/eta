@@ -30,6 +30,7 @@ import {
   space,
   weight,
 } from "../components/tokens";
+import { dispatchBackPress, registerBackHandler } from "../shared/back-handler";
 import { createDismissable } from "./behaviors";
 import { CloseButton } from "./button";
 import { Header } from "./header";
@@ -45,7 +46,11 @@ const grabberWidth = 36;
 /** The header bar: a phone sheet's (44 with no divider under it), a stepped dialog's. */
 const headerHeight = { sheet: 40, plainSheet: 44, step: 48 } as const;
 
-type NativeDialogProps = DialogProps & { leaving?: boolean; phone?: boolean };
+type NativeDialogProps = DialogProps & {
+  leaving?: boolean;
+  phone?: boolean;
+  managedBack?: boolean;
+};
 
 /**
  * Shared native `<Dialog>` primitive that mounts the unified `NotificationHost` inside its native
@@ -66,6 +71,17 @@ function DialogSurface(props: NativeDialogProps) {
   const depth = () => parentDepth() + 1;
   // Memoize children so sibling NotificationHost overlay updates never re-evaluate or remount the dialog body.
   const content = computed(() => props.children);
+  if (!props.managedBack) {
+    registerBackHandler({
+      priority: "overlay",
+      enabled: () => props.open !== false && !props.leaving,
+      onBack: () => {
+        if (props.closeOnEscape === false) return true;
+        props.onOpenChange?.({ open: false, reason: "cancel" });
+        return true;
+      },
+    });
+  }
   return (
     <Dialog
       testID={props.testID}
@@ -146,6 +162,7 @@ export function Modal(props: {
   /** Escape and the system back go here first; return true when the modal stepped back instead
    * of closing. The close button and the backdrop always close. */
   onEscape?: () => boolean;
+  onBack?: () => boolean;
   onClose: () => void;
 }) {
   const color = colors();
@@ -177,6 +194,16 @@ export function Modal(props: {
       if (!props.onEscape?.()) close();
     },
     enabled: () => props.dismissible !== false && !leaving(),
+  });
+  registerBackHandler({
+    priority: "overlay",
+    enabled: () => !leaving(),
+    onBack: () => {
+      if (props.onBack ? props.onBack() : props.onEscape?.()) return true;
+      if (props.dismissible === false) return true;
+      close();
+      return true;
+    },
   });
   const insets = screenInsets();
   const focused = props.modalFocus && !props.phone;
@@ -342,8 +369,12 @@ export function Modal(props: {
         animation="none"
         closeOnEscape={false}
         closeOnBackdropPress={false}
+        managedBack
         leaving={leaving()}
         phone={props.phone}
+        onCancel={() => {
+          if (platform.os === "android") dispatchBackPress();
+        }}
         onOpenChange={({ open }) => {
           if (!open) close();
         }}

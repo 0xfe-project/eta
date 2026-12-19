@@ -25,6 +25,7 @@ import { Input } from "nsh/base";
 import { formatLocale, localizedText, uiText } from "../../../i18n";
 import { relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
+import { registerBackHandler } from "../../../shared/back-handler";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import {
   buildConfigurePayload,
@@ -126,6 +127,14 @@ export function InstalledScene(props: {
   const query = signal("");
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
   const phoneDetailOpen = signal(Boolean(props.selectedName));
+  registerBackHandler({
+    priority: "detail",
+    enabled: () => isPhone() && phoneDetailOpen(),
+    onBack: () => {
+      phoneDetailOpen.set(false);
+      return true;
+    },
+  });
   const selectPlugin = (name: string) => {
     props.onSelect(name);
     if (isPhone()) phoneDetailOpen.set(true);

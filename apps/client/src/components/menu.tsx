@@ -3,6 +3,8 @@ import type { Placement } from "nsh/base";
 import type { Layout } from "./theme";
 import { context, platform, reduceMotion, safeArea, signal, View } from "nsh";
 import { Menu, MenuItem, MenuSeparator, Popover, Sheet } from "nsh/base";
+import { registerBackHandler } from "../shared/back-handler";
+import { createDismissable } from "../shared/dismissable";
 import { Compact } from "./density";
 import { EmptyState } from "./empty-state";
 import { menuMotion } from "./motion";
@@ -171,6 +173,18 @@ export function MenuFrame(props: {
     props.onOpenChange?.(next);
   };
   const close = () => change(false);
+  createDismissable({
+    enabled: () => engine() !== "menu" && opened(),
+    onDismiss: close,
+  });
+  registerBackHandler({
+    priority: "overlay",
+    enabled: () => engine() !== "menu" && opened(),
+    onBack: () => {
+      close();
+      return true;
+    },
+  });
   const surfaceInsets = screenInsets();
   const bottomInset = () => Math.max(safeArea().bottom, surfaceInsets().bottom);
   // At least `popupMargin` from the window, even when a caller asks for less.

@@ -40,6 +40,7 @@ import { desktopWindow } from "../desktop/material";
 import { WindowBar } from "../desktop/window";
 import { useText } from "../i18n";
 import { follow, useHost } from "../services/host";
+import { exitAppOnBack, registerBackHandler } from "../shared/back-handler";
 import { resolveNextResponsiveLayout } from "../shared/next-responsive";
 import { link, workspaceLocation } from "../shared/routes";
 import { rememberPlace } from "../shared/search/recent";
@@ -512,6 +513,43 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     !showPhoneChatDetail() &&
     page() !== "settings" &&
     !isPhoneMoreSubpage();
+
+  registerBackHandler({
+    priority: "drawer",
+    enabled: () => responsive().narrowLeftSidebar && narrowSidebarExpanded(),
+    onBack: () => {
+      narrowSidebarExpanded.set(false);
+      return true;
+    },
+  });
+  registerBackHandler({
+    priority: "navigation",
+    enabled: () =>
+      showPhoneChatDetail() ||
+      isPhoneMoreSubpage() ||
+      page() === "settings" ||
+      page() !== "chat",
+    onBack: () => {
+      if (page() === "settings") {
+        navigate(previousPage());
+        return true;
+      }
+      if (isPhoneMoreSubpage()) {
+        navigate("more");
+        return true;
+      }
+      phoneChatOpen.set(false);
+      if (page() !== "chat") navigate("chat");
+      return true;
+    },
+  });
+  registerBackHandler({
+    priority: "root",
+    onBack: () => {
+      exitAppOnBack();
+      return true;
+    },
+  });
   const pendingCount = () => host.list("inbox").length;
 
   return (

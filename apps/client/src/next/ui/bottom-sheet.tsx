@@ -7,6 +7,7 @@ import {
   View,
   windowSize,
 } from "nsh";
+import { registerBackHandler } from "../../shared/back-handler";
 import { createDismissable } from "../../shared/dismissable";
 import { colors, fill, nextElevation } from "../../shared/theme";
 import { border, layer, radius, space } from "../../shared/tokens";
@@ -36,6 +37,8 @@ export function NextBottomSheet(props: {
   testID?: string;
   heightFraction?: number;
   backgroundColor?: string;
+  dismissible?: boolean;
+  onEscape?: () => boolean;
   onClose: () => void;
   style?: ViewStyle;
   children?: JSX.Element;
@@ -78,7 +81,22 @@ export function NextBottomSheet(props: {
     return 1 - progress * 0.85;
   };
 
-  createDismissable({ onDismiss: props.onClose });
+  createDismissable({
+    enabled: () => props.dismissible !== false,
+    onDismiss: () => {
+      if (props.onEscape?.()) return;
+      props.onClose();
+    },
+  });
+  registerBackHandler({
+    priority: "overlay",
+    onBack: () => {
+      if (props.onEscape?.()) return true;
+      if (props.dismissible === false) return true;
+      props.onClose();
+      return true;
+    },
+  });
 
   return (
     <Overlay style={{ ...fill, zIndex: layer.modal }}>
@@ -92,7 +110,7 @@ export function NextBottomSheet(props: {
         <View
           role="button"
           accessibilityLabel="Close"
-          onPress={props.onClose}
+          onPress={props.dismissible === false ? undefined : props.onClose}
           style={{
             ...fill,
             backgroundColor: el().scrim,
