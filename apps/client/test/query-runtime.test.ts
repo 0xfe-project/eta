@@ -1,5 +1,5 @@
 import { TRPC_CAPABILITY_HEADER } from "@eta/client-contracts";
-import { lifecycle } from "nsh";
+import { lifecycle, network } from "nsh";
 import { expect, test } from "nsh/test";
 import { focusManager, onlineManager } from "tanstack-query-nsh";
 import {
@@ -16,6 +16,7 @@ test("bindHostToQueryRuntime bridges WS online status, cold-start HTTP capabilit
   const host = createHost();
   host.address.set({ origin: "http://cold-start.invalid" });
   const dispose = bindHostToQueryRuntime(host);
+  const unsubOnline = onlineManager.subscribe(() => {});
   try {
     expect(focusManager.isFocused()).toBe(lifecycle() === "active");
     expect(onlineManager.isOnline()).toBe(false);
@@ -65,10 +66,15 @@ test("bindHostToQueryRuntime bridges WS online status, cold-start HTTP capabilit
 
     host.paused.set(false);
     expect(onlineManager.isOnline()).toBe(true);
+
+    // Override to false before dispose so the post-dispose assertion verifies restoration to network().online.
+    host.paused.set(true);
+    expect(onlineManager.isOnline()).toBe(false);
   } finally {
     dispose();
+    unsubOnline();
   }
-  expect(onlineManager.isOnline()).toBe(false);
+  expect(onlineManager.isOnline()).toBe(network().online);
 });
 
 test("createScopedQueryClient retains cache across same-origin reconnects and clears on origin switch", () => {

@@ -22,9 +22,8 @@ import {
   mentionLabel,
 } from "@eta/client-contracts/composer-target";
 import { computed, effect, Keyboard, signal, untracked } from "nsh";
-import { useQuery } from "tanstack-query-nsh";
+import { useQuery, useQueryClientAccessor } from "tanstack-query-nsh";
 import { conversationsApi } from "../api/domains/conversations";
-import { useEtaQueryClientAccessor } from "../api/eta-query";
 import { queryKeys } from "../api/keys";
 import { useTransport } from "../api/transport";
 import {
@@ -161,7 +160,7 @@ export function createChatInput(options: ChatInputOptions) {
   }
 
   const transport = useTransport();
-  const getQueryClient = useEtaQueryClientAccessor();
+  const getQueryClient = useQueryClientAccessor();
   const skillsEnabled = signal(false);
   const skillsQuery = useQuery(() =>
     conversationsApi.queries.skills(transport, conversationId, {
