@@ -338,3 +338,29 @@ setInterval(() => {}, 1000);
     );
   });
 });
+
+describe("a host that asks for a token", () => {
+  it("says where its token is, from the line it is ready with", async () => {
+    const fake = join(dir, "gated.ts");
+    await writeFile(
+      fake,
+      String.raw`
+const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
+const server = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response("ok") });
+console.log(JSON.stringify({ port: server.port, tokenFile: "/data/.eta/access-token" }));
+process.on("SIGTERM", () => process.exit(0));
+setInterval(() => {}, 1000);
+`,
+    );
+    host = new LocalHost({
+      command: [process.execPath, fake],
+      cwd: dir,
+      env: process.env,
+      summary: join(dir, "summary"),
+    });
+    await host.spawn();
+    expect(host.tokenFile).toBeUndefined();
+    await host.ready();
+    expect(host.tokenFile).toBe("/data/.eta/access-token");
+  });
+});

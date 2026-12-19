@@ -114,12 +114,18 @@ export class LocalHost {
   #pipe: string | undefined;
   #stopping = false;
   #port = 0;
+  #tokenFile: string | undefined;
   #readyLine = "";
   /** When the host said its migrations run, while it is not ready. */
   #migratingSince: number | undefined;
 
   constructor(options: LocalHostOptions) {
     this.#options = options;
+  }
+
+  /** The file of the token it asks for, once it has said it asks for one. */
+  get tokenFile(): string | undefined {
+    return this.#tokenFile;
   }
 
   /** The port it listens on: 0 until the first start has said. */
@@ -193,10 +199,11 @@ export class LocalHost {
     for (;;) {
       const text = this.#readyLine;
       if (text.includes("\n")) {
-        const { port } = JSON.parse(text.slice(0, text.indexOf("\n"))) as {
-          port: number;
-        };
+        const { port, tokenFile } = JSON.parse(
+          text.slice(0, text.indexOf("\n")),
+        ) as { port: number; tokenFile?: string | null };
         this.#port = port;
+        this.#tokenFile = tokenFile ?? undefined;
         return port;
       }
       if (child.exitCode !== null)
