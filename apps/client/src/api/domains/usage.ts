@@ -1,5 +1,4 @@
 import type {
-  UsageQueryResult,
   UsageSubscriptionsResult,
   UsageWindow,
 } from "@eta/client-contracts";
@@ -54,7 +53,7 @@ export const usageApi = {
                   effectiveProvider === "all" ? null : effectiveProvider,
               })
           : skipToken,
-        placeholderData: keepPreviousData<UsageQueryResult>,
+        placeholderData: keepPreviousData,
         meta: { errorPolicy: "silent" as const },
       }),
 

@@ -19,9 +19,8 @@ import {
 } from "@eta/client-contracts";
 import { effect, Picker, signal, View, windowSize } from "nsh";
 import { Input } from "nsh/base";
-import { useQuery } from "tanstack-query-nsh";
+import { useQuery, useQueryClientAccessor } from "tanstack-query-nsh";
 import { agentsApi } from "../../../api/domains/agents";
-import { useEtaQueryClientAccessor } from "../../../api/eta-query";
 import { useTransport } from "../../../api/transport";
 import { localizedText, uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
@@ -128,7 +127,7 @@ export interface NextTemplateGalleryProps {
 export function NextTemplateGallery(props: NextTemplateGalleryProps) {
   const host = useHost();
   const transport = useTransport();
-  const queryClient = useEtaQueryClientAccessor();
+  const queryClient = useQueryClientAccessor();
   const c = colors();
   const fonts = Fonts();
   const type = textFaces();

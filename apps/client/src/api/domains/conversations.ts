@@ -1,4 +1,3 @@
-import type { ConversationResults } from "@eta/client-contracts";
 import type { ApiTransport } from "../transport";
 import { keepPreviousData, queryOptions, skipToken } from "tanstack-query-nsh";
 import { queryKeys } from "../keys";
@@ -20,7 +19,7 @@ export const conversationsApi = {
                 })
             : skipToken,
         staleTime: 2_000,
-        placeholderData: keepPreviousData<ConversationResults["skills"]>,
+        placeholderData: keepPreviousData,
         meta: { errorPolicy: "silent" as const },
       }),
   },

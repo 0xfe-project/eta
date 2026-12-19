@@ -647,22 +647,19 @@ function PreviewMarkdownImage(props: {
   const transport = useTransport();
   const projectId = computed(() => props.projectId);
   const height = signal(placeholderImageHeight);
-  const pathImgQuery = useQuery(() =>
-    projectsApi.queries.readPath(transport, props.path, projectId(), {
-      enabled: props.machine === true,
-      errorPolicy: "silent",
-    }),
-  );
-  const fileImgQuery = useQuery(() =>
-    projectsApi.queries.readFile(transport, projectId() ?? "", props.path, {
-      enabled: props.machine !== true,
-      errorPolicy: "silent",
-    }),
+  const imgQuery = useQuery(() =>
+    props.machine
+      ? projectsApi.queries.readPath(transport, props.path, projectId(), {
+          errorPolicy: "silent",
+        })
+      : projectsApi.queries.readFile(transport, projectId() ?? "", props.path, {
+          errorPolicy: "silent",
+        }),
   );
   const image = ():
     | Extract<ProjectFileContent, { kind: "image" }>
     | undefined => {
-    const content = props.machine ? pathImgQuery.data() : fileImgQuery.data();
+    const content = imgQuery.data();
     return content?.kind === "image" ? content : undefined;
   };
   const oversize = () => {
@@ -842,45 +839,44 @@ export function NextFilePreviewModal(props: {
     activePath.set(path);
   };
 
-  const pathQuery = useQuery(() =>
-    projectsApi.queries.readPath(transport, activePath(), projectId(), {
-      enabled: onMachine() && !unsupported(),
-    }),
-  );
-  const fileQuery = useQuery(() =>
-    projectsApi.queries.readFile(transport, projectId() ?? "", activePath(), {
-      enabled: !onMachine(),
-    }),
+  const previewQuery = useQuery(() =>
+    onMachine()
+      ? projectsApi.queries.readPath(transport, activePath(), projectId(), {
+          enabled: !unsupported(),
+        })
+      : projectsApi.queries.readFile(
+          transport,
+          projectId() ?? "",
+          activePath(),
+        ),
   );
 
   const where = (): { machine: string; path: string } | undefined => {
-    const res = onMachine() ? pathQuery.data() : undefined;
-    return res ? { machine: res.machine.name, path: res.path } : undefined;
+    const res = previewQuery.data();
+    return res && "machine" in res
+      ? { machine: res.machine.name, path: res.path }
+      : undefined;
   };
   const listing = ():
     | Omit<Extract<MachinePathContent, { kind: "directory" }>, "machine">
     | undefined => {
-    const res = onMachine() ? pathQuery.data() : undefined;
+    const res = previewQuery.data();
     if (!res || res.kind !== "directory") return undefined;
     const { machine: _machine, ...found } = res;
     return found;
   };
   const content = (): ProjectFileContent | undefined => {
-    if (onMachine()) {
-      const res = pathQuery.data();
-      if (!res || res.kind === "directory") return undefined;
+    const res = previewQuery.data();
+    if (!res || res.kind === "directory") return undefined;
+    if ("machine" in res) {
       const { machine: _machine, ...found } = res;
       return found;
     }
-    return fileQuery.data();
+    return res;
   };
-  const loading = () =>
-    !unsupported() &&
-    (onMachine() ? pathQuery.isPending() : fileQuery.isPending());
+  const loading = () => !unsupported() && previewQuery.isPending();
   const error = () =>
-    unsupported()
-      ? undefined
-      : ((onMachine() ? pathQuery.error() : fileQuery.error()) ?? undefined);
+    unsupported() ? undefined : (previewQuery.error() ?? undefined);
 
   const shownPath = () => where()?.path ?? activePath();
   const fileName = () => baseName(shownPath()) || shownPath();
@@ -1078,8 +1074,7 @@ export function NextFilePreviewModal(props: {
             error={{
               title: uiText("fileLoadError"),
               description: error() ? problemText(error()) : undefined,
-              retry: () =>
-                void (onMachine() ? pathQuery.refetch() : fileQuery.refetch()),
+              retry: () => void previewQuery.refetch(),
             }}
             empty={{ title: uiText("filePreviewNeedsHostUpdate") }}
             style={{ padding: space[16] }}

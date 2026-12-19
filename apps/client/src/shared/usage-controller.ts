@@ -10,9 +10,12 @@ import type {
 import type { Signal } from "nsh";
 import type { QueryClient } from "tanstack-query-nsh";
 import { effect, signal, untracked } from "nsh";
-import { useMutation, useQuery } from "tanstack-query-nsh";
+import {
+  useMutation,
+  useQuery,
+  useQueryClientAccessor,
+} from "tanstack-query-nsh";
 import { usageApi } from "../api/domains/usage";
-import { useEtaQueryClientAccessor } from "../api/eta-query";
 import { queryKeys } from "../api/keys";
 import { useTransport } from "../api/transport";
 import { follow } from "../services/host";
@@ -49,7 +52,7 @@ function useUsageFilters(
 export function useUsageController(options?: { defaultWindow?: UsageWindow }) {
   const transport = useTransport();
   const { host } = transport;
-  const getClient = useEtaQueryClientAccessor();
+  const getClient = useQueryClientAccessor();
   const defaultWindow = options?.defaultWindow ?? "30d";
 
   follow(() => "usage");
