@@ -249,7 +249,7 @@ export function NextBottomSheet(props: {
         <View
           role="button"
           accessibilityLabel="Close"
-          onPress={props.dismissible === false ? undefined : requestClose}
+          onPress={requestClose}
           style={{
             ...fill,
             backgroundColor: el().scrim,
