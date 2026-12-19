@@ -1,4 +1,5 @@
 export { ArtifactPreviewModal } from "./artifact-preview-modal";
+export type { SheetDetent } from "./bottom-sheet";
 export { NextBottomSheet } from "./bottom-sheet";
 export { NextDisclosure } from "./disclosure";
 export { NextFileTreeRow } from "./file-tree";

@@ -81,8 +81,9 @@ test("the phone new-conversation sheet is drawn 92% tall and rests on the bottom
   await app.press("id:next-phone-chat-new-btn");
   await app.waitFor("id:next-new-conversation-modal");
   await app.clock!.runFor(400);
+  const handle = app.layout("id:next-bottom-sheet-handle");
   const panel = app.layout("id:next-bottom-sheet-panel");
-  expect(panel?.height).toBe(776);
+  expect((handle?.height ?? 0) + (panel?.height ?? 0)).toBe(776);
   expect((panel?.y ?? 0) + (panel?.height ?? 0)).toBe(844);
 });
 
