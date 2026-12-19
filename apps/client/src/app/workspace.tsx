@@ -33,7 +33,6 @@ import {
   View,
   windowSize,
 } from "nsh";
-import { BackHandler } from "nsh/mobile";
 import { colors, fill, grow, keyboardShown, row, sizes } from "../components";
 import { useModels } from "../components/model-select";
 import { fadeIn, motion, passing, pushed } from "../components/motion";
@@ -74,12 +73,10 @@ import { TemplateGallery } from "../pages/templates/gallery";
 import { UsagePage } from "../pages/usage/usage-page";
 import { follow, useHost } from "../services/host";
 import { chatMaxWidth } from "../shared/appearance-types";
-import { hasBackLayer, popBackLayer } from "../shared/back-layer";
+import { exitAppOnBack, registerBackHandler } from "../shared/back-handler";
 import { openAgentChat } from "../shared/templates/agent-chat";
 import { pluginBundledAgentDraft } from "../shared/templates/gallery-helpers";
 import { requestedTemplate } from "../shared/templates/link";
-import { dismissTop, topDismissable } from "../ui/behaviors";
-import { backAction } from "./back";
 import { showsPhoneHostSetup } from "./workspace-gate";
 
 /** The conversation list on a tablet narrower than 960. */
@@ -167,7 +164,8 @@ export function Workspace(props: {
   let leavingTask = "";
   /** A task changed in the layer it opened in: it comes in over the page under it, or another
    * takes its place. On the Tasks page the page itself does the same. */
-  const taskLayer = () => phone() && page() !== "tasks";
+  const taskLayer = () =>
+    page() !== "tasks" && (phone() || page() === "pending");
   const taskCovers = () => Boolean(task() && taskLayer());
   const taskBackStack: string[] = [];
   function openTask(id: string) {
@@ -367,48 +365,50 @@ export function Workspace(props: {
         showConversation(Boolean(next.conversation));
       }),
     );
-  // The system back key on Android: what closes next comes from backAction, which reads the
-  // layers in the order a user sees them. The web and desktop builds never register it, so their
-  // behavior is unchanged.
-  if (platform.os === "android")
-    cleanup(
-      BackHandler.on("press", () => {
-        const action = backAction({
-          overlay: topDismissable(),
-          settings: settings(),
-          task: taskCovers(),
-          layer: hasBackLayer(),
-          phone: phone(),
-          page: page(),
-          conversation: mobileOpen(),
-          onboarding: Boolean(setup()),
-        });
-        switch (action.kind) {
-          case "dismiss-overlay":
-            dismissTop();
-            break;
-          case "close-settings":
-            closeSettings(action.section);
-            break;
-          case "close-task":
-            closeTask();
-            break;
-          case "close-layer":
-            popBackLayer();
-            break;
-          case "back-to-list":
-            back();
-            break;
-          case "leave-onboarding":
-            leaveSetup();
-            break;
-          case "exit-app":
-            BackHandler.exitApp();
-            break;
-        }
-        return true;
-      }),
-    );
+  // Unified Android/HarmonyOS LIFO back stack (overlay > drawer > detail > navigation > root).
+  // Within each tier, newer registrations run first: Settings pops before pushed Task, and
+  // phone conversation pops before standalone onboarding.
+  registerBackHandler({
+    priority: "drawer",
+    enabled: taskCovers,
+    onBack: () => {
+      closeTask();
+      return true;
+    },
+  });
+  registerBackHandler({
+    priority: "drawer",
+    enabled: () => Boolean(settings()),
+    onBack: () => {
+      const current = settings();
+      if (!current) return false;
+      closeSettings(current);
+      return true;
+    },
+  });
+  registerBackHandler({
+    priority: "navigation",
+    enabled: () => !props.onboardingManaged && Boolean(setup()),
+    onBack: () => {
+      leaveSetup();
+      return true;
+    },
+  });
+  registerBackHandler({
+    priority: "navigation",
+    enabled: () => phone() && page() === "chat" && mobileOpen(),
+    onBack: () => {
+      back();
+      return true;
+    },
+  });
+  registerBackHandler({
+    priority: "root",
+    onBack: () => {
+      exitAppOnBack();
+      return true;
+    },
+  });
   // The groups opened before this one, newest last: archiving the open group goes back to them.
   const previous: string[] = [];
   function open(id: string) {

@@ -22,6 +22,7 @@ import { Input } from "nsh/base";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import { registerBackHandler } from "../../../shared/back-handler";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import {
   colors,
@@ -394,6 +395,14 @@ export function NextSkillsScene(props: {
     const key = selectedKey();
     if (!key) return undefined;
     return allItems().find((item) => item.key === key);
+  });
+  registerBackHandler({
+    priority: "detail",
+    enabled: () => isPhone() && Boolean(selected()),
+    onBack: () => {
+      selectedKey.set("");
+      return true;
+    },
   });
 
   const activeRootCaption = () => {

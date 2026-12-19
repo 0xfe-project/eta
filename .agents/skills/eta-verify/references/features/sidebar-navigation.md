@@ -12,6 +12,7 @@ Persistent workspace shell: left rail, utility nav order, groups, `Cmd/Ctrl+K` p
 - `group-actions`: context menu to rename, reset context, or archive a conversation.
 - `search-palette`: `Cmd/Ctrl+K` switcher across groups, tasks, messages, agents, artifacts, and quick actions.
 - `host-switcher`: `ETA ⌄` (`next-host-btn`) popover plus reconnecting banner and client update notice.
+- `android-back-stack`: unified LIFO `BackHandler` stack (`src/shared/back-handler.ts`, priority `overlay > drawer > detail > navigation > root`) across Colorful (`NextWorkspace` and Next overlays/sub-pages) and Minimalist (`Workspace` and Legacy overlays/layers) down to `BackHandler.exitApp()`.
 
 ## How to get to it (user POV)
 
@@ -27,6 +28,8 @@ bun run --cwd apps/eta test conversation-reset-context
 bun run --cwd apps/client test test/desktop-window.test.tsx
 bun run --cwd apps/client test test/next-shell-parity.test.tsx
 bun run --cwd apps/client test test/next-drag-customization.test.tsx
+bun run --cwd apps/client test test/back-handler.test.ts
+bun run --cwd apps/client test test/android-back-navigation.test.tsx
 ```
 
 - Toggle and drag-resize the sidebar, reload, and confirm `eta.sidebar.width` and `eta.next.sidebar.nav` persist in `Storage`.

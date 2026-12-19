@@ -9,6 +9,7 @@ import { effect, signal, View, windowSize } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
+import { registerBackHandler } from "../../../shared/back-handler";
 import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import {
@@ -186,6 +187,14 @@ export function NextTasksPage(props: {
 
   const showPhoneDetail = () =>
     isPhone() && phoneDetailOpen() && Boolean(selectedTaskId());
+  registerBackHandler({
+    priority: "detail",
+    enabled: showPhoneDetail,
+    onBack: () => {
+      closeDetail();
+      return true;
+    },
+  });
 
   return (
     <View

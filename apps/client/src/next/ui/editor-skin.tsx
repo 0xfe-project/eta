@@ -12,6 +12,7 @@ import type { light } from "../../shared/theme";
 import { computed, Image, signal, View } from "nsh";
 import { Tooltip as BaseTooltip } from "nsh/base";
 import { uiText } from "../../i18n";
+import { registerBackHandler } from "../../shared/back-handler";
 import {
   canHoverPointer,
   editorChipMaxWidth,
@@ -362,6 +363,14 @@ function NextSuggestionList(props: EditorSuggestionListProps) {
   const open = computed(
     () => (props.menu()?.items.length ?? 0) > 0 || props.missed() !== null,
   );
+  registerBackHandler({
+    priority: "overlay",
+    enabled: open,
+    onBack: () => {
+      props.onDismiss();
+      return true;
+    },
+  });
   const missedText = () => {
     const missed = props.missed();
     if (!missed) return "";

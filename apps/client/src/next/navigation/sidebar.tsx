@@ -32,6 +32,7 @@ import { WindowBar } from "../../desktop/window";
 import { uiText, useText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { registerBackHandler } from "../../shared/back-handler";
 import { resolveAgentAvatarSeed } from "../../shared/etavatar";
 import { buildInboxItems } from "../../shared/inbox-items";
 import { messageTime } from "../../shared/message-time";
@@ -717,6 +718,14 @@ export function NextSidebar(props: SidebarProps) {
   const collapsedMoreOpen = signal(false);
   const dragState = signal<SidebarDragState | null>(null);
   const webMenu = signal<WebContextMenuState | null>(null);
+  registerBackHandler({
+    priority: "overlay",
+    enabled: () => Boolean(webMenu()),
+    onBack: () => {
+      webMenu.set(null);
+      return true;
+    },
+  });
   const renamingGroup = signal<ConversationSummary | undefined>(undefined);
   const resettingId = signal("");
   const archivingGroup = signal<ConversationSummary | undefined>(undefined);

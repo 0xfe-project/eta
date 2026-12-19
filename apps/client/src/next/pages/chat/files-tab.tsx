@@ -20,6 +20,7 @@ import {
 import { useTransport } from "../../../api/transport";
 import { uiText, useText } from "../../../i18n";
 import { problemText } from "../../../services/problem-text";
+import { registerBackHandler } from "../../../shared/back-handler";
 import { onThisMachine } from "../../../shared/diagnostics-format";
 import { parentDirectory } from "../../../shared/file-format";
 import {
@@ -134,6 +135,14 @@ export function NextFilesTab(props: {
   const webMenu = signal<
     { at: Point; items: readonly FileMenuAction[] } | undefined
   >(undefined);
+  registerBackHandler({
+    priority: "overlay",
+    enabled: () => Boolean(webMenu()),
+    onBack: () => {
+      webMenu.set(undefined);
+      return true;
+    },
+  });
 
   const el = () => nextElevation(c());
 

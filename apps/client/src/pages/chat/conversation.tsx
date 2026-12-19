@@ -46,6 +46,7 @@ import { CaptainFace } from "../../navigation/captain";
 import { RailButton } from "../../navigation/rail-controls";
 import { follow, useHost } from "../../services/host";
 import { FileScope } from "../../services/local-files";
+import { registerBackHandler } from "../../shared/back-handler";
 import {
   filterHeldMessages,
   visibleQueueMessages,
@@ -355,6 +356,22 @@ export function Conversation(props: {
   const inserting = signal<
     { message: MessageView; recipients: string[] } | undefined
   >(undefined);
+  registerBackHandler({
+    priority: "overlay",
+    enabled: () => Boolean(inserting()),
+    onBack: () => {
+      inserting.set(undefined);
+      return true;
+    },
+  });
+  registerBackHandler({
+    priority: "detail",
+    enabled: () => props.layout === "desktop" && Boolean(props.taskId),
+    onBack: () => {
+      props.onCloseTask();
+      return true;
+    },
+  });
   const lateInsert = signal(false);
   // The late-insert toast goes by itself, as a toast does.
   effect(() => {
@@ -999,6 +1016,13 @@ export function Conversation(props: {
             blurBackdrop={false}
             overPhoneNavigation
             height="100%"
+            onBack={() => {
+              if (props.taskId) {
+                props.onCloseTask();
+                return true;
+              }
+              return false;
+            }}
             onClose={closeDrawer}
           >
             <Panel />

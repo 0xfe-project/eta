@@ -4,7 +4,6 @@ import type { HostAddress } from "../../services/host";
 import type { ConnectionFailure, Diagnosis } from "./diagnostics";
 import { parseConnectLink } from "@eta/client-contracts/connect-link";
 import { cleanup, effect, platform, signal, View } from "nsh";
-import { BackHandler } from "nsh/mobile";
 import {
   needsLocalHostStart,
   normalizeHostOrigin,
@@ -17,7 +16,7 @@ import { uiText } from "../../i18n";
 import { isFlatpak } from "../../services/flatpak";
 import { addressFrom, useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
-import { dismissTop, topDismissable } from "../../ui/behaviors";
+import { registerBackHandler } from "../../shared/back-handler";
 import {
   ConnectionError,
   databaseMessage,
@@ -96,21 +95,14 @@ export function Connection(props: {
       !allowLocalHost,
   );
   const scanned = signal(false);
-  if (platform.os === "android")
-    cleanup(
-      BackHandler.on("press", () => {
-        if (scanned()) return false;
-        if (topDismissable() === "dismissable") {
-          dismissTop();
-          return true;
-        }
-        if (props.onCancel) {
-          props.onCancel();
-          return true;
-        }
-        return false;
-      }),
-    );
+  registerBackHandler({
+    priority: "overlay",
+    enabled: () => !scanned() && Boolean(props.onCancel),
+    onBack: () => {
+      props.onCancel?.();
+      return true;
+    },
+  });
   const scanFailure = signal<"unavailable" | "invalid" | undefined>(undefined);
   const unavailable = () => uiText("connectScannerUnavailable");
   const starting = signal(false);

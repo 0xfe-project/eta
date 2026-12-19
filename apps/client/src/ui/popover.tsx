@@ -5,6 +5,8 @@ import { Popover as BasePopover } from "nsh/base";
 import { menuMotion } from "../components/motion";
 import { colors } from "../components/theme";
 import { shadow, space } from "../components/tokens";
+import { registerBackHandler } from "../shared/back-handler";
+import { createDismissable } from "../shared/dismissable";
 
 /**
  * Anchored popover wrapping `nsh/base` `Popover` with eta's square tokens and `menuMotion`
@@ -31,6 +33,18 @@ export function Popover(props: {
       reduceMotion(),
       placed() ?? props.placement ?? "bottom",
     );
+  createDismissable({
+    enabled: () => props.open,
+    onDismiss: () => props.onOpenChange(false),
+  });
+  registerBackHandler({
+    priority: "overlay",
+    enabled: () => props.open,
+    onBack: () => {
+      props.onOpenChange(false);
+      return true;
+    },
+  });
   return (
     <BasePopover
       open={props.open}
