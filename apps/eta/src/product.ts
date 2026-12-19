@@ -1,11 +1,3 @@
-/**
- * The product: the stores, the engine, and the plugins that put them on the wire.
- *
- * It is made before the server (the engine's hooks are options of `assembleServer`) and mounted
- * on it afterwards: the plugins need the server's wire and its session host, which only exist
- * then. Between the two, the replies a dead process left in flight are failed, so nothing a client
- * is ever shown says `working` without something working.
- */
 import type {
   AgentRuntimeAccount,
   AgentRuntimeInfo,
@@ -37,6 +29,15 @@ import type { ChannelFetch } from "./channels/service";
 import type { StoredTarget } from "./channels/store";
 import type { RunUsageSink } from "./conversations/places";
 import type { DiagnosticsStore } from "./diagnostics/store";
+/**
+ * The product: the stores, the engine, and the plugins that put them on the wire.
+ *
+ * It is made before the server (the engine's hooks are options of `assembleServer`) and mounted
+ * on it afterwards: the plugins need the server's wire and its session host, which only exist
+ * then. Between the two, the replies a dead process left in flight are failed, so nothing a client
+ * is ever shown says `working` without something working.
+ */
+import type { Advertise } from "./machines/advertise";
 import type { DaemonBuilds } from "./machines/builds";
 import type { SshRunner } from "./machines/install";
 import type { TailscaleProbe } from "./machines/remote-access";
@@ -130,6 +131,7 @@ import { runTracer } from "./diagnostics/tracer";
 import { Inbox } from "./inbox/inbox";
 import { inboxPlugin } from "./inbox/plugin";
 import { InteractionStore } from "./inbox/store";
+import { createAdvertiser } from "./machines/advertise";
 import { MachineHub } from "./machines/hub";
 import { sshRunner } from "./machines/install";
 import { SessionMirrors } from "./machines/mirror";
@@ -485,6 +487,8 @@ export function createProduct(options: {
     | undefined;
   /** Tests only: override cloud VM detection for direct endpoint discovery. */
   onCloudVm?: boolean | undefined;
+  /** How the LAN listener is advertised on the local network; the real mDNS one by default. */
+  advertise?: Advertise | undefined;
   /**
    * `web_search`, run in this process. Absent means no tool; `{}` enables `web_search` when
    * configured in `config.json` (or `--searxng-url`).
@@ -988,6 +992,8 @@ export function createProduct(options: {
 
   // Other machines. What the primary does for them needs the server (its models) and the
   // product's own hooks and tables, none of which exist yet, so it reads them when asked.
+  const advertiser =
+    options.advertise === undefined ? createAdvertiser() : undefined;
   const remoteAccess = new RemoteAccess({
     settings: new SettingStore(db),
     hostname: options.hostname ?? "127.0.0.1",
@@ -1006,6 +1012,7 @@ export function createProduct(options: {
         throw new Error("the host is not listening yet");
       return running.server.listen(listenOptions);
     },
+    advertise: options.advertise ?? advertiser?.advertise,
     changed: () => wire?.pushNow("machines"),
     warn,
   });
@@ -2476,6 +2483,7 @@ export function createProduct(options: {
       closed = true;
       // Before anything closes: a startup reconcile still running must not publish a route now.
       remoteAccess.close();
+      await advertiser?.close();
       await exporter.close();
       // The runs stop first: they work through the links and the session host.
       archiver.stop();

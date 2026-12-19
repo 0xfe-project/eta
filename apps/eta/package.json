@@ -45,6 +45,7 @@
     "@searxng-js/searchkit": "0.1.0",
     "@searxng-js/searxng": "0.1.3",
     "@searxng-js/sex-egress": "0.2.0",
+    "bonjour-service": "^1.4.4",
     "chat": "^4.47.0",
     "croner": "10.0.1",
     "fflate": "^0.8.3",

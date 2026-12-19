@@ -69,6 +69,7 @@
     "infoPlist": {
       "NSCameraUsageDescription": "Scan an Eta pairing code to connect to your host.",
       "NSLocalNetworkUsageDescription": "Connect to the Eta host you choose on your local network.",
+      "NSBonjourServices": ["_eta._tcp"],
       "NSAppTransportSecurity": {
         "NSAllowsLocalNetworking": true,
         "NSAllowsArbitraryLoads": true
@@ -82,6 +83,8 @@
   "macos": {
     "infoPlist": {
       "NSCameraUsageDescription": "Scan an Eta pairing code to connect to your host.",
+      "NSLocalNetworkUsageDescription": "Find and connect to the Eta hosts on your local network.",
+      "NSBonjourServices": ["_eta._tcp"],
       "NSAppTransportSecurity": {
         "NSAllowsArbitraryLoads": true
       }
@@ -116,6 +119,12 @@
     "nsh-ui-sdk": {
       "github": "realmorrisliu/nsh-ui-sdk",
       "rev": "648d829e1bfaf96109163317ca74e5b9277afd1b"
+    },
+    "nsh-mdns": {
+      "github": "Fldicoahkiin/nsh-mdns",
+      "tag": "v0.1.3",
+      "version": "^0.1.3",
+      "targets": ["macos", "windows", "linux", "ios", "android"]
     }
   }
 }

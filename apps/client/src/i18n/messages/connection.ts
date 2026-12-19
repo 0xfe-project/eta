@@ -19,6 +19,11 @@ export const connectionMessages = {
     "链接里没有令牌，令牌栏也是空的。请重新扫码，或粘贴令牌。",
   ],
   connectTokenRefused: ["The host refused this token", "主机拒绝了这个令牌"],
+  nearbyHosts: ["On this network", "此网络中"],
+  nearbyHostsDenied: [
+    "Allow Local Network for Eta in System Settings to find the hosts on this network.",
+    "在系统设置里允许 Eta 访问本地网络，才能找到此网络中的主机。",
+  ],
   connectTokenWhere: [
     "On a device already connected to this host: Settings → Machines → Connect phone → Copy connect link, and paste it as the address. On the host's computer: the file ~/.eta/access-token (/data/.eta/access-token in Docker).",
     "在已连上这台主机的设备上：设置 → 机器 → 连接手机 → 复制连接链接，粘贴到地址栏。在主机所在的电脑上：文件 ~/.eta/access-token（Docker 里是 /data/.eta/access-token）。",

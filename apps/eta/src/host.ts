@@ -19,6 +19,7 @@ import type { SiteLimits } from "./artifacts/files";
 import type { DataDirLock } from "./data-lock";
 import type { DiagnosticsStore } from "./diagnostics/store";
 import type { LlmOptions, LlmRuntime } from "./llm/runtime";
+import type { Advertise } from "./machines/advertise";
 import type { DaemonBuilds } from "./machines/builds";
 import type { SshRunner } from "./machines/install";
 import type { TailscaleProbe } from "./machines/remote-access";
@@ -217,6 +218,8 @@ export interface HostOptions {
   tailscaleProbe?: TailscaleProbe;
   /** Tests only: override cloud VM detection for direct endpoint discovery. */
   onCloudVm?: boolean;
+  /** How the LAN listener is advertised on the local network; the real mDNS one by default. */
+  advertise?: Advertise;
   /** Called whenever the dynamic token gate turns on or off at runtime. */
   onGateChange?: (state: {
     tokenFile: string | undefined;
@@ -509,6 +512,9 @@ export async function startHost(options: HostOptions): Promise<Host> {
         probe: options.tailscaleProbe,
       },
       onCloudVm: options.onCloudVm,
+      ...(options.advertise === undefined
+        ? {}
+        : { advertise: options.advertise }),
       ...(options.web === undefined || options.web === false
         ? {}
         : { web: options.web === true ? {} : options.web }),
