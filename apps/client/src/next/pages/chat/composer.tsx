@@ -21,7 +21,13 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextText, WinkfoldAvatar } from "../../ui";
+import {
+  createComposerAccessoryId,
+  KubaiIcon,
+  NextComposerAccessory,
+  NextText,
+  WinkfoldAvatar,
+} from "../../ui";
 import { NextHeldMessages } from "./held-messages";
 
 // design-value: concept v73 .recip-chip avatar is 16px
@@ -116,6 +122,7 @@ function NextComposerBody(
   const everyoneActive = () => input.target().kind === "everyone";
 
   const shownSending = () => props.sending ?? input.queuing();
+  const accessoryId = createComposerAccessoryId("next-chat-composer-accessory");
 
   return (
     <View
@@ -375,6 +382,7 @@ function NextComposerBody(
               (windowSize().height - keyboardFrame().height) * 0.35,
             )}
             padding={editorPad}
+            inputAccessoryViewID={accessoryId}
           />
 
           <View
@@ -476,6 +484,17 @@ function NextComposerBody(
           </View>
         </View>
       </View>
+      <NextComposerAccessory
+        nativeID={accessoryId}
+        testIDPrefix="next-composer-accessory"
+        disabled={isBlocked()}
+        attachDisabled={input.attachDisabled()}
+        onMention={() => input.insertTrigger("@")}
+        onTask={() => input.insertTrigger("#")}
+        onSkill={() => input.insertTrigger("/")}
+        onAttach={input.pickFiles}
+        onDismiss={input.dismissKeyboard}
+      />
     </View>
   );
 }
