@@ -3,7 +3,6 @@ import type {
   MemoryEntryView,
   MemoryGovernanceScope,
   MemoryGovernanceSettings,
-  MemoryInspectResult,
   MemoryTargetArgs,
 } from "@eta/client-contracts";
 import type { ErrorPolicy, EtaMutationOptions } from "../eta-query";
@@ -87,7 +86,7 @@ const memoryApi = {
                   includeArchived,
                 })
             : skipToken,
-        placeholderData: keepPreviousData<MemoryInspectResult>,
+        placeholderData: keepPreviousData,
         meta: { errorPolicy },
       }),
 
@@ -111,7 +110,7 @@ const memoryApi = {
                   includeArchived: true,
                 })
             : skipToken,
-        placeholderData: keepPreviousData<MemoryInspectResult>,
+        placeholderData: keepPreviousData,
         meta: { errorPolicy },
       });
     },
@@ -135,7 +134,7 @@ const memoryApi = {
                   topic: slug,
                 })
             : skipToken,
-        placeholderData: keepPreviousData<MemoryInspectResult>,
+        placeholderData: keepPreviousData,
         meta: { errorPolicy },
       }),
 
@@ -158,7 +157,7 @@ const memoryApi = {
                   month,
                 })
             : skipToken,
-        placeholderData: keepPreviousData<MemoryInspectResult>,
+        placeholderData: keepPreviousData,
         meta: { errorPolicy },
       }),
   },

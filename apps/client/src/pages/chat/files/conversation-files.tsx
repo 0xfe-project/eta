@@ -1,9 +1,8 @@
 import type { ProjectView } from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
 import { computed, effect, signal, untracked, View } from "nsh";
-import { useQuery } from "tanstack-query-nsh";
+import { useQuery, useQueryClientAccessor } from "tanstack-query-nsh";
 import { projectsApi } from "../../../api/domains/projects";
-import { useEtaQueryClientAccessor } from "../../../api/eta-query";
 import { queryKeys } from "../../../api/keys";
 import { useTransport } from "../../../api/transport";
 import {
@@ -41,7 +40,7 @@ export function ConversationFiles(props: {
   onOpenFile: (path: string) => void;
 }) {
   const transport = useTransport();
-  const getClient = useEtaQueryClientAccessor();
+  const getClient = useQueryClientAccessor();
   const c = colors();
   const type = textFaces();
   const currentPath = signal("");

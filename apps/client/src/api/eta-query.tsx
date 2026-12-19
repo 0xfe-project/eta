@@ -8,11 +8,10 @@ import type {
 import type { createHost } from "../services/host";
 import type { EmptyStatus } from "../shared/pending";
 import type { ApiTransport } from "./transport";
-import { cleanup, computed, context, effect, signal, untracked } from "nsh";
+import { cleanup, computed, effect, signal, untracked } from "nsh";
 import {
-  installQueryRuntime,
+  bindOnlineSource,
   MutationCache,
-  onlineManager,
   QueryCache,
   QueryClient,
   QueryClientContext,
@@ -71,7 +70,6 @@ export interface ScopedQueryClient {
 const clientsByOrigin = new Map<string, Set<QueryClient>>();
 const originLifecycleListeners = new Set<OriginClientLifecycle>();
 const fallbackClients = new WeakMap<object, ScopedQueryClient>();
-let activeHostToken: symbol | undefined;
 
 function bindOriginClient(origin: string, client: QueryClient): void {
   let set = clientsByOrigin.get(origin);
@@ -144,63 +142,61 @@ function routeError(
  * `onlineManager` while preserving the package's `nsh` `focusManager` and timer runtime.
  */
 export function bindHostToQueryRuntime(host: RuntimeHost): () => void {
-  installQueryRuntime();
-  // In Eta, connectivity follows the Wire WebSocket rather than `network().online`.
-  onlineManager.setEventListener(() => undefined);
-  const token = Symbol("eta-query-host");
-  activeHostToken = token;
   let disposed = false;
 
-  const syncOnline = () => {
+  const hasHttpCapability = (
+    wireState: ReturnType<NonNullable<RuntimeHost["state"]>> | undefined,
+    wsSeenHello: boolean,
+  ): boolean =>
+    (wireState?.supportsTrpc === true ||
+      (!wsSeenHello && isTrpcHttpProbedForHost(host))) &&
+    !isTrpcHttpDisabledForHost(host);
+
+  // In Eta, connectivity follows the Wire WebSocket (and tRPC HTTP capability) rather than `network().online`.
+  const unbindOnline = bindOnlineSource(() => {
+    const wireState = host.state?.();
+    const status = wireState?.status ?? "open";
+    const isPaused = host.paused?.() ?? false;
+    const wsSeenHello = status === "open" || (host.hasConnected?.() ?? false);
+    const canUseHttpWhileWsDown =
+      hasHttpCapability(wireState, wsSeenHello) &&
+      !isPaused &&
+      (status === "connecting" || status === "reconnecting");
+    return (status === "open" && !isPaused) || canUseHttpWhileWsDown;
+  });
+
+  const syncColdStartProbe = () => {
+    if (disposed) return;
     const wireState = host.state?.();
     const status = wireState?.status ?? "open";
     const isPaused = host.paused?.() ?? false;
     const address = host.address?.();
     const wsSeenHello = status === "open" || (host.hasConnected?.() ?? false);
-    const hasHttpCapability =
-      (wireState?.supportsTrpc === true ||
-        (!wsSeenHello && isTrpcHttpProbedForHost(host))) &&
-      !isTrpcHttpDisabledForHost(host);
-
     if (
       address?.origin &&
       !isPaused &&
-      !hasHttpCapability &&
-      !wsSeenHello &&
-      !disposed
+      !hasHttpCapability(wireState, wsSeenHello) &&
+      !wsSeenHello
     ) {
       void probeTrpcCapabilityForHost(host);
     }
-
-    const canUseHttpWhileWsDown =
-      hasHttpCapability &&
-      !isPaused &&
-      (status === "connecting" || status === "reconnecting");
-    const online = (status === "open" && !isPaused) || canUseHttpWhileWsDown;
-    if (!disposed && activeHostToken === token) {
-      onlineManager.setOnline(online);
-    }
   };
 
-  untracked(syncOnline);
-
   if (host.attachEffect) {
-    host.attachEffect(syncOnline);
+    host.attachEffect(syncColdStartProbe);
   } else {
-    effect(syncOnline);
+    effect(syncColdStartProbe);
   }
 
   return () => {
+    if (disposed) return;
     disposed = true;
-    if (activeHostToken === token) {
-      onlineManager.setOnline(false);
-    }
+    unbindOnline();
   };
 }
 
 /** Creates one `QueryClient` configured for an Eta host connection. */
 function createEtaQueryClient(host: HostInstance): QueryClient {
-  installQueryRuntime();
   return new QueryClient({
     queryCache: new QueryCache({
       onError(error, query) {
@@ -317,9 +313,6 @@ function getFallbackScopedQueryClient(host: HostInstance): ScopedQueryClient {
   return scoped;
 }
 
-/** Indicates whether an explicit `<EtaQueryProvider>` is mounted in the component tree. */
-const ExplicitEtaQueryContext = context<boolean>(false);
-
 let bridgeInstalled = false;
 
 /**
@@ -352,17 +345,14 @@ ensureEtaQueryBridge();
 /** Provides a host-origin-scoped `QueryClient` via `tanstack-query-nsh`'s `QueryClientProvider`. */
 export function EtaQueryProvider(props: {
   host?: HostInstance;
-  client?: () => QueryClient;
+  client?: QueryClient | (() => QueryClient);
   children?: JSX.Element;
 }) {
   if (props.client) {
-    const getExplicitClient = props.client;
     return (
-      <ExplicitEtaQueryContext.Provider value={true}>
-        <QueryClientProvider client={getExplicitClient()}>
-          {props.children}
-        </QueryClientProvider>
-      </ExplicitEtaQueryContext.Provider>
+      <QueryClientProvider client={props.client}>
+        {props.children}
+      </QueryClientProvider>
     );
   }
 
@@ -370,23 +360,8 @@ export function EtaQueryProvider(props: {
   const scoped = createScopedQueryClient(host);
   cleanup(() => scoped.dispose());
   return (
-    <ExplicitEtaQueryContext.Provider value={true}>
-      <QueryClientProvider client={scoped()}>
-        {props.children}
-      </QueryClientProvider>
-    </ExplicitEtaQueryContext.Provider>
+    <QueryClientProvider client={scoped}>{props.children}</QueryClientProvider>
   );
-}
-
-/**
- * Returns the reactive `() => QueryClient` accessor from context (or host fallback),
- * enabling imperative callers (`pictures.ts`, `usage-controller.ts`) to react across origin switches.
- */
-export function useEtaQueryClientAccessor(): () => QueryClient {
-  const provided = QueryClientContext();
-  if (provided) return provided;
-  const host = useHost();
-  return getFallbackScopedQueryClient(host);
 }
 
 export interface EtaMutationOptions<

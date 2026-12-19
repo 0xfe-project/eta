@@ -11,12 +11,9 @@ import { computed, effect, Overlay, signal, untracked, View } from "nsh";
 import { FileDialogs } from "nsh-file-dialogs";
 import { Input } from "nsh/base";
 import { isAvailable as desktopAvailable, Menu } from "nsh/desktop";
-import { useQuery } from "tanstack-query-nsh";
+import { useQuery, useQueryClientAccessor } from "tanstack-query-nsh";
 import { projectsApi } from "../../../api/domains/projects";
-import {
-  useEtaQueryClientAccessor,
-  useSettledQueryStatus,
-} from "../../../api/eta-query";
+import { useSettledQueryStatus } from "../../../api/eta-query";
 import { useTransport } from "../../../api/transport";
 import { uiText, useText } from "../../../i18n";
 import { problemText } from "../../../services/problem-text";
@@ -121,7 +118,7 @@ export function NextFilesTab(props: {
   onMention?: (path: string) => void;
 }) {
   const transport = useTransport();
-  const getClient = useEtaQueryClientAccessor();
+  const getClient = useQueryClientAccessor();
   const c = colors();
   const fonts = Fonts();
   const text = useText();

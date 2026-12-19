@@ -15,9 +15,8 @@ import {
   keptLevel,
 } from "@eta/client-contracts";
 import { effect, signal, untracked, View } from "nsh";
-import { useQuery } from "tanstack-query-nsh";
+import { useQuery, useQueryClientAccessor } from "tanstack-query-nsh";
 import { agentsApi } from "../../../api/domains/agents";
-import { useEtaQueryClientAccessor } from "../../../api/eta-query";
 import { useTransport } from "../../../api/transport";
 import { formatLocale, localizedText, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
@@ -90,7 +89,7 @@ export function AgentsSection(props: {
 }) {
   const host = useHost();
   const transport = useTransport();
-  const queryClient = useEtaQueryClientAccessor();
+  const queryClient = useQueryClientAccessor();
   const c = colors();
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
 

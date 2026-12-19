@@ -14,7 +14,7 @@ export const attachmentsApi = {
     ) =>
       queryOptions({
         queryKey: queryKeys.attachments.picture(id),
-        queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        queryFn: async ({ signal }) => {
           const path = attachmentPicturePath(id);
           const response = await transport.http(path, {
             timeoutMs: pictureTimeoutMs,
