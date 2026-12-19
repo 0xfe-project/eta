@@ -19,6 +19,10 @@ export const connectionMessages = {
     "链接里没有令牌，令牌栏也是空的。请重新扫码，或粘贴令牌。",
   ],
   connectTokenRefused: ["The host refused this token", "主机拒绝了这个令牌"],
+  connectTokenWhere: [
+    "On a device already connected to this host: Settings → Machines → Connect phone → Copy connect link, and paste it as the address. On the host's computer: the file ~/.eta/access-token (/data/.eta/access-token in Docker).",
+    "在已连上这台主机的设备上：设置 → 机器 → 连接手机 → 复制连接链接，粘贴到地址栏。在主机所在的电脑上：文件 ~/.eta/access-token（Docker 里是 /data/.eta/access-token）。",
+  ],
   connectTokenRefusedDetail: [
     "It doesn't match the host's token. Scan a new code, or paste the current token.",
     "它和主机的令牌不一致。请重新扫码，或粘贴当前的令牌。",
@@ -108,10 +112,6 @@ export const connectionMessages = {
   flatpakLocalHostUnavailable: [
     "Unavailable inside Flatpak. Install eta-host on your system and connect to it below (e.g. http://127.0.0.1:8787).",
     "Flatpak 沙箱内无法启动本机主机。请在宿主机安装 eta-host 并在下方连接（如 http://127.0.0.1:8787）。",
-  ],
-  getANewLinkFromThe: [
-    "Get a new link from the host: Settings → Machines → Connect a phone.",
-    "从主机获取新链接：设置 → 机器 → 连接手机。",
   ],
   hostActions: ["Actions for {{name}}", "{{name}} 的操作"],
   hostAddressOrEtaLink: ["Host address or Eta link", "主机地址或 Eta 链接"],

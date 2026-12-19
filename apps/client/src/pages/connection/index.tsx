@@ -610,13 +610,11 @@ export function Connection(props: {
                   <ConnectionMessage
                     error={
                       error() ||
-                      (desktop() && problem() === "token"
-                        ? "The token is wrong"
-                        : "")
+                      (desktop() && problem() === "token" ? remoteTitle() : "")
                     }
                     detail={
                       desktop() && problem() === "token"
-                        ? uiText("getANewLinkFromThe")
+                        ? uiText("connectTokenWhere")
                         : undefined
                     }
                   />
