@@ -432,6 +432,7 @@ export function PluginsPage(props: {
                         fontFamily: nextSansFont,
                         color: c().ink,
                         placeholderColor: c().faint,
+                        caretColor: c().ink,
                       }}
                     />
                     <If when={marketQueryInput()}>
@@ -610,6 +611,7 @@ export function PluginsPage(props: {
                     fontFamily: nextSansFont,
                     color: c().ink,
                     placeholderColor: c().faint,
+                    caretColor: c().ink,
                   }}
                 />
                 <If when={marketQueryInput()}>

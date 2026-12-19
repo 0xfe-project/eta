@@ -15,7 +15,7 @@ import type {
   UiVersion,
 } from "../../src/shared/appearance-types";
 import { CHANNEL_PLATFORMS } from "@eta/client-contracts";
-import { mount, signal, Text, UrlScheme } from "nsh";
+import { colorScheme, mount, signal, Text, UrlScheme } from "nsh";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
 import { NextSettingsPage } from "../../src/next/pages/settings";
 import { createHost, Host } from "../../src/services/host";
@@ -26,7 +26,9 @@ const at = new Date(2026, 0, 2, 9, 0).getTime();
 function Fixture() {
   const host = createHost();
   const savedHosts = createSavedHosts({ syncLegacy: false });
-  const theme = signal<Theme>("light");
+  const theme = signal<Theme>(
+    UrlScheme.url()?.endsWith("/dark") ? "dark" : "light",
+  );
   const uiVersion = signal<UiVersion>("colorful");
   const iconVariant = signal<IconVariant>("colorful");
 
@@ -298,7 +300,14 @@ function Fixture() {
     return {};
   }) as typeof host.call;
 
-  const c = () => palette(theme() === "dark" ? "dark" : "light");
+  const c = () =>
+    palette(
+      theme() === "system"
+        ? colorScheme()
+        : theme() === "dark"
+          ? "dark"
+          : "light",
+    );
 
   return (
     <Host.Provider value={host}>

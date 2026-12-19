@@ -235,12 +235,13 @@ export function NextPluginHeadersEditor(props: {
     }
   }
 
-  const inputStyle = {
+  const inputStyle = () => ({
     ...textStyle(type("small")),
     fontFamily: nextMonoFont,
     color: c().ink,
     placeholderColor: c().faint,
-  };
+    caretColor: c().ink,
+  });
 
   return (
     <View
@@ -360,7 +361,7 @@ export function NextPluginHeadersEditor(props: {
                             : {}),
                         });
                       }}
-                      style={inputStyle}
+                      style={inputStyle()}
                     />
                   </View>
 
@@ -400,7 +401,7 @@ export function NextPluginHeadersEditor(props: {
                       }
                       disabled={off()}
                       onChange={({ value }) => patch(draft().id, { value })}
-                      style={{ flex: 1, minWidth: 0, ...inputStyle }}
+                      style={{ flex: 1, minWidth: 0, ...inputStyle() }}
                     />
                     <View
                       style={{

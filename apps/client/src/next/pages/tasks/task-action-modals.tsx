@@ -177,6 +177,7 @@ function EditModalBody(props: {
                 fontSize: formFontSize,
                 color: c().ink,
                 placeholderColor: c().faint,
+                caretColor: c().ink,
               }}
             />
           </View>
@@ -209,6 +210,7 @@ function EditModalBody(props: {
                 fontSize: formFontSize,
                 color: c().ink,
                 placeholderColor: c().faint,
+                caretColor: c().ink,
               }}
             />
           </View>
