@@ -123,3 +123,20 @@ test("what the address says to run is shown only when it is a path: the plain co
   expect(app.texts()).toContain("eta-host restore");
   expect(app.texts().join("\n")).not.toContain("curl");
 });
+
+test("on the desktop, a 401 without a token says the token is missing and where to find it", async () => {
+  const app = await desktop("", "refused");
+  await app.waitFor("text:This host asks for an access token");
+  expect(app.shows("text:The host refused this token")).toBe(false);
+  expect(
+    app.shows(
+      "text:On a device already connected to this host: Settings → Machines → Connect phone → Copy connect link, and paste it as the address. On the host's computer: the file ~/.eta/access-token (/data/.eta/access-token in Docker).",
+    ),
+  ).toBe(true);
+});
+
+test("on the desktop, a 401 with a token says the token was refused", async () => {
+  const app = await desktop("secret-token-0123456789", "refused");
+  await app.waitFor("text:The host refused this token");
+  expect(app.shows("text:This host asks for an access token")).toBe(false);
+});
