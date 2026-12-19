@@ -564,6 +564,7 @@ export const MACHINE_ACTIONS = [
   "phoneLink",
   "setTailscaleServe",
   "rotateAccessToken",
+  "setLanAccess",
 ] as const;
 export type MachineAction = (typeof MACHINE_ACTIONS)[number];
 
@@ -594,6 +595,17 @@ export type MachineRouteKind =
   | "tailnet"
   | "lan"
   | "loopback";
+
+/** Whether a host on this computer alone also listens on the local network (`machines.setLanAccess`). */
+export interface LanAccessView {
+  /** False for a host started on an address beyond this computer: there is nothing to switch. */
+  available: boolean;
+  enabled: boolean;
+  /** The port other devices dial while on, and the one it opens again when turned on. */
+  port: number | null;
+  /** Why the port could not be opened, when it could not. */
+  error?: string;
+}
 
 /** One address that points at this host. */
 export interface MachineRouteView {
@@ -680,6 +692,8 @@ export interface MachineArgs {
   setTailscaleServe: { enabled: boolean; port?: number };
   /** Replace the host's access token; the old one and the cookies traded for it stop working. */
   rotateAccessToken: Record<string, never>;
+  /** Also listen on every interface, so devices on the same network can connect (token gate on). */
+  setLanAccess: { enabled: boolean };
 }
 
 /** An install over SSH, as it goes (`machines.installs`). */
@@ -746,6 +760,8 @@ export interface MachineResults {
     tailscaleServe: TailscaleServeStatusView;
     /** The access token when the token gate is on; absent when only this computer can connect. */
     accessToken?: string;
+    /** Listening on the local network beside this computer; absent from an older host. */
+    lan?: LanAccessView;
   };
   setTailscaleServe: {
     ok: boolean;
@@ -756,6 +772,13 @@ export interface MachineResults {
     accessToken?: string;
   };
   rotateAccessToken: { accessToken: string };
+  setLanAccess: {
+    lan: LanAccessView;
+    routes: MachineRouteView[];
+    preferredUrl: string | null;
+    /** The access token when the gate is on, so this device can keep its session. */
+    accessToken?: string;
+  };
 }
 export type MachineCall = {
   [A in MachineAction]: Omit<CallFrame, "target" | "action" | "args"> & {

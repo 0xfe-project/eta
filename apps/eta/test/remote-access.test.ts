@@ -1126,3 +1126,111 @@ describe("defaultDaemonUrl vs defaultPhoneUrl and fail() port reporting", () => 
     }
   });
 });
+
+describe("machines.setLanAccess", () => {
+  const lanOf = (result: unknown) =>
+    (result as MachineResults["setLanAccess"]).lan;
+
+  it("listens on every interface with the gate on, keeps the port across a restart, and closes it when off", async () => {
+    const dataDir = await tempDir();
+    const first = await testHost({ dataDir });
+    const client = await connect(`ws://127.0.0.1:${first.port}/ws`);
+    const before = (await client.call(
+      "machines",
+      "addresses",
+    )) as MachineResults["addresses"];
+    expect(before.lan).toMatchObject({ available: true, enabled: false });
+
+    const on = (await client.call("machines", "setLanAccess", {
+      enabled: true,
+    })) as MachineResults["setLanAccess"];
+    client.close();
+    const port = on.lan.port!;
+    expect(on.lan).toMatchObject({ available: true, enabled: true });
+    expect(port).not.toBe(first.port);
+    expect(on.accessToken).toBeTruthy();
+    const lan = `http://127.0.0.1:${port}`;
+    expect(await (await fetch(`${lan}/up`)).text()).toBe("ok");
+    // Reachable beyond this computer, so it asks for the token: on both ports.
+    expect((await fetch(`${lan}/version`)).status).toBe(401);
+    expect((await fetch(`http://127.0.0.1:${first.port}/version`)).status).toBe(
+      401,
+    );
+    const bearer = { authorization: `Bearer ${on.accessToken}` };
+    expect((await fetch(`${lan}/nope`, { headers: bearer })).status).toBe(404);
+
+    await first.close();
+    const second = await testHost({ dataDir });
+    expect(await (await fetch(`${lan}/up`)).text()).toBe("ok");
+    const again = await connect(`ws://127.0.0.1:${second.port}/ws`, bearer);
+    const off = lanOf(
+      await again.call("machines", "setLanAccess", { enabled: false }),
+    );
+    again.close();
+    expect(off).toMatchObject({ enabled: false, port });
+    await expect(fetch(`${lan}/up`)).rejects.toThrow();
+    expect(
+      (await fetch(`http://127.0.0.1:${second.port}/version`)).status,
+    ).not.toBe(401);
+  });
+
+  it("starts the host when its LAN port is taken, says so, and opens another port when turned on", async () => {
+    const dataDir = await tempDir();
+    const first = await testHost({ dataDir });
+    const taken = createServer();
+    await new Promise<void>((resolve) => taken.listen(0, "0.0.0.0", resolve));
+    const takenPort = (taken.address() as { port: number }).port;
+    new SettingStore(first.db).set("remote.lan", {
+      enabled: true,
+      port: takenPort,
+    });
+    await first.close();
+    try {
+      const second = await testHost({ dataDir });
+      const client = await connect(`ws://127.0.0.1:${second.port}/ws`);
+      const addresses = (await client.call(
+        "machines",
+        "addresses",
+      )) as MachineResults["addresses"];
+      expect(addresses.lan).toMatchObject({ enabled: true, port: takenPort });
+      expect(addresses.lan?.error).toMatch(String(takenPort));
+
+      const on = lanOf(
+        await client.call("machines", "setLanAccess", { enabled: true }),
+      );
+      client.close();
+      expect(on.enabled).toBe(true);
+      expect(on.error).toBeUndefined();
+      expect(on.port).not.toBe(takenPort);
+      expect(await (await fetch(`http://127.0.0.1:${on.port}/up`)).text()).toBe(
+        "ok",
+      );
+    } finally {
+      await new Promise<void>((resolve) => taken.close(() => resolve()));
+    }
+  });
+});
+
+describe("the gate with LAN access and Tailscale HTTPS both on", () => {
+  it("keeps the gate on while the LAN port is open, after Tailscale HTTPS is turned off", async () => {
+    const fake = fakeTailscale();
+    const host = await testHost({
+      dataDir: await tempDir(),
+      tailscale: fake.tailscale,
+      onCloudVm: false,
+      tailscaleProbe: async () => true,
+    });
+    const client = await connect(`ws://127.0.0.1:${host.port}/ws`);
+    await client.call("machines", "setTailscaleServe", { enabled: true });
+    const { lan } = (await client.call("machines", "setLanAccess", {
+      enabled: true,
+    })) as MachineResults["setLanAccess"];
+    await client.call("machines", "setTailscaleServe", { enabled: false });
+    client.close();
+
+    expect(lan.enabled).toBe(true);
+    expect((await fetch(`http://127.0.0.1:${lan.port}/version`)).status).toBe(
+      401,
+    );
+  });
+});

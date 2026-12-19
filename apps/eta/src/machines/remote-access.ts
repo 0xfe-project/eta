@@ -1,3 +1,11 @@
+import type {
+  LanAccessView,
+  MachineResults,
+  MachineRouteView,
+  TailscaleServeDiagnostic,
+  TailscaleServeHolderStatus,
+  TailscaleServeStatusView,
+} from "@eta/client-contracts";
 /**
  * Remote access & smart route discovery for the primary host.
  *
@@ -9,13 +17,7 @@
  * Shutdown/upgrade intentionally does NOT tear down a persisted Tailscale Serve route so upgrades
  * do not drop remote connections; only an explicit disable removes it.
  */
-import type {
-  MachineResults,
-  MachineRouteView,
-  TailscaleServeDiagnostic,
-  TailscaleServeHolderStatus,
-  TailscaleServeStatusView,
-} from "@eta/client-contracts";
+import type { WireListener } from "@eta/server";
 import type { Access } from "../access";
 import type { SettingStore } from "../settings/store";
 import type { Tailscale } from "./tailscale";
@@ -52,6 +54,34 @@ const TAILSCALE_SERVE_PUBLISHED_KEY = "remote.tailscaleServePublished";
 interface TailscaleServePreference {
   enabled: boolean;
   port: number;
+}
+
+/**
+ * Whether this host also listens on every interface, and on which port. The port stays when it is
+ * turned off, so turning it on again gives other devices the same address.
+ */
+export const LAN_ACCESS_SETTING_KEY = "remote.lan";
+/** The port tried first; one already taken gives way to any free port, which is then kept. */
+export const DEFAULT_LAN_PORT = 8787;
+
+interface LanAccessPreference {
+  enabled: boolean;
+  port: number | null;
+}
+
+function readLanAccessPreference(settings: SettingStore): LanAccessPreference {
+  const raw = settings.get(LAN_ACCESS_SETTING_KEY);
+  if (typeof raw !== "object" || raw === null)
+    return { enabled: false, port: null };
+  const record = raw as { enabled?: unknown; port?: unknown };
+  const port =
+    typeof record.port === "number" &&
+    Number.isInteger(record.port) &&
+    record.port >= 1 &&
+    record.port <= 65_535
+      ? record.port
+      : null;
+  return { enabled: record.enabled === true, port };
 }
 
 export type TailscaleProbe = (input: {
@@ -194,6 +224,10 @@ export interface RemoteAccessOptions {
   initialPort?: number | undefined;
   probe?: TailscaleProbe | undefined;
   onCloudVm?: boolean | undefined;
+  /** Open one more listener beside the host's own (`WireServer.listen`); without it there is no LAN switch. */
+  listen?:
+    | ((options: { hostname: string; port: number }) => WireListener)
+    | undefined;
   changed: () => void;
   warn: (message: string) => void;
 }
@@ -210,6 +244,12 @@ export class RemoteAccess {
   readonly #probe: TailscaleProbe;
   readonly #changed: () => void;
   readonly #warn: (message: string) => void;
+  readonly #listen:
+    | ((options: { hostname: string; port: number }) => WireListener)
+    | undefined;
+  #lan: LanAccessPreference;
+  #lanListener: WireListener | undefined;
+  #lanError: string | undefined;
 
   #enabled: boolean;
   #servePort: number;
@@ -237,6 +277,8 @@ export class RemoteAccess {
     this.#changed = options.changed;
     this.#warn = options.warn;
     this.#cloudVmFixed = options.onCloudVm;
+    this.#listen = options.listen;
+    this.#lan = readLanAccessPreference(options.settings);
 
     const pref = readTailscaleServePreference(options.settings);
     this.#enabled = options.initialEnabled ?? pref.enabled;
@@ -247,6 +289,91 @@ export class RemoteAccess {
   /** Stop publishing: a reconcile still running when the host closes must not expose it after. */
   close(): void {
     this.#closed = true;
+    this.#lanListener?.stop();
+    this.#lanListener = undefined;
+  }
+
+  /** There is a switch only for a host that listens on this computer alone. */
+  #lanAvailable(): boolean {
+    return this.#listen !== undefined && isLoopbackHost(this.#hostname);
+  }
+
+  #lanView(): LanAccessView {
+    return {
+      available: this.#lanAvailable(),
+      enabled: this.#lan.enabled,
+      port: this.#lanListener?.port ?? this.#lan.port,
+      ...(this.#lanError === undefined ? {} : { error: this.#lanError }),
+    };
+  }
+
+  /** Listen on every interface at `port`, or at any free port when it is taken and `fallback`. */
+  #openLan(port: number, fallback: boolean): WireListener {
+    const listen = this.#listen;
+    if (listen === undefined) throw new Error("this host cannot open a port");
+    try {
+      return listen({ hostname: "0.0.0.0", port });
+    } catch (error) {
+      if (!fallback) throw error;
+      return listen({ hostname: "0.0.0.0", port: 0 });
+    }
+  }
+
+  /** Turn LAN listening back on at start, when it was on; a taken port is reported, not fatal. */
+  restoreLanAccess(): void {
+    if (!this.#lan.enabled || !this.#lanAvailable()) return;
+    try {
+      this.#lanListener = this.#openLan(
+        this.#lan.port ?? DEFAULT_LAN_PORT,
+        false,
+      );
+      this.#lanError = undefined;
+    } catch (error) {
+      this.#lanError = `Port ${this.#lan.port ?? DEFAULT_LAN_PORT} could not be opened: ${error instanceof Error ? error.message : String(error)}`;
+      this.#warn(`[eta] LAN access: ${this.#lanError}`);
+    }
+    this.#syncGate();
+  }
+
+  /** Listen on every interface (with the token gate on), or on this computer alone again. */
+  async setLanAccess(input: {
+    enabled: boolean;
+  }): Promise<MachineResults["setLanAccess"]> {
+    if (!this.#lanAvailable())
+      throw new Error(
+        `this host listens on ${this.#hostname}, set where it was started`,
+      );
+    this.#lanError = undefined;
+    if (input.enabled) {
+      if (this.#lanListener === undefined) {
+        try {
+          this.#lanListener = this.#openLan(
+            this.#lan.port ?? DEFAULT_LAN_PORT,
+            true,
+          );
+        } catch (error) {
+          this.#lanError = `No port could be opened: ${error instanceof Error ? error.message : String(error)}`;
+        }
+      }
+    } else {
+      this.#lanListener?.stop();
+      this.#lanListener = undefined;
+    }
+    this.#lan = {
+      enabled: input.enabled && this.#lanListener !== undefined,
+      port: this.#lanListener?.port ?? this.#lan.port,
+    };
+    this.#settings.set(LAN_ACCESS_SETTING_KEY, this.#lan);
+    this.#syncGate();
+    this.#changed();
+    const status = await this.#tailscale?.status().catch(() => undefined);
+    const addr = await this.#buildAddresses(status);
+    return {
+      lan: this.#lanView(),
+      routes: addr.routes,
+      preferredUrl: addr.preferredUrl,
+      ...this.#activeAccessToken(),
+    };
   }
 
   /** Settles once every queued Serve change (the startup reconcile included) is done. */
@@ -274,7 +401,11 @@ export class RemoteAccess {
    * turn the gate off while a route remains.
    */
   #syncGate(): void {
-    this.#access?.setDynamicGate(this.#enabled || this.#published.size > 0);
+    this.#access?.setDynamicGate(
+      this.#enabled ||
+        this.#published.size > 0 ||
+        this.#lanListener !== undefined,
+    );
   }
 
   /** True only when Tailscale confirms the root of `port` does not forward here; unknown is false. */
@@ -892,14 +1023,18 @@ export class RemoteAccess {
       }
     }
 
-    // 3b & 4. Direct interface discovery (tailnet fallback + LAN)
-    const directEndpoints = isLoopbackHost(bound)
-      ? []
-      : resolveDirectEndpoints({
+    // 3b & 4. Direct interface discovery (tailnet fallback + LAN), on the host's own address or,
+    // for a host on this computer alone, on the LAN listener when it is open.
+    const lanPort = this.#lanListener?.port;
+    const directEndpoints = !isLoopbackHost(bound)
+      ? resolveDirectEndpoints({
           host: bound,
           port,
           onCloudVm: await this.#isCloudVm(),
-        });
+        })
+      : lanPort === undefined
+        ? []
+        : resolveDirectEndpoints({ host: "0.0.0.0", port: lanPort });
 
     for (const endpoint of directEndpoints) {
       if (endpoint.kind === "tailnet") {
@@ -988,6 +1123,7 @@ export class RemoteAccess {
       listeningHost: bound,
       port,
       tailscaleServe,
+      lan: this.#lanView(),
     };
   }
 }

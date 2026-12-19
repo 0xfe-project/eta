@@ -1001,6 +1001,11 @@ export function createProduct(options: {
     initialPort: options.tailscaleServe?.port,
     probe: options.tailscaleServe?.probe,
     onCloudVm: options.onCloudVm,
+    listen: (listenOptions) => {
+      if (running === undefined)
+        throw new Error("the host is not listening yet");
+      return running.server.listen(listenOptions);
+    },
     changed: () => wire?.pushNow("machines"),
     warn,
   });
@@ -2493,6 +2498,7 @@ export function createProduct(options: {
     async mount(server) {
       running = server;
       wire = server.wire;
+      remoteAccess.restoreLanAccess();
       search.start();
       if (captainOn) await captain.ensure();
       // Sessions on other machines show on this wire like any other; the ones that already
@@ -2765,6 +2771,8 @@ export function createProduct(options: {
             setTailscaleServe: async (input) =>
               await remoteAccess.setTailscaleServe(input),
             rotateAccessToken: () => remoteAccess.rotateAccessToken(),
+            setLanAccess: async (input) =>
+              await remoteAccess.setLanAccess(input),
             tailscale: options.tailscale,
             builds: options.daemonBuilds,
             ssh: options.ssh ?? sshRunner(join(dataDir, "run")),
