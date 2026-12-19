@@ -13,6 +13,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
+import { buildEtaStorageInitEntries } from "./video-helpers.ts";
 
 type ThemeMode = "light" | "dark";
 type UiMode = "legacy" | "next";
@@ -159,14 +160,6 @@ const KNOWN_ROUTES = new Set([
   "more",
   "onboard",
 ]);
-
-const ONBOARDING_STORAGE_KEY = "eta.onboarding.steps";
-const ONBOARDING_STORAGE_VALUE = JSON.stringify([
-  "appearance",
-  "model",
-  "agents",
-]);
-const UI_VERSION_STORAGE_KEY = "eta.appearance.uiVersion";
 
 function logInfo(message: string): void {
   process.stdout.write(`${message}\n`);
@@ -1057,18 +1050,7 @@ function resolveTargetUrl(
 }
 
 function storageInitEntries(ui: UiMode): Record<string, string> {
-  const base: Record<string, string> = {
-    [ONBOARDING_STORAGE_KEY]: ONBOARDING_STORAGE_VALUE,
-    [UI_VERSION_STORAGE_KEY]: ui,
-  };
-  // Pre-seed both unprefixed and confirmed nsh web appId storage prefix.
-  const entries: Record<string, string> = {};
-  for (const prefix of ["", "nsh:dev.eta.client:"]) {
-    for (const [k, v] of Object.entries(base)) {
-      entries[`${prefix}${k}`] = v;
-    }
-  }
-  return entries;
+  return buildEtaStorageInitEntries({ ui });
 }
 
 async function dismissOnboardingIfOpen(page: PlaywrightPage): Promise<void> {

@@ -1,6 +1,6 @@
 ---
 name: eta-screenshot
-description: Capture real nsh/eta UI screenshots in one command using scripts/capture-ui.ts (or agent-browser fallback) against an isolated host and built web bundle, with HTML artifact generation and gh --attach PR delivery.
+description: Capture real nsh/eta UI screenshots and human-readable UI videos using scripts/capture-ui.ts and scripts/video-helpers.ts against an isolated host and built web bundle, with HTML artifact generation, H.264 transcoding, pre-upload keyframe checks, and gh --attach PR delivery.
 ---
 
 # Capturing nsh / eta UI Screenshots
@@ -109,7 +109,92 @@ bun .agents/skills/eta-screenshot/scripts/capture-ui.ts \
 
 Clean up `/tmp/eta-shots/my-feature` once `publish_artifact` and `gh pr edit --attach` complete.
 
-## 3. Manual `agent-browser` Fallback (Interactive Flows Only)
+## 3. Recording Human-Readable UI Videos (Mandatory Rules)
+
+Whenever a PR changes interactive UI behavior, motion, drawers/sheets, toggles, or multi-step flows and needs a video clip, follow **all six rules below** and import the shared helper [`scripts/video-helpers.ts`](scripts/video-helpers.ts) instead of hand-rolling ad-hoc Playwright scripts. These rules codify failures seen across `#1146`, `#1166`, `#1167`, and `#1168`.
+
+### The 6 Mandatory Rules
+
+1. **Exact `nsh:dev.eta.client:` storage keys (no onboarding trap)**:
+   Always pre-seed localStorage via `addEtaStorageInitScript(context, { ui, theme })` (or `buildEtaStorageInitEntries`) from `scripts/video-helpers.ts`. Never guess or omit the `nsh:dev.eta.client:` prefix — omitting it causes the Native Shell web runtime (`apps/client/nsh.json` -> `id: "dev.eta.client"`) to ignore the keys and trap the recording on the onboarding/welcome screen:
+   - `nsh:dev.eta.client:eta.onboarding.steps` = `["appearance","model","agents"]`
+   - `nsh:dev.eta.client:eta.appearance.uiVersion` = `"legacy"` (Minimalist) or `"next"` (Colorful)
+   - `nsh:dev.eta.client:eta.appearance` = `"light"` | `"dark"` | `"system"` (when forcing a theme)
+
+2. **Zero-empty-screen rule**:
+   Always seed realistic data for the exact feature being recorded — use WS RPC (`op: "call"`) for standard entities (projects, agents, conversations, messages, tasks, routines) **and** direct temp-SQLite seeding inside the isolated `SHOT_HOME` when the feature requires persisted records not created by a basic RPC call (e.g. `routine_run` rows, reports, task comments, or stress/long-list data). **Never upload an empty-screen video** unless the PR explicitly tests an empty state.
+
+3. **PR-specific interaction rule**:
+   Every video MUST exercise the exact components, viewports (`390x844` phone / `1024x768` tablet / `1280x800` desktop), and motions changed in that PR (for example: opening/closing a `1024x768` tablet drawer, dragging/dismissing a `390x844` phone sheet, opening a context menu, or flipping a specific toggle). **Never reuse a generic route-tour script across different PRs.**
+
+4. **Human-readable overlay & pacing rule**:
+   Inject a visible cursor indicator, click ripples, and a bottom step caption bar stating what action is happening and what to watch, using `installVideoOverlay`, `setCaption`, `moveAndClick`, and `pause` from `scripts/video-helpers.ts`. Use deliberate pauses (`500-900ms`, e.g. `postPauseMs: 650`) between steps so a human reviewer immediately understands every clip without guessing where clicks occurred.
+
+5. **Playback compatibility (H.264 `.mp4`)**:
+   Raw Playwright `.webm` clips do not play inline in Safari. When `ffmpeg` is available, always transcode to H.264 `.mp4` (`-c:v libx264 -pix_fmt yuv420p -movflags +faststart`, even dimensions) using `transcodeWebmToMp4` before uploading to GitHub PR comments or descriptions so clips play inline across both Chrome and Safari.
+
+6. **Mandatory pre-upload frame inspection gate**:
+   Before running `gh pr comment --attach` or `gh pr edit --attach`, extract keyframes (start/mid/end or per-step) with `extractKeyframes(mp4Path, framesDir)` and visually inspect every extracted PNG with `read_file`. Verify:
+   - No onboarding/welcome screen or loading spinner stuck on screen.
+   - Real seeded data is visible (not an empty state).
+   - The cursor, click ripple, and step captions are legible and unobscured.
+   - The PR's actual changed component/motion is clearly demonstrated.
+     **Never blind-upload an unverified video.**
+
+### Reusable Helper Usage (`scripts/video-helpers.ts`)
+
+```ts
+import {
+  addEtaStorageInitScript,
+  extractKeyframes,
+  installVideoOverlay,
+  moveAndClick,
+  pause,
+  setCaption,
+  transcodeWebmToMp4,
+} from "./.agents/skills/eta-screenshot/scripts/video-helpers.ts";
+
+// 1. Create Playwright context with video recording + exact nsh:dev.eta.client: keys
+const context = await browser.newContext({
+  viewport: { width: 1024, height: 768 },
+  colorScheme: "dark",
+  reducedMotion: "no-preference",
+  recordVideo: {
+    dir: "/tmp/eta-videos/raw",
+    size: { width: 1024, height: 768 },
+  },
+});
+await addEtaStorageInitScript(context, { ui: "next", theme: "dark" });
+
+// 2. Navigate, wait for real seeded data, and install the cursor/ripple/caption overlay
+const page = await context.newPage();
+await page.goto(`http://127.0.0.1:${port}/?conversation=${conversationId}`);
+await installVideoOverlay(page, {
+  initialCaption: "Tablet (1024x768) — opening sidebar drawer",
+});
+await pause(page, 700);
+
+// 3. Drive PR-specific interactions with smooth cursor glide + click ripple + pauses
+await moveAndClick(page, 'button[aria-label="Open menu"]', {
+  caption: "Click menu button — drawer slides open",
+  postPauseMs: 800,
+});
+await setCaption(page, "Verify drawer content & backdrop contrast", 700);
+
+// 4. Close context to flush .webm, transcode to H.264 .mp4, and extract keyframes
+const rawWebm = await page.video()!.path();
+await context.close();
+const { path: finalVideo } = transcodeWebmToMp4(
+  rawWebm,
+  "/tmp/eta-videos/drawer.mp4",
+);
+const keyframes = extractKeyframes(finalVideo, "/tmp/eta-videos/frames", {
+  count: 4,
+});
+// Inspect every path in `keyframes` with `read_file` BEFORE `gh pr comment --attach`!
+```
+
+## 4. Manual `agent-browser` Fallback (Interactive Flows Only)
 
 When you must interactively drive multi-step dialogs or custom DOM interactions that `capture-ui.ts` does not cover, keep `NSH_HOME` pointed at `~/.nsh` and serve `apps/client/dist/Eta`:
 
@@ -137,5 +222,7 @@ Wait for `curl -fsS http://127.0.0.1:18787/up`, drive `bunx agent-browser --sess
 ## Checklist Before Sharing
 
 - Isolated `HOME` used with `NSH_HOME` preserved to `$HOME/.nsh`.
-- Seeded or synthetic data only (no personal chats, API keys, hostnames, or tokens).
-- Images saved outside the git worktree, shared via `publish_artifact` or `gh pr edit --attach`, with zero `previews/*` orphan branches.
+- Exact `nsh:dev.eta.client:` storage keys pre-seeded (no onboarding trap).
+- Realistic seeded or synthetic data only (no empty screens; no personal chats, API keys, hostnames, or tokens).
+- For videos: PR-specific interactions recorded with cursor/ripple/caption overlay (`scripts/video-helpers.ts`), transcoded to H.264 `.mp4`, and keyframes inspected via `read_file` before upload.
+- Media saved outside the git worktree, shared via `publish_artifact` or `gh pr edit --attach` / `gh pr comment --attach`, with zero `previews/*` orphan branches.
