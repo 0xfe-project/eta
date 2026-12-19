@@ -169,7 +169,7 @@ interface NextShadowSet {
 }
 
 function darkPaletteRgba(c: typeof light, alpha: number): string {
-  const hex = mixHex("#000000", c.surface, 0.65).replace("#", "");
+  const hex = mixHex("#000000", c.surface, 0.5).replace("#", "");
   if (hex.length < 6) return `rgba(0, 0, 0, ${alpha})`;
   const r = Number.parseInt(hex.slice(0, 2), 16);
   const g = Number.parseInt(hex.slice(2, 4), 16);
@@ -181,8 +181,8 @@ function darkPaletteRgba(c: typeof light, alpha: number): string {
  * Palette-aware shadow tokens for Next UI (`src/next/`).
  *
  * - Light palettes and Default Dark (`#0c0c0d`) keep `nextShadow.light` / `nextShadow.dark` 100% unchanged.
- * - Non-default dark palettes derive a deeply darkened hue from `c.surface` with softer opacities so
- *   elevated controls do not cast harsh pitch-black halos on lighter/tinted dark canvases.
+ * - Non-default dark palettes derive a palette-harmonized hue from `c.surface` with restrained opacities
+ *   and tighter blur radii, since cards, buttons, and popovers already use tonal elevation + 1px borders.
  */
 export function nextShadowFor(c: typeof light): NextShadowSet {
   if (!isDarkCanvas(c.canvas)) return nextShadow.light;
@@ -190,16 +190,16 @@ export function nextShadowFor(c: typeof light): NextShadowSet {
   const rgba = (alpha: number) => darkPaletteRgba(c, alpha);
   return {
     btn: [
-      { x: 0, y: 2, blur: 6, spread: -1, color: rgba(0.24) },
-      { x: 0, y: 1, blur: 2, color: rgba(0.16) },
+      { x: 0, y: 1, blur: 4, spread: -1, color: rgba(0.11) },
+      { x: 0, y: 1, blur: 2, color: rgba(0.08) },
     ],
-    primary: [{ x: 0, y: 2, blur: 6, color: rgba(0.22) }],
+    primary: [{ x: 0, y: 1, blur: 4, color: rgba(0.12) }],
     float: [
-      { x: 0, y: 18, blur: 44, spread: -8, color: rgba(0.44) },
-      { x: 0, y: 6, blur: 16, spread: -4, color: rgba(0.26) },
+      { x: 0, y: 12, blur: 28, spread: -6, color: rgba(0.24) },
+      { x: 0, y: 4, blur: 10, spread: -2, color: rgba(0.14) },
     ],
-    composer: [{ x: 0, y: 2, blur: 8, color: rgba(0.22) }],
-    boardDetail: [{ x: -8, y: 0, blur: 28, color: rgba(0.28) }],
+    composer: [{ x: 0, y: 1, blur: 5, color: rgba(0.11) }],
+    boardDetail: [{ x: -6, y: 0, blur: 18, color: rgba(0.14) }],
   };
 }
 
@@ -311,7 +311,7 @@ export function nextElevation(c: typeof light): NextElevation {
     surfaceBorder,
     popoverBorder,
     railBorder,
-    scrim: isDefaultDark ? "rgba(0, 0, 0, 0.64)" : darkPaletteRgba(c, 0.56),
+    scrim: isDefaultDark ? "rgba(0, 0, 0, 0.64)" : darkPaletteRgba(c, 0.46),
     badgeInk: isDefaultDark ? "#0a0a0a" : c.canvas,
     shadow,
     cardStyle: {
