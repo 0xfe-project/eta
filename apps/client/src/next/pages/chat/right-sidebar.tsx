@@ -42,6 +42,7 @@ import {
   rightTabOrder,
   setRightTabOrder,
 } from "../../../shared/next-layout-order";
+import { canHover } from "../../../shared/pointer";
 import {
   colors,
   fill,
@@ -609,7 +610,10 @@ export function NextRightSidebar(props: {
                 align: "end",
               })}
               onPress={() => props.onCloseDrawer?.()}
-              hoverStyle={{ backgroundColor: el().cardHover }}
+              hitSlop={!canHover ? (control.touch - control.sm) / 2 : undefined}
+              hoverStyle={
+                canHover ? { backgroundColor: el().cardHover } : undefined
+              }
               focusVisibleStyle={focusRing(c())}
               style={{
                 width: control.sm,

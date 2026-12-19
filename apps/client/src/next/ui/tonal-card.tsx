@@ -1,5 +1,6 @@
 import type { JSX, ViewStyle } from "nsh";
 import { View } from "nsh";
+import { canHover } from "../../shared/pointer";
 import { colors, focusRing, nextElevation } from "../../shared/theme";
 import { radius, space } from "../../shared/tokens";
 
@@ -35,7 +36,7 @@ export function TonalCard(props: {
       onPress={props.onPress}
       onLongPress={props.onLongPress}
       hoverStyle={
-        props.onPress
+        canHover && props.onPress
           ? {
               backgroundColor: elevated() ? el().cardHover : el().cardActive,
               ...(el().isDark && elevated()

@@ -22,6 +22,7 @@ import {
   stepInboxSelection,
 } from "../../../shared/inbox-items";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
+import { canHover } from "../../../shared/pointer";
 import { pendingTaskRunConfirm } from "../../../shared/task-run-confirm";
 import {
   colors,
@@ -82,7 +83,7 @@ function InboxListRow(props: {
       role="button"
       accessibilityLabel={inboxItemTitle(props.item)}
       accessibilityState={{ selected: props.active }}
-      onMouseEnter={() => hovered.set(true)}
+      onMouseEnter={() => hovered.set(canHover)}
       onMouseLeave={() => hovered.set(false)}
       onPress={props.onSelect}
       focusVisibleStyle={focusRing(c(), "inset")}

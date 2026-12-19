@@ -7,6 +7,7 @@ import type {
 import { reduceMotion, View } from "nsh";
 import { createParts } from "nsh-ui-sdk";
 import { disclosure } from "nsh-ui-sdk/primitives";
+import { canHover } from "../shared/pointer";
 import { Icon, Label } from "../ui/text";
 import { colors, focusRing, row } from "./theme";
 import { border, icon, opacity, space, weight } from "./tokens";
@@ -59,7 +60,9 @@ export function Disclosure(props: DisclosureProps) {
           (props.testID ? `${props.testID}-trigger` : undefined)
         }
         hoverStyle={
-          props.disabled ? undefined : { backgroundColor: c().selected }
+          !canHover || props.disabled
+            ? undefined
+            : { backgroundColor: c().selected }
         }
         focusVisibleStyle={props.disabled ? undefined : focusRing(c())}
         style={{
