@@ -87,6 +87,8 @@ export const tasksMessages = {
   taskContext: ["Context", "上下文"],
   taskCreatedTheTask: ["Created the task", "创建了任务"],
   taskDelivered: ["Delivered", "已交付"],
+  shareTask: ["Share task", "分享任务"],
+  sharePullRequest: ["Share PR {{ref}}", "分享 PR {{ref}}"],
   taskToday: ["Today {{time}}", "今天 {{time}}"],
   taskYesterday: ["Yesterday {{time}}", "昨天 {{time}}"],
   taskExecutorName: ["Executor {{name}}", "执行者 {{name}}"],

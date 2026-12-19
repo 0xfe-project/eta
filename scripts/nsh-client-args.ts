@@ -290,14 +290,26 @@ export function assertUniqueHarmonyosCargoCrates(
  * are replaced in `.nsh/harmonyos-source-*` staging by file-level stubs.
  */
 export const HARMONYOS_STUBBED_MODULES = {
-  "nsh-extra": "src/pages/chat/artifacts/system-share.ts",
+  "nsh-extra": "src/shared/system-share.ts",
 } as const;
 
-export const HARMONYOS_SYSTEM_SHARE_STUB = `/** HarmonyOS has no nsh-extra build. Nothing shares there. */
+export const HARMONYOS_SYSTEM_SHARE_STUB = `import type { ViewRef } from "nsh";
+
+/** HarmonyOS has no nsh-extra build. Nothing shares there. */
 export async function shareAvailable(): Promise<boolean> {
   return false;
 }
-export async function showShare(content: { title: string; files: string[] }): Promise<{ action: "dismissed" }> {
+export function useShareAvailable(): () => boolean {
+  return () => false;
+}
+export async function showShare(content: {
+  title?: string;
+  text?: string;
+  url?: string;
+  files?: string[];
+  anchor?: ViewRef | null;
+}): Promise<{ action: "shared" | "dismissed"; target?: string | null }> {
+  void content;
   return { action: "dismissed" };
 }
 `;

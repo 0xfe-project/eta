@@ -16,7 +16,10 @@ import {
 } from "../../../shared/theme";
 import { border, radius, space } from "../../../shared/tokens";
 import { NextText } from "../../ui";
-import { buildNextMarkdownStyles } from "../../ui/markdown";
+import {
+  buildNextMarkdownStyles,
+  useNextCodeBlockActions,
+} from "../../ui/markdown";
 
 // Reading mechanics (link resolution, heading anchors, keyboard links) are
 // ported from the classic theme's pages/plugins/skills/reader.tsx; only the
@@ -351,6 +354,7 @@ export function NextSkillFile(props: {
     ),
   );
   const root = signal<ViewRef>();
+  const codeActions = useNextCodeBlockActions(root);
   effect(() => {
     const position = props.position;
     if (!root() || !position) return;
@@ -392,7 +396,9 @@ export function NextSkillFile(props: {
                     document={codeDocument()}
                     selectable
                     styles={codeStyles()}
-                    codeBlockActions={[{ id: "copy" }]}
+                    codeBlockActions={codeActions.actions()}
+                    renderCodeBlockAction={codeActions.renderAction}
+                    onCodeBlockAction={codeActions.onAction}
                   />
                 </View>
               )
@@ -436,7 +442,9 @@ export function NextSkillFile(props: {
                 );
               }}
               styles={styles()}
-              codeBlockActions={[{ id: "copy" }]}
+              codeBlockActions={codeActions.actions()}
+              renderCodeBlockAction={codeActions.renderAction}
+              onCodeBlockAction={codeActions.onAction}
             />
           </If>
         }

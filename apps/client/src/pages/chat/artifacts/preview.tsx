@@ -1,5 +1,5 @@
 import type { ArtifactResults, ArtifactView } from "@eta/client-contracts";
-import type { PressEvent, WebViewRef } from "nsh";
+import type { PressEvent, ViewRef, WebViewRef } from "nsh";
 import type { Layout } from "../../../components";
 import type { ProgressHandle } from "../../../components/progress-notification";
 import type { CaptureArtifactPdf } from "../../../shared/artifact-preview";
@@ -52,6 +52,7 @@ import {
   hostArtifactUrl,
   validateArtifactShareUrl,
 } from "../../../shared/preview-url";
+import { showShare, useShareAvailable } from "../../../shared/system-share";
 import { CopyButton } from "../../../ui";
 
 import { ArtifactToolbar } from "./toolbar";
@@ -64,6 +65,7 @@ export function ArtifactPreview(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const canShare = useShareAvailable();
   const phone = () => props.layout === "phone";
   /**
    * How the version shows:
@@ -109,6 +111,10 @@ export function ArtifactPreview(props: {
   const reloadingPdf = signal(false);
   let exportController: AbortController | undefined;
   let exportProgress: ProgressHandle | undefined;
+  let exportBtnRef: ViewRef | undefined;
+  let downloadBtnRef: ViewRef | undefined;
+  let phoneMenuRef: ViewRef | undefined;
+  let shareLinkBtnRef: ViewRef | undefined;
   let frame: WebViewRef | undefined;
   /** The renderer is mounted for an export (`rendersOnDemand`). */
   const rendering = signal(false);
@@ -289,6 +295,7 @@ export function ArtifactPreview(props: {
         number,
         "pdf",
         controller.signal,
+        exportBtnRef,
       );
       if (controller.signal.aborted) {
         progress.dismiss();
@@ -384,6 +391,7 @@ export function ArtifactPreview(props: {
         current.number,
         "zip",
         request.signal,
+        downloadBtnRef ?? phoneMenuRef,
       );
       if (request.signal.aborted) {
         progress.dismiss();
@@ -434,6 +442,9 @@ export function ArtifactPreview(props: {
       <ActionMenu
         label={uiText("artifactActions")}
         iconSize={icon.lg}
+        triggerRef={(node) => {
+          phoneMenuRef = node;
+        }}
         triggerStyle={{
           width: space[40],
           height: space[40],
@@ -491,6 +502,12 @@ export function ArtifactPreview(props: {
         }
         onExport={() => void exportPdf()}
         onDownload={() => void download()}
+        onExportRef={(node) => {
+          exportBtnRef = node;
+        }}
+        onDownloadRef={(node) => {
+          downloadBtnRef = node;
+        }}
         onPreview={openPreview}
         onClose={props.onClose}
       />
@@ -528,6 +545,30 @@ export function ArtifactPreview(props: {
             <Label variant="small" lines={1} style={{ flex: 1 }}>
               {shareUrl()}
             </Label>
+            <If when={canShare()}>
+              <Button
+                label={uiText("share")}
+                icon="share"
+                controlRef={(node) => {
+                  shareLinkBtnRef = node;
+                }}
+                onPress={() =>
+                  void host.action(async () => {
+                    const address = host.address();
+                    if (!address) return;
+                    const link = validateArtifactShareUrl(
+                      shareUrl(),
+                      address.origin,
+                    );
+                    await showShare({
+                      title: props.artifact.title,
+                      url: link.href,
+                      anchor: shareLinkBtnRef,
+                    });
+                  })
+                }
+              />
+            </If>
             <Button
               label={copied() ? uiText("copied") : uiText("copyPublicLink")}
               onPress={() =>

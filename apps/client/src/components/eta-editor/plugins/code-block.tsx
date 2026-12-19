@@ -1,4 +1,5 @@
 import type { DocNode } from "@eta/client-contracts/composer-doc";
+import type { ViewRef } from "nsh";
 import type { EtaEditorHandle } from "../editor";
 import type { TextTheme } from "../look";
 import type { TextPlugin } from "../plugin";
@@ -14,6 +15,7 @@ import {
   setNodeAttribute,
 } from "nsh/base";
 import { uiText } from "../../../i18n";
+import { showShare, useShareAvailable } from "../../../shared/system-share";
 import { canHover } from "../../menu";
 import {
   colors,
@@ -160,6 +162,7 @@ function CodeBlockChrome(props: { editor: EtaEditorHandle }) {
   const skin = EtaEditorSkinContext();
   const isNext = skin.style === "next";
   const el = () => nextElevation(c());
+  const canShare = useShareAvailable();
   const editor = props.editor;
   const blocks = computed<CodeBlockItem[]>(() => {
     editor.revision();
@@ -205,6 +208,7 @@ function CodeBlockChrome(props: { editor: EtaEditorHandle }) {
             isNext && el().isDark ? el().surfaceBorder : c().border;
           const barBg = () =>
             isNext && el().isDark ? el().recessed : c().surface;
+          let shareBtnRef: ViewRef | undefined;
           return (
             <>
               <View
@@ -239,6 +243,28 @@ function CodeBlockChrome(props: { editor: EtaEditorHandle }) {
                   )}
                 </If>
                 <If when={!editable()}>
+                  <If when={canShare()}>
+                    <View
+                      ref={(node) => {
+                        shareBtnRef = node;
+                      }}
+                      role="button"
+                      accessibilityLabel={uiText("shareCode")}
+                      onPress={() => {
+                        const text = codeOf(block().node);
+                        if (!text.trim()) return;
+                        void showShare({
+                          title: language() || undefined,
+                          text,
+                          anchor: shareBtnRef,
+                        }).catch(() => undefined);
+                      }}
+                      hoverStyle={{ opacity: opacity.muted }}
+                      style={{ cursor: "pointer" }}
+                    >
+                      {caption(uiText("share"), c().muted)}
+                    </View>
+                  </If>
                   <View
                     role="button"
                     accessibilityLabel={uiText("copyCode")}

@@ -114,6 +114,7 @@ import {
   shownProcessSteps,
 } from "../../../shared/process-helpers";
 import { animateFollow, wheelScroll } from "../../../shared/scroll-follow";
+import { showShare, useShareAvailable } from "../../../shared/system-share";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { showToast } from "../../../shared/toast-store";
 import {
@@ -433,7 +434,7 @@ function AttachmentTile(props: {
       const openId = item.taskId ?? item.task?.id;
       if (openId) props.onOpenTask(openId);
     } else if (item.kind === "file" && item.file) {
-      void attachmentFiles?.save(item.file);
+      void attachmentFiles?.save(item.file, mountedNode);
     }
   }
 
@@ -755,7 +756,8 @@ function messageActionBarStyle(revealed: boolean): ViewStyle {
 
 function MessageActionButton(props: {
   testID: string;
-  icon: "copy" | "check" | "refresh";
+  buttonRef?: (node: ViewRef) => void;
+  icon: "copy" | "check" | "refresh" | "share";
   iconTone?: "muted" | "ink" | "green";
   label: string;
   tooltipAlign?: "start" | "center" | "end";
@@ -767,6 +769,7 @@ function MessageActionButton(props: {
 
   return (
     <View
+      ref={props.buttonRef}
       testID={props.testID}
       role="button"
       accessibilityLabel={props.label}
@@ -856,6 +859,38 @@ function MessageCopyButton(props: {
   );
 }
 
+function MessageShareButton(props: {
+  messageId: string;
+  title?: string;
+  text: string;
+  tooltipAlign?: "start" | "center" | "end";
+}) {
+  const canShare = useShareAvailable();
+  let buttonRef: ViewRef | undefined;
+
+  return (
+    <If when={canShare() && props.text.trim() !== ""}>
+      <MessageActionButton
+        testID={`next-share-btn-${props.messageId}`}
+        buttonRef={(node) => {
+          buttonRef = node;
+        }}
+        icon="share"
+        label={uiText("shareMessage")}
+        tooltipAlign={props.tooltipAlign}
+        onPress={() => {
+          if (!props.text.trim()) return;
+          void showShare({
+            title: props.title,
+            text: props.text,
+            anchor: buttonRef,
+          }).catch(() => undefined);
+        }}
+      />
+    </If>
+  );
+}
+
 function UserMessageRow(props: {
   message: MessageView;
   mentionRefs: MentionRef[];
@@ -937,6 +972,11 @@ function UserMessageRow(props: {
               style={messageActionBarStyle(actionsRevealed())}
             >
               <MessageCopyButton
+                messageId={props.message.id}
+                text={props.message.text ?? ""}
+                tooltipAlign="end"
+              />
+              <MessageShareButton
                 messageId={props.message.id}
                 text={props.message.text ?? ""}
                 tooltipAlign="end"
@@ -1068,6 +1108,11 @@ function NextChannelMessageRow(props: {
           }}
         >
           <MessageCopyButton messageId={props.message.id} text={parts().body} />
+          <MessageShareButton
+            messageId={props.message.id}
+            title={sender()}
+            text={parts().body}
+          />
         </View>
       </If>
     </View>
@@ -1910,6 +1955,11 @@ function AgentMessageRow(props: {
           <If when={canCopyAnswer()}>
             <MessageCopyButton
               messageId={props.message.id}
+              text={props.message.text ?? ""}
+            />
+            <MessageShareButton
+              messageId={props.message.id}
+              title={senderName()}
               text={props.message.text ?? ""}
             />
           </If>

@@ -1,5 +1,5 @@
 import type { ArtifactView } from "@eta/client-contracts";
-import type { PressEvent } from "nsh";
+import type { PressEvent, ViewRef } from "nsh";
 import type { Layout } from "../../../components";
 import { View } from "nsh";
 import {
@@ -37,6 +37,8 @@ export function ArtifactToolbar(props: {
   onShare: () => void;
   onExport: () => void;
   onDownload: () => void;
+  onExportRef?: (node: ViewRef) => void;
+  onDownloadRef?: (node: ViewRef) => void;
   onPreview: (event: PressEvent) => void;
   onClose: () => void;
 }) {
@@ -94,6 +96,7 @@ export function ArtifactToolbar(props: {
     return (
       <If when={props.hasViewer}>
         <Button
+          controlRef={props.onExportRef}
           label={uiText("exportPdf")}
           icon={phone() ? undefined : "printer"}
           iconSize={icon.sm}
@@ -151,6 +154,7 @@ export function ArtifactToolbar(props: {
               />
             </If>
             <Button
+              controlRef={props.onDownloadRef}
               label={uiText(props.downloading ? "downloading" : "download")}
               icon="download"
               iconSize={icon.sm}
