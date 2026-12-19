@@ -107,6 +107,7 @@ import {
 } from "./src/services/process-detail";
 import { createNotificationPreference } from "./src/services/system-notifications";
 import { isColorfulUiActive } from "./src/shared/appearance-types";
+import { syncLocalSessionAuth } from "./src/shared/remote-access";
 import { link, workspaceLocation } from "./src/shared/routes";
 import {
   requestedTemplate,
@@ -362,6 +363,15 @@ function App() {
     const current = UrlScheme.url();
     if (
       platform.os === "web" &&
+      address.token &&
+      current &&
+      address.origin === new URL(current).origin
+    ) {
+      void signInHere(address);
+      return;
+    }
+    if (
+      platform.os === "web" &&
       (address.token || (current && address.origin !== new URL(current).origin))
     ) {
       void openWebHost(address);
@@ -412,6 +422,24 @@ function App() {
   function cancelConnection() {
     offeredAddress.set(undefined);
     forcedConnect.set(false);
+  }
+
+  /**
+   * On the host's own page a token becomes the session cookie in place, so it never sits in the
+   * address bar. A token the host refuses leaves no cookie, and the socket's refusal says so.
+   */
+  async function signInHere(address: HostAddress) {
+    openingWeb.set(true);
+    try {
+      await syncLocalSessionAuth(
+        { address: () => address, setToken: () => {} },
+        address.token,
+        { origin: address.origin, attempts: 1 },
+      );
+    } finally {
+      openingWeb.set(false);
+    }
+    connectInApp(address);
   }
 
   async function openWebHost(address: HostAddress) {
