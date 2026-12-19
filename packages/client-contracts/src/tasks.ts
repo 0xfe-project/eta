@@ -261,6 +261,57 @@ export interface BoardTaskView {
    * without subtasks (and from an older host).
    */
   usageWithSubtasks?: TaskUsageBrief | null;
+  /**
+   * Compact summary of the task's primary deliverable pull request, when known by the host
+   * (e.g. from a `github_pr` watch probe or `finish_task` summary). Absent on older hosts or when
+   * no deliverable PR is associated.
+   */
+  pullRequest?: TaskPullRequestBadge;
+}
+
+/** Display state of a deliverable pull request. */
+export type TaskPullRequestState = "open" | "draft" | "merged" | "closed";
+
+/** Aggregated CI check status for compact pull request badges. */
+export type TaskPullRequestCheckStatus = "pass" | "fail" | "pending" | "none";
+
+/** One CI check run or commit status on a pull request. */
+export interface TaskPullRequestCheck {
+  name: string;
+  workflow: string | null;
+  bucket: "pass" | "fail" | "pending" | "skipping" | "cancel";
+  state: string;
+  url: string | null;
+}
+
+/** Compact pull request badge carried on `BoardTaskView` for list rows. */
+export interface TaskPullRequestBadge {
+  repo: string;
+  number: number;
+  state: TaskPullRequestState;
+  checks: TaskPullRequestCheckStatus;
+}
+
+/** Structured deliverable pull request carried on `BoardTaskDetail`. */
+export interface TaskPullRequestView {
+  url: string;
+  repo: string;
+  isCrossRepo?: boolean;
+  number: number;
+  title?: string;
+  state: TaskPullRequestState;
+  baseBranch?: string | null;
+  headBranch?: string | null;
+  additions?: number | null;
+  deletions?: number | null;
+  checksSummary?: {
+    pass: number;
+    fail: number;
+    pending: number;
+    total: number;
+  };
+  checks?: TaskPullRequestCheck[];
+  source: "branch" | "watch" | "summary";
 }
 
 /** A task's usage, as a card or a list row says it. */
@@ -398,6 +449,11 @@ export interface BoardTaskDetail extends BoardTaskView {
    * Absent when the task has no watch, and from older hosts.
    */
   watchDetail?: TaskWatchDetailView;
+  /**
+   * Structured deliverable pull requests bound to this task's branch / watch probe or
+   * executor `finish_task` summary. Absent when none are known, and from older hosts.
+   */
+  pullRequests?: TaskPullRequestView[];
 }
 
 /**

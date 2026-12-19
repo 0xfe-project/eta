@@ -203,7 +203,7 @@ describe("github_pr", () => {
       { repo: "o/r", number: 7 },
     );
     expect(scripts).toEqual([
-      "'gh' 'pr' 'view' '7' '--repo' 'o/r' '--json' 'number,title,state,isDraft,mergeable,mergeStateStatus,headRefOid,url'",
+      "'gh' 'pr' 'view' '7' '--repo' 'o/r' '--json' 'number,title,state,isDraft,mergeable,mergeStateStatus,headRefOid,headRefName,baseRefName,additions,deletions,url'",
       "'gh' 'pr' 'checks' '7' '--repo' 'o/r' '--json' 'name,state,bucket,link,workflow'",
     ]);
     expect(result).toMatchObject({

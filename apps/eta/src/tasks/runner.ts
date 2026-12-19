@@ -11,6 +11,11 @@ import type {
   TaskActivityView,
   TaskActor,
   TaskCommentRoute,
+  TaskPullRequestBadge,
+  TaskPullRequestCheck,
+  TaskPullRequestCheckStatus,
+  TaskPullRequestState,
+  TaskPullRequestView,
   TaskQueueReason,
   TaskWatchDetailView,
   TaskWatchSummaryView,
@@ -429,6 +434,97 @@ function probeSummaryOf(watch: WatchRecord): string | null {
   return watch.lastError;
 }
 
+function pullRequestCheckStatus(summary?: {
+  pass: number;
+  fail: number;
+  pending: number;
+  total: number;
+}): TaskPullRequestCheckStatus {
+  if (!summary || summary.total === 0) return "none";
+  if (summary.fail > 0) return "fail";
+  if (summary.pending > 0) return "pending";
+  if (summary.pass > 0) return "pass";
+  return "none";
+}
+
+function pullRequestFromWatch(
+  watch: WatchRecord,
+  workspaceBranch?: string | null,
+): TaskPullRequestView | undefined {
+  const result = watch.lastResult;
+  if (!result || result.ok === false || result.adapter !== "github_pr") {
+    return undefined;
+  }
+  const data = result.data as Record<string, unknown> | null | undefined;
+  if (!data || typeof data !== "object") return undefined;
+  const repo = typeof data.repo === "string" ? data.repo : "";
+  const number = typeof data.number === "number" ? data.number : 0;
+  const url = typeof data.url === "string" ? data.url : "";
+  if (!repo || !number || !url) return undefined;
+  const rawState = typeof data.state === "string" ? data.state : "open";
+  const state: TaskPullRequestState =
+    rawState === "merged"
+      ? "merged"
+      : rawState === "closed"
+        ? "closed"
+        : data.draft === true
+          ? "draft"
+          : "open";
+  const headBranch =
+    typeof data.headBranch === "string" && data.headBranch !== ""
+      ? data.headBranch
+      : null;
+  const baseBranch =
+    typeof data.baseBranch === "string" && data.baseBranch !== ""
+      ? data.baseBranch
+      : null;
+  const additions = typeof data.additions === "number" ? data.additions : null;
+  const deletions = typeof data.deletions === "number" ? data.deletions : null;
+  const rawSummary = data.summary as Record<string, unknown> | undefined;
+  const checksSummary =
+    rawSummary && typeof rawSummary === "object"
+      ? {
+          pass: typeof rawSummary.pass === "number" ? rawSummary.pass : 0,
+          fail: typeof rawSummary.fail === "number" ? rawSummary.fail : 0,
+          pending:
+            typeof rawSummary.pending === "number" ? rawSummary.pending : 0,
+          total: typeof rawSummary.total === "number" ? rawSummary.total : 0,
+        }
+      : undefined;
+  const checks: TaskPullRequestCheck[] | undefined = Array.isArray(data.checks)
+    ? (data.checks as Record<string, unknown>[]).map((check) => ({
+        name: typeof check.name === "string" ? check.name : "",
+        workflow: typeof check.workflow === "string" ? check.workflow : null,
+        bucket:
+          check.bucket === "pass" ||
+          check.bucket === "fail" ||
+          check.bucket === "pending" ||
+          check.bucket === "skipping" ||
+          check.bucket === "cancel"
+            ? check.bucket
+            : "pending",
+        state: typeof check.state === "string" ? check.state : "",
+        url: typeof check.url === "string" ? check.url : null,
+      }))
+    : undefined;
+  return {
+    url,
+    repo,
+    number,
+    title:
+      typeof data.title === "string" && data.title ? data.title : undefined,
+    state,
+    baseBranch,
+    headBranch,
+    additions,
+    deletions,
+    checksSummary,
+    checks,
+    source:
+      workspaceBranch && headBranch === workspaceBranch ? "branch" : "watch",
+  };
+}
+
 function watchSummaryOf(watch: WatchRecord): TaskWatchSummaryView {
   return {
     id: watch.id,
@@ -768,6 +864,29 @@ export class TaskRunner implements TaskRuns {
   watchDetailOf(taskId: string): TaskWatchDetailView | undefined {
     const watch = this.#deps.watches?.store.lastOf(taskId);
     return watch === undefined ? undefined : watchDetailOf(watch);
+  }
+
+  /** Structured pull request deliverables from the task's latest `github_pr` watch probe. */
+  pullRequestsOf(
+    taskId: string,
+    workspaceBranch?: string | null,
+  ): TaskPullRequestView[] {
+    const watch = this.#deps.watches?.store.lastOf(taskId);
+    if (watch === undefined) return [];
+    const pr = pullRequestFromWatch(watch, workspaceBranch);
+    return pr ? [pr] : [];
+  }
+
+  /** Compact pull request badge for `BoardTaskView` from the task's latest `github_pr` probe. */
+  pullRequestBadgeOf(taskId: string): TaskPullRequestBadge | undefined {
+    const [pr] = this.pullRequestsOf(taskId);
+    if (!pr) return undefined;
+    return {
+      repo: pr.repo,
+      number: pr.number,
+      state: pr.state,
+      checks: pullRequestCheckStatus(pr.checksSummary),
+    };
   }
 
   /** Be told whenever a task's external wait is created, updated, or finished. */

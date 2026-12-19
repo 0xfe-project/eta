@@ -1,8 +1,10 @@
 import type {
   BoardTaskDetail,
   BoardTaskView,
+  TaskActivityView,
   TaskActor,
   TaskArchivedFilter,
+  TaskPullRequestView,
   TaskWorkspaceMode,
 } from "@eta/client-contracts";
 /**
@@ -137,6 +139,69 @@ function newTasksOf(call: CallFrame): NewTaskInput[] {
   });
 }
 
+const PR_URL_PATTERN =
+  /https:\/\/(?:github\.com|[\w.-]+\.ghe\.com|git\.[\w.-]+)\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:[/#][^\s)>\]"'`]*)?/g;
+
+function extractSummaryPullRequests(
+  activity: readonly TaskActivityView[],
+  task: BoardTaskView,
+): TaskPullRequestView[] {
+  const executorId =
+    task.assigneeAgentId ??
+    (task.createdBy.kind === "agent" ? task.createdBy.agentId : null);
+  let movedIndex = -1;
+  for (let i = activity.length - 1; i >= 0; i -= 1) {
+    const entry = activity[i]!;
+    if (entry.kind === "status" && entry.data.to === task.status) {
+      movedIndex = i;
+      break;
+    }
+  }
+  const isExecutorComment = (entry: TaskActivityView) =>
+    entry.kind === "comment" &&
+    entry.actor.kind === "agent" &&
+    (executorId === null || entry.actor.agentId === executorId) &&
+    !!entry.body?.trim();
+  let summary: TaskActivityView | undefined;
+  if (movedIndex >= 0) {
+    for (let i = movedIndex - 1; i >= 0; i -= 1) {
+      if (isExecutorComment(activity[i]!)) {
+        summary = activity[i];
+        break;
+      }
+    }
+  }
+  if (!summary) {
+    for (let i = activity.length - 1; i >= 0; i -= 1) {
+      if (isExecutorComment(activity[i]!)) {
+        summary = activity[i];
+        break;
+      }
+    }
+  }
+  const body = summary?.body ?? "";
+  if (!body) return [];
+  const seen = new Set<string>();
+  const out: TaskPullRequestView[] = [];
+  for (const match of body.matchAll(PR_URL_PATTERN)) {
+    const repo = match[1]!;
+    const number = Number(match[2]);
+    const key = `${repo.toLowerCase()}#${number}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const originMatch = /^https:\/\/[^/]+/.exec(match[0]);
+    const baseUrl = `${originMatch ? originMatch[0] : "https://github.com"}/${repo}/pull/${number}`;
+    out.push({
+      url: baseUrl,
+      repo,
+      number,
+      state: "open",
+      source: "summary",
+    });
+  }
+  return out;
+}
+
 export function tasksPlugin(deps: TasksDeps, applied: () => void) {
   const { board, runner, workspaceFor, settings, usage, steps } = deps;
   const attachmentsOf = (): AttachmentStore => {
@@ -155,20 +220,44 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
   const withRuntimeState = <T extends BoardTaskView>(task: T): T => {
     const pending = runner.pendingOf(task.id);
     const activeWatch = runner.activeWatchOf(task.id);
-    if (pending === undefined && activeWatch === undefined) return task;
+    const pullRequest = runner.pullRequestBadgeOf(task.id);
+    if (
+      pending === undefined &&
+      activeWatch === undefined &&
+      pullRequest === undefined
+    ) {
+      return task;
+    }
     return {
       ...task,
       ...(pending === undefined ? {} : { pending }),
       ...(activeWatch === undefined ? {} : { activeWatch }),
+      ...(pullRequest === undefined ? {} : { pullRequest }),
     };
   };
   const detailOf = (id: string): BoardTaskDetail | undefined => {
     const detail = board.detail(id);
     if (detail === undefined) return undefined;
     const watchDetail = runner.watchDetailOf(id);
-    return withRuntimeState(
-      watchDetail === undefined ? detail : { ...detail, watchDetail },
+    const fromWatch = runner.pullRequestsOf(id, detail.workspace.branch);
+    const fromSummary = extractSummaryPullRequests(board.activity(id), detail);
+    const mergedPrs: TaskPullRequestView[] = [...fromWatch];
+    const seenKeys = new Set(
+      mergedPrs.map((pr) => `${pr.repo.toLowerCase()}#${pr.number}`),
     );
+    for (const pr of fromSummary) {
+      const key = `${pr.repo.toLowerCase()}#${pr.number}`;
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        mergedPrs.push(pr);
+      }
+    }
+    const enriched: BoardTaskDetail = {
+      ...detail,
+      ...(watchDetail === undefined ? {} : { watchDetail }),
+      ...(mergedPrs.length > 0 ? { pullRequests: mergedPrs } : {}),
+    };
+    return withRuntimeState(enriched);
   };
   const listed = (all: BoardTaskView[]): BoardTaskView[] => {
     const tasks = all.map(withRuntimeState);

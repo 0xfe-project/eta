@@ -54,6 +54,10 @@ interface GithubPrData {
   /** Lowercased GitHub mergeability state (`"clean"`, `"dirty"`, `"unstable"`, `"blocked"`, `"behind"`, `"draft"`, `"unknown"`), or `null`. */
   mergeableState: string | null;
   headSha: string;
+  headBranch?: string | null;
+  baseBranch?: string | null;
+  additions?: number | null;
+  deletions?: number | null;
   url: string;
   /** Every check, counted before the list was cut to fit. */
   summary: Record<CheckBucket, number> & { total: number };
@@ -271,6 +275,7 @@ async function prOverApi(
     options,
   )) as Record<string, unknown>;
   const head = (pr.head ?? {}) as Record<string, unknown>;
+  const baseObj = (pr.base ?? {}) as Record<string, unknown>;
   const sha = str(head.sha);
   const ref = encodeURIComponent(sha);
   const [runs, statuses] = await Promise.all([
@@ -322,6 +327,10 @@ async function prOverApi(
     mergeable: typeof pr.mergeable === "boolean" ? pr.mergeable : null,
     mergeableState: strOrNull(pr.mergeable_state)?.toLowerCase() ?? null,
     headSha: sha,
+    headBranch: strOrNull(head.ref),
+    baseBranch: strOrNull(baseObj.ref),
+    additions: typeof pr.additions === "number" ? pr.additions : null,
+    deletions: typeof pr.deletions === "number" ? pr.deletions : null,
     url: str(pr.html_url),
     summary: summarize(checks),
     checks,
@@ -382,7 +391,7 @@ async function prOverGh(
       "--repo",
       input.repo,
       "--json",
-      "number,title,state,isDraft,mergeable,mergeStateStatus,headRefOid,url",
+      "number,title,state,isDraft,mergeable,mergeStateStatus,headRefOid,headRefName,baseRefName,additions,deletions,url",
     ],
     options,
   );
@@ -444,6 +453,10 @@ async function prOverGh(
     mergeable,
     mergeableState: strOrNull(pr.mergeStateStatus)?.toLowerCase() ?? null,
     headSha: str(pr.headRefOid),
+    headBranch: strOrNull(pr.headRefName),
+    baseBranch: strOrNull(pr.baseRefName),
+    additions: typeof pr.additions === "number" ? pr.additions : null,
+    deletions: typeof pr.deletions === "number" ? pr.deletions : null,
     url: str(pr.url),
     summary: summarize(checks),
     checks,
