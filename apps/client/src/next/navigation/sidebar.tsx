@@ -1502,8 +1502,12 @@ export function NextSidebar(props: SidebarProps) {
                 style={{
                   position: "absolute",
                   pointerEvents: "none",
-                  left: drag().ghostLeft,
-                  top: drag().ghostTop,
+                  left: 0,
+                  top: 0,
+                  transform: [
+                    { translateX: drag().ghostLeft },
+                    { translateY: drag().ghostTop },
+                  ],
                   width: drag().ghostWidth,
                   ...row,
                   justifyContent: "space-between",

@@ -1,6 +1,7 @@
 import type { ViewStyle } from "nsh";
 import {
   cleanup,
+  context,
   createMotion,
   effect,
   reduceMotion,
@@ -51,6 +52,8 @@ const groupRows = [
 ] as const;
 const rightTabs = [40, 40, 40, 40, 40] as const;
 
+const SkeletonSweep = context<ViewStyle["transform"] | undefined>(undefined);
+
 function SkeletonPill(props: {
   width: ViewStyle["width"];
   height: number;
@@ -58,21 +61,7 @@ function SkeletonPill(props: {
   style?: ViewStyle;
 }) {
   const c = colors();
-  const sweep = createMotion();
-  effect(() => {
-    if (reduceMotion()) {
-      sweep.stop();
-      sweep.reset();
-      return;
-    }
-    void sweep.play({
-      keyframes: { translateX: [-shimmerWidth, shimmerTravel] },
-      duration: SHIMMER_MS,
-      easing: "easeInOut",
-      iterations: "infinite",
-    });
-  });
-  cleanup(() => sweep.stop());
+  const sharedTransform = SkeletonSweep();
 
   return (
     <View
@@ -87,7 +76,7 @@ function SkeletonPill(props: {
         ...props.style,
       }}
     >
-      <If when={!reduceMotion()}>
+      <If when={sharedTransform !== undefined && !reduceMotion()}>
         <View
           style={{
             position: "absolute",
@@ -97,7 +86,7 @@ function SkeletonPill(props: {
             width: shimmerWidth,
             backgroundColor: c().surface,
             opacity: opacity.muted,
-            transform: sweep.transform,
+            transform: sharedTransform,
           }}
         />
       </If>
@@ -119,250 +108,274 @@ export function NextWorkspaceSkeleton(props: { backdrop?: boolean }) {
     windowSize().width >= NEXT_RIGHT_RAIL_AUTO_COLLAPSE_WIDTH &&
     desktopPanelOpen();
 
+  // Share a single compositor sweep across all skeleton bars and keep blurred
+  // connection backdrops static to avoid full-viewport blur re-rasterization.
+  const sweep = createMotion();
+  effect(() => {
+    if (props.backdrop || reduceMotion()) {
+      sweep.stop();
+      sweep.reset();
+      return;
+    }
+    void sweep.play({
+      keyframes: { translateX: [-shimmerWidth, shimmerTravel] },
+      duration: SHIMMER_MS,
+      easing: "easeInOut",
+      iterations: "infinite",
+    });
+  });
+  cleanup(() => sweep.stop());
+
   return (
-    <View
-      testID={props.backdrop ? undefined : "next-workspace-skeleton"}
-      role={props.backdrop ? undefined : "progressbar"}
-      accessibilityLabel={props.backdrop ? undefined : uiText("loadingEta")}
-      accessibilityState={props.backdrop ? undefined : { busy: true }}
-      style={{
-        ...fill,
-        flexDirection: "row",
-        backgroundColor: c().canvas,
-        filter: props.backdrop ? "blur(3px)" : undefined,
-      }}
+    <SkeletonSweep.Provider
+      value={props.backdrop ? undefined : sweep.transform}
     >
-      {/* Left borderless tonal sidebar */}
       <View
+        testID={props.backdrop ? undefined : "next-workspace-skeleton"}
+        role={props.backdrop ? undefined : "progressbar"}
+        accessibilityLabel={props.backdrop ? undefined : uiText("loadingEta")}
+        accessibilityState={props.backdrop ? undefined : { busy: true }}
         style={{
-          width: narrowLeft() ? collapsedRailWidth : paneWidth("sidebar"),
-          height: "100%",
-          flexShrink: 0,
-          overflow: "hidden",
-          backgroundColor: el().recessed,
-          borderRightWidth: el().isDark ? border.hair : 0,
-          borderColor: el().railBorder,
-          padding: space[8],
-          gap: space[8],
+          ...fill,
+          flexDirection: "row",
+          backgroundColor: c().canvas,
+          filter: props.backdrop ? "blur(3px)" : undefined,
         }}
       >
+        {/* Left borderless tonal sidebar */}
         <View
           style={{
-            ...row,
-            justifyContent: "space-between",
-            padding: space[4],
-          }}
-        >
-          <SkeletonPill width={chipWidth} height={control.sm} />
-          <SkeletonPill width={control.sm} height={control.sm} />
-        </View>
-
-        {/* Captain elevated card */}
-        <View
-          style={{
-            ...row,
-            gap: space[8],
-            padding: space[8],
-            borderRadius: radius.lg,
-            ...el().cardStyle,
-          }}
-        >
-          <SkeletonPill width={avatar.lg} height={avatar.lg} pill />
-          <View style={{ flex: 1, minWidth: 0, gap: space[4] }}>
-            <SkeletonPill width={chipWidth} height={lineHeight} />
-            <SkeletonPill width={titleBarWidth} height={captionLineHeight} />
-          </View>
-        </View>
-
-        {/* Utility nav */}
-        <View style={{ gap: space[4], paddingVertical: space[4] }}>
-          <Each of={navWidths}>
-            {(width) => (
-              <View
-                style={{
-                  ...row,
-                  height: control.md,
-                  paddingHorizontal: space[8],
-                  gap: space[8],
-                }}
-              >
-                <SkeletonPill width={icon.md} height={icon.md} pill />
-                <SkeletonPill width={width()} height={lineHeight} />
-              </View>
-            )}
-          </Each>
-        </View>
-
-        {/* Group chats list */}
-        <View style={{ ...grow, gap: space[4] }}>
-          <View
-            style={{ paddingHorizontal: space[8], paddingVertical: space[4] }}
-          >
-            <SkeletonPill width={sendBtnWidth} height={captionLineHeight} />
-          </View>
-          <Each of={groupRows}>
-            {(item, idx) => (
-              <View
-                style={{
-                  padding: space[8],
-                  borderRadius: radius.lg,
-                  gap: space[4],
-                  ...(idx() === 0 ? el().cardStyle : {}),
-                }}
-              >
-                <SkeletonPill width={item().title} height={lineHeight} />
-                <SkeletonPill
-                  width={item().preview}
-                  height={captionLineHeight}
-                />
-              </View>
-            )}
-          </Each>
-        </View>
-
-        {/* Footer Settings row */}
-        <View
-          style={{
-            ...row,
-            height: control.md,
-            paddingHorizontal: space[8],
-            gap: space[8],
-          }}
-        >
-          <SkeletonPill width={icon.md} height={icon.md} pill />
-          <SkeletonPill width={sendBtnWidth} height={lineHeight} />
-        </View>
-      </View>
-
-      {/* Main chat canvas + floating composer */}
-      <View style={{ ...grow, backgroundColor: c().canvas }}>
-        <View
-          style={{
-            ...row,
-            height: headerHeight,
-            paddingHorizontal: space[20],
-            gap: space[12],
+            width: narrowLeft() ? collapsedRailWidth : paneWidth("sidebar"),
+            height: "100%",
             flexShrink: 0,
-          }}
-        >
-          <SkeletonPill width={titleBarWidth} height={lineHeight} />
-          <SkeletonPill width={chipWidth} height={control.sm} />
-          <SkeletonPill width={sendBtnWidth} height={control.sm} />
-        </View>
-
-        <View
-          style={{
-            ...grow,
-            width: "100%",
-            maxWidth: streamMax,
-            alignSelf: "center",
-            paddingHorizontal: space[20],
-            paddingTop: space[24],
-            gap: space[24],
-          }}
-        >
-          <View style={{ gap: space[8] }}>
-            <View style={{ ...row, gap: space[8] }}>
-              <SkeletonPill width={avatar.md} height={avatar.md} pill />
-              <SkeletonPill width={chipWidth} height={lineHeight} />
-            </View>
-            <SkeletonPill width={messageLineA} height={lineHeight} />
-            <SkeletonPill width={messageLineB} height={lineHeight} />
-          </View>
-
-          <View style={{ alignItems: "flex-end" }}>
-            <SkeletonPill
-              width={messageBubbleWidth}
-              height={messageBubbleHeight}
-              style={{ borderRadius: radius.lg }}
-            />
-          </View>
-
-          <View style={{ gap: space[8] }}>
-            <View style={{ ...row, gap: space[8] }}>
-              <SkeletonPill width={avatar.md} height={avatar.md} pill />
-              <SkeletonPill width={chipWidth} height={lineHeight} />
-            </View>
-            <SkeletonPill width={messageLineA} height={lineHeight} />
-            <SkeletonPill width={titleBarWidth} height={lineHeight} />
-          </View>
-        </View>
-
-        <View
-          style={{
-            marginTop: "auto",
-            marginBottom: space[16],
-            paddingHorizontal: space[20],
-            width: "100%",
-            maxWidth: streamMax,
-            alignSelf: "center",
+            overflow: "hidden",
+            backgroundColor: el().recessed,
+            borderRightWidth: el().isDark ? border.hair : 0,
+            borderColor: el().railBorder,
+            padding: space[8],
+            gap: space[8],
           }}
         >
           <View
             style={{
-              height: composerHeight,
-              padding: space[12],
-              borderRadius: radius.lg,
+              ...row,
               justifyContent: "space-between",
-              ...el().popoverStyle,
+              padding: space[4],
             }}
           >
-            <SkeletonPill width={messageBubbleWidth} height={lineHeight} />
-            <View style={{ ...row, justifyContent: "space-between" }}>
-              <SkeletonPill width={control.sm} height={control.sm} />
-              <SkeletonPill width={sendBtnWidth} height={control.sm} />
+            <SkeletonPill width={chipWidth} height={control.sm} />
+            <SkeletonPill width={control.sm} height={control.sm} />
+          </View>
+
+          {/* Captain elevated card */}
+          <View
+            style={{
+              ...row,
+              gap: space[8],
+              padding: space[8],
+              borderRadius: radius.lg,
+              ...el().cardStyle,
+            }}
+          >
+            <SkeletonPill width={avatar.lg} height={avatar.lg} pill />
+            <View style={{ flex: 1, minWidth: 0, gap: space[4] }}>
+              <SkeletonPill width={chipWidth} height={lineHeight} />
+              <SkeletonPill width={titleBarWidth} height={captionLineHeight} />
             </View>
           </View>
-        </View>
-      </View>
 
-      {/* Right tonal context drawer */}
-      <If when={showRightRail()}>
-        <View
-          style={{
-            width: paneWidth("nextPanel"),
-            flexShrink: 0,
-            backgroundColor: el().recessed,
-            borderLeftWidth: el().isDark ? border.hair : 0,
-            borderColor: el().railBorder,
-            paddingHorizontal: space[12],
-            gap: space[12],
-          }}
-        >
-          <View style={{ ...row, height: headerHeight, gap: space[8] }}>
-            <Each of={rightTabs}>
-              {(width) => <SkeletonPill width={width()} height={lineHeight} />}
+          {/* Utility nav */}
+          <View style={{ gap: space[4], paddingVertical: space[4] }}>
+            <Each of={navWidths}>
+              {(width) => (
+                <View
+                  style={{
+                    ...row,
+                    height: control.md,
+                    paddingHorizontal: space[8],
+                    gap: space[8],
+                  }}
+                >
+                  <SkeletonPill width={icon.md} height={icon.md} pill />
+                  <SkeletonPill width={width()} height={lineHeight} />
+                </View>
+              )}
             </Each>
           </View>
-          <View
-            style={{
-              ...el().surfaceStyle,
-              borderRadius: radius.lg,
-              padding: space[12],
-              gap: space[8],
-            }}
-          >
-            <SkeletonPill width={chipWidth} height={lineHeight} />
-            <SkeletonPill width="100%" height={lineHeight} />
-            <SkeletonPill width={titleBarWidth} height={lineHeight} />
+
+          {/* Group chats list */}
+          <View style={{ ...grow, gap: space[4] }}>
+            <View
+              style={{ paddingHorizontal: space[8], paddingVertical: space[4] }}
+            >
+              <SkeletonPill width={sendBtnWidth} height={captionLineHeight} />
+            </View>
+            <Each of={groupRows}>
+              {(item, idx) => (
+                <View
+                  style={{
+                    padding: space[8],
+                    borderRadius: radius.lg,
+                    gap: space[4],
+                    ...(idx() === 0 ? el().cardStyle : {}),
+                  }}
+                >
+                  <SkeletonPill width={item().title} height={lineHeight} />
+                  <SkeletonPill
+                    width={item().preview}
+                    height={captionLineHeight}
+                  />
+                </View>
+              )}
+            </Each>
           </View>
+
+          {/* Footer Settings row */}
           <View
             style={{
-              ...el().surfaceStyle,
-              borderRadius: radius.lg,
-              padding: space[12],
+              ...row,
+              height: control.md,
+              paddingHorizontal: space[8],
               gap: space[8],
             }}
           >
-            <SkeletonPill width={chipWidth} height={lineHeight} />
-            <SkeletonPill width="100%" height={lineHeight} />
+            <SkeletonPill width={icon.md} height={icon.md} pill />
+            <SkeletonPill width={sendBtnWidth} height={lineHeight} />
           </View>
         </View>
-      </If>
 
-      <If when={props.backdrop}>
-        <View style={{ ...fill, backgroundColor: el().scrim }} />
-      </If>
-    </View>
+        {/* Main chat canvas + floating composer */}
+        <View style={{ ...grow, backgroundColor: c().canvas }}>
+          <View
+            style={{
+              ...row,
+              height: headerHeight,
+              paddingHorizontal: space[20],
+              gap: space[12],
+              flexShrink: 0,
+            }}
+          >
+            <SkeletonPill width={titleBarWidth} height={lineHeight} />
+            <SkeletonPill width={chipWidth} height={control.sm} />
+            <SkeletonPill width={sendBtnWidth} height={control.sm} />
+          </View>
+
+          <View
+            style={{
+              ...grow,
+              width: "100%",
+              maxWidth: streamMax,
+              alignSelf: "center",
+              paddingHorizontal: space[20],
+              paddingTop: space[24],
+              gap: space[24],
+            }}
+          >
+            <View style={{ gap: space[8] }}>
+              <View style={{ ...row, gap: space[8] }}>
+                <SkeletonPill width={avatar.md} height={avatar.md} pill />
+                <SkeletonPill width={chipWidth} height={lineHeight} />
+              </View>
+              <SkeletonPill width={messageLineA} height={lineHeight} />
+              <SkeletonPill width={messageLineB} height={lineHeight} />
+            </View>
+
+            <View style={{ alignItems: "flex-end" }}>
+              <SkeletonPill
+                width={messageBubbleWidth}
+                height={messageBubbleHeight}
+                style={{ borderRadius: radius.lg }}
+              />
+            </View>
+
+            <View style={{ gap: space[8] }}>
+              <View style={{ ...row, gap: space[8] }}>
+                <SkeletonPill width={avatar.md} height={avatar.md} pill />
+                <SkeletonPill width={chipWidth} height={lineHeight} />
+              </View>
+              <SkeletonPill width={messageLineA} height={lineHeight} />
+              <SkeletonPill width={titleBarWidth} height={lineHeight} />
+            </View>
+          </View>
+
+          <View
+            style={{
+              marginTop: "auto",
+              marginBottom: space[16],
+              paddingHorizontal: space[20],
+              width: "100%",
+              maxWidth: streamMax,
+              alignSelf: "center",
+            }}
+          >
+            <View
+              style={{
+                height: composerHeight,
+                padding: space[12],
+                borderRadius: radius.lg,
+                justifyContent: "space-between",
+                ...el().popoverStyle,
+              }}
+            >
+              <SkeletonPill width={messageBubbleWidth} height={lineHeight} />
+              <View style={{ ...row, justifyContent: "space-between" }}>
+                <SkeletonPill width={control.sm} height={control.sm} />
+                <SkeletonPill width={sendBtnWidth} height={control.sm} />
+              </View>
+            </View>
+          </View>
+        </View>
+
+        {/* Right tonal context drawer */}
+        <If when={showRightRail()}>
+          <View
+            style={{
+              width: paneWidth("nextPanel"),
+              flexShrink: 0,
+              backgroundColor: el().recessed,
+              borderLeftWidth: el().isDark ? border.hair : 0,
+              borderColor: el().railBorder,
+              paddingHorizontal: space[12],
+              gap: space[12],
+            }}
+          >
+            <View style={{ ...row, height: headerHeight, gap: space[8] }}>
+              <Each of={rightTabs}>
+                {(width) => (
+                  <SkeletonPill width={width()} height={lineHeight} />
+                )}
+              </Each>
+            </View>
+            <View
+              style={{
+                ...el().surfaceStyle,
+                borderRadius: radius.lg,
+                padding: space[12],
+                gap: space[8],
+              }}
+            >
+              <SkeletonPill width={chipWidth} height={lineHeight} />
+              <SkeletonPill width="100%" height={lineHeight} />
+              <SkeletonPill width={titleBarWidth} height={lineHeight} />
+            </View>
+            <View
+              style={{
+                ...el().surfaceStyle,
+                borderRadius: radius.lg,
+                padding: space[12],
+                gap: space[8],
+              }}
+            >
+              <SkeletonPill width={chipWidth} height={lineHeight} />
+              <SkeletonPill width="100%" height={lineHeight} />
+            </View>
+          </View>
+        </If>
+
+        <If when={props.backdrop}>
+          <View style={{ ...fill, backgroundColor: el().scrim }} />
+        </If>
+      </View>
+    </SkeletonSweep.Provider>
   );
 }

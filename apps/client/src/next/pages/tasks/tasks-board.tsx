@@ -651,8 +651,12 @@ export function NextTasksBoard(props: {
                 testID="next-board-drag-ghost"
                 style={{
                   position: "absolute",
-                  left: pt().x + space[8],
-                  top: pt().y + space[8],
+                  left: 0,
+                  top: 0,
+                  transform: [
+                    { translateX: pt().x + space[8] },
+                    { translateY: pt().y + space[8] },
+                  ],
                   width: ghostWidth,
                   padding: space[8],
                   borderRadius: radius.lg,

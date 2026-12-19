@@ -351,7 +351,10 @@ export function Modal(props: {
     pointerEvents: leaving() ? "none" : "auto",
   });
   const backdropStyle = (): ViewStyle => {
+    // Only apply live backdrop blur on instant (non-animated) scrims to avoid
+    // full-viewport blur re-sampling every frame during modal enter/exit fades.
     const blur =
+      Boolean(props.instant) &&
       !props.sheet &&
       !props.phonePage &&
       (props.blurBackdrop ?? (centred() && !tablet()));
