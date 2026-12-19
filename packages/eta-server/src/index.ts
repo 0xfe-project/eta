@@ -219,6 +219,7 @@ export {
   type TransportDeps,
   type TransportEvent,
   type WebSocketEndpoint,
+  type WireListener,
   type WireServer,
   type WireServerOptions,
 } from "./transport";

@@ -96,7 +96,14 @@ async function main() {
   let watch: ReturnType<typeof setInterval> | undefined;
   try {
     await host.spawn();
-    output({ address: `http://127.0.0.1:${await host.ready()}` });
+    const port = await host.ready();
+    // A host that asks for a token at start (LAN access or Tailscale HTTPS left on) asks this
+    // app for it too.
+    const token =
+      host.tokenFile === undefined
+        ? undefined
+        : (await readFile(host.tokenFile, "utf8")).trim();
+    output({ address: `http://127.0.0.1:${port}`, token });
     watch = setInterval(() => {
       if (host.state().crashed && !service.busy()) stop();
     }, 500);

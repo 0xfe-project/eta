@@ -230,6 +230,7 @@ export const RPC_METHOD_KINDS = {
     phoneLink: "mutation",
     setTailscaleServe: "mutation",
     rotateAccessToken: "mutation",
+    setLanAccess: "mutation",
   },
   mcp: {
     connect: "mutation",

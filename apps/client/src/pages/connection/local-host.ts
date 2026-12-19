@@ -169,6 +169,19 @@ interface HostLine {
   token?: string;
   host?: string;
   port?: number;
+  /** Set when the host asks for a token (LAN access or Tailscale HTTPS left on). */
+  tokenFile?: string | null;
+}
+
+/** The token of the host this computer runs, as `eta-host running --connection` reads it. */
+async function runningToken(program: string): Promise<string | undefined> {
+  const result = await run(program, ["running", "--connection"], {
+    timeoutMs: 12_000,
+  });
+  if (result.code !== 0)
+    throw new Error("Couldn't read the local host's token.");
+  const running = JSON.parse(result.stdout) as { token?: string } | null;
+  return running?.token;
 }
 
 function spawnHost(
@@ -245,7 +258,17 @@ function spawnHost(
         Number.isInteger(frame.port) &&
         frame.port! > 0
       ) {
-        ready({ origin: `http://127.0.0.1:${frame.port}` });
+        const origin = `http://127.0.0.1:${frame.port}`;
+        if (!frame.tokenFile) ready({ origin });
+        else
+          void runningToken(launch.command).then(
+            (token) => ready({ origin, token }),
+            (cause: unknown) =>
+              fail(
+                "start",
+                cause instanceof Error ? cause.message : String(cause),
+              ),
+          );
       }
     });
     owned.on("exit", (result) => {

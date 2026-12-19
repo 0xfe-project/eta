@@ -57,6 +57,16 @@ export const machinesMessages = {
     "Connect link copied. It contains your access token.",
     "连接链接已复制，其中包含访问令牌。",
   ],
+  lanAccess: ["LAN access", "局域网访问"],
+  lanAccessCopyUrl: ["Copy LAN address", "复制局域网地址"],
+  lanAccessNoAddress: [
+    "On, but this computer has no LAN address right now.",
+    "已开启，但这台电脑当前没有局域网地址。",
+  ],
+  lanAccessOff: [
+    "Lets phones and computers on the same network connect, with the access token.",
+    "让同一网络里的手机和电脑用访问令牌连接。",
+  ],
   accessTokenHide: ["Hide", "隐藏"],
   accessTokenOff: [
     "Only this computer can connect, so there is no token.",
@@ -84,8 +94,8 @@ export const machinesMessages = {
     "在手机的 Eta 里点「扫电脑上的二维码」。二维码里有访问令牌，别给别人看。",
   ],
   phoneCantReachThisAddress: [
-    "This host only listens locally, so a phone can't reach it yet.",
-    "当前主机仅监听本机地址，手机还无法直接连接。",
+    "This host only listens on this computer. Turn on LAN access in Settings › Machines so a phone on the same network can reach it.",
+    "当前主机仅监听本机地址。在设置 › 机器里打开局域网访问，同一网络里的手机就能连接。",
   ],
   phoneCodeFailed: [
     "The code couldn't be generated. Check the host address and retry.",

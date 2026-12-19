@@ -264,6 +264,30 @@ export function mergeTailscaleServeResult(
   };
 }
 
+/** The addresses after `machines.setLanAccess`: its LAN state, routes and the token it asks for. */
+export function mergeLanAccessResult(
+  prev: MachineResults["addresses"],
+  result: MachineResults["setLanAccess"],
+): MachineResults["addresses"] {
+  const { accessToken: _previous, ...rest } = prev;
+  return {
+    ...rest,
+    lan: result.lan,
+    routes: result.routes,
+    preferredUrl: result.preferredUrl,
+    ...(result.accessToken === undefined
+      ? {}
+      : { accessToken: result.accessToken }),
+  };
+}
+
+/** The addresses other devices on the network dial this host at. */
+export function lanUrls(addresses: MachineResults["addresses"]): string[] {
+  return addresses.routes
+    .filter((route) => route.kind === "lan")
+    .map((route) => route.url);
+}
+
 /** Generate a QR code SVG data URI for the given pairing link or token URL. */
 export function qrCodeSvgDataUri(text: string): string {
   const image = qrCode(0, "M");
