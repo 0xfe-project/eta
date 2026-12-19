@@ -25,6 +25,7 @@ import { EtaQueryProvider } from "./src/api/eta-query";
 import { createAppearancePreferences } from "./src/app/appearance-preferences";
 import { ClientUpdateNotice } from "./src/app/client-update-notice";
 import { ClientUpdateScreen } from "./src/app/client-update-screen";
+import { findSavedHostAgain, readHostId } from "./src/app/find-host-again";
 import {
   createSavedHosts,
   needsLocalHostStart,
@@ -496,6 +497,33 @@ function App() {
     const build = host.state().build;
     const current = untracked(host.address);
     if (build && current) savedHosts.noteVersion(current.origin, build);
+  });
+  // The id of a host it reached, which finds it again when its address changes.
+  effect(() => {
+    if (!host.hasConnected()) return;
+    const current = untracked(host.address);
+    if (!current || current.local) return;
+    void readHostId(current.origin).then(
+      (hostId) => {
+        if (hostId) savedHosts.noteHostId(current.origin, hostId);
+      },
+      () => {},
+    );
+  });
+  // A saved host that stopped answering at its address is looked for on this network by its id,
+  // once per address, and reached where it answers now.
+  const lookedFor = new Set<string>();
+  effect(() => {
+    if (host.failures() < 1) return;
+    const current = untracked(host.address);
+    if (!current || lookedFor.has(current.origin)) return;
+    lookedFor.add(current.origin);
+    void findSavedHostAgain(savedHosts, current).then(
+      (found) => {
+        if (found && untracked(host.address) === current) host.start(found);
+      },
+      () => {},
+    );
   });
   const gate = () => ({
     connected: host.hasConnected(),
