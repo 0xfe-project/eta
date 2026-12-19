@@ -79,21 +79,30 @@ export function SettingsNavigation(props: {
                 }
               />
               <Label
+                lines={1}
                 tone={
                   props.phone || props.current === item()[0]
                     ? "ink"
                     : "mutedInk"
                 }
+                style={{ flexShrink: 0 }}
               >
                 {text(item()[2])}
               </Label>
               <If when={props.phone}>
-                <View style={{ flex: 1 }} />
-                <View style={{ ...row, gap: space[4] }}>
+                <View style={{ flex: 1, minWidth: space[8] }} />
+                <View
+                  style={{ ...row, gap: space[4], flexShrink: 1, minWidth: 0 }}
+                >
                   <If when={props.summary(item()[0]).tone}>
                     <StatusDot color={c()[props.summary(item()[0]).tone!]} />
                   </If>
-                  <Label variant="small" tone={summaryTone(item()[0])}>
+                  <Label
+                    variant="small"
+                    tone={summaryTone(item()[0])}
+                    lines={1}
+                    style={{ flexShrink: 1, minWidth: 0 }}
+                  >
                     {props.summary(item()[0]).text}
                   </Label>
                 </View>

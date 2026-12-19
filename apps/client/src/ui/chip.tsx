@@ -76,6 +76,8 @@ export function Chip(props: {
         borderWidth: 1,
         borderColor: borderColor(),
         backgroundColor: bg(),
+        maxWidth: "100%",
+        minWidth: 0,
         flexShrink: 0,
         ...props.style,
       }}
@@ -83,7 +85,7 @@ export function Chip(props: {
       <If
         when={props.onPress}
         else={
-          <View style={{ ...row, gap: space[4], flexShrink: 1 }}>
+          <View style={{ ...row, gap: space[4], flexShrink: 1, minWidth: 0 }}>
             <If when={props.icon !== undefined}>
               <Icon name={props.icon!} size={icon.sm} tone={textTone()} />
             </If>
@@ -92,6 +94,7 @@ export function Chip(props: {
               weight={props.selected ? weight.strong : weight.regular}
               tone={textTone()}
               lines={1}
+              style={{ flexShrink: 1, minWidth: 0 }}
             >
               {props.label}
             </Label>
@@ -106,7 +109,13 @@ export function Chip(props: {
           onMouseLeave={press.onMouseLeave}
           onPress={press.press}
           focusVisibleStyle={press.focusVisibleStyle()}
-          style={{ ...row, gap: space[4], flexShrink: 1, cursor: "pointer" }}
+          style={{
+            ...row,
+            gap: space[4],
+            flexShrink: 1,
+            minWidth: 0,
+            cursor: "pointer",
+          }}
         >
           <If when={props.icon !== undefined}>
             <Icon name={props.icon!} size={icon.sm} tone={textTone()} />
@@ -116,6 +125,7 @@ export function Chip(props: {
             weight={props.selected ? weight.strong : weight.regular}
             tone={textTone()}
             lines={1}
+            style={{ flexShrink: 1, minWidth: 0 }}
           >
             {props.label}
           </Label>
@@ -136,6 +146,7 @@ export function Chip(props: {
             height: space[16],
             alignItems: "center",
             justifyContent: "center",
+            flexShrink: 0,
             cursor: "pointer",
           }}
         >

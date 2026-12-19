@@ -114,6 +114,7 @@ export function Tabs<T extends string>(props: {
                   : {
                       ...row,
                       gap: space[4],
+                      minWidth: 0,
                       ...(props.stretch === "byLabel"
                         ? { flexGrow: 1, justifyContent: "center" }
                         : props.stretch
@@ -141,11 +142,13 @@ export function Tabs<T extends string>(props: {
                       ? "mutedInk"
                       : "muted"
                 }
+                lines={1}
+                style={{ flexShrink: 1, minWidth: 0 }}
               >
                 {option().label}
               </Label>
               <If when={option().count !== undefined}>
-                <Label variant="small" tone="muted">
+                <Label variant="small" tone="muted" style={{ flexShrink: 0 }}>
                   {option().count}
                 </Label>
               </If>

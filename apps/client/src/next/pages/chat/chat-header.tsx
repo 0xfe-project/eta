@@ -151,11 +151,19 @@ export function NextChatHeader(props: {
                 borderRadius: radius.sm,
                 ...el().surfaceStyle,
                 maxWidth: pathChipMaxWidth,
+                minWidth: 0,
                 flexShrink: 1,
+                overflow: "hidden",
               }}
             >
               <KubaiIcon name="folder" sm />
-              <NextText variant="caption" tone="mutedInk" mono lines={1}>
+              <NextText
+                variant="caption"
+                tone="mutedInk"
+                mono
+                lines={1}
+                style={{ flexShrink: 1, minWidth: 0 }}
+              >
                 {path()}
               </NextText>
             </View>

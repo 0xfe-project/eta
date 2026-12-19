@@ -213,7 +213,21 @@ export function NextTasksHeader(props: {
               testID="next-tasks-avatar-filter"
               style={{ ...row, gap: space[2] }}
             >
-              <Each of={executors()}>
+              <Each
+                of={(() => {
+                  const all = executors();
+                  if (all.length <= 5) return all;
+                  const top = all.slice(0, 5);
+                  if (
+                    props.agentFilter &&
+                    all.includes(props.agentFilter) &&
+                    !top.includes(props.agentFilter)
+                  ) {
+                    return [...top.slice(0, 4), props.agentFilter];
+                  }
+                  return top;
+                })()}
+              >
                 {(aid) => {
                   const active = () => props.agentFilter === aid();
                   const name = () => host.agent(aid())?.name ?? aid();
@@ -248,6 +262,25 @@ export function NextTasksHeader(props: {
                   );
                 }}
               </Each>
+              <If when={executors().length > 5}>
+                <View
+                  testID="next-tasks-av-overflow"
+                  style={{
+                    height: control.sm,
+                    minWidth: control.sm,
+                    paddingHorizontal: space[4],
+                    borderRadius: radius.pill,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: nextElevation(c()).recessed,
+                    flexShrink: 0,
+                  }}
+                >
+                  <NextText variant="caption" tone="muted" mono tabular>
+                    {`+${executors().length - 5}`}
+                  </NextText>
+                </View>
+              </If>
             </View>
           </If>
 

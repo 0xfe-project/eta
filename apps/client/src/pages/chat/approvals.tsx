@@ -712,7 +712,10 @@ function Choice(props: {
       style={{
         ...row,
         justifyContent: "center",
-        height: control.md,
+        minHeight: control.md,
+        maxWidth: "100%",
+        minWidth: 0,
+        paddingVertical: space[4],
         paddingHorizontal: space[12],
         borderWidth: 1,
         borderColor: props.selected
@@ -729,7 +732,12 @@ function Choice(props: {
         tracking="caps"
         variant="caption"
         tone={tone()}
-        style={{ textTransform: "uppercase", opacity: waiting() ? 0 : 1 }}
+        style={{
+          textTransform: "uppercase",
+          opacity: waiting() ? 0 : 1,
+          flexShrink: 1,
+          minWidth: 0,
+        }}
       >
         {props.label}
       </Label>

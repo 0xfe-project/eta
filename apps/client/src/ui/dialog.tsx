@@ -415,7 +415,8 @@ export function Modal(props: {
         <View style={{ ...row, gap: space[12], flexShrink: 0 }}>
           <Label
             weight={props.titleWeight ?? weight.strong}
-            style={{ flex: 1 }}
+            lines={2}
+            style={{ flex: 1, minWidth: 0 }}
           >
             {props.title}
           </Label>

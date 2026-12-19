@@ -514,7 +514,9 @@ export function NextTaskDetailPane(props: {
                 ·
               </NextText>
 
-              <View style={{ ...row, gap: space[4] }}>
+              <View
+                style={{ ...row, gap: space[4], flexShrink: 1, minWidth: 0 }}
+              >
                 <If when={execId()}>
                   {(aid) => (
                     <WinkfoldAvatar
@@ -524,7 +526,12 @@ export function NextTaskDetailPane(props: {
                     />
                   )}
                 </If>
-                <NextText variant="caption" tone="mutedInk" lines={1}>
+                <NextText
+                  variant="caption"
+                  tone="mutedInk"
+                  lines={1}
+                  style={{ flexShrink: 1, minWidth: 0 }}
+                >
                   {assigneeName()}
                 </NextText>
               </View>
@@ -532,7 +539,11 @@ export function NextTaskDetailPane(props: {
               <If when={runTag()}>
                 {(tag) => (
                   <>
-                    <NextText variant="caption" tone="faint">
+                    <NextText
+                      variant="caption"
+                      tone="faint"
+                      style={{ flexShrink: 0 }}
+                    >
                       ·
                     </NextText>
                     <NextText
@@ -545,6 +556,7 @@ export function NextTaskDetailPane(props: {
                             : "red"
                       }
                       lines={1}
+                      style={{ flexShrink: 0 }}
                     >
                       {tag().label}
                     </NextText>
@@ -562,10 +574,11 @@ export function NextTaskDetailPane(props: {
                     paddingHorizontal: space[8],
                     borderRadius: radius.md,
                     ...nextElevation(c()).surfaceStyle,
+                    flexShrink: 0,
                     cursor: "pointer",
                   }}
                 >
-                  <NextText variant="caption" tone="mutedInk">
+                  <NextText variant="caption" tone="mutedInk" lines={1}>
                     {text("nextRestore")}
                   </NextText>
                 </View>

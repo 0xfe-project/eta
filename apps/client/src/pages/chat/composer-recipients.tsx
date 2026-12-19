@@ -56,6 +56,9 @@ function StopMemberReply(props: {
   );
 }
 
+const chipMaxWidth = 160; // design-value: cap single recipient chip width under long agent names
+const desktopStatusMaxWidth = "45%"; // design-value: reserve horizontal space for recipient chip scroller
+
 export function ComposerRecipients(props: {
   phone: boolean;
   tablet: boolean;
@@ -204,6 +207,7 @@ export function ComposerRecipients(props: {
                         lines={1}
                         tone={selected() ? "ink" : "mutedInk"}
                         weight={selected() ? weight.strong : weight.regular}
+                        style={{ maxWidth: chipMaxWidth }}
                       >
                         {running()
                           ? uiText("memberWriting", { name: name() })
@@ -262,9 +266,22 @@ export function ComposerRecipients(props: {
           />
         </If>
       </View>
-      <View style={{ ...row, gap: space[4] }}>
+      <View
+        style={{
+          ...row,
+          gap: space[4],
+          flexShrink: 1,
+          minWidth: 0,
+          maxWidth: props.phone ? "100%" : desktopStatusMaxWidth,
+        }}
+      >
         <StatusDot color={props.waitsFor ? c().blue : c().green} />
-        <Label variant="small" tone={props.waitsFor ? "blue" : "mutedInk"}>
+        <Label
+          variant="small"
+          tone={props.waitsFor ? "blue" : "mutedInk"}
+          lines={1}
+          style={{ flexShrink: 1, minWidth: 0 }}
+        >
           {props.waitsFor
             ? uiText("waitsUntilFinishes", { names: props.waitsFor })
             : props.names

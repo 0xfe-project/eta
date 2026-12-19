@@ -394,15 +394,26 @@ function PaletteRow(props: {
                 tone="muted"
                 weight={weight.medium}
                 lines={1}
+                style={{ flex: 1, minWidth: 0 }}
               >
                 {convName}
               </NextText>
               <If when={item.hit.archived}>
-                <NextText variant="caption" tone="faint">
+                <NextText
+                  variant="caption"
+                  tone="faint"
+                  style={{ flexShrink: 0 }}
+                >
                   {localizedText("Archived", "已归档")}
                 </NextText>
               </If>
-              <NextText variant="caption" tone="faint" mono tabular>
+              <NextText
+                variant="caption"
+                tone="faint"
+                mono
+                tabular
+                style={{ flexShrink: 0 }}
+              >
                 {relativeTime(item.hit.createdAt)}
               </NextText>
             </View>
@@ -440,7 +451,12 @@ function PaletteRow(props: {
         return (
           <>
             <KubaiIcon name="plus" sm />
-            <NextText variant="small" tone="ink" style={{ flex: 1 }} lines={1}>
+            <NextText
+              variant="small"
+              tone="ink"
+              style={{ flex: 1, minWidth: 0 }}
+              lines={1}
+            >
               {localizedText(
                 `New task “${item.title}”`,
                 `新建任务「${item.title}」`,

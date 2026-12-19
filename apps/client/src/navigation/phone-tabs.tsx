@@ -104,8 +104,8 @@ export function PhoneTabItem(props: {
             justifyContent: "center",
           }}
         >
-          <Label variant="caption" tone="buttonInk">
-            {props.count}
+          <Label variant="caption" tone="buttonInk" lines={1}>
+            {props.count > 99 ? "99+" : props.count}
           </Label>
         </View>
       </If>

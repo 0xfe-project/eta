@@ -260,13 +260,19 @@ function BoardCard(props: {
         <View
           style={{
             alignSelf: "flex-start",
+            maxWidth: "100%",
             paddingVertical: space[1],
             paddingHorizontal: space[8],
             borderRadius: radius.md,
             backgroundColor: c().redFill,
           }}
         >
-          <NextText variant="caption" tone="red" weight={weight.medium}>
+          <NextText
+            variant="caption"
+            tone="red"
+            weight={weight.medium}
+            lines={2}
+          >
             {blockedReason()
               ? uiText("taskBlockedReason", { title: blockedReason()!.title })
               : uiText("taskNeedsDecision")}
@@ -311,7 +317,7 @@ function BoardCard(props: {
 
       {/* Footer: subtasks / waiting / usage on left, time on right */}
       <View style={{ ...row, justifyContent: "space-between", gap: space[8] }}>
-        <View style={{ ...row, gap: space[4] }}>
+        <View style={{ ...row, gap: space[4], flexShrink: 1, minWidth: 0 }}>
           <If when={subLabel()}>
             {(sub) => (
               <View
@@ -366,7 +372,13 @@ function BoardCard(props: {
         </View>
 
         <If when={props.showProps.time}>
-          <NextText variant="caption" tone="faint" mono>
+          <NextText
+            variant="caption"
+            tone="faint"
+            mono
+            lines={1}
+            style={{ flexShrink: 0 }}
+          >
             {taskCompactTime(props.task)}
           </NextText>
         </If>
@@ -553,16 +565,23 @@ export function NextTasksBoard(props: {
                     flexShrink: 0,
                   }}
                 >
-                  <View style={{ ...row, gap: space[8] }}>
+                  <View style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}>
                     <TaskGlyph status={col().key} />
                     <NextText
                       variant="small"
                       tone="mutedInk"
                       weight={weight.strong}
+                      lines={1}
+                      style={{ flexShrink: 1, minWidth: 0 }}
                     >
                       {col().label}
                     </NextText>
-                    <NextText variant="caption" tone="faint" mono>
+                    <NextText
+                      variant="caption"
+                      tone="faint"
+                      mono
+                      style={{ flexShrink: 0 }}
+                    >
                       {String(col().items.length)}
                     </NextText>
                     <If when={isDropOver()}>
@@ -570,6 +589,7 @@ export function NextTasksBoard(props: {
                         variant="caption"
                         tone="blue"
                         weight={weight.medium}
+                        style={{ flexShrink: 0 }}
                       >
                         {uiText("dropHere")}
                       </NextText>
@@ -587,6 +607,7 @@ export function NextTasksBoard(props: {
                       borderRadius: radius.md,
                       alignItems: "center",
                       justifyContent: "center",
+                      flexShrink: 0,
                       cursor: "pointer",
                     }}
                   >

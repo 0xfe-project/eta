@@ -613,7 +613,7 @@ function TaskRow(props: {
             variant="caption"
             tone="muted"
             lines={1}
-            style={{ flexShrink: 0 }}
+            style={{ flexShrink: 1, minWidth: 0 }}
           >
             {meta()}
           </Label>

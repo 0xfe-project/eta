@@ -290,7 +290,8 @@ export function NextInboxPage(props: {
   );
 
   function tabLabel(label: string, count: number): string {
-    return count > 0 ? `${label} ${count}` : label;
+    if (count <= 0) return label;
+    return `${label} ${count > 99 ? "99+" : count}`;
   }
 
   function rowSubtitle(item: NextInboxItem): string {

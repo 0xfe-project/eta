@@ -89,9 +89,17 @@ function MoreRow(props: {
       >
         <Icon name={props.icon} size={icon.md} />
       </View>
-      <Label style={{ flex: 1 }}>{props.title}</Label>
+      <Label lines={1} style={{ flexShrink: 0 }}>
+        {props.title}
+      </Label>
+      <View style={{ flex: 1, minWidth: space[8] }} />
       <If when={props.detail}>
-        <Label variant="small" tone="muted" lines={1} style={{ flexShrink: 1 }}>
+        <Label
+          variant="small"
+          tone="muted"
+          lines={1}
+          style={{ flexShrink: 1, minWidth: 0 }}
+        >
           {props.detail}
         </Label>
       </If>

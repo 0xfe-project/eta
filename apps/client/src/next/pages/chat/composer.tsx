@@ -299,6 +299,8 @@ function NextComposerBody(
                       paddingLeft: space[4],
                       paddingRight: space[8],
                       borderRadius: radius.md,
+                      maxWidth: "100%",
+                      minWidth: 0,
                       ...(active()
                         ? nextElevation(c()).cardStyle
                         : nextElevation(c()).surfaceStyle),
@@ -314,11 +316,17 @@ function NextComposerBody(
                       variant="caption"
                       tone={active() ? "ink" : "muted"}
                       weight={weight.medium}
+                      lines={1}
+                      style={{ flexShrink: 1, minWidth: 0 }}
                     >
                       {name()}
                     </NextText>
                     <If when={isSteward()}>
-                      <NextText variant="caption" tone="faint">
+                      <NextText
+                        variant="caption"
+                        tone="faint"
+                        style={{ flexShrink: 0 }}
+                      >
                         {uiText("steward")}
                       </NextText>
                     </If>

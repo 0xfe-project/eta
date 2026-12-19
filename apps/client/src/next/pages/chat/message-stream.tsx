@@ -1265,9 +1265,14 @@ function AgentMessageRow(props: {
           gap: space[8],
         }}
       >
-        <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+        <View style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}>
           <WinkfoldAvatar seed={avatarSeed()} size={messageAvatarSize} />
-          <NextText variant="small" weight={weight.strong} lines={1}>
+          <NextText
+            variant="small"
+            weight={weight.strong}
+            lines={1}
+            style={{ flexShrink: 1, minWidth: 0 }}
+          >
             {senderName()}
           </NextText>
           <If when={props.message.author === "captain"}>
@@ -1277,6 +1282,7 @@ function AgentMessageRow(props: {
                 paddingHorizontal: space[4],
                 borderRadius: radius.sm,
                 backgroundColor: c().selected,
+                flexShrink: 0,
               }}
             >
               <NextText variant="caption" tone="mutedInk">

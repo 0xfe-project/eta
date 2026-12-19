@@ -671,12 +671,29 @@ export function Conversation(props: {
               />
             </If>
             <If when={!phone() && members().length > 1}>
-              <View style={{ ...row, gap: space[8], marginLeft: space[4] }}>
-                <Each of={members()} key={(entry) => entry.agentId}>
+              <View
+                style={{
+                  ...row,
+                  gap: space[8],
+                  marginLeft: space[4],
+                  flexShrink: 0,
+                }}
+              >
+                <Each of={members().slice(0, 5)} key={(entry) => entry.agentId}>
                   {(entry) => (
                     <AgentFace id={entry().agentId} size={avatar.sm} />
                   )}
                 </Each>
+                <If when={members().length > 5}>
+                  <Label
+                    variant="caption"
+                    tone="muted"
+                    lines={1}
+                    style={{ flexShrink: 0 }}
+                  >
+                    {`+${members().length - 5}`}
+                  </Label>
+                </If>
               </View>
             </If>
             <If when={!phone()}>

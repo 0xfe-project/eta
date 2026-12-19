@@ -144,17 +144,20 @@ export function SectionHeader(props: {
             weight={weight.strong}
             lines={1}
             tone={props.muted ? "muted" : "ink"}
+            style={{ flexShrink: 1, minWidth: 0 }}
           >
             {props.title}
           </Label>
           <If when={props.count !== undefined}>
-            <Label variant="small" tone="muted">
+            <Label variant="small" tone="muted" style={{ flexShrink: 0 }}>
               {props.count}
             </Label>
           </If>
         </View>
         <If when={props.children}>
-          <View style={{ ...row, gap: space[8] }}>{props.children}</View>
+          <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+            {props.children}
+          </View>
         </If>
       </View>
       <If when={props.description}>

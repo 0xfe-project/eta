@@ -452,9 +452,9 @@ export function TaskRail(detail: {
               role="button"
               accessibilityLabel={entry().title}
               onPress={() => detail.onTask(entry().taskId)}
-              style={{ cursor: "pointer", flex: 1 }}
+              style={{ cursor: "pointer", flex: 1, minWidth: 0 }}
             >
-              <Label variant="small" weight={weight.strong}>
+              <Label variant="small" weight={weight.strong} lines={2}>
                 {`#${entry().number} ${entry().title}`}
               </Label>
             </View>
@@ -462,7 +462,12 @@ export function TaskRail(detail: {
         </If>
       </RailRow>
       <RailRow label={uiText("workspace")}>
-        <Label variant="small" weight={weight.strong} style={{ flex: 1 }}>
+        <Label
+          variant="small"
+          weight={weight.strong}
+          lines={2}
+          style={{ flex: 1, minWidth: 0 }}
+        >
           {item().workspace.mode === "worktree"
             ? uiText("taskOwnWorktree")
             : (item().workspace.path ?? uiText("taskProjectDirectory"))}
@@ -667,7 +672,11 @@ function RailRow(props: {
 }) {
   return (
     <View style={{ ...row, alignItems: props.top ? "flex-start" : "center" }}>
-      <Label variant="caption" tone="muted" style={{ width: railLabelWidth }}>
+      <Label
+        variant="caption"
+        tone="muted"
+        style={{ width: railLabelWidth, flexShrink: 0 }}
+      >
         {props.label}
       </Label>
       {props.children}

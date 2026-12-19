@@ -129,6 +129,7 @@ function AttentionCard(props: {
               tone="ink"
               weight={weight.strong}
               lines={1}
+              style={{ flexShrink: 1, minWidth: 0 }}
             >
               {props.routine.name}
             </NextText>
@@ -142,7 +143,14 @@ function AttentionCard(props: {
             />
             <If when={latest()}>
               {(run) => (
-                <NextText variant="caption" tone="faint" mono tabular lines={1}>
+                <NextText
+                  variant="caption"
+                  tone="faint"
+                  mono
+                  tabular
+                  lines={1}
+                  style={{ flexShrink: 0 }}
+                >
                   {formatRunStamp(run().startedAt)}
                 </NextText>
               )}
@@ -246,6 +254,7 @@ function DutyRow(props: {
                 tone="ink"
                 weight={weight.medium}
                 lines={1}
+                style={{ flexShrink: 1, minWidth: 0 }}
               >
                 {props.routine.name}
               </NextText>

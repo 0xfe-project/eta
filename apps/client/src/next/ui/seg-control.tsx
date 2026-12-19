@@ -44,7 +44,9 @@ export function SegControl<T extends string | number = string>(props: {
         padding: space[2],
         borderRadius: radius.lg,
         gap: space[2],
-        flexShrink: 0,
+        maxWidth: "100%",
+        minWidth: 0,
+        flexShrink: 1,
         opacity: props.disabled ? opacity.disabled : 1,
         ...props.style,
       }}
@@ -87,6 +89,8 @@ export function SegControl<T extends string | number = string>(props: {
                 paddingHorizontal: segItemPadX,
                 borderRadius: radius.md,
                 gap: space[4],
+                minWidth: 0,
+                flexShrink: 1,
                 ...(active() ? el().cardStyle : el().cardGhostStyle),
                 opacity:
                   !props.disabled && opt().disabled ? opacity.disabled : 1,
@@ -110,11 +114,20 @@ export function SegControl<T extends string | number = string>(props: {
                 variant="small"
                 tone={active() ? "ink" : "muted"}
                 weight={weight.medium}
+                lines={1}
+                style={{ flexShrink: 1, minWidth: 0 }}
               >
                 {opt().label}
               </NextText>
               <If when={opt().meta !== undefined}>
-                <NextText variant="caption" tone="faint" mono tabular>
+                <NextText
+                  variant="caption"
+                  tone="faint"
+                  mono
+                  tabular
+                  lines={1}
+                  style={{ flexShrink: 0 }}
+                >
                   {opt().meta}
                 </NextText>
               </If>

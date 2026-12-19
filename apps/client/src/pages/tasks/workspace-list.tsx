@@ -133,6 +133,7 @@ export function TaskWorkspaceList(props: {
                       style={{
                         ...row,
                         flex: 1,
+                        minWidth: 0,
                         height: tablet()
                           ? groupHeight.tablet
                           : groupHeight.desktop,
@@ -145,14 +146,19 @@ export function TaskWorkspaceList(props: {
                         status={group().parent.status}
                         size={icon.sm}
                       />
-                      <Label variant="small" weight={weight.strong} lines={1}>
+                      <Label
+                        variant="small"
+                        weight={weight.strong}
+                        lines={1}
+                        style={{ flexShrink: 1, minWidth: 0 }}
+                      >
                         {group().parent.title}
                       </Label>
                       <Label
                         variant="caption"
                         tone="muted"
                         lines={1}
-                        style={{ flex: 1 }}
+                        style={{ flex: 1, minWidth: 0 }}
                       >
                         {uiText("subtasksDone", {
                           number: group().parent.number,
@@ -170,6 +176,7 @@ export function TaskWorkspaceList(props: {
                         style={{
                           ...row,
                           gap: space[2],
+                          flexShrink: 0,
                           width:
                             props.layout === "desktop"
                               ? progressWidth.desktop

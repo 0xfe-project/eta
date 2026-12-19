@@ -168,6 +168,7 @@ export function NextSelect<T extends string>(props: {
           : {
               minWidth:
                 triggerWidth() ?? props.minWidth ?? defaultSelectMinWidth,
+              maxWidth: Math.min(360, windowSize().width - space[16]),
             }),
       }}
       trigger={trigger}

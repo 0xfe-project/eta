@@ -185,12 +185,13 @@ function NumBadge(props: {
         tone="buttonInk"
         mono
         tabular
+        lines={1}
         weight={weight.bold}
         style={{
           color: el().badgeInk,
         }}
       >
-        {props.count}
+        {props.count > 99 ? "99+" : props.count}
       </NextText>
     </View>
   );
@@ -594,7 +595,7 @@ function GroupChatRow(props: {
           tone="ink"
           weight={props.active ? weight.strong : weight.medium}
           lines={1}
-          style={{ flex: 1 }}
+          style={{ flex: 1, minWidth: 0 }}
         >
           {props.group.name}
         </NextText>
@@ -611,7 +612,7 @@ function GroupChatRow(props: {
           variant="caption"
           tone={preview() ? "muted" : "faint"}
           lines={1}
-          style={{ flex: 1 }}
+          style={{ flex: 1, minWidth: 0 }}
         >
           {preview() || text("nextNoMessagesYet")}
         </NextText>
