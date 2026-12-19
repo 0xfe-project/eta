@@ -287,6 +287,7 @@ export const RPC_METHOD_KINDS = {
     marketClearCache: "mutation",
     marketPreview: "query",
     marketInstall: "mutation",
+    previewGit: "query",
     composioSetKey: "mutation",
     composioClearKey: "mutation",
     composioStatus: "query",

@@ -209,6 +209,8 @@ export function NextPluginLogo(props: {
   });
 
   const picture = () => state()();
+  const el = () => nextElevation(c());
+  const tintFill = () => `${avatarFill(props.name)}18`;
 
   return (
     <View
@@ -217,9 +219,11 @@ export function NextPluginLogo(props: {
       style={{
         width: size(),
         height: size(),
-        borderRadius: radius.lg,
+        borderRadius: size() <= 28 ? radius.md : radius.lg,
         overflow: "hidden",
-        ...nextElevation(c()).cardStyle,
+        backgroundColor: picture() ? c().selectedSoft : tintFill(),
+        borderWidth: 1,
+        borderColor: el().isDark ? el().surfaceBorder : c().border,
         alignItems: "center",
         justifyContent: "center",
         flexShrink: 0,

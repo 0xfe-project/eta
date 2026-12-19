@@ -1,6 +1,7 @@
 import type {
   MarketCatalog,
   PluginBundledAgentView,
+  PluginToolkitView,
   PluginView,
 } from "@eta/client-contracts";
 import { cleanup, effect, signal, untracked, View, windowSize } from "nsh";
@@ -30,6 +31,7 @@ import {
   textStyle,
 } from "../../../shared/theme";
 import {
+  border,
   control,
   opacity,
   radius,
@@ -45,10 +47,11 @@ import { NextSkillsScene } from "./skills-scene";
 
 type PluginScene = "local" | "market" | "skills";
 
-// design-value: concept v73 .ln-header is 44px tall, market search input is 220x26
+// design-value: #1152 flush 44px header, 28px x 280px debounced Market search
 const headerHeight = 44;
-const marketSearchWidth = 220;
-const marketSearchHeight = 26; // design-value: concept v73 .ln-search is 26px tall
+const marketSearchWidth = 280;
+const marketMaxWidth = 1120;
+const SEARCH_DEBOUNCE_MS = 175;
 
 export function PluginsPage(props: {
   mode?: PluginScene;
@@ -73,7 +76,7 @@ export function PluginsPage(props: {
   const internalScene = signal<PluginScene>(
     props.mode ?? props.initialScene ?? "local",
   );
-  // The workspace pins market to its own page; the plugins page switches local/skills in place.
+  // Market stays its own full-width App Sidebar route; Plugins switches Installed / Skills inside the 312px rail.
   const scene = () => (props.mode === "market" ? "market" : internalScene());
   registerBackHandler({
     priority: "detail",
@@ -84,6 +87,10 @@ export function PluginsPage(props: {
     },
   });
   const selectedPlugin = signal(props.initialPlugin ?? "");
+  const skillsCount = signal<number | undefined>(undefined);
+  const deepLinkSkill = signal<
+    { name: string; pluginName?: string } | undefined
+  >(undefined);
   let lastInitialScene = props.initialScene;
   let lastInitialPlugin = props.initialPlugin;
   effect(() => {
@@ -103,7 +110,24 @@ export function PluginsPage(props: {
       selectedPlugin.set(props.initialPlugin);
     }
   });
+
+  // 175ms debounced Market search with immediate clear
+  const marketQueryInput = signal("");
   const marketQuery = signal("");
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(searchTimer));
+  function setMarketSearch(next: string) {
+    marketQueryInput.set(next);
+    clearTimeout(searchTimer);
+    if (next === "") {
+      marketQuery.set("");
+      return;
+    }
+    searchTimer = setTimeout(() => {
+      marketQuery.set(next);
+    }, SEARCH_DEBOUNCE_MS);
+  }
+
   const catalog = signal<MarketCatalog | undefined>(
     getCachedMarketCatalog(host),
   );
@@ -111,10 +135,6 @@ export function PluginsPage(props: {
   const marketError = signal<unknown>(undefined);
   const installedRefreshing = signal(false);
   const addOpen = signal(false);
-  const skillsCount = signal<number | undefined>(undefined);
-  const deepLinkSkill = signal<
-    { name: string; pluginName?: string } | undefined
-  >(undefined);
 
   const showCatalog = (next: MarketCatalog) => {
     setCachedMarketCatalog(host, next);
@@ -127,7 +147,13 @@ export function PluginsPage(props: {
     }),
   );
 
-  const installedCount = () => host.list<PluginView>("plugins").length;
+  // Unified Installed count = local/git plugins + connected Composio toolkits
+  const composioCount = () =>
+    (host.section<PluginToolkitView[]>("plugins", "toolkits") ?? []).filter(
+      (one) => one.provider === "composio",
+    ).length;
+  const installedCount = () =>
+    host.list<PluginView>("plugins").length + composioCount();
   const pluginSkillCount = () =>
     host
       .list<PluginView>("plugins")
@@ -239,223 +265,368 @@ export function PluginsPage(props: {
     />
   );
 
+  const railHeader = () => (
+    <View
+      style={{
+        ...row,
+        height: headerHeight,
+        paddingHorizontal: space[12],
+        justifyContent: "space-between",
+        alignItems: "center",
+        gap: space[8],
+        flexShrink: 0,
+      }}
+    >
+      <View style={{ ...row, minWidth: 0, flexShrink: 1 }}>
+        {railSceneSeg()}
+      </View>
+      <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+        <View
+          testID="next-plugins-add-git-btn"
+          role="button"
+          focusable
+          accessibilityLabel={uiText("addFromGit")}
+          onPress={() => addOpen.set(true)}
+          hoverStyle={{ backgroundColor: c().selected }}
+          focusVisibleStyle={focusRing(c())}
+          style={{
+            width: control.sm,
+            height: control.sm,
+            borderRadius: radius.md,
+            alignItems: "center",
+            justifyContent: "center",
+            cursor: "pointer",
+          }}
+        >
+          <KubaiIcon name="plus" sm tone="muted" />
+        </View>
+        <View
+          testID="next-plugins-refresh-btn"
+          role="button"
+          focusable
+          accessibilityLabel={isZh() ? "重新检查插件" : "Recheck plugins"}
+          onPress={() => void refreshInstalled()}
+          hoverStyle={{ backgroundColor: c().selected }}
+          focusVisibleStyle={focusRing(c())}
+          style={{
+            width: control.sm,
+            height: control.sm,
+            borderRadius: radius.md,
+            alignItems: "center",
+            justifyContent: "center",
+            opacity: installedRefreshing() ? opacity.disabled : 1,
+            cursor: "pointer",
+          }}
+        >
+          <KubaiIcon name="refresh" sm tone="muted" />
+        </View>
+      </View>
+    </View>
+  );
+
   return (
     <View
       testID={scene() === "market" ? "next-market-page" : "next-plugins-page"}
       style={{ ...grow, backgroundColor: c().canvas }}
     >
-      {/* Market Header — Apple App Store 2-row header on phone, unified 44px bar on desktop */}
+      {/* Flush 44px Market Header */}
       <If when={scene() === "market"}>
         <View
           style={{
             backgroundColor: c().canvas,
+            borderBottomWidth: border.hair,
+            borderColor: c().border,
             flexShrink: 0,
-            paddingHorizontal: isPhone() ? space[12] : space[16],
-            paddingBottom: isPhone() ? space[8] : 0,
-            gap: isPhone() ? space[8] : 0,
           }}
         >
           <View
             style={{
-              ...row,
-              height: isPhone() ? control.touch : headerHeight,
-              justifyContent: "space-between",
-              gap: space[8],
+              width: "100%",
+              maxWidth: marketMaxWidth,
+              alignSelf: "center",
+              paddingHorizontal: isPhone() ? space[12] : space[24],
+              paddingBottom: isPhone() ? space[8] : 0,
+              gap: isPhone() ? space[8] : 0,
             }}
           >
-            <View style={{ ...row, gap: space[8], minWidth: 0 }}>
-              <NextText
-                variant={isPhone() ? "title" : "body"}
-                weight={isPhone() ? weight.bold : weight.strong}
-                tracking="tight"
-              >
-                {text("market")}
-              </NextText>
-              <If when={marketCount() > 0}>
-                <NextText variant="caption" tone="faint" mono tabular>
-                  {String(marketCount())}
+            <View
+              style={{
+                ...row,
+                height: isPhone() ? control.touch : headerHeight,
+                justifyContent: "space-between",
+                gap: space[8],
+              }}
+            >
+              <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+                <NextText
+                  variant={isPhone() ? "title" : "body"}
+                  weight={isPhone() ? weight.bold : weight.strong}
+                  tracking="tight"
+                >
+                  {text("market")}
                 </NextText>
-              </If>
-            </View>
-
-            <View style={{ ...row, gap: isPhone() ? space[4] : space[8] }}>
-              <If when={props.onReturnToNewAgent}>
-                <View
-                  testID="next-market-return-new-agent"
-                  role="button"
-                  focusable
-                  accessibilityLabel={uiText("backToNewAgent")}
-                  onPress={props.onReturnToNewAgent}
-                  hoverStyle={{ backgroundColor: c().selected }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    ...row,
-                    height: control.sm,
-                    paddingHorizontal: space[8],
-                    borderRadius: radius.md,
-                    gap: space[4],
-                    cursor: "pointer",
-                  }}
-                >
-                  <KubaiIcon name="back" sm />
-                  <NextText variant="caption" weight={weight.medium}>
-                    {uiText("backToNewAgent")}
-                  </NextText>
-                </View>
-              </If>
-
-              <If when={!isPhone()}>
-                <View
-                  style={{
-                    ...row,
-                    width: marketSearchWidth,
-                    height: marketSearchHeight,
-                    paddingHorizontal: space[8],
-                    borderRadius: radius.lg,
-                    ...nextElevation(c()).surfaceStyle,
-                    gap: space[4],
-                  }}
-                >
-                  <KubaiIcon name="search" sm />
-                  <Input
-                    testID="next-market-search"
-                    accessibilityLabel={
-                      isZh()
-                        ? "搜索名称、简介、作者或来源"
-                        : "Search name, description, author, or source"
-                    }
-                    placeholder={
-                      isZh()
-                        ? "搜索名称、简介、作者或来源…"
-                        : "Search name, author, source…"
-                    }
-                    value={marketQuery()}
-                    onChange={({ value }) => marketQuery.set(value)}
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      ...textStyle(type("small")),
-                      fontFamily: nextSansFont,
-                      color: c().ink,
-                      placeholderColor: c().faint,
-                    }}
-                  />
-                </View>
-              </If>
-
-              <View
-                testID="next-plugins-add-git-btn"
-                role="button"
-                focusable
-                accessibilityLabel={uiText("addFromGit")}
-                onPress={() => addOpen.set(true)}
-                hoverStyle={{ backgroundColor: c().selected }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  width: isPhone() ? control.lg : undefined,
-                  height: isPhone() ? control.lg : control.sm,
-                  paddingHorizontal: isPhone() ? 0 : space[8],
-                  borderRadius: radius.md,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: space[4],
-                  cursor: "pointer",
-                }}
-              >
-                <KubaiIcon name="plus" sm />
-                <If when={!isPhone()}>
-                  <NextText variant="caption" weight={weight.medium}>
-                    {uiText("addFromGit")}
+                <If when={marketCount() > 0}>
+                  <NextText variant="caption" tone="faint" mono tabular>
+                    {String(marketCount())}
                   </NextText>
                 </If>
               </View>
 
-              <View
-                testID="next-plugins-settings-btn"
-                role="button"
-                focusable
-                accessibilityLabel={
-                  isZh()
-                    ? "插件来源与 Composio 设置"
-                    : uiText("openPluginSettings")
-                }
-                onPress={props.onSettings}
-                hoverStyle={{ backgroundColor: c().selected }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  width: isPhone() ? control.lg : control.sm,
-                  height: isPhone() ? control.lg : control.sm,
-                  borderRadius: radius.md,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  cursor: "pointer",
-                }}
-              >
-                <KubaiIcon name="settings" sm />
-              </View>
+              <View style={{ ...row, gap: isPhone() ? space[4] : space[8] }}>
+                <If when={props.onReturnToNewAgent}>
+                  <View
+                    testID="next-market-return-new-agent"
+                    role="button"
+                    focusable
+                    accessibilityLabel={uiText("backToNewAgent")}
+                    onPress={props.onReturnToNewAgent}
+                    hoverStyle={{ backgroundColor: c().selected }}
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      ...row,
+                      height: control.sm,
+                      paddingHorizontal: space[8],
+                      borderRadius: radius.md,
+                      gap: space[4],
+                      cursor: "pointer",
+                    }}
+                  >
+                    <KubaiIcon name="back" sm />
+                    <NextText variant="caption" weight={weight.medium}>
+                      {uiText("backToNewAgent")}
+                    </NextText>
+                  </View>
+                </If>
 
-              <View
-                testID="next-plugins-refresh-btn"
-                role="button"
-                focusable
-                accessibilityLabel={isZh() ? "刷新目录" : "Refresh catalog"}
-                onPress={() => void loadCatalog()}
-                hoverStyle={{ backgroundColor: c().selected }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  width: isPhone() ? control.lg : control.sm,
-                  height: isPhone() ? control.lg : control.sm,
-                  borderRadius: radius.md,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  opacity: marketLoading() ? opacity.disabled : 1,
-                  cursor: "pointer",
-                }}
-              >
-                <KubaiIcon name="refresh" sm />
+                <If when={!isPhone()}>
+                  <View
+                    style={{
+                      ...row,
+                      width: marketSearchWidth,
+                      height: control.md,
+                      paddingHorizontal: space[8],
+                      borderRadius: radius.lg,
+                      ...nextElevation(c()).surfaceStyle,
+                      gap: space[4],
+                    }}
+                  >
+                    <KubaiIcon name="search" sm tone="muted" />
+                    <Input
+                      testID="next-market-search"
+                      accessibilityLabel={
+                        isZh()
+                          ? "搜索名称、简介、作者或来源"
+                          : "Search name, description, author, or source"
+                      }
+                      placeholder={
+                        isZh()
+                          ? "搜索名称、简介、作者或来源…"
+                          : "Search name, author, source…"
+                      }
+                      value={marketQueryInput()}
+                      onChange={({ value }) => setMarketSearch(value)}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        ...textStyle(type("small")),
+                        fontFamily: nextSansFont,
+                        color: c().ink,
+                        placeholderColor: c().faint,
+                      }}
+                    />
+                    <If when={marketQueryInput()}>
+                      <View
+                        testID="next-market-search-clear"
+                        role="button"
+                        focusable
+                        accessibilityLabel={
+                          isZh() ? "清空搜索" : "Clear search"
+                        }
+                        onPress={() => setMarketSearch("")}
+                        style={{
+                          paddingHorizontal: space[2],
+                          cursor: "pointer",
+                        }}
+                      >
+                        <NextText variant="caption" tone="muted">
+                          ×
+                        </NextText>
+                      </View>
+                    </If>
+                  </View>
+                </If>
+
+                <If when={!isPhone() && props.onOpenInstalled}>
+                  <View
+                    testID="next-market-installed-jump"
+                    role="button"
+                    focusable
+                    accessibilityLabel={
+                      isZh() ? "查看已安装插件" : "Open installed plugins"
+                    }
+                    onPress={() => props.onOpenInstalled?.("")}
+                    hoverStyle={{ backgroundColor: c().selectedSoft }}
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      ...row,
+                      height: control.sm,
+                      paddingHorizontal: space[8],
+                      borderRadius: radius.md,
+                      gap: space[4],
+                      cursor: "pointer",
+                    }}
+                  >
+                    <NextText
+                      variant="caption"
+                      tone="mutedInk"
+                      weight={weight.medium}
+                    >
+                      {isZh() ? "已安装" : "Installed"}
+                    </NextText>
+                    <NextText variant="caption" tone="faint" mono tabular>
+                      {String(installedCount())}
+                    </NextText>
+                  </View>
+                </If>
+
+                <View
+                  testID="next-plugins-add-git-btn"
+                  role="button"
+                  focusable
+                  accessibilityLabel={uiText("addFromGit")}
+                  onPress={() => addOpen.set(true)}
+                  hoverStyle={{ backgroundColor: c().selected }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    width: isPhone() ? control.lg : undefined,
+                    height: isPhone() ? control.lg : control.sm,
+                    paddingHorizontal: isPhone() ? 0 : space[8],
+                    borderRadius: radius.md,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: space[4],
+                    cursor: "pointer",
+                  }}
+                >
+                  <KubaiIcon name="plus" sm />
+                  <If when={!isPhone()}>
+                    <NextText variant="caption" weight={weight.medium}>
+                      {uiText("addFromGit")}
+                    </NextText>
+                  </If>
+                </View>
+
+                <View
+                  testID="next-plugins-settings-btn"
+                  role="button"
+                  focusable
+                  accessibilityLabel={
+                    isZh()
+                      ? "插件来源与 Composio 设置"
+                      : uiText("openPluginSettings")
+                  }
+                  onPress={props.onSettings}
+                  hoverStyle={{ backgroundColor: c().selected }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    width: isPhone() ? control.lg : undefined,
+                    height: isPhone() ? control.lg : control.sm,
+                    paddingHorizontal: isPhone() ? 0 : space[8],
+                    borderRadius: radius.md,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: space[4],
+                    cursor: "pointer",
+                  }}
+                >
+                  <KubaiIcon name="settings" sm />
+                  <If when={!isPhone()}>
+                    <NextText
+                      variant="caption"
+                      tone="muted"
+                      weight={weight.medium}
+                    >
+                      {isZh() ? "来源" : "Sources"}
+                    </NextText>
+                  </If>
+                </View>
+
+                <View
+                  testID="next-plugins-refresh-btn"
+                  role="button"
+                  focusable
+                  accessibilityLabel={isZh() ? "刷新目录" : "Refresh catalog"}
+                  onPress={() => void loadCatalog()}
+                  hoverStyle={{ backgroundColor: c().selected }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    width: isPhone() ? control.lg : control.sm,
+                    height: isPhone() ? control.lg : control.sm,
+                    borderRadius: radius.md,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    opacity: marketLoading() ? opacity.disabled : 1,
+                    cursor: "pointer",
+                  }}
+                >
+                  <KubaiIcon name="refresh" sm />
+                </View>
               </View>
             </View>
+
+            <If when={isPhone()}>
+              <View
+                style={{
+                  ...row,
+                  height: control.touch,
+                  paddingHorizontal: space[12],
+                  borderRadius: radius.lg,
+                  borderCurve: "continuous",
+                  ...nextElevation(c()).surfaceStyle,
+                  gap: space[8],
+                }}
+              >
+                <KubaiIcon name="search" sm tone="muted" />
+                <Input
+                  testID="next-market-search"
+                  accessibilityLabel={
+                    isZh()
+                      ? "搜索名称、简介、作者或来源"
+                      : "Search name, description, author, or source"
+                  }
+                  placeholder={
+                    isZh()
+                      ? "搜索插件、作者或来源…"
+                      : "Search plugins, author, source…"
+                  }
+                  value={marketQueryInput()}
+                  onChange={({ value }) => setMarketSearch(value)}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    ...textStyle(type("small")),
+                    fontFamily: nextSansFont,
+                    color: c().ink,
+                    placeholderColor: c().faint,
+                  }}
+                />
+                <If when={marketQueryInput()}>
+                  <View
+                    role="button"
+                    focusable
+                    onPress={() => setMarketSearch("")}
+                    style={{ paddingHorizontal: space[4], cursor: "pointer" }}
+                  >
+                    <NextText variant="small" tone="muted">
+                      ×
+                    </NextText>
+                  </View>
+                </If>
+              </View>
+            </If>
           </View>
-
-          <If when={isPhone()}>
-            <View
-              style={{
-                ...row,
-                height: control.touch,
-                paddingHorizontal: space[12],
-                borderRadius: radius.lg,
-                borderCurve: "continuous",
-                ...nextElevation(c()).surfaceStyle,
-                gap: space[8],
-              }}
-            >
-              <KubaiIcon name="search" sm tone="muted" />
-              <Input
-                testID="next-market-search"
-                accessibilityLabel={
-                  isZh()
-                    ? "搜索名称、简介、作者或来源"
-                    : "Search name, description, author, or source"
-                }
-                placeholder={
-                  isZh()
-                    ? "搜索插件、作者或来源…"
-                    : "Search plugins, author, source…"
-                }
-                value={marketQuery()}
-                onChange={({ value }) => marketQuery.set(value)}
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  ...textStyle(type("small")),
-                  fontFamily: nextSansFont,
-                  color: c().ink,
-                  placeholderColor: c().faint,
-                }}
-              />
-            </View>
-          </If>
         </View>
       </If>
 
@@ -478,7 +649,7 @@ export function PluginsPage(props: {
           />
         }
       >
-        <View style={{ ...grow }}>
+        <View style={grow}>
           {scene() === "skills" ? (
             <NextSkillsScene
               headerLeading={railSceneSeg()}
@@ -492,28 +663,38 @@ export function PluginsPage(props: {
             />
           ) : (
             <InstalledScene
-              headerLeading={railSceneSeg()}
               selectedName={selectedPlugin()}
               onSelect={selectedPlugin.set}
               onOpenMarket={() => {
                 if (props.onOpenMarket) props.onOpenMarket();
                 else internalScene.set("market");
               }}
+              onAddGit={() => addOpen.set(true)}
+              onRefresh={() => void refreshInstalled()}
+              refreshing={installedRefreshing()}
               onOpenSkill={(pluginName, skillName) => {
                 deepLinkSkill.set({ name: skillName, pluginName });
                 internalScene.set("skills");
               }}
-              onAddGit={() => addOpen.set(true)}
-              onRefresh={() => void refreshInstalled()}
-              refreshing={installedRefreshing()}
               onImportAgent={props.onImportAgent}
+              railHeader={railHeader()}
             />
           )}
         </View>
       </If>
 
       <If when={addOpen()}>
-        <AddPluginModal onClose={() => addOpen.set(false)} />
+        <AddPluginModal
+          onClose={() => addOpen.set(false)}
+          onInstalled={(name) => {
+            selectedPlugin.set(name);
+            if (scene() === "market" && props.onOpenInstalled) {
+              props.onOpenInstalled(name);
+            } else {
+              internalScene.set("local");
+            }
+          }}
+        />
       </If>
     </View>
   );

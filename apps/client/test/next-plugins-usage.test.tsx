@@ -34,7 +34,9 @@ test("Next Plugins page switches Installed and Market, filters sources, and open
   await app.waitFor("id:next-plugin-server-result:github");
   expect(app.texts()).toContain("list_pull_requests");
 
-  // Open Remove confirmation modal and cancel
+  // Open ⋯ overflow menu -> Remove confirmation modal and cancel
+  await app.press("id:next-plugin-more:github-mcp");
+  await app.waitFor("id:next-plugin-remove:github-mcp");
   await app.press("id:next-plugin-remove:github-mcp");
   await app.waitFor("id:next-plugin-remove-modal");
   await app.press("label:取消");
@@ -69,11 +71,11 @@ test("Next Plugins page switches Installed and Market, filters sources, and open
   expect(app.texts()).toContain("figma-mcp");
   expect(app.texts()).not.toContain("Slack");
 
-  // Open MarketPreviewModal for figma-mcp
+  // Open MarketPreviewModal for figma-mcp (explicit secret/required tags instead of ambiguous *)
   await app.press("id:next-market-card:figma-mcp");
   await app.waitFor("id:next-market-preview-modal");
-  await app.waitFor("text:FIGMA_API_KEY *");
-  expect(app.texts()).toContain("figma-inspect");
+  await app.waitFor("text:FIGMA_API_KEY");
+  expect(app.texts()).toContain("/figma-inspect");
   expect(app.texts()).toContain("Design Auditor");
 
   // Close modal
