@@ -490,10 +490,15 @@ function NextSuggestionList(props: EditorSuggestionListProps) {
                   <NextText
                     variant="small"
                     weight={weight.strong}
+                    mono={entry().kind === "task"}
+                    tabular={entry().kind === "task"}
                     lines={1}
                     tone="ink"
                     style={{
-                      flexShrink: entry().kind === "skill" ? 0 : 1,
+                      flexShrink:
+                        entry().kind === "task" || entry().kind === "skill"
+                          ? 0
+                          : 1,
                       minWidth: 0,
                     }}
                   >
@@ -525,7 +530,8 @@ function NextSuggestionList(props: EditorSuggestionListProps) {
                       lines={1}
                       tone="muted"
                       style={{
-                        flexShrink: entry().kind === "skill" ? 1 : 0,
+                        flex: 1,
+                        flexShrink: 1,
                         minWidth: 0,
                       }}
                     >
