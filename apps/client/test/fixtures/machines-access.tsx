@@ -1,5 +1,7 @@
 import type {
+  LanAccessView,
   MachineResults,
+  MachineRouteView,
   TailscaleServeStatusView,
 } from "@eta/client-contracts";
 import { mount, Storage, View, windowSize } from "nsh";
@@ -10,10 +12,12 @@ import { createHost, Host } from "../../src/services/host";
 import { palette, Palette } from "../../src/shared/theme";
 
 /**
- * Settings › Machines on a Host whose access token can be shown, copied and replaced: the
- * Minimalist page (storage `ui` empty) or the Colorful one (`ui` = `colorful`). Storage `gated`
- * empty is a Host only this computer can reach, with no token. Each `machines.rotateAccessToken`
- * answers with the next token of `tokens`.
+ * Settings › Machines on a Host whose LAN access can be switched and whose access token can be
+ * shown, copied and replaced: the Minimalist page (storage `ui` empty) or the Colorful one (`ui` =
+ * `colorful`). Storage `gated` empty is a Host only this computer can reach, with no token. Each
+ * `machines.rotateAccessToken` answers with the next token of `tokens`. `machines.setLanAccess`
+ * on opens port 8787 at a LAN address and turns the gate on; off closes it, and the gate goes
+ * with it.
  */
 const tokens = ["first-token-aaaaaaaaaaaa", "second-token-bbbbbbbbbbb"];
 
@@ -30,21 +34,58 @@ const tailscaleServe: TailscaleServeStatusView = {
 function Fixture(props: { ui: string; gated: boolean }) {
   const host = createHost();
   let current = 0;
+  let lan = false;
+  const gated = () => props.gated || lan;
+  const routes = (): MachineRouteView[] =>
+    lan
+      ? [
+          {
+            kind: "lan",
+            url: "http://192.168.1.42:8787",
+            label: "LAN",
+            reachable: true,
+          },
+        ]
+      : [];
+  const lanView = (): LanAccessView => ({
+    available: true,
+    enabled: lan,
+    port: lan ? 8787 : null,
+  });
   host.state.update((state) => ({
     ...state,
     status: "open",
-    ops: ["machines.addresses", "machines.rotateAccessToken"],
+    ops: [
+      "machines.addresses",
+      "machines.rotateAccessToken",
+      "machines.setLanAccess",
+    ],
   }));
-  host.call = (async (target: string, action: string) => {
+  host.call = (async (
+    target: string,
+    action: string,
+    args: { enabled?: boolean } = {},
+  ) => {
     if (target === "machines" && action === "addresses") {
       const result: MachineResults["addresses"] = {
         tailnet: null,
-        routes: [],
-        preferredUrl: null,
-        listeningHost: props.gated ? "0.0.0.0" : "127.0.0.1",
-        port: 8787,
+        routes: routes(),
+        preferredUrl: routes()[0]?.url ?? null,
+        listeningHost: "127.0.0.1",
+        port: 51550,
         tailscaleServe,
-        ...(props.gated ? { accessToken: tokens[current] } : {}),
+        lan: lanView(),
+        ...(gated() ? { accessToken: tokens[current] } : {}),
+      };
+      return result;
+    }
+    if (target === "machines" && action === "setLanAccess") {
+      lan = args.enabled === true;
+      const result: MachineResults["setLanAccess"] = {
+        lan: lanView(),
+        routes: routes(),
+        preferredUrl: routes()[0]?.url ?? null,
+        ...(gated() ? { accessToken: tokens[current] } : {}),
       };
       return result;
     }

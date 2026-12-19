@@ -47,6 +47,10 @@ export interface MachinesDeps {
     | undefined;
   /** Replace the host's access token. */
   rotateAccessToken?: (() => MachineResults["rotateAccessToken"]) | undefined;
+  /** Listen on the local network beside this computer, or stop. */
+  setLanAccess?:
+    | ((input: { enabled: boolean }) => Promise<MachineResults["setLanAccess"]>)
+    | undefined;
   /** Tailscale on this host, for discovery; without it the tailnet is never looked at. */
   tailscale?: Tailscale | undefined;
   /** The daemon builds carried, what `install` sends. */
@@ -233,6 +237,14 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
         wire.handle("machines", "addresses", async () => ({
           result: await deps.addresses(),
         })),
+        wire.handle("machines", "setLanAccess", async (call) => {
+          const enabled = new Args(call).optionalBoolean("enabled");
+          if (enabled === undefined)
+            throw new Error("machines.setLanAccess needs enabled");
+          if (deps.setLanAccess === undefined)
+            throw new Error("LAN access is not available on this host");
+          return { result: await deps.setLanAccess({ enabled }) };
+        }),
         wire.handle("machines", "rotateAccessToken", async () => {
           if (deps.rotateAccessToken === undefined)
             throw new Error("this host has no token gate");

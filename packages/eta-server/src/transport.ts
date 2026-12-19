@@ -327,8 +327,19 @@ export interface WebSocketEndpoint {
   open: (socket: EndpointSocket, context: unknown) => EndpointConnection;
 }
 
+/** A listener opened beside the main port (`WireServer.listen`). */
+export interface WireListener {
+  readonly port: number;
+  stop: () => void;
+}
+
 export interface WireServer {
   readonly port: number;
+  /**
+   * Answer on one more address, with the same routes, sockets and `authorize` as the main port.
+   * Throws when the address cannot be bound (`EADDRINUSE`); `port: 0` picks a free one.
+   */
+  listen: (options: { hostname: string; port: number }) => WireListener;
   /** Send a frame to every connected client. */
   broadcast: (frame: ServerFrame) => void;
   /** Deliver what a target's subscribers are owed (the state sender decided). */
@@ -382,14 +393,14 @@ export function serveWire(
   const trpcEnabled = options.trpc !== false;
   const trpcHandler = trpcEnabled ? createEtaTrpcHandler(deps) : undefined;
 
-  const server = Bun.serve<{
+  interface SocketData {
     socketId: number;
     openedAt?: number;
     endpoint?: { path: string; context: unknown };
-  }>({
-    port: options.port,
-    hostname: options.hostname ?? "127.0.0.1",
-    fetch(request, bunServer) {
+  }
+  /** What every listener on this pipe answers with: the main port and any opened by `listen`. */
+  const handlers = {
+    fetch(request: Request, bunServer: Bun.Server<SocketData>) {
       const address = bunServer.requestIP(request)?.address;
       if (address !== undefined) peerAddresses.set(request, address);
       const refused = options.authorize?.(request);
@@ -508,11 +519,28 @@ export function serveWire(
             clients: connections.size,
           });
       },
-    },
+    } satisfies Bun.WebSocketHandler<SocketData>,
+  };
+
+  const server = Bun.serve<SocketData>({
+    ...handlers,
+    port: options.port,
+    hostname: options.hostname ?? "127.0.0.1",
   });
+  const listeners = new Set<Bun.Server<SocketData>>();
 
   return {
     port: server.port ?? options.port,
+    listen(listenOptions) {
+      const extra = Bun.serve<SocketData>({ ...handlers, ...listenOptions });
+      listeners.add(extra);
+      return {
+        port: extra.port ?? listenOptions.port,
+        stop: () => {
+          if (listeners.delete(extra)) void extra.stop(true);
+        },
+      };
+    },
     broadcast: (frame) => {
       for (const connection of connections.values()) connection.send(frame);
     },
@@ -525,6 +553,8 @@ export function serveWire(
       connections.clear();
       for (const peer of peers.values()) peer.close();
       peers.clear();
+      for (const extra of listeners) void extra.stop(true);
+      listeners.clear();
       server.stop(true);
     },
   };
