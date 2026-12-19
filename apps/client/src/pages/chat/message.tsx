@@ -395,6 +395,12 @@ export function Message(props: {
       id: member.agentId,
       name: host.agent(member.agentId)?.name ?? member.agentId,
     }));
+    if (!props.captain) {
+      const captain = host.captain();
+      if (captain && !named.some((member) => member.id === captain.id)) {
+        named.push({ id: captain.id, name: captain.name });
+      }
+    }
     return named.map((member) => ({
       id: member.id,
       label: mentionLabel(member, named),

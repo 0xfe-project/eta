@@ -107,6 +107,13 @@ export class AgentStore {
     return row === null ? undefined : recordOf(row);
   }
 
+  captain(): AgentRecord | undefined {
+    const row = this.#db
+      .query<Row, []>("SELECT * FROM agent WHERE system_role = 'captain'")
+      .get();
+    return row === null ? undefined : recordOf(row);
+  }
+
   create(input: AgentInput, id: string = crypto.randomUUID()): AgentRecord {
     const now = Date.now();
     const avatarSeed = input.avatarSeed ?? null;
