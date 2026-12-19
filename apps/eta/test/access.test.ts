@@ -125,20 +125,54 @@ describe("the token gate", () => {
     expect((await fetch(`http://127.0.0.1:${host.port}/`)).status).toBe(200);
   });
 
-  it("asks for the token on every route but /up, the socket included", async () => {
+  it("asks for the token on every route but /up and the page, the socket included", async () => {
     const host = await testHost({
       webDir: await fakeWeb(),
       tokenFile: await tokenFile(),
     });
     const origin = `http://127.0.0.1:${host.port}`;
     expect(await (await fetch(`${origin}/up`)).text()).toBe("ok");
-    for (const path of ["/", "/version", "/assets/app-abc123.js", "/nope"]) {
+    for (const path of ["/", "/version", "/nope"]) {
       const response = await fetch(`${origin}${path}`);
       expect(response.status).toBe(401);
       expect(response.headers.get("set-cookie")).toBeNull();
     }
     expect(await handshake(`ws://127.0.0.1:${host.port}/ws`)).toBe("refused");
     expect(host.server.server.clients).toBe(0);
+  });
+
+  it("gives a browser the page without the token, and nothing behind it", async () => {
+    const host = await testHost({
+      webDir: await fakeWeb(),
+      tokenFile: await tokenFile(),
+    });
+    const origin = `http://127.0.0.1:${host.port}`;
+    const navigate = { "sec-fetch-mode": "navigate" };
+    // A page address, and a data address the page stands in for: the page, never the data.
+    for (const path of ["/", "/workspace/tasks/12", "/artifacts/a1/files/x"]) {
+      const response = await fetch(`${origin}${path}`, { headers: navigate });
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe("<!doctype html><title>eta</title>");
+      expect(response.headers.get("set-cookie")).toBeNull();
+    }
+    // A browser too old to send Sec-Fetch-Mode still asks for HTML.
+    const older = await fetch(`${origin}/`, {
+      headers: { accept: "text/html" },
+    });
+    expect(older.status).toBe(200);
+    // The page's own files, whoever asks.
+    expect(await (await fetch(`${origin}/assets/app-abc123.js`)).text()).toBe(
+      "console.log(1)",
+    );
+    expect(await (await fetch(`${origin}/sw.js`)).text()).toBe(
+      "// service worker",
+    );
+    // A wrong token in the URL is answered as one, not with the page.
+    const wrong = await fetch(`${origin}/?token=nope`, {
+      headers: navigate,
+      redirect: "manual",
+    });
+    expect(wrong.status).toBe(401);
   });
 
   it("accepts the token as X-Eta-Token, for the phone's socket", async () => {

@@ -128,13 +128,34 @@ async function send(
 }
 
 /**
+ * A browser loading a page: what gets the page's `index.html` in place of a missing file when the
+ * request has not passed the token gate. A browser says so in `Sec-Fetch-Mode`; one too old to
+ * send it still asks for HTML. A script's `fetch`, an `<img>` and a socket are none of these.
+ */
+function isNavigation(request: Request): boolean {
+  const mode = request.headers.get("sec-fetch-mode");
+  if (mode !== null) return mode === "navigate";
+  return (request.headers.get("accept") ?? "").includes("text/html");
+}
+
+/** The host's HTTP side (see `createWebRoutes`). */
+export interface WebRoutes {
+  /** The page's answer to a request that passed the token gate. */
+  (request: Request): Promise<Response | undefined>;
+  /**
+   * The page's answer to a request the token gate refused: a file of the page, and `index.html`
+   * for a navigation. The page is the public build and holds no data, so a browser without the
+   * token gets it and asks for the token itself; any other path stays refused.
+   */
+  shell: (request: Request) => Promise<Response | undefined>;
+}
+
+/**
  * The host's HTTP side: the page in `webDir`, or the one a compiled host carries. With neither the
  * host serves no page: `/up` still answers (a supervisor asks it) and everything else is the
  * transport's 404.
  */
-export function createWebRoutes(
-  webDir: string | undefined,
-): (request: Request) => Promise<Response | undefined> {
+export function createWebRoutes(webDir: string | undefined): WebRoutes {
   const carried = embeddedFiles("web");
   const web =
     webDir !== undefined
@@ -143,13 +164,17 @@ export function createWebRoutes(
         ? undefined
         : embedded(carried);
 
-  return async (request) => {
+  /** `passed`: whether the request passed the token gate (see `WebRoutes.shell`). */
+  async function answer(
+    request: Request,
+    passed: boolean,
+  ): Promise<Response | undefined> {
     const { pathname } = new URL(request.url);
     if (pathname === "/up") return new Response("ok");
     if (web === undefined) return undefined;
     const { root } = web;
 
-    if (pathname === "/version") {
+    if (pathname === "/version" && passed) {
       // The id of the bundle on disk, read per request: a rebuild under a running host is
       // what a tab's "an update is waiting" check has to see.
       const id = await (await web.file(join(root, "BUILD")))
@@ -187,6 +212,7 @@ export function createWebRoutes(
     // A missing file under assets/ is a missing file: answering it with the page would hand
     // the browser HTML where it asked for a script.
     if (decoded.startsWith("/assets/")) return undefined;
+    if (!passed && !isNavigation(request)) return undefined;
     const index = await web.file(join(root, "index.html"));
     if (index === undefined) return undefined;
     return await send(
@@ -196,5 +222,9 @@ export function createWebRoutes(
       request,
       "no-cache",
     );
-  };
+  }
+
+  return Object.assign((request: Request) => answer(request, true), {
+    shell: (request: Request) => answer(request, false),
+  });
 }

@@ -569,7 +569,17 @@ export async function startHost(options: HostOptions): Promise<Host> {
       // The product's pages (artifacts) first; they answer for their own paths, found or not.
       fetch: async (request) =>
         (await product.fetch(request)) ?? (await web(request)),
-      authorize: access.authorize,
+      // A browser the gate refused still gets the page, which asks for the token itself. A
+      // wrong `/?token=` stays refused, so the one who sent it sees why.
+      authorize: (request) => {
+        const refused = access.authorize(request);
+        if (
+          refused?.status !== 401 ||
+          new URL(request.url).searchParams.has("token")
+        )
+          return refused;
+        return web.shell(request).then((page) => page ?? refused);
+      },
       endpoints: product.endpoints,
       remoteSessions: product.remote,
       // The one place this host hands sessions a way to bound their own context. Wired here and

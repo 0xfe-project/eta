@@ -289,10 +289,14 @@ export interface WireServerOptions {
   /**
    * Asked first, for every request on the port — the WebSocket upgrade included, and `/ws` is
    * the one route that runs commands. A `Response` means "refuse with this" and nothing else
-   * runs; `undefined` lets the request through. It lives here because only the transport sees
-   * the upgrade: a host that guarded only its own routes would leave the pipe open.
+   * runs; `undefined` lets the request through. A promise of a `Response` is an answer the gate
+   * gives in place of the route (a public page), still with nothing else run. It lives here because
+   * only the transport sees the upgrade: a host that guarded only its own routes would leave the
+   * pipe open.
    */
-  authorize?: ((request: Request) => Response | undefined) | undefined;
+  authorize?:
+    | ((request: Request) => Response | Promise<Response> | undefined)
+    | undefined;
   /**
    * More WebSocket routes than `/ws`, for a host whose other peers speak a protocol of their own
    * over the same port (a daemon dialing in). The pipe knows nothing of them beyond "this path
