@@ -183,6 +183,11 @@ describe("a finished task and the agent that made it", () => {
     expect(told).toContain("We agreed on teal, not blue.");
     expect(told).toContain("Painted it teal.");
     expect(told).toContain("get_task");
+    expect(told).toContain("Do not rubber-stamp");
+    expect(told).toContain("gh pr diff");
+    expect(told).toContain("read_artifact");
+    expect(told).toContain("acceptance criteria");
+    expect(told).toContain("comment_task");
     expect(repliesTo(r, result!).map((reply) => reply.agentId)).toEqual([
       r.ids.ada,
     ]);

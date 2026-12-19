@@ -379,4 +379,46 @@ describe("briefing", () => {
     expect(told.text).toContain("the user says:\nagain");
     expect(told.seen).toBe(5);
   });
+
+  it("instructs task_result reviewers to inspect deliverables and verify completeness", () => {
+    const result = tell(
+      [
+        row(1, {
+          author: "agent",
+          agentId: "b",
+          text: "#12 Fix auth\n\nPR #45 ready. @Ada",
+          data: { event: "task_result" },
+        }),
+      ],
+      1,
+    );
+    expect(result.text).toContain("Do not rubber-stamp");
+    expect(result.text).toContain("self-report");
+    expect(result.text).toContain("get_task");
+    expect(result.text).toContain(
+      "original goal, decided, acceptance criteria, and timeline",
+    );
+    expect(result.text).toContain("gh pr diff");
+    expect(result.text).toContain("git diff");
+    expect(result.text).toContain("gh pr view");
+    expect(result.text).toContain("CI and mergeable status");
+    expect(result.text).toContain(
+      "correctness, edge cases, regressions, architecture simplicity, scope discipline, and test coverage",
+    );
+    expect(result.text).toContain("read_artifact");
+    expect(result.text).toContain("screenshots");
+    expect(result.text).toContain(
+      "acceptance criteria and what was agreed here",
+    );
+    expect(result.text).toContain("silent omissions or avoidable GAPs");
+    expect(result.text).toContain("comment_task");
+    expect(result.text).toContain("leaving wake unset");
+    expect(result.text).toContain(
+      "surface only items that need the user's decision",
+    );
+
+    const normal = tell([row(1, { text: "hello" })], 1);
+    expect(normal.text).not.toContain("Do not rubber-stamp");
+    expect(normal.text).not.toContain("gh pr diff");
+  });
 });
