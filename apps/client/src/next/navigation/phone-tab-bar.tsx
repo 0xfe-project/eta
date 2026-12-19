@@ -109,11 +109,7 @@ export function NextPhoneTabBar(props: {
                     : "transparent",
                 }}
               >
-                <KubaiIcon
-                  name={tab().icon}
-                  size={icon.lg}
-                  hovered={active()}
-                />
+                <KubaiIcon name={tab().icon} size={icon.lg} />
                 <If when={showBadge()}>
                   <View
                     style={{

@@ -6,7 +6,6 @@ import {
   Revealed,
   row,
   SkeletonBar,
-  SkeletonReveal,
 } from "../../components";
 import { CheckControl } from "../../components/check-control";
 import { EmptyState } from "../../components/empty-state";
@@ -161,7 +160,7 @@ export function PersonaStep(props: {
         </If>
         <If when={ready()}>
           <Each of={props.cards} key={(card) => card.id}>
-            {(card, index) => {
+            {(card) => {
               const installed = () => props.installed(card().id);
               const checked = () => installed() || props.selected(card().id);
               // Installed rows, and every row on its way in, show the settled grey box.
@@ -170,102 +169,99 @@ export function PersonaStep(props: {
               const active = () =>
                 props.activeCard === card().id && !installed();
               return (
-                <SkeletonReveal index={index()}>
-                  <CheckControl
-                    label={card().name}
-                    checked={checked()}
-                    disabled={installed() || props.working}
-                    onChange={() => props.onToggle(card().id)}
-                    size={icon.md}
-                    markSize={icon.sm}
-                    indicatorStyle={{
-                      marginTop: space[2],
-                      borderColor: settledRow()
-                        ? c().strong
-                        : checked()
-                          ? c().button
-                          : c().strong,
-                      backgroundColor: settledRow()
-                        ? c().strong
-                        : checked()
-                          ? c().button
-                          : c().canvas,
-                    }}
+                <CheckControl
+                  label={card().name}
+                  checked={checked()}
+                  disabled={installed() || props.working}
+                  onChange={() => props.onToggle(card().id)}
+                  size={icon.md}
+                  markSize={icon.sm}
+                  indicatorStyle={{
+                    marginTop: space[2],
+                    borderColor: settledRow()
+                      ? c().strong
+                      : checked()
+                        ? c().button
+                        : c().strong,
+                    backgroundColor: settledRow()
+                      ? c().strong
+                      : checked()
+                        ? c().button
+                        : c().canvas,
+                  }}
+                  style={{
+                    ...row,
+                    paddingHorizontal: space[16],
+                    paddingVertical: space[12],
+                    gap: space[12],
+                    borderBottomWidth:
+                      card().id === props.cards.at(-1)?.id ? 0 : 1,
+                    borderColor: c().border,
+                    alignItems: "flex-start",
+                    opacity: props.working && !checked() ? opacity.disabled : 1,
+                  }}
+                >
+                  <View style={{ flex: 1, gap: space[2] }}>
+                    <Label weight={weight.regular}>{card().name}</Label>
+                    <Label variant="small" tone="muted">
+                      {card().description}
+                    </Label>
+                  </View>
+                  <View
                     style={{
-                      ...row,
-                      paddingHorizontal: space[16],
-                      paddingVertical: space[12],
-                      gap: space[12],
-                      borderBottomWidth:
-                        card().id === props.cards.at(-1)?.id ? 0 : 1,
-                      borderColor: c().border,
-                      alignItems: "flex-start",
-                      opacity:
-                        props.working && !checked() ? opacity.disabled : 1,
+                      width: stateWidth,
+                      flexShrink: 0,
+                      alignItems: "flex-end",
                     }}
                   >
-                    <View style={{ flex: 1, gap: space[2] }}>
-                      <Label weight={weight.regular}>{card().name}</Label>
-                      <Label variant="small" tone="muted">
-                        {card().description}
-                      </Label>
-                    </View>
-                    <View
-                      style={{
-                        width: stateWidth,
-                        flexShrink: 0,
-                        alignItems: "flex-end",
-                      }}
-                    >
-                      <If when={installed()}>
-                        <View
-                          style={{ ...row, height: space[20], gap: space[4] }}
+                    <If when={installed()}>
+                      <View
+                        style={{ ...row, height: space[20], gap: space[4] }}
+                      >
+                        <If when={props.installedHere(card().id)}>
+                          <Icon name="check" size={icon.sm} />
+                        </If>
+                        <Label
+                          variant="small"
+                          tone={
+                            props.installedHere(card().id) ? "ink" : "muted"
+                          }
                         >
-                          <If when={props.installedHere(card().id)}>
-                            <Icon name="check" size={icon.sm} />
-                          </If>
-                          <Label
-                            variant="small"
-                            tone={
-                              props.installedHere(card().id) ? "ink" : "muted"
-                            }
-                          >
-                            {uiText("installed")}
-                          </Label>
-                        </View>
-                      </If>
-                      <If when={active()}>
+                          {uiText("installed")}
+                        </Label>
+                      </View>
+                    </If>
+                    <If when={active()}>
+                      <View
+                        style={{
+                          gap: space[4],
+                          paddingTop: space[2],
+                          alignItems: "flex-end",
+                        }}
+                      >
+                        <Label variant="small">{uiText("installing")}</Label>
                         <View
                           style={{
-                            gap: space[4],
-                            paddingTop: space[2],
-                            alignItems: "flex-end",
+                            width: stateWidth,
+                            height: space[2],
+                            backgroundColor: c().border,
                           }}
                         >
-                          <Label variant="small">{uiText("installing")}</Label>
                           <View
                             style={{
-                              width: stateWidth,
                               height: space[2],
-                              backgroundColor: c().border,
+                              backgroundColor: c().ink,
+                              width: `${Math.max(20, (100 * (props.installedCount + 0.5)) / Math.max(1, props.total))}%`,
                             }}
-                          >
-                            <View
-                              style={{
-                                height: space[2],
-                                backgroundColor: c().ink,
-                                width: `${Math.max(20, (100 * (props.installedCount + 0.5)) / Math.max(1, props.total))}%`,
-                              }}
-                            />
-                          </View>
+                          />
                         </View>
-                      </If>
-                      <If when={!installed() && !active()}>
-                        <View style={{ height: space[20] }} />
-                      </If>
-                    </View>
-                  </CheckControl>
-                </SkeletonReveal>
+                      </View>
+                    </If>
+                    <If when={!installed() && !active()}>
+                      <View style={{ height: space[20] }} />
+                    </If>
+                  </View>
+                </CheckControl>
               );
             }}
           </Each>

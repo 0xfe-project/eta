@@ -170,8 +170,6 @@ const processWindowHeight = 176;
 // design-value: centered system notice max width matching legacy noticeWidth (560px)
 const noticeMaxWidth = 560;
 const autoLoadScrollThreshold = 120;
-// design-value: subtle 150ms fade for hover-revealed message action bars
-const actionRevealDurationMs = 150;
 
 /** Test-only hook observing `AttachmentTile` view mount/unmount and node reference identity. */
 export const AttachmentTileRefProbe = context<
@@ -752,12 +750,6 @@ function messageActionBarStyle(revealed: boolean): ViewStyle {
     gap: space[4],
     height: control.sm,
     opacity: revealed ? 1 : 0,
-    ...(reduceMotion()
-      ? {}
-      : {
-          transitionProperty: "opacity",
-          transitionDuration: actionRevealDurationMs,
-        }),
   };
 }
 

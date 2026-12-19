@@ -123,7 +123,7 @@ export function foldNext() {
   });
 }
 
-export function fade(to: 0 | 1, duration: number): MotionSpec {
+function fade(to: 0 | 1, duration: number): MotionSpec {
   return {
     keyframes: { opacity: to ? [0, 1] : [1, 0] },
     duration,

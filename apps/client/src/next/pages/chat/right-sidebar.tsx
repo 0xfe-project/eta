@@ -72,9 +72,8 @@ export type NextRightTab = RightTabId;
 const tabbarHeight = 44;
 // design-value: 5px horizontal drag threshold to distinguish tab drags from clicks
 const tabDragThreshold = 5;
-// design-value: segmented control sliding thumb & label fade timing (matches shared motion.open)
+// design-value: segmented control sliding thumb timing (matches shared motion.open)
 const segSlideMs = 220;
-const segHoverMs = 120;
 const segEasing = "cubic-bezier(0.32, 0.72, 0, 1)" as const;
 
 function tabIcon(id: RightTabId): KubaiIconName {
@@ -303,13 +302,6 @@ function DraggableRightTab(props: {
             ? { backgroundColor: "transparent" }
             : el().cardStyle
           : { backgroundColor: "transparent" }),
-        ...(reduceMotion()
-          ? {}
-          : {
-              transitionProperty: "backgroundColor",
-              transitionDuration: segHoverMs,
-              transitionTimingFunction: "ease-out",
-            }),
         opacity: props.dragDimmed ? opacity.disabled : undefined,
         cursor: "pointer",
       }}

@@ -11,7 +11,6 @@ import {
   row,
   SmoothScroll,
 } from "../../components";
-import { foldNext } from "../../components/motion";
 import { icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
@@ -83,7 +82,6 @@ export function TaskWorkspaceList(props: {
               const isFolded = () =>
                 props.foldedParents().includes(group().parent.id);
               const fold = () => {
-                foldNext();
                 props.foldedParents.update((ids) =>
                   isFolded()
                     ? ids.filter((id) => id !== group().parent.id)
