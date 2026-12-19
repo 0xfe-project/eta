@@ -56,6 +56,13 @@ function QuoteOverlayFixture() {
   });
   cleanup(() => controller.dispose());
 
+  const phase = signal("");
+  // Armed, the next pointer-down empties the selection in the capture phase,
+  // before the Quote button's pressStart. That is the desktop order. The web
+  // path below still clears 10ms after the press.
+  let desktopOrder = false;
+  let clearedThisGesture = false;
+
   function selectReply() {
     clearScheduled = false;
     controller.select(
@@ -86,6 +93,17 @@ function QuoteOverlayFixture() {
     }, 10);
   }
 
+  function pointerDown() {
+    if (!desktopOrder) {
+      scheduleAsyncClear();
+      return;
+    }
+    desktopOrder = false;
+    clearedThisGesture = true;
+    controller.select(reply, emptySelection, replyAnchor);
+    phase.set(controller.current() ? "button-up" : "button-down");
+  }
+
   const fixtureController = {
     ...controller,
     select(...args: Parameters<typeof controller.select>) {
@@ -93,20 +111,40 @@ function QuoteOverlayFixture() {
       controller.select(...args);
     },
     pressStart() {
+      if (desktopOrder || clearedThisGesture) {
+        const alreadyCleared = clearedThisGesture;
+        desktopOrder = false;
+        clearedThisGesture = false;
+        if (!alreadyCleared) {
+          controller.select(reply, emptySelection, replyAnchor);
+          phase.set(controller.current() ? "button-up" : "button-down");
+        }
+        controller.pressStart();
+        return;
+      }
       controller.pressStart();
       scheduleAsyncClear();
     },
   };
 
   return (
-    <View
-      style={{ flex: 1, padding: 16, gap: 12 }}
-      // Simulates web Player.pointerDown clearing selection asynchronously whenever
-      // a pointer goes down while text is selected.
-      onTouchStartCapture={scheduleAsyncClear}
-    >
+    <View style={{ flex: 1, padding: 16, gap: 12 }}>
       <View style={{ flexDirection: "row", gap: 8 }}>
         <Button label="Select reply" onPress={selectReply} />
+        <Button
+          label="Desktop order"
+          onPress={() => {
+            clearedThisGesture = false;
+            desktopOrder = true;
+          }}
+        />
+      </View>
+      <View
+        style={{ flex: 1, gap: 12 }}
+        // Web: a pointer-down clears the selection 10ms later. Desktop order:
+        // the same pointer-down empties it before the button's pressStart.
+        onTouchStartCapture={pointerDown}
+      >
         <View
           testID="outside-area"
           role="button"
@@ -116,31 +154,32 @@ function QuoteOverlayFixture() {
         >
           <Text>Outside</Text>
         </View>
+        <View
+          ref={(node) => {
+            replyAnchor = node;
+          }}
+          style={{ padding: 12 }}
+        >
+          <Text>Quoted reply line</Text>
+        </View>
+        <List
+          testID="timeline-list"
+          style={{ height: 180 }}
+          each={scrollItems}
+          keyExtractor={(item) => item.id}
+          onScroll={() => controller.dismiss()}
+        >
+          {(item) => (
+            <View style={{ height: 36, justifyContent: "center" }}>
+              <Text>{item().label}</Text>
+            </View>
+          )}
+        </List>
+        <Text>{`quoted:${quoted()}`}</Text>
+        <Text>{`count:${quoteCount()}`}</Text>
+        <Text>{`phase:${phase()}`}</Text>
+        <QuoteSelectionOverlay controller={fixtureController} />
       </View>
-      <View
-        ref={(node) => {
-          replyAnchor = node;
-        }}
-        style={{ padding: 12 }}
-      >
-        <Text>Quoted reply line</Text>
-      </View>
-      <List
-        testID="timeline-list"
-        style={{ height: 180 }}
-        each={scrollItems}
-        keyExtractor={(item) => item.id}
-        onScroll={() => controller.dismiss()}
-      >
-        {(item) => (
-          <View style={{ height: 36, justifyContent: "center" }}>
-            <Text>{item().label}</Text>
-          </View>
-        )}
-      </List>
-      <Text>{`quoted:${quoted()}`}</Text>
-      <Text>{`count:${quoteCount()}`}</Text>
-      <QuoteSelectionOverlay controller={fixtureController} />
     </View>
   );
 }

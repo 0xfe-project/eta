@@ -32,9 +32,11 @@ export interface QuoteSelectionController {
 }
 
 /**
- * Coordinates the floating Quote overlay button against browser selection-clearing on pointer-down:
- * pressing down on the Quote button defers dismissing an empty selection change for that message
- * until release, while aborted drags, scrolls, and clicks elsewhere dismiss it cleanly.
+ * Coordinates the floating Quote overlay button against selection-clearing on pointer-down.
+ * The desktop clears the text selection before the button's press-down, so an empty
+ * selection keeps the button through that turn (a click on it can still quote) and
+ * drops it on the next turn. A press already down holds it until release. Scrolls
+ * and clicks elsewhere dismiss it.
  */
 export function createQuoteSelection(options: {
   phone: () => boolean;
@@ -72,12 +74,20 @@ export function createQuoteSelection(options: {
       return;
     }
     if (selection()?.message.id !== message.id) return;
-    if (pressing) {
-      clearedDuringPress = true;
-      return;
-    }
-    resetPress();
-    selection.set(undefined);
+    // The selection collapsed. On the desktop the mouse-down that hits Quote
+    // clears the text selection before `onPressDown`, and unmounting here
+    // drops the click. Remember the clear and let this turn finish so
+    // `pressStart` / `quote` still see the button; a click elsewhere drops
+    // it on the next turn. A press already in progress keeps it until release.
+    clearedDuringPress = true;
+    if (pressing) return;
+    cancelRelease();
+    releaseTimer = setTimeout(() => {
+      releaseTimer = undefined;
+      if (pressing) return;
+      clearedDuringPress = false;
+      selection.set(undefined);
+    }, 0);
   }
 
   function pressStart() {
@@ -86,7 +96,6 @@ export function createQuoteSelection(options: {
     // start signal does not wipe a selection clear already observed.
     if (pressing) return;
     pressing = true;
-    clearedDuringPress = false;
   }
 
   function pressEnd() {
