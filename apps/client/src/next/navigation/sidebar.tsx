@@ -12,6 +12,7 @@ import type {
   Point,
   PressEvent,
   TouchProps,
+  ViewStyle,
 } from "nsh";
 import type { MenuItem } from "nsh/desktop";
 import type { Message } from "../../i18n";
@@ -698,6 +699,7 @@ interface SidebarProps {
   page: Page;
   selectedConversation: string;
   collapsed: boolean;
+  previewStyle?: ViewStyle;
   onToggleCollapse: () => void;
   onNavigate: (page: Page) => void;
   onSelectConversation: (id: string) => void;
@@ -1068,6 +1070,7 @@ export function NextSidebar(props: SidebarProps) {
         padding: space[8],
         paddingTop: embedded() ? 0 : space[8],
         gap: space[8],
+        ...props.previewStyle,
       }}
     >
       <If when={embedded()}>

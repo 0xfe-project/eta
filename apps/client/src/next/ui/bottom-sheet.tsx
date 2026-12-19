@@ -4,6 +4,7 @@ import {
   createMotion,
   Overlay,
   PanResponder,
+  reduceMotion,
   signal,
   View,
   windowSize,
@@ -32,6 +33,10 @@ export { followPosition, releaseDismisses };
 // design-value: Apple WWDC fluid bottom sheet continuous 20px top corners
 const sheetCornerRadius = 20;
 const sheetMaxHeight = "94%" as const;
+const BACK_SCRUB_HEIGHT_RATIO = 0.22;
+const BACK_SCRUB_SHIFT_X = 8;
+const BACK_SCRUB_SCALE_DELTA = 0.03;
+const BACK_END_FALLBACK_MS = 32;
 
 /**
  * Apple-style fluid bottom sheet:
@@ -83,15 +88,24 @@ export function NextBottomSheet(props: {
 
   const leaving = signal(false);
   let gone = false;
+  let backScrubbed = false;
+  let backEndTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearBackEndTimer = () => {
+    if (backEndTimer !== undefined) {
+      clearTimeout(backEndTimer);
+      backEndTimer = undefined;
+    }
+  };
   cleanup(() => {
     gone = true;
+    clearBackEndTimer();
     panel.stop();
     scrim.stop();
   });
 
   const springBack = () => {
     void panel.play({
-      keyframes: { translateY: [0] },
+      keyframes: { translateY: [0], translateX: [0], scale: [1] },
       spring: sheetSpring,
     });
     void scrim.play({
@@ -208,11 +222,60 @@ export function NextBottomSheet(props: {
   });
   registerBackHandler({
     priority: "overlay",
+    enabled: () => !leaving(),
     onBack: () => {
-      if (props.onEscape?.()) return true;
+      clearBackEndTimer();
+      if (props.onEscape?.()) {
+        if (backScrubbed) {
+          backScrubbed = false;
+          springBack();
+        }
+        return true;
+      }
       if (props.dismissible === false) return true;
-      requestClose();
+      if (canClose()) {
+        backScrubbed = false;
+        void exit();
+      } else if (backScrubbed) {
+        backScrubbed = false;
+        springBack();
+      }
       return true;
+    },
+    onProgress: (event) => {
+      clearBackEndTimer();
+      if (leaving() || reduceMotion() || props.dismissible === false) return;
+      if (event.phase === "start" || event.phase === "move") {
+        void panel.stop();
+        void scrim.stop();
+        const p = Number.isFinite(event.progress)
+          ? Math.max(0, Math.min(1, event.progress))
+          : 0;
+        const h = sheetHeight();
+        const dy = Math.round(h * BACK_SCRUB_HEIGHT_RATIO * p);
+        const dx = Math.round(
+          (event.edge === "right" ? -1 : 1) * BACK_SCRUB_SHIFT_X * p,
+        );
+        const s = 1 - BACK_SCRUB_SCALE_DELTA * p;
+        panel.translateY.set(dy);
+        panel.translateX.set(dx);
+        panel.scale.set(s);
+        scrim.opacity.set(sheetScrimAt(dy, h));
+        backScrubbed = true;
+      } else if (event.phase === "cancel") {
+        if (backScrubbed) {
+          backScrubbed = false;
+          springBack();
+        }
+      } else if (event.phase === "end") {
+        backEndTimer = setTimeout(() => {
+          backEndTimer = undefined;
+          if (!leaving() && backScrubbed) {
+            backScrubbed = false;
+            springBack();
+          }
+        }, BACK_END_FALLBACK_MS);
+      }
     },
   });
 

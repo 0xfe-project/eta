@@ -260,27 +260,167 @@ export function pushed() {
 
 type DialogPace = "phone" | "window";
 
+const DIALOG_SCRUB_SCALE_DELTA = 0.06;
+const DIALOG_SCRUB_SHIFT_X = 12;
+const DIALOG_SCRUB_SHIFT_Y = 8;
+const DIALOG_SCRUB_OPACITY_DELTA = 0.12;
+const DIALOG_SCRUB_SCRIM_DELTA = 0.35;
+const DIALOG_EXIT_SCRUB_SCALE = 0.92;
+const DIALOG_EXIT_SCRUB_X_FACTOR = 1.25;
+const DIALOG_MIN_EXIT_MS = 60;
+
 export function dialogPresence(
   from: MotionFrom,
   pace: DialogPace,
   animated: boolean,
 ) {
-  const scrim = passing();
-  const panel = passing();
-  if (animated) {
-    void scrim.play(fade(1, motion.dialogIn[pace]));
-    void panel.play(fadeIn(from, motion.dialogIn[pace]));
+  const scrim = createMotion();
+  const panel = createMotion();
+  const scrimPlaying = signal(false);
+  const panelPlaying = signal(false);
+  let runs = 0;
+  let disposed = false;
+  let scrubSnap: {
+    opacity: number;
+    scrim: number;
+    tx: number;
+    ty: number;
+    scale: number;
+  } | null = null;
+
+  cleanup(() => {
+    disposed = true;
+    ++runs;
+    scrubSnap = null;
+    void scrim.stop();
+    void panel.stop();
+  });
+
+  if (animated && !reduceMotion()) {
+    const enterRun = ++runs;
+    scrimPlaying.set(true);
+    panelPlaying.set(true);
+    void Promise.all([
+      scrim.play(fade(1, motion.dialogIn[pace])).then(() => {
+        if (!disposed && enterRun === runs) scrimPlaying.set(false);
+      }),
+      panel.play(fadeIn(from, motion.dialogIn[pace])).then(() => {
+        if (!disposed && enterRun === runs) panelPlaying.set(false);
+      }),
+    ]);
   }
+
   return {
-    scrim: scrim.style,
-    panel: panel.style,
+    scrim: (): ViewStyle => (scrimPlaying() ? scrim.style : {}),
+    panel: (): ViewStyle => (panelPlaying() ? panel.style : {}),
+    scrub(progress: number, edge?: "left" | "right") {
+      if (disposed || !animated || reduceMotion()) return;
+      ++runs;
+      void scrim.stop();
+      void panel.stop();
+      const p = Number.isFinite(progress)
+        ? Math.max(0, Math.min(1, progress))
+        : 0;
+      const scale = 1 - DIALOG_SCRUB_SCALE_DELTA * p;
+      const tx = Math.round(
+        (edge === "right" ? -1 : 1) * DIALOG_SCRUB_SHIFT_X * p,
+      );
+      const ty = Math.round(DIALOG_SCRUB_SHIFT_Y * p);
+      const panelOpacity = 1 - DIALOG_SCRUB_OPACITY_DELTA * p;
+      const scrimOpacity = 1 - DIALOG_SCRUB_SCRIM_DELTA * p;
+      scrubSnap = { opacity: panelOpacity, scrim: scrimOpacity, tx, ty, scale };
+      scrim.opacity.set(scrimOpacity);
+      panel.opacity.set(panelOpacity);
+      panel.translateX.set(tx);
+      panel.translateY.set(ty);
+      panel.scale.set(scale);
+      scrimPlaying.set(true);
+      panelPlaying.set(true);
+    },
+    async cancelScrub() {
+      const snap = scrubSnap;
+      if (!snap) return;
+      scrubSnap = null;
+      const run = ++runs;
+      if (disposed || !animated || reduceMotion()) {
+        scrimPlaying.set(false);
+        panelPlaying.set(false);
+        return;
+      }
+      scrimPlaying.set(true);
+      panelPlaying.set(true);
+      await Promise.all([
+        scrim.play({
+          keyframes: { opacity: [snap.scrim, 1] },
+          duration: motion.dialogOut[pace],
+          easing: motion.open,
+        }),
+        panel.play({
+          keyframes: {
+            opacity: [snap.opacity, 1],
+            translateX: [snap.tx, 0],
+            translateY: [snap.ty, 0],
+            scale: [snap.scale, 1],
+          },
+          duration: motion.dialogOut[pace],
+          easing: motion.open,
+        }),
+      ]);
+      if (!disposed && run === runs) {
+        scrimPlaying.set(false);
+        panelPlaying.set(false);
+      }
+    },
     async leave() {
-      if (!animated || reduceMotion()) return;
-      const shown = await panel.shown();
+      if (disposed || !animated || reduceMotion()) return;
+      const snap = scrubSnap;
+      scrubSnap = null;
+      const run = ++runs;
+      if (snap) {
+        const duration = Math.max(
+          DIALOG_MIN_EXIT_MS,
+          Math.round(motion.dialogOut[pace] * snap.opacity),
+        );
+        scrimPlaying.set(true);
+        panelPlaying.set(true);
+        await Promise.all([
+          scrim.play({
+            keyframes: { opacity: [snap.scrim, 0] },
+            duration,
+            easing: motion.close,
+          }),
+          panel.play({
+            keyframes: {
+              opacity: [snap.opacity, 0],
+              translateX: [
+                snap.tx,
+                Math.round(snap.tx * DIALOG_EXIT_SCRUB_X_FACTOR),
+              ],
+              translateY: [snap.ty, motion.shift],
+              scale: [snap.scale, DIALOG_EXIT_SCRUB_SCALE],
+            },
+            duration,
+            easing: motion.close,
+          }),
+        ]);
+        if (!disposed && run === runs) {
+          scrimPlaying.set(false);
+          panelPlaying.set(false);
+        }
+        return;
+      }
+      const shown = panelPlaying() ? await panel.opacity.getValue() : 1;
+      if (disposed || run !== runs) return;
+      scrimPlaying.set(true);
+      panelPlaying.set(true);
       await Promise.all([
         scrim.play(scrimOut(motion.dialogOut[pace], shown)),
         panel.play(fadeOut(from, motion.dialogOut[pace], shown)),
       ]);
+      if (!disposed && run === runs) {
+        scrimPlaying.set(false);
+        panelPlaying.set(false);
+      }
     },
   };
 }

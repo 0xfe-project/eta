@@ -23,9 +23,11 @@ import type { PhoneTabId } from "./navigation/phone-tab-bar";
 import type { NextActionId } from "./navigation/search-palette";
 import {
   cleanup,
+  createMotion,
   effect,
   keymap,
   platform,
+  reduceMotion,
   signal,
   untracked,
   UrlScheme,
@@ -42,6 +44,7 @@ import { WindowBar } from "../desktop/window";
 import { useText } from "../i18n";
 import { follow, useHost } from "../services/host";
 import { exitAppOnBack, registerBackHandler } from "../shared/back-handler";
+import { motion } from "../shared/motion";
 import { resolveNextResponsiveLayout } from "../shared/next-responsive";
 import { createLeavingSnapshot } from "../shared/push-transition";
 import { link, workspaceLocation } from "../shared/routes";
@@ -518,33 +521,106 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   const desktopSettingsTravel = 24;
   const desktopSettingsEnterMs = 180;
   const desktopSettingsExitMs = 140;
+  const sidebarScrubShiftX = 28;
+  const sidebarScrubScaleXDelta = 0.04;
+  const sidebarScrubOpacityDelta = 0.12;
+  const sidebarBackEndFallbackMs = 32;
+
+  const sidebarPreview = createMotion();
+  const sidebarPreviewActive = signal(false);
+  let sidebarScrubSnap: {
+    tx: number;
+    scaleX: number;
+    opacity: number;
+  } | null = null;
+  let sidebarCancelRuns = 0;
+  let sidebarBackEndTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearSidebarBackEndTimer = () => {
+    if (sidebarBackEndTimer !== undefined) {
+      clearTimeout(sidebarBackEndTimer);
+      sidebarBackEndTimer = undefined;
+    }
+  };
+  cleanup(() => {
+    ++sidebarCancelRuns;
+    clearSidebarBackEndTimer();
+    void sidebarPreview.stop();
+  });
+
+  const cancelSidebarPreview = () => {
+    const snap = sidebarScrubSnap;
+    if (!snap) return;
+    sidebarScrubSnap = null;
+    const run = ++sidebarCancelRuns;
+    if (reduceMotion()) {
+      sidebarPreview.reset();
+      sidebarPreviewActive.set(false);
+      return;
+    }
+    void sidebarPreview
+      .play({
+        keyframes: {
+          translateX: [snap.tx, 0],
+          scaleX: [snap.scaleX, 1],
+          opacity: [snap.opacity, 1],
+        },
+        duration: desktopSettingsExitMs,
+        easing: motion.open,
+      })
+      .then(() => {
+        if (run === sidebarCancelRuns) sidebarPreviewActive.set(false);
+      });
+  };
 
   registerBackHandler({
     priority: "drawer",
     enabled: () => responsive().narrowLeftSidebar && narrowSidebarExpanded(),
     onBack: () => {
+      clearSidebarBackEndTimer();
+      ++sidebarCancelRuns;
+      sidebarScrubSnap = null;
+      sidebarPreview.reset();
+      sidebarPreviewActive.set(false);
       narrowSidebarExpanded.set(false);
       return true;
+    },
+    onProgress: (event) => {
+      clearSidebarBackEndTimer();
+      if (reduceMotion()) return;
+      if (event.phase === "start" || event.phase === "move") {
+        ++sidebarCancelRuns;
+        void sidebarPreview.stop();
+        const p = Number.isFinite(event.progress)
+          ? Math.max(0, Math.min(1, event.progress))
+          : 0;
+        const tx = -Math.round(sidebarScrubShiftX * p);
+        const scaleX = 1 - sidebarScrubScaleXDelta * p;
+        const opacity = 1 - sidebarScrubOpacityDelta * p;
+        sidebarScrubSnap = { tx, scaleX, opacity };
+        sidebarPreview.translateX.set(tx);
+        sidebarPreview.scaleX.set(scaleX);
+        sidebarPreview.opacity.set(opacity);
+        sidebarPreviewActive.set(true);
+      } else if (event.phase === "cancel") {
+        cancelSidebarPreview();
+      } else if (event.phase === "end") {
+        sidebarBackEndTimer = setTimeout(() => {
+          sidebarBackEndTimer = undefined;
+          cancelSidebarPreview();
+        }, sidebarBackEndFallbackMs);
+      }
     },
   });
   registerBackHandler({
     priority: "navigation",
     enabled: () =>
-      showPhoneChatDetail() ||
-      isPhoneMoreSubpage() ||
-      page() === "settings" ||
+      page() !== "settings" &&
+      !showPhoneChatDetail() &&
+      !isPhoneMoreSubpage() &&
       page() !== "chat",
     onBack: () => {
-      if (page() === "settings") {
-        navigate(previousPage());
-        return true;
-      }
-      if (isPhoneMoreSubpage()) {
-        navigate("more");
-        return true;
-      }
       phoneChatOpen.set(false);
-      if (page() !== "chat") navigate("chat");
+      navigate("chat");
       return true;
     },
   });
@@ -697,6 +773,12 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             testID="next-phone-chat-stack"
             open={showPhoneChatDetail()}
             animated
+            backPriority="navigation"
+            backEnabled={page() !== "settings"}
+            onBack={() => {
+              phoneChatOpen.set(false);
+              if (page() !== "chat") navigate("chat");
+            }}
             base={() =>
               renderPhoneTabShell(() => (
                 <NextPhoneChatList
@@ -721,6 +803,9 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             testID="next-phone-more-stack"
             open={isPhoneMoreSubpage()}
             animated
+            backPriority="navigation"
+            backEnabled={page() !== "settings"}
+            onBack={() => navigate("more")}
             base={() =>
               renderPhoneTabShell(() => (
                 <NextPhoneMorePage onNavigate={navigate} />
@@ -767,6 +852,11 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             page={workspacePage()}
             selectedConversation={conversation()}
             collapsed={responsive().sidebarCollapsed}
+            previewStyle={
+              sidebarPreviewActive()
+                ? { transformOrigin: "left center", ...sidebarPreview.style }
+                : undefined
+            }
             onToggleCollapse={toggleSidebar}
             onNavigate={navigate}
             onSelectConversation={selectConversation}
@@ -836,6 +926,8 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           fade={!isPhone()}
           enterDuration={isPhone() ? undefined : desktopSettingsEnterMs}
           exitDuration={isPhone() ? undefined : desktopSettingsExitMs}
+          backPriority="navigation"
+          onBack={() => navigate(previousPage())}
           base={renderMainWorkspace}
           pushed={() => (
             <NextSettingsPage
