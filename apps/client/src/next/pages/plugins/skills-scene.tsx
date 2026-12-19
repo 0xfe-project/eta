@@ -22,8 +22,8 @@ import { Input } from "nsh/base";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
-import { registerBackHandler } from "../../../shared/back-handler";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
+import { createLeavingSnapshot } from "../../../shared/push-transition";
 import {
   colors,
   focusRing,
@@ -51,6 +51,7 @@ import {
   NextScroll,
   NextText,
 } from "../../ui";
+import { PushStack } from "../../ui/push-stack";
 import { SkillCreateModal } from "./skill-create-modal";
 import { NextPluginSkillDetail, NextSkillDetail } from "./skill-detail";
 import { buildSkillMarkdown, skillSlug } from "./skill-helpers";
@@ -396,14 +397,7 @@ export function NextSkillsScene(props: {
     if (!key) return undefined;
     return allItems().find((item) => item.key === key);
   });
-  registerBackHandler({
-    priority: "detail",
-    enabled: () => isPhone() && Boolean(selected()),
-    onBack: () => {
-      selectedKey.set("");
-      return true;
-    },
-  });
+  const leavingSkill = createLeavingSnapshot(() => selected());
 
   const activeRootCaption = () => {
     const f = scopeFilter();
@@ -531,9 +525,6 @@ export function NextSkillsScene(props: {
     { value: "plugin", label: () => uiText("skillScopePlugins") },
   ];
 
-  const showList = () => !isPhone() || !selected();
-  const showDetail = () => !isPhone() || Boolean(selected());
-
   const emptyCopy = (): { title: string; hint?: string; search?: boolean } => {
     if (!available() && allItems().length === 0) {
       return {
@@ -571,603 +562,607 @@ export function NextSkillsScene(props: {
 
   const canCreate = () => Boolean(personalTarget() || projectTarget());
 
-  return (
+  const renderSkillList = () => (
     <View
-      testID="next-plugins-skills-scene"
-      style={{ ...row, ...grow, alignItems: "stretch" }}
+      style={{
+        width: isPhone() ? undefined : listWidth,
+        flex: isPhone() ? 1 : undefined,
+        flexShrink: isPhone() ? undefined : 0,
+        backgroundColor: isPhone() ? c().canvas : el().recessed,
+        borderRightWidth: isPhone() ? 0 : border.hair,
+        borderColor: el().isDark ? el().railBorder : c().border,
+        paddingHorizontal: space[12],
+        gap: space[8],
+      }}
     >
-      {/* Unified 312px Tonal Rail */}
-      <If when={showList()}>
-        <View
-          style={{
-            width: isPhone() ? undefined : listWidth,
-            flex: isPhone() ? 1 : undefined,
-            flexShrink: isPhone() ? undefined : 0,
-            backgroundColor: isPhone() ? c().canvas : el().recessed,
-            borderRightWidth: isPhone() ? 0 : border.hair,
-            borderColor: el().isDark ? el().railBorder : c().border,
-            paddingHorizontal: space[12],
-            gap: space[8],
-          }}
-        >
-          {/* Shared 44px Rail Header: Installed N | Skills M  +  New / Refresh */}
+      {/* Shared 44px Rail Header: Installed N | Skills M  +  New / Refresh */}
+      <View
+        style={{
+          ...row,
+          height: control.touch,
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: space[8],
+          flexShrink: 0,
+        }}
+      >
+        <View style={{ ...row, minWidth: 0, flexShrink: 1 }}>
+          {props.headerLeading}
+        </View>
+        <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+          <If when={canCreate()}>
+            <View
+              testID="next-skills-new-btn"
+              role="button"
+              focusable
+              accessibilityLabel={uiText("skillNew")}
+              onPress={() => createOpen.set(true)}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                width: control.sm,
+                height: control.sm,
+                borderRadius: radius.md,
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon name="plus" sm tone="muted" />
+            </View>
+          </If>
           <View
+            testID="next-skills-refresh-btn"
+            role="button"
+            focusable
+            accessibilityLabel={uiText("skillReload")}
+            onPress={refresh}
+            hoverStyle={{ backgroundColor: c().selected }}
+            focusVisibleStyle={focusRing(c())}
             style={{
-              ...row,
-              height: control.touch,
-              justifyContent: "space-between",
+              width: control.sm,
+              height: control.sm,
+              borderRadius: radius.md,
               alignItems: "center",
-              gap: space[8],
-              flexShrink: 0,
+              justifyContent: "center",
+              opacity: loading() ? opacity.disabled : 1,
+              cursor: "pointer",
             }}
           >
-            <View style={{ ...row, minWidth: 0, flexShrink: 1 }}>
-              {props.headerLeading}
-            </View>
-            <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-              <If when={canCreate()}>
+            <KubaiIcon name="refresh" sm tone="muted" />
+          </View>
+        </View>
+      </View>
+
+      {/* 28px Search Field */}
+      <View
+        style={{
+          ...row,
+          height: control.md,
+          paddingHorizontal: space[8],
+          borderRadius: radius.lg,
+          ...el().cardStyle,
+          gap: space[8],
+          flexShrink: 0,
+        }}
+      >
+        <KubaiIcon name="search" sm tone="muted" />
+        <Input
+          testID="next-skills-search"
+          accessibilityLabel={uiText("skillSearchPlaceholder")}
+          placeholder={uiText("skillSearchPlaceholder")}
+          value={query()}
+          onChange={({ value }) => query.set(value)}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            ...textStyle(type("small")),
+            fontFamily: nextSansFont,
+            color: c().ink,
+            placeholderColor: c().faint,
+          }}
+        />
+      </View>
+
+      {/* Fixed-Height 28px Scope & Target Bar (zero layout jitter) */}
+      <View
+        style={{
+          ...row,
+          height: control.md,
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: space[4],
+          flexShrink: 0,
+        }}
+      >
+        <View
+          role="tablist"
+          accessibilityLabel={uiText("skillScopeAll")}
+          style={{
+            ...row,
+            gap: space[2],
+            alignItems: "center",
+            flexShrink: 0,
+          }}
+        >
+          <Each of={scopePills} key={(p) => p.value}>
+            {(pill) => {
+              const active = () => scopeFilter() === pill().value;
+              return (
                 <View
-                  testID="next-skills-new-btn"
-                  role="button"
+                  testID={`next-skills-scope-${pill().value}`}
+                  role="tab"
                   focusable
-                  accessibilityLabel={uiText("skillNew")}
-                  onPress={() => createOpen.set(true)}
-                  hoverStyle={{ backgroundColor: c().selected }}
-                  focusVisibleStyle={focusRing(c())}
+                  accessibilityLabel={pill().label()}
+                  accessibilityState={{ selected: active() }}
+                  onPress={() => scopeFilter.set(pill().value)}
+                  hoverStyle={
+                    active() ? undefined : { backgroundColor: c().selectedSoft }
+                  }
+                  focusVisibleStyle={focusRing(c(), "inset")}
                   style={{
-                    width: control.sm,
                     height: control.sm,
+                    paddingHorizontal: space[8],
                     borderRadius: radius.md,
+                    backgroundColor: active() ? c().selected : "transparent",
                     alignItems: "center",
                     justifyContent: "center",
                     cursor: "pointer",
                   }}
                 >
-                  <KubaiIcon name="plus" sm tone="muted" />
-                </View>
-              </If>
-              <View
-                testID="next-skills-refresh-btn"
-                role="button"
-                focusable
-                accessibilityLabel={uiText("skillReload")}
-                onPress={refresh}
-                hoverStyle={{ backgroundColor: c().selected }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  width: control.sm,
-                  height: control.sm,
-                  borderRadius: radius.md,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  opacity: loading() ? opacity.disabled : 1,
-                  cursor: "pointer",
-                }}
-              >
-                <KubaiIcon name="refresh" sm tone="muted" />
-              </View>
-            </View>
-          </View>
-
-          {/* 28px Search Field */}
-          <View
-            style={{
-              ...row,
-              height: control.md,
-              paddingHorizontal: space[8],
-              borderRadius: radius.lg,
-              ...el().cardStyle,
-              gap: space[8],
-              flexShrink: 0,
-            }}
-          >
-            <KubaiIcon name="search" sm tone="muted" />
-            <Input
-              testID="next-skills-search"
-              accessibilityLabel={uiText("skillSearchPlaceholder")}
-              placeholder={uiText("skillSearchPlaceholder")}
-              value={query()}
-              onChange={({ value }) => query.set(value)}
-              style={{
-                flex: 1,
-                minWidth: 0,
-                ...textStyle(type("small")),
-                fontFamily: nextSansFont,
-                color: c().ink,
-                placeholderColor: c().faint,
-              }}
-            />
-          </View>
-
-          {/* Fixed-Height 28px Scope & Target Bar (zero layout jitter) */}
-          <View
-            style={{
-              ...row,
-              height: control.md,
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: space[4],
-              flexShrink: 0,
-            }}
-          >
-            <View
-              role="tablist"
-              accessibilityLabel={uiText("skillScopeAll")}
-              style={{
-                ...row,
-                gap: space[2],
-                alignItems: "center",
-                flexShrink: 0,
-              }}
-            >
-              <Each of={scopePills} key={(p) => p.value}>
-                {(pill) => {
-                  const active = () => scopeFilter() === pill().value;
-                  return (
-                    <View
-                      testID={`next-skills-scope-${pill().value}`}
-                      role="tab"
-                      focusable
-                      accessibilityLabel={pill().label()}
-                      accessibilityState={{ selected: active() }}
-                      onPress={() => scopeFilter.set(pill().value)}
-                      hoverStyle={
-                        active()
-                          ? undefined
-                          : { backgroundColor: c().selectedSoft }
-                      }
-                      focusVisibleStyle={focusRing(c(), "inset")}
-                      style={{
-                        height: control.sm,
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.md,
-                        backgroundColor: active()
-                          ? c().selected
-                          : "transparent",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText
-                        variant="caption"
-                        tone={active() ? "ink" : "muted"}
-                        weight={weight.medium}
-                      >
-                        {pill().label()}
-                      </NextText>
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
-          </View>
-
-          {/* Single 24px Root Path Caption + Target Popover Row */}
-          <View
-            style={{
-              ...row,
-              height: control.sm,
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: space[8],
-              paddingLeft: space[4],
-              flexShrink: 0,
-            }}
-          >
-            <If when={activeRootCaption()} else={<View style={{ flex: 1 }} />}>
-              <View
-                role="button"
-                focusable
-                accessibilityLabel={uiText("skillCopyPath")}
-                onPress={copyRootPath}
-                hoverStyle={{ opacity: opacity.muted }}
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  justifyContent: "center",
-                  cursor: "pointer",
-                  overflow: "hidden",
-                }}
-              >
-                <NextText
-                  variant="caption"
-                  tone="faint"
-                  mono
-                  lines={1}
-                  style={{ fontFamily: nextMonoFont }}
-                >
-                  {pathCopied() ? uiText("skillCopied") : activeRootCaption()}
-                </NextText>
-              </View>
-            </If>
-
-            <NextPopover
-              open={targetOpen()}
-              onOpenChange={targetOpen.set}
-              placement="bottom"
-              align="end"
-              popupStyle={{ width: targetMenuWidth, padding: space[8] }}
-              trigger={
-                <View
-                  testID="next-skills-target-btn"
-                  role="button"
-                  focusable
-                  accessibilityLabel={uiText("skillTargetLabel")}
-                  accessibilityState={{ expanded: targetOpen() }}
-                  onPress={() => targetOpen.set(!targetOpen())}
-                  hoverStyle={{ backgroundColor: c().selected }}
-                  focusVisibleStyle={focusRing(c(), "inset")}
-                  style={{
-                    ...row,
-                    height: control.sm,
-                    maxWidth: targetChipMaxWidth,
-                    minWidth: 0,
-                    paddingHorizontal: space[4],
-                    borderRadius: radius.md,
-                    alignItems: "center",
-                    gap: space[2],
-                    cursor: "pointer",
-                    flexShrink: 1,
-                    overflow: "hidden",
-                  }}
-                >
                   <NextText
                     variant="caption"
-                    tone="muted"
-                    lines={1}
-                    style={{ flexShrink: 1, minWidth: 0 }}
+                    tone={active() ? "ink" : "muted"}
+                    weight={weight.medium}
                   >
-                    {targetChipLabel()}
+                    {pill().label()}
                   </NextText>
-                  <KubaiIcon name="down" sm tone="muted" />
                 </View>
-              }
-            >
-              <View style={{ gap: space[8] }}>
-                <If when={devices().length > 0}>
-                  <View style={{ gap: space[4] }}>
-                    <NextText
-                      variant="caption"
-                      tone="faint"
-                      weight={weight.strong}
-                    >
-                      {uiText("skillDevice")}
-                    </NextText>
-                    <Each of={devices()} key={(d) => d.id}>
-                      {(dev) => {
-                        const active = () => machine()?.id === dev().id;
-                        return (
-                          <View
-                            role="menuitemradio"
-                            focusable
-                            accessibilityState={{ checked: active() }}
-                            onPress={() => {
-                              device.set(dev().id);
-                              projectId.set("");
-                              targetOpen.set(false);
-                            }}
-                            hoverStyle={{ backgroundColor: c().selectedSoft }}
-                            style={{
-                              ...row,
-                              height: control.md,
-                              paddingHorizontal: space[8],
-                              borderRadius: radius.sm,
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              backgroundColor: active()
-                                ? c().selected
-                                : "transparent",
-                              cursor: "pointer",
-                            }}
-                          >
-                            <NextText variant="small" lines={1}>
-                              {dev().kind === "primary"
-                                ? `${dev().name} · ${uiText("skillPrimaryDevice")}`
-                                : dev().name}
-                            </NextText>
-                            <If when={active()}>
-                              <KubaiIcon name="check" sm tone="ink" />
-                            </If>
-                          </View>
-                        );
-                      }}
-                    </Each>
-                  </View>
-                </If>
-                <If when={projects().length > 0}>
-                  <View
-                    style={{
-                      gap: space[4],
-                      paddingTop: space[8],
-                      borderTopWidth: border.hair,
-                      borderColor: c().border,
-                    }}
-                  >
-                    <NextText
-                      variant="caption"
-                      tone="faint"
-                      weight={weight.strong}
-                    >
-                      {uiText("project2")}
-                    </NextText>
-                    <Each of={projects()} key={(p) => p.id}>
-                      {(proj) => {
-                        const active = () => project()?.id === proj().id;
-                        return (
-                          <View
-                            role="menuitemradio"
-                            focusable
-                            accessibilityState={{ checked: active() }}
-                            onPress={() => {
-                              projectId.set(proj().id);
-                              targetOpen.set(false);
-                            }}
-                            hoverStyle={{ backgroundColor: c().selectedSoft }}
-                            style={{
-                              ...row,
-                              height: control.md,
-                              paddingHorizontal: space[8],
-                              borderRadius: radius.sm,
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              backgroundColor: active()
-                                ? c().selected
-                                : "transparent",
-                              cursor: "pointer",
-                            }}
-                          >
-                            <NextText variant="small" lines={1}>
-                              {proj().name}
-                            </NextText>
-                            <If when={active()}>
-                              <KubaiIcon name="check" sm tone="ink" />
-                            </If>
-                          </View>
-                        );
-                      }}
-                    </Each>
-                  </View>
-                </If>
-              </View>
-            </NextPopover>
-          </View>
+              );
+            }}
+          </Each>
+        </View>
+      </View>
 
-          {/* WAI-ARIA Listbox Skill Rows */}
-          <NextScroll
-            style={{ ...grow, marginHorizontal: -space[12] }}
-            scrollbar={false}
+      {/* Single 24px Root Path Caption + Target Popover Row */}
+      <View
+        style={{
+          ...row,
+          height: control.sm,
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: space[8],
+          paddingLeft: space[4],
+          flexShrink: 0,
+        }}
+      >
+        <If when={activeRootCaption()} else={<View style={{ flex: 1 }} />}>
+          <View
+            role="button"
+            focusable
+            accessibilityLabel={uiText("skillCopyPath")}
+            onPress={copyRootPath}
+            hoverStyle={{ opacity: opacity.muted }}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              justifyContent: "center",
+              cursor: "pointer",
+              overflow: "hidden",
+            }}
           >
+            <NextText
+              variant="caption"
+              tone="faint"
+              mono
+              lines={1}
+              style={{ fontFamily: nextMonoFont }}
+            >
+              {pathCopied() ? uiText("skillCopied") : activeRootCaption()}
+            </NextText>
+          </View>
+        </If>
+
+        <NextPopover
+          open={targetOpen()}
+          onOpenChange={targetOpen.set}
+          placement="bottom"
+          align="end"
+          popupStyle={{ width: targetMenuWidth, padding: space[8] }}
+          trigger={
             <View
-              role="listbox"
-              accessibilityLabel={uiText("skillsTab")}
+              testID="next-skills-target-btn"
+              role="button"
+              focusable
+              accessibilityLabel={uiText("skillTargetLabel")}
+              accessibilityState={{ expanded: targetOpen() }}
+              onPress={() => targetOpen.set(!targetOpen())}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c(), "inset")}
               style={{
-                gap: space[4],
-                paddingHorizontal: space[12],
-                paddingTop: space[2],
-                paddingBottom: space[12],
+                ...row,
+                height: control.sm,
+                maxWidth: targetChipMaxWidth,
+                minWidth: 0,
+                paddingHorizontal: space[4],
+                borderRadius: radius.md,
+                alignItems: "center",
+                gap: space[2],
+                cursor: "pointer",
+                flexShrink: 1,
+                overflow: "hidden",
               }}
             >
-              <If
-                when={visible().length > 0}
-                else={
-                  <NextEmptyState
-                    testID="next-skills-list-state"
-                    size="page"
-                    status={
-                      loading()
-                        ? "loading"
-                        : failure() !== undefined
-                          ? "error"
-                          : "empty"
-                    }
-                    loading={
-                      <NextListSkeleton
-                        label={uiText("loadingSkills")}
-                        compact
-                        rows={5}
-                      />
-                    }
-                    error={{
-                      title: uiText("unableToLoadSkills"),
-                      description: problemText(failure()),
-                      retry: refresh,
-                    }}
-                    empty={{
-                      icon: "file",
-                      title: emptyCopy().title,
-                      description: emptyCopy().hint,
-                      actions: emptyCopy().search
-                        ? [
-                            {
-                              label: uiText("clearSearch"),
-                              onPress: () => query.set(""),
-                            },
-                          ]
-                        : undefined,
-                    }}
-                    announce={emptyCopy().search}
-                  />
-                }
+              <NextText
+                variant="caption"
+                tone="muted"
+                lines={1}
+                style={{ flexShrink: 1, minWidth: 0 }}
               >
-                <Each of={visible()} key={(item) => item.key}>
-                  {(item) => {
-                    const active = () => selectedKey() === item().key;
-                    const focusable = () => activeFocusKey() === item().key;
-                    const hasDiag = () => {
-                      const entry = item();
-                      return (
-                        entry.kind === "fs" &&
-                        entry.summary.diagnostics.length > 0
-                      );
-                    };
-                    const originText = () => {
-                      const entry = item();
-                      return entry.kind === "plugin"
-                        ? `Plugin · ${entry.pluginName}`
-                        : entry.scope === "project"
-                          ? uiText("project2")
-                          : uiText("personal");
-                    };
-                    const rowTestId = () => {
-                      const entry = item();
-                      return entry.kind === "fs"
-                        ? `next-skills-item:${entry.summary.path}`
-                        : `next-skills-plugin-item:${entry.pluginName}:${entry.name}`;
-                    };
+                {targetChipLabel()}
+              </NextText>
+              <KubaiIcon name="down" sm tone="muted" />
+            </View>
+          }
+        >
+          <View style={{ gap: space[8] }}>
+            <If when={devices().length > 0}>
+              <View style={{ gap: space[4] }}>
+                <NextText variant="caption" tone="faint" weight={weight.strong}>
+                  {uiText("skillDevice")}
+                </NextText>
+                <Each of={devices()} key={(d) => d.id}>
+                  {(dev) => {
+                    const active = () => machine()?.id === dev().id;
                     return (
                       <View
-                        ref={(elRef) => {
-                          const k = item().key;
-                          if (elRef) rowRefs.set(k, elRef);
-                          else rowRefs.delete(k);
-                        }}
-                        testID={rowTestId()}
-                        role="option"
-                        focusable={focusable()}
-                        accessibilityLabel={item().name}
-                        accessibilityState={{ selected: active() }}
+                        role="menuitemradio"
+                        focusable
+                        accessibilityState={{ checked: active() }}
                         onPress={() => {
-                          focusedKey.set(item().key);
-                          selectedKey.set(item().key);
+                          device.set(dev().id);
+                          projectId.set("");
+                          targetOpen.set(false);
                         }}
-                        onKeyDown={(ev) => handleOptionKeyDown(item(), ev)}
-                        hoverStyle={
-                          active()
-                            ? undefined
-                            : { backgroundColor: c().selectedSoft }
-                        }
-                        focusVisibleStyle={focusRing(c(), "inset")}
+                        hoverStyle={{ backgroundColor: c().selectedSoft }}
                         style={{
-                          paddingVertical: space[8],
-                          paddingHorizontal: space[12],
-                          borderRadius: radius.lg,
-                          ...(active() ? el().cardStyle : el().cardGhostStyle),
-                          gap: space[4],
+                          ...row,
+                          height: control.md,
+                          paddingHorizontal: space[8],
+                          borderRadius: radius.sm,
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          backgroundColor: active()
+                            ? c().selected
+                            : "transparent",
                           cursor: "pointer",
                         }}
                       >
-                        <View
-                          style={{
-                            ...row,
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: space[8],
-                          }}
-                        >
-                          <View
-                            style={{
-                              ...row,
-                              alignItems: "center",
-                              gap: space[4],
-                              minWidth: 0,
-                              flex: 1,
-                            }}
-                          >
-                            <NextText
-                              variant="small"
-                              weight={weight.strong}
-                              lines={1}
-                            >
-                              {item().name}
-                            </NextText>
-                            <If when={hasDiag()}>
-                              <View
-                                style={{
-                                  width: dotSize,
-                                  height: dotSize,
-                                  borderRadius: radius.sm,
-                                  backgroundColor: c().warning,
-                                  flexShrink: 0,
-                                }}
-                              />
-                            </If>
-                          </View>
-                          <NextText variant="caption" tone="faint" lines={1}>
-                            {item().shadowedBy
-                              ? uiText("skillReplacedBy", {
-                                  scope: item().shadowedBy!,
-                                })
-                              : originText()}
-                          </NextText>
-                        </View>
-                        <NextText
-                          variant="caption"
-                          tone={item().description ? "muted" : "faint"}
-                          lines={2}
-                        >
-                          {item().description ||
-                            uiText("skillMissingDescription")}
+                        <NextText variant="small" lines={1}>
+                          {dev().kind === "primary"
+                            ? `${dev().name} · ${uiText("skillPrimaryDevice")}`
+                            : dev().name}
                         </NextText>
+                        <If when={active()}>
+                          <KubaiIcon name="check" sm tone="ink" />
+                        </If>
                       </View>
                     );
                   }}
                 </Each>
-              </If>
-            </View>
-          </NextScroll>
-        </View>
-      </If>
-
-      {/* Right Full-Bleed Canvas Detail Pane */}
-      <If when={showDetail()}>
-        <View style={{ ...grow, minWidth: 0, backgroundColor: c().canvas }}>
-          <Each of={selected() ? [selected()!] : []} key={(item) => item.key}>
-            {(item) => {
-              const val = item();
-              if (val.kind === "plugin") {
-                return (
-                  <NextPluginSkillDetail
-                    name={val.name}
-                    description={val.description}
-                    pluginName={val.pluginName}
-                    pluginEnabled={val.pluginEnabled}
-                    shadowedBy={val.shadowedBy}
-                    canCopyToPersonal={Boolean(personalTarget())}
-                    onCopyToPersonal={(name, desc) =>
-                      copyToPersonal(name, desc, false)
-                    }
-                    onOpenPlugin={props.onOpenPlugin}
-                    onClose={() => selectedKey.set("")}
-                  />
-                );
-              }
-              return (
-                <NextSkillDetail
-                  skill={val.summary}
-                  call={filesAt(val.target)}
-                  location={machineLabel()}
-                  scope={val.scopeLabel}
-                  rootPath={val.root}
-                  shadowedBy={val.shadowedBy}
-                  canCopyToPersonal={
-                    Boolean(personalTarget()) &&
-                    (!val.summary.writable || val.scope === "project")
-                  }
-                  onCopyToPersonal={(name, text) =>
-                    copyToPersonal(name, text, true)
-                  }
-                  onSaved={refresh}
-                  onDeleted={() => {
-                    selectedKey.set("");
-                    refresh();
+              </View>
+            </If>
+            <If when={projects().length > 0}>
+              <View
+                style={{
+                  gap: space[4],
+                  paddingTop: space[8],
+                  borderTopWidth: border.hair,
+                  borderColor: c().border,
+                }}
+              >
+                <NextText variant="caption" tone="faint" weight={weight.strong}>
+                  {uiText("project2")}
+                </NextText>
+                <Each of={projects()} key={(p) => p.id}>
+                  {(proj) => {
+                    const active = () => project()?.id === proj().id;
+                    return (
+                      <View
+                        role="menuitemradio"
+                        focusable
+                        accessibilityState={{ checked: active() }}
+                        onPress={() => {
+                          projectId.set(proj().id);
+                          targetOpen.set(false);
+                        }}
+                        hoverStyle={{ backgroundColor: c().selectedSoft }}
+                        style={{
+                          ...row,
+                          height: control.md,
+                          paddingHorizontal: space[8],
+                          borderRadius: radius.sm,
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          backgroundColor: active()
+                            ? c().selected
+                            : "transparent",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <NextText variant="small" lines={1}>
+                          {proj().name}
+                        </NextText>
+                        <If when={active()}>
+                          <KubaiIcon name="check" sm tone="ink" />
+                        </If>
+                      </View>
+                    );
                   }}
+                </Each>
+              </View>
+            </If>
+          </View>
+        </NextPopover>
+      </View>
+
+      {/* WAI-ARIA Listbox Skill Rows */}
+      <NextScroll
+        style={{ ...grow, marginHorizontal: -space[12] }}
+        scrollbar={false}
+      >
+        <View
+          role="listbox"
+          accessibilityLabel={uiText("skillsTab")}
+          style={{
+            gap: space[4],
+            paddingHorizontal: space[12],
+            paddingTop: space[2],
+            paddingBottom: space[12],
+          }}
+        >
+          <If
+            when={visible().length > 0}
+            else={
+              <NextEmptyState
+                testID="next-skills-list-state"
+                size="page"
+                status={
+                  loading()
+                    ? "loading"
+                    : failure() !== undefined
+                      ? "error"
+                      : "empty"
+                }
+                loading={
+                  <NextListSkeleton
+                    label={uiText("loadingSkills")}
+                    compact
+                    rows={5}
+                  />
+                }
+                error={{
+                  title: uiText("unableToLoadSkills"),
+                  description: problemText(failure()),
+                  retry: refresh,
+                }}
+                empty={{
+                  icon: "file",
+                  title: emptyCopy().title,
+                  description: emptyCopy().hint,
+                  actions: emptyCopy().search
+                    ? [
+                        {
+                          label: uiText("clearSearch"),
+                          onPress: () => query.set(""),
+                        },
+                      ]
+                    : undefined,
+                }}
+                announce={emptyCopy().search}
+              />
+            }
+          >
+            <Each of={visible()} key={(item) => item.key}>
+              {(item) => {
+                const active = () => selectedKey() === item().key;
+                const focusable = () => activeFocusKey() === item().key;
+                const hasDiag = () => {
+                  const entry = item();
+                  return (
+                    entry.kind === "fs" && entry.summary.diagnostics.length > 0
+                  );
+                };
+                const originText = () => {
+                  const entry = item();
+                  return entry.kind === "plugin"
+                    ? `Plugin · ${entry.pluginName}`
+                    : entry.scope === "project"
+                      ? uiText("project2")
+                      : uiText("personal");
+                };
+                const rowTestId = () => {
+                  const entry = item();
+                  return entry.kind === "fs"
+                    ? `next-skills-item:${entry.summary.path}`
+                    : `next-skills-plugin-item:${entry.pluginName}:${entry.name}`;
+                };
+                return (
+                  <View
+                    ref={(elRef) => {
+                      const k = item().key;
+                      if (elRef) rowRefs.set(k, elRef);
+                      else rowRefs.delete(k);
+                    }}
+                    testID={rowTestId()}
+                    role="option"
+                    focusable={focusable()}
+                    accessibilityLabel={item().name}
+                    accessibilityState={{ selected: active() }}
+                    onPress={() => {
+                      focusedKey.set(item().key);
+                      selectedKey.set(item().key);
+                    }}
+                    onKeyDown={(ev) => handleOptionKeyDown(item(), ev)}
+                    hoverStyle={
+                      active()
+                        ? undefined
+                        : { backgroundColor: c().selectedSoft }
+                    }
+                    focusVisibleStyle={focusRing(c(), "inset")}
+                    style={{
+                      paddingVertical: space[8],
+                      paddingHorizontal: space[12],
+                      borderRadius: radius.lg,
+                      ...(active() ? el().cardStyle : el().cardGhostStyle),
+                      gap: space[4],
+                      cursor: "pointer",
+                    }}
+                  >
+                    <View
+                      style={{
+                        ...row,
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: space[8],
+                      }}
+                    >
+                      <View
+                        style={{
+                          ...row,
+                          alignItems: "center",
+                          gap: space[4],
+                          minWidth: 0,
+                          flex: 1,
+                        }}
+                      >
+                        <NextText
+                          variant="small"
+                          weight={weight.strong}
+                          lines={1}
+                        >
+                          {item().name}
+                        </NextText>
+                        <If when={hasDiag()}>
+                          <View
+                            style={{
+                              width: dotSize,
+                              height: dotSize,
+                              borderRadius: radius.sm,
+                              backgroundColor: c().warning,
+                              flexShrink: 0,
+                            }}
+                          />
+                        </If>
+                      </View>
+                      <NextText variant="caption" tone="faint" lines={1}>
+                        {item().shadowedBy
+                          ? uiText("skillReplacedBy", {
+                              scope: item().shadowedBy!,
+                            })
+                          : originText()}
+                      </NextText>
+                    </View>
+                    <NextText
+                      variant="caption"
+                      tone={item().description ? "muted" : "faint"}
+                      lines={2}
+                    >
+                      {item().description || uiText("skillMissingDescription")}
+                    </NextText>
+                  </View>
+                );
+              }}
+            </Each>
+          </If>
+        </View>
+      </NextScroll>
+    </View>
+  );
+
+  const renderSkillDetail = (phoneMode: boolean) => {
+    const activeItem = () => (phoneMode ? leavingSkill() : selected());
+    return (
+      <View style={{ ...grow, minWidth: 0, backgroundColor: c().canvas }}>
+        <Each of={activeItem() ? [activeItem()!] : []} key={(item) => item.key}>
+          {(item) => {
+            const val = item();
+            if (val.kind === "plugin") {
+              return (
+                <NextPluginSkillDetail
+                  name={val.name}
+                  description={val.description}
+                  pluginName={val.pluginName}
+                  pluginEnabled={val.pluginEnabled}
+                  shadowedBy={val.shadowedBy}
+                  canCopyToPersonal={Boolean(personalTarget())}
+                  onCopyToPersonal={(name, desc) =>
+                    copyToPersonal(name, desc, false)
+                  }
+                  onOpenPlugin={props.onOpenPlugin}
                   onClose={() => selectedKey.set("")}
                 />
               );
-            }}
-          </Each>
-          <If when={!selected()}>
-            <NextEmptyState
-              testID="next-skills-detail-empty"
-              size="page"
-              status="empty"
-              loading={null}
-              error={null}
-              empty={{ icon: "file", title: uiText("skillSelect") }}
-            />
-          </If>
-        </View>
+            }
+            return (
+              <NextSkillDetail
+                skill={val.summary}
+                call={filesAt(val.target)}
+                location={machineLabel()}
+                scope={val.scopeLabel}
+                rootPath={val.root}
+                shadowedBy={val.shadowedBy}
+                canCopyToPersonal={
+                  Boolean(personalTarget()) &&
+                  (!val.summary.writable || val.scope === "project")
+                }
+                onCopyToPersonal={(name, text) =>
+                  copyToPersonal(name, text, true)
+                }
+                onSaved={refresh}
+                onDeleted={() => {
+                  selectedKey.set("");
+                  refresh();
+                }}
+                onClose={() => selectedKey.set("")}
+              />
+            );
+          }}
+        </Each>
+        <If when={!activeItem()}>
+          <NextEmptyState
+            testID="next-skills-detail-empty"
+            size="page"
+            status="empty"
+            loading={null}
+            error={null}
+            empty={{ icon: "file", title: uiText("skillSelect") }}
+          />
+        </If>
+      </View>
+    );
+  };
+
+  return (
+    <View
+      testID="next-plugins-skills-scene"
+      style={{ ...row, ...grow, alignItems: "stretch" }}
+    >
+      <If when={isPhone()}>
+        <PushStack
+          testID="next-plugins-skills-phone-stack"
+          open={Boolean(selected())}
+          animated
+          onBack={() => selectedKey.set("")}
+          backPriority="detail"
+          base={renderSkillList}
+          pushed={() => renderSkillDetail(true)}
+        />
+      </If>
+
+      <If when={!isPhone()}>
+        {renderSkillList()}
+        {renderSkillDetail(false)}
       </If>
 
       {/* + New skill Modal */}

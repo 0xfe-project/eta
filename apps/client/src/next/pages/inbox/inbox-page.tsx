@@ -12,7 +12,6 @@ import { computed, effect, keymap, signal, View, windowSize } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
-import { registerBackHandler } from "../../../shared/back-handler";
 import {
   buildInboxItems,
   countInboxGroups,
@@ -23,6 +22,7 @@ import {
 } from "../../../shared/inbox-items";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import { canHover } from "../../../shared/pointer";
+import { createLeavingSnapshot } from "../../../shared/push-transition";
 import { pendingTaskRunConfirm } from "../../../shared/task-run-confirm";
 import {
   colors,
@@ -51,6 +51,7 @@ import {
   SegControl,
   WinkfoldAvatar,
 } from "../../ui";
+import { PushStack } from "../../ui/push-stack";
 import { NextTaskRunConfirm } from "../tasks/task-run-confirm";
 import {
   inboxItemSubtitle,
@@ -457,14 +458,288 @@ export function NextInboxPage(props: {
   const phoneDetailOpen = signal(Boolean(props.initialFocus));
   const showPhonePreview = () =>
     isPhone() && phoneDetailOpen() && Boolean(current());
-  registerBackHandler({
-    priority: "detail",
-    enabled: showPhonePreview,
-    onBack: () => {
-      phoneDetailOpen.set(false);
-      return true;
-    },
-  });
+  const leavingPreviewItem = createLeavingSnapshot(() => current());
+
+  const renderListColumn = () => (
+    <View
+      testID="next-inbox-list"
+      style={{
+        width: isPhone() ? undefined : listColumnWidth,
+        flex: isPhone() ? 1 : undefined,
+        flexShrink: isPhone() ? undefined : 0,
+        backgroundColor: isPhone() ? c().canvas : nextElevation(c()).recessed,
+        borderLeftWidth: isPhone() ? 0 : border.hair,
+        borderRightWidth: isPhone() ? 0 : border.hair,
+        borderColor: nextElevation(c()).isDark
+          ? nextElevation(c()).railBorder
+          : c().border,
+        paddingHorizontal: listPadding,
+        paddingBottom: listPadding,
+        gap: space[8],
+      }}
+    >
+      <View style={{ gap: space[4], flexShrink: 0 }}>
+        <View
+          style={{
+            ...row,
+            justifyContent: "space-between",
+            gap: space[8],
+            height: control.touch,
+            paddingHorizontal: space[4],
+          }}
+        >
+          <View style={{ ...row, gap: space[8] }}>
+            <NextText variant="body" weight={weight.bold}>
+              {text("pending")}
+            </NextText>
+            <If when={allItems().length > 0}>
+              <View
+                testID="next-inbox-total-count"
+                style={{
+                  paddingVertical: space[1],
+                  paddingHorizontal: space[4],
+                  borderRadius: radius.sm,
+                  backgroundColor: c().selected,
+                }}
+              >
+                <NextText
+                  variant="caption"
+                  tone="mutedInk"
+                  weight={weight.strong}
+                  mono
+                  tabular
+                >
+                  {String(allItems().length)}
+                </NextText>
+              </View>
+            </If>
+          </View>
+
+          <If when={unseenRoutines().length > 0}>
+            <View
+              testID="next-inbox-mark-routines-read"
+              role="button"
+              focusable
+              accessibilityLabel={text("nextInboxMarkRoutinesRead")}
+              accessibilityState={{
+                disabled: markingRoutinesRead(),
+                busy: markingRoutinesRead(),
+              }}
+              onPress={() => void markAllRoutinesRead()}
+              hoverStyle={{ backgroundColor: c().selectedSoft }}
+              focusVisibleStyle={focusRing(c(), "inset")}
+              style={{
+                ...row,
+                justifyContent: "center",
+                width: control.sm,
+                height: control.sm,
+                borderRadius: radius.md,
+                opacity: markingRoutinesRead() ? opacity.disabled : 1,
+                cursor: markingRoutinesRead() ? "default" : "pointer",
+              }}
+            >
+              <KubaiIcon name="check" sm tone="mutedInk" />
+            </View>
+          </If>
+        </View>
+
+        <SegControl<InboxFilterGroup>
+          testID="next-inbox-filter"
+          value={filter()}
+          options={[
+            {
+              value: "all",
+              label: text("nextAll"),
+              meta: counts().all > 0 ? counts().all : undefined,
+            },
+            {
+              value: "question",
+              label: text("nextInboxQuestionTab"),
+              meta: counts().question > 0 ? counts().question : undefined,
+            },
+            {
+              value: "task",
+              label: text("nextInboxTaskTab"),
+              meta: counts().task > 0 ? counts().task : undefined,
+            },
+            {
+              value: "other",
+              label: text("nextInboxOtherTab"),
+              meta: counts().other > 0 ? counts().other : undefined,
+            },
+          ]}
+          onChange={(next) => {
+            filter.set(next);
+            selectedId.set("");
+          }}
+          style={{ alignSelf: "stretch" }}
+        />
+      </View>
+
+      <NextScroll
+        style={{ ...grow, marginHorizontal: -listPadding }}
+        scrollbar={false}
+      >
+        <View
+          role="listbox"
+          accessibilityLabel={text("pending")}
+          style={{
+            gap: space[4],
+            paddingHorizontal: listPadding,
+            paddingTop: space[2],
+            paddingBottom: space[8],
+          }}
+        >
+          <If
+            when={filtered().length > 0}
+            else={
+              <NextEmptyState
+                testID="next-inbox-list-empty"
+                size="card"
+                load={load}
+                status={allItems().length > 0 ? "empty" : load.shown()}
+                loading={
+                  <NextListSkeleton
+                    label={uiText("loadingPending")}
+                    compact
+                    rows={4}
+                  />
+                }
+                empty={{
+                  title:
+                    allItems().length > 0
+                      ? uiText("pendingNoneOfKind")
+                      : text("nextInboxAllDone"),
+                  actions:
+                    allItems().length > 0 && filter() !== "all"
+                      ? [
+                          {
+                            label: text("nextAll"),
+                            testID: "next-inbox-reset-filter",
+                            onPress: () => {
+                              filter.set("all");
+                              selectedId.set("");
+                            },
+                          },
+                        ]
+                      : undefined,
+                }}
+              />
+            }
+          >
+            <Each of={filtered()} key={(it) => it.id}>
+              {(it) => (
+                <InboxListRow
+                  item={it()}
+                  active={current()?.id === it().id}
+                  keyboardFocused={keyboardFocused()}
+                  subtitle={rowSubtitle(it())}
+                  onSelect={() => {
+                    keyboardFocused.set(false);
+                    selectedId.set(it().id);
+                    if (isPhone()) phoneDetailOpen.set(true);
+                  }}
+                  onOpenTarget={() => openTarget(it())}
+                />
+              )}
+            </Each>
+          </If>
+        </View>
+      </NextScroll>
+    </View>
+  );
+
+  const renderPreviewPane = (phoneMode: boolean) => (
+    <View style={{ ...grow, backgroundColor: c().canvas, minHeight: 0 }}>
+      <If when={phoneMode}>
+        <View
+          testID="next-inbox-phone-back-bar"
+          style={{
+            ...row,
+            height: control.touch,
+            paddingHorizontal: space[8],
+            backgroundColor: c().canvas,
+            borderBottomWidth: border.hair,
+            borderColor: nextElevation(c()).railBorder,
+            flexShrink: 0,
+          }}
+        >
+          <View
+            role="button"
+            focusable
+            accessibilityLabel={text("back")}
+            onPress={() => phoneDetailOpen.set(false)}
+            hoverStyle={{ backgroundColor: c().selectedSoft }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              ...row,
+              height: control.touch,
+              paddingHorizontal: space[8],
+              gap: space[4],
+              borderRadius: radius.md,
+              cursor: "pointer",
+            }}
+          >
+            <KubaiIcon name="back" sm />
+            <NextText variant="small" weight={weight.medium}>
+              {text("pending")}
+            </NextText>
+          </View>
+        </View>
+      </If>
+      <If
+        when={phoneMode ? leavingPreviewItem() : current()}
+        else={
+          <View
+            testID="next-inbox-empty"
+            style={{
+              ...grow,
+              backgroundColor: c().canvas,
+            }}
+          >
+            <NextEmptyState
+              testID="next-inbox-empty-state"
+              size="page"
+              load={load}
+              status={allItems().length > 0 ? "empty" : load.shown()}
+              loading={<NextDetailSkeleton label={uiText("loadingPending")} />}
+              error={{
+                title: uiText("pendingDidNotLoad"),
+                description: load.why(),
+                retry: () => load.retry(),
+                retrying: load.retrying(),
+              }}
+              empty={{
+                icon: "bell",
+                title:
+                  allItems().length > 0
+                    ? uiText("pendingNoneOfKind")
+                    : uiText("pendingAllDone"),
+                description:
+                  allItems().length === 0
+                    ? uiText("pendingAllDoneDescription")
+                    : undefined,
+              }}
+            />
+          </View>
+        }
+      >
+        {(item) => (
+          <NextInboxPreview
+            item={item()}
+            index={currentIndex()}
+            total={filtered().length}
+            onPrev={() => moveSelection(-1)}
+            onNext={() => moveSelection(1)}
+            onOpenTarget={openTarget}
+            onOpenTaskPage={props.onOpenTaskPage}
+            onOpenRoutines={props.onOpenRoutines}
+            onModalOpenChange={(open) => previewModalOpen.set(open)}
+          />
+        )}
+      </If>
+    </View>
+  );
 
   return (
     <View
@@ -477,291 +752,21 @@ export function NextInboxPage(props: {
         overflow: "hidden",
       }}
     >
-      {/* Left tonal list column (full-width push root on phone) */}
-      <If when={!showPhonePreview()}>
-        <View
-          testID="next-inbox-list"
-          style={{
-            width: isPhone() ? undefined : listColumnWidth,
-            flex: isPhone() ? 1 : undefined,
-            flexShrink: isPhone() ? undefined : 0,
-            backgroundColor: isPhone()
-              ? c().canvas
-              : nextElevation(c()).recessed,
-            borderLeftWidth: isPhone() ? 0 : border.hair,
-            borderRightWidth: isPhone() ? 0 : border.hair,
-            borderColor: nextElevation(c()).isDark
-              ? nextElevation(c()).railBorder
-              : c().border,
-            paddingHorizontal: listPadding,
-            paddingBottom: listPadding,
-            gap: space[8],
-          }}
-        >
-          <View style={{ gap: space[4], flexShrink: 0 }}>
-            <View
-              style={{
-                ...row,
-                justifyContent: "space-between",
-                gap: space[8],
-                height: control.touch,
-                paddingHorizontal: space[4],
-              }}
-            >
-              <View style={{ ...row, gap: space[8] }}>
-                <NextText variant="body" weight={weight.bold}>
-                  {text("pending")}
-                </NextText>
-                <If when={allItems().length > 0}>
-                  <View
-                    testID="next-inbox-total-count"
-                    style={{
-                      paddingVertical: space[1],
-                      paddingHorizontal: space[4],
-                      borderRadius: radius.sm,
-                      backgroundColor: c().selected,
-                    }}
-                  >
-                    <NextText
-                      variant="caption"
-                      tone="mutedInk"
-                      weight={weight.strong}
-                      mono
-                      tabular
-                    >
-                      {String(allItems().length)}
-                    </NextText>
-                  </View>
-                </If>
-              </View>
-
-              <If when={unseenRoutines().length > 0}>
-                <View
-                  testID="next-inbox-mark-routines-read"
-                  role="button"
-                  focusable
-                  accessibilityLabel={text("nextInboxMarkRoutinesRead")}
-                  accessibilityState={{
-                    disabled: markingRoutinesRead(),
-                    busy: markingRoutinesRead(),
-                  }}
-                  onPress={() => void markAllRoutinesRead()}
-                  hoverStyle={{ backgroundColor: c().selectedSoft }}
-                  focusVisibleStyle={focusRing(c(), "inset")}
-                  style={{
-                    ...row,
-                    justifyContent: "center",
-                    width: control.sm,
-                    height: control.sm,
-                    borderRadius: radius.md,
-                    opacity: markingRoutinesRead() ? opacity.disabled : 1,
-                    cursor: markingRoutinesRead() ? "default" : "pointer",
-                  }}
-                >
-                  <KubaiIcon name="check" sm tone="mutedInk" />
-                </View>
-              </If>
-            </View>
-
-            <SegControl<InboxFilterGroup>
-              testID="next-inbox-filter"
-              value={filter()}
-              options={[
-                {
-                  value: "all",
-                  label: text("nextAll"),
-                  meta: counts().all > 0 ? counts().all : undefined,
-                },
-                {
-                  value: "question",
-                  label: text("nextInboxQuestionTab"),
-                  meta: counts().question > 0 ? counts().question : undefined,
-                },
-                {
-                  value: "task",
-                  label: text("nextInboxTaskTab"),
-                  meta: counts().task > 0 ? counts().task : undefined,
-                },
-                {
-                  value: "other",
-                  label: text("nextInboxOtherTab"),
-                  meta: counts().other > 0 ? counts().other : undefined,
-                },
-              ]}
-              onChange={(next) => {
-                filter.set(next);
-                selectedId.set("");
-              }}
-              style={{ alignSelf: "stretch" }}
-            />
-          </View>
-
-          <NextScroll
-            style={{ ...grow, marginHorizontal: -listPadding }}
-            scrollbar={false}
-          >
-            <View
-              role="listbox"
-              accessibilityLabel={text("pending")}
-              style={{
-                gap: space[4],
-                paddingHorizontal: listPadding,
-                paddingTop: space[2],
-                paddingBottom: space[8],
-              }}
-            >
-              <If
-                when={filtered().length > 0}
-                else={
-                  <NextEmptyState
-                    testID="next-inbox-list-empty"
-                    size="card"
-                    load={load}
-                    status={allItems().length > 0 ? "empty" : load.shown()}
-                    loading={
-                      <NextListSkeleton
-                        label={uiText("loadingPending")}
-                        compact
-                        rows={4}
-                      />
-                    }
-                    empty={{
-                      title:
-                        allItems().length > 0
-                          ? uiText("pendingNoneOfKind")
-                          : text("nextInboxAllDone"),
-                      actions:
-                        allItems().length > 0 && filter() !== "all"
-                          ? [
-                              {
-                                label: text("nextAll"),
-                                testID: "next-inbox-reset-filter",
-                                onPress: () => {
-                                  filter.set("all");
-                                  selectedId.set("");
-                                },
-                              },
-                            ]
-                          : undefined,
-                    }}
-                  />
-                }
-              >
-                <Each of={filtered()} key={(it) => it.id}>
-                  {(it) => (
-                    <InboxListRow
-                      item={it()}
-                      active={current()?.id === it().id}
-                      keyboardFocused={keyboardFocused()}
-                      subtitle={rowSubtitle(it())}
-                      onSelect={() => {
-                        keyboardFocused.set(false);
-                        selectedId.set(it().id);
-                        if (isPhone()) phoneDetailOpen.set(true);
-                      }}
-                      onOpenTarget={() => openTarget(it())}
-                    />
-                  )}
-                </Each>
-              </If>
-            </View>
-          </NextScroll>
-        </View>
+      <If when={isPhone()}>
+        <PushStack
+          testID="next-inbox-phone-stack"
+          open={showPhonePreview()}
+          animated
+          onBack={() => phoneDetailOpen.set(false)}
+          backPriority="detail"
+          base={renderListColumn}
+          pushed={() => renderPreviewPane(true)}
+        />
       </If>
 
-      {/* Right Preview Pane (pushed full-width on phone) */}
-      <If when={!isPhone() || showPhonePreview()}>
-        <View style={{ ...grow, backgroundColor: c().canvas, minHeight: 0 }}>
-          <If when={showPhonePreview()}>
-            <View
-              testID="next-inbox-phone-back-bar"
-              style={{
-                ...row,
-                height: control.touch,
-                paddingHorizontal: space[8],
-                backgroundColor: c().canvas,
-                borderBottomWidth: border.hair,
-                borderColor: nextElevation(c()).railBorder,
-                flexShrink: 0,
-              }}
-            >
-              <View
-                role="button"
-                focusable
-                accessibilityLabel={text("back")}
-                onPress={() => phoneDetailOpen.set(false)}
-                hoverStyle={{ backgroundColor: c().selectedSoft }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  height: control.touch,
-                  paddingHorizontal: space[8],
-                  gap: space[4],
-                  borderRadius: radius.md,
-                  cursor: "pointer",
-                }}
-              >
-                <KubaiIcon name="back" sm />
-                <NextText variant="small" weight={weight.medium}>
-                  {text("pending")}
-                </NextText>
-              </View>
-            </View>
-          </If>
-          <If
-            when={current()}
-            else={
-              <View
-                testID="next-inbox-empty"
-                style={{
-                  ...grow,
-                  backgroundColor: c().canvas,
-                }}
-              >
-                <NextEmptyState
-                  testID="next-inbox-empty-state"
-                  size="page"
-                  load={load}
-                  status={allItems().length > 0 ? "empty" : load.shown()}
-                  loading={
-                    <NextDetailSkeleton label={uiText("loadingPending")} />
-                  }
-                  error={{
-                    title: uiText("pendingDidNotLoad"),
-                    description: load.why(),
-                    retry: () => load.retry(),
-                    retrying: load.retrying(),
-                  }}
-                  empty={{
-                    icon: "bell",
-                    title:
-                      allItems().length > 0
-                        ? uiText("pendingNoneOfKind")
-                        : uiText("pendingAllDone"),
-                    description:
-                      allItems().length === 0
-                        ? uiText("pendingAllDoneDescription")
-                        : undefined,
-                  }}
-                />
-              </View>
-            }
-          >
-            {(item) => (
-              <NextInboxPreview
-                item={item()}
-                index={currentIndex()}
-                total={filtered().length}
-                onPrev={() => moveSelection(-1)}
-                onNext={() => moveSelection(1)}
-                onOpenTarget={openTarget}
-                onOpenTaskPage={props.onOpenTaskPage}
-                onOpenRoutines={props.onOpenRoutines}
-                onModalOpenChange={(open) => previewModalOpen.set(open)}
-              />
-            )}
-          </If>
-        </View>
+      <If when={!isPhone()}>
+        {renderListColumn()}
+        {renderPreviewPane(false)}
       </If>
 
       {/* Shared confirmation dialog for Quick Mark Done / Quick Rerun */}
