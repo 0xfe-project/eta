@@ -21,6 +21,8 @@ export function Label(props: {
   weight?: number;
   /** Use the client's monospace font stack (codes, shortcuts, paths). */
   mono?: boolean;
+  /** Align digits to fixed tabular width so live counters/timers never jitter. */
+  tabular?: boolean;
   /** Letter spacing, in em of the role's size: `caps` with uppercase, `tight` for display text. */
   tracking?: keyof typeof tracking;
   lines?: number;
@@ -42,6 +44,7 @@ export function Label(props: {
         fontWeight: props.weight ?? weight.regular,
         color: color()[props.tone ?? "ink"],
         numberOfLines: props.lines,
+        ...(props.tabular ? { fontVariant: ["tabular-nums"] } : {}),
         ...(props.tracking
           ? { letterSpacing: tracking[props.tracking] * face().size }
           : {}),

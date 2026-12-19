@@ -370,7 +370,7 @@ export function BoardCard(props: {
                   variant="small"
                   lines={1}
                   tone={tablet() ? "mutedInk" : "ink"}
-                  style={{ flex: 1 }}
+                  style={{ flex: 1, minWidth: 0 }}
                 >
                   {uiText("waitsFor", { title: dependency().title })}
                 </Label>
@@ -405,10 +405,20 @@ export function BoardCard(props: {
                 justifyContent: "space-between",
               }}
             >
-              <Label variant="small" tone="faint" lines={1}>
+              <Label
+                variant="small"
+                tone="faint"
+                lines={1}
+                style={{ flexShrink: 1, minWidth: 0 }}
+              >
                 {ownerLine(props.task, host.agent)}
               </Label>
-              <Label variant="small" tone="faint" lines={1}>
+              <Label
+                variant="small"
+                tone="faint"
+                lines={1}
+                style={{ flexShrink: 0 }}
+              >
                 {footer()}
               </Label>
             </View>

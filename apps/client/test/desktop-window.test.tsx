@@ -137,6 +137,9 @@ test("Linux keeps the window controls above reconnect and the narrow chat list",
   await app.waitFor("id:next-reconnecting-banner");
   expect(app.count("id:window-close")).toBe(1);
   expect(app.layout("id:window-close")?.y).toBe(y);
+  const closeBox = app.layout("id:window-close")!;
+  const bannerBox = app.layout("id:next-reconnecting-banner")!;
+  expect(bannerBox.y).toBeGreaterThanOrEqual(closeBox.y + closeBox.height);
 });
 
 test("Collapsed desktop actions support search and opening and cancelling a group", async () => {

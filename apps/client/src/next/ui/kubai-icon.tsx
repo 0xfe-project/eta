@@ -93,7 +93,7 @@ import zapLineIcon from "kubai-icons/line/icons/zap";
 import zoomInLineIcon from "kubai-icons/line/icons/zoom-in";
 import zoomOutLineIcon from "kubai-icons/line/icons/zoom-out";
 import { lineIconMarkup } from "kubai-icons/runtime";
-import { Image, reduceMotion, signal, View } from "nsh";
+import { Image, reduceMotion, View } from "nsh";
 import { iconVariantPreference } from "../../app/appearance-preferences";
 import { mixHex } from "../../shared/palettes";
 import { colors, nextElevation, nextIconHues } from "../../shared/theme";
@@ -652,10 +652,6 @@ export function KubaiIcon(props: {
   testID?: string;
 }) {
   const c = colors();
-  const selfHover = signal(false);
-  const playSeq = signal(0);
-
-  const isHovered = () => Boolean(props.hovered || selfHover());
   const px = () => props.size ?? (props.sm ? smallIconSize : icon.md);
 
   const src = () =>
@@ -666,18 +662,12 @@ export function KubaiIcon(props: {
       variant: props.variant ?? iconVariantPreference(),
       tone: props.tone,
       color: props.color,
-      hovered: isHovered(),
-      playSeq: playSeq(),
+      hovered: Boolean(props.hovered),
     }).dataUri;
 
   return (
     <View
       testID={props.testID}
-      onMouseEnter={() => {
-        selfHover.set(true);
-        playSeq.update((n) => n + 1);
-      }}
-      onMouseLeave={() => selfHover.set(false)}
       style={{
         width: px(),
         height: px(),
@@ -687,8 +677,13 @@ export function KubaiIcon(props: {
         ...(props.rotateDeg !== undefined
           ? {
               transform: [{ rotate: `${props.rotateDeg}deg` }],
-              transitionProperty: "transform",
-              transitionDuration: 100,
+              ...(reduceMotion()
+                ? {}
+                : {
+                    transitionProperty: "transform",
+                    transitionDuration: 140,
+                    transitionTimingFunction: "cubic-bezier(0.23, 1, 0.32, 1)",
+                  }),
             }
           : {}),
       }}

@@ -107,6 +107,7 @@ import {
 import { indexInserts } from "../../../shared/insert-message";
 import { activeReply } from "../../../shared/member-status";
 import { messageTime } from "../../../shared/message-time";
+import { canHover, touchScreen } from "../../../shared/pointer";
 import { openArtifactInBrowser } from "../../../shared/preview-url";
 import {
   processStepCount,
@@ -169,8 +170,6 @@ const processWindowHeight = 176;
 // design-value: centered system notice max width matching legacy noticeWidth (560px)
 const noticeMaxWidth = 560;
 const autoLoadScrollThreshold = 120;
-// design-value: subtle 150ms fade for hover-revealed message action bars
-const actionRevealDurationMs = 150;
 
 /** Test-only hook observing `AttachmentTile` view mount/unmount and node reference identity. */
 export const AttachmentTileRefProbe = context<
@@ -751,12 +750,6 @@ function messageActionBarStyle(revealed: boolean): ViewStyle {
     gap: space[4],
     height: control.sm,
     opacity: revealed ? 1 : 0,
-    ...(reduceMotion()
-      ? {}
-      : {
-          transitionProperty: "opacity",
-          transitionDuration: actionRevealDurationMs,
-        }),
   };
 }
 
@@ -782,10 +775,21 @@ function MessageActionButton(props: {
         align: props.tooltipAlign ?? "center",
       })}
       onPress={props.onPress}
-      onMouseEnter={() => hovered.set(true)}
+      hitSlop={touchScreen ? (control.touch - control.sm) / 2 : undefined}
+      onMouseEnter={() => {
+        if (canHover) hovered.set(true);
+      }}
       onMouseLeave={() => hovered.set(false)}
-      hoverStyle={{
+      hoverStyle={
+        canHover
+          ? {
+              backgroundColor: el().isDark ? el().cardHover : c().selected,
+            }
+          : undefined
+      }
+      activeStyle={{
         backgroundColor: el().isDark ? el().cardHover : c().selected,
+        opacity: opacity.hover,
       }}
       focusVisibleStyle={focusRing(c())}
       style={{
@@ -873,7 +877,7 @@ function UserMessageRow(props: {
     previousId = id;
   });
 
-  const actionsRevealed = () => hovered() || focusWithin();
+  const actionsRevealed = () => !canHover || hovered() || focusWithin();
   const canCopy = () => (props.message.text ?? "").trim() !== "";
 
   return (
@@ -966,7 +970,7 @@ function NextChannelMessageRow(props: {
     previousId = id;
   });
 
-  const actionsRevealed = () => hovered() || focusWithin();
+  const actionsRevealed = () => !canHover || hovered() || focusWithin();
   const parts = () => channelMessageParts(props.message.text ?? "", props.mark);
   const photo = () =>
     channelSenderProfile(
@@ -1225,7 +1229,7 @@ function AgentMessageRow(props: {
     props.message.status !== "failed" &&
     ((props.message.text ?? "").trim() !== "" ||
       attachedFilesOf(props.message).length > 0);
-  const actionsRevealed = () => hovered() || focusWithin();
+  const actionsRevealed = () => !canHover || hovered() || focusWithin();
   const canCopyAnswer = () =>
     !props.hideBody &&
     !active() &&
@@ -1261,9 +1265,14 @@ function AgentMessageRow(props: {
           gap: space[8],
         }}
       >
-        <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+        <View style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}>
           <WinkfoldAvatar seed={avatarSeed()} size={messageAvatarSize} />
-          <NextText variant="small" weight={weight.strong} lines={1}>
+          <NextText
+            variant="small"
+            weight={weight.strong}
+            lines={1}
+            style={{ flexShrink: 1, minWidth: 0 }}
+          >
             {senderName()}
           </NextText>
           <If when={props.message.author === "captain"}>
@@ -1273,6 +1282,7 @@ function AgentMessageRow(props: {
                 paddingHorizontal: space[4],
                 borderRadius: radius.sm,
                 backgroundColor: c().selected,
+                flexShrink: 0,
               }}
             >
               <NextText variant="caption" tone="mutedInk">

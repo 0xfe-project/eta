@@ -11,7 +11,6 @@ import {
   Screen,
 } from "../../components";
 import { EmptyState } from "../../components/empty-state";
-import { foldNext } from "../../components/motion";
 import { dotSize, StatusDot } from "../../components/status-dot";
 import { control, icon, sizes, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
@@ -357,7 +356,6 @@ export function TasksTab(props: {
                 role="button"
                 accessibilityState={{ expanded: expanded() }}
                 onPress={() => {
-                  foldNext();
                   open.set(
                     expanded()
                       ? open().filter((status) => status !== group()[0])
@@ -615,7 +613,7 @@ function TaskRow(props: {
             variant="caption"
             tone="muted"
             lines={1}
-            style={{ flexShrink: 0 }}
+            style={{ flexShrink: 1, minWidth: 0 }}
           >
             {meta()}
           </Label>

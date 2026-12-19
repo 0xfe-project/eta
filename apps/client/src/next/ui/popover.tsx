@@ -36,11 +36,10 @@ export function NextPopover(props: {
 }) {
   const c = colors();
   const el = () => nextElevation(c());
-  const motionAlign = () => (props.align === "end" ? "end" : "start");
   const placed = signal<Placement | undefined>(undefined);
   const rise = () =>
     menuMotion(
-      motionAlign(),
+      props.align ?? "start",
       reduceMotion(),
       placed() ?? props.placement ?? "bottom",
     );

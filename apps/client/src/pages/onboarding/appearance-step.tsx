@@ -19,8 +19,6 @@ const previewComposerHeight = 22;
 const previewPillHeight = 10;
 // design-value: mini badge dot size inside the onboarding preview mockup
 const previewDotSize = 6;
-// design-value: selected style card border emphasis (2px vs 1px)
-const selectedCardBorder = 2;
 // design-value: proportional skeleton bar widths in the mini onboarding style previews
 const previewBarWide = "85%";
 // design-value: proportional skeleton bar widths in the mini onboarding style previews
@@ -443,8 +441,11 @@ function StyleCard(props: {
         minWidth: 0,
         padding: space[12],
         gap: space[12],
-        borderWidth: props.selected ? selectedCardBorder : 1,
+        borderWidth: 1,
         borderColor: props.selected ? c().ink : c().border,
+        outlineWidth: props.selected ? 1 : 0,
+        outlineColor: c().ink,
+        outlineOffset: -1,
         backgroundColor: props.selected ? c().surface : c().canvas,
         cursor: "pointer",
       }}

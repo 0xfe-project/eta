@@ -78,7 +78,9 @@ export function RailButton(props: {
               backgroundColor: c().surface,
             }}
           >
-            <Label variant="caption">{props.count}</Label>
+            <Label variant="caption" lines={1}>
+              {(props.count ?? 0) > 99 ? "99+" : props.count}
+            </Label>
           </View>
         </If>
       </View>

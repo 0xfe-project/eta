@@ -1,7 +1,7 @@
 import type { RoutineSummary } from "@eta/client-contracts";
 import type { ViewStyle } from "nsh";
 import type { KubaiIconName } from "../../ui/kubai-icon";
-import { signal, View } from "nsh";
+import { reduceMotion, signal, View } from "nsh";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
   control,
@@ -54,7 +54,7 @@ export function TogglePill(props: {
         borderRadius: radius.pill,
         padding: space[2],
         backgroundColor: props.on ? c().button : c().strong,
-        justifyContent: props.on ? "flex-end" : "flex-start",
+        justifyContent: "flex-start",
         flexShrink: 0,
         cursor: props.disabled ? "default" : "pointer",
         opacity: props.disabled ? opacity.disabled : 1,
@@ -66,6 +66,20 @@ export function TogglePill(props: {
           height: toggleKnobSize,
           borderRadius: radius.pill,
           backgroundColor: c().canvas,
+          transform: [
+            {
+              translateX: props.on
+                ? toggleWidth - space[2] * 2 - toggleKnobSize
+                : 0,
+            },
+          ],
+          ...(reduceMotion()
+            ? {}
+            : {
+                transitionProperty: "transform",
+                transitionDuration: 150,
+                transitionTimingFunction: "cubic-bezier(0.32, 0.72, 0, 1)",
+              }),
         }}
       />
     </View>

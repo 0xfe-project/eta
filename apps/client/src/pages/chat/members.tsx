@@ -57,6 +57,8 @@ const agentRowHeight = { phone: 52, desktop: 32 } as const;
 const phoneSheetHeight = 380;
 const phoneFooterHeight = 56;
 
+const stewardTriggerMaxWidth = 160; // design-value: cap steward button width in conversation header
+
 export function StewardMenu(props: {
   conversationId: string;
   members: MemberView[];
@@ -133,6 +135,9 @@ export function StewardMenu(props: {
           style={{
             ...row,
             height: control.sm,
+            maxWidth: stewardTriggerMaxWidth,
+            minWidth: 0,
+            flexShrink: 1,
             gap: space[4],
             paddingHorizontal: space[8],
             borderWidth: 1,
@@ -143,7 +148,12 @@ export function StewardMenu(props: {
           <If when={activeSteward()}>
             <AgentFace id={activeSteward()} size={avatar.sm} />
           </If>
-          <Label variant="small" tone={tone()}>
+          <Label
+            variant="small"
+            tone={tone()}
+            lines={1}
+            style={{ flexShrink: 1, minWidth: 0 }}
+          >
             {host.agent(activeSteward())?.name ?? uiText("steward2")}
           </Label>
           <Icon name="down" size={icon.sm} tone={tone()} />
@@ -160,7 +170,7 @@ export function StewardMenu(props: {
             onSelect={() => choose(member().agentId)}
           >
             <AgentFace id={member().agentId} size={avatar.sm} />
-            <Label variant="caption" style={{ flex: 1 }}>
+            <Label variant="caption" lines={1} style={{ flex: 1, minWidth: 0 }}>
               {host.agent(member().agentId)?.name ?? uiText("agent")}
             </Label>
             <If when={member().agentId === activeSteward()}>

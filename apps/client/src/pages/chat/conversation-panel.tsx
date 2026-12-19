@@ -222,9 +222,10 @@ export function ConversationPanel(props: {
                         <Label
                           variant="small"
                           tone="muted"
+                          lines={1}
                           style={{ flexShrink: 0 }}
                         >
-                          {needsAttention()}
+                          {needsAttention() > 999 ? "999+" : needsAttention()}
                         </Label>
                       </If>
                       <If
@@ -237,9 +238,10 @@ export function ConversationPanel(props: {
                         <Label
                           variant="small"
                           tone="muted"
+                          lines={1}
                           style={{ flexShrink: 0 }}
                         >
-                          {artifactCount()}
+                          {artifactCount() > 999 ? "999+" : artifactCount()}
                         </Label>
                       </If>
                     </View>

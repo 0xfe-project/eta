@@ -67,6 +67,7 @@ export function Card(props: {
       onMouseLeave={press.onMouseLeave}
       onPress={press.press}
       hoverStyle={press.hoverStyle()}
+      activeStyle={press.activeStyle()}
       focusVisibleStyle={press.focusVisibleStyle()}
       style={baseStyle()}
     >

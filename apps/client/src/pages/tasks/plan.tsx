@@ -24,7 +24,6 @@ import {
   SmoothScroll,
 } from "../../components";
 import { EmptyState } from "../../components/empty-state";
-import { foldNext } from "../../components/motion";
 import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
@@ -945,7 +944,6 @@ export function TaskPlanBoard(props: {
               accessibilityLabel={completedLabel()}
               accessibilityState={{ expanded: completedExpanded() }}
               onPress={() => {
-                foldNext();
                 completedOverride.set(!completedExpanded());
               }}
               hoverStyle={{ backgroundColor: c().selected }}

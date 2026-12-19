@@ -4,6 +4,7 @@ import type { Page } from "../navigation/routes";
 import { View } from "nsh";
 import { useSavedHosts } from "../app/saved-hosts";
 import { colors, grow, Header, Icon, Label, row } from "../components";
+import { canHover } from "../components/menu";
 import { icon, space } from "../components/tokens";
 import { useText } from "../i18n";
 import { useHost } from "../services/host";
@@ -64,7 +65,7 @@ function MoreRow(props: {
       role="button"
       accessibilityLabel={props.title}
       onPress={props.onPress}
-      hoverStyle={{ backgroundColor: c().selected }}
+      hoverStyle={canHover ? { backgroundColor: c().selected } : undefined}
       activeStyle={{ backgroundColor: c().selected }}
       style={{
         ...row,
@@ -88,9 +89,17 @@ function MoreRow(props: {
       >
         <Icon name={props.icon} size={icon.md} />
       </View>
-      <Label style={{ flex: 1 }}>{props.title}</Label>
+      <Label lines={1} style={{ flexShrink: 0 }}>
+        {props.title}
+      </Label>
+      <View style={{ flex: 1, minWidth: space[8] }} />
       <If when={props.detail}>
-        <Label variant="small" tone="muted" lines={1} style={{ flexShrink: 1 }}>
+        <Label
+          variant="small"
+          tone="muted"
+          lines={1}
+          style={{ flexShrink: 1, minWidth: 0 }}
+        >
           {props.detail}
         </Label>
       </If>

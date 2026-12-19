@@ -4,9 +4,10 @@ import type {
   DisclosureController,
   DisclosureOpenChangeReason,
 } from "nsh-ui-sdk/primitives";
-import { View } from "nsh";
+import { reduceMotion, View } from "nsh";
 import { createParts } from "nsh-ui-sdk";
 import { disclosure } from "nsh-ui-sdk/primitives";
+import { canHover } from "../shared/pointer";
 import { Icon, Label } from "../ui/text";
 import { colors, focusRing, row } from "./theme";
 import { border, icon, opacity, space, weight } from "./tokens";
@@ -59,7 +60,9 @@ export function Disclosure(props: DisclosureProps) {
           (props.testID ? `${props.testID}-trigger` : undefined)
         }
         hoverStyle={
-          props.disabled ? undefined : { backgroundColor: c().selected }
+          !canHover || props.disabled
+            ? undefined
+            : { backgroundColor: c().selected }
         }
         focusVisibleStyle={props.disabled ? undefined : focusRing(c())}
         style={{
@@ -95,11 +98,21 @@ export function Disclosure(props: DisclosureProps) {
                 </Label>
               </If>
             </View>
-            <Icon
-              name={state().open ? "down" : "right"}
-              size={icon.sm}
-              tone="muted"
-            />
+            <View
+              style={{
+                transform: [{ rotate: state().open ? "90deg" : "0deg" }],
+                ...(reduceMotion()
+                  ? {}
+                  : {
+                      transitionProperty: "transform",
+                      transitionDuration: 140,
+                      transitionTimingFunction:
+                        "cubic-bezier(0.23, 1, 0.32, 1)",
+                    }),
+              }}
+            >
+              <Icon name="right" size={icon.sm} tone="muted" />
+            </View>
           </>
         )}
       </DisclosureParts.Trigger>

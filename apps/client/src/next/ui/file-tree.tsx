@@ -103,7 +103,12 @@ export function NextFileTreeRow(props: {
         }}
       >
         <If when={props.dir}>
-          <KubaiIcon name={isOpen() ? "down" : "right"} sm tone="muted" />
+          <KubaiIcon
+            name="down"
+            sm
+            tone="muted"
+            rotateDeg={isOpen() ? 0 : -90}
+          />
         </If>
       </View>
 

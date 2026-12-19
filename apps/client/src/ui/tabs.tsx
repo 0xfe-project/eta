@@ -2,8 +2,9 @@ import type { ViewStyle } from "nsh";
 import type { TextVariant } from "../components/theme";
 import { View } from "nsh";
 import { pickerTarget } from "../components/element-picker";
+import { canHover } from "../components/menu";
 import { colors, focusRing, row } from "../components/theme";
-import { border, space, weight } from "../components/tokens";
+import { border, opacity, space, weight } from "../components/tokens";
 import { createRovingFocus } from "./behaviors";
 import { Label } from "./text";
 
@@ -93,9 +94,12 @@ export function Tabs<T extends string>(props: {
                 if (!option().disabled) props.onChange(option().value);
               }}
               hoverStyle={
-                sidebar() && !option().disabled
+                canHover && sidebar() && !option().disabled
                   ? { backgroundColor: c().selected }
                   : undefined
+              }
+              activeStyle={
+                option().disabled ? undefined : { opacity: opacity.hover }
               }
               focusVisibleStyle={focusRing(c(), "inset")}
               style={
@@ -110,6 +114,7 @@ export function Tabs<T extends string>(props: {
                   : {
                       ...row,
                       gap: space[4],
+                      minWidth: 0,
                       ...(props.stretch === "byLabel"
                         ? { flexGrow: 1, justifyContent: "center" }
                         : props.stretch
@@ -125,11 +130,7 @@ export function Tabs<T extends string>(props: {
                 variant={
                   props.labelVariant ?? (props.stretch ? "small" : undefined)
                 }
-                weight={
-                  active() && (props.boldActive ?? props.stretch)
-                    ? weight.strong
-                    : weight.regular
-                }
+                weight={weight.regular}
                 tone={
                   active()
                     ? "ink"
@@ -137,11 +138,13 @@ export function Tabs<T extends string>(props: {
                       ? "mutedInk"
                       : "muted"
                 }
+                lines={1}
+                style={{ flexShrink: 1, minWidth: 0 }}
               >
                 {option().label}
               </Label>
               <If when={option().count !== undefined}>
-                <Label variant="small" tone="muted">
+                <Label variant="small" tone="muted" style={{ flexShrink: 0 }}>
                   {option().count}
                 </Label>
               </If>
@@ -213,9 +216,12 @@ export function Segmented<T extends string>(props: {
                 if (!option().disabled) props.onChange(option().value);
               }}
               hoverStyle={
-                active() || option().disabled
+                !canHover || active() || option().disabled
                   ? undefined
                   : { backgroundColor: c().selected }
+              }
+              activeStyle={
+                option().disabled ? undefined : { opacity: opacity.hover }
               }
               focusVisibleStyle={focusRing(c(), "inset")}
               style={{
@@ -231,9 +237,7 @@ export function Segmented<T extends string>(props: {
             >
               <Label
                 variant={props.labelVariant ?? "small"}
-                weight={
-                  active() && props.boldActive ? weight.strong : weight.regular
-                }
+                weight={weight.regular}
                 tone={active() ? (props.subtle ? "ink" : "buttonInk") : "muted"}
               >
                 {option().label}

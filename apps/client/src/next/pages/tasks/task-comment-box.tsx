@@ -1,5 +1,5 @@
 import type { BoardTaskDetail, TaskActivityView } from "@eta/client-contracts";
-import { signal, View } from "nsh";
+import { signal, View, windowSize } from "nsh";
 import {
   commentFilesKey,
   createTaskCommentInput,
@@ -10,6 +10,8 @@ import {
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useCommentRoute } from "../../../shared/comment-route";
+import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
+import { canHover } from "../../../shared/pointer";
 import { isActiveRunStatus } from "../../../shared/task-runs";
 import {
   colors,
@@ -183,11 +185,28 @@ function NextTaskCommentBody(
                 role="button"
                 accessibilityLabel={text("nextAttach")}
                 onPress={input.pick}
-                hoverStyle={{ backgroundColor: c().selectedSoft }}
+                hitSlop={
+                  windowSize().width < NEXT_PHONE_WIDTH
+                    ? (control.touch - control.lg) / 2
+                    : undefined
+                }
+                hoverStyle={
+                  canHover ? { backgroundColor: c().selectedSoft } : undefined
+                }
+                activeStyle={{
+                  backgroundColor: c().selectedSoft,
+                  opacity: opacity.hover,
+                }}
                 focusVisibleStyle={focusRing(c())}
                 style={{
-                  width: control.sm,
-                  height: control.sm,
+                  width:
+                    windowSize().width < NEXT_PHONE_WIDTH
+                      ? control.lg
+                      : control.sm,
+                  height:
+                    windowSize().width < NEXT_PHONE_WIDTH
+                      ? control.lg
+                      : control.sm,
                   borderRadius: radius.md,
                   alignItems: "center",
                   justifyContent: "center",
@@ -219,11 +238,25 @@ function NextTaskCommentBody(
               accessibilityLabel={text("nextNoteOnly")}
               accessibilityState={{ checked: note() }}
               onPress={() => note.set(!note())}
-              hoverStyle={{ backgroundColor: c().selectedSoft }}
+              hitSlop={
+                windowSize().width < NEXT_PHONE_WIDTH
+                  ? (control.touch - control.lg) / 2
+                  : undefined
+              }
+              hoverStyle={
+                canHover ? { backgroundColor: c().selectedSoft } : undefined
+              }
+              activeStyle={{
+                backgroundColor: c().selectedSoft,
+                opacity: opacity.hover,
+              }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
-                height: control.sm,
+                height:
+                  windowSize().width < NEXT_PHONE_WIDTH
+                    ? control.lg
+                    : control.sm,
                 paddingHorizontal: space[8],
                 borderRadius: radius.md,
                 backgroundColor: note() ? c().selected : "transparent",
@@ -247,12 +280,23 @@ function NextTaskCommentBody(
                 busy: input.posting(),
               }}
               onPress={() => void input.submit()}
-              hoverStyle={canSend() ? { opacity: opacity.hover } : undefined}
+              hitSlop={
+                windowSize().width < NEXT_PHONE_WIDTH
+                  ? (control.touch - control.lg) / 2
+                  : undefined
+              }
+              hoverStyle={
+                canHover && canSend() ? { opacity: opacity.hover } : undefined
+              }
+              activeStyle={canSend() ? { opacity: opacity.muted } : undefined}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
                 gap: space[4],
-                height: control.sm,
+                height:
+                  windowSize().width < NEXT_PHONE_WIDTH
+                    ? control.lg
+                    : control.sm,
                 paddingHorizontal: space[8],
                 borderRadius: radius.md,
                 backgroundColor: canSend() ? c().button : c().selected,

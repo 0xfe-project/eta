@@ -3,10 +3,11 @@ import type { IconName } from "../components/icons";
 import type { light, TextVariant } from "../components/theme";
 import { View } from "nsh";
 import { pickerTarget } from "../components/element-picker";
+import { touchScreen } from "../components/menu";
 import { shownWhile } from "../components/pending";
 import { Spinner, SpinningIcon } from "../components/spinner";
 import { colors, densityDefaults, row } from "../components/theme";
-import { icon, opacity, space, weight } from "../components/tokens";
+import { control, icon, opacity, space, weight } from "../components/tokens";
 import { useText } from "../i18n";
 import { createPressable } from "./behaviors";
 import { Icon, Label } from "./text";
@@ -99,7 +100,13 @@ export function Button(props: {
       onPress={press.press}
       onPressDown={props.onPressDown ? press.pressDown : undefined}
       onPressUp={props.onPressUp ? press.pressUp : undefined}
+      hitSlop={
+        touchScreen && size() < control.touch
+          ? Math.ceil((control.touch - size()) / 2)
+          : undefined
+      }
       hoverStyle={press.hoverStyle()}
+      activeStyle={press.activeStyle()}
       focusVisibleStyle={press.focusVisibleStyle()}
       style={{
         ...row,

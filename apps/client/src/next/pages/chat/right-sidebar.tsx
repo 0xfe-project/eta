@@ -33,6 +33,7 @@ import { PaneHandle } from "../../../app/split-pane";
 import { navigationFill } from "../../../desktop/material";
 import { useText } from "../../../i18n";
 import { registerBackHandler } from "../../../shared/back-handler";
+import { menuEnter } from "../../../shared/motion";
 import {
   isDefaultRightTabOrder,
   moveRightTab,
@@ -41,6 +42,7 @@ import {
   rightTabOrder,
   setRightTabOrder,
 } from "../../../shared/next-layout-order";
+import { canHover } from "../../../shared/pointer";
 import {
   colors,
   fill,
@@ -72,9 +74,8 @@ export type NextRightTab = RightTabId;
 const tabbarHeight = 44;
 // design-value: 5px horizontal drag threshold to distinguish tab drags from clicks
 const tabDragThreshold = 5;
-// design-value: segmented control sliding thumb & label fade timing (matches shared motion.open)
+// design-value: segmented control sliding thumb timing (matches shared motion.open)
 const segSlideMs = 220;
-const segHoverMs = 120;
 const segEasing = "cubic-bezier(0.32, 0.72, 0, 1)" as const;
 
 function tabIcon(id: RightTabId): KubaiIconName {
@@ -120,6 +121,7 @@ function DraggableRightTab(props: {
   icon: KubaiIconName;
   label: string;
   active: boolean;
+  draggable?: boolean;
   hasThumb: boolean;
   dragDimmed: boolean;
   onSelect: () => void;
@@ -184,6 +186,7 @@ function DraggableRightTab(props: {
 
   const responder = PanResponder.create({
     onStartShouldSetPanResponder: (e, g) => {
+      if (props.draggable === false) return false;
       suppressNextPress = false;
       pressOffset = { x: e.locationX, y: e.locationY };
       originPage = {
@@ -193,6 +196,7 @@ function DraggableRightTab(props: {
       return false;
     },
     onMoveShouldSetPanResponder: (e, g) => {
+      if (props.draggable === false) return false;
       if (Math.abs(g.dx) < tabDragThreshold) return false;
       if (!originPage) {
         originPage = { x: g.x0, y: g.y0 };
@@ -300,13 +304,6 @@ function DraggableRightTab(props: {
             ? { backgroundColor: "transparent" }
             : el().cardStyle
           : { backgroundColor: "transparent" }),
-        ...(reduceMotion()
-          ? {}
-          : {
-              transitionProperty: "backgroundColor",
-              transitionDuration: segHoverMs,
-              transitionTimingFunction: "ease-out",
-            }),
         opacity: props.dragDimmed ? opacity.disabled : undefined,
         cursor: "pointer",
       }}
@@ -536,7 +533,7 @@ export function NextRightSidebar(props: {
                     transform: [{ translateX: frame().origin.x }],
                     ...(thumbAnimated() && !reduceMotion()
                       ? {
-                          transitionProperty: "transform, width",
+                          transitionProperty: "transform",
                           transitionDuration: segSlideMs,
                           transitionTimingFunction: segEasing,
                         }
@@ -552,6 +549,7 @@ export function NextRightSidebar(props: {
                   icon={tab().icon}
                   label={tab().label}
                   active={props.tab === tab().id}
+                  draggable={!props.drawer}
                   hasThumb={Boolean(activeFrame() && !dragState())}
                   dragDimmed={dragState()?.id === tab().id}
                   onSelect={() => selectTab(tab().id)}
@@ -612,7 +610,11 @@ export function NextRightSidebar(props: {
                 align: "end",
               })}
               onPress={() => props.onCloseDrawer?.()}
-              hoverStyle={{ backgroundColor: el().cardHover }}
+              hitSlop={!canHover ? (control.touch - control.sm) / 2 : undefined}
+              hoverStyle={
+                canHover ? { backgroundColor: el().cardHover } : undefined
+              }
+              activeStyle={{ opacity: opacity.hover }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 width: control.sm,
@@ -725,8 +727,12 @@ export function NextRightSidebar(props: {
               style={{
                 position: "absolute",
                 pointerEvents: "none",
-                left: drag().ghostLeft,
-                top: drag().ghostTop,
+                left: 0,
+                top: 0,
+                transform: [
+                  { translateX: drag().ghostLeft },
+                  { translateY: drag().ghostTop },
+                ],
                 ...row,
                 gap: space[4],
                 paddingVertical: space[4],
@@ -746,54 +752,58 @@ export function NextRightSidebar(props: {
 
       {/* Web context menu fallback */}
       <If when={webMenu()}>
-        {(menu) => (
-          <Overlay
-            anchor={menu().at}
-            placement="bottom"
-            align="start"
-            offset={space[2]}
-            onPressOutside={() => webMenu.set(null)}
-            onCancel={() => webMenu.set(null)}
-          >
-            <View
-              testID="next-rtab-context-menu"
-              style={{
-                padding: space[4],
-                borderRadius: radius.md,
-                ...el().popoverStyle,
-              }}
+        {(menu) => {
+          const enter = menuEnter("top left");
+          return (
+            <Overlay
+              anchor={menu().at}
+              placement="bottom"
+              align="start"
+              offset={space[2]}
+              onPressOutside={() => webMenu.set(null)}
+              onCancel={() => webMenu.set(null)}
             >
               <View
-                role="menuitem"
-                disabled={menu().disabled}
-                onPress={() => {
-                  if (menu().disabled) return;
-                  webMenu.set(null);
-                  resetRightTabOrder();
-                }}
-                hoverStyle={
-                  menu().disabled
-                    ? undefined
-                    : { backgroundColor: el().cardHover }
-                }
+                testID="next-rtab-context-menu"
                 style={{
-                  paddingVertical: space[4],
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.sm,
-                  opacity: menu().disabled ? opacity.disabled : undefined,
-                  cursor: menu().disabled ? "default" : "pointer",
+                  padding: space[4],
+                  borderRadius: radius.md,
+                  ...el().popoverStyle,
+                  ...enter(),
                 }}
               >
-                <NextText
-                  variant="small"
-                  tone={menu().disabled ? "muted" : "ink"}
+                <View
+                  role="menuitem"
+                  disabled={menu().disabled}
+                  onPress={() => {
+                    if (menu().disabled) return;
+                    webMenu.set(null);
+                    resetRightTabOrder();
+                  }}
+                  hoverStyle={
+                    menu().disabled
+                      ? undefined
+                      : { backgroundColor: el().cardHover }
+                  }
+                  style={{
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.sm,
+                    opacity: menu().disabled ? opacity.disabled : undefined,
+                    cursor: menu().disabled ? "default" : "pointer",
+                  }}
                 >
-                  {text("nextResetDefaultOrder")}
-                </NextText>
+                  <NextText
+                    variant="small"
+                    tone={menu().disabled ? "muted" : "ink"}
+                  >
+                    {text("nextResetDefaultOrder")}
+                  </NextText>
+                </View>
               </View>
-            </View>
-          </Overlay>
-        )}
+            </Overlay>
+          );
+        }}
       </If>
     </View>
   );

@@ -383,6 +383,13 @@ export function SetToggle(props: {
                 : 0,
             },
           ],
+          ...(reduceMotion()
+            ? {}
+            : {
+                transitionProperty: "transform",
+                transitionDuration: 150,
+                transitionTimingFunction: "cubic-bezier(0.32, 0.72, 0, 1)",
+              }),
         }}
       />
     </View>
@@ -550,40 +557,60 @@ export function SetButton(props: {
         ...props.style,
       }}
     >
-      <If
-        when={props.busy}
-        else={
-          <If when={props.icon}>
-            {(name) => (
-              <KubaiIcon
-                name={name()}
-                sm
-                tone={
-                  tone() === "primary"
-                    ? "buttonInk"
-                    : tone() === "danger"
-                      ? "red"
-                      : undefined
-                }
-              />
-            )}
-          </If>
-        }
-      >
-        <NextSpinner
-          size={icon.sm}
-          tone={textTone()}
-          testID={props.testID ? `${props.testID}-spinner` : undefined}
-        />
+      <If when={props.icon !== undefined}>
+        <If
+          when={props.busy}
+          else={
+            <KubaiIcon
+              name={props.icon!}
+              sm
+              tone={
+                tone() === "primary"
+                  ? "buttonInk"
+                  : tone() === "danger"
+                    ? "red"
+                    : undefined
+              }
+            />
+          }
+        >
+          <NextSpinner
+            size={icon.sm}
+            tone={textTone()}
+            testID={props.testID ? `${props.testID}-spinner` : undefined}
+          />
+        </If>
       </If>
       <NextText
         variant="small"
         tone={textTone()}
         weight={tone() === "primary" ? weight.strong : weight.medium}
         lines={1}
+        style={
+          props.busy && props.icon === undefined ? { opacity: 0 } : undefined
+        }
       >
         {props.label}
       </NextText>
+      <If when={props.busy && props.icon === undefined}>
+        <View
+          style={{
+            position: "absolute",
+            top: 0,
+            bottom: 0,
+            left: 0,
+            right: 0,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <NextSpinner
+            size={icon.sm}
+            tone={textTone()}
+            testID={props.testID ? `${props.testID}-spinner` : undefined}
+          />
+        </View>
+      </If>
     </View>
   );
 }

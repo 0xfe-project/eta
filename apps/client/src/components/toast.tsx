@@ -1,5 +1,6 @@
 import { View } from "nsh";
 import { uiText } from "../i18n";
+import { canHover } from "../shared/pointer";
 import { toastMotion } from "../shared/toast-motion";
 import {
   activeToasts,
@@ -88,7 +89,9 @@ export function ToastStack(props: { phone: () => boolean }) {
                       role="button"
                       accessibilityLabel={action().label}
                       onPress={() => runToastAction(toast().id)}
-                      hoverStyle={{ backgroundColor: c().selected }}
+                      hoverStyle={
+                        canHover ? { backgroundColor: c().selected } : undefined
+                      }
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         alignSelf: "center",

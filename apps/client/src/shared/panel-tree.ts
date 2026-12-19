@@ -1,6 +1,5 @@
 import type { BoardTaskStatus, BoardTaskView } from "@eta/client-contracts";
 import { signal } from "nsh";
-import { foldNext } from "./motion";
 
 /** Whether a task is in a closed terminal state (done or cancelled). */
 export function isTaskClosed(task: BoardTaskView): boolean {
@@ -50,7 +49,6 @@ export function parentOpen(id: string, revealed = false): boolean {
 }
 
 export function setParentOpen(id: string, open: boolean): void {
-  foldNext();
   chosen.set({ ...chosen(), [id]: open });
 }
 

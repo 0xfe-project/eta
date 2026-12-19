@@ -349,10 +349,20 @@ export function InviteAgentsModal(props: {
                 >
                   <View style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}>
                     <WinkfoldAvatar id={agent().id} size={inviteAvatarSize} />
-                    <NextText variant="small" weight={weight.medium} lines={1}>
+                    <NextText
+                      variant="small"
+                      weight={weight.medium}
+                      lines={1}
+                      style={{ flexShrink: 1, minWidth: 0 }}
+                    >
                       {agent().name}
                     </NextText>
-                    <NextText variant="caption" tone="muted" lines={1}>
+                    <NextText
+                      variant="caption"
+                      tone="muted"
+                      lines={1}
+                      style={{ flexShrink: 1, minWidth: 0 }}
+                    >
                       {note() ??
                         (agent().runtime === "eta"
                           ? uiText("etaBuiltIn")

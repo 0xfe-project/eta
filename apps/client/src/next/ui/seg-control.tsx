@@ -1,7 +1,9 @@
 import type { ViewStyle } from "nsh";
-import { View } from "nsh";
+import { View, windowSize } from "nsh";
+import { NEXT_PHONE_WIDTH } from "../../shared/next-responsive";
+import { canHover } from "../../shared/pointer";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
-import { opacity, radius, space, weight } from "../../shared/tokens";
+import { control, opacity, radius, space, weight } from "../../shared/tokens";
 import { NextText } from "./text";
 
 export interface SegOption<T extends string | number = string> {
@@ -42,7 +44,9 @@ export function SegControl<T extends string | number = string>(props: {
         padding: space[2],
         borderRadius: radius.lg,
         gap: space[2],
-        flexShrink: 0,
+        maxWidth: "100%",
+        minWidth: 0,
+        flexShrink: 1,
         opacity: props.disabled ? opacity.disabled : 1,
         ...props.style,
       }}
@@ -62,18 +66,31 @@ export function SegControl<T extends string | number = string>(props: {
               onPress={() => {
                 if (!itemDisabled()) props.onChange(opt().value);
               }}
+              hitSlop={
+                windowSize().width < NEXT_PHONE_WIDTH
+                  ? (control.touch - control.lg) / 2
+                  : undefined
+              }
               hoverStyle={
-                itemDisabled() || active()
+                !canHover || itemDisabled() || active()
                   ? undefined
                   : { backgroundColor: el().cardHover }
+              }
+              activeStyle={
+                itemDisabled() ? undefined : { opacity: opacity.hover }
               }
               focusVisibleStyle={focusRing(c(), "inset")}
               style={{
                 ...row,
-                height: segItemHeight,
+                height:
+                  windowSize().width < NEXT_PHONE_WIDTH
+                    ? control.lg
+                    : segItemHeight,
                 paddingHorizontal: segItemPadX,
                 borderRadius: radius.md,
                 gap: space[4],
+                minWidth: 0,
+                flexShrink: 1,
                 ...(active() ? el().cardStyle : el().cardGhostStyle),
                 opacity:
                   !props.disabled && opt().disabled ? opacity.disabled : 1,
@@ -97,11 +114,20 @@ export function SegControl<T extends string | number = string>(props: {
                 variant="small"
                 tone={active() ? "ink" : "muted"}
                 weight={weight.medium}
+                lines={1}
+                style={{ flexShrink: 1, minWidth: 0 }}
               >
                 {opt().label}
               </NextText>
               <If when={opt().meta !== undefined}>
-                <NextText variant="caption" tone="faint" mono tabular>
+                <NextText
+                  variant="caption"
+                  tone="faint"
+                  mono
+                  tabular
+                  lines={1}
+                  style={{ flexShrink: 0 }}
+                >
                   {opt().meta}
                 </NextText>
               </If>

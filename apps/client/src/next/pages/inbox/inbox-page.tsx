@@ -22,6 +22,7 @@ import {
   stepInboxSelection,
 } from "../../../shared/inbox-items";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
+import { canHover } from "../../../shared/pointer";
 import { pendingTaskRunConfirm } from "../../../shared/task-run-confirm";
 import {
   colors,
@@ -93,7 +94,7 @@ function InboxListRow(props: {
 
   return (
     <View
-      onMouseEnter={() => hovered.set(true)}
+      onMouseEnter={() => hovered.set(canHover)}
       onMouseLeave={() => hovered.set(false)}
       style={{ position: "relative" }}
     >
@@ -104,6 +105,7 @@ function InboxListRow(props: {
         accessibilityLabel={inboxItemTitle(props.item)}
         accessibilityState={{ selected: props.active }}
         onPress={props.onSelect}
+        activeStyle={{ opacity: opacity.hover }}
         focusVisibleStyle={focusRing(c(), "inset")}
         style={{
           paddingVertical: space[8],
@@ -395,6 +397,11 @@ export function NextInboxPage(props: {
     } finally {
       markingRoutinesRead.set(false);
     }
+  }
+
+  function tabLabel(label: string, count: number): string {
+    if (count <= 0) return label;
+    return `${label} ${count > 99 ? "99+" : count}`;
   }
 
   function rowSubtitle(item: NextInboxItem): string {

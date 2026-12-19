@@ -7,7 +7,7 @@ import type {
   SessionCompaction,
 } from "@eta/client-contracts";
 import { displaySpend } from "@eta/client-contracts";
-import { effect, reduceMotion, signal, untracked, View } from "nsh";
+import { signal, untracked, View } from "nsh";
 import {
   ActionItem,
   ActionMenu,
@@ -24,8 +24,6 @@ import {
 } from "../../components/context-ring";
 import { hint } from "../../components/controls";
 import { EmptyState } from "../../components/empty-state";
-import { fade, motion, passing } from "../../components/motion";
-import { RollingNumber } from "../../components/rolling-number";
 import { StatusDot } from "../../components/status-dot";
 import { showToast } from "../../components/toast";
 import { avatar, icon, sizes, space } from "../../components/tokens";
@@ -415,8 +413,8 @@ function MemberFace(props: {
 
 /**
  * How fast a working member's model writes: the estimate of the generation in flight, else the
- * last generation's measured rate. Its digits roll to each new value (`RollingNumber`); assistive
- * technologies read the whole value.
+ * last generation's measured rate. Rendered in tabular monospace so live streaming updates stay
+ * legible without lagging behind or causing layout churn.
  */
 function MemberRate(props: { session: string }) {
   const host = useHost();
@@ -432,24 +430,6 @@ function MemberRate(props: { session: string }) {
         const [before, after] = uiText("memberRate", { rate: "\u0000" }).split(
           "\u0000",
         );
-        const shown = passing();
-        void shown.play(fade(1, motion.counter.appear), true);
-        // The `≈` stays while it fades out once the rate is measured.
-        const mark = passing();
-        let wanted = untracked(estimate);
-        const marked = signal(wanted);
-        effect(() => {
-          if (estimate() === wanted) return;
-          wanted = estimate();
-          if (wanted) {
-            marked.set(true);
-            void mark.play(fade(1, motion.counter.appear), true);
-          } else if (untracked(reduceMotion)) marked.set(false);
-          else
-            void mark
-              .play(fade(0, motion.counter.appear))
-              .then(({ finished }) => finished && !wanted && marked.set(false));
-        });
         return (
           <View
             testID={`rate:${props.session}`}
@@ -461,25 +441,25 @@ function MemberRate(props: { session: string }) {
               uiText(estimate() ? "memberRateEstimate" : "memberRateMeasured"),
               c,
             )}
-            style={{ ...row, gap: space[4], flexShrink: 0, ...shown.style() }}
+            style={{ ...row, gap: space[4], flexShrink: 0 }}
           >
             <Label variant="caption" tone="muted">
               ·
             </Label>
             <View accessibilityElementsHidden style={{ ...row, flexShrink: 0 }}>
-              <If when={marked()}>
-                <View style={mark.style()}>
-                  <Label variant="caption" tone="muted" mono>
-                    ≈
-                  </Label>
-                </View>
+              <If when={estimate()}>
+                <Label variant="caption" tone="muted" mono>
+                  ≈
+                </Label>
               </If>
               <If when={before}>
                 <Label variant="caption" tone="muted" mono>
                   {before}
                 </Label>
               </If>
-              <RollingNumber value={value()} variant="caption" tone="muted" />
+              <Label variant="caption" tone="muted" mono>
+                {String(value())}
+              </Label>
               <Label variant="caption" tone="muted" mono>
                 {after}
               </Label>

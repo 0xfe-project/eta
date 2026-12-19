@@ -2,6 +2,7 @@ import type { ConversationSummary } from "@eta/client-contracts";
 import { signal, View } from "nsh";
 import { useText } from "../../i18n";
 import { clock, useHost } from "../../services/host";
+import { canHover } from "../../shared/pointer";
 import {
   colors,
   focusRing,
@@ -86,7 +87,10 @@ export function NextPhoneChatList(props: {
             role="button"
             accessibilityLabel={text("searchConversations")}
             onPress={props.onSearch}
-            hoverStyle={{ backgroundColor: c().selected }}
+            hoverStyle={
+              canHover ? { backgroundColor: c().selected } : undefined
+            }
+            activeStyle={{ backgroundColor: c().selected }}
             focusVisibleStyle={focusRing(c())}
             style={{
               width: control.touch,
@@ -104,7 +108,10 @@ export function NextPhoneChatList(props: {
             role="button"
             accessibilityLabel={text("newGroup")}
             onPress={props.onCreateGroup}
-            hoverStyle={{ backgroundColor: c().selected }}
+            hoverStyle={
+              canHover ? { backgroundColor: c().selected } : undefined
+            }
+            activeStyle={{ backgroundColor: c().selected }}
             focusVisibleStyle={focusRing(c())}
             style={{
               width: control.touch,
@@ -187,7 +194,10 @@ export function NextPhoneChatList(props: {
                     role="button"
                     accessibilityLabel={conv().name}
                     onPress={() => props.onSelectConversation(conv().id)}
-                    hoverStyle={{ backgroundColor: el().cardHover }}
+                    hoverStyle={
+                      canHover ? { backgroundColor: el().cardHover } : undefined
+                    }
+                    activeStyle={{ backgroundColor: el().cardHover }}
                     focusVisibleStyle={focusRing(c(), "inset")}
                     style={{
                       ...row,
