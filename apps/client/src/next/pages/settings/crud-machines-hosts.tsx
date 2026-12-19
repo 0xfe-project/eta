@@ -14,8 +14,10 @@ import { useMachineUpdate } from "../../../shared/machine-update";
 import {
   alternateTailscalePort,
   isMachineUpdatable,
+  lanUrls,
   machineStatus,
   machineSystem,
+  mergeLanAccessResult,
   mergeTailscaleServeResult,
   retrySameTailscalePort,
   setTailscaleServeArgs,
@@ -49,6 +51,88 @@ import {
 const hostModalWidth = 480;
 /** How long Copy reads "Copied" after a press. */
 const copiedFeedbackMs = 1800;
+
+/** Whether the host also listens on the local network, with its LAN address while it does. */
+function LanAccessSection(props: {
+  addresses: MachineResults["addresses"];
+  onChange: (next: MachineResults["addresses"]) => void;
+}) {
+  const host = useHost();
+  const toggling = signal(false);
+  const actionError = signal("");
+  const lan = () => props.addresses.lan;
+  const url = () => lanUrls(props.addresses)[0];
+  const on = () => Boolean(lan()?.enabled && !lan()?.error);
+  const error = () => actionError() || lan()?.error || "";
+
+  async function toggle(enabled: boolean) {
+    if (toggling()) return;
+    toggling.set(true);
+    actionError.set("");
+    try {
+      const result = await host.call<MachineResults["setLanAccess"]>(
+        "machines",
+        "setLanAccess",
+        { enabled },
+      );
+      if (result.accessToken)
+        await syncLocalSessionAuth(host, result.accessToken);
+      props.onChange(mergeLanAccessResult(props.addresses, result));
+    } catch (cause) {
+      actionError.set(problemText(cause));
+    } finally {
+      toggling.set(false);
+    }
+  }
+
+  return (
+    <SetSection
+      searchRowId="machines-lan"
+      testID="next-machines-lan-section"
+      title={uiText("lanAccess")}
+    >
+      <SetRow
+        testID="next-lan-access-row"
+        description={
+          on()
+            ? (url() ?? uiText("lanAccessNoAddress"))
+            : uiText("lanAccessOff")
+        }
+        descriptionMono={on() && Boolean(url())}
+        trailing={
+          <View style={{ ...row, gap: space[8] }}>
+            <If when={on() ? url() : undefined}>
+              {(address) => (
+                <SetIconButton
+                  testID="next-lan-access-copy"
+                  icon="copy"
+                  label={uiText("lanAccessCopyUrl")}
+                  onPress={() => void Clipboard.writeText(address())}
+                />
+              )}
+            </If>
+            <SetToggle
+              testID="next-lan-access-toggle"
+              label={uiText("lanAccess")}
+              checked={Boolean(lan()?.enabled)}
+              disabled={toggling() || !host.can("machines.setLanAccess")}
+              onChange={(checked) => void toggle(checked)}
+            />
+          </View>
+        }
+      />
+      <If when={error()}>
+        {(message) => (
+          <SetRow divider>
+            <NextText variant="small" tone="warningInk">
+              {message()}
+            </NextText>
+          </SetRow>
+        )}
+      </If>
+    </SetSection>
+  );
+}
 
 /** The host's access token: hidden until shown, copied, or replaced after a confirmation. */
 function AccessTokenSection(props: {
@@ -689,6 +773,12 @@ export function MachinesSection() {
               </SetRow>
             </If>
           </SetSection>
+        )}
+      </If>
+
+      <If when={addresses()?.lan?.available ? addresses() : undefined}>
+        {(info) => (
+          <LanAccessSection addresses={info()} onChange={addresses.set} />
         )}
       </If>
 

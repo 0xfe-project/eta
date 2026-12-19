@@ -21,7 +21,7 @@ test("loopback-only host hides broken QR code and enables Tailscale HTTPS in one
   // Never render a broken 127.0.0.1 QR code in the loopback-only setup state.
   expect(app.count("label:Eta pairing code")).toBe(0);
   expect(app.texts()).toContain(
-    "This host only listens locally, so a phone can't reach it yet.",
+    "This host only listens on this computer. Turn on LAN access in Settings › Machines so a phone on the same network can reach it.",
   );
   // Custom URL field is directly accessible without an error gate.
   expect(app.count("label:Phone host address")).toBe(1);
@@ -142,7 +142,9 @@ test("Chinese locale renders concise zh copy in setup and port-occupied retry", 
   await app.press("label:连接手机");
   await app.waitFor("label:开启 Tailscale HTTPS");
   expect(app.count("label:Eta 配对码")).toBe(0);
-  expect(app.texts()).toContain("当前主机仅监听本机地址，手机还无法直接连接。");
+  expect(app.texts()).toContain(
+    "当前主机仅监听本机地址。在设置 › 机器里打开局域网访问，同一网络里的手机就能连接。",
+  );
 
   await app.press("label:开启 Tailscale HTTPS");
   await app.waitFor("label:改用端口 8443 重试");

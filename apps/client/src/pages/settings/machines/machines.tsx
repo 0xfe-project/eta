@@ -42,6 +42,8 @@ import { useMachineUpdate } from "./machine-update";
 import { PhonePairing } from "./phone-pairing";
 import {
   alternateTailscalePort,
+  lanUrls,
+  mergeLanAccessResult,
   mergeTailscaleServeResult,
   setTailscaleServeArgs,
   syncLocalSessionAuth,
@@ -608,6 +610,126 @@ function TailscaleHttpsRow(props: {
   );
 }
 
+/** Whether the host also listens on the local network, with its LAN address while it does. */
+function LanAccessRow(props: {
+  addresses: MachineResults["addresses"];
+  phone: boolean;
+  onChange: (next: MachineResults["addresses"]) => void;
+}) {
+  const host = useHost();
+  const c = colors();
+  const toggling = signal(false);
+  const actionError = signal("");
+  const lan = () => props.addresses.lan;
+  const url = () => lanUrls(props.addresses)[0];
+  const error = () => actionError() || lan()?.error || "";
+
+  async function toggle(enabled: boolean) {
+    if (toggling()) return;
+    toggling.set(true);
+    actionError.set("");
+    try {
+      const result = await host.call<MachineResults["setLanAccess"]>(
+        "machines",
+        "setLanAccess",
+        { enabled },
+      );
+      if (result.accessToken)
+        await syncLocalSessionAuth(host, result.accessToken);
+      props.onChange(mergeLanAccessResult(props.addresses, result));
+    } catch (err) {
+      actionError.set(problemText(err));
+    } finally {
+      toggling.set(false);
+    }
+  }
+
+  return (
+    <View
+      testID="lan-access-row"
+      style={{ borderBottomWidth: 1, borderColor: c().border }}
+    >
+      <View
+        style={{
+          ...row,
+          alignItems: "flex-start",
+          gap: space[8],
+          paddingHorizontal: space[16],
+          paddingVertical: space[8],
+        }}
+      >
+        <View
+          style={{
+            width: props.phone ? control.md : space[24],
+            height: props.phone ? control.md : space[24],
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Icon name="link" size={icon.md} tone="muted" />
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+          <Label weight={weight.regular}>{uiText("lanAccess")}</Label>
+          <If
+            when={lan()?.enabled && !lan()?.error}
+            else={
+              <Label variant="small" tone="muted">
+                {uiText("lanAccessOff")}
+              </Label>
+            }
+          >
+            <If
+              when={url()}
+              else={
+                <Label variant="small" tone="muted">
+                  {uiText("lanAccessNoAddress")}
+                </Label>
+              }
+            >
+              {(address) => (
+                <View style={{ ...row, gap: space[4] }}>
+                  <StatusDot color={c().green} />
+                  <Label
+                    variant="small"
+                    mono
+                    tone="mutedInk"
+                    lines={1}
+                    style={{ flex: 1, minWidth: 0 }}
+                  >
+                    {address()}
+                  </Label>
+                </View>
+              )}
+            </If>
+          </If>
+          <If when={error()}>
+            <Label variant="small" tone="warningInk">
+              {error()}
+            </Label>
+          </If>
+        </View>
+        <View style={{ ...row, gap: space[8], height: space[24] }}>
+          <If when={lan()?.enabled && url()}>
+            <CopyButton
+              value={() => url() ?? ""}
+              label={uiText("lanAccessCopyUrl")}
+              iconOnly
+              tone="ghost"
+              size={control.sm}
+            />
+          </If>
+          <ToggleSwitch
+            label={uiText("lanAccess")}
+            checked={Boolean(lan()?.enabled)}
+            disabled={toggling() || !host.can("machines.setLanAccess")}
+            onChange={(checked) => void toggle(checked)}
+          />
+        </View>
+      </View>
+    </View>
+  );
+}
+
 /** The host's access token: hidden until shown, copied, or replaced after a confirmation. */
 function AccessTokenRow(props: {
   addresses: MachineResults["addresses"];
@@ -827,6 +949,13 @@ export function Machines(props: {
                   phone={phone()}
                   onChange={addresses.set}
                 />
+                <If when={info().lan?.available}>
+                  <LanAccessRow
+                    addresses={info()}
+                    phone={phone()}
+                    onChange={addresses.set}
+                  />
+                </If>
                 <AccessTokenRow
                   addresses={info()}
                   phone={phone()}
