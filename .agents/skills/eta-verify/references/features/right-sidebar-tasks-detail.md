@@ -5,7 +5,7 @@ Conversation-scoped task list (`NextTasksTab`), 3-zone `DockedTaskDetail`, comme
 ## Sub-features
 
 - `tasks-tab`: conversation/project task list with sort menu, collapsible parent/subtask tree, needing-you highlights, and create button.
-- `docked-detail`: 3-zone `DockedTaskDetail` (header with back/expand-modal, timeline/goal/dependencies/live-run strip/questions, bottom `NextTaskCommentBox` + `NextTaskStatusPicker`).
+- `docked-detail`: 3-zone `DockedTaskDetail` (header with back/expand-modal, timeline/goal/dependencies/live-run strip/questions, bottom `NextTaskCommentBox` with `@` mention, `#` task completion, iOS/iPadOS `InputAccessoryView` quick toolbar, and `NextTaskStatusPicker`).
 - `detail-modal-and-prompts`: `NextTaskDetailModal`, `NextTaskRunConfirm` (status/rerun confirmation), and `NextTaskReturnModal`.
 
 ## How to get to it (user POV)
@@ -17,6 +17,7 @@ Open the Tasks tab in the chat right sidebar, click a task row for `DockedTaskDe
 ```sh
 bun run --cwd apps/client test test/next-tasks-tab.test.tsx
 bun run --cwd apps/client test test/next-task-detail-parity.test.tsx
+bun run --cwd apps/client test test/next-ios-input-accessory.test.tsx
 ```
 
 - Create a task, transition status via `NextTaskStatusPicker` (confirming `NextTaskRunConfirm` if shown), and post a comment with an attachment.
@@ -29,3 +30,4 @@ bun run --cwd apps/client test test/next-task-detail-parity.test.tsx
 - Commenting on `backlog`, `done`, or `cancelled` tasks logs the comment without starting an executor run.
 - `DockedTaskDetail` intentionally omits a Mark Done button above the reply box; initial load must show a skeleton until `tasks.<id>` settles.
 - Scroll position restores per task ID; moving or rerunning tasks with active runs or worktrees prompts for confirmation first.
+- `NextTaskCommentBox` creates a unique per-instance `inputAccessoryViewID` on iOS/iPadOS (preventing collisions when pane and docked composers coexist) and renders zero accessory chrome on Android, desktop, and web.

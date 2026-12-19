@@ -21,7 +21,7 @@ import {
   composerTarget,
   mentionLabel,
 } from "@eta/client-contracts/composer-target";
-import { computed, effect, signal, untracked } from "nsh";
+import { computed, effect, Keyboard, signal, untracked } from "nsh";
 import { useQuery } from "tanstack-query-nsh";
 import { conversationsApi } from "../api/domains/conversations";
 import { useEtaQueryClientAccessor } from "../api/eta-query";
@@ -447,6 +447,15 @@ export function createChatInput(options: ChatInputOptions) {
     if (!attachDisabled()) void host.action(() => files$.pick(editor));
   }
 
+  function insertTrigger(char: "@" | "#" | "/") {
+    if (!options.blocked()) editor.insertTrigger(char);
+  }
+
+  function dismissKeyboard() {
+    editor.blur();
+    Keyboard.dismiss();
+  }
+
   return {
     editor,
     resume,
@@ -461,6 +470,8 @@ export function createChatInput(options: ChatInputOptions) {
     attachDisabled,
     send,
     pickFiles,
+    insertTrigger,
+    dismissKeyboard,
     pullBack,
     restore,
     removeOutgoing,
@@ -483,6 +494,7 @@ export function ChatInputField(props: {
   maxHeight?: number;
   minHeight?: number;
   padding?: { top: number; bottom: number; left: number; right: number };
+  inputAccessoryViewID?: string;
   style?: ViewStyle;
 }) {
   return (
@@ -497,6 +509,7 @@ export function ChatInputField(props: {
         maxHeight={props.maxHeight}
         minHeight={props.minHeight}
         padding={props.padding}
+        inputAccessoryViewID={props.inputAccessoryViewID}
         style={props.style}
       />
     </EditorSurfaceSkin>

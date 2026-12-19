@@ -371,6 +371,11 @@ const messages = {
   nextMoveToMore: ["Move to More", "移到「更多」"],
   nextMoveOutOfMore: ["Move out of More", "移出「更多」"],
   nextResetDefaultOrder: ["Restore default order", "恢复默认顺序"],
+  nextComposerToolbar: ["Composer quick actions", "输入快捷工具栏"],
+  nextQuickMention: ["Insert @ mention", "插入 @ 提及"],
+  nextQuickTask: ["Insert # task", "插入 # 任务"],
+  nextQuickSkill: ["Insert / skill", "插入 / 技能"],
+  nextDismissKeyboard: ["Dismiss keyboard", "收起键盘"],
   pickerCopied: ["Copied source location", "已复制源码位置"],
   pickerCopyFailed: ["Could not copy source location", "无法复制源码位置"],
 } as const;

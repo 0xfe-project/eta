@@ -1,5 +1,9 @@
 export { ArtifactPreviewModal } from "./artifact-preview-modal";
 export { NextBottomSheet } from "./bottom-sheet";
+export {
+  createComposerAccessoryId,
+  NextComposerAccessory,
+} from "./composer-accessory";
 export { NextDisclosure } from "./disclosure";
 export { NextFileTreeRow } from "./file-tree";
 export { KubaiIcon } from "./kubai-icon";

@@ -9,6 +9,7 @@
 - `attachments`: `+` file/image picker and clipboard image paste (`MAX_ATTACHMENTS`).
 - `held-outbox`: `NextHeldMessages` live queued-messages card and failed-outbox retry/discard controls.
 - `blocked-and-drafts`: archived/empty blocked banner (`next-composer-blocked`) and per-conversation `Storage` drafts (`eta.composer.v2.*`).
+- `ios-keyboard-toolbar`: iOS/iPadOS-only `InputAccessoryView` (`NextComposerAccessory`) wired via per-instance `inputAccessoryViewID` with smart-spaced `@`, `#`, `/`, attach, and dismiss-keyboard actions (`44px` touch targets, `reduceMotion()`-aware).
 
 ## How to get to it (user POV)
 
@@ -19,6 +20,7 @@ Click the composer at the bottom of a conversation. Type `@` to mention, click `
 ```sh
 bun run --cwd apps/client test test/next-composer-parity.test.tsx
 bun run --cwd apps/client test test/composer.test.tsx
+bun run --cwd apps/client test test/next-ios-input-accessory.test.tsx
 ```
 
 - Type a draft, switch conversations, and reload; confirm restore from `eta.composer.v2.<origin>:<convId>` in `Storage`.
@@ -30,3 +32,4 @@ bun run --cwd apps/client test test/composer.test.tsx
 - Consecutive held messages coalesce on lane delivery (`apps/eta/src/conversations/`) inside an in-flow single-layer card.
 - `Enter` inside a code block adds a newline and exits only after two trailing blank lines; unsent attachments expire after 24 hours.
 - Archived conversations block input with `next-composer-blocked`; native OS file drag-and-drop stays manual outside `agent-browser`.
+- On Android, desktop, and web, `createComposerAccessoryId` returns `undefined` and `NextComposerAccessory` renders nothing; native 120Hz UIKit keyboard tracking requires an iOS/iPadOS device or Simulator.

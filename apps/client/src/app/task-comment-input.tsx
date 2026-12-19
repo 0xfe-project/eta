@@ -7,7 +7,7 @@ import type { ViewStyle } from "nsh";
 import type { EditorStyle } from "../shared/editor-skin-types";
 import { MAX_ATTACHMENTS } from "@eta/client-contracts";
 import { isBlankDoc } from "@eta/client-contracts/composer-doc";
-import { cleanup, effect, signal, untracked } from "nsh";
+import { cleanup, effect, Keyboard, signal, untracked } from "nsh";
 import {
   attachment,
   chatText,
@@ -112,7 +112,10 @@ export function createTaskCommentInput(options: TaskCommentInputOptions) {
       submitKeys({ onSubmit: () => void submit() }),
       mention({
         members,
-        describe: () => uiText("askForAReply"),
+        tasks: () => host.tasks(),
+        groupId: untracked(() => options.task()?.conversationId ?? undefined),
+        describe: (item) =>
+          item.kind === "task" ? item.label : uiText("askForAReply"),
         wide: options.wide,
       }),
       files$,
@@ -255,6 +258,11 @@ export function createTaskCommentInput(options: TaskCommentInputOptions) {
 
   /** ＋: pick files from the device. */
   const pick = () => void host.action(() => files$.pick(editor));
+  const insertTrigger = (char: "@" | "#" | "/") => editor.insertTrigger(char);
+  const dismissKeyboard = () => {
+    editor.blur();
+    Keyboard.dismiss();
+  };
 
   /** The agents the draft @mentions now, read again as it changes. */
   const mentions = out.mentions;
@@ -266,6 +274,8 @@ export function createTaskCommentInput(options: TaskCommentInputOptions) {
     posting,
     tooLong: limits.tooLong,
     pick,
+    insertTrigger,
+    dismissKeyboard,
     takesFiles,
     mentions,
   };
@@ -289,6 +299,7 @@ export function TaskCommentInputField(props: {
   clip?: boolean;
   padding?: { top: number; bottom: number; left: number; right: number };
   variant?: "body" | "small";
+  inputAccessoryViewID?: string;
   style?: ViewStyle;
 }) {
   return (
@@ -305,6 +316,7 @@ export function TaskCommentInputField(props: {
         clip={props.clip}
         padding={props.padding}
         variant={props.variant}
+        inputAccessoryViewID={props.inputAccessoryViewID}
         style={props.style}
       />
     </EditorSurfaceSkin>
