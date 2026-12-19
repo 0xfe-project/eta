@@ -275,15 +275,19 @@ function Fixture() {
               }}
               onClose={() => nextSheetOpen.set(false)}
             >
-              <View style={{ gap: space[8], padding: space[16] }}>
-                <NextText variant="small">
-                  {`sheet-step:${nextSheetStep()}`}
-                </NextText>
-                {btn("sheet-lock", "Lock Sheet", () => nextSheetBusy.set(true))}
-                {btn("sheet-unlock", "Unlock Sheet", () =>
-                  nextSheetBusy.set(false),
-                )}
-              </View>
+              {() => (
+                <View style={{ gap: space[8], padding: space[16] }}>
+                  <NextText variant="small">
+                    {`sheet-step:${nextSheetStep()}`}
+                  </NextText>
+                  {btn("sheet-lock", "Lock Sheet", () =>
+                    nextSheetBusy.set(true),
+                  )}
+                  {btn("sheet-unlock", "Unlock Sheet", () =>
+                    nextSheetBusy.set(false),
+                  )}
+                </View>
+              )}
             </NextBottomSheet>
           </If>
 
@@ -317,11 +321,13 @@ function Fixture() {
                 lastEvent.set("closed-right-sheet");
               }}
             >
-              <View style={{ padding: space[16] }}>
-                <NextText variant="small">
-                  {`right-task:${rightSheetDockedTask()}`}
-                </NextText>
-              </View>
+              {() => (
+                <View style={{ padding: space[16] }}>
+                  <NextText variant="small">
+                    {`right-task:${rightSheetDockedTask()}`}
+                  </NextText>
+                </View>
+              )}
             </NextBottomSheet>
           </If>
 
