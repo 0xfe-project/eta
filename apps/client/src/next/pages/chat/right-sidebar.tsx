@@ -614,6 +614,7 @@ export function NextRightSidebar(props: {
               hoverStyle={
                 canHover ? { backgroundColor: el().cardHover } : undefined
               }
+              activeStyle={{ opacity: opacity.hover }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 width: control.sm,

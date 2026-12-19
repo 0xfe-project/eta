@@ -1,4 +1,5 @@
-import type { JSX } from "nsh";
+import type { JSX, ViewStyle } from "nsh";
+import { reduceMotion } from "nsh";
 import { Tooltip as BaseTooltip } from "nsh/base";
 import { colors, nextElevation } from "../../shared/theme";
 import { border, radius, space, weight } from "../../shared/tokens";
@@ -6,6 +7,25 @@ import { NextText } from "./text";
 
 // design-value: subtle 250ms hover delay before showing icon tooltips
 const tooltipDelay = 250;
+// design-value: crisp 100ms ease-out cold-hover tooltip fade+scale (skipped during NSH 300ms warm-up)
+const tooltipTransitionMs = 100;
+const tooltipHiddenScale = 0.97;
+const tooltipEase = "cubic-bezier(0.23, 1, 0.32, 1)";
+
+function tooltipMotionStyle(): ViewStyle {
+  return reduceMotion()
+    ? {}
+    : {
+        transitionProperty: "opacity, transform",
+        transitionDuration: tooltipTransitionMs,
+        transitionTimingFunction: tooltipEase,
+      };
+}
+
+const tooltipHiddenStyle: ViewStyle = {
+  opacity: 0,
+  transform: [{ scale: tooltipHiddenScale }],
+};
 
 /**
  * Compact hover tooltip for Next UI icon-only controls and collapsed tab buttons.
@@ -29,6 +49,8 @@ export function nextHintTooltip(
       align={options?.align ?? "center"}
       offset={space[4]}
       margin={space[8]}
+      startingStyle={reduceMotion() ? undefined : tooltipHiddenStyle}
+      endingStyle={reduceMotion() ? undefined : tooltipHiddenStyle}
       style={{
         ...el().popoverStyle,
         borderRadius: radius.md,
@@ -37,6 +59,7 @@ export function nextHintTooltip(
         paddingHorizontal: space[8],
         paddingVertical: space[4],
         pointerEvents: "none",
+        ...tooltipMotionStyle(),
       }}
     >
       <NextText variant="caption" tone="ink" weight={weight.medium} lines={1}>
@@ -68,6 +91,8 @@ export function nextLinesTooltip(
       align={options?.align ?? "center"}
       offset={space[4]}
       margin={space[8]}
+      startingStyle={reduceMotion() ? undefined : tooltipHiddenStyle}
+      endingStyle={reduceMotion() ? undefined : tooltipHiddenStyle}
       style={{
         ...el().popoverStyle,
         borderRadius: radius.md,
@@ -77,6 +102,7 @@ export function nextLinesTooltip(
         paddingVertical: space[4],
         gap: space[2],
         pointerEvents: "none",
+        ...tooltipMotionStyle(),
       }}
     >
       <Each of={lines}>
