@@ -206,7 +206,7 @@ export function ComposerRecipients(props: {
                         variant="small"
                         lines={1}
                         tone={selected() ? "ink" : "mutedInk"}
-                        weight={selected() ? weight.strong : weight.regular}
+                        weight={weight.regular}
                         style={{ maxWidth: chipMaxWidth }}
                       >
                         {running()

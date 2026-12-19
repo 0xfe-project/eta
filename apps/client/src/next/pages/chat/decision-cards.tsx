@@ -636,7 +636,7 @@ export function NextQuestionCard(props: {
                         backgroundColor: active()
                           ? nextElevation(c()).cardActive
                           : nextElevation(c()).recessed,
-                        borderWidth: active() ? border.thick : border.hair,
+                        borderWidth: border.hair,
                         borderColor: active()
                           ? c().ink
                           : nextElevation(c()).surfaceBorder,
@@ -645,14 +645,19 @@ export function NextQuestionCard(props: {
                     >
                       <NextText
                         variant="small"
-                        weight={active() ? weight.strong : weight.regular}
+                        weight={weight.medium}
                         style={{ flex: 1 }}
                       >
                         {opt()}
                       </NextText>
-                      <If when={active()}>
+                      <View
+                        style={{
+                          opacity: active() ? 1 : 0,
+                          flexShrink: 0,
+                        }}
+                      >
                         <KubaiIcon name="check" sm />
-                      </If>
+                      </View>
                     </View>
                   );
                 }}

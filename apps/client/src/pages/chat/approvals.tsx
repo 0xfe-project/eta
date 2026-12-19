@@ -1077,15 +1077,15 @@ function ProposalCard(props: { operation: CaptainOperationView }) {
           variant="small"
           weight={weight.strong}
           lines={1}
-          style={{ flex: 1 }}
+          style={{ flex: 1, minWidth: 0 }}
         >
           {title()}
         </Label>
         <View
           style={{
-            paddingHorizontal: pending() ? space[4] : 0,
-            borderWidth: pending() ? 1 : 0,
-            borderColor: c().strong,
+            paddingHorizontal: space[4],
+            borderWidth: 1,
+            borderColor: pending() ? c().strong : "transparent",
             flexShrink: 0,
           }}
         >

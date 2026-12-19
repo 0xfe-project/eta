@@ -59,7 +59,7 @@ export function PictureChip(props: {
 function LegacyCardImage(props: {
   picture: ShownPicture;
   height: number;
-  onNaturalSize?: (size: PixelSize) => void;
+  contain?: boolean;
 }) {
   const c = colors();
   return (
@@ -83,12 +83,11 @@ function LegacyCardImage(props: {
             style={{
               width: "100%",
               height: props.height,
-              objectFit: "cover",
+              objectFit: props.contain ? "contain" : "cover",
             }}
             onLoad={(event) => {
               if (event.size.width <= 0 || event.size.height <= 0) return;
               setKnownPictureSize(props.picture.key, event.size);
-              props.onNaturalSize?.(event.size);
             }}
           />
         )}
@@ -167,7 +166,7 @@ function LegacySinglePictureCard(props: {
       <LegacyCardImage
         picture={props.picture}
         height={box().height}
-        onNaturalSize={(size) => naturalSize.set(size)}
+        contain={!naturalSize()}
       />
       <LegacyCardCaption picture={props.picture} single />
     </View>

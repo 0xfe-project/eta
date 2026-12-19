@@ -249,16 +249,15 @@ export function AgentEditor(props: AgentEditorProps) {
                         height: space[40],
                         alignItems: "center",
                         justifyContent: "center",
-                        borderBottomWidth: tab() === entry() ? border.thick : 0,
-                        borderColor: c().ink,
+                        borderBottomWidth: border.thick,
+                        borderColor:
+                          tab() === entry() ? c().ink : "transparent",
                         cursor: "pointer",
                       }}
                     >
                       <Label
                         variant="small"
-                        weight={
-                          tab() === entry() ? weight.strong : weight.regular
-                        }
+                        weight={weight.regular}
                         tone={tab() === entry() ? "ink" : "mutedInk"}
                       >
                         {tabLabel(entry())}

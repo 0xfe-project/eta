@@ -563,12 +563,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           backgroundColor: desktopWindow ? undefined : c().canvas,
         }}
       >
-        <If
-          when={
-            desktopWindow &&
-            (isPhone() || page() === "settings" || host.disconnected())
-          }
-        >
+        <If when={desktopWindow && (isPhone() || page() === "settings")}>
           <WindowBar />
         </If>
         <If when={host.disconnected()}>

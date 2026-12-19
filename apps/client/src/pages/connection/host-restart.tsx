@@ -147,7 +147,7 @@ export function HostRestartScreen(props: { onConnect: () => void }) {
                   <If
                     when={ctrl.slow()}
                     else={
-                      <Label variant="small" tone="muted">
+                      <Label variant="small" tone="muted" tabular>
                         {uiText("updateScreenFoot", {
                           elapsed: formatUpgradeElapsed(ctrl.elapsedMs()),
                         })}
@@ -183,7 +183,7 @@ export function HostRestartScreen(props: { onConnect: () => void }) {
                           label={uiText("changeHost")}
                           onPress={props.onConnect}
                         />
-                        <Label variant="small" tone="muted">
+                        <Label variant="small" tone="muted" tabular>
                           {uiText("updateStillTrying", {
                             elapsed: formatUpgradeElapsed(ctrl.elapsedMs()),
                           })}

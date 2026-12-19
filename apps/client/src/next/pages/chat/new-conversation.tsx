@@ -408,7 +408,7 @@ export function NextNewConversation(props: {
                         <NextText
                           variant={isPhone() ? "small" : "caption"}
                           tone={active() ? "ink" : "muted"}
-                          weight={active() ? weight.strong : weight.medium}
+                          weight={weight.medium}
                         >
                           {machine().name}
                         </NextText>

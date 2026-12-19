@@ -91,7 +91,7 @@ export function Chip(props: {
             </If>
             <Label
               variant="small"
-              weight={props.selected ? weight.strong : weight.regular}
+              weight={weight.regular}
               tone={textTone()}
               lines={1}
               style={{ flexShrink: 1, minWidth: 0 }}
@@ -122,7 +122,7 @@ export function Chip(props: {
           </If>
           <Label
             variant="small"
-            weight={props.selected ? weight.strong : weight.regular}
+            weight={weight.regular}
             tone={textTone()}
             lines={1}
             style={{ flexShrink: 1, minWidth: 0 }}

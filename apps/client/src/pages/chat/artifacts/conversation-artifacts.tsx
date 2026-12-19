@@ -539,8 +539,8 @@ function PageButton(props: {
         justifyContent: "center",
         height: props.phone ? control.lg : control.sm,
         minWidth: props.phone ? control.md : space[20],
-        borderWidth: props.selected ? 1 : 0,
-        borderColor: c().ink,
+        borderWidth: 1,
+        borderColor: props.selected ? c().ink : "transparent",
         opacity: props.disabled ? opacity.disabled : 1,
         cursor: props.disabled ? "default" : "pointer",
       }}

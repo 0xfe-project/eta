@@ -130,11 +130,7 @@ export function Tabs<T extends string>(props: {
                 variant={
                   props.labelVariant ?? (props.stretch ? "small" : undefined)
                 }
-                weight={
-                  active() && (props.boldActive ?? props.stretch)
-                    ? weight.strong
-                    : weight.regular
-                }
+                weight={weight.regular}
                 tone={
                   active()
                     ? "ink"
@@ -241,9 +237,7 @@ export function Segmented<T extends string>(props: {
             >
               <Label
                 variant={props.labelVariant ?? "small"}
-                weight={
-                  active() && props.boldActive ? weight.strong : weight.regular
-                }
+                weight={weight.regular}
                 tone={active() ? (props.subtle ? "ink" : "buttonInk") : "muted"}
               >
                 {option().label}
