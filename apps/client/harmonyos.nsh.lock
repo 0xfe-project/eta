@@ -42,6 +42,14 @@
       "module": "nsh-fonts"
     },
     {
+      "name": "nsh-mdns",
+      "version": "0.1.3",
+      "source": "git+https://github.com/Fldicoahkiin/nsh-mdns?tag=v0.1.3",
+      "commit": "b1ab744862d674dc533bcd589721cc502c789e76",
+      "dir": "github.com/Fldicoahkiin/nsh-mdns/0.1.3",
+      "module": "nsh-mdns"
+    },
+    {
       "name": "nsh-platform-harmonyos",
       "version": "0.10.0",
       "source": "git+https://github.com/huacnlee/nsh-platform-harmonyos?tag=v0.10.0",
