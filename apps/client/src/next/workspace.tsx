@@ -570,6 +570,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           <NextReconnectingBanner
             onReconnect={() => host.reconnect()}
             onConnect={props.onConnect}
+            topOffset={desktopWindow ? control.touch + space[8] : space[8]}
           />
         </If>
 

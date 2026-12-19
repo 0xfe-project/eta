@@ -14,6 +14,7 @@ const dotSize = 7;
 export function NextReconnectingBanner(props: {
   onReconnect?: () => void;
   onConnect: () => void;
+  topOffset?: number;
 }) {
   const c = colors();
   const el = () => nextElevation(c());
@@ -25,7 +26,7 @@ export function NextReconnectingBanner(props: {
       style={{
         ...row,
         position: "absolute",
-        top: space[8],
+        top: props.topOffset ?? space[8],
         left: space[16],
         right: space[16],
         zIndex: layer.toast,

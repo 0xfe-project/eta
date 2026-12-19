@@ -1017,7 +1017,7 @@ export function NextSidebar(props: SidebarProps) {
     );
   }
 
-  const embedded = () => desktopWindow && !host.disconnected();
+  const embedded = () => desktopWindow;
   const railWidth = () =>
     desktopWindow ? Math.max(sizes.rail, titleBar().left) : collapsedRailWidth;
   const actions = () => (
