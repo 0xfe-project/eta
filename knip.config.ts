@@ -94,6 +94,7 @@ export default {
         // nshm modules: nsh.json "dependencies" installs them, not package.json.
         "etavatar",
         "nsh-browsers",
+        "nsh-mdns",
         "nsh-directories",
         "nsh-file-dialogs",
         "nsh-extra",

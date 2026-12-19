@@ -1,6 +1,7 @@
 import type { JSX } from "nsh";
 import type { Layout } from "../../components";
 import type { HostAddress } from "../../services/host";
+import type { NearbyHost } from "../../services/nearby-hosts";
 import type { ConnectionFailure, Diagnosis } from "./diagnostics";
 import { parseConnectLink } from "@eta/client-contracts/connect-link";
 import { cleanup, effect, platform, signal, View } from "nsh";
@@ -32,6 +33,7 @@ import {
   localProgress,
   startLocalHost,
 } from "./local-host";
+import { NearbyHostsList } from "./nearby-hosts-list";
 import { PhoneConnectionForm } from "./phone-form";
 import { SavedHostsList } from "./saved-hosts-list";
 import { Scanner } from "./scanner";
@@ -407,6 +409,26 @@ export function Connection(props: {
     </If>
   );
 
+  /** A host found on this network: its address in the field, the token still to enter. */
+  function pickNearby(host: NearbyHost) {
+    if (busy()) return;
+    draft.set(shownAddress(host.origin));
+    token.set("");
+    remote.set(true);
+    error.set("");
+    problem.set(undefined);
+  }
+
+  const nearbySection = (boxed: boolean) => (
+    <NearbyHostsList
+      saved={savedHosts.hosts().map((host) => host.origin)}
+      phone={!boxed}
+      boxed={boxed}
+      busy={Boolean(busy())}
+      onPick={pickNearby}
+    />
+  );
+
   const scanLabel = () =>
     remoteFailure() ? uiText("scanAgain") : uiText("scanTheCodeOnYourComputer");
   return (
@@ -520,7 +542,12 @@ export function Connection(props: {
             </If>
             <If when={phone()}>
               <PhoneConnectionForm
-                saved={savedSection(false)}
+                saved={
+                  <>
+                    {savedSection(false)}
+                    {nearbySection(false)}
+                  </>
+                }
                 address={draft()}
                 remoteFailure={remoteFailure()}
                 remoteTitle={remoteTitle()}
@@ -555,6 +582,7 @@ export function Connection(props: {
                 }}
               >
                 {savedSection(true)}
+                {nearbySection(true)}
                 <If
                   when={desktop()}
                   else={

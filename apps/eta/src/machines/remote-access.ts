@@ -20,6 +20,7 @@ import type {
 import type { WireListener } from "@eta/server";
 import type { Access } from "../access";
 import type { SettingStore } from "../settings/store";
+import type { Advertise, Advertisement } from "./advertise";
 import type { Tailscale } from "./tailscale";
 import { hostname } from "node:os";
 import { WELL_KNOWN_HOST_PATH } from "@eta/client-contracts";
@@ -61,6 +62,19 @@ interface TailscaleServePreference {
  * turned off, so turning it on again gives other devices the same address.
  */
 const LAN_ACCESS_SETTING_KEY = "remote.lan";
+/**
+ * The mDNS host name the LAN listener's address records go under: one of its own, never the
+ * computer's (`studio.local`). The system's responder answers for the computer's name, and a second
+ * answer for it from this process is a conflict that makes macOS rename the computer.
+ */
+function lanHostName(hostId: string | undefined): string {
+  const id = (hostId ?? "")
+    .replace(/[^a-z0-9]/gi, "")
+    .slice(0, 8)
+    .toLowerCase();
+  return `eta-${id || "host"}.local`;
+}
+
 /** The port tried first; one already taken gives way to any free port, which is then kept. */
 const DEFAULT_LAN_PORT = 8787;
 
@@ -228,6 +242,8 @@ export interface RemoteAccessOptions {
   listen?:
     | ((options: { hostname: string; port: number }) => WireListener)
     | undefined;
+  /** Say on the local network that the LAN listener is here (`_eta._tcp`). */
+  advertise?: Advertise | undefined;
   changed: () => void;
   warn: (message: string) => void;
 }
@@ -247,8 +263,10 @@ export class RemoteAccess {
   readonly #listen:
     | ((options: { hostname: string; port: number }) => WireListener)
     | undefined;
+  readonly #advertise: Advertise | undefined;
   #lan: LanAccessPreference;
   #lanListener: WireListener | undefined;
+  #advertisement: Advertisement | undefined;
   #lanError: string | undefined;
 
   #enabled: boolean;
@@ -278,6 +296,7 @@ export class RemoteAccess {
     this.#warn = options.warn;
     this.#cloudVmFixed = options.onCloudVm;
     this.#listen = options.listen;
+    this.#advertise = options.advertise;
     this.#lan = readLanAccessPreference(options.settings);
 
     const pref = readTailscaleServePreference(options.settings);
@@ -289,6 +308,32 @@ export class RemoteAccess {
   /** Stop publishing: a reconcile still running when the host closes must not expose it after. */
   close(): void {
     this.#closed = true;
+    this.#closeLan();
+  }
+
+  /** Advertise the LAN listener that just opened, with the host's id in its TXT record. */
+  #openedLan(listener: WireListener): void {
+    this.#lanListener = listener;
+    const hostId = this.#hostId();
+    try {
+      this.#advertisement = this.#advertise?.({
+        // The computer's name as people know it: macOS's ends in `.local`.
+        name: hostname().replace(/\.local$/i, ""),
+        host: lanHostName(hostId),
+        port: listener.port,
+        txt: hostId === undefined ? {} : { hostId },
+      });
+    } catch (error) {
+      // Listed or not, the host answers at its address: a failed advertisement is only said.
+      this.#warn(
+        `[eta] LAN access: could not advertise on the local network: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  #closeLan(): void {
+    this.#advertisement?.stop();
+    this.#advertisement = undefined;
     this.#lanListener?.stop();
     this.#lanListener = undefined;
   }
@@ -323,10 +368,7 @@ export class RemoteAccess {
   restoreLanAccess(): void {
     if (!this.#lan.enabled || !this.#lanAvailable()) return;
     try {
-      this.#lanListener = this.#openLan(
-        this.#lan.port ?? DEFAULT_LAN_PORT,
-        false,
-      );
+      this.#openedLan(this.#openLan(this.#lan.port ?? DEFAULT_LAN_PORT, false));
       this.#lanError = undefined;
     } catch (error) {
       this.#lanError = `Port ${this.#lan.port ?? DEFAULT_LAN_PORT} could not be opened: ${error instanceof Error ? error.message : String(error)}`;
@@ -347,17 +389,15 @@ export class RemoteAccess {
     if (input.enabled) {
       if (this.#lanListener === undefined) {
         try {
-          this.#lanListener = this.#openLan(
-            this.#lan.port ?? DEFAULT_LAN_PORT,
-            true,
+          this.#openedLan(
+            this.#openLan(this.#lan.port ?? DEFAULT_LAN_PORT, true),
           );
         } catch (error) {
           this.#lanError = `No port could be opened: ${error instanceof Error ? error.message : String(error)}`;
         }
       }
     } else {
-      this.#lanListener?.stop();
-      this.#lanListener = undefined;
+      this.#closeLan();
     }
     this.#lan = {
       enabled: input.enabled && this.#lanListener !== undefined,

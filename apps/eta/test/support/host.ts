@@ -76,6 +76,8 @@ export async function testHost(
     // The machine's Claude Code or Codex are not this test's business: a test that is about
     // runtimes hands in scripted ones.
     runtimes: false,
+    // Saying on the real local network that a test host is here is not this test's business.
+    advertise: () => ({ stop: () => {} }),
     ...overrides,
     search: overrides.search ?? { startDelayMs: SEARCH_START_OUT_OF_REACH_MS },
   });
