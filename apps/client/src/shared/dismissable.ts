@@ -45,12 +45,6 @@ export function createDismissable(options: {
   };
 }
 
-export function topDismissable(): "absent" | "dismissable" | "blocked" {
-  const top = stack().at(-1);
-  if (!top) return "absent";
-  return top.enabled() ? "dismissable" : "blocked";
-}
-
 export function dismissTop(): boolean {
   const top = stack().at(-1);
   if (top && top.enabled()) {

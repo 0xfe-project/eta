@@ -192,6 +192,16 @@ export function Onboard(props: {
         width={dialogWidth.xl}
         height={props.phone ? "100%" : undefined}
         onClose={closeAndSave}
+        onBack={() => {
+          if (working()) return true;
+          const prev = previous();
+          if (prev !== undefined && step() < completeScreen) {
+            step.set(prev);
+            return true;
+          }
+          closeAndSave();
+          return true;
+        }}
         dismissible={false}
         hideHeader
       >

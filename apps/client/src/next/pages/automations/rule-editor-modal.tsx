@@ -642,6 +642,7 @@ export function RuleEditorModal(props: {
       }
       subtitle={uiText("autoModalSubtitle")}
       width={ruleModalWidth}
+      dismissible={!busy()}
       onClose={props.onClose}
       footer={
         <>

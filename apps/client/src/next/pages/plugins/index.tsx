@@ -7,6 +7,7 @@ import { cleanup, effect, signal, untracked, View, windowSize } from "nsh";
 import { Input } from "nsh/base";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
+import { registerBackHandler } from "../../../shared/back-handler";
 import {
   clearClientMarketCache,
   getCachedMarketCatalog,
@@ -74,6 +75,14 @@ export function PluginsPage(props: {
   );
   // The workspace pins market to its own page; the plugins page switches local/skills in place.
   const scene = () => (props.mode === "market" ? "market" : internalScene());
+  registerBackHandler({
+    priority: "detail",
+    enabled: () => scene() === "market" && Boolean(props.onReturnToNewAgent),
+    onBack: () => {
+      props.onReturnToNewAgent?.();
+      return true;
+    },
+  });
   const selectedPlugin = signal(props.initialPlugin ?? "");
   let lastInitialScene = props.initialScene;
   let lastInitialPlugin = props.initialPlugin;

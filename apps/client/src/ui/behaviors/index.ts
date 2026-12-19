@@ -1,11 +1,6 @@
 export { createAdjustable } from "./adjustable";
 export { createDisclosure } from "./disclosure";
-export {
-  createDismissable,
-  dismissStackSize,
-  dismissTop,
-  topDismissable,
-} from "./dismissable";
+export { createDismissable, dismissStackSize, dismissTop } from "./dismissable";
 export { createPressable } from "./pressable";
 export { definePrimitive } from "./primitive";
 export { createRovingFocus } from "./roving-focus";

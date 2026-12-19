@@ -249,8 +249,14 @@ export function SkillDetail(props: {
     void read(prior.path, { kind: "offset", y: prior.y }, prior.metadata);
   }
   registerBackLayer({
-    enabled: () => phone() || history().length > 0,
-    onBack: previousFile,
+    enabled: () => showFiles() || phone() || history().length > 0,
+    onBack: () => {
+      if (showFiles()) {
+        showFiles.set(false);
+        return;
+      }
+      previousFile();
+    },
   });
   function toggleFiles() {
     if (showFiles()) position.set({ kind: "offset", y: scrollY });

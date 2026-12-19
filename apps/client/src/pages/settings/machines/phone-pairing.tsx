@@ -11,6 +11,7 @@ import { control, space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import { registerBackHandler } from "../../../shared/back-handler";
 import { Callout, Chip, CopyButton } from "../../../ui";
 import {
   alternateTailscalePort,
@@ -67,6 +68,14 @@ export function PhonePairing(props: {
 
   const wide = () => windowSize().width >= widePopoverThreshold && !props.phone;
   const popover = () => wide() || (!props.phone && !!props.anchor);
+  registerBackHandler({
+    priority: "overlay",
+    enabled: popover,
+    onBack: () => {
+      props.onClose();
+      return true;
+    },
+  });
   const reachableRoutes = () =>
     (addresses()?.routes ?? []).filter((route) => route.reachable);
   const hasReachable = () => reachableRoutes().length > 0;

@@ -19,6 +19,7 @@ import {
 import { Input } from "nsh/base";
 import { uiText } from "../../../i18n";
 import { problemText } from "../../../services/problem-text";
+import { registerBackHandler } from "../../../shared/back-handler";
 import { openExternalLink } from "../../../shared/browsers";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import {
@@ -273,6 +274,26 @@ export function NextSkillDetail(props: {
     if (override !== undefined) return override;
     return isWide();
   };
+  registerBackHandler({
+    priority: "detail",
+    enabled: () =>
+      (!isWide() && treeOpen()) || editing() || history().length > 0,
+    onBack: () => {
+      if (!isWide() && treeOpen()) {
+        treeToggleOverride.set(false);
+        return true;
+      }
+      if (editing()) {
+        if (!saveBusy()) editing.set(false);
+        return true;
+      }
+      if (history().length > 0) {
+        previousFile();
+        return true;
+      }
+      return false;
+    },
+  });
 
   effect(() => {
     const skill = props.skill.path;

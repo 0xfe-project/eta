@@ -1,6 +1,7 @@
 import type { EditorSuggestionListProps } from "../../shared/editor-skin-types";
 import { computed, View } from "nsh";
 import { uiText } from "../../i18n";
+import { registerBackHandler } from "../../shared/back-handler";
 import { EmptyState } from "../empty-state";
 import { SmoothScroll } from "../smooth-scroll";
 import { Caption, Label } from "../text";
@@ -16,6 +17,14 @@ export function LegacySuggestionList(props: EditorSuggestionListProps) {
   const open = computed(
     () => (props.menu()?.items.length ?? 0) > 0 || props.missed() !== null,
   );
+  registerBackHandler({
+    priority: "overlay",
+    enabled: open,
+    onBack: () => {
+      props.onDismiss();
+      return true;
+    },
+  });
   const missedText = () => {
     const missed = props.missed();
     if (!missed) return "";

@@ -32,6 +32,7 @@ import { follow, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { FileScope } from "../../../services/local-files";
 import { problemText } from "../../../services/problem-text";
+import { registerBackHandler } from "../../../shared/back-handler";
 import {
   collectPendingChatDecisions,
   filterOffScreenDecisions,
@@ -102,6 +103,13 @@ const lateInsertWidth = 356;
 
 function DrawerDismiss(props: { onDismiss: () => void }) {
   createDismissable({ onDismiss: props.onDismiss });
+  registerBackHandler({
+    priority: "drawer",
+    onBack: () => {
+      props.onDismiss();
+      return true;
+    },
+  });
   return null;
 }
 
@@ -174,6 +182,14 @@ export function NextChatPage(props: {
     if (props.onDockedTaskChange) props.onDockedTaskChange(taskId);
     else localDockedTaskId.set(taskId);
   };
+  registerBackHandler({
+    priority: "detail",
+    enabled: () => Boolean(dockedTaskId()),
+    onBack: () => {
+      setDockedTaskId("");
+      return true;
+    },
+  });
   let userPickedRightTab = Boolean(props.dockedTaskId);
   let syncedStoredRightTab = false;
   const rightTab = signal<NextRightTab>(
@@ -1072,7 +1088,13 @@ export function NextChatPage(props: {
             else={
               <Overlay style={{ ...fill, zIndex: layer.modal }}>
                 <DrawerDismiss
-                  onDismiss={() => narrowRightDrawerOpen.set(false)}
+                  onDismiss={() => {
+                    if (dockedTaskId()) {
+                      setDockedTaskId("");
+                      return;
+                    }
+                    narrowRightDrawerOpen.set(false);
+                  }}
                 />
                 <View style={fill}>
                   <View
@@ -1101,6 +1123,13 @@ export function NextChatPage(props: {
           >
             <NextBottomSheet
               testID="next-right-sidebar-sheet"
+              onEscape={() => {
+                if (dockedTaskId()) {
+                  setDockedTaskId("");
+                  return true;
+                }
+                return false;
+              }}
               onClose={() => narrowRightDrawerOpen.set(false)}
             >
               {(close) => renderRightSidebar("sheet", close)}

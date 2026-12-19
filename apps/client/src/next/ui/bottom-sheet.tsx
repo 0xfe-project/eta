@@ -8,6 +8,7 @@ import {
   View,
   windowSize,
 } from "nsh";
+import { registerBackHandler } from "../../shared/back-handler";
 import { createDismissable } from "../../shared/dismissable";
 import { motion } from "../../shared/motion";
 import { colors, fill, nextElevation } from "../../shared/theme";
@@ -74,6 +75,8 @@ export function NextBottomSheet(props: {
   testID?: string;
   heightFraction?: number;
   backgroundColor?: string;
+  dismissible?: boolean;
+  onEscape?: () => boolean;
   onClose: () => void;
   onBeforeClose?: () => boolean;
   children: (close: () => void) => JSX.Element;
@@ -141,7 +144,10 @@ export function NextBottomSheet(props: {
     if (!gone) props.onClose();
   };
 
-  const canClose = () => !leaving() && props.onBeforeClose?.() !== false;
+  const canClose = () =>
+    !leaving() &&
+    props.dismissible !== false &&
+    props.onBeforeClose?.() !== false;
 
   const requestClose = () => {
     if (canClose()) void exit();
@@ -176,7 +182,8 @@ export function NextBottomSheet(props: {
   };
 
   const responder = PanResponder.create({
-    onStartShouldSetPanResponder: () => !leaving(),
+    onStartShouldSetPanResponder: () =>
+      !leaving() && props.dismissible !== false,
     onPanResponderGrant: (e) => {
       lastMoveAt = e.timestamp;
       if (!leaving()) void grab();
@@ -213,7 +220,22 @@ export function NextBottomSheet(props: {
     },
   });
 
-  createDismissable({ onDismiss: requestClose });
+  createDismissable({
+    enabled: () => props.dismissible !== false,
+    onDismiss: () => {
+      if (props.onEscape?.()) return;
+      requestClose();
+    },
+  });
+  registerBackHandler({
+    priority: "overlay",
+    onBack: () => {
+      if (props.onEscape?.()) return true;
+      if (props.dismissible === false) return true;
+      requestClose();
+      return true;
+    },
+  });
 
   return (
     <Overlay style={{ ...fill, zIndex: layer.modal }}>
@@ -227,7 +249,7 @@ export function NextBottomSheet(props: {
         <View
           role="button"
           accessibilityLabel="Close"
-          onPress={requestClose}
+          onPress={props.dismissible === false ? undefined : requestClose}
           style={{
             ...fill,
             backgroundColor: el().scrim,

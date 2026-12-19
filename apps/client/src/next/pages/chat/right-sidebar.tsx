@@ -32,6 +32,7 @@ import { paneWidth } from "../../../app/pane-width";
 import { PaneHandle } from "../../../app/split-pane";
 import { navigationFill } from "../../../desktop/material";
 import { useText } from "../../../i18n";
+import { registerBackHandler } from "../../../shared/back-handler";
 import {
   isDefaultRightTabOrder,
   moveRightTab,
@@ -361,6 +362,14 @@ export function NextRightSidebar(props: {
     at: Point;
     disabled: boolean;
   } | null>(null);
+  registerBackHandler({
+    priority: "overlay",
+    enabled: () => Boolean(webMenu()),
+    onBack: () => {
+      webMenu.set(null);
+      return true;
+    },
+  });
   const tabFrames = new Map<RightTabId, Bounds>();
   const frameRev = signal(0);
   const thumbAnimated = signal(false);

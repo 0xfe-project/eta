@@ -38,6 +38,7 @@ import {
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import { registerBackHandler } from "../../../shared/back-handler";
 import { buildProviderSavePayload } from "../../../shared/settings-builders";
 import { Tabs } from "../../../ui";
 import { createDismissable } from "../../../ui/behaviors";
@@ -79,6 +80,13 @@ export function ProviderDetail(props: {
   const catalog = signal<EtaModelConfig[]>(provider()?.models ?? []);
   const name = signal(provider()?.name ?? "");
   const busy = signal("");
+  registerBackHandler({
+    priority: "overlay",
+    onBack: () => {
+      if (!busy()) props.onClose();
+      return true;
+    },
+  });
   const check = signal<ProviderCheck | undefined>(undefined);
   const tab = signal<"models" | "connection">("models");
   const query = signal("");

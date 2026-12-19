@@ -12,6 +12,7 @@ import {
 } from "../../../app/insert-input";
 import { uiText } from "../../../i18n";
 import { clock, useHost } from "../../../services/host";
+import { registerBackHandler } from "../../../shared/back-handler";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { border, opacity, radius, space, weight } from "../../../shared/tokens";
 import { NextMarkdown, NextText } from "../../ui";
@@ -181,6 +182,14 @@ export function NextInsertTrigger(props: {
   const c = colors();
   const canInsert = () =>
     host.state().status === "open" && props.recipients.length > 0;
+  registerBackHandler({
+    priority: "overlay",
+    enabled: () => props.open,
+    onBack: () => {
+      props.onClose();
+      return true;
+    },
+  });
 
   return (
     <If when={canInsert() || props.open}>

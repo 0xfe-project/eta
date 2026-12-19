@@ -29,6 +29,7 @@ import { useSavedHosts } from "../../../app/saved-hosts";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { clientUpdate } from "../../../services/client-update";
 import { follow, useHost } from "../../../services/host";
+import { registerBackHandler } from "../../../shared/back-handler";
 import { needsAttention } from "../../../shared/channel-model";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import {
@@ -116,6 +117,14 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
   );
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
   const phoneDetailOpen = signal(false);
+  registerBackHandler({
+    priority: "detail",
+    enabled: () => isPhone() && phoneDetailOpen(),
+    onBack: () => {
+      phoneDetailOpen.set(false);
+      return true;
+    },
+  });
   const diagnosticsTab = signal<DiagnosticsTabId>("overview");
   const query = signal("");
 

@@ -2,6 +2,8 @@ import type { JSX, ViewStyle } from "nsh";
 import type { Placement, PopoverProps } from "nsh/base";
 import { reduceMotion, signal } from "nsh";
 import { Popover as BasePopover } from "nsh/base";
+import { registerBackHandler } from "../../shared/back-handler";
+import { createDismissable } from "../../shared/dismissable";
 import { menuMotion } from "../../shared/motion";
 import { colors, nextElevation } from "../../shared/theme";
 import { border, radius, space } from "../../shared/tokens";
@@ -42,6 +44,19 @@ export function NextPopover(props: {
       reduceMotion(),
       placed() ?? props.placement ?? "bottom",
     );
+
+  createDismissable({
+    enabled: () => props.open && props.closeOnEscape !== false,
+    onDismiss: () => props.onOpenChange(false),
+  });
+  registerBackHandler({
+    priority: "overlay",
+    enabled: () => props.open && props.closeOnEscape !== false,
+    onBack: () => {
+      props.onOpenChange(false);
+      return true;
+    },
+  });
 
   return (
     <BasePopover

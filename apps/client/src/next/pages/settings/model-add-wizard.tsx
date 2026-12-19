@@ -364,6 +364,13 @@ export function NextAddSourceModal(props: {
       subtitle={subtitle()}
       width={wizardWidth}
       dismissible={!busy()}
+      onBack={() => {
+        if (showBack() && !busy()) {
+          back();
+          return true;
+        }
+        return false;
+      }}
       onClose={props.onClose}
       footer={
         <View
