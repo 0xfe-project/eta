@@ -332,11 +332,21 @@ export class RemoteAccess {
     });
   }
 
-  /** Discover all routes and current Tailscale HTTPS status. */
+  /** Discover all routes, current Tailscale HTTPS status, and the access token when gated. */
   async addresses(): Promise<MachineResults["addresses"]> {
     // Let unexpected `tailscale.status()` rejections propagate (e.g. broken mock in TUI tests).
     const status = await this.#tailscale?.status();
-    return await this.#buildAddresses(status);
+    return {
+      ...(await this.#buildAddresses(status)),
+      ...this.#activeAccessToken(),
+    };
+  }
+
+  /** Replace the access token (see `Access.rotateToken`). */
+  rotateAccessToken(): MachineResults["rotateAccessToken"] {
+    if (this.#access === undefined)
+      throw new Error("this host has no token gate");
+    return { accessToken: this.#access.rotateToken() };
   }
 
   /** Best default URL for phone pairing when no explicit URL was passed. */

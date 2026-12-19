@@ -2764,6 +2764,7 @@ export function createProduct(options: {
             addresses: async () => await remoteAccess.addresses(),
             setTailscaleServe: async (input) =>
               await remoteAccess.setTailscaleServe(input),
+            rotateAccessToken: () => remoteAccess.rotateAccessToken(),
             tailscale: options.tailscale,
             builds: options.daemonBuilds,
             ssh: options.ssh ?? sshRunner(join(dataDir, "run")),

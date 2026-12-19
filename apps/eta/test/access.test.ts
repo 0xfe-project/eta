@@ -601,6 +601,49 @@ describe("the token gate", () => {
   });
 });
 
+describe("replacing the token", () => {
+  it("takes a new token from machines.rotateAccessToken and refuses the old one and its cookie", async () => {
+    const file = await tokenFile();
+    const host = await testHost({ webDir: await fakeWeb(), tokenFile: file });
+    const origin = `http://127.0.0.1:${host.port}`;
+    const signIn = await fetch(`${origin}${AUTH_SESSION_PATH}`, {
+      method: "POST",
+      headers: { origin, authorization: `Bearer ${TOKEN}` },
+    });
+    const oldCookie = (signIn.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const client = await connect(`ws://127.0.0.1:${host.port}/ws`, {
+      authorization: `Bearer ${TOKEN}`,
+    });
+
+    const addresses = (await client.call("machines", "addresses")) as {
+      accessToken?: string;
+    };
+    expect(addresses.accessToken).toBe(TOKEN);
+    const { accessToken } = (await client.call(
+      "machines",
+      "rotateAccessToken",
+      {},
+    )) as { accessToken: string };
+    client.close();
+
+    expect(accessToken).not.toBe(TOKEN);
+    expect((await readFile(file, "utf8")).trim()).toBe(accessToken);
+    const version = (headers: Record<string, string>) =>
+      fetch(`${origin}/version`, { headers }).then((r) => r.status);
+    expect(await version({ authorization: `Bearer ${TOKEN}` })).toBe(401);
+    expect(await version({ cookie: oldCookie })).toBe(401);
+    expect(await version({ authorization: `Bearer ${accessToken}` })).toBe(200);
+  });
+
+  it("has no token to replace on a host without the gate", () => {
+    const access = createAccess({
+      hostname: "127.0.0.1",
+      dataDir: "/nonexistent",
+    });
+    expect(() => access.rotateToken()).toThrow(/gate is off/);
+  });
+});
+
 describe("the token file", () => {
   it("is created with mode 0600 when missing, and kept between starts", async () => {
     const dir = await tempDir("eta-token-");

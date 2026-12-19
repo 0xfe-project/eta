@@ -563,6 +563,7 @@ export const MACHINE_ACTIONS = [
   "addresses",
   "phoneLink",
   "setTailscaleServe",
+  "rotateAccessToken",
 ] as const;
 export type MachineAction = (typeof MACHINE_ACTIONS)[number];
 
@@ -677,6 +678,8 @@ export interface MachineArgs {
   addresses: Record<string, never>;
   /** Enable or disable Tailscale HTTPS (`tailscale serve`) for this host. */
   setTailscaleServe: { enabled: boolean; port?: number };
+  /** Replace the host's access token; the old one and the cookies traded for it stop working. */
+  rotateAccessToken: Record<string, never>;
 }
 
 /** An install over SSH, as it goes (`machines.installs`). */
@@ -741,6 +744,8 @@ export interface MachineResults {
     port: number;
     /** Tailscale HTTPS (`tailscale serve`) status and availability on this host. */
     tailscaleServe: TailscaleServeStatusView;
+    /** The access token when the token gate is on; absent when only this computer can connect. */
+    accessToken?: string;
   };
   setTailscaleServe: {
     ok: boolean;
@@ -750,6 +755,7 @@ export interface MachineResults {
     /** Active access token when the token gate is on, so an already-authorized local caller can bootstrap its session. */
     accessToken?: string;
   };
+  rotateAccessToken: { accessToken: string };
 }
 export type MachineCall = {
   [A in MachineAction]: Omit<CallFrame, "target" | "action" | "args"> & {

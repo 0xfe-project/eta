@@ -45,6 +45,8 @@ export interface MachinesDeps {
         port?: number;
       }) => Promise<MachineResults["setTailscaleServe"]>)
     | undefined;
+  /** Replace the host's access token. */
+  rotateAccessToken?: (() => MachineResults["rotateAccessToken"]) | undefined;
   /** Tailscale on this host, for discovery; without it the tailnet is never looked at. */
   tailscale?: Tailscale | undefined;
   /** The daemon builds carried, what `install` sends. */
@@ -231,6 +233,11 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
         wire.handle("machines", "addresses", async () => ({
           result: await deps.addresses(),
         })),
+        wire.handle("machines", "rotateAccessToken", async () => {
+          if (deps.rotateAccessToken === undefined)
+            throw new Error("this host has no token gate");
+          return { result: deps.rotateAccessToken() };
+        }),
         wire.handle("machines", "setTailscaleServe", async (call) => {
           const args = new Args(call);
           const enabled = args.optionalBoolean("enabled");

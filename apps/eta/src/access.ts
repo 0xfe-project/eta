@@ -99,6 +99,11 @@ export interface Access {
   setDynamicGate: (enabled: boolean) => string | undefined;
   /** Replace dynamic extra allowed WebSocket origins (such as the active Tailscale HTTPS origin). */
   setExtraAllowedOrigins: (origins: readonly string[]) => void;
+  /**
+   * Write a new token to the token file and gate on it from now on: the old token and every
+   * cookie traded for it are refused. Sockets already open stay open. Throws when the gate is off.
+   */
+  rotateToken: () => string;
 }
 
 /** Whether an interface or `Host` name can only be reached from this machine. */
@@ -112,14 +117,17 @@ export function isLoopback(hostname: string): boolean {
   );
 }
 
-/** Read the token, creating the file the first time (it is a secret: 0600, in a 0700 directory). */
+/** Write a new random token to `path` (it is a secret: 0600, in a 0700 directory). */
+function writeNewToken(path: string): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  writeFileSync(path, `${randomBytes(24).toString("base64url")}\n`, {
+    mode: 0o600,
+  });
+}
+
+/** Read the token, creating the file the first time. */
 function loadToken(path: string): string {
-  if (!existsSync(path)) {
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    writeFileSync(path, `${randomBytes(24).toString("base64url")}\n`, {
-      mode: 0o600,
-    });
-  }
+  if (!existsSync(path)) writeNewToken(path);
   chmodSync(path, 0o600);
   const token = readFileSync(path, "utf8").trim();
   if (token.length < MIN_TOKEN_LENGTH) {
@@ -268,19 +276,23 @@ export function createAccess(options: AccessOptions): Access {
   let currentToken: string | undefined;
   let gate: { token: Buffer; cookie: string; cookieDigest: Buffer } | undefined;
 
+  function gateOn(file: string): string {
+    const token = loadToken(file);
+    // What the cookie holds: derived from the token, so a leaked cookie is not the token.
+    const cookie = createHash("sha256")
+      .update(`eta-cookie:${token}`)
+      .digest("base64url");
+    currentTokenFile = file;
+    currentToken = token;
+    gate = { token: digest(token), cookie, cookieDigest: digest(cookie) };
+    return token;
+  }
+
   function syncGate(notify: boolean): void {
     const shouldGate = baseGated || dynamicGate;
     if (shouldGate) {
       if (gate === undefined) {
-        const file = options.tokenFile ?? join(options.dataDir, "access-token");
-        const token = loadToken(file);
-        // What the cookie holds: derived from the token, so a leaked cookie is not the token.
-        const cookie = createHash("sha256")
-          .update(`eta-cookie:${token}`)
-          .digest("base64url");
-        currentTokenFile = file;
-        currentToken = token;
-        gate = { token: digest(token), cookie, cookieDigest: digest(cookie) };
+        gateOn(options.tokenFile ?? join(options.dataDir, "access-token"));
         if (notify)
           options.onGateChange?.({
             tokenFile: currentTokenFile,
@@ -336,6 +348,12 @@ export function createAccess(options: AccessOptions): Access {
       dynamicGate = enabled;
       syncGate(true);
       return currentToken;
+    },
+    rotateToken() {
+      if (currentTokenFile === undefined)
+        throw new Error("the token gate is off: there is no token to replace");
+      writeNewToken(currentTokenFile);
+      return gateOn(currentTokenFile);
     },
     setExtraAllowedOrigins(origins: readonly string[]) {
       extraAllowed.clear();
