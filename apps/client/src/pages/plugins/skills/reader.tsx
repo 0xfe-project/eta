@@ -12,6 +12,7 @@ import {
   textFaces,
   textStyle,
 } from "../../../components";
+import { useLegacyCodeBlockActions } from "../../../components/text";
 import { space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 
@@ -304,6 +305,9 @@ export function SkillFile(props: {
     return { document, headings };
   });
   const root = signal<ViewRef>();
+  const codeActions = useLegacyCodeBlockActions({
+    fallbackAnchor: root,
+  });
   effect(() => {
     const position = props.position;
     if (!root() || !position) return;
@@ -376,7 +380,9 @@ export function SkillFile(props: {
                 },
                 link: { color: c().blue },
               }}
-              codeBlockActions={[{ id: "copy" }]}
+              codeBlockActions={codeActions.actions()}
+              renderCodeBlockAction={codeActions.renderAction}
+              onCodeBlockAction={codeActions.onAction}
             />
           </If>
         }

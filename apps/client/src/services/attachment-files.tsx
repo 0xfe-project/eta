@@ -1,4 +1,5 @@
 import type { AttachmentView } from "@eta/client-contracts";
+import type { ViewRef } from "nsh";
 import type { useHost } from "./host";
 import { attachmentPicturePath } from "@eta/client-contracts";
 import { Clipboard, context, signal } from "nsh";
@@ -24,6 +25,7 @@ export function createAttachmentFiles(host: ReturnType<typeof useHost>) {
   const busy = signal<string>();
   async function save(
     file: Pick<AttachmentView, "id" | "name" | "contentType">,
+    anchor?: ViewRef | null,
   ) {
     const address = host.address();
     if (!address || busy()) return;
@@ -60,6 +62,7 @@ export function createAttachmentFiles(host: ReturnType<typeof useHost>) {
         savedName(file.name),
         file.contentType || "application/octet-stream",
         controller.signal,
+        anchor,
       );
       if (controller.signal.aborted) {
         progress.dismiss();
@@ -89,7 +92,7 @@ export function createAttachmentFiles(host: ReturnType<typeof useHost>) {
         progress.fail({
           title: uiText("fileSaveFailed", { name: file.name }),
           detail: problemText(error),
-          onRetry: () => void save(file),
+          onRetry: () => void save(file, anchor),
         });
       }
     } finally {

@@ -1,13 +1,19 @@
-import type { JSX } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 import type {
+  TextViewCodeAction,
+  TextViewCodeActionEvent,
   TextViewDocument,
   TextViewImage,
   TextViewLinkPressEvent,
   TextViewSelectionEvent,
 } from "nsh/base";
 import type { TextVariant } from "./theme";
+import { View } from "nsh";
 import { TextView } from "nsh/base";
+import { uiText } from "../i18n";
 import { MarkdownPicture, useShownLocal } from "../services/local-files";
+import { showShare, useShareAvailable } from "../shared/system-share";
+import { Icon, Label } from "../ui/text";
 import { selectShown, takeShownCopies } from "./eta-editor/shown-selection";
 import {
   colors,
@@ -18,9 +24,56 @@ import {
   textFaces,
   textStyle,
 } from "./theme";
-import { weight } from "./tokens";
+import { icon, weight } from "./tokens";
 
 export { Caption, Icon, Label, RowChevron } from "../ui/text";
+
+/** Code block action handlers for Legacy UI `TextView`s: built-in Copy plus Share when available. */
+export function useLegacyCodeBlockActions(options?: {
+  baseActions?: TextViewCodeAction[];
+  fallbackAnchor?: () => ViewRef | undefined;
+}) {
+  const canShare = useShareAvailable();
+  let activeShareRef: ViewRef | undefined;
+  let firstShareRef: ViewRef | undefined;
+  const actions = (): TextViewCodeAction[] => {
+    const base = options?.baseActions ?? [{ id: "copy" }];
+    if (!canShare() || base.some((item) => item.id === "share")) return base;
+    return [...base, { id: "share", label: uiText("shareCode") }];
+  };
+  const renderAction = (action: TextViewCodeAction) => {
+    if (action.id !== "share") {
+      return <Label variant="caption">{action.label ?? action.id}</Label>;
+    }
+    let nodeRef: ViewRef | undefined;
+    return (
+      <View
+        ref={(node) => {
+          nodeRef = node;
+          firstShareRef ??= node;
+        }}
+        onMouseEnter={() => {
+          if (nodeRef) activeShareRef = nodeRef;
+        }}
+        onPressDown={() => {
+          if (nodeRef) activeShareRef = nodeRef;
+        }}
+        style={{ alignItems: "center", justifyContent: "center" }}
+      >
+        <Icon name="share" size={icon.sm} tone="muted" />
+      </View>
+    );
+  };
+  const onAction = ({ id, code }: TextViewCodeActionEvent) => {
+    if (id !== "share" || !code.code.trim()) return;
+    void showShare({
+      title: code.language || undefined,
+      text: code.code,
+      anchor: activeShareRef ?? firstShareRef ?? options?.fallbackAnchor?.(),
+    }).catch(() => undefined);
+  };
+  return { actions, renderAction, onAction };
+}
 
 export function Markdown(props: {
   value?: string;
@@ -89,6 +142,7 @@ export function Markdown(props: {
   // Without its own handlers, links and images that point at files on the project's machine
   // open in the app (services/local-files); other links open as the platform opens a URL.
   const local = useShownLocal();
+  const codeActions = useLegacyCodeBlockActions();
   return (
     <TextView
       markdown={props.value}
@@ -147,7 +201,9 @@ export function Markdown(props: {
         },
         link: { color: c().blue },
       }}
-      codeBlockActions={[{ id: "copy" }]}
+      codeBlockActions={codeActions.actions()}
+      renderCodeBlockAction={codeActions.renderAction}
+      onCodeBlockAction={codeActions.onAction}
     />
   );
 }

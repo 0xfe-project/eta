@@ -1,5 +1,5 @@
 import type { ArtifactResults } from "@eta/client-contracts";
-import type { PressEvent, WebViewRef } from "nsh";
+import type { PressEvent, ViewRef, WebViewRef } from "nsh";
 import type {
   ArtifactPreviewTarget,
   CaptureArtifactPdf,
@@ -40,6 +40,7 @@ import {
   validateArtifactShareUrl,
 } from "../../shared/preview-url";
 import { startProgress } from "../../shared/progress-store";
+import { showShare, useShareAvailable } from "../../shared/system-share";
 import {
   colors,
   fill,
@@ -79,6 +80,7 @@ function ToolbarButton(props: {
   disabled?: boolean;
   grouped?: boolean;
   testID?: string;
+  buttonRef?: (node: ViewRef) => void;
   onPress: (event: PressEvent) => void;
 }) {
   const c = colors();
@@ -86,6 +88,7 @@ function ToolbarButton(props: {
   const grouped = () => Boolean(props.grouped);
   return (
     <View
+      ref={props.buttonRef}
       testID={props.testID}
       role="button"
       accessibilityLabel={props.accessibilityLabel ?? props.label}
@@ -154,6 +157,7 @@ export function ArtifactPreviewModal(props: {
   const c = colors();
   const el = () => nextElevation(c());
   const text = useText();
+  const canShare = useShareAvailable();
   const { mode, printsInPage, rendersOnDemand } = artifactPreviewPlatform();
 
   follow(() => "artifacts");
@@ -219,6 +223,9 @@ export function ArtifactPreviewModal(props: {
   const reloadingPdf = signal(false);
   let exportController: AbortController | undefined;
   let exportProgress: ProgressHandle | undefined;
+  let exportPdfBtnRef: ViewRef | undefined;
+  let downloadBtnRef: ViewRef | undefined;
+  let nativeShareLinkBtnRef: ViewRef | undefined;
   let frame: WebViewRef | undefined;
   /** The renderer is mounted for an export (`rendersOnDemand`). */
   const rendering = signal(false);
@@ -404,6 +411,7 @@ export function ArtifactPreviewModal(props: {
         number,
         "pdf",
         controller.signal,
+        exportPdfBtnRef,
       );
       if (controller.signal.aborted) {
         progress.dismiss();
@@ -500,6 +508,7 @@ export function ArtifactPreviewModal(props: {
         current.number,
         "zip",
         request.signal,
+        downloadBtnRef,
       );
       if (request.signal.aborted) {
         progress.dismiss();
@@ -645,6 +654,9 @@ export function ArtifactPreviewModal(props: {
               <ToolbarButton
                 grouped
                 testID="next-artifact-export-pdf-btn"
+                buttonRef={(node) => {
+                  exportPdfBtnRef = node;
+                }}
                 label={uiText("exportPdf")}
                 icon="printer"
                 disabled={exportDisabled()}
@@ -667,6 +679,9 @@ export function ArtifactPreviewModal(props: {
             <ToolbarButton
               grouped
               testID="next-artifact-download-btn"
+              buttonRef={(node) => {
+                downloadBtnRef = node;
+              }}
               label={uiText(downloading() ? "downloading" : "download")}
               icon="download"
               disabled={downloadDisabled()}
@@ -785,6 +800,48 @@ export function ArtifactPreviewModal(props: {
             >
               {shareUrl()}
             </NextText>
+            <If when={canShare()}>
+              <View
+                ref={(node) => {
+                  nativeShareLinkBtnRef = node;
+                }}
+                testID="next-artifact-native-share-btn"
+                role="button"
+                accessibilityLabel={uiText("share")}
+                onPress={() =>
+                  void host.action(async () => {
+                    const address = host.address();
+                    if (!address) return;
+                    const link = validateArtifactShareUrl(
+                      shareUrl(),
+                      address.origin,
+                    );
+                    await showShare({
+                      title: title(),
+                      url: link.href,
+                      anchor: nativeShareLinkBtnRef,
+                    });
+                  })
+                }
+                hoverStyle={{ backgroundColor: el().cardHover }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  gap: space[4],
+                  height: control.sm,
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.md,
+                  ...el().cardStyle,
+                  flexShrink: 0,
+                  cursor: "pointer",
+                }}
+              >
+                <KubaiIcon name="share" sm />
+                <NextText variant="caption" weight={weight.medium}>
+                  {uiText("share")}
+                </NextText>
+              </View>
+            </If>
             <View
               testID="next-artifact-copy-share-btn"
               role="button"

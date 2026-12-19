@@ -6,7 +6,7 @@ Conversation artifacts tab, full-bleed `ArtifactPreviewModal`, versioning, sandb
 
 - `artifacts-tab`: search box, funnel filter popover (sort, task-linked-only, publisher with active dot + 1-click reset), and day groups (Today/Yesterday/Earlier).
 - `preview-modal`: full-bleed `ArtifactPreviewModal` with version switcher, sandboxed iframe or PDF viewer, and ZIP download.
-- `sharing-and-browsers`: public `/share/<token>/` create/copy/revoke plus Option/Alt+Click browser picker.
+- `sharing-and-browsers`: public `/share/<token>/` create/copy/revoke, native `Share` button + `anchor` `ViewRef` popover on iPad/macOS for public share links and Export PDF/ZIP downloads, plus Option/Alt+Click browser picker.
 
 ## How to get to it (user POV)
 

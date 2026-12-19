@@ -1,6 +1,8 @@
 import type { Stand } from "@eta/client-contracts/composer-markdown";
-import type { ViewStyle } from "nsh";
+import type { ViewRef, ViewStyle } from "nsh";
 import type {
+  TextViewCodeAction,
+  TextViewCodeActionEvent,
   TextViewDocument,
   TextViewInline,
   TextViewSelectionEvent,
@@ -41,6 +43,7 @@ import {
   viewDocument,
   viewSource,
 } from "../../shared/markdown-view";
+import { showShare, useShareAvailable } from "../../shared/system-share";
 import {
   colors,
   focusRing,
@@ -335,6 +338,54 @@ export function buildNextMarkdownStyles(
   };
 }
 
+/** Code block action handlers for Next UI `TextView`s: built-in Copy plus Share when available. */
+export function useNextCodeBlockActions(
+  fallbackAnchor?: () => ViewRef | undefined,
+) {
+  const canShare = useShareAvailable();
+  let activeShareRef: ViewRef | undefined;
+  let firstShareRef: ViewRef | undefined;
+  const actions = (): TextViewCodeAction[] =>
+    canShare()
+      ? [
+          { id: "copy", label: uiText("copyCode") },
+          { id: "share", label: uiText("shareCode") },
+        ]
+      : [{ id: "copy", label: uiText("copyCode") }];
+  const renderAction = (action: TextViewCodeAction) => {
+    if (action.id !== "share") {
+      return <NextText variant="caption">{action.label ?? action.id}</NextText>;
+    }
+    let nodeRef: ViewRef | undefined;
+    return (
+      <View
+        ref={(node) => {
+          nodeRef = node;
+          firstShareRef ??= node;
+        }}
+        onMouseEnter={() => {
+          if (nodeRef) activeShareRef = nodeRef;
+        }}
+        onPressDown={() => {
+          if (nodeRef) activeShareRef = nodeRef;
+        }}
+        style={{ alignItems: "center", justifyContent: "center" }}
+      >
+        <KubaiIcon name="share" sm tone="mutedInk" />
+      </View>
+    );
+  };
+  const onAction = ({ id, code }: TextViewCodeActionEvent) => {
+    if (id !== "share" || !code.code.trim()) return;
+    void showShare({
+      title: code.language || undefined,
+      text: code.code,
+      anchor: activeShareRef ?? firstShareRef ?? fallbackAnchor?.(),
+    }).catch(() => undefined);
+  };
+  return { actions, renderAction, onAction };
+}
+
 /**
  * Rich Markdown & inline-block renderer for `src/next/` backed by `nsh/base` `TextView`
  * and pure helpers in `src/shared/markdown-view.ts`.
@@ -363,6 +414,8 @@ export function NextMarkdown(props: {
   const openedPicture = signal<number | undefined>(undefined);
   const openedPastes = signal<ReadonlySet<string>>(new Set());
   const knownPictures = new Map<string, NextShownPicture>();
+  let rootRef: ViewRef | undefined;
+  const codeActions = useNextCodeBlockActions(() => rootRef);
 
   function pictureOf(node: TextViewInline): NextShownPicture | undefined {
     if (node.type === "image") {
@@ -567,6 +620,9 @@ export function NextMarkdown(props: {
 
   return (
     <View
+      ref={(node) => {
+        rootRef = node;
+      }}
       testID="next-markdown"
       accessibilityLabel={props.label}
       style={props.style}
@@ -588,7 +644,9 @@ export function NextMarkdown(props: {
           )}
           onImagePress={({ image }) => local.openImage(image)}
           styles={styles()}
-          codeBlockActions={[{ id: "copy", label: uiText("copyCode") }]}
+          codeBlockActions={codeActions.actions()}
+          renderCodeBlockAction={codeActions.renderAction}
+          onCodeBlockAction={codeActions.onAction}
           renderCustom={(read) => {
             const node = direct()
               ? standNode(read, untracked(source).stands)
@@ -684,8 +742,12 @@ export function NextMarkdown(props: {
               const clickable = Boolean(attachmentFiles && file.id);
               const saving = () =>
                 Boolean(file.id && attachmentFiles?.busy() === file.id);
+              let fileChipRef: ViewRef | undefined;
               return (
                 <View
+                  ref={(node) => {
+                    fileChipRef = node;
+                  }}
                   testID="next-file-chip"
                   role={clickable ? "button" : undefined}
                   accessibilityLabel={
@@ -701,7 +763,7 @@ export function NextMarkdown(props: {
                   }
                   onPress={
                     clickable
-                      ? () => void attachmentFiles!.save(file)
+                      ? () => void attachmentFiles!.save(file, fileChipRef)
                       : undefined
                   }
                   hoverStyle={

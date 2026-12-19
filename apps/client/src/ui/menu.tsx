@@ -1,4 +1,4 @@
-import type { JSX, ViewStyle } from "nsh";
+import type { JSX, ViewRef, ViewStyle } from "nsh";
 import type { light } from "../components/theme";
 import { signal, View } from "nsh";
 import { pickerTarget } from "../components/element-picker";
@@ -61,10 +61,13 @@ export function ActionMenu(props: {
   disabled?: boolean;
   /** What it says while it has no options: pass it only then. */
   empty?: string;
+  triggerRef?: (node: ViewRef) => void;
   children?: JSX.Element;
 }) {
   const c = colors();
-  const picker = pickerTarget("ActionMenu", "apps/client/src/ui/menu.tsx");
+  const picker = pickerTarget("ActionMenu", "apps/client/src/ui/menu.tsx", {
+    ref: (node) => props.triggerRef?.(node),
+  });
   const text = useText();
   const open = signal(false);
   const value = () =>

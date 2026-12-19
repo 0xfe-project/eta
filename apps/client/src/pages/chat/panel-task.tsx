@@ -24,6 +24,14 @@ import { StatusDot } from "../../components/status-dot";
 import { avatar, control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { taskStatusLabel } from "../../shared/chat-helpers";
+import {
+  extractTaskPulls,
+  extractTaskSummaryComment,
+  formatPrShortRef,
+} from "../../shared/inbox-items";
+import { buildTaskSharePayload } from "../../shared/share-format";
+import { showShare, useShareAvailable } from "../../shared/system-share";
 import { TaskActivity } from "../tasks/activity";
 import { actorLabel } from "../tasks/creator";
 import {
@@ -63,6 +71,8 @@ export function PanelTask(props: {
 }) {
   const c = colors();
   const host = useHost();
+  const canShare = useShareAvailable();
+  let menuRef: ViewRef | undefined;
   const state = createTaskDetailState({ ...props, docked: true });
   const { task, activity, log } = state;
   const fullGoal = signal(false);
@@ -101,6 +111,20 @@ export function PanelTask(props: {
             : `${item().description.slice(0, goalPreview)}…`;
         const replies = () =>
           activity().filter((entry) => entry.kind === "comment").length;
+        const taskSummary = () => extractTaskSummaryComment(activity(), item());
+        const deliverables = () => {
+          const summaryId = taskSummary()?.id;
+          const otherComments = activity()
+            .filter((ev) => ev.kind === "comment" && ev.id !== summaryId)
+            .map((ev) => ev.body);
+          return extractTaskPulls({
+            detail: item(),
+            summary: taskSummary()?.body,
+            description: item().description,
+            comments: otherComments,
+          }).deliverables;
+        };
+        const primaryRepo = () => deliverables()[0]?.repo;
         return (
           // Side insets sit on each part, not here: the dependency rows reach both edges so their hover does.
           <View
@@ -120,6 +144,9 @@ export function PanelTask(props: {
               </If>
               <ActionMenu
                 label={uiText("taskActions")}
+                triggerRef={(node) => {
+                  menuRef = node;
+                }}
                 triggerStyle={{
                   minWidth: control.sm,
                   width: control.sm,
@@ -136,6 +163,49 @@ export function PanelTask(props: {
                     state.editing.set(true);
                   }}
                 />
+                <If when={canShare()}>
+                  <ActionItem
+                    label={uiText("shareTask")}
+                    onSelect={() =>
+                      void showShare({
+                        ...buildTaskSharePayload({
+                          number: item().number,
+                          title: item().title,
+                          statusLabel: taskStatusLabel(item().status),
+                          summary: taskSummary()?.body,
+                          description: item().description,
+                          primaryPrUrl: deliverables()[0]?.url,
+                        }),
+                        anchor: menuRef,
+                      }).catch(() => undefined)
+                    }
+                  />
+                  <Each
+                    of={deliverables()}
+                    key={(pr) => `${pr.repo}#${pr.number}`}
+                  >
+                    {(pr) => {
+                      const shortRef = () =>
+                        formatPrShortRef(pr(), primaryRepo());
+                      return (
+                        <ActionItem
+                          label={uiText("sharePullRequest", {
+                            ref: shortRef(),
+                          })}
+                          onSelect={() =>
+                            void showShare({
+                              title: pr().title
+                                ? `${shortRef()} ${pr().title}`
+                                : shortRef(),
+                              url: pr().url,
+                              anchor: menuRef,
+                            }).catch(() => undefined)
+                          }
+                        />
+                      );
+                    }}
+                  </Each>
+                </If>
                 <ActionItem
                   label={
                     item().archivedAt ? uiText("unarchive") : uiText("archive")

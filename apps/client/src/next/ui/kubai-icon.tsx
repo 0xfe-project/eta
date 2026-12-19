@@ -31,6 +31,7 @@ import rotateCwIcon from "kubai-icons/duotone/icons/rotate-cw";
 import searchIcon from "kubai-icons/duotone/icons/search";
 import sendIcon from "kubai-icons/duotone/icons/send";
 import settingsIcon from "kubai-icons/duotone/icons/settings";
+import shareIcon from "kubai-icons/duotone/icons/share";
 import sidebarIcon from "kubai-icons/duotone/icons/sidebar";
 import slidersIcon from "kubai-icons/duotone/icons/sliders";
 import stopIcon from "kubai-icons/duotone/icons/stop";
@@ -81,6 +82,7 @@ import rotateCwLineIcon from "kubai-icons/line/icons/rotate-cw";
 import searchLineIcon from "kubai-icons/line/icons/search";
 import sendLineIcon from "kubai-icons/line/icons/send";
 import settingsLineIcon from "kubai-icons/line/icons/settings";
+import shareLineIcon from "kubai-icons/line/icons/share";
 import sidebarLineIcon from "kubai-icons/line/icons/sidebar";
 import slidersLineIcon from "kubai-icons/line/icons/sliders";
 import stopLineIcon from "kubai-icons/line/icons/stop";
@@ -431,6 +433,12 @@ const KUBAI_SPECS = {
     data: workflowIcon as KubaiIconData,
     lineData: workflowLineIcon as KubaiIconData,
     hue: { token: "blue" },
+  },
+  share: {
+    kind: "duo",
+    data: shareIcon as KubaiIconData,
+    lineData: shareLineIcon as KubaiIconData,
+    hue: { token: "mutedInk" },
   },
 } satisfies Record<string, KubaiSpec>;
 
