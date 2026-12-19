@@ -2007,7 +2007,7 @@ function SystemNoticeRow(props: { message: MessageView }) {
 // Duration (ms) a jumped-to card displays its accent highlight ring.
 const jumpHighlightMs = 2500;
 
-function NextQuoteSelectionOverlay(props: {
+export function NextQuoteSelectionOverlay(props: {
   controller: QuoteSelectionController;
 }) {
   const c = colors();
