@@ -27,7 +27,12 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextText } from "../../ui";
+import {
+  createComposerAccessoryId,
+  KubaiIcon,
+  NextComposerAccessory,
+  NextText,
+} from "../../ui";
 
 const textareaMinHeight = 24;
 const textareaMaxHeight = 96;
@@ -123,6 +128,11 @@ function NextTaskCommentBody(
 
   const canSend = () => !input.disabled();
   const shadowSet = () => nextShadowFor(c());
+  const accessoryId = createComposerAccessoryId("next-task-comment-accessory");
+  const accessoryPrefix = () =>
+    props.inputTestID
+      ? `${props.inputTestID}-accessory`
+      : "next-task-comment-accessory";
 
   return (
     <View
@@ -169,6 +179,7 @@ function NextTaskCommentBody(
           maxHeight={textareaMaxHeight}
           clip
           padding={editorPad}
+          inputAccessoryViewID={accessoryId}
         />
 
         <View
@@ -323,6 +334,17 @@ function NextTaskCommentBody(
           </View>
         </View>
       </View>
+      <NextComposerAccessory
+        nativeID={accessoryId}
+        testIDPrefix={accessoryPrefix()}
+        showAttach={input.takesFiles()}
+        attachDisabled={!input.takesFiles()}
+        onMention={() => input.insertTrigger("@")}
+        onTask={() => input.insertTrigger("#")}
+        onSkill={() => input.insertTrigger("/")}
+        onAttach={input.pick}
+        onDismiss={input.dismissKeyboard}
+      />
     </View>
   );
 }

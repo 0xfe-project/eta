@@ -27,6 +27,52 @@ import { NodeViews } from "./node-view";
 import { refusedFile, tooLarge } from "./plugins/attachment";
 import { LineRoom } from "./room";
 import { selectionMade, shownSelection } from "./shown-selection";
+import { oneStep } from "./step";
+
+const TRIGGER_PREFIXES = new Set([
+  " ",
+  "\n",
+  "\t",
+  "，",
+  "。",
+  "！",
+  "？",
+  "、",
+  "；",
+  "：",
+  ",",
+  ".",
+  "!",
+  "?",
+  ";",
+  ":",
+]);
+
+function insertEditorTrigger(
+  session: RichEditorSession,
+  char: "@" | "#" | "/",
+): void {
+  const anchor = session.selection.anchor ?? 1;
+  const head = session.selection.head ?? anchor;
+  const from = Math.min(anchor, head);
+  const resolved = session.resolve(from) as { parentOffset?: number } | null;
+  let needsSpace = false;
+  if (resolved?.parentOffset && resolved.parentOffset > 0) {
+    const prevNode = session.nodeAt(from - 1);
+    if (prevNode?.type !== "hardBreak") {
+      const prevChar = session.textBetween(from - 1, from, "\n");
+      needsSpace =
+        prevChar.length > 0
+          ? !(
+              TRIGGER_PREFIXES.has(prevChar) ||
+              (char === "/" && prevChar === "/")
+            )
+          : true;
+    }
+  }
+  session.run(oneStep(insertContent(needsSpace ? ` ${char}` : char)));
+  session.focus();
+}
 
 // The composer's editor: nsh's RichEditor (a ProseMirror state in Rust, edited natively — typing,
 // selection, input methods, undo) with the app's plugins on it. Each place that writes something
@@ -68,6 +114,10 @@ export interface EtaEditorHandle {
   /** Calls `listener` on each change of the document; returns what stops it. */
   onChange: (listener: () => void) => () => void;
   focus: () => void;
+  /** Asks the views showing the editor to give up focus (dismisses software keyboard). */
+  blur: () => void;
+  /** Inserts a quick trigger (`@`, `#`, or `/`) with smart leading space when needed. */
+  insertTrigger: (char: "@" | "#" | "/") => void;
   /** Called by `EtaEditor`. */
   view: {
     composing: (value: boolean) => void;
@@ -236,6 +286,8 @@ export function createEtaEditor(profile: EtaEditorProfile): EtaEditorHandle {
     },
     onChange: (listener) => session.on("revision", listener),
     focus: () => session.focus(),
+    blur: () => session.blur(),
+    insertTrigger: (char) => insertEditorTrigger(session, char),
     view: {
       composing: (value) => composing.set(value),
       focused: (value) => focused.set(value),
@@ -314,6 +366,8 @@ export function EtaEditor(props: {
   padding?: { top: number; bottom: number; left: number; right: number };
   /** The text's role; the density's (`body` in regular) by default. */
   variant?: "body" | "small";
+  /** Matching `InputAccessoryView` `nativeID` shown over the iOS keyboard while focused. */
+  inputAccessoryViewID?: string;
   style?: ViewStyle;
 }) {
   const c = colors();
@@ -353,6 +407,7 @@ export function EtaEditor(props: {
             placeholder={props.placeholder}
             editable={props.editable ?? true}
             autoFocus={props.autoFocus}
+            inputAccessoryViewID={props.inputAccessoryViewID}
             onFocus={() => editor.view.focused(true)}
             onBlur={() => editor.view.focused(false)}
             onCompositionChange={({ composing }) =>
