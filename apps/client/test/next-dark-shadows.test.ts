@@ -5,7 +5,7 @@ import { nextElevation, nextShadowFor, palette } from "../src/shared/theme";
 import { nextShadow } from "../src/shared/tokens";
 
 function expectedRgb(surfaceHex: string): [number, number, number] {
-  const darkened = mixHex("#000000", surfaceHex, 0.65).replace("#", "");
+  const darkened = mixHex("#000000", surfaceHex, 0.5).replace("#", "");
   return [
     Number.parseInt(darkened.slice(0, 2), 16),
     Number.parseInt(darkened.slice(2, 4), 16),
@@ -56,25 +56,67 @@ test("non-default dark palettes emit hue-tinted, softer-opacity shadows and scri
     expect(el.isDark).toBe(true);
     expect(el.shadow).toEqual(shadow);
 
-    // Hue-tinted (not pure black)
+    // Hue-tinted (not pure black) with restrained opacities and tighter blur radii
     expect(r + g + b).toBeGreaterThan(0);
-    expect(shadow.btn[0].color).toBe(expectedColor(0.24));
-    expect(shadow.btn[1].color).toBe(expectedColor(0.16));
-    expect(shadow.primary[0].color).toBe(expectedColor(0.22));
-    expect(shadow.float[0].color).toBe(expectedColor(0.44));
-    expect(shadow.float[1].color).toBe(expectedColor(0.26));
-    expect(shadow.composer[0].color).toBe(expectedColor(0.22));
-    expect(shadow.boardDetail[0].color).toBe(expectedColor(0.28));
+    expect(shadow.btn[0]).toEqual({
+      x: 0,
+      y: 1,
+      blur: 4,
+      spread: -1,
+      color: expectedColor(0.11),
+    });
+    expect(shadow.btn[1]).toEqual({
+      x: 0,
+      y: 1,
+      blur: 2,
+      color: expectedColor(0.08),
+    });
+    expect(shadow.primary[0]).toEqual({
+      x: 0,
+      y: 1,
+      blur: 4,
+      color: expectedColor(0.12),
+    });
+    expect(shadow.float[0]).toEqual({
+      x: 0,
+      y: 12,
+      blur: 28,
+      spread: -6,
+      color: expectedColor(0.24),
+    });
+    expect(shadow.float[1]).toEqual({
+      x: 0,
+      y: 4,
+      blur: 10,
+      spread: -2,
+      color: expectedColor(0.14),
+    });
+    expect(shadow.composer[0]).toEqual({
+      x: 0,
+      y: 1,
+      blur: 5,
+      color: expectedColor(0.11),
+    });
+    expect(shadow.boardDetail[0]).toEqual({
+      x: -6,
+      y: 0,
+      blur: 18,
+      color: expectedColor(0.14),
+    });
 
-    // Softer opacity than Default Dark
+    // Softer opacity and tighter blur than Default Dark
     expect(parseAlpha(shadow.btn[0].color)).toBeLessThan(
       parseAlpha(nextShadow.dark.btn[0].color),
     );
     expect(parseAlpha(shadow.float[0].color)).toBeLessThan(
       parseAlpha(nextShadow.dark.float[0].color),
     );
+    expect(shadow.float[0].blur).toBeLessThan(nextShadow.dark.float[0].blur);
+    expect(shadow.boardDetail[0].blur).toBeLessThan(
+      nextShadow.dark.boardDetail[0].blur,
+    );
 
     // Harmonized scrim
-    expect(el.scrim).toBe(expectedColor(0.56));
+    expect(el.scrim).toBe(expectedColor(0.46));
   }
 });
