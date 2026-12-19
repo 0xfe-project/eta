@@ -1234,3 +1234,41 @@ describe("the gate with LAN access and Tailscale HTTPS both on", () => {
     );
   });
 });
+
+describe("advertising LAN access", () => {
+  it("advertises the LAN port with the host's id while it is on, and withdraws it when off", async () => {
+    const advertised: {
+      name: string;
+      host: string;
+      port: number;
+      txt: Record<string, string>;
+    }[] = [];
+    let stopped = 0;
+    const host = await testHost({
+      advertise: (service) => {
+        advertised.push(service);
+        return { stop: () => (stopped += 1) };
+      },
+    });
+    const client = await connect(`ws://127.0.0.1:${host.port}/ws`);
+    const { lan } = (await client.call("machines", "setLanAccess", {
+      enabled: true,
+    })) as MachineResults["setLanAccess"];
+    const hostId = new MachineStore(host.db).primary()!.id;
+    expect(advertised).toEqual([
+      {
+        name: hostname().replace(/\.local$/i, ""),
+        host: `eta-${hostId.replaceAll("-", "").slice(0, 8)}.local`,
+        port: lan.port,
+        txt: { hostId },
+      },
+    ]);
+    // Never the computer's own host name: the system answers for that one.
+    expect(advertised[0]!.host).not.toBe(hostname());
+    expect(stopped).toBe(0);
+
+    await client.call("machines", "setLanAccess", { enabled: false });
+    client.close();
+    expect(stopped).toBe(1);
+  });
+});
