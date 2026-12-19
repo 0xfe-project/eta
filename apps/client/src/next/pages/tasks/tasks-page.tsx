@@ -9,9 +9,9 @@ import { effect, signal, View, windowSize } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
-import { registerBackHandler } from "../../../shared/back-handler";
 import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
+import { createLeavingSnapshot } from "../../../shared/push-transition";
 import {
   buildBoardColumns,
   filterBoardTasks,
@@ -32,6 +32,7 @@ import {
   NextEmptyState,
   NextText,
 } from "../../ui";
+import { PushStack } from "../../ui/push-stack";
 import { CreateTaskModal } from "./create-task-modal";
 import { NextTaskDetailModal } from "./task-detail-modal";
 import { NextTaskDetailPane } from "./task-detail-pane";
@@ -187,14 +188,168 @@ export function NextTasksPage(props: {
 
   const showPhoneDetail = () =>
     isPhone() && phoneDetailOpen() && Boolean(selectedTaskId());
-  registerBackHandler({
-    priority: "detail",
-    enabled: showPhoneDetail,
-    onBack: () => {
-      closeDetail();
-      return true;
-    },
-  });
+  const leavingTaskId = createLeavingSnapshot(
+    () => selectedTaskId() || undefined,
+  );
+
+  const renderTaskViews = () => (
+    <>
+      <If when={view() === "list"}>
+        <NextTasksList
+          groups={groups()}
+          allTasks={allTasks()}
+          foldedGroups={foldedGroups()}
+          onToggleFold={toggleFold}
+          selectedTaskId={selectedTaskId()}
+          onSelectTask={selectTask}
+          showProps={showProps()}
+          load={tasksLoad}
+          hasAnyTasks={allTasks().length > 0}
+          onClearSearch={query().trim() ? () => query.set("") : undefined}
+          onClearFilters={
+            agentFilter() || filter() !== "all"
+              ? () => {
+                  agentFilter.set("");
+                  filter.set("all");
+                }
+              : undefined
+          }
+          onCreateInGroup={(st) =>
+            createModalOpts.set({ status: st ?? "todo" })
+          }
+        />
+      </If>
+
+      <If when={view() === "board"}>
+        <If
+          when={allTasks().length > 0 || tasksLoad.shown() === "empty"}
+          else={
+            <NextEmptyState
+              testID="next-tasks-board-empty"
+              size="page"
+              load={tasksLoad}
+              loading={
+                <NextCardSkeleton label={uiText("loadingTasks")} count={3} />
+              }
+              empty={{ title: text("nextNoTasks") }}
+            />
+          }
+        >
+          <NextTasksBoard
+            columns={columns()}
+            allTasks={allTasks()}
+            selectedTaskId={selectedTaskId()}
+            onSelectTask={selectTask}
+            showProps={showProps()}
+            onCreateInLane={(st) => createModalOpts.set({ status: st })}
+            onMoveTask={(task, st) => void moveTask(task, st)}
+          />
+        </If>
+      </If>
+
+      <If when={view() === "plan"}>
+        <NextTasksPlanBoard
+          tasks={planTasks()}
+          selectedTaskId={selectedTaskId()}
+          onSelectTask={selectTask}
+          onCreateSubtask={(parentId) =>
+            createModalOpts.set({ status: "todo", parentId })
+          }
+          onAddStep={(stepOpts) =>
+            createModalOpts.set({
+              status: "todo",
+              parentId: stepOpts.parentId,
+              conversationId: stepOpts.conversationId,
+              dependsOn: stepOpts.dependsOn,
+            })
+          }
+        />
+      </If>
+    </>
+  );
+
+  const renderTasksHeader = () => (
+    <NextTasksHeader
+      tasks={allTasks()}
+      view={view()}
+      onViewChange={view.set}
+      filter={filter()}
+      onFilterChange={filter.set}
+      agentFilter={agentFilter()}
+      onAgentFilterChange={agentFilter.set}
+      query={query()}
+      onQueryChange={query.set}
+      groupBy={groupBy()}
+      onGroupByChange={groupBy.set}
+      showDone={showDone()}
+      onShowDoneChange={showDone.set}
+      showArchived={showArchived()}
+      onShowArchivedChange={showArchived.set}
+      showProps={showProps()}
+      onToggleProp={toggleProp}
+      displayOpen={displayOpen()}
+      onDisplayOpenChange={displayOpen.set}
+      onCreateTask={() => createModalOpts.set({ status: "todo" })}
+    />
+  );
+
+  const renderPhoneDetail = () => (
+    <View
+      style={{
+        ...grow,
+        backgroundColor: nextElevation(c()).recessed,
+        overflow: "hidden",
+      }}
+    >
+      <View
+        testID="next-tasks-phone-back-bar"
+        style={{
+          ...row,
+          height: control.touch,
+          paddingHorizontal: space[8],
+          backgroundColor: nextElevation(c()).recessed,
+          borderBottomWidth: border.hair,
+          borderColor: nextElevation(c()).railBorder,
+          flexShrink: 0,
+        }}
+      >
+        <View
+          role="button"
+          focusable
+          accessibilityLabel={text("back")}
+          onPress={closeDetail}
+          hoverStyle={{ backgroundColor: c().selectedSoft }}
+          focusVisibleStyle={focusRing(c())}
+          style={{
+            ...row,
+            height: control.touch,
+            paddingHorizontal: space[8],
+            gap: space[4],
+            borderRadius: radius.md,
+            cursor: "pointer",
+          }}
+        >
+          <KubaiIcon name="back" sm />
+          <NextText variant="small" weight={weight.medium}>
+            {text("tasks")}
+          </NextText>
+        </View>
+      </View>
+      <If when={leavingTaskId()}>
+        {(tid) => (
+          <NextTaskDetailPane
+            taskId={tid()}
+            isBoard={view() === "board"}
+            phone
+            onClose={closeDetail}
+            onOpenInChat={props.onOpenTaskInChat}
+            onOpenModal={() => detailModalOpen.set(true)}
+            onSelectTask={selectTask}
+          />
+        )}
+      </If>
+    </View>
+  );
 
   return (
     <View
@@ -205,166 +360,72 @@ export function NextTasksPage(props: {
         overflow: "hidden",
       }}
     >
-      <If when={!showPhoneDetail()}>
-        <NextTasksHeader
-          tasks={allTasks()}
-          view={view()}
-          onViewChange={view.set}
-          filter={filter()}
-          onFilterChange={filter.set}
-          agentFilter={agentFilter()}
-          onAgentFilterChange={agentFilter.set}
-          query={query()}
-          onQueryChange={query.set}
-          groupBy={groupBy()}
-          onGroupByChange={groupBy.set}
-          showDone={showDone()}
-          onShowDoneChange={showDone.set}
-          showArchived={showArchived()}
-          onShowArchivedChange={showArchived.set}
-          showProps={showProps()}
-          onToggleProp={toggleProp}
-          displayOpen={displayOpen()}
-          onDisplayOpenChange={displayOpen.set}
-          onCreateTask={() => createModalOpts.set({ status: "todo" })}
+      <If when={isPhone()}>
+        <PushStack
+          testID="next-tasks-phone-stack"
+          open={showPhoneDetail()}
+          animated
+          onBack={closeDetail}
+          backPriority="detail"
+          base={() => (
+            <View
+              style={{
+                ...grow,
+                backgroundColor: nextElevation(c()).recessed,
+                overflow: "hidden",
+              }}
+            >
+              {renderTasksHeader()}
+              <View
+                onPress={() => {
+                  if (displayOpen()) displayOpen.set(false);
+                }}
+                style={{
+                  ...row,
+                  ...grow,
+                  alignItems: "stretch",
+                  overflow: "hidden",
+                }}
+              >
+                {renderTaskViews()}
+              </View>
+            </View>
+          )}
+          pushed={renderPhoneDetail}
         />
       </If>
 
-      <If when={showPhoneDetail()}>
+      <If when={!isPhone()}>
+        {renderTasksHeader()}
+        {/* Workspace: List or Board + Right Task Detail Pane */}
         <View
-          testID="next-tasks-phone-back-bar"
+          onPress={() => {
+            if (displayOpen()) displayOpen.set(false);
+          }}
           style={{
             ...row,
-            height: control.touch,
-            paddingHorizontal: space[8],
-            backgroundColor: nextElevation(c()).recessed,
-            borderBottomWidth: border.hair,
-            borderColor: nextElevation(c()).railBorder,
-            flexShrink: 0,
+            ...grow,
+            alignItems: "stretch",
+            overflow: "hidden",
           }}
         >
-          <View
-            role="button"
-            focusable
-            accessibilityLabel={text("back")}
-            onPress={closeDetail}
-            hoverStyle={{ backgroundColor: c().selectedSoft }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              ...row,
-              height: control.touch,
-              paddingHorizontal: space[8],
-              gap: space[4],
-              borderRadius: radius.md,
-              cursor: "pointer",
-            }}
-          >
-            <KubaiIcon name="back" sm />
-            <NextText variant="small" weight={weight.medium}>
-              {text("tasks")}
-            </NextText>
-          </View>
+          {renderTaskViews()}
+
+          <If when={selectedTaskId()}>
+            {(tid) => (
+              <NextTaskDetailPane
+                taskId={tid()}
+                isBoard={view() === "board"}
+                phone={false}
+                onClose={closeDetail}
+                onOpenInChat={props.onOpenTaskInChat}
+                onOpenModal={() => detailModalOpen.set(true)}
+                onSelectTask={selectTask}
+              />
+            )}
+          </If>
         </View>
       </If>
-
-      {/* Workspace: List or Board + Right Task Detail Pane */}
-      <View
-        onPress={() => {
-          if (displayOpen()) displayOpen.set(false);
-        }}
-        style={{
-          ...row,
-          ...grow,
-          alignItems: "stretch",
-          overflow: "hidden",
-        }}
-      >
-        <If when={!showPhoneDetail() && view() === "list"}>
-          <NextTasksList
-            groups={groups()}
-            allTasks={allTasks()}
-            foldedGroups={foldedGroups()}
-            onToggleFold={toggleFold}
-            selectedTaskId={selectedTaskId()}
-            onSelectTask={selectTask}
-            showProps={showProps()}
-            load={tasksLoad}
-            hasAnyTasks={allTasks().length > 0}
-            onClearSearch={query().trim() ? () => query.set("") : undefined}
-            onClearFilters={
-              agentFilter() || filter() !== "all"
-                ? () => {
-                    agentFilter.set("");
-                    filter.set("all");
-                  }
-                : undefined
-            }
-            onCreateInGroup={(st) =>
-              createModalOpts.set({ status: st ?? "todo" })
-            }
-          />
-        </If>
-
-        <If when={!showPhoneDetail() && view() === "board"}>
-          <If
-            when={allTasks().length > 0 || tasksLoad.shown() === "empty"}
-            else={
-              <NextEmptyState
-                testID="next-tasks-board-empty"
-                size="page"
-                load={tasksLoad}
-                loading={
-                  <NextCardSkeleton label={uiText("loadingTasks")} count={3} />
-                }
-                empty={{ title: text("nextNoTasks") }}
-              />
-            }
-          >
-            <NextTasksBoard
-              columns={columns()}
-              allTasks={allTasks()}
-              selectedTaskId={selectedTaskId()}
-              onSelectTask={selectTask}
-              showProps={showProps()}
-              onCreateInLane={(st) => createModalOpts.set({ status: st })}
-              onMoveTask={(task, st) => void moveTask(task, st)}
-            />
-          </If>
-        </If>
-
-        <If when={!showPhoneDetail() && view() === "plan"}>
-          <NextTasksPlanBoard
-            tasks={planTasks()}
-            selectedTaskId={selectedTaskId()}
-            onSelectTask={selectTask}
-            onCreateSubtask={(parentId) =>
-              createModalOpts.set({ status: "todo", parentId })
-            }
-            onAddStep={(stepOpts) =>
-              createModalOpts.set({
-                status: "todo",
-                parentId: stepOpts.parentId,
-                conversationId: stepOpts.conversationId,
-                dependsOn: stepOpts.dependsOn,
-              })
-            }
-          />
-        </If>
-
-        <If when={!isPhone() || showPhoneDetail() ? selectedTaskId() : ""}>
-          {(tid) => (
-            <NextTaskDetailPane
-              taskId={tid()}
-              isBoard={view() === "board"}
-              phone={isPhone()}
-              onClose={closeDetail}
-              onOpenInChat={props.onOpenTaskInChat}
-              onOpenModal={() => detailModalOpen.set(true)}
-              onSelectTask={selectTask}
-            />
-          )}
-        </If>
-      </View>
 
       {/* 560px Progressive-Disclosure Task Detail Modal */}
       <If when={detailModalOpen() && selectedTaskId()}>
