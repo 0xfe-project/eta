@@ -7,12 +7,11 @@ import type {
 import type { HostAddress } from "./host";
 import { isPictureType } from "@eta/client-contracts";
 import { cleanup, effect, platform, signal, untracked } from "nsh";
-import { notifyManager } from "tanstack-query-nsh";
+import { notifyManager, useQueryClientAccessor } from "tanstack-query-nsh";
 import { attachmentsApi } from "../api/domains/attachments";
 import {
   getQueryClientsForOrigin,
   registerOriginClientLifecycle,
-  useEtaQueryClientAccessor,
 } from "../api/eta-query";
 import { queryKeys } from "../api/keys";
 import { useTransport } from "../api/transport";
@@ -195,7 +194,7 @@ export const isPicture = (file: Pick<AttachmentView, "contentType">) =>
 export function useAttachmentPictures() {
   const host = useHost();
   const transport = useTransport();
-  const getClient = useEtaQueryClientAccessor();
+  const getClient = useQueryClientAccessor();
   const cacheTick = signal(0);
 
   const subscribeClient = (client: QueryClient) =>

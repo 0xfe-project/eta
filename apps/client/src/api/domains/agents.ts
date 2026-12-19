@@ -31,7 +31,7 @@ export const agentsApi = {
             ? () => askRuntimes(transport.host, normalized)
             : skipToken,
         staleTime: RUNTIMES_STALE_TIME_MS,
-        placeholderData: keepPreviousData<AgentRuntimeInfo[]>,
+        placeholderData: keepPreviousData,
         meta: { errorPolicy: "silent" as const },
       });
     },
