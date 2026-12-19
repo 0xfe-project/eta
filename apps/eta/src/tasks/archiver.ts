@@ -20,7 +20,7 @@ import {
 /** The setting's key: a number of days from `TASK_ARCHIVE_DAYS`, or null for never. */
 const ARCHIVE_AFTER_SETTING = "tasks.archiveAfterDays";
 
-/** The setting's key: whether `finish_task` wakes the task's maker (a boolean; off when never set). */
+/** The setting's key: whether `finish_task` wakes the task's maker (a boolean; on unless turned off or Captain accepts). */
 const REACT_TO_RESULTS_SETTING = "tasks.reactToResults";
 const CAPTAIN_ACCEPTANCE_SETTING = "tasks.captainAcceptance";
 /** The setting's key: true lets a task's maker answer its executor's questions first; off by default. */
@@ -92,9 +92,11 @@ export function boardSettings(
   settings: Pick<SettingStore, "get">,
 ): TaskBoardSettings {
   const stored = settings.get(ARCHIVE_AFTER_SETTING);
-  const reactToResults = settings.get(REACT_TO_RESULTS_SETTING) === true;
-  const captainAcceptance =
-    !reactToResults && settings.get(CAPTAIN_ACCEPTANCE_SETTING) === true;
+  const storedReact = settings.get(REACT_TO_RESULTS_SETTING);
+  const storedCaptain = settings.get(CAPTAIN_ACCEPTANCE_SETTING) === true;
+  const reactToResults =
+    storedReact === true || (storedReact !== false && !storedCaptain);
+  const captainAcceptance = !reactToResults && storedCaptain;
   const autoAnswerAsks = settings.get(AUTO_ANSWER_ASKS_SETTING) === true;
   const draftTimeout = draftTimeoutOf(settings.get(DRAFT_TIMEOUT_SETTING));
   if (stored === null)
@@ -169,10 +171,15 @@ export function saveBoardSettings(
       );
     settings.set(ARCHIVE_AFTER_SETTING, days);
   }
+  const priorReact = boardSettings(settings).reactToResults;
   // A single toggle switches reviewers, including calls from older clients. Disable first.
   if (input.reactToResults === true || input.captainAcceptance === false)
     settings.set(CAPTAIN_ACCEPTANCE_SETTING, false);
-  if (input.captainAcceptance === true || input.reactToResults === false)
+  if (
+    input.captainAcceptance === true ||
+    input.reactToResults === false ||
+    (input.captainAcceptance === false && !priorReact)
+  )
     settings.set(REACT_TO_RESULTS_SETTING, false);
   if (input.reactToResults === true)
     settings.set(REACT_TO_RESULTS_SETTING, true);

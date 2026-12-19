@@ -297,7 +297,9 @@ describe("ask_group", () => {
     const notices = r.w
       .rows(r.group.id)
       .filter((row) => row.data.event === "task_wake_budget");
-    expect(notices).toHaveLength(1);
+    expect(notices).toHaveLength(2);
+    expect(notices[0]!.text).toContain("its question is posted");
+    expect(notices[1]!.text).toContain("its result is posted");
 
     // User writes in the group -> resets the budget for the next ask_group.
     await r.w.send(r.group.id, "Carry on.");

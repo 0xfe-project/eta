@@ -17,6 +17,7 @@ import type {
 import type { Request } from "./support/models";
 import { describe, expect, it } from "vitest";
 import { until } from "./support/client";
+import { tempDir } from "./support/host";
 import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
@@ -27,6 +28,7 @@ const quiet = () => new Promise((resolve) => setTimeout(resolve, 400));
 
 async function room(
   options: {
+    dataDir?: string;
     react?: boolean;
     by?: "maker" | "self" | "user";
     status?: "in_review" | "blocked";
@@ -55,7 +57,10 @@ async function room(
       ...(finish.notify === undefined ? {} : { notify: finish.notify }),
     });
   });
-  const w = await world({ models });
+  const w = await world({
+    models,
+    ...(options.dataDir === undefined ? {} : { dataDir: options.dataDir }),
+  });
   const ada = await w.agent("Ada");
   const bea = await w.agent("Bea");
   const cy = await w.agent("Cy");
@@ -63,8 +68,10 @@ async function room(
   const project = await w.project();
   const group = await w.group(project.id, [ada.id, bea.id, cy.id], "ui");
   await w.watch(group.id);
-  if (options.react === true)
-    await w.client.call("tasks", "setSettings", { reactToResults: true });
+  if (options.react !== undefined)
+    await w.client.call("tasks", "setSettings", {
+      reactToResults: options.react,
+    });
   await options.before?.(w, { cy: cy.id }, group.id);
   const add = (by: "maker" | "self" | "user"): BoardTaskDetail => {
     const base = {
@@ -147,7 +154,6 @@ const notices = (r: Room): MessageView[] =>
 describe("a finished task and the agent that made it", () => {
   it("wakes the maker in the group, with the group's history, and not on the task", async () => {
     const r = await room({
-      react: true,
       // Said in the group to Cy before the task was made: Ada has not been told it yet.
       before: async (w, ids, groupId) => {
         const sent = await w.send(groupId, "We agreed on teal, not blue.", {
@@ -204,13 +210,21 @@ describe("a finished task and the agent that made it", () => {
     expect(r.w.host.product.board.detail(r.task.id)?.status).toBe("blocked");
   });
 
-  it("posts the result mentioning nobody while the setting is off, which is the default", async () => {
-    const r = await room();
+  it("posts the result mentioning nobody when the setting is turned off, and persists across restart", async () => {
+    const dataDir = await tempDir();
+    const r = await room({ dataDir, react: false });
     await settled(r);
     expect(results(r)).toHaveLength(1);
     expect(results(r)[0]).toMatchObject({ mentions: [], data: { woke: [] } });
     expect(results(r)[0]!.data.taskWake).toBeUndefined();
     expect(inGroup(r, "Ada")).toHaveLength(0);
+    await r.w.host.close();
+    const restarted = await world({ dataDir });
+    expect(
+      await restarted.client.call("tasks", "setSettings", {}),
+    ).toMatchObject({
+      settings: { reactToResults: false, captainAcceptance: false },
+    });
   });
 
   it("leaves a task its executor made itself, and the user's task, alone", async () => {
@@ -224,19 +238,26 @@ describe("a finished task and the agent that made it", () => {
   });
 
   it("takes the setting at the next finish_task, without a restart", async () => {
-    const off = await room();
-    await settled(off);
-    expect(inGroup(off, "Ada")).toHaveLength(0);
-    const saved = (await off.w.client.call("tasks", "setSettings", {
+    const live = await room();
+    await settled(live);
+    expect(inGroup(live, "Ada")).toHaveLength(1);
+    const turnedOff = (await live.w.client.call("tasks", "setSettings", {
+      reactToResults: false,
+    })) as { settings: TaskBoardSettings };
+    expect(turnedOff.settings.reactToResults).toBe(false);
+    // The next task to finish does not wake its maker; nothing was restarted.
+    const quietTask = live.add("maker");
+    await settled(live, quietTask);
+    expect(inGroup(live, "Ada")).toHaveLength(1);
+    const turnedOn = (await live.w.client.call("tasks", "setSettings", {
       reactToResults: true,
     })) as { settings: TaskBoardSettings };
-    expect(saved.settings.reactToResults).toBe(true);
-    // The next task to finish wakes its maker; nothing was restarted.
-    const again = off.add("maker");
-    await settled(off, again);
-    expect(inGroup(off, "Ada")).toHaveLength(1);
+    expect(turnedOn.settings.reactToResults).toBe(true);
+    const again = live.add("maker");
+    await settled(live, again);
+    expect(inGroup(live, "Ada")).toHaveLength(2);
     await expect(
-      off.w.client.call("tasks", "setSettings", { reactToResults: "yes" }),
+      live.w.client.call("tasks", "setSettings", { reactToResults: "yes" }),
     ).rejects.toThrow(/reactToResults/);
   });
 });
@@ -259,7 +280,7 @@ describe("finish_task's notify", () => {
   });
 
   it("works with the maker's wake off", async () => {
-    const r = await room({ notify: ["Cy"] });
+    const r = await room({ react: false, notify: ["Cy"] });
     await settled(r);
     expect(results(r)[0]!.mentions).toEqual([r.ids.cy]);
     expect(inGroup(r, "Cy")).toHaveLength(1);
@@ -277,7 +298,7 @@ describe("finish_task's notify", () => {
     );
     // The retry without notify is the one result; Dee is not woken anywhere.
     expect(results(r)).toHaveLength(1);
-    expect(results(r)[0]!.mentions).toEqual([]);
+    expect(results(r)[0]!.mentions).toEqual([r.ids.ada]);
     expect(r.requests.filter((q) => q.agent === "Dee")).toHaveLength(0);
     // Only the second call's summary is on the task.
     expect(

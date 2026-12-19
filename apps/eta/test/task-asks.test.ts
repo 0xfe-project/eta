@@ -17,7 +17,7 @@ const onTask = (request: Request): boolean =>
 
 /** The id the brief or group post gives the maker, read from what it was told. */
 const questionIdOf = (request: Request): string | undefined =>
-  [...request.transcript.join("\n").matchAll(/\(id ([^)]+)\)/g)].at(-1)?.[1];
+  [...request.last.matchAll(/\(id ([^)]+)\)/g)].at(-1)?.[1];
 
 /**
  * Bea executes and asks which colour; Ada made the task. `maker` is what Ada does when the
@@ -39,10 +39,10 @@ async function room(
 ) {
   const { models, requests } = scriptedModels((request) => {
     if (request.agent === "Ada") {
+      if (request.lastRole === "toolResult") return say("done");
       const interactionId = questionIdOf(request);
       if (interactionId === undefined) return say("noted");
-      if (request.lastRole === "toolResult" || maker === "nothing")
-        return say("done");
+      if (maker === "nothing") return say("done");
       return maker === "answer"
         ? call("answer_task_question", {
             interactionId,
@@ -147,7 +147,7 @@ describe("an executor's question on a task", () => {
     expect(await r.w.client.call("tasks", "setSettings", {})).toEqual({
       settings: {
         archiveAfterDays: 7,
-        reactToResults: false,
+        reactToResults: true,
         captainAcceptance: false,
         autoAnswerAsks: false,
         draftTimeout: { enabled: false, minutes: 10, action: "discard" },

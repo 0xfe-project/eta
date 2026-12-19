@@ -13,19 +13,40 @@ it("persists mutually exclusive reviewers across restart and rejects ambiguous s
   const save = (patch: Record<string, unknown>) =>
     w.client.call("tasks", "setSettings", patch);
   expect(await save({})).toMatchObject({
+    settings: { reactToResults: true, captainAcceptance: false },
+  });
+  expect(await save({ reactToResults: false })).toMatchObject({
     settings: { reactToResults: false, captainAcceptance: false },
   });
-  await save({ reactToResults: true });
-  expect(await save({ captainAcceptance: true })).toMatchObject({
+  await w.host.close();
+  const afterDisable = await world({ ...options, dataDir });
+  expect(
+    await afterDisable.client.call("tasks", "setSettings", {}),
+  ).toMatchObject({
+    settings: { reactToResults: false, captainAcceptance: false },
+  });
+  await afterDisable.client.call("tasks", "setSettings", {
+    reactToResults: true,
+  });
+  expect(
+    await afterDisable.client.call("tasks", "setSettings", {
+      captainAcceptance: true,
+    }),
+  ).toMatchObject({
     settings: { reactToResults: false, captainAcceptance: true },
   });
   await expect(
-    save({ captainAcceptance: true, reactToResults: true }),
+    afterDisable.client.call("tasks", "setSettings", {
+      captainAcceptance: true,
+      reactToResults: true,
+    }),
   ).rejects.toThrow(/mutually exclusive/);
-  await expect(save({ captainAcceptance: "yes" })).rejects.toThrow(
-    /captainAcceptance/,
-  );
-  await w.host.close();
+  await expect(
+    afterDisable.client.call("tasks", "setSettings", {
+      captainAcceptance: "yes",
+    }),
+  ).rejects.toThrow(/captainAcceptance/);
+  await afterDisable.host.close();
   const restarted = await world({ ...options, dataDir });
   expect(await restarted.client.call("tasks", "setSettings", {})).toMatchObject(
     { settings: { reactToResults: false, captainAcceptance: true } },
@@ -35,6 +56,40 @@ it("persists mutually exclusive reviewers across restart and rejects ambiguous s
       reactToResults: true,
     }),
   ).toMatchObject({
+    settings: { reactToResults: true, captainAcceptance: false },
+  });
+});
+
+it("keeps legacy captainAcceptance when reactToResults is unset and defaults unreadable values to true", async () => {
+  const dataDir = await tempDir();
+  const w = await world({ ...options, dataDir });
+  await w.client.call("tasks", "setSettings", { captainAcceptance: true });
+  w.host.db
+    .query("DELETE FROM setting WHERE key = 'tasks.reactToResults'")
+    .run();
+  await w.host.close();
+
+  const legacy = await world({ ...options, dataDir });
+  expect(await legacy.client.call("tasks", "setSettings", {})).toMatchObject({
+    settings: { reactToResults: false, captainAcceptance: true },
+  });
+  expect(
+    await legacy.client.call("tasks", "setSettings", {
+      captainAcceptance: false,
+    }),
+  ).toMatchObject({
+    settings: { reactToResults: false, captainAcceptance: false },
+  });
+
+  legacy.host.db
+    .query(
+      "INSERT OR REPLACE INTO setting (key, value, updated_at) VALUES ('tasks.reactToResults', ?, ?)",
+    )
+    .run(JSON.stringify("corrupt"), Date.now());
+  legacy.host.db
+    .query("DELETE FROM setting WHERE key = 'tasks.captainAcceptance'")
+    .run();
+  expect(await legacy.client.call("tasks", "setSettings", {})).toMatchObject({
     settings: { reactToResults: true, captainAcceptance: false },
   });
 });
