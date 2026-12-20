@@ -22,7 +22,8 @@ import type { Access } from "../access";
 import type { SettingStore } from "../settings/store";
 import type { Advertise, Advertisement } from "./advertise";
 import type { Tailscale } from "./tailscale";
-import { hostname } from "node:os";
+import net from "node:net";
+import { hostname, networkInterfaces } from "node:os";
 import { WELL_KNOWN_HOST_PATH } from "@eta/client-contracts";
 import {
   formatHostForUrl,
@@ -73,6 +74,26 @@ function lanHostName(hostId: string | undefined): string {
     .slice(0, 8)
     .toLowerCase();
   return `eta-${id || "host"}.local`;
+}
+
+function canonicalUrlHost(rawHostname: string): string | undefined {
+  const clean = normalizeHostname(rawHostname).split("%", 1)[0] ?? "";
+  if (clean === "" || clean === "0.0.0.0" || clean === "::") return undefined;
+  const hostPart = clean.includes(":") ? `[${clean}]` : clean;
+  try {
+    return new URL(`http://${hostPart}`).hostname;
+  } catch {
+    return undefined;
+  }
+}
+
+function isCanonicalLoopback(canonicalHostname: string): boolean {
+  return (
+    canonicalHostname === "localhost" ||
+    /^127(?:\.\d{1,3}){3}$/.test(canonicalHostname) ||
+    canonicalHostname === "[::1]" ||
+    /^\[::ffff:7f[\da-f]{2}:[\da-f]{1,4}\]$/.test(canonicalHostname)
+  );
 }
 
 /** The port tried first; one already taken gives way to any free port, which is then kept. */
@@ -367,14 +388,16 @@ export class RemoteAccess {
   /** Turn LAN listening back on at start, when it was on; a taken port is reported, not fatal. */
   restoreLanAccess(): void {
     if (!this.#lan.enabled || !this.#lanAvailable()) return;
+    this.#access?.setDynamicGate(true);
     try {
       this.#openedLan(this.#openLan(this.#lan.port ?? DEFAULT_LAN_PORT, false));
       this.#lanError = undefined;
     } catch (error) {
       this.#lanError = `Port ${this.#lan.port ?? DEFAULT_LAN_PORT} could not be opened: ${error instanceof Error ? error.message : String(error)}`;
       this.#warn(`[eta] LAN access: ${this.#lanError}`);
+    } finally {
+      this.#syncGate();
     }
-    this.#syncGate();
   }
 
   /** Listen on every interface (with the token gate on), or on this computer alone again. */
@@ -388,6 +411,7 @@ export class RemoteAccess {
     this.#lanError = undefined;
     if (input.enabled) {
       if (this.#lanListener === undefined) {
+        this.#access?.setDynamicGate(true);
         try {
           this.#openedLan(
             this.#openLan(this.#lan.port ?? DEFAULT_LAN_PORT, true),
@@ -416,6 +440,172 @@ export class RemoteAccess {
     };
   }
 
+  /**
+   * Returns the canonical origin to bind into a relocation HMAC proof only when the request's
+   * `Host` matches a configured external origin or one of this machine's own interface addresses,
+   * loopback names, or hostnames on an active listening port.
+   */
+  resolveProofOrigin(
+    request: Request,
+    interfaces: ReturnType<typeof networkInterfaces> = networkInterfaces(),
+  ): string | undefined {
+    let reqUrl: URL;
+    try {
+      reqUrl = new URL(request.url);
+    } catch {
+      return undefined;
+    }
+
+    const rawHost = request.headers.has("host")
+      ? request.headers.get("host")!
+      : reqUrl.host;
+    if (
+      rawHost === "" ||
+      rawHost !== rawHost.trim() ||
+      /[/\\?#@\s]/.test(rawHost)
+    ) {
+      return undefined;
+    }
+
+    const rawForwardedProto = request.headers
+      .get("x-forwarded-proto")
+      ?.split(",")[0]
+      ?.trim()
+      .toLowerCase();
+    if (
+      rawForwardedProto !== undefined &&
+      rawForwardedProto !== "" &&
+      rawForwardedProto !== "http" &&
+      rawForwardedProto !== "https"
+    ) {
+      return undefined;
+    }
+    const reqScheme = reqUrl.protocol.replace(":", "").toLowerCase();
+    if (reqScheme !== "http" && reqScheme !== "https") return undefined;
+    const askedScheme = rawForwardedProto || reqScheme;
+
+    let askedUrl: URL;
+    try {
+      askedUrl = new URL(`${askedScheme}://${rawHost}`);
+    } catch {
+      return undefined;
+    }
+    if (
+      askedUrl.username !== "" ||
+      askedUrl.password !== "" ||
+      askedUrl.pathname !== "/"
+    ) {
+      return undefined;
+    }
+
+    const externalOrigins = [
+      this.#explicitPublicUrl,
+      this.#activeUrl ?? undefined,
+      this.#activeTunnelUrl(),
+    ];
+    if (externalOrigins.includes(askedUrl.origin)) {
+      return askedUrl.origin;
+    }
+
+    if (
+      rawForwardedProto !== undefined &&
+      rawForwardedProto !== "" &&
+      rawForwardedProto !== reqScheme
+    ) {
+      return undefined;
+    }
+
+    let directUrl: URL;
+    try {
+      directUrl = new URL(`${reqScheme}://${rawHost}`);
+    } catch {
+      return undefined;
+    }
+    if (
+      directUrl.username !== "" ||
+      directUrl.password !== "" ||
+      directUrl.pathname !== "/"
+    ) {
+      return undefined;
+    }
+    const candidateHost = directUrl.hostname;
+    if (candidateHost === "0.0.0.0" || candidateHost === "[::]") {
+      return undefined;
+    }
+    const effectivePort =
+      directUrl.port === ""
+        ? reqScheme === "https"
+          ? 443
+          : 80
+        : Number(directUrl.port);
+
+    const listeners: { bindHost: string; port: number }[] = [];
+    const primaryPort = this.#port();
+    if (primaryPort > 0) {
+      listeners.push({ bindHost: this.#hostname, port: primaryPort });
+    }
+    if (this.#lanListener !== undefined && this.#lanListener.port > 0) {
+      listeners.push({ bindHost: "0.0.0.0", port: this.#lanListener.port });
+    }
+    const matchingListeners = listeners.filter(
+      (listener) => listener.port === effectivePort,
+    );
+    if (matchingListeners.length === 0) return undefined;
+
+    const interfaceHosts = new Set<string>();
+    for (const entries of Object.values(interfaces)) {
+      if (entries === undefined) continue;
+      for (const entry of entries) {
+        const canonical = canonicalUrlHost(entry.address);
+        if (canonical !== undefined) interfaceHosts.add(canonical);
+        if (net.isIPv4(entry.address)) {
+          const mapped = canonicalUrlHost(`::ffff:${entry.address}`);
+          if (mapped !== undefined) interfaceHosts.add(mapped);
+        }
+      }
+    }
+
+    const machineHostnames = new Set<string>();
+    const osHost = hostname().trim();
+    const osShort = osHost.replace(/\.local$/i, "");
+    const hostId = this.#hostId();
+    for (const candidate of [
+      osHost,
+      osShort,
+      osShort ? `${osShort}.local` : "",
+      ...(hostId === undefined ? [] : [lanHostName(hostId)]),
+    ]) {
+      const canonical = canonicalUrlHost(candidate);
+      if (canonical !== undefined) machineHostnames.add(canonical);
+    }
+
+    const accepted = matchingListeners.some((listener) => {
+      if (isWildcardHost(listener.bindHost)) {
+        return (
+          isCanonicalLoopback(candidateHost) ||
+          interfaceHosts.has(candidateHost) ||
+          machineHostnames.has(candidateHost)
+        );
+      }
+      if (isLoopbackHost(listener.bindHost)) {
+        return isCanonicalLoopback(candidateHost);
+      }
+      const boundCanonical = canonicalUrlHost(listener.bindHost);
+      const rawBound =
+        normalizeHostname(listener.bindHost).split("%", 1)[0] ?? "";
+      const boundIsIp = net.isIP(rawBound) !== 0;
+      return (
+        candidateHost === boundCanonical ||
+        (!boundIsIp &&
+          (isCanonicalLoopback(candidateHost) ||
+            interfaceHosts.has(candidateHost) ||
+            machineHostnames.has(candidateHost)))
+      );
+    });
+
+    return accepted ? directUrl.origin : undefined;
+  }
+
   /** Settles once every queued Serve change (the startup reconcile included) is done. */
   async idle(): Promise<void> {
     await this.#queue;
@@ -436,9 +626,9 @@ export class RemoteAccess {
   }
 
   /**
-   * The one rule for the dynamic gate: on while Tailscale HTTPS is wanted or any route this host
-   * published may still forward to it. Every path that changes either calls this, so no path can
-   * turn the gate off while a route remains.
+   * The one rule for the dynamic gate: on while Tailscale HTTPS is wanted, any route this host
+   * published may still forward to it, or the LAN listener is open. Every path that changes any of
+   * these calls this, so no path can turn the gate off while exposure remains.
    */
   #syncGate(): void {
     this.#access?.setDynamicGate(

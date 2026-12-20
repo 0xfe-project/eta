@@ -12,7 +12,10 @@ import type {
   SessionViewSections,
 } from "@eta/client-contracts";
 import type { CallFrame, StateSnapshot } from "@eta/client-wire-proto";
-import { SESSION_ACTIONS } from "@eta/client-contracts";
+import {
+  SESSION_ACTIONS,
+  verifyHostRelocateProof,
+} from "@eta/client-contracts";
 import { encodeFrame, stateDiff } from "@eta/client-wire-proto";
 
 const prompt: SessionCall = {
@@ -294,3 +297,10 @@ const result: SendResult = {
   nobody: false,
 };
 JSON.stringify([send, agentCall, steward, result]);
+verifyHostRelocateProof({
+  token: "tok",
+  hostId: "h1",
+  origin: "http://192.168.1.7:8787",
+  nonce: "0".repeat(64),
+  proof: "0".repeat(64),
+});
