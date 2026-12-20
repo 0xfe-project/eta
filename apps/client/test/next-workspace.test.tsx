@@ -87,7 +87,7 @@ test("phone Settings preserves PushStack push/pop slide transition", async () =>
   const app = await open(fixture, {
     width: 390,
     height: 844,
-    platform: "android",
+    platform: "web",
     locale: "zh-CN",
     clock: {},
   });
@@ -114,4 +114,27 @@ test("phone Settings preserves PushStack push/pop slide transition", async () =>
   await app.clock!.runFor(250);
   expect(app.shows("id:next-settings-page")).toBe(false);
   expect(app.shows("id:next-phone-more-page")).toBe(true);
+});
+
+test("mobile phone Settings pushes and pops via native NavStack", async () => {
+  const app = await open(fixture, {
+    width: 390,
+    height: 844,
+    platform: "android",
+    locale: "zh-CN",
+  });
+
+  await app.waitFor("id:next-phone-tab-more");
+  await app.press("id:next-phone-tab-more");
+  await app.waitFor("id:next-phone-more-settings");
+
+  await app.press("id:next-phone-more-settings");
+  await app.waitFor("id:next-settings-page");
+  expect(app.shows("id:next-settings-page")).toBe(true);
+  expect(app.shows("id:next-phone-more-page")).toBe(false);
+
+  await app.back();
+  await app.waitFor("id:next-phone-more-page");
+  expect(app.shows("id:next-phone-more-page")).toBe(true);
+  expect(app.shows("id:next-settings-page")).toBe(false);
 });
