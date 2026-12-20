@@ -1194,13 +1194,15 @@ export class TaskRunner implements TaskRuns {
    *
    * Who it wakes is the board's answer (`routeComment`): the agents it mentions, each in its own
    * lane to answer it, or else the executor. A run of the executor that is going reads it even when
-   * it is not meant for it (it mentions only others, or wakes nobody), unless the executor wrote it:
-   * nobody is handed their own words.
+   * it is not meant for it (it mentions only others, or wakes nobody), unless the executor wrote it
+   * from inside that same task (`fromTaskId === undefined || fromTaskId === taskId`): nobody is
+   * handed their own same-session words.
    */
   deliver(
     taskId: string,
     activity: TaskActivityView,
     route: TaskCommentRoute,
+    options?: { fromTaskId?: string | null },
   ): void {
     if (activity.body === null || activity.actor.kind === "system") return;
     const task = this.#deps.tasks.get(taskId);
@@ -1218,6 +1220,8 @@ export class TaskRunner implements TaskRuns {
     const executor = this.#executorOf(task);
     const author =
       activity.actor.kind === "agent" ? activity.actor.agentId : null;
+    const sameTask =
+      options?.fromTaskId === undefined || options.fromTaskId === taskId;
     let toExecutor = false;
     for (const { agentId } of route.recipients) {
       if (agentId === executor) {
@@ -1232,7 +1236,7 @@ export class TaskRunner implements TaskRuns {
       }
       this.#hand({ taskId, agentId }, said, true);
     }
-    if (executor !== null && executor === author) return;
+    if (sameTask && executor !== null && executor === author) return;
     // A wait for a reply (#1285 H): a comment it waits for wakes the executor with it, whoever the
     // comment was meant for (a mentioned agent's answer too); one from another agent is left for the
     // executor to read when it wakes, and the wait goes on. The user's words always end a wait.
@@ -1637,7 +1641,15 @@ export class TaskRunner implements TaskRuns {
         (id) => this.#deps.agents.get(id)?.name,
       );
       if (reply === undefined || reply.author.kind === "user") continue;
-      if (reply.author.kind === "agent" && reply.author.agentId === executor)
+      if (
+        reply.author.kind === "agent" &&
+        reply.author.agentId === executor &&
+        !(
+          executor !== null &&
+          Array.isArray(reply.wakes) &&
+          reply.wakes.includes(executor)
+        )
+      )
         continue;
       if (replyMatches(condition, reply, executor)) continue;
       held.push(`${reply.name} (${clock(reply.at)}):\n\n${reply.text}`);
@@ -1970,7 +1982,7 @@ export class TaskRunner implements TaskRuns {
       task.id,
       body,
       { kind: "agent", agentId },
-      { mentions: options.mentions, wake: options.wake },
+      { mentions: options.mentions, wake: options.wake, fromTaskId: task.id },
     );
     live.reported = true;
     return route ?? { reason: "none", recipients: [] };
@@ -3048,7 +3060,7 @@ export class TaskRunner implements TaskRuns {
             task.id,
             live.said,
             { kind: "agent", agentId: agent.id },
-            { wake: false },
+            { wake: false, fromTaskId: task.id },
           );
         answered = live.said;
         // Work it left running in the background brings it back to answer again, as an

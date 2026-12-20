@@ -32,3 +32,4 @@ bun run --cwd apps/eta test test/tasks.test.ts test/sessions.test.ts test/task-w
 - SQLite holds only `participant.session_id` pointers; transcripts live in `sessions/<id>/journal.jsonl` (or `daemon/sessions/` on daemons).
 - Past `GROUP_WAKE_BUDGET` (3) automatic group wakes since the user's last message, mentions still post without waking members; silent task runs are reminded once before failing.
 - Conversation/Captain watches are soft-cancelled in `task_watch` (`status = 'cancelled'`, never physically deleted), default to silent timeout/failure, and deliver wakes only to `(conversationId, agentId)`.
+- `comment_task` self-wake suppression only applies inside the same task session (`fromTaskId === task.id`); calling `comment_task` from a conversation (or another task) on a task assigned to the same agent wakes or steers its isolated task executor session (and satisfies its parked `reply` watch) within `TASK_AGENT_WAKES` (5) unless `wake: false` is passed.

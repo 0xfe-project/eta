@@ -154,12 +154,14 @@ export interface TaskRuns {
   /**
    * A comment on the task, for whoever should read it: the agents `route` names are woken by it
    * (or read it in their run that is going); a run of the executor that is going reads it too,
-   * unless the executor wrote it. Nobody else is woken.
+   * unless the executor wrote it from that same task (`fromTaskId === undefined || fromTaskId === taskId`).
+   * Pass `fromTaskId: null` for conversation/non-task scope. Nobody else is woken.
    */
   deliver: (
     taskId: string,
     activity: TaskActivityView,
     route: TaskCommentRoute,
+    options?: { fromTaskId?: string | null },
   ) => void;
 }
 
@@ -991,7 +993,9 @@ export class TaskBoard {
    *
    * - It mentions nobody: it goes to the executor, when the task is one an executor works on.
    * - It mentions agents: it goes to each of them, and to the executor only if it is one of them.
-   * - Its author is never among the agents it wakes.
+   * - When it comes from inside this same task's session (`fromTaskId === undefined || fromTaskId === id`),
+   *   its author is never among the agents it wakes. Cross-scope comments (`fromTaskId: null` from a
+   *   conversation, or another task's id) can wake the same agent's isolated task session.
    * - `wake: false` wakes nobody.
    * - Agents' comments wake agents at most `TASK_AGENT_WAKES` times between two of the user's
    *   comments, so two agents cannot keep waking each other.
@@ -1006,12 +1010,15 @@ export class TaskBoard {
       mentions?: readonly string[];
       wake?: boolean;
       captainReviewId?: string;
+      fromTaskId?: string | null;
     } = {},
   ): TaskCommentRoute {
     const task = this.#existing(id);
-    const author = actor.kind === "agent" ? actor.agentId : null;
+    const sameTask =
+      options.fromTaskId === undefined || options.fromTaskId === task.id;
+    const self = sameTask && actor.kind === "agent" ? actor.agentId : null;
     const named = [...new Set(options.mentions ?? [])];
-    const mentions = named.filter((agentId) => agentId !== author);
+    const mentions = named.filter((agentId) => agentId !== self);
     const quiet = (why: NonNullable<TaskCommentRoute["quiet"]>) =>
       ({ reason: "none", recipients: [], quiet: why }) as TaskCommentRoute;
     if (options.wake === false) return quiet("wake_off");
@@ -1026,7 +1033,7 @@ export class TaskBoard {
       if (recipients.length === 0) return quiet("not_worked");
     } else {
       if (executor === null) return quiet("no_executor");
-      if (executor === author) return quiet("own_comment");
+      if (executor === self) return quiet("own_comment");
       if (!worked) return quiet("not_worked");
       recipients = [{ agentId: executor, reason: "executor" }];
     }
@@ -1080,6 +1087,7 @@ export class TaskBoard {
       deliver?: boolean;
       wake?: boolean;
       mentions?: readonly string[];
+      fromTaskId?: string | null;
       /** Files uploaded for this task (`tasks.attach`), by id: the comment claims them. */
       attachments?: readonly string[];
     } = {},
@@ -1121,6 +1129,7 @@ export class TaskBoard {
             mentions,
             wake: options.wake,
             captainReviewId,
+            fromTaskId: options.fromTaskId,
           });
     const wakes = route?.recipients.map((recipient) => recipient.agentId) ?? [];
     let activity!: TaskActivityView;
@@ -1149,7 +1158,10 @@ export class TaskBoard {
           activity.id,
         );
     });
-    if (route !== undefined) this.#runs?.deliver(id, activity, route);
+    if (route !== undefined)
+      this.#runs?.deliver(id, activity, route, {
+        fromTaskId: options.fromTaskId,
+      });
     return {
       task: this.#detailOf(this.#existing(id)),
       activity,

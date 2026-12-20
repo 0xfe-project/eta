@@ -340,6 +340,8 @@ export interface EventReply {
   name: string;
   at: number;
   text: string;
+  /** Agents this comment routed a wake to (cross-scope self-comments include the executor). */
+  wakes?: readonly string[];
 }
 
 /** What a check reads of the board. */
@@ -376,11 +378,20 @@ export type EventCheck =
 /** Whether a reply is one the condition waits for. */
 export function replyMatches(
   condition: Extract<EventCondition, { kind: "reply" }>,
-  reply: Pick<EventReply, "author">,
+  reply: Pick<EventReply, "author" | "wakes">,
   executor: string | null,
 ): boolean {
   const { author } = reply;
-  if (author.kind === "agent" && author.agentId === executor) return false;
+  const crossScopeExecutorWake =
+    executor !== null &&
+    Array.isArray(reply.wakes) &&
+    reply.wakes.includes(executor);
+  if (
+    author.kind === "agent" &&
+    author.agentId === executor &&
+    !crossScopeExecutorWake
+  )
+    return false;
   const from = condition.from;
   if (from === null) return true;
   return from.kind === "user"
@@ -402,13 +413,18 @@ export function replyOfComment(
       at: activity.createdAt,
       text: activity.body,
     };
-  if (actor.kind === "agent" && actor.agentId !== null)
+  if (actor.kind === "agent" && actor.agentId !== null) {
+    const wakes = Array.isArray(activity.data.wakes)
+      ? activity.data.wakes.filter((id): id is string => typeof id === "string")
+      : [];
     return {
       author: { kind: "agent", agentId: actor.agentId },
       name: agentName(actor.agentId) ?? "an agent",
       at: activity.createdAt,
       text: activity.body,
+      ...(wakes.length === 0 ? {} : { wakes }),
     };
+  }
   return undefined;
 }
 
