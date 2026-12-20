@@ -6,8 +6,15 @@ import {
   verifyHostRelocateProof,
   WELL_KNOWN_HOST_PATH,
 } from "@eta/client-contracts";
+import { uiText } from "../i18n";
 import { findNearbyHosts } from "../services/nearby-hosts";
-import { normalizeHostOrigin, toHostAddress } from "./saved-hosts";
+import { showToast } from "../shared/toast-store";
+import {
+  hostDisplayName,
+  hostOriginLabel,
+  normalizeHostOrigin,
+  toHostAddress,
+} from "./saved-hosts";
 
 /** How long the host is given to say its id or answer a relocation challenge. */
 const READ_MS = 3000;
@@ -51,7 +58,7 @@ export async function readHostId(
  * advertisements on this network, challenges every distinct candidate with a fresh random
  * 32-byte nonce over an unauthenticated `GET /.well-known/eta/host?nonce=<hex>` (no cookies,
  * no token headers, no redirects), and relocates only to the first candidate whose origin-bound
- * HMAC-SHA256 proof verifies with the saved token.
+ * HMAC-SHA256 proof verifies with the saved token, and tells the user where it is now.
  */
 export async function findSavedHostAgain(
   saved: SavedHostsStore,
@@ -105,7 +112,15 @@ export async function findSavedHostAgain(
         continue;
       }
       const moved = saved.relocate(host.hostId, candidateOrigin);
-      return moved === undefined ? undefined : toHostAddress(moved);
+      if (moved === undefined) return undefined;
+      showToast({
+        title: uiText("hostMoved", { name: hostDisplayName(host) }),
+        body: uiText("hostMovedTo", {
+          address: hostOriginLabel(moved.origin),
+        }),
+        tone: "blue",
+      });
+      return toHostAddress(moved);
     } catch {
       continue;
     }

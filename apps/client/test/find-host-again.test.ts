@@ -8,6 +8,7 @@ import {
   parseSavedHosts,
   SAVED_HOSTS_KEY,
 } from "../src/app/saved-hosts";
+import { activeToasts, dismissToast } from "../src/shared/toast-store";
 
 function memoryStorage(initial: Record<string, string>): HostStorage & {
   data: Map<string, string>;
@@ -76,6 +77,24 @@ function makeProbe(
   return { calls, fetchImpl };
 }
 
+function clearToasts(): void {
+  for (const toast of activeToasts()) dismissToast(toast.id);
+}
+
+function validProbe(token: string, hostId: string) {
+  return makeProbe((url) =>
+    jsonResponse({
+      hostId,
+      proof: createHostRelocateProof({
+        token,
+        hostId,
+        origin: url.origin,
+        nonce: url.searchParams.get("nonce") ?? "",
+      }),
+    }),
+  );
+}
+
 test("a saved host with a valid origin-bound proof relocates using zero credentials and redirect error", async () => {
   const { store, storage } = await savedWith([studio]);
   const probe = makeProbe((url) => {
@@ -121,8 +140,45 @@ test("a saved host with a valid origin-bound proof relocates using zero credenti
   expect(call.init?.headers).toBeUndefined();
 });
 
+test("the user is told a moved host's name and the address it answers at now", async () => {
+  clearToasts();
+  const unnamed = {
+    ...studio,
+    name: undefined,
+    hostId: "h3",
+    origin: "http://192.168.1.5:8787",
+  };
+  const { store } = await savedWith([studio, unnamed]);
+  const nearby = found([
+    { name: "Studio", origin: "http://192.168.1.7:8787", hostId: "h1" },
+    { name: "Den", origin: "http://192.168.1.9:8787", hostId: "h3" },
+  ]);
+
+  await findSavedHostAgain(
+    store,
+    { origin: studio.origin },
+    nearby,
+    validProbe(studio.token, "h1").fetchImpl,
+  );
+  await findSavedHostAgain(
+    store,
+    { origin: unnamed.origin },
+    nearby,
+    validProbe(unnamed.token, "h3").fetchImpl,
+  );
+
+  expect(activeToasts().map(({ title, body }) => ({ title, body }))).toEqual([
+    { title: "Studio changed its address", body: "Now at 192.168.1.7:8787" },
+    {
+      title: "192.168.1.5:8787 changed its address",
+      body: "Now at 192.168.1.9:8787",
+    },
+  ]);
+});
+
 test("wrong proof, missing proof, and wrong hostId are rejected without moving the host", async () => {
   const { store, storage } = await savedWith([studio]);
+  clearToasts();
   const responses: Response[] = [
     jsonResponse({ hostId: "h1", proof: "0".repeat(64) }),
     jsonResponse({ hostId: "h1" }),
@@ -152,6 +208,7 @@ test("wrong proof, missing proof, and wrong hostId are rejected without moving t
       studio,
     ]);
   }
+  expect(activeToasts()).toEqual([]);
 });
 
 test("same-LAN relay proof signed for the real origin is rejected on the attacker origin", async () => {

@@ -20,6 +20,8 @@ export const connectionMessages = {
   ],
   connectTokenRefused: ["The host refused this token", "主机拒绝了这个令牌"],
   nearbyHosts: ["On this network", "此网络中"],
+  hostMoved: ["{{name}} changed its address", "{{name}} 换了地址"],
+  hostMovedTo: ["Now at {{address}}", "现在在 {{address}}"],
   nearbyHostsDenied: [
     "Allow Local Network for Eta in System Settings to find the hosts on this network.",
     "在系统设置里允许 Eta 访问本地网络，才能找到此网络中的主机。",
