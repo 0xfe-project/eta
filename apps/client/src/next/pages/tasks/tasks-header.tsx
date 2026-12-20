@@ -31,7 +31,9 @@ import {
 } from "../../../shared/tokens";
 import {
   KubaiIcon,
+  NextBottomSheet,
   NextPopover,
+  NextScroll,
   NextText,
   SegControl,
   WinkfoldAvatar,
@@ -107,6 +109,273 @@ export function NextTasksHeader(props: {
 
   const executors = () => boardExecutorIds(props.tasks);
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
+
+  const renderDisplayButton = (onPress?: () => void) => (
+    <View
+      testID="next-tasks-display-btn"
+      role="button"
+      accessibilityLabel={text("nextDisplay")}
+      accessibilityState={{ expanded: props.displayOpen }}
+      onPress={onPress}
+      hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+      focusVisibleStyle={focusRing(c())}
+      style={{
+        ...row,
+        gap: space[4],
+        height: compactControlHeight,
+        paddingHorizontal: space[8],
+        borderRadius: radius.lg,
+        ...nextElevation(c()).cardStyle,
+        ...(props.displayOpen
+          ? { backgroundColor: nextElevation(c()).cardActive }
+          : {}),
+        cursor: "pointer",
+      }}
+    >
+      <KubaiIcon name="sliders" sm />
+      <NextText
+        variant="small"
+        tone={props.displayOpen ? "ink" : "mutedInk"}
+        weight={weight.medium}
+      >
+        {text("nextDisplay")}
+      </NextText>
+    </View>
+  );
+
+  const renderDisplayOptions = () => (
+    <View testID="next-tasks-display-popover" style={{ gap: space[12] }}>
+      {/* Layout switcher: List / Board / Plan */}
+      <View style={{ ...row, gap: space[4] }}>
+        <View
+          testID="next-display-view-list"
+          role="button"
+          accessibilityState={{ selected: props.view === "list" }}
+          onPress={() => props.onViewChange("list")}
+          focusVisibleStyle={focusRing(c())}
+          style={{
+            flex: 1,
+            paddingVertical: space[8],
+            paddingHorizontal: space[4],
+            borderRadius: radius.lg,
+            alignItems: "center",
+            gap: space[4],
+            ...(props.view === "list"
+              ? nextElevation(c()).cardStyle
+              : nextElevation(c()).surfaceStyle),
+            cursor: "pointer",
+          }}
+        >
+          <KubaiIcon name="tasks" sm />
+          <NextText
+            variant="caption"
+            tone={props.view === "list" ? "ink" : "muted"}
+            weight={weight.medium}
+          >
+            {text("nextListView")}
+          </NextText>
+        </View>
+
+        <View
+          testID="next-display-view-board"
+          role="button"
+          accessibilityState={{ selected: props.view === "board" }}
+          onPress={() => {
+            props.onViewChange("board");
+            props.onFilterChange("all");
+          }}
+          focusVisibleStyle={focusRing(c())}
+          style={{
+            flex: 1,
+            paddingVertical: space[8],
+            paddingHorizontal: space[4],
+            borderRadius: radius.lg,
+            alignItems: "center",
+            gap: space[4],
+            ...(props.view === "board"
+              ? nextElevation(c()).cardStyle
+              : nextElevation(c()).surfaceStyle),
+            cursor: "pointer",
+          }}
+        >
+          <KubaiIcon name="sidebar" sm />
+          <NextText
+            variant="caption"
+            tone={props.view === "board" ? "ink" : "muted"}
+            weight={weight.medium}
+          >
+            {text("nextBoardView")}
+          </NextText>
+        </View>
+
+        <View
+          testID="next-display-view-plan"
+          role="button"
+          accessibilityState={{ selected: props.view === "plan" }}
+          onPress={() => {
+            props.onViewChange("plan");
+            props.onFilterChange("all");
+          }}
+          focusVisibleStyle={focusRing(c())}
+          style={{
+            flex: 1,
+            paddingVertical: space[8],
+            paddingHorizontal: space[4],
+            borderRadius: radius.lg,
+            alignItems: "center",
+            gap: space[4],
+            ...(props.view === "plan"
+              ? nextElevation(c()).cardStyle
+              : nextElevation(c()).surfaceStyle),
+            cursor: "pointer",
+          }}
+        >
+          <KubaiIcon name="workflow" sm />
+          <NextText
+            variant="caption"
+            tone={props.view === "plan" ? "ink" : "muted"}
+            weight={weight.medium}
+          >
+            {uiText("plan")}
+          </NextText>
+        </View>
+      </View>
+
+      <View style={{ height: border.hair, backgroundColor: c().border }} />
+
+      {/* Group by: Status / Parent */}
+      <View style={{ ...row, justifyContent: "space-between" }}>
+        <NextText variant="small" tone="mutedInk">
+          {text("nextGroupBy")}
+        </NextText>
+        <SegControl<TaskGroupBy>
+          testID="next-display-group-seg"
+          value={props.groupBy}
+          options={[
+            { value: "status", label: text("nextGroupStatus") },
+            { value: "parent", label: text("nextGroupParent") },
+          ]}
+          onChange={props.onGroupByChange}
+        />
+      </View>
+
+      {/* Show completed */}
+      <View style={{ ...row, justifyContent: "space-between" }}>
+        <NextText variant="small" tone="mutedInk">
+          {text("nextShowDone")}
+        </NextText>
+        <View
+          testID="next-display-show-done"
+          role="button"
+          accessibilityState={{ checked: props.showDone }}
+          onPress={() => props.onShowDoneChange(!props.showDone)}
+          focusVisibleStyle={focusRing(c())}
+          style={{
+            paddingVertical: space[4],
+            paddingHorizontal: space[8],
+            borderRadius: radius.md,
+            backgroundColor: props.showDone
+              ? nextElevation(c()).cardActive
+              : nextElevation(c()).recessed,
+            cursor: "pointer",
+          }}
+        >
+          <NextText
+            variant="caption"
+            tone={props.showDone ? "ink" : "muted"}
+            weight={weight.medium}
+          >
+            {props.showDone ? text("nextOn") : text("nextOff")}
+          </NextText>
+        </View>
+      </View>
+
+      {/* Show archived */}
+      <View style={{ ...row, justifyContent: "space-between" }}>
+        <NextText variant="small" tone="mutedInk">
+          {text("nextShowArchived")}
+        </NextText>
+        <View
+          testID="next-display-show-archived"
+          role="button"
+          accessibilityState={{ checked: props.showArchived }}
+          onPress={() => props.onShowArchivedChange(!props.showArchived)}
+          focusVisibleStyle={focusRing(c())}
+          style={{
+            paddingVertical: space[4],
+            paddingHorizontal: space[8],
+            borderRadius: radius.md,
+            backgroundColor: props.showArchived
+              ? nextElevation(c()).cardActive
+              : nextElevation(c()).recessed,
+            cursor: "pointer",
+          }}
+        >
+          <NextText
+            variant="caption"
+            tone={props.showArchived ? "ink" : "muted"}
+            weight={weight.medium}
+          >
+            {props.showArchived ? text("nextOn") : text("nextOff")}
+          </NextText>
+        </View>
+      </View>
+
+      <View style={{ height: border.hair, backgroundColor: c().border }} />
+
+      {/* Display fields */}
+      <View style={{ gap: space[8] }}>
+        <NextText variant="caption" tone="muted">
+          {text("nextShowFields")}
+        </NextText>
+        <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
+          <Each
+            of={
+              [
+                { key: "run" as const, label: text("nextFieldRun") },
+                {
+                  key: "usage" as const,
+                  label: text("nextFieldUsage"),
+                },
+                { key: "time" as const, label: text("nextFieldTime") },
+              ] as const
+            }
+            key={(entry) => entry.key}
+          >
+            {(entry) => {
+              const active = () => props.showProps[entry().key];
+              return (
+                <View
+                  testID={`next-display-prop-${entry().key}`}
+                  role="button"
+                  accessibilityState={{ checked: active() }}
+                  onPress={() => props.onToggleProp(entry().key)}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.md,
+                    backgroundColor: active()
+                      ? nextElevation(c()).cardActive
+                      : nextElevation(c()).recessed,
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText
+                    variant="caption"
+                    tone={active() ? "ink" : "muted"}
+                    weight={weight.medium}
+                  >
+                    {entry().label}
+                  </NextText>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+      </View>
+    </View>
+  );
 
   return (
     <View
@@ -321,290 +590,94 @@ export function NextTasksHeader(props: {
             </View>
           </If>
 
-          {/* Display Options Popover */}
-          <NextPopover
-            open={props.displayOpen}
-            onOpenChange={props.onDisplayOpenChange}
-            align="end"
-            popupStyle={{
-              width: popoverWidth,
-              borderRadius: radius.lg,
-              padding: space[12],
-              gap: space[12],
-            }}
-            trigger={
-              <View
-                testID="next-tasks-display-btn"
-                role="button"
-                accessibilityLabel={text("nextDisplay")}
-                accessibilityState={{ expanded: props.displayOpen }}
-                hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  gap: space[4],
-                  height: compactControlHeight,
-                  paddingHorizontal: space[8],
+          {/* Display Options (BottomSheet on phone, Popover on tablet/desktop) */}
+          <If
+            when={isPhone()}
+            else={
+              <NextPopover
+                open={props.displayOpen}
+                onOpenChange={props.onDisplayOpenChange}
+                align="end"
+                popupStyle={{
+                  width: popoverWidth,
                   borderRadius: radius.lg,
-                  ...nextElevation(c()).cardStyle,
-                  ...(props.displayOpen
-                    ? { backgroundColor: nextElevation(c()).cardActive }
-                    : {}),
-                  cursor: "pointer",
+                  padding: space[12],
+                  gap: space[12],
                 }}
+                trigger={renderDisplayButton()}
               >
-                <KubaiIcon name="sliders" sm />
-                <NextText
-                  variant="small"
-                  tone={props.displayOpen ? "ink" : "mutedInk"}
-                  weight={weight.medium}
-                >
-                  {text("nextDisplay")}
-                </NextText>
-              </View>
+                {renderDisplayOptions()}
+              </NextPopover>
             }
           >
-            <View
-              testID="next-tasks-display-popover"
-              style={{ gap: space[12] }}
-            >
-              {/* Layout switcher: List / Board / Plan */}
-              <View style={{ ...row, gap: space[4] }}>
-                <View
-                  testID="next-display-view-list"
-                  role="button"
-                  accessibilityState={{ selected: props.view === "list" }}
-                  onPress={() => props.onViewChange("list")}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    flex: 1,
-                    paddingVertical: space[8],
-                    paddingHorizontal: space[4],
-                    borderRadius: radius.lg,
-                    alignItems: "center",
-                    gap: space[4],
-                    ...(props.view === "list"
-                      ? nextElevation(c()).cardStyle
-                      : nextElevation(c()).surfaceStyle),
-                    cursor: "pointer",
-                  }}
-                >
-                  <KubaiIcon name="tasks" sm />
-                  <NextText
-                    variant="caption"
-                    tone={props.view === "list" ? "ink" : "muted"}
-                    weight={weight.medium}
-                  >
-                    {text("nextListView")}
-                  </NextText>
-                </View>
-
-                <View
-                  testID="next-display-view-board"
-                  role="button"
-                  accessibilityState={{ selected: props.view === "board" }}
-                  onPress={() => {
-                    props.onViewChange("board");
-                    props.onFilterChange("all");
-                  }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    flex: 1,
-                    paddingVertical: space[8],
-                    paddingHorizontal: space[4],
-                    borderRadius: radius.lg,
-                    alignItems: "center",
-                    gap: space[4],
-                    ...(props.view === "board"
-                      ? nextElevation(c()).cardStyle
-                      : nextElevation(c()).surfaceStyle),
-                    cursor: "pointer",
-                  }}
-                >
-                  <KubaiIcon name="sidebar" sm />
-                  <NextText
-                    variant="caption"
-                    tone={props.view === "board" ? "ink" : "muted"}
-                    weight={weight.medium}
-                  >
-                    {text("nextBoardView")}
-                  </NextText>
-                </View>
-
-                <View
-                  testID="next-display-view-plan"
-                  role="button"
-                  accessibilityState={{ selected: props.view === "plan" }}
-                  onPress={() => {
-                    props.onViewChange("plan");
-                    props.onFilterChange("all");
-                  }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    flex: 1,
-                    paddingVertical: space[8],
-                    paddingHorizontal: space[4],
-                    borderRadius: radius.lg,
-                    alignItems: "center",
-                    gap: space[4],
-                    ...(props.view === "plan"
-                      ? nextElevation(c()).cardStyle
-                      : nextElevation(c()).surfaceStyle),
-                    cursor: "pointer",
-                  }}
-                >
-                  <KubaiIcon name="workflow" sm />
-                  <NextText
-                    variant="caption"
-                    tone={props.view === "plan" ? "ink" : "muted"}
-                    weight={weight.medium}
-                  >
-                    {uiText("plan")}
-                  </NextText>
-                </View>
-              </View>
-
-              <View
-                style={{ height: border.hair, backgroundColor: c().border }}
-              />
-
-              {/* Group by: Status / Parent */}
-              <View style={{ ...row, justifyContent: "space-between" }}>
-                <NextText variant="small" tone="mutedInk">
-                  {text("nextGroupBy")}
-                </NextText>
-                <SegControl<TaskGroupBy>
-                  testID="next-display-group-seg"
-                  value={props.groupBy}
-                  options={[
-                    { value: "status", label: text("nextGroupStatus") },
-                    { value: "parent", label: text("nextGroupParent") },
-                  ]}
-                  onChange={props.onGroupByChange}
-                />
-              </View>
-
-              {/* Show completed */}
-              <View style={{ ...row, justifyContent: "space-between" }}>
-                <NextText variant="small" tone="mutedInk">
-                  {text("nextShowDone")}
-                </NextText>
-                <View
-                  testID="next-display-show-done"
-                  role="button"
-                  accessibilityState={{ checked: props.showDone }}
-                  onPress={() => props.onShowDoneChange(!props.showDone)}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    paddingVertical: space[4],
-                    paddingHorizontal: space[8],
-                    borderRadius: radius.md,
-                    backgroundColor: props.showDone
-                      ? nextElevation(c()).cardActive
-                      : nextElevation(c()).recessed,
-                    cursor: "pointer",
-                  }}
-                >
-                  <NextText
-                    variant="caption"
-                    tone={props.showDone ? "ink" : "muted"}
-                    weight={weight.medium}
-                  >
-                    {props.showDone ? text("nextOn") : text("nextOff")}
-                  </NextText>
-                </View>
-              </View>
-
-              {/* Show archived */}
-              <View style={{ ...row, justifyContent: "space-between" }}>
-                <NextText variant="small" tone="mutedInk">
-                  {text("nextShowArchived")}
-                </NextText>
-                <View
-                  testID="next-display-show-archived"
-                  role="button"
-                  accessibilityState={{ checked: props.showArchived }}
-                  onPress={() =>
-                    props.onShowArchivedChange(!props.showArchived)
-                  }
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    paddingVertical: space[4],
-                    paddingHorizontal: space[8],
-                    borderRadius: radius.md,
-                    backgroundColor: props.showArchived
-                      ? nextElevation(c()).cardActive
-                      : nextElevation(c()).recessed,
-                    cursor: "pointer",
-                  }}
-                >
-                  <NextText
-                    variant="caption"
-                    tone={props.showArchived ? "ink" : "muted"}
-                    weight={weight.medium}
-                  >
-                    {props.showArchived ? text("nextOn") : text("nextOff")}
-                  </NextText>
-                </View>
-              </View>
-
-              <View
-                style={{ height: border.hair, backgroundColor: c().border }}
-              />
-
-              {/* Display fields */}
-              <View style={{ gap: space[8] }}>
-                <NextText variant="caption" tone="muted">
-                  {text("nextShowFields")}
-                </NextText>
-                <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
-                  <Each
-                    of={
-                      [
-                        { key: "run" as const, label: text("nextFieldRun") },
-                        {
-                          key: "usage" as const,
-                          label: text("nextFieldUsage"),
-                        },
-                        { key: "time" as const, label: text("nextFieldTime") },
-                      ] as const
-                    }
-                    key={(entry) => entry.key}
-                  >
-                    {(entry) => {
-                      const active = () => props.showProps[entry().key];
-                      return (
-                        <View
-                          testID={`next-display-prop-${entry().key}`}
-                          role="button"
-                          accessibilityState={{ checked: active() }}
-                          onPress={() => props.onToggleProp(entry().key)}
-                          focusVisibleStyle={focusRing(c())}
-                          style={{
-                            paddingVertical: space[4],
-                            paddingHorizontal: space[8],
-                            borderRadius: radius.md,
-                            backgroundColor: active()
-                              ? nextElevation(c()).cardActive
-                              : nextElevation(c()).recessed,
-                            cursor: "pointer",
-                          }}
+            <>
+              {renderDisplayButton(() =>
+                props.onDisplayOpenChange(!props.displayOpen),
+              )}
+              <If when={props.displayOpen}>
+                <NextBottomSheet
+                  testID="next-tasks-display-sheet"
+                  accessibilityLabel={text("nextDisplay")}
+                  detents={[{ fraction: 0.56 }, "large"]}
+                  defaultDetent={{ fraction: 0.56 }}
+                  onClose={() => props.onDisplayOpenChange(false)}
+                  footer={(close) => (
+                    <View
+                      style={{
+                        paddingHorizontal: space[16],
+                        paddingTop: space[8],
+                        paddingBottom: space[12],
+                        borderTopWidth: border.hair,
+                        borderColor: c().border,
+                      }}
+                    >
+                      <View
+                        testID="next-tasks-display-done-btn"
+                        role="button"
+                        focusable
+                        accessibilityLabel={text("close")}
+                        onPress={close}
+                        hoverStyle={{ opacity: opacity.hover }}
+                        focusVisibleStyle={focusRing(c())}
+                        style={{
+                          height: control.touch,
+                          borderRadius: radius.lg,
+                          backgroundColor: c().button,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <NextText
+                          variant="small"
+                          tone="buttonInk"
+                          weight={weight.strong}
                         >
-                          <NextText
-                            variant="caption"
-                            tone={active() ? "ink" : "muted"}
-                            weight={weight.medium}
-                          >
-                            {entry().label}
-                          </NextText>
-                        </View>
-                      );
-                    }}
-                  </Each>
-                </View>
-              </View>
-            </View>
-          </NextPopover>
+                          {text("close")}
+                        </NextText>
+                      </View>
+                    </View>
+                  )}
+                >
+                  {() => (
+                    <NextScroll
+                      style={{ flex: 1, minHeight: 0 }}
+                      contentStyle={{
+                        paddingHorizontal: space[16],
+                        paddingBottom: space[16],
+                        gap: space[12],
+                      }}
+                    >
+                      <NextText variant="body" weight={weight.bold}>
+                        {text("nextDisplay")}
+                      </NextText>
+                      {renderDisplayOptions()}
+                    </NextScroll>
+                  )}
+                </NextBottomSheet>
+              </If>
+            </>
+          </If>
 
           {/* Primary New Task button */}
           <View

@@ -41,6 +41,7 @@ import {
 } from "../../../shared/theme";
 import {
   avatar,
+  border,
   control,
   opacity,
   radius,
@@ -1418,18 +1419,62 @@ export function NextNewConversation(props: {
     >
       <NextBottomSheet
         testID="next-new-conversation-modal"
+        accessibilityLabel={text("newConversation")}
         dismissible={!saving()}
         onEscape={handleBack}
         onClose={props.onClose}
         onBeforeClose={canCloseWizard}
-        heightFraction={0.92}
+        detents={[{ fraction: 0.72 }, { fraction: 0.92 }]}
+        defaultDetent={{ fraction: 0.92 }}
+        footer={
+          inStepTwo() ? (
+            <View
+              style={{
+                paddingHorizontal: space[16],
+                paddingTop: space[12],
+                paddingBottom: space[12],
+                borderTopWidth: border.hair,
+                borderColor: c().border,
+              }}
+            >
+              <View
+                testID="next-new-conversation-create"
+                role="button"
+                focusable
+                accessibilityLabel={text("nextCreate")}
+                accessibilityState={{ disabled: !canCreate() }}
+                onPress={() => void create()}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  height: control.touch,
+                  borderRadius: radius.lg,
+                  borderCurve: "continuous",
+                  backgroundColor: c().button,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                  opacity: canCreate() ? 1 : opacity.disabled,
+                  cursor: canCreate() ? "pointer" : "default",
+                }}
+              >
+                <NextText
+                  variant="body"
+                  tone="buttonInk"
+                  weight={weight.strong}
+                >
+                  {saving() ? text("nextLoading") : text("nextCreate")}
+                </NextText>
+              </View>
+            </View>
+          ) : undefined
+        }
       >
         {(close) => (
           <View
             style={{
               ...grow,
               paddingHorizontal: space[16],
-              paddingBottom: space[16],
+              paddingBottom: inStepTwo() ? space[8] : space[16],
               gap: space[12],
             }}
           >
@@ -1537,38 +1582,6 @@ export function NextNewConversation(props: {
             </View>
 
             {renderWizardBody()}
-
-            {/* Thumb-zone full-width primary CTA in Step 2 */}
-            <If when={inStepTwo()}>
-              <View
-                testID="next-new-conversation-create"
-                role="button"
-                focusable
-                accessibilityLabel={text("nextCreate")}
-                accessibilityState={{ disabled: !canCreate() }}
-                onPress={() => void create()}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  height: control.touch,
-                  borderRadius: radius.lg,
-                  borderCurve: "continuous",
-                  backgroundColor: c().button,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                  opacity: canCreate() ? 1 : opacity.disabled,
-                  cursor: canCreate() ? "pointer" : "default",
-                }}
-              >
-                <NextText
-                  variant="body"
-                  tone="buttonInk"
-                  weight={weight.strong}
-                >
-                  {saving() ? text("nextLoading") : text("nextCreate")}
-                </NextText>
-              </View>
-            </If>
           </View>
         )}
       </NextBottomSheet>
