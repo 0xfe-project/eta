@@ -227,7 +227,9 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
             send(ws, { type: "hello", connection_info: { app_id: ws.data } });
             return;
           }
-          send(ws, { op: 10, d: { heartbeat_interval: 50 } });
+          // A second tick before the ACK closes the socket. Don't turn a busy
+          // runner's scheduling delay into a disconnect during unrelated sends.
+          send(ws, { op: 10, d: { heartbeat_interval: 30_000 } });
         },
         message(ws, raw) {
           const msg = JSON.parse(raw.toString());
@@ -741,7 +743,12 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
       }, 3000);
     }
     if (platform === "qq") {
-      await until(() => beats.includes(8), 3000);
+      // Drive the real adapter after both accounts have received sequence 8.
+      for (const client of accepted!.mock.contexts) {
+        if (client instanceof QQSocket) client.heartbeat();
+      }
+      await until(() => beats.length >= accounts.length, 3000);
+      expect(beats).toEqual(accounts.map(() => 8));
       for (let i = 0; i < 4; i++)
         await channels.reply(
           target,
