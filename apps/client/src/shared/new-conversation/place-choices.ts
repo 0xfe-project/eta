@@ -32,7 +32,7 @@ import {
 import { localizedText } from "../../i18n";
 
 type Flow = ReturnType<typeof openFlow>;
-export type DirectoryTarget = PlaceRef & {
+type DirectoryTarget = PlaceRef & {
   projectId?: string | null;
   name?: string;
 };
@@ -48,7 +48,7 @@ export interface ChoiceRow {
   git?: boolean;
   /** Eta already has a group there: the project's name, or a plain mark when it is the folder's. */
   project?: string;
-  /** Project id when this row came from an existing project entry. */
+  /** Project id when this place already corresponds to a project on the machine. */
   projectId?: string;
   /** A heading above the row, where a part of the list starts. */
   section?: string;
@@ -89,34 +89,6 @@ function validFolderName(name: string): boolean {
   return name !== "." && name !== ".." && !/[<>:"/\\|?*\p{Cc}]/u.test(name);
 }
 
-/** Deduplicates existing active projects on `machineId` against already-listed paths. */
-export function existingProjectTargets(
-  projects: ReturnType<ReturnType<typeof useHost>["projects"]>,
-  machineId: string | undefined,
-  seenPaths?: ReadonlySet<string>,
-  query?: string,
-): DirectoryTarget[] {
-  const needle = query?.trim().toLowerCase() ?? "";
-  return projects
-    .filter(
-      (project) =>
-        project.kind === "project" &&
-        !project.archived &&
-        (!machineId || project.machineId === machineId) &&
-        !seenPaths?.has(project.path) &&
-        (!needle ||
-          project.name.toLowerCase().includes(needle) ||
-          project.display.toLowerCase().includes(needle) ||
-          project.path.toLowerCase().includes(needle)),
-    )
-    .map((project) => ({
-      path: project.path,
-      display: project.display,
-      projectId: project.id,
-      name: project.name,
-    }));
-}
-
 export function placeChoices(context: {
   page: () => FlowPage;
   mode: () => QueryMode | undefined;
@@ -153,8 +125,6 @@ export function placeChoices(context: {
   cloneTo: (repo: RepoChoice) => void;
   /** What the box asks is still on its way. */
   loading: () => boolean;
-  /** Whether start/search rows prepend existing projects on the active machine. */
-  includeExistingProjects?: boolean;
 }): ChoiceRow[] {
   const {
     page,
@@ -179,7 +149,6 @@ export function placeChoices(context: {
     walk,
     cloneTo,
     loading,
-    includeExistingProjects = false,
   } = context;
   const current = page();
   const caps = capabilities();
@@ -545,22 +514,10 @@ export function placeChoices(context: {
           const gitOf = new Map(
             matches().map((entry) => [entry.path, entry.git] as const),
           );
-          const existing = includeExistingProjects
-            ? existingProjectTargets(host.projects(), id)
-            : [];
-          const seen = new Set(existing.map((entry) => entry.path));
-          const used = recent().filter((entry) => !seen.has(entry.path));
-          for (const entry of used) seen.add(entry.path);
+          const used = recent();
+          const seen = new Set(used.map((entry) => entry.path));
           const repos = matches().filter((entry) => !seen.has(entry.path));
           return [
-            ...existing.map((entry, index) =>
-              placeRow(
-                id,
-                entry,
-                gitOf.get(entry.path),
-                index === 0 ? localizedText("Projects", "已有项目") : undefined,
-              ),
-            ),
             ...used.map((entry, index) =>
               placeRow(
                 id,
@@ -586,7 +543,7 @@ export function placeChoices(context: {
           const gitOf = new Map(
             matches().map((entry) => [entry.path, entry.git] as const),
           );
-          const suggestionRows = buildSuggestions<DirectoryTarget>({
+          const rows = buildSuggestions<DirectoryTarget>({
             query: asked.words,
             flavor: flavor(),
             os: machine()?.os,
@@ -602,16 +559,6 @@ export function placeChoices(context: {
                   },
                 ],
           );
-          const suggestionPaths = new Set(suggestionRows.map((r) => r.id));
-          const existingRows = includeExistingProjects
-            ? existingProjectTargets(
-                host.projects(),
-                id,
-                suggestionPaths,
-                asked.words,
-              ).map((entry) => placeRow(id, entry, gitOf.get(entry.path)))
-            : [];
-          const rows = [...existingRows, ...suggestionRows];
           // `owner/repo` is a name that may also be a repository on GitHub.
           const repo =
             isCloneable(asked.words) && !isGitRemote(asked.words)

@@ -5,7 +5,7 @@ Two-step wizard to pick a machine and folder (or clone a repo), select agents an
 ## Sub-features
 
 - `machine-switch`: pick target primary or online daemon machine in Step 1.
-- `place-search-browse`: search recent/existing projects, browse directories (`places.list`), and create folders (`places.mkdir`).
+- `place-search-browse`: search recent places and local repositories (`places.search`), browse directories (`places.list`), and create folders (`places.mkdir`).
 - `repo-clone`: list GitHub repos (`places.repos`) and clone (`places.clone`) with mid-clone cancel (`places.cancelClone`).
 - `member-steward-pick`: Step 2 filters compatible agents (`agentAllowedOnMachine`), sets/clears steward, and names the group.
 - `project-create`: auto-creates any missing `project` (`projects.create`) before opening the new `conversation`.

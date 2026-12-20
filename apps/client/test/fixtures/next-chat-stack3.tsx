@@ -431,7 +431,19 @@ function Fixture() {
       projects: list(projects),
       machines: list(machines),
       places: {
-        sections: { recent: [], clones: [] },
+        sections: {
+          recent: [
+            {
+              machineId: "m-gpu",
+              path: "/home/gpu/work/bench",
+              display: "~/work/bench",
+              projectId: "proj-gpu",
+              parent: { path: "/home/gpu/work", display: "~/work" },
+              usedAt: yesterday,
+            },
+          ],
+          clones: [],
+        },
         revisions: {},
         version: 0,
       },
@@ -486,7 +498,21 @@ function Fixture() {
       } as T;
     }
     if (target === "places" && action === "search") {
-      return { matches: [], truncated: false } as T;
+      const { machineId, query } = args as { machineId: string; query: string };
+      const matches =
+        machineId === "m-studio" &&
+        (!query || "local-repo".includes(query.toLowerCase()))
+          ? [
+              {
+                path: "/Users/demo/Developer/local-repo",
+                display: "~/Developer/local-repo",
+                name: "local-repo",
+                git: true,
+                projectId: null,
+              },
+            ]
+          : [];
+      return { matches, truncated: false } as T;
     }
     if (target === "places" && action === "list") {
       const folder = (args as { path: string }).path;

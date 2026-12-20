@@ -68,6 +68,21 @@ test("Stack 3 zh-CN: history pagination, copy/retry, channel badge, show_widget,
   await app.press("id:next-context-copy-prompt:identity");
   await app.press("label:Close");
   await app.waitFor("id:next-member-inspect-modal", { state: "gone" });
+
+  // Verify zh-CN New Conversation shows Repositories/Recent without 已有项目
+  await app.press("id:next-sidebar-new-group-btn");
+  await app.waitFor("id:next-new-conversation-modal");
+  await app.press("id:next-newconv-machine-m-studio");
+  await app.waitFor("id:next-place-/Users/demo/Developer/local-repo");
+  expect(app.texts()).toContain("本机仓库");
+  expect(app.texts()).not.toContain("已有项目");
+  expect(app.shows("id:next-project-proj-eta")).toBe(false);
+  await app.press("id:next-newconv-machine-m-gpu");
+  await app.waitFor("id:next-project-proj-gpu");
+  expect(app.texts()).toContain("最近使用");
+  expect(app.texts()).not.toContain("已有项目");
+  await app.press("id:next-new-conversation-cancel");
+  await app.waitFor("id:next-new-conversation-modal", { state: "gone" });
 });
 
 test("the phone new-conversation sheet is drawn 92% tall and rests on the bottom edge", async () => {
@@ -136,10 +151,17 @@ test("Stack 3 en-US: NextNewConversation browse/mkdir, machine switch, clone can
 
   await app.press("id:next-sidebar-new-group-btn");
   await app.waitFor("id:next-new-conversation-modal");
+  await app.press("id:next-newconv-machine-m-studio");
+  await app.waitFor("id:next-place-/Users/demo/Developer/local-repo");
+  expect(app.texts()).toContain("REPOSITORIES");
+  expect(app.texts()).not.toContain("PROJECTS");
+  expect(app.shows("id:next-project-proj-eta")).toBe(false);
 
   // 1. Switch machine to Linux GPU Box
   await app.press("id:next-newconv-machine-m-gpu");
   await app.waitFor("id:next-project-proj-gpu");
+  expect(app.texts()).toContain("RECENT");
+  expect(app.texts()).not.toContain("PROJECTS");
 
   // 2. Test GitHub repo clone + cancel clone
   await app.press("id:next-newconv-dock-github");
