@@ -11,7 +11,10 @@ import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
 import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
-import { createLeavingSnapshot } from "../../../shared/push-transition";
+import {
+  createLeavingSnapshot,
+  createPushTransition,
+} from "../../../shared/push-transition";
 import {
   buildBoardColumns,
   filterBoardTasks,
@@ -191,6 +194,30 @@ export function NextTasksPage(props: {
   const leavingTaskId = createLeavingSnapshot(
     () => selectedTaskId() || undefined,
   );
+  const desktopPaneTravel = 28;
+  const desktopPaneEnterMs = 180;
+  const desktopPaneExitMs = 140;
+  const desktopDetailTx = createPushTransition({
+    travel: desktopPaneTravel,
+    parallaxRatio: 0,
+    scrimOpacity: 0,
+    fade: true,
+    enterDuration: desktopPaneEnterMs,
+    exitDuration: desktopPaneExitMs,
+  });
+  let prevDesktopDetailOpen = !isPhone() && Boolean(selectedTaskId());
+  effect(() => {
+    const desktopOpen = !isPhone() && Boolean(selectedTaskId());
+    if (isPhone()) {
+      prevDesktopDetailOpen = false;
+      desktopDetailTx.settle();
+      return;
+    }
+    if (desktopOpen === prevDesktopDetailOpen) return;
+    prevDesktopDetailOpen = desktopOpen;
+    if (desktopOpen) void desktopDetailTx.enter();
+    else void desktopDetailTx.leave();
+  });
 
   const renderTaskViews = () => (
     <>
@@ -411,17 +438,31 @@ export function NextTasksPage(props: {
         >
           {renderTaskViews()}
 
-          <If when={selectedTaskId()}>
+          <If
+            when={
+              selectedTaskId() ||
+              (desktopDetailTx.leaving() ? leavingTaskId() : "")
+            }
+          >
             {(tid) => (
-              <NextTaskDetailPane
-                taskId={tid()}
-                isBoard={view() === "board"}
-                phone={false}
-                onClose={closeDetail}
-                onOpenInChat={props.onOpenTaskInChat}
-                onOpenModal={() => detailModalOpen.set(true)}
-                onSelectTask={selectTask}
-              />
+              <View
+                style={{
+                  flexShrink: 0,
+                  minHeight: 0,
+                  pointerEvents: desktopDetailTx.leaving() ? "none" : "auto",
+                  ...desktopDetailTx.topStyle(),
+                }}
+              >
+                <NextTaskDetailPane
+                  taskId={tid()}
+                  isBoard={view() === "board"}
+                  phone={false}
+                  onClose={closeDetail}
+                  onOpenInChat={props.onOpenTaskInChat}
+                  onOpenModal={() => detailModalOpen.set(true)}
+                  onSelectTask={selectTask}
+                />
+              </View>
             )}
           </If>
         </View>
