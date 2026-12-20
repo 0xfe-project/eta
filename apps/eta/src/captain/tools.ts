@@ -1148,8 +1148,8 @@ export function captainSessionTools(
         try {
           const source = deps.inbox.get(args.interactionId);
           if (
-            source !== undefined &&
-            source.questionId.startsWith(ACP_PERMISSION_QUESTION_PREFIX)
+            source?.questionId?.startsWith(ACP_PERMISSION_QUESTION_PREFIX) ===
+            true
           )
             return toolError(
               "ACP permission requests require direct user approval in the Inbox.",

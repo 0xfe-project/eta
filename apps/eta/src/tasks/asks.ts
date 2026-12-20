@@ -294,7 +294,10 @@ export class TaskAsks {
     interaction: InteractionView,
   ): { task: TaskRecord; makerId: string } | undefined {
     // ACP permission requests require explicit user confirmation and are never delegated to a maker agent.
-    if (interaction.questionId.startsWith(ACP_PERMISSION_QUESTION_PREFIX))
+    if (
+      interaction.questionId?.startsWith(ACP_PERMISSION_QUESTION_PREFIX) ===
+      true
+    )
       return undefined;
     if (!this.#deps.enabled()) return undefined;
     const run = this.#deps.runs.bySession(interaction.sessionId);

@@ -1586,7 +1586,10 @@ export class CaptainService {
     interaction: InteractionView,
   ): { assignmentId: string; messageId: string; targetId: string } | undefined {
     // ACP permission requests must stay directly visible to the user in Inbox, never relayed/auto-answered by Captain.
-    if (interaction.questionId.startsWith(ACP_PERMISSION_QUESTION_PREFIX))
+    if (
+      interaction.questionId?.startsWith(ACP_PERMISSION_QUESTION_PREFIX) ===
+      true
+    )
       return undefined;
     if (interaction.agentId === null || interaction.conversationId === null)
       return undefined;
