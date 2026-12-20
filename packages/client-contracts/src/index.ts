@@ -16,6 +16,7 @@ export * from "./context-usage";
 export type * from "./data";
 export * from "./diagnostics";
 export * from "./host-launcher";
+export * from "./host-relocate";
 export * from "./inbox";
 export * from "./link";
 export * from "./llm";

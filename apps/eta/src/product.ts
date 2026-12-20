@@ -60,7 +60,12 @@ import { readFile } from "node:fs/promises";
 import { arch, homedir, hostname, platform, release } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { directPlatform, WELL_KNOWN_HOST_PATH } from "@eta/client-contracts";
+import {
+  createHostRelocateProof,
+  directPlatform,
+  isValidHostRelocateNonce,
+  WELL_KNOWN_HOST_PATH,
+} from "@eta/client-contracts";
 import { kernelOn, thinkingLevelsFor } from "@eta/core";
 import {
   discoverSessionSkills,
@@ -2436,23 +2441,53 @@ export function createProduct(options: {
     runtimeExtrasFor: (meta) => plugins.runtimeExtrasFor(meta),
     mcp,
     fetch: async (request) => {
-      const { pathname } = new URL(request.url);
-      if (pathname === WELL_KNOWN_HOST_PATH) {
+      const url = new URL(request.url);
+      if (url.pathname === WELL_KNOWN_HOST_PATH) {
         if (request.method !== "GET" && request.method !== "HEAD")
           return new Response("method not allowed", { status: 405 });
         const hostId = machines.primary()?.id;
         if (hostId === undefined)
           return new Response("not ready", { status: 503 });
-        return new Response(
-          request.method === "HEAD" ? null : JSON.stringify({ hostId }),
-          {
-            status: 200,
-            headers: {
-              "content-type": "application/json; charset=utf-8",
-              "cache-control": "no-store",
-            },
+        let body: string | null = null;
+        if (request.method !== "HEAD") {
+          let proof: string | undefined;
+          if (url.searchParams.has("nonce")) {
+            const nonces = url.searchParams.getAll("nonce");
+            const nonce = nonces.length === 1 ? nonces[0] : undefined;
+            const activeToken =
+              options.access !== undefined
+                ? options.access.gated
+                  ? options.access.token
+                  : undefined
+                : options.accessToken;
+            if (
+              nonce !== undefined &&
+              isValidHostRelocateNonce(nonce) &&
+              activeToken !== undefined &&
+              activeToken.length > 0
+            ) {
+              const proofOrigin = remoteAccess.resolveProofOrigin(request);
+              if (proofOrigin !== undefined) {
+                proof = createHostRelocateProof({
+                  token: activeToken,
+                  hostId,
+                  origin: proofOrigin,
+                  nonce,
+                });
+              }
+            }
+          }
+          body = JSON.stringify(
+            proof === undefined ? { hostId } : { hostId, proof },
+          );
+        }
+        return new Response(body, {
+          status: 200,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-store",
           },
-        );
+        });
       }
       return (
         (await hub.route(request)) ??

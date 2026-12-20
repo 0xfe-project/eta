@@ -14,6 +14,8 @@ export interface SavedHost extends HostAddress {
   lastConnectedAt: number;
   /** The host's build as its last `hello` said; omitted until a host has said one. */
   version?: string;
+  /** The host's id (`/.well-known/eta/host`), which finds it again at a new address. */
+  hostId?: string;
 }
 
 export interface HostStorage {
@@ -47,6 +49,13 @@ function normalizeVersion(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   return trimmed || undefined;
+}
+
+/** A host id as `/.well-known/eta/host` says it: letters, digits and hyphens. */
+function normalizeHostId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return /^[\w-]{1,128}$/.test(trimmed) ? trimmed : undefined;
 }
 
 function normalizeTimestamp(value: unknown): number {
@@ -132,6 +141,9 @@ function sortAndDedup(entries: readonly SavedHost[]): SavedHost[] {
       ...(normalizeVersion(entry.version)
         ? { version: normalizeVersion(entry.version) }
         : {}),
+      ...(normalizeHostId(entry.hostId)
+        ? { hostId: normalizeHostId(entry.hostId) }
+        : {}),
     };
     const existing = byOrigin.get(origin);
     if (!existing) {
@@ -145,10 +157,12 @@ function sortAndDedup(entries: readonly SavedHost[]): SavedHost[] {
     const older = newer === normalized ? existing : normalized;
     const name = newer.name ?? older.name;
     const version = newer.version ?? older.version;
+    const hostId = newer.hostId ?? older.hostId;
     byOrigin.set(origin, {
       ...newer,
       ...(name ? { name } : {}),
       ...(version ? { version } : {}),
+      ...(hostId ? { hostId } : {}),
     });
   }
   return [...byOrigin.values()].sort(
@@ -196,6 +210,7 @@ export function parseSavedHosts(raw: string | null | undefined): SavedHost[] {
     const token = normalizeToken(item.token);
     const name = normalizeName(item.name);
     const version = normalizeVersion(item.version);
+    const hostId = normalizeHostId(item.hostId);
     entries.push({
       origin,
       ...(token ? { token } : {}),
@@ -203,6 +218,7 @@ export function parseSavedHosts(raw: string | null | undefined): SavedHost[] {
       ...(name ? { name } : {}),
       lastConnectedAt: normalizeTimestamp(item.lastConnectedAt),
       ...(version ? { version } : {}),
+      ...(hostId ? { hostId } : {}),
     });
   }
   return sortAndDedup(entries);
@@ -251,6 +267,7 @@ export function upsertSavedHost(
       : normalizeName(existing?.name);
   const token = normalizeToken(address.token);
   const version = normalizeVersion(existing?.version);
+  const hostId = normalizeHostId(existing?.hostId);
   const updated: SavedHost = {
     origin,
     ...(token ? { token } : {}),
@@ -258,6 +275,7 @@ export function upsertSavedHost(
     ...(name ? { name } : {}),
     lastConnectedAt: normalizeTimestamp(options?.now ?? Date.now()),
     ...(version ? { version } : {}),
+    ...(hostId ? { hostId } : {}),
   };
   const rest = hosts.filter((item) => !matches(item));
   return sortAndDedup([updated, ...rest]);
@@ -298,6 +316,46 @@ export function noteSavedHostVersion(
   );
 }
 
+/** Records the id a saved host said it has; a host that is not saved stays unsaved. */
+function noteSavedHostId(
+  hosts: readonly SavedHost[],
+  origin: string,
+  hostId: string,
+): SavedHost[] {
+  const target = normalizeHostOrigin(origin);
+  const next = normalizeHostId(hostId);
+  if (!target || !next) return sortAndDedup(hosts);
+  return sortAndDedup(
+    hosts.map((item) =>
+      normalizeHostOrigin(item.origin) === target
+        ? { ...item, hostId: next }
+        : item,
+    ),
+  );
+}
+
+/**
+ * Moves the saved host with `hostId` to `origin`, where it answers now, keeping its name, token
+ * and build; undefined when no saved host has that id or the address is no host address.
+ */
+function relocateSavedHost(
+  hosts: readonly SavedHost[],
+  hostId: string,
+  origin: string,
+): { hosts: SavedHost[]; moved: SavedHost } | undefined {
+  const target = normalizeHostOrigin(origin);
+  const id = normalizeHostId(hostId);
+  const saved = hosts.find(
+    (item) => item.hostId !== undefined && item.hostId === id,
+  );
+  if (!target || !id || saved === undefined) return undefined;
+  const moved: SavedHost = { ...saved, origin: target };
+  const rest = hosts.filter(
+    (item) => item !== saved && normalizeHostOrigin(item.origin) !== target,
+  );
+  return { hosts: sortAndDedup([moved, ...rest]), moved };
+}
+
 export function removeSavedHost(
   hosts: readonly SavedHost[],
   origin: string,
@@ -316,6 +374,9 @@ export interface SavedHostsStore {
   remember: (address: HostAddress, options?: { name?: string }) => SavedHost[];
   rename: (origin: string, name: string) => SavedHost[];
   noteVersion: (origin: string, version: string) => SavedHost[];
+  noteHostId: (origin: string, hostId: string) => SavedHost[];
+  /** Moves the saved host with this id to a new address; the moved host, or undefined. */
+  relocate: (hostId: string, origin: string) => SavedHost | undefined;
   remove: (origin: string) => SavedHost[];
   displayName: (origin: string | null | undefined) => string;
 }
@@ -440,6 +501,29 @@ export function createSavedHosts(options?: {
     return next;
   }
 
+  function noteHostId(origin: string, hostId: string): SavedHost[] {
+    const current = untracked(hosts);
+    const target = normalizeHostOrigin(origin);
+    if (
+      current.some((item) => item.origin === target && item.hostId === hostId)
+    )
+      return current;
+    dirty = true;
+    const next = noteSavedHostId(current, origin, hostId);
+    hosts.set(next);
+    persistList(next);
+    return next;
+  }
+
+  function relocate(hostId: string, origin: string): SavedHost | undefined {
+    const result = relocateSavedHost(untracked(hosts), hostId, origin);
+    if (result === undefined) return undefined;
+    dirty = true;
+    hosts.set(result.hosts);
+    persistList(result.hosts);
+    return result.moved;
+  }
+
   function remove(origin: string): SavedHost[] {
     const normalized = normalizeHostOrigin(origin);
     if (!normalized) return untracked(hosts);
@@ -468,6 +552,8 @@ export function createSavedHosts(options?: {
     remember,
     rename,
     noteVersion,
+    noteHostId,
+    relocate,
     remove,
     displayName,
   };
@@ -480,6 +566,8 @@ const emptyStore: SavedHostsStore = {
   remember: () => [],
   rename: () => [],
   noteVersion: () => [],
+  noteHostId: () => [],
+  relocate: () => undefined,
   remove: () => [],
   displayName: (origin) => (origin ? hostOriginLabel(origin) : ""),
 };
