@@ -1,7 +1,7 @@
 import type { JSX } from "nsh";
-import { Image, platform, signal, View } from "nsh";
+import { cleanup, Image, platform, signal, View } from "nsh";
 import { TitleBar } from "nsh/base";
-import { Window, windowState } from "nsh/desktop";
+import { Application, Window, windowState } from "nsh/desktop";
 import { paneWidth } from "../app/pane-width";
 import { useText } from "../i18n";
 import { colors, light, row } from "../shared/theme";
@@ -47,9 +47,22 @@ const lamps = [
 
 export function DesktopWindow(props: { children?: JSX.Element }) {
   loadWindowMaterial();
+  const open = mac ? signal(true) : undefined;
+  if (open) {
+    // macOS keeps the app running after its last window closes.
+    cleanup(
+      Application.on("reopen", () => {
+        const main = Window.get("main");
+        if (main) main.focus();
+        else open.set(true);
+      }),
+    );
+  }
   return (
     <Window
       id="main"
+      open={open?.()}
+      onOpenChange={(event) => open?.set(event.open)}
       title="Eta"
       restoreBounds
       frame={mac ? undefined : "none"}
