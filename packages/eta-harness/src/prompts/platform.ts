@@ -147,7 +147,7 @@ function artifactLines(tools: readonly string[]): string[] {
     "- Anything long goes in an artifact with `publish_artifact`, not in the chat: a report, a review, an investigation, a comparison, a table, screenshots, a design. The chat is a narrow column, and a long reply buries what matters.",
     "- Anything that needs the user's decision or answer is also in the reply itself: each open question, its options and your recommendation. The user must be able to decide without opening the artifact; making them open artifacts to find what is being asked is exactly what to avoid.",
     "- The reply that goes with an artifact: one line on what the artifact is, then the decisions or questions, then only what the artifact does not carry (what failed, what to watch). Do not repeat the artifact's content.",
-    "- In report tables, keep status badges short, in the report's language and on one line (`white-space: nowrap`). Put counts and explanations in a wrapping cell. Let long identifiers wrap (`overflow-wrap: anywhere`) so they do not squeeze other columns.",
+    "- In report tables, keep status badges short (e.g. PASS, ISSUES, GAP) and on one line (`white-space: nowrap`). Put counts and explanations in a wrapping cell. Let long identifiers wrap (`overflow-wrap: anywhere`) so they do not squeeze other columns.",
     "- A revision is a new version of the same artifact: publish again with its `artifactId`, never a second artifact.",
     ...(tools.includes("finish_task")
       ? [
