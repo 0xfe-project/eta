@@ -28,6 +28,7 @@ async function sectionsOf(
   section: string,
 ): Promise<Record<string, unknown>> {
   return readLive(ctx.wire, target, {
+    connection: ctx.connection,
     ready: (sections) => sections[section] !== undefined,
     failure: translatorFor(agentMessages, ctx.locale)("noState", { target }),
   });

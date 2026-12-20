@@ -741,6 +741,11 @@ describe("/agent when things go wrong around the edit", () => {
     const other = await testHost();
     let otherCalls: string[] | undefined;
     const { r, realCall } = await start([]);
+    // Keep one guide subscription pending: the old host never sends its snapshot.
+    const subscribe = r.wire.subscribe.bind(r.wire);
+    vi.spyOn(r.wire, "subscribe").mockImplementation((name: string) =>
+      name === "plugins" ? () => {} : subscribe(name),
+    );
     // The guide's lists are read before the export; the shell moves while they are.
     vi.mocked(r.wire.call).mockImplementation(
       async (target: string, action: string, ...rest: unknown[]) => {
@@ -754,7 +759,7 @@ describe("/agent when things go wrong around the edit", () => {
       },
     );
     await r.runCommand("/agent Ada");
-    await r.waitFor("Nothing was opened");
+    await r.waitFor("Nothing was opened", 5_000);
     await r.settle(300);
     expect(r.launches).toEqual([]);
     expect(otherCalls).toBeDefined();

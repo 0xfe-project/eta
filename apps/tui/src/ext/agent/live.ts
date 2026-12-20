@@ -1,4 +1,4 @@
-import type { WireClient } from "../../connection/types";
+import type { ConnectionController, WireClient } from "../../connection/types";
 
 const DEFAULT_WAIT_MS = 10_000;
 
@@ -15,31 +15,32 @@ export async function readLive(
     ready: (sections: Record<string, unknown>) => boolean;
     failure: string;
     timeoutMs?: number;
+    /** Stop waiting for a guide snapshot when its host is replaced. */
+    connection?: ConnectionController;
   },
 ): Promise<Record<string, unknown>> {
+  const { connection } = options;
+  const ready = Promise.withResolvers<Record<string, unknown>>();
+  const fail = () => ready.reject(new Error(options.failure));
+  const check = () => {
+    if (connection && connection.getState().wire !== wire) return fail();
+    const state = wire.store.getState();
+    if (state.missing[target]) return fail();
+    const held = state.targets[target];
+    if (held && held.version > 0 && options.ready(held.sections))
+      ready.resolve(held.sections);
+  };
   const release = wire.subscribe(target);
+  const timer = setTimeout(fail, options.timeoutMs ?? DEFAULT_WAIT_MS);
+  const stopWatching = wire.store.subscribe(check);
+  const stopConnection = connection?.subscribe(check);
   try {
-    return await new Promise((resolve, reject) => {
-      let stopWatching = () => {};
-      const timer = setTimeout(() => {
-        stopWatching();
-        reject(new Error(options.failure));
-      }, options.timeoutMs ?? DEFAULT_WAIT_MS);
-      const check = () => {
-        const state = wire.store.getState();
-        const held = state.targets[target];
-        const missing = state.missing[target] === true;
-        if (!missing && (held === undefined || held.version === 0)) return;
-        if (!missing && !options.ready(held!.sections)) return;
-        clearTimeout(timer);
-        stopWatching();
-        if (missing) reject(new Error(options.failure));
-        else resolve(held!.sections);
-      };
-      stopWatching = wire.store.subscribe(check);
-      check();
-    });
+    check();
+    return await ready.promise;
   } finally {
+    clearTimeout(timer);
+    stopConnection?.();
+    stopWatching();
     release();
   }
 }
