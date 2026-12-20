@@ -629,6 +629,71 @@ describe("a permission request", () => {
     );
   });
 
+  it("exposes distinct multi allow_once choices without silently picking the first, and cancels conflicting names", async () => {
+    const { manager, agent } = setup();
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+
+    // 1. Multiple allow_once options with distinct names: user picks the 2nd one (`allow-net`).
+    const multiRun = run(managed, "[perm:multi-allow]");
+    const multiAsk = await until(
+      () => managed.session.ask!.pendingAsks()[0],
+      "multi allow_once ask",
+    );
+    expect(multiAsk.options).toEqual([
+      `${PERMISSION_ALLOW_ONCE}: Read only`,
+      `${PERMISSION_ALLOW_ONCE}: With network`,
+      PERMISSION_DENY,
+    ]);
+    managed.session.ask!.answer(multiAsk.questionId, {
+      kind: "selection",
+      selections: [`${PERMISSION_ALLOW_ONCE}: With network`],
+    });
+    expect((await multiRun).status).toBe("completed");
+    expect(
+      agent
+        .log()
+        .filter((entry) => entry.method === "permission")
+        .at(-1),
+    ).toMatchObject({ mode: "multi-allow", outcome: "allow-net" });
+
+    // 2. Deny when multiple reject_once options exist -> returns cancelled rather than guessing the first.
+    const multiDenyRun = run(managed, "[perm:multi-allow]");
+    const multiDenyAsk = await until(
+      () => managed.session.ask!.pendingAsks()[0],
+      "multi reject_once deny ask",
+    );
+    managed.session.ask!.answer(multiDenyAsk.questionId, {
+      kind: "selection",
+      selections: [PERMISSION_DENY],
+    });
+    expect((await multiDenyRun).status).toBe("completed");
+    expect(
+      agent
+        .log()
+        .filter((entry) => entry.method === "permission")
+        .at(-1),
+    ).toMatchObject({ mode: "multi-allow", outcome: "cancelled" });
+
+    // 3. Multiple allow_once options with conflicting names -> cancelled immediately with no Inbox card.
+    const conflictResult = await run(managed, "[perm:multi-allow-conflict]");
+    expect(conflictResult.status).toBe("completed");
+    expect(managed.session.ask!.pendingAsks()).toEqual([]);
+    expect(
+      agent
+        .log()
+        .filter((entry) => entry.method === "permission")
+        .at(-1),
+    ).toMatchObject({ mode: "multi-allow-conflict", outcome: "cancelled" });
+    const conflictToolResult = managed.session.journaling
+      .transcript()
+      .find(
+        (message) =>
+          message.role === "toolResult" &&
+          message.toolCallId === "t-perm-multi-allow-conflict",
+      );
+    expect(textOf(conflictToolResult!)).toContain("refusing to guess");
+  });
+
   it("defaults to cancelled with a clear reason when no approval channel is available", async () => {
     const agent = fakeAgent("no-ask");
     const warnings: string[] = [];
@@ -928,9 +993,12 @@ describe("a permission request", () => {
     expect(blockedResult).toMatchObject({ isError: true });
     const blockedText = textOf(blockedResult!);
     expect(blockedText).toContain("no interactive UI is available");
-    expect(blockedText).toContain("did not send an ACP permission request");
+    expect(blockedText).toContain(
+      "did not send a processable ACP session/request_permission",
+    );
     expect(blockedText).toContain("Eta did not approve, retry, or bypass it");
-    expect(blockedText).toContain("interactive terminal session");
+    expect(blockedText).toContain("trusted interactive session");
+    expect(blockedText).not.toContain("ctx.ui.confirm");
 
     // Ordinary tool errors must NOT be misclassified as non-interactive confirmation blocks.
     expect((await run(managed, "[ordinary-tool-error]")).status).toBe(
@@ -977,7 +1045,9 @@ describe("a permission request", () => {
     expect(mixedResult).toMatchObject({ isError: true });
     const mixedText = textOf(mixedResult!);
     expect(mixedText.startsWith("Hook failed")).toBe(true);
-    expect(mixedText).toContain("did not send an ACP permission request");
+    expect(mixedText).toContain(
+      "did not send a processable ACP session/request_permission",
+    );
 
     // Prompt RPC error WITHOUT any permission request in the turn appends guidance.
     const unrequestedPromptFail = await run(
@@ -986,7 +1056,7 @@ describe("a permission request", () => {
     );
     expect(unrequestedPromptFail.status).toBe("failed");
     expect(unrequestedPromptFail.error).toContain(
-      "did not send an ACP permission request",
+      "did not send a processable ACP session/request_permission",
     );
 
     // Prompt RPC error AFTER the turn already received session/request_permission must NOT claim
@@ -1006,7 +1076,7 @@ describe("a permission request", () => {
       "Hook requires interactive confirmation",
     );
     expect(permThenErrorResult.error).not.toContain(
-      "did not send an ACP permission request",
+      "did not send a processable ACP session/request_permission",
     );
   });
 

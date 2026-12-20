@@ -580,6 +580,17 @@ const app = acp
           { optionId: "dup", name: "Allow", kind: "allow_once" },
           { optionId: "dup", name: "Always", kind: "allow_always" },
         ],
+        "multi-allow": [
+          { optionId: "allow-ro", name: "Read only", kind: "allow_once" },
+          { optionId: "allow-net", name: "With network", kind: "allow_once" },
+          { optionId: "deny-1", name: "Deny once", kind: "reject_once" },
+          { optionId: "deny-2", name: "Deny alt", kind: "reject_once" },
+        ],
+        "multi-allow-conflict": [
+          { optionId: "allow-1", name: "Continue", kind: "allow_once" },
+          { optionId: "allow-2", name: "continue", kind: "allow_once" },
+          { optionId: "deny-1", name: "Reject", kind: "reject_once" },
+        ],
       };
       const options = optionsByMode[permMode] ?? [];
       const toolCallId = `t-perm-${permMode}`;

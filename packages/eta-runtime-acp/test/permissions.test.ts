@@ -5,6 +5,7 @@ import {
   buildPermissionAsk,
   CANCELLED_PERMISSION,
   isNonInteractiveConfirmBlock,
+  NON_INTERACTIVE_CONFIRM_GUIDANCE,
   PERMISSION_ALLOW_ONCE,
   PERMISSION_DENY,
   resolvePermissionAnswer,
@@ -23,10 +24,65 @@ describe("selectPermissionOptions", () => {
     expect(result).toEqual({
       ok: true,
       bound: {
-        allowOnce: { optionId: "ok:7", name: "Continue", kind: "allow_once" },
+        allowChoices: [
+          {
+            label: PERMISSION_ALLOW_ONCE,
+            option: { optionId: "ok:7", name: "Continue", kind: "allow_once" },
+          },
+        ],
         rejectOnce: { optionId: "no:4", name: "Continue", kind: "reject_once" },
       },
     });
+  });
+
+  it("binds multiple allow_once options individually when names are distinct, and refuses to guess when names conflict or are blank", () => {
+    const distinct: PermissionOption[] = [
+      { optionId: "allow-ro", name: "Read only", kind: "allow_once" },
+      { optionId: "allow-net", name: "With network", kind: "allow_once" },
+      { optionId: "deny-1", name: "Deny once", kind: "reject_once" },
+      { optionId: "deny-2", name: "Deny alt", kind: "reject_once" },
+    ];
+    const okResult = selectPermissionOptions(distinct);
+    expect(okResult).toEqual({
+      ok: true,
+      bound: {
+        allowChoices: [
+          {
+            label: `${PERMISSION_ALLOW_ONCE}: Read only`,
+            option: {
+              optionId: "allow-ro",
+              name: "Read only",
+              kind: "allow_once",
+            },
+          },
+          {
+            label: `${PERMISSION_ALLOW_ONCE}: With network`,
+            option: {
+              optionId: "allow-net",
+              name: "With network",
+              kind: "allow_once",
+            },
+          },
+        ],
+        // Multiple reject_once options are ambiguous -> undefined (Deny falls back to cancelled).
+        rejectOnce: undefined,
+      },
+    });
+
+    for (const ambiguous of [
+      [
+        { optionId: "a1", name: "Continue", kind: "allow_once" },
+        { optionId: "a2", name: "continue", kind: "allow_once" },
+      ],
+      [
+        { optionId: "a1", name: "Read only", kind: "allow_once" },
+        { optionId: "a2", name: "   ", kind: "allow_once" },
+      ],
+    ] as PermissionOption[][]) {
+      const rejected = selectPermissionOptions(ambiguous);
+      expect(rejected.ok).toBe(false);
+      if (!rejected.ok) expect(rejected.reason).toContain("refusing to guess");
+    }
   });
 
   it("refuses to escalate to allow_always when allow_once is missing", () => {
@@ -93,11 +149,16 @@ describe("buildPermissionAsk", () => {
 
 describe("resolvePermissionAnswer", () => {
   const withReject = {
-    allowOnce: {
-      optionId: "ok:7",
-      name: "Allow",
-      kind: "allow_once" as const,
-    },
+    allowChoices: [
+      {
+        label: PERMISSION_ALLOW_ONCE,
+        option: {
+          optionId: "ok:7",
+          name: "Allow",
+          kind: "allow_once" as const,
+        },
+      },
+    ],
     rejectOnce: {
       optionId: "no:4",
       name: "Deny",
@@ -105,7 +166,28 @@ describe("resolvePermissionAnswer", () => {
     },
   };
   const withoutReject = {
-    allowOnce: withReject.allowOnce,
+    allowChoices: withReject.allowChoices,
+    rejectOnce: undefined,
+  };
+  const multiAllow = {
+    allowChoices: [
+      {
+        label: `${PERMISSION_ALLOW_ONCE}: Read only`,
+        option: {
+          optionId: "allow-ro",
+          name: "Read only",
+          kind: "allow_once" as const,
+        },
+      },
+      {
+        label: `${PERMISSION_ALLOW_ONCE}: With network`,
+        option: {
+          optionId: "allow-net",
+          name: "With network",
+          kind: "allow_once" as const,
+        },
+      },
+    ],
     rejectOnce: undefined,
   };
 
@@ -118,6 +200,30 @@ describe("resolvePermissionAnswer", () => {
     ).toEqual({
       response: { outcome: { outcome: "selected", optionId: "ok:7" } },
       allowed: true,
+    });
+  });
+
+  it("binds multi allow_once selections to their exact optionId and rejects bare Allow once", () => {
+    expect(
+      resolvePermissionAnswer(
+        {
+          kind: "selection",
+          selections: [`${PERMISSION_ALLOW_ONCE}: With network`],
+        },
+        multiAllow,
+      ),
+    ).toEqual({
+      response: { outcome: { outcome: "selected", optionId: "allow-net" } },
+      allowed: true,
+    });
+    expect(
+      resolvePermissionAnswer(
+        { kind: "selection", selections: [PERMISSION_ALLOW_ONCE] },
+        multiAllow,
+      ),
+    ).toMatchObject({
+      response: CANCELLED_PERMISSION,
+      allowed: false,
     });
   });
 
@@ -187,8 +293,28 @@ describe("isNonInteractiveConfirmBlock", () => {
         "Confirmation required, but running in non-interactive terminal.",
       ),
     ).toBe(true);
+    expect(
+      isNonInteractiveConfirmBlock("Approval required but stdin is not a TTY"),
+    ).toBe(true);
+    expect(isNonInteractiveConfirmBlock("非交互环境无法请求用户确认")).toBe(
+      true,
+    );
+    expect(isNonInteractiveConfirmBlock("工具需要交互确认，本次未执行")).toBe(
+      true,
+    );
 
-    // Non-confirmation non-interactive errors must NOT false-positive.
+    // Non-confirmation non-interactive errors and bare runtime errors must NOT false-positive.
+    expect(
+      isNonInteractiveConfirmBlock(
+        "TypeError: ctx.ui.confirm is not a function",
+      ),
+    ).toBe(false);
+    expect(
+      isNonInteractiveConfirmBlock("stdin is not a TTY; skipping color output"),
+    ).toBe(false);
+    expect(isNonInteractiveConfirmBlock("非交互模式不支持彩色输出")).toBe(
+      false,
+    );
     expect(
       isNonInteractiveConfirmBlock("non-interactive output format unsupported"),
     ).toBe(false);
@@ -208,5 +334,10 @@ describe("isNonInteractiveConfirmBlock", () => {
       false,
     );
     expect(isNonInteractiveConfirmBlock("")).toBe(false);
+
+    // Guidance copy must stay agent-neutral and never reference a specific agent's internal API.
+    expect(NON_INTERACTIVE_CONFIRM_GUIDANCE).not.toMatch(
+      /ctx\.ui\.confirm|\bomp\b/i,
+    );
   });
 });

@@ -786,6 +786,7 @@ export class AcpDelegate implements RunDelegate {
         questionId,
         opened!.agent.label,
         request.toolCall,
+        selected.bound,
       );
       const answer = await ask(payload, { signal: requestAbort.signal });
       if (!isAlive() || requestAbort.signal.aborted) {

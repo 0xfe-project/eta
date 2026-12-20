@@ -7,8 +7,9 @@
  * - Duplicate/conflicting `optionId`s or empty/unusable option lists default to not granted (`cancelled`).
  * - Only an exact single selection of `PERMISSION_ALLOW_ONCE` grants permission; freeform text,
  *   multi-selection, unrecognized values, or dismissal never grant permission.
- * - Unforwarded non-interactive confirmation blocks (e.g. OMP extension `ctx.ui.confirm` when no
- *   ACP confirmation RPC is sent) never fabricate approvals, retry, or bypass hooks.
+ * - Unforwarded non-interactive confirmation blocks (when an agent requires interactive
+ *   confirmation without sending a processable ACP `session/request_permission` request) never
+ *   fabricate approvals, retry, or bypass hooks.
  */
 import type {
   PermissionOption,
@@ -31,8 +32,15 @@ export const CANCELLED_PERMISSION: RequestPermissionResponse = {
   outcome: { outcome: "cancelled" },
 };
 
+export interface BoundAllowOnceChoice {
+  readonly label: string;
+  readonly option: PermissionOption;
+}
+
 export interface BoundPermissionOptions {
-  readonly allowOnce: PermissionOption;
+  /** One or more explicitly distinguishable `allow_once` choices presented to the user. */
+  readonly allowChoices: readonly BoundAllowOnceChoice[];
+  /** Bound `reject_once` option when unambiguous (exactly one); undefined otherwise. */
   readonly rejectOnce: PermissionOption | undefined;
 }
 
@@ -47,14 +55,16 @@ export interface ResolvedPermissionAnswer {
 }
 
 const MAX_TOOL_LABEL_CHARS = 120;
+const MAX_OPTION_NAME_CHARS = 80;
 const MAX_INPUT_PREVIEW_CHARS = 400;
 const MAX_LOCATIONS_SHOWN = 5;
 
 /**
  * Validate and bind the options from one `session/request_permission` request.
  *
- * Never escalates to `allow_always` when `allow_once` is missing, and rejects duplicate
- * `optionId`s so an ambiguous or malformed option list cannot authorize an unintended option.
+ * Never escalates to `allow_always` when `allow_once` is missing, never silently picks the first
+ * option when multiple `allow_once` choices are present, and rejects duplicate `optionId`s or
+ * indistinguishable multi-option labels so an ambiguous list cannot authorize an unintended action.
  */
 export function selectPermissionOptions(
   options: readonly PermissionOption[] | undefined,
@@ -67,8 +77,8 @@ export function selectPermissionOptions(
     };
   }
   const seenIds = new Set<string>();
-  let allowOnce: PermissionOption | undefined;
-  let rejectOnce: PermissionOption | undefined;
+  const allowOnceOptions: PermissionOption[] = [];
+  const rejectOnceOptions: PermissionOption[] = [];
   let hasAllowAlways = false;
   for (const option of options) {
     if (
@@ -90,15 +100,15 @@ export function selectPermissionOptions(
       };
     }
     seenIds.add(option.optionId);
-    if (option.kind === "allow_once" && allowOnce === undefined) {
-      allowOnce = option;
-    } else if (option.kind === "reject_once" && rejectOnce === undefined) {
-      rejectOnce = option;
+    if (option.kind === "allow_once") {
+      allowOnceOptions.push(option);
+    } else if (option.kind === "reject_once") {
+      rejectOnceOptions.push(option);
     } else if (option.kind === "allow_always") {
       hasAllowAlways = true;
     }
   }
-  if (allowOnce === undefined) {
+  if (allowOnceOptions.length === 0) {
     return {
       ok: false,
       reason: hasAllowAlways
@@ -106,7 +116,43 @@ export function selectPermissionOptions(
         : "Permission not granted: the agent did not offer a one-time allow option (allow_once).",
     };
   }
-  return { ok: true, bound: { allowOnce, rejectOnce } };
+  let allowChoices: BoundAllowOnceChoice[];
+  if (allowOnceOptions.length === 1) {
+    allowChoices = [
+      { label: PERMISSION_ALLOW_ONCE, option: allowOnceOptions[0]! },
+    ];
+  } else {
+    const seenNames = new Set<string>();
+    allowChoices = [];
+    for (const option of allowOnceOptions) {
+      const cleanedName =
+        typeof option.name === "string"
+          ? sanitizeInline(option.name, MAX_OPTION_NAME_CHARS)
+          : "";
+      if (cleanedName === "") {
+        return {
+          ok: false,
+          reason:
+            "Permission not granted: the agent offered multiple allow_once options without distinct names; refusing to guess.",
+        };
+      }
+      const key = cleanedName.toLowerCase();
+      if (seenNames.has(key)) {
+        return {
+          ok: false,
+          reason: `Permission not granted: the agent offered multiple allow_once options with conflicting name "${cleanedName}"; refusing to guess.`,
+        };
+      }
+      seenNames.add(key);
+      allowChoices.push({
+        label: `${PERMISSION_ALLOW_ONCE}: ${cleanedName}`,
+        option,
+      });
+    }
+  }
+  const rejectOnce =
+    rejectOnceOptions.length === 1 ? rejectOnceOptions[0] : undefined;
+  return { ok: true, bound: { allowChoices, rejectOnce } };
 }
 
 function sanitizeInline(value: string, maxChars: number): string {
@@ -152,6 +198,7 @@ export function buildPermissionAsk(
   questionId: string,
   agentLabel: string,
   toolCall: ToolCallUpdate,
+  bound?: BoundPermissionOptions,
 ): AskPayload {
   const safeAgent = sanitizeInline(agentLabel || "ACP agent", 80);
   const toolLabel = toolLabelOf(toolCall);
@@ -178,11 +225,15 @@ export function buildPermissionAsk(
     details.push(`Input: ${preview}`);
   }
   details.push("Scope: this single request only (never grants always-allow).");
+  const allowLabels =
+    bound === undefined
+      ? [PERMISSION_ALLOW_ONCE]
+      : bound.allowChoices.map((choice) => choice.label);
   return {
     questionId,
     question: `Allow ${safeAgent} to run "${toolLabel}" once?`,
     context: details.join("\n"),
-    options: [PERMISSION_ALLOW_ONCE, PERMISSION_DENY],
+    options: [...allowLabels, PERMISSION_DENY],
     multi: false,
   };
 }
@@ -190,8 +241,8 @@ export function buildPermissionAsk(
 /**
  * Translate a user's Inbox response into a strictly bound ACP `RequestPermissionResponse`.
  *
- * Only an exact single selection of `PERMISSION_ALLOW_ONCE` returns the bound `allow_once`
- * `optionId`. Everything else defaults to not authorized.
+ * Only an exact single selection matching one of the bound `allow_once` choice labels returns that
+ * choice's original `optionId`. Everything else defaults to not authorized.
  */
 export function resolvePermissionAnswer(
   answer: InboxResponse,
@@ -209,7 +260,7 @@ export function resolvePermissionAnswer(
       response: CANCELLED_PERMISSION,
       allowed: false,
       reason:
-        "Permission not granted: freeform replies cannot authorize ACP permission requests; select Allow once or Deny.",
+        "Permission not granted: freeform replies cannot authorize ACP permission requests; select a listed approval option or Deny.",
     };
   }
   if (answer.selections.length !== 1) {
@@ -217,14 +268,20 @@ export function resolvePermissionAnswer(
       response: CANCELLED_PERMISSION,
       allowed: false,
       reason:
-        "Permission not granted: ambiguous selection; select only Allow once or Deny.",
+        "Permission not granted: ambiguous selection; select only one listed option.",
     };
   }
   const [choice] = answer.selections;
-  if (choice === PERMISSION_ALLOW_ONCE) {
+  const matchedAllow = bound.allowChoices.find(
+    (entry) => entry.label === choice,
+  );
+  if (matchedAllow !== undefined) {
     return {
       response: {
-        outcome: { outcome: "selected", optionId: bound.allowOnce.optionId },
+        outcome: {
+          outcome: "selected",
+          optionId: matchedAllow.option.optionId,
+        },
       },
       allowed: true,
     };
@@ -253,24 +310,39 @@ export function resolvePermissionAnswer(
 }
 
 /**
- * Conservative detector for observable non-interactive confirmation failures reported by an agent
- * or its internal hooks (such as OMP's `ctx.ui.confirm`) when no ACP `session/request_permission`
- * request was sent to Eta.
+ * Conservative, agent-neutral detector for observable non-interactive confirmation failures
+ * reported by any ACP agent or its hooks when no ACP `session/request_permission` request was sent.
  */
 const EXPLICIT_INTERACTIVE_CONFIRM_RE =
-  /\b(?:ctx\.ui\.confirm|requires?\s+interactive\s+(?:confirmation|approval)|cannot\s+(?:prompt|ask)\s+for\s+(?:confirmation|approval)|interactive\s+(?:confirmation|approval)\s+(?:is\s+)?(?:unavailable|required|not\s+supported|disabled))\b/i;
+  /\b(?:requires?\s+interactive\s+(?:confirmation|approval)|cannot\s+(?:prompt|ask)\s+for\s+(?:confirmation|approval)|interactive\s+(?:confirmation|approval)\s+(?:is\s+)?(?:unavailable|required|not\s+supported|disabled))\b/i;
 
 const NON_INTERACTIVE_ENV_RE =
-  /\b(?:no\s+interactive\s+ui|non-interactive|without\s+(?:an?\s+)?interactive\s+(?:ui|terminal|tty))\b/i;
+  /\b(?:no\s+interactive\s+ui|non-interactive|without\s+(?:an?\s+)?interactive\s+(?:ui|terminal|tty)|not\s+a\s+tty|no\s+tty)\b/i;
 
 const CONFIRM_INTENT_RE =
   /\b(?:confirm(?:ation|ing)?|approv(?:al|e|ing)|prompt(?:ing)?\s+(?:for\s+)?(?:confirmation|approval)|user\s+(?:confirmation|approval))\b/i;
 
+const ZH_EXPLICIT_INTERACTIVE_CONFIRM_RE =
+  /需要交互式?(?:确认|审批|授权)|无法(?:请求|弹出|显示|提示)[^\n。；;]{0,16}(?:交互式?)?(?:确认|审批|授权)|交互式?(?:确认|审批|授权)(?:不可用|未启用|不支持)/;
+
+const ZH_NON_INTERACTIVE_ENV_RE =
+  /非交互式?(?:环境|模式|终端|会话)?|无交互式?(?:界面|终端|UI)|非\s*TTY|没有\s*TTY/i;
+
+const ZH_CONFIRM_INTENT_RE = /确认|审批|授权/;
+
 export const NON_INTERACTIVE_CONFIRM_GUIDANCE =
-  "Blocked: the agent reported that an interactive confirmation is required, but it did not send an ACP permission request to Eta (for example, an internal ctx.ui.confirm prompt in non-interactive ACP mode). Eta did not approve, retry, or bypass it. Next step: confirm and run this operation in an interactive terminal session for that agent, or use an adapter/tool that requests permission via ACP session/request_permission.";
+  "Blocked: the agent reported that an interactive confirmation is required, but it did not send a processable ACP session/request_permission request to Eta. Eta did not approve, retry, or bypass it. Next step: verify whether anything ran, then confirm in a trusted interactive session for this agent or use an adapter/tool that requests permission via ACP session/request_permission.";
 
 export function isNonInteractiveConfirmBlock(text: string): boolean {
   if (text.trim() === "") return false;
-  if (EXPLICIT_INTERACTIVE_CONFIRM_RE.test(text)) return true;
-  return NON_INTERACTIVE_ENV_RE.test(text) && CONFIRM_INTENT_RE.test(text);
+  if (
+    EXPLICIT_INTERACTIVE_CONFIRM_RE.test(text) ||
+    ZH_EXPLICIT_INTERACTIVE_CONFIRM_RE.test(text)
+  )
+    return true;
+  if (NON_INTERACTIVE_ENV_RE.test(text) && CONFIRM_INTENT_RE.test(text))
+    return true;
+  return (
+    ZH_NON_INTERACTIVE_ENV_RE.test(text) && ZH_CONFIRM_INTENT_RE.test(text)
+  );
 }
