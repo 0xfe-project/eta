@@ -101,10 +101,20 @@ export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
   });
   const summary = (
     name: SettingsSection,
-  ): { text: string; tone?: "warning" | "red" } => {
+  ): {
+    text: string;
+    tone?: "warning" | "red";
+    /** The short count or version beside the section in the desktop column. */
+    badge?: string;
+  } => {
     switch (name) {
-      case "Agents":
-        return { text: String(host.people().length) };
+      case "Agents": {
+        const count = host.people().length;
+        return {
+          text: String(count),
+          badge: count ? String(count) : undefined,
+        };
+      }
       case "Model services": {
         const sources = providers()?.providers ?? [];
         const count = sources.filter((source) => !source.models.length).length;
@@ -112,15 +122,22 @@ export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
           ? {
               text: uiText("settingsNeedsAttentionCount", { count }),
               tone: "warning",
+              badge: String(count),
             }
-          : { text: String(sources.length) };
+          : {
+              text: String(sources.length),
+              badge: sources.length ? String(sources.length) : undefined,
+            };
       }
-      case "Machines":
+      case "Machines": {
+        const online = machines().filter(
+          (item) => item.status === "online",
+        ).length;
         return {
-          text: uiText("machinesOnlineCount", {
-            count: machines().filter((item) => item.status === "online").length,
-          }),
+          text: uiText("machinesOnlineCount", { count: online }),
+          badge: online ? String(online) : undefined,
         };
+      }
       case "MCP servers": {
         const servers = host.list<McpServerView>("mcp");
         const needsLogin = new Set(
@@ -128,17 +145,24 @@ export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
             .filter((item) => item.auth === "needs_login")
             .map((item) => item.server),
         ).size;
+        const count = new Set(servers.map((item) => item.server)).size;
         return needsLogin
           ? {
               text: uiText("settingsNeedsSignInCount", { count: needsLogin }),
               tone: "warning",
+              badge: String(needsLogin),
             }
-          : { text: String(new Set(servers.map((item) => item.server)).size) };
+          : { text: String(count), badge: count ? String(count) : undefined };
       }
       case "Plugins":
         return { text: "" };
-      case "External agents":
-        return { text: String(externalAgents().length) };
+      case "External agents": {
+        const count = externalAgents().length;
+        return {
+          text: String(count),
+          badge: count ? String(count) : undefined,
+        };
+      }
       case "Tasks":
         return { text: "" };
       case "Memory": {
@@ -158,15 +182,20 @@ export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
           ? {
               text: uiText("settingsNeedsAttentionCount", { count }),
               tone: "warning",
+              badge: String(count),
             }
-          : { text: String(channels.length) };
+          : {
+              text: String(channels.length),
+              badge: channels.length ? String(channels.length) : undefined,
+            };
       }
-      case "Runtimes":
+      case "Runtimes": {
+        const count = runtimes.available();
         return {
-          text: uiText("runtimesAvailableCount", {
-            count: runtimes.available(),
-          }),
+          text: uiText("runtimesAvailableCount", { count }),
+          badge: count ? String(count) : undefined,
         };
+      }
       case "Network": {
         const open = providers()?.privateNetwork;
         const invalid = open?.invalid.length ?? 0;
@@ -174,28 +203,33 @@ export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
           return {
             text: uiText("settingsNeedsAttentionCount", { count: invalid }),
             tone: "warning",
+            badge: String(invalid),
           };
+        const allowed = open?.allow.length ?? 0;
         return {
           text: [
-            String(open?.allow.length ?? 0),
+            String(allowed),
             ...(open?.loopback ? ["localhost"] : []),
           ].join(" · "),
+          badge: allowed ? String(allowed) : undefined,
         };
       }
       case "Diagnostics": {
         const errors =
           host.section<DiagnosticsStatus>("diagnostics", "status")?.errors ?? 0;
         return errors
-          ? { text: String(errors), tone: "warning" }
+          ? { text: String(errors), tone: "warning", badge: String(errors) }
           : { text: "" };
       }
-      case "Archived":
+      case "Archived": {
+        const count =
+          host.conversations().filter((item) => item.archived).length +
+          host.list<BoardTaskView>("tasks", "archived").length;
         return {
-          text: String(
-            host.conversations().filter((item) => item.archived).length +
-              host.list<BoardTaskView>("tasks", "archived").length,
-          ),
+          text: String(count),
+          badge: count ? String(count) : undefined,
         };
+      }
       case "Notifications":
         return { text: "" };
       case "Appearance":
@@ -204,24 +238,29 @@ export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
         };
       case "Hosts": {
         const origin = host.address()?.origin;
+        const count = savedHosts.hosts().length;
         return {
-          text: origin
-            ? savedHosts.displayName(origin)
-            : String(savedHosts.hosts().length),
+          text: origin ? savedHosts.displayName(origin) : String(count),
+          badge: count ? String(count) : undefined,
         };
       }
       case "Update": {
         const check = host.upgradeCheck();
         if (!check) return { text: "" };
-        return {
-          text:
-            check.available && check.latest
-              ? uiText("settingsUpdateAvailable", {
-                  version: check.version,
-                  latest: check.latest,
-                })
-              : uiText("settingsUpdateUpToDate", { version: check.version }),
-        };
+        return check.available && check.latest
+          ? {
+              text: uiText("settingsUpdateAvailable", {
+                version: check.version,
+                latest: check.latest,
+              }),
+              tone: "warning",
+              badge: check.latest,
+            }
+          : {
+              text: uiText("settingsUpdateUpToDate", {
+                version: check.version,
+              }),
+            };
       }
     }
   };

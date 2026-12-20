@@ -25,7 +25,7 @@ for (const [width, height] of [
     await app.press("Connection");
     expect(app.texts()).toContain("Lab · Team · active");
     expect(app.texts()).toContain("visits 1");
-    await app.press("Back >> nth=0");
+    await app.press("id:settings-section >> label:Back");
     await app.waitFor("text:USD 2");
     await app.press("label:Source · USD 2 · CNY 0.00");
     expect(app.texts()).not.toContain("Check balance");
@@ -176,7 +176,7 @@ for (const mode of ["reentry", "host"]) {
     if (mode === "host") await app.press("Switch Host");
     else {
       await app.press("Source");
-      await app.press("Back >> nth=0");
+      await app.press("id:settings-section >> label:Back");
     }
     await app.waitFor("text:USD 2");
     await app.press("Release first");
@@ -216,7 +216,7 @@ test("reentry marks prior successes and done clears unanswered rows and ignores 
   });
   await app.waitFor("text:USD 1");
   await app.press("label:Source · USD 1 · CNY 0.00");
-  await app.press("Back >> nth=0");
+  await app.press("id:settings-section >> label:Back");
   await app.waitFor("text:visits 2");
   expect(
     app.texts().filter((text) => /^Last checked \d{2}:\d{2}$/.test(text)),
@@ -242,7 +242,7 @@ test("disconnect ends the current visit and reconnecting does not retry it", asy
   expect(app.texts()).not.toContain("USD 1");
   expect(app.texts()).toContain("visits 1");
   await app.press("Source");
-  await app.press("Back >> nth=0");
+  await app.press("id:settings-section >> label:Back");
   await app.waitFor("text:USD 2");
 });
 

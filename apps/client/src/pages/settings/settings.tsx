@@ -21,7 +21,7 @@ import {
 } from "../../components";
 import { EmptyState } from "../../components/empty-state";
 import { ListSkeleton } from "../../components/loading-skeleton";
-import { control, icon, space } from "../../components/tokens";
+import { icon, space } from "../../components/tokens";
 import { uiText, useText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
@@ -255,11 +255,12 @@ export function Settings(
             phone={phone()}
             summary={summary}
             onSelect={(next) => section.set(next)}
+            onBack={phone() ? undefined : props.onClose}
           />
         </If>
         <If when={section()}>
           {(current) => (
-            <View style={grow}>
+            <View testID="settings-section" style={grow}>
               <View
                 style={
                   props.layout === "desktop"
@@ -689,23 +690,6 @@ export function Settings(
           testID="settings-page"
           style={{ ...grow, backgroundColor: c().canvas }}
         >
-          <Header
-            title={text("settings")}
-            layout={props.layout}
-            background="canvas"
-            leading={
-              <Button
-                label={text("back")}
-                icon="arrowLeft"
-                iconOnly
-                tone="ghost"
-                iconSize={icon.md}
-                size={control.sm}
-                style={{ paddingHorizontal: 0 }}
-                onPress={props.onClose}
-              />
-            }
-          />
           {content()}
         </View>
       }
