@@ -175,6 +175,7 @@ export const RPC_METHOD_KINDS = {
     unattach: "mutation",
     attachment: "query",
     resetContext: "mutation",
+    releaseSession: "mutation",
     search: "query",
   },
   data: {

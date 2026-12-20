@@ -326,3 +326,52 @@ test("all thirteen built-in accounts have a fallback logo", async () => {
   const app = await members("logos");
   expect(app.count("id:next-channel-logo")).toBe(13);
 });
+
+test("Actions restarts only idle external runtime sessions", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 1000,
+    locale: "en-US",
+  });
+  await app.waitFor("id:next-member-menu-opus");
+  await app.press("id:next-member-menu-opus");
+  await app.waitFor("id:next-member-action-release-opus");
+  await app.press("id:next-member-action-release-opus");
+  await app.waitUntil(() =>
+    app
+      .texts()
+      .join(" ")
+      .includes(
+        'releaseSession:{"conversationId":"conv-eta","agentId":"opus","sessionId":"sess-opus"}',
+      ),
+  );
+
+  // Built-in eta runtime omits the action.
+  await app.press("id:next-member-menu-reviewer");
+  await app.waitFor("id:next-member-action-inspect-reviewer");
+  expect(app.count("id:next-member-action-release-reviewer")).toBe(0);
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => app.count("id:next-member-popover-reviewer") === 0);
+
+  // Working OAR external runtime shows the action disabled until idle.
+  await app.press("id:next-member-menu-executor");
+  await app.waitFor("id:next-member-action-release-executor");
+  expect(
+    app.accessibility("id:next-member-action-release-executor")?.disabled,
+  ).toBe(true);
+  await app.keyboard.press("Escape");
+  await app.waitUntil(() => app.count("id:next-member-popover-executor") === 0);
+
+  await app.press("id:test-idle-executor");
+  await app.press("id:next-member-menu-executor");
+  await app.waitFor("id:next-member-action-release-executor");
+  await app.press("id:next-member-action-release-executor");
+  await app.waitUntil(() =>
+    app
+      .texts()
+      .join(" ")
+      .includes(
+        'releaseSession:{"conversationId":"conv-eta","agentId":"executor","sessionId":"sess-executor"}',
+      ),
+  );
+});

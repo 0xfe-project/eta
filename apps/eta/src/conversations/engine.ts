@@ -248,6 +248,8 @@ export class Engine {
   readonly #chains = new Map<string, Promise<unknown>>();
   /** Agent edits and wakes share one settings update at a time on each session. */
   readonly #configuring = new Map<string, Promise<void>>();
+  /** Session runtime releases in flight, by `conversation:agent`. */
+  readonly #releasing = new Map<string, Promise<void>>();
   /** The reply each participant's session is running right now. */
   readonly #running = new Map<string, Running>();
   /**
@@ -323,7 +325,10 @@ export class Engine {
       clearTimeout(running.deadline);
       running.handle.abort();
     }
-    await Promise.allSettled([...this.#chains.values()]);
+    await Promise.allSettled([
+      ...this.#chains.values(),
+      ...this.#releasing.values(),
+    ]);
     this.#local.detach();
   }
 
@@ -417,8 +422,9 @@ export class Engine {
     )
       return Promise.resolve();
     kernelOn(input.session.kernel.ctx)("turn:run-start", () => {
-      // A reply of the engine's is running on it: the run is that reply's.
-      if (this.#closing || this.#running.has(keyOf(conversationId, agentId)))
+      // A reply of the engine's is running on it (or its process is being released): skip unprompted capture.
+      const key = keyOf(conversationId, agentId);
+      if (this.#closing || this.#running.has(key) || this.#releasing.has(key))
         return;
       this.#unprompted(input, conversationId, agentId);
     });
@@ -470,8 +476,8 @@ export class Engine {
     const over = new Promise<void>((resolve) => (runEnded = resolve));
     const offStart = on("turn:start", () => {
       offStart();
-      // A reply of the engine's took the session meanwhile: what the run says is that reply's.
-      if (this.#running.has(key)) return;
+      // A reply of the engine's took the session meanwhile (or its process is being released).
+      if (this.#running.has(key) || this.#releasing.has(key)) return;
       row = write("working");
       if (row === undefined) return;
       const machine = this.#machines.primary();
@@ -1494,6 +1500,69 @@ export class Engine {
   /* ------------------------------------------------------------- context */
 
   /**
+   * Release only the exact member session shown in the conversation menu, never a replacement or
+   * another conversation's session. Any reply queued while the process exits waits on `#releasing`
+   * and starts cleanly on the fresh process afterwards.
+   */
+  async releaseMemberSession(
+    conversationId: string,
+    agentId: string,
+    sessionId: string,
+  ): Promise<{ released: boolean }> {
+    this.#requireConversation(conversationId);
+    const owner = this.#conversations.ofSession(sessionId);
+    const agent = this.#agents.get(agentId);
+    if (
+      owner?.conversationId !== conversationId ||
+      owner.agentId !== agentId ||
+      agent === undefined ||
+      !isExternalRuntime(agent.runtime)
+    )
+      throw new Error("This member no longer holds that external session.");
+    const key = keyOf(conversationId, agentId);
+    if (this.#releasing.has(key))
+      throw new Error("This agent process is already restarting.");
+    if (
+      this.#running.has(key) ||
+      this.#chains.has(key) ||
+      this.#timeline
+        .active(conversationId)
+        .some((row) => row.agentId === agentId)
+    )
+      throw new Error(
+        "Wait for this agent's reply to finish before restarting its process.",
+      );
+    const machine = this.#machines.get(owner.machineId);
+    if (!machine) throw new Error("The session's machine is unavailable.");
+
+    const releasePromise = (
+      this.#configuring.get(sessionId) ?? Promise.resolve()
+    )
+      .catch(() => undefined)
+      .then(() => this.releaseSession(sessionId, machine));
+    const gate = releasePromise.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#releasing.set(key, gate);
+    try {
+      const result = await releasePromise;
+      if (result.kind === "none") return { released: false };
+      if (result.kind === "background")
+        throw new Error(
+          `Restart refused: the agent still has ${result.pending} background task${result.pending === 1 ? "" : "s"} running.`,
+        );
+      if (result.kind !== "released")
+        throw new Error(
+          "Restart refused: the agent may be busy or unable to resume its context.",
+        );
+      return { released: true };
+    } finally {
+      if (this.#releasing.get(key) === gate) this.#releasing.delete(key);
+    }
+  }
+
+  /**
    * Start every member's context over. After many compactions a session's context decays, and
    * the way out is a new session. Refused while a reply is in flight: the run holds its session.
    * What the members are told next is only what is said after this; settled team decisions live
@@ -1504,6 +1573,9 @@ export class Engine {
     if (
       this.#timeline.active(conversationId).length > 0 ||
       [...this.#running.keys()].some((key) =>
+        key.startsWith(`${conversationId}:`),
+      ) ||
+      [...this.#releasing.keys()].some((key) =>
         key.startsWith(`${conversationId}:`),
       )
     )
@@ -1801,7 +1873,10 @@ export class Engine {
   /** Queue a reply behind whatever its participant's session is doing. */
   #schedule(conversationId: string, agentId: string, replyId: string): void {
     const key = keyOf(conversationId, agentId);
-    const next = (this.#chains.get(key) ?? Promise.resolve())
+    const prior =
+      this.#chains.get(key) ?? this.#releasing.get(key) ?? Promise.resolve();
+    const next = prior
+      .then(() => this.#releasing.get(key))
       .then(() => this.#execute(replyId))
       .catch((error: unknown) => {
         this.#warn(`[eta] a reply could not run: ${String(error)}`);
@@ -1827,6 +1902,12 @@ export class Engine {
   }
 
   async #execute(replyId: string): Promise<void> {
+    const pendingRow = this.#timeline.get(replyId);
+    if (pendingRow?.agentId != null) {
+      await this.#releasing.get(
+        keyOf(pendingRow.conversationId, pendingRow.agentId),
+      );
+    }
     if (this.#closing) {
       const pending = this.#timeline.get(replyId);
       if (pending === undefined || pending.status !== "queued") return;

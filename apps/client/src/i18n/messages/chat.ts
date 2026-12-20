@@ -453,6 +453,15 @@ export const chatMessages = {
     "这个群组还没有与它的对话",
   ],
   memberActions: ["Actions for {{name}}", "{{name}} 的操作"],
+  restartAgentProcess: ["Restart agent process", "重启代理进程"],
+  agentProcessReleased: [
+    "{{name}} stopped. Next reply starts a new process and resumes context. Chat history is kept.",
+    "{{name}} 进程已停止。下次回复将启动新进程并续接上下文，聊天记录保留。",
+  ],
+  agentProcessNotRunning: [
+    "No active process for {{name}}. Next reply starts a fresh process.",
+    "{{name}} 当前没有活跃进程，下次回复时将启动新进程。",
+  ],
   makeSteward: ["Make steward", "设为主理人"],
   memberUsage: [
     "in {{input}} · out {{output}} · cache {{cache}}",

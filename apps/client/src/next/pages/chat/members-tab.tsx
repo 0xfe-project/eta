@@ -2,12 +2,14 @@ import type {
   AgentView,
   BoardTaskView,
   ContextReading,
+  ConversationResults,
   GenerationRate,
   MachineView,
   MemberView,
   SessionCompaction,
   StoredTask,
 } from "@eta/client-contracts";
+import { isExternalRuntime } from "@eta/client-contracts";
 import { Canvas, Image, signal, View } from "nsh";
 import { paneWidth } from "../../../app/pane-width";
 import { uiText, useText } from "../../../i18n";
@@ -30,6 +32,7 @@ import {
   memberStatus,
 } from "../../../shared/member-status";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
+import { showToast } from "../../../shared/toast-store";
 import {
   border,
   control,
@@ -497,6 +500,7 @@ function MemberCard(props: {
   const text = useText();
   const stepsOpen = signal(false);
   const compacting = signal(false);
+  const releasing = signal(false);
 
   const sessionTarget = () =>
     props.member.sessionId ? `sessions.${props.member.sessionId}` : undefined;
@@ -554,9 +558,51 @@ function MemberCard(props: {
     );
   }
 
+  const canReleaseSession = () => {
+    const rt = agent()?.runtime;
+    return (
+      Boolean(props.member.sessionId) &&
+      rt !== undefined &&
+      isExternalRuntime(rt) &&
+      host.can("conversations.releaseSession")
+    );
+  };
+
+  async function releaseSession() {
+    const sessionId = props.member.sessionId;
+    if (!sessionId || working() || isCompacting() || releasing()) return;
+    const agentName = name();
+    releasing.set(true);
+    props.onCloseMenu();
+    try {
+      const result = await host.action(() =>
+        host.call<ConversationResults["releaseSession"]>(
+          "conversations",
+          "releaseSession",
+          {
+            conversationId: props.conversationId,
+            agentId: props.member.agentId,
+            sessionId,
+          },
+        ),
+      );
+      if (result) {
+        showToast({
+          title: uiText(
+            result.released ? "agentProcessReleased" : "agentProcessNotRunning",
+            { name: agentName },
+          ),
+          tone: result.released ? "green" : "blue",
+        });
+      }
+    } finally {
+      releasing.set(false);
+    }
+  }
+
   async function compactContext() {
     const session = props.member.sessionId;
-    if (!session || isCompacting() || working()) return;
+    if (!session || isCompacting() || working() || releasing()) return;
     props.onCloseMenu();
     compacting.set(true);
     await host.action(() => host.call("sessions", "compact", { session }));
@@ -738,9 +784,18 @@ function MemberCard(props: {
                       disabled={
                         isCompacting() ||
                         working() ||
+                        releasing() ||
                         compaction()?.manual.supported === false
                       }
                       onPress={() => void compactContext()}
+                    />
+                  </If>
+                  <If when={canReleaseSession()}>
+                    <MenuActionRow
+                      testID={`next-member-action-release-${props.member.agentId}`}
+                      label={uiText("restartAgentProcess")}
+                      disabled={working() || isCompacting() || releasing()}
+                      onPress={() => void releaseSession()}
                     />
                   </If>
                   <If when={props.isGroup && !props.archived}>

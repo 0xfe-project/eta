@@ -309,6 +309,7 @@ describe("etaRpcSchema type contracts", () => {
     expect(USAGE_ACTIONS).toContain("query");
     expect(PLUGIN_ACTIONS).toContain("marketCatalog");
     expect(CONVERSATION_ACTIONS).toContain("resetContext");
+    expect(CONVERSATION_ACTIONS).toContain("releaseSession");
     expect(TASK_ACTIONS).toContain("update");
   });
 
@@ -357,6 +358,7 @@ describe("etaRpcSchema type contracts", () => {
     expect(RPC_METHOD_KINDS.memory.inspect).toBe("query");
     expect(RPC_METHOD_KINDS.memory.setSettings).toBe("mutation");
     expect(RPC_METHOD_KINDS.tasks.update).toBe("mutation");
+    expect(RPC_METHOD_KINDS.conversations.releaseSession).toBe("mutation");
   });
 
   it("infers EtaAppRouter query/mutate procedures and _raw.dispatch on TRPCClient", () => {
