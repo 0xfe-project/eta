@@ -1,5 +1,17 @@
-import type { MessageView, ProjectView } from "@eta/client-contracts";
+import type {
+  MachineView,
+  MessageView,
+  ProjectView,
+} from "@eta/client-contracts";
+import {
+  currentPage,
+  openFlow,
+  queryMode,
+  setQuery,
+} from "@eta/client-contracts";
+import { signal } from "nsh";
 import { describe, expect, test } from "nsh/test";
+import { createHost } from "../src/services/host";
 import { channelMessageParts } from "../src/shared/channel-message";
 import {
   failedReplyDetails,
@@ -17,7 +29,7 @@ import {
   parsePromptBlocks,
   resolveRuntimeLabel,
 } from "../src/shared/member-context";
-import { existingProjectTargets } from "../src/shared/new-conversation/place-choices";
+import { placeChoices } from "../src/shared/new-conversation/place-choices";
 import { formatBackgroundElapsed } from "../src/shared/process-helpers";
 
 function msg(
@@ -162,14 +174,21 @@ describe("channel-message & member-context & place-choices & bg helpers", () => 
     ).toBe("Line 1");
   });
 
-  test("existingProjectTargets filters by machine, archive, seen paths, and query", () => {
+  test("placeChoices lists Recent and Repositories without an existing Projects section", () => {
+    const machine = {
+      id: "m1",
+      name: "Mac Studio",
+      kind: "primary",
+      status: "online",
+      os: "darwin",
+    } as MachineView;
     const projects: ProjectView[] = [
       {
-        id: "p1",
+        id: "p-unlisted",
         machineId: "m1",
-        path: "/work/eta",
-        display: "~/work/eta",
-        name: "eta",
+        path: "/work/unlisted",
+        display: "~/work/unlisted",
+        name: "unlisted",
         kind: "project",
         ownerAgentId: null,
         archived: false,
@@ -177,38 +196,95 @@ describe("channel-message & member-context & place-choices & bg helpers", () => 
         updatedAt: 1,
       },
       {
-        id: "p2",
-        machineId: "m2",
-        path: "/work/gpu",
-        display: "~/work/gpu",
-        name: "gpu",
+        id: "p-recent",
+        machineId: "m1",
+        path: "/work/recent",
+        display: "~/work/recent",
+        name: "recent",
         kind: "project",
         ownerAgentId: null,
         archived: false,
-        createdAt: 1,
-        updatedAt: 1,
-      },
-      {
-        id: "p3",
-        machineId: "m1",
-        path: "/work/old",
-        display: "~/work/old",
-        name: "old",
-        kind: "project",
-        ownerAgentId: null,
-        archived: true,
         createdAt: 1,
         updatedAt: 1,
       },
     ];
-    const picked = existingProjectTargets(
-      projects,
-      "m1",
-      new Set(["/work/already"]),
-      "eta",
+    const host = createHost();
+    host.state.update((state) => ({
+      ...state,
+      targets: {
+        ...state.targets,
+        projects: {
+          sections: { list: projects },
+          revisions: {},
+          version: 0,
+        },
+      },
+    }));
+    const flow = signal(openFlow({ machines: [machine], entry: "search" }));
+    const listRows = () =>
+      placeChoices({
+        page: () => currentPage(flow()),
+        mode: () => queryMode(currentPage(flow()).query, "posix"),
+        flavor: () => "posix",
+        capabilities: () => undefined,
+        flow,
+        machine: () => machine,
+        host,
+        matches: () =>
+          currentPage(flow()).query
+            ? []
+            : [
+                {
+                  path: "/work/repo",
+                  display: "~/work/repo",
+                  name: "repo",
+                  git: true,
+                  projectId: null,
+                },
+              ],
+        listing: () => undefined,
+        nearest: () => undefined,
+        repositories: () => undefined,
+        choose: () => {},
+        perform: async () => {},
+        place: async () => {
+          throw new Error("unexpected place call");
+        },
+        takeLocation: () => {},
+        recent: () => [
+          {
+            machineId: "m1",
+            path: "/work/recent",
+            display: "~/work/recent",
+            projectId: "p-recent",
+            parent: { path: "/work", display: "~/work" },
+            usedAt: 1,
+          },
+        ],
+        type: () => {},
+        naming: () => false,
+        browsing: () => false,
+        walk: () => {},
+        cloneTo: () => {},
+        loading: () => false,
+      }).filter((entry) => !entry.docked);
+
+    const startRows = listRows();
+    expect(startRows.map((entry) => entry.id)).toEqual([
+      "/work/recent",
+      "/work/repo",
+    ]);
+    const sections = startRows.map((entry) => entry.section).filter(Boolean);
+    expect(sections.some((s) => s === "Recent" || s === "最近使用")).toBe(true);
+    expect(sections.some((s) => s === "Repositories" || s === "本机仓库")).toBe(
+      true,
     );
-    expect(picked).toHaveLength(1);
-    expect(picked[0]?.projectId).toBe("p1");
+    expect(sections.some((s) => s === "Projects" || s === "已有项目")).toBe(
+      false,
+    );
+
+    flow.update((state) => setQuery(state, "unlisted"));
+    expect(listRows()).toEqual([]);
   });
 
   test("formatBackgroundElapsed formats seconds and minutes", () => {

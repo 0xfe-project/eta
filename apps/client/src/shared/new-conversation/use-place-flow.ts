@@ -44,7 +44,7 @@ export interface DirectoryChoice extends PlaceRef {
 /** The most folders a search lists. */
 const SEARCH_LIMIT = 40;
 
-export function usePlaceFlow(options?: { includeExistingProjects?: boolean }) {
+export function usePlaceFlow() {
   const host = useHost();
   follow(() => "machines");
   follow(() => "places");
@@ -434,7 +434,6 @@ export function usePlaceFlow(options?: { includeExistingProjects?: boolean }) {
       walk,
       cloneTo,
       loading,
-      includeExistingProjects: options?.includeExistingProjects,
     });
   effect(() => {
     const path = highlight();

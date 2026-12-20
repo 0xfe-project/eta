@@ -84,7 +84,7 @@ function choiceIconName(entry: ChoiceRow): KubaiIconName {
 
 /**
  * Full-parity Next UI "New conversation" wizard:
- * - Step 1: switch machine, search recent/projects/repos, browse filesystem + create new folders
+ * - Step 1: switch machine, search recent/repos, browse filesystem + create new folders
  *   (`places.mkdir`), or clone Git repositories (`places.repos` / `places.clone`).
  * - Step 2: pick compatible members on the target machine, assign/clear group steward, name the
  *   group, create any missing project (`projects.create`), and open the conversation.
@@ -97,7 +97,7 @@ export function NextNewConversation(props: {
   const c = colors();
   const fonts = Fonts();
   const text = useText();
-  const picker = usePlaceFlow({ includeExistingProjects: true });
+  const picker = usePlaceFlow();
 
   const query = signal("");
   let seenTyped = picker.typed();
