@@ -75,3 +75,26 @@ test("Tablet and Phone Settings continue working without regression", async () =
   await phone.press("label:Appearance");
   await phone.waitFor("text:Color mode");
 });
+
+test("Desktop Legacy Settings groups its sections and filters them from the column's search", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+  });
+
+  await app.waitFor("id:desktop-sidebar");
+  await app.press("label:Settings");
+  await app.waitFor("id:settings-navigation");
+  expect(app.texts()).toContain("TEAM & CAPABILITIES");
+
+  await app.type("label:Search settings", "telegram");
+  await app.waitFor("id:settings-search-results");
+  expect(app.shows("id:settings-navigation >> label:Appearance")).toBe(false);
+
+  await app.press("label:Messaging Channels");
+  await app.waitFor(
+    "text:Messages from your chat bots, written into a group or Captain's conversation",
+  );
+  expect(app.shows("id:settings-page")).toBe(true);
+});

@@ -18,6 +18,7 @@ Open Settings → Appearance (default), Diagnostics, Updates, Memory, Notificati
 bun run --cwd apps/client test test/desktop-window.test.tsx
 bun run --cwd apps/client test test/next-font-picker.test.tsx
 bun run --cwd apps/client test test/diagnostics-settings.test.tsx
+bun run --cwd apps/client test test/desktop-settings-page.test.tsx
 ```
 
 - Toggle theme, `chatWidth`, `iconVariant`, `eta.messages.pictures` (`Expanded` default vs `Compact`), and `uiVersion` (Colorful ↔ Minimalist), reload, and confirm `Storage` keys and active shell persist.
@@ -30,5 +31,6 @@ bun run --cwd apps/client test test/diagnostics-settings.test.tsx
 
 - `eta.appearance.uiVersion` retains `"legacy"` for Minimalist (default) and `"next"` for Colorful on disk. The style selection is independent of viewport. `eta.messages.pictures` defaults to `"expanded"`.
 - Check Window transparency in both desktop styles and reload. `eta.appearance.windowTransparency` stores `"true"` or `"false"`. Defaults are on for Windows/macOS and off for Linux, where blur depends on the compositor. Turning it off restores solid fills.
+- Both shells lay out the Settings column from `SETTINGS_GROUPS` in `src/shared/settings-sections.ts`: Back and search at the top, three groups, short counts on the right. In Minimalist a row search result opens its section without scrolling to or highlighting the row; Colorful does both.
 - `NextFontPicker` switches to manual input if native or browser Local Font Access enumeration is denied or unsupported.
 - `eta-host restore` and `eta-host reset` require the host stopped; diagnostics bundles omit `eta.sqlite` and `config.json` values.
