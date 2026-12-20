@@ -2,8 +2,11 @@ import type { JSX, ViewStyle } from "nsh";
 import type { SheetDetent } from "nsh/base";
 import { cleanup, platform, signal, View } from "nsh";
 import { Sheet } from "nsh/base";
-import { registerBackHandler } from "../../shared/back-handler";
-import { createDismissable } from "../../shared/dismissable";
+import {
+  dispatchBackPress,
+  registerBackHandler,
+} from "../../shared/back-handler";
+import { createDismissable, dismissTop } from "../../shared/dismissable";
 import { NotificationDepth } from "../../shared/notification-depth";
 import { screenInsets } from "../../shared/safe-area";
 import {
@@ -64,6 +67,8 @@ export function NextBottomSheet(props: {
   const leaving = signal(false);
   let gone = false;
   let escapeHandledInTick = false;
+  let nonCancelCloseInTick = false;
+  let dispatchingNestedOverlay = false;
 
   cleanup(() => {
     gone = true;
@@ -87,12 +92,19 @@ export function NextBottomSheet(props: {
     open.set(false);
   };
 
+  const clearEscapeTick = () => {
+    queueMicrotask(() => {
+      queueMicrotask(() => {
+        escapeHandledInTick = false;
+      });
+    });
+  };
+
   const handleEscapeOnce = () => {
     if (leaving() || escapeHandledInTick) return;
+    if (props.dismissible === false) return;
     escapeHandledInTick = true;
-    queueMicrotask(() => {
-      escapeHandledInTick = false;
-    });
+    clearEscapeTick();
     if (props.onEscape?.()) return;
     if (!allowEscape()) return;
     requestClose();
@@ -104,14 +116,38 @@ export function NextBottomSheet(props: {
     onDismiss: handleEscapeOnce,
   });
 
+  const handleSheetCancel = () => {
+    if (gone || leaving()) return;
+    if (!dismissable.isTop()) {
+      if (platform.os === "android") {
+        dispatchingNestedOverlay = true;
+        try {
+          if (dispatchBackPress("overlay")) return;
+        } finally {
+          dispatchingNestedOverlay = false;
+        }
+      }
+      dismissTop();
+      return;
+    }
+    handleEscapeOnce();
+  };
+
   registerBackHandler({
     priority: "overlay",
-    enabled: () => !leaving(),
+    enabled: () => !leaving() && !dispatchingNestedOverlay,
     onBack: () => {
-      handleEscapeOnce();
+      handleSheetCancel();
       return true;
     },
   });
+
+  const delegateCancelToJs = () =>
+    !dismissable.isTop() ||
+    props.dismissible === false ||
+    props.onEscape !== undefined ||
+    props.onBeforeClose !== undefined ||
+    !allowEscape();
 
   const resolvedDetents = (): SheetDetent[] =>
     props.detents && props.detents.length > 0
@@ -139,11 +175,7 @@ export function NextBottomSheet(props: {
           onDetentChange={(event) => props.onDetentChange?.(event.detent)}
           closeOnSwipe={allowSwipe()}
           closeOnBackdropPress={allowBackdrop()}
-          closeOnEscape={
-            platform.os === "android"
-              ? true
-              : props.onEscape !== undefined || allowEscape()
-          }
+          closeOnEscape={!delegateCancelToJs()}
           autoFocus={props.autoFocus}
           accessibilityLabel={props.accessibilityLabel}
           grabber={showGrabber()}
@@ -200,13 +232,24 @@ export function NextBottomSheet(props: {
                 }
               : props.footerStyle
           }
+          onCancel={() => {
+            queueMicrotask(() => {
+              if (gone || leaving() || nonCancelCloseInTick) return;
+              handleSheetCancel();
+            });
+          }}
           onOpenChange={(event) => {
             if (event.open) return;
             if (event.reason === "cancel") {
-              if (!dismissable.isTop()) return;
-              handleEscapeOnce();
+              handleSheetCancel();
               return;
             }
+            nonCancelCloseInTick = true;
+            queueMicrotask(() => {
+              queueMicrotask(() => {
+                nonCancelCloseInTick = false;
+              });
+            });
             if (event.reason === "backdropPress" && !allowBackdrop()) return;
             if (event.reason === "swipe" && !allowSwipe()) return;
             requestClose();

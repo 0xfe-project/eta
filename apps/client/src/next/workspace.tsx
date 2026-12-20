@@ -65,7 +65,10 @@ import {
 } from "./navigation/phone-tab-bar";
 import { NextReconnectingBanner } from "./navigation/reconnecting-banner";
 import { NextSearchPalette } from "./navigation/search-palette";
-import { NextSidebar } from "./navigation/sidebar";
+import {
+  NextSidebar,
+  prepareSidebarCollapseLayout,
+} from "./navigation/sidebar";
 import { AutomationsPage } from "./pages/automations";
 import { NextChatPage } from "./pages/chat/chat-page";
 import { NextNewConversation } from "./pages/chat/new-conversation";
@@ -131,7 +134,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   const chatFocus = signal<ChatFocusTarget | undefined>(undefined);
   let chatFocusToken = 0;
   const collapsed = signal(false);
-  const narrowSidebarExpanded = signal(false);
+  const narrowSidebarExpanded = signal(true);
   const captain = signal("");
   const captainProblem = signal<unknown>(undefined);
   let openingCaptain = false;
@@ -166,11 +169,19 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     });
   const isPhone = () => responsive().phone;
 
+  let wasPhone = isPhone();
   effect(() => {
-    if (!responsive().narrowLeftSidebar && narrowSidebarExpanded()) {
-      narrowSidebarExpanded.set(false);
+    const nowPhone = isPhone();
+    const nowNarrowLeft = responsive().narrowLeftSidebar;
+    if (wasPhone && !nowPhone) {
+      // Unfolding a foldable (<600px -> >=600px) immediately opens the left sidebar expanded.
+      narrowSidebarExpanded.set(true);
+      if (!nowNarrowLeft && collapsed()) collapsed.set(false);
+    } else if (!nowNarrowLeft && !narrowSidebarExpanded()) {
+      narrowSidebarExpanded.set(true);
     }
-    if (!isPhone() && page() === "more") {
+    wasPhone = nowPhone;
+    if (!nowPhone && page() === "more") {
       page.set("chat");
     }
   });
@@ -183,9 +194,13 @@ export function NextWorkspace(props: NextWorkspaceProps) {
 
   function toggleSidebar() {
     if (responsive().narrowLeftSidebar) {
-      narrowSidebarExpanded.set(!narrowSidebarExpanded());
+      const nextExpanded = !narrowSidebarExpanded();
+      prepareSidebarCollapseLayout(!nextExpanded);
+      narrowSidebarExpanded.set(nextExpanded);
     } else {
-      collapsed.set(!collapsed());
+      const nextCollapsed = !collapsed();
+      prepareSidebarCollapseLayout(nextCollapsed);
+      collapsed.set(nextCollapsed);
     }
   }
 
@@ -581,6 +596,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
       sidebarScrubSnap = null;
       sidebarPreview.reset();
       sidebarPreviewActive.set(false);
+      prepareSidebarCollapseLayout(true);
       narrowSidebarExpanded.set(false);
       return true;
     },

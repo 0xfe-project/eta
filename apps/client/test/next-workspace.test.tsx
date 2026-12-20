@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { sizes } from "../src/shared/tokens";
 
 const fixture = "./fixtures/next-workspace.tsx";
 
@@ -137,4 +138,114 @@ test("mobile phone Settings pushes and pops via native NavStack", async () => {
   await app.waitFor("id:next-phone-more-page");
   expect(app.shows("id:next-phone-more-page")).toBe(true);
   expect(app.shows("id:next-settings-page")).toBe(false);
+});
+
+test("tablet and unfolded foldable default to expanded left sidebar and collapse via toggle or Android Back", async () => {
+  for (const cfg of [
+    { width: 768, height: 1024, platform: "web" as const },
+    { width: 840, height: 900, platform: "android" as const },
+  ]) {
+    const app = await open(fixture, {
+      ...cfg,
+      locale: "zh-CN",
+    });
+
+    await app.waitFor("id:next-desktop-sidebar");
+    expect(app.layout("id:next-desktop-sidebar")?.width).toBe(sizes.sidebar);
+    expect(app.shows("text:群聊与会话")).toBe(true);
+
+    // Manual collapse via button
+    await app.press("id:next-sidebar-collapse-btn");
+    await app.waitUntil(
+      () => app.layout("id:next-desktop-sidebar")?.width === 56,
+    );
+
+    // Manual expand via button
+    await app.press("id:next-sidebar-collapse-btn");
+    await app.waitUntil(
+      () => app.layout("id:next-desktop-sidebar")?.width === sizes.sidebar,
+    );
+
+    // Android Back collapses expanded narrow sidebar
+    if (cfg.platform === "android") {
+      await app.back();
+      await app.waitUntil(
+        () => app.layout("id:next-desktop-sidebar")?.width === 56,
+      );
+    }
+    app.dispose();
+  }
+});
+
+test("unfolding a foldable from phone (<600px) to tablet (>=600px) opens left sidebar expanded immediately", async () => {
+  const app = await open(fixture, {
+    width: 390,
+    height: 844,
+    platform: "android",
+    locale: "zh-CN",
+  });
+
+  await app.waitFor("id:next-phone-chat-list");
+  expect(app.shows("id:next-desktop-sidebar")).toBe(false);
+
+  // Unfold to tablet width -> left sidebar appears expanded immediately
+  await app.setViewport(800, 900);
+  await app.waitFor("id:next-desktop-sidebar");
+  expect(app.layout("id:next-desktop-sidebar")?.width).toBe(sizes.sidebar);
+
+  // Manually collapse, fold back to phone, then unfold again -> re-expands immediately
+  await app.press("id:next-sidebar-collapse-btn");
+  await app.waitUntil(
+    () => app.layout("id:next-desktop-sidebar")?.width === 56,
+  );
+  await app.setViewport(390, 844);
+  await app.waitFor("id:next-phone-chat-list");
+  await app.setViewport(800, 900);
+  await app.waitFor("id:next-desktop-sidebar");
+  expect(app.layout("id:next-desktop-sidebar")?.width).toBe(sizes.sidebar);
+});
+
+test("sidebar collapse/expand animates interruptibly and snaps with reduceMotion", async () => {
+  const animated = await open(fixture, {
+    width: 840,
+    height: 900,
+    platform: "android",
+    locale: "zh-CN",
+    clock: {},
+  });
+  await animated.waitFor("id:next-desktop-sidebar");
+  animated.clock!.pause();
+
+  await animated.press("id:next-sidebar-collapse-btn");
+  await animated.clock!.runFor(60);
+  expect(animated.accessibility("id:next-sidebar-body")?.busy).toBe(true);
+
+  // Interrupt mid-flight back to expanded
+  await animated.press("id:next-sidebar-collapse-btn");
+  await animated.clock!.runFor(260);
+  expect(animated.accessibility("id:next-sidebar-body")?.busy).toBe(false);
+  expect(animated.layout("id:next-desktop-sidebar")?.width).toBe(sizes.sidebar);
+
+  // Full collapse settles cleanly
+  await animated.press("id:next-sidebar-collapse-btn");
+  await animated.clock!.runFor(240);
+  expect(animated.accessibility("id:next-sidebar-body")?.busy).toBe(false);
+  expect(animated.layout("id:next-desktop-sidebar")?.width).toBe(56);
+  animated.dispose();
+
+  const reduced = await open(fixture, {
+    width: 840,
+    height: 900,
+    platform: "android",
+    locale: "zh-CN",
+    reducedMotion: true,
+    clock: {},
+  });
+  await reduced.waitFor("id:next-desktop-sidebar");
+  reduced.clock!.pause();
+
+  await reduced.press("id:next-sidebar-collapse-btn");
+  await reduced.clock!.runFor(10);
+  expect(reduced.accessibility("id:next-sidebar-body")?.busy).not.toBe(true);
+  expect(reduced.layout("id:next-desktop-sidebar")?.width).toBe(56);
 });

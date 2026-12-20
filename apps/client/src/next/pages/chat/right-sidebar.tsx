@@ -27,6 +27,7 @@ import {
   reduceMotion,
   signal,
   View,
+  windowSize,
 } from "nsh";
 import { isAvailable as desktopAvailable, Menu } from "nsh/desktop";
 import { paneWidth } from "../../../app/pane-width";
@@ -47,6 +48,7 @@ import { canHover } from "../../../shared/pointer";
 import {
   createLeavingSnapshot,
   createPushTransition,
+  MIN_PUSH_TRAVEL_PX,
 } from "../../../shared/push-transition";
 import {
   colors,
@@ -74,6 +76,20 @@ import { NextTasksTab } from "./tasks-tab";
 import { NextTerminalTab } from "./terminal-tab";
 
 export type NextRightTab = RightTabId;
+
+export function resolveRightSidebarPushTravel(params: {
+  measuredWidth: number;
+  sheet?: boolean;
+  viewportWidth: number;
+  panelWidth: number;
+}): number {
+  const measured = Math.round(params.measuredWidth);
+  if (measured > 0) return Math.max(MIN_PUSH_TRAVEL_PX, measured);
+  if (params.sheet) {
+    return Math.max(MIN_PUSH_TRAVEL_PX, Math.round(params.viewportWidth));
+  }
+  return Math.max(200, Math.round(params.panelWidth));
+}
 
 // design-value: concept v73 .ctx-drawer is 292px wide, .ctx-tabbar-wrap is 44px tall
 const tabbarHeight = 44;
@@ -335,6 +351,8 @@ export function NextRightSidebar(props: {
   /** Captain's own conversation, not a group that merely lists Captain. */
   captain?: boolean;
   drawer?: boolean;
+  sheet?: boolean;
+  onDockedLeavingChange?: (leaving: boolean) => void;
   insets?: () => Edges;
   onCloseDrawer?: () => void;
   conversationId: string;
@@ -479,7 +497,14 @@ export function NextRightSidebar(props: {
     dragState.set(null);
   }
 
-  const dockedPushTravel = () => Math.max(200, paneWidth("nextPanel"));
+  const measuredWidth = signal(0);
+  const dockedPushTravel = () =>
+    resolveRightSidebarPushTravel({
+      measuredWidth: measuredWidth(),
+      sheet: props.sheet,
+      viewportWidth: windowSize().width,
+      panelWidth: paneWidth("nextPanel"),
+    });
   const dockedPushEnterMs = 200;
   const dockedPushExitMs = 160;
   const dockedPushParallax = 0.14;
@@ -490,6 +515,12 @@ export function NextRightSidebar(props: {
     scrimOpacity: dockedPushScrim,
     enterDuration: dockedPushEnterMs,
     exitDuration: dockedPushExitMs,
+  });
+  effect(() => {
+    props.onDockedLeavingChange?.(dockedPush.leaving());
+  });
+  cleanup(() => {
+    props.onDockedLeavingChange?.(false);
   });
   const leavingDockedTaskId = createLeavingSnapshot(() =>
     dockedTaskOpen() ? props.dockedTaskId : undefined,
@@ -534,6 +565,9 @@ export function NextRightSidebar(props: {
   return (
     <View
       testID="next-right-sidebar"
+      onLayout={({ bounds }) => {
+        if (bounds.size.width > 0) measuredWidth.set(bounds.size.width);
+      }}
       style={{
         position: "relative",
         width: props.drawer ? "100%" : paneWidth("nextPanel"),

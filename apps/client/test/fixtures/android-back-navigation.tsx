@@ -34,6 +34,8 @@ function Fixture() {
   const nextSheetOpen = signal(false);
   const nextSheetStep = signal(1);
   const nextSheetBusy = signal(false);
+  const sheetPopoverOpen = signal(false);
+  const sheetSelectVal = signal("a");
 
   // Scenario 3: NextFullscreenOverlay
   const fsOpen = signal(false);
@@ -329,6 +331,30 @@ function Fixture() {
                   )}
                   {btn("sheet-pb-cancel", "Sheet PB Cancel", runScrubCancel)}
                   {btn("sheet-pb-end", "Sheet PB End", runScrubEnd)}
+                  <NextPopover
+                    open={sheetPopoverOpen()}
+                    onOpenChange={sheetPopoverOpen.set}
+                    trigger={
+                      <View testID="sheet-popover-trigger" role="button">
+                        <NextText variant="small">Open Sheet Popover</NextText>
+                      </View>
+                    }
+                  >
+                    <View testID="sheet-popover-body">
+                      <NextText variant="small">Sheet Popover Content</NextText>
+                    </View>
+                  </NextPopover>
+                  <NextSelect
+                    testID="sheet-select-trigger"
+                    popupTestID="sheet-select-popup"
+                    label="Sheet Option"
+                    value={sheetSelectVal()}
+                    options={[
+                      { value: "a", label: "Alpha" },
+                      { value: "b", label: "Beta" },
+                    ]}
+                    onChange={sheetSelectVal.set}
+                  />
                 </View>
               )}
             </NextBottomSheet>

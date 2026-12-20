@@ -13,7 +13,7 @@ import { paneWidth } from "../../app/pane-width";
 import { uiText } from "../../i18n";
 import { chatMaxWidth } from "../../shared/appearance-types";
 import {
-  NEXT_LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH,
+  NEXT_PHONE_WIDTH,
   NEXT_RIGHT_RAIL_AUTO_COLLAPSE_WIDTH,
 } from "../../shared/next-responsive";
 import { colors, fill, grow, nextElevation, row } from "../../shared/theme";
@@ -102,8 +102,7 @@ export function NextWorkspaceSkeleton(props: { backdrop?: boolean }) {
   const c = colors();
   const el = () => nextElevation(c());
   const streamMax = chatMaxWidth("standard");
-  const narrowLeft = () =>
-    windowSize().width < NEXT_LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH;
+  const narrowLeft = () => windowSize().width < NEXT_PHONE_WIDTH;
   const showRightRail = () =>
     windowSize().width >= NEXT_RIGHT_RAIL_AUTO_COLLAPSE_WIDTH &&
     desktopPanelOpen();

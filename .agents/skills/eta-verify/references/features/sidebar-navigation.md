@@ -36,13 +36,13 @@ bun run --cwd apps/client test test/android-back-navigation.test.tsx
 
 - Toggle and drag-resize the sidebar, reload, and confirm `eta.sidebar.width` and `eta.next.sidebar.nav` persist in `Storage`.
 - Rename and archive a group, check the `conversation` row in `eta.sqlite`, then reload to confirm state survives.
-- Search groups, messages, and actions via `Cmd/Ctrl+K`, and check narrow layouts (`< 1080px` auto-collapse, `< 600px` phone shell).
+- Search groups, messages, and actions via `Cmd/Ctrl+K`, and check narrow layouts (`600px–1079px` tablet/foldable default-expanded & collapsible, `< 600px` phone shell).
 
 - Right-click Captain on the expanded sidebar and collapsed rail in both shells. Long-press the phone Captain tab. Only Clear context should appear. Cancel and check that the session stays bound, then confirm and verify `participant.session_id` is null. A running reply blocks confirmation. Reload and send another message to check that the journal starts fresh while chat history stays visible.
 
 ## Gotchas
 
-- Colorful auto-collapses the sidebar below 1080px and uses its phone layout below 600px. Both interface styles support phone layouts.
+- Colorful keeps the left sidebar expanded by default across tablet and desktop (`>= 600px`, including unfolded foldables, collapsible via toggle/shortcut or Android Back on `600px–1079px` with smooth collapse/expand animation) and switches to the phone layout below `600px` (while auto-collapsing the inline right rail below `1200px`). Both interface styles support phone layouts.
 - Collapse and reopen both Minimalist and Colorful. Check that the chat stays at the same height, the rail contains the expand button beneath the controls, and the sidebar returns to its previous width. While collapsed, use the plus above the groups to open creation and `Cmd/Ctrl+K` to search. Hover collapsed Colorful items to check single-line tooltips, and click `···` (`next-nav-more`) to open the More popover, navigate to a More item, and confirm it closes.
 - Check for a single top-left control cluster when collapsing, reconnecting, opening Settings and resizing. Hover to check the marks. Native window buttons use system hit-testing, so verify minimize, restore, maximize and close on a disposable platform window.
 - Empty conversations show a localized fallback string in `NextSidebar` and must never render blank.

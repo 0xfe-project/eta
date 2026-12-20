@@ -72,7 +72,7 @@ test("Right-rail toggle collapses/expands the 292px sidebar and persists across 
   expect(reopened.layout("id:next-right-sidebar")?.width).toBe(292);
 });
 
-test("Narrow viewport (<1200px & <1080px) keeps Next UI mounted, auto-collapses rails, and toggles slide-over drawer", async () => {
+test("Narrow viewport (<1200px & <1080px) keeps Next UI mounted, keeps left sidebar expanded by default, auto-collapses right rail, and toggles slide-over drawer", async () => {
   const app = await open(fixture, {
     platform: "web",
     width: 1024,
@@ -84,18 +84,18 @@ test("Narrow viewport (<1200px & <1080px) keeps Next UI mounted, auto-collapses 
   await app.waitFor("id:next-desktop-sidebar");
   await app.waitFor("id:next-chat-rail-toggle");
 
-  // No Legacy fallback: Next sidebar (auto-collapsed to 56px at <1080px) and Next chat remain active
-  expect(app.layout("id:next-desktop-sidebar")?.width).toBe(56);
+  // No Legacy fallback: Next left sidebar starts expanded at <1080px while right rail auto-collapses
+  expect(app.layout("id:next-desktop-sidebar")?.width).toBeGreaterThan(100);
   expect(app.shows("id:next-right-sidebar")).toBe(false);
 
-  // User can still expand narrow left sidebar
-  await app.press("id:next-sidebar-collapse-btn");
-  await app.waitUntil(
-    () => (app.layout("id:next-desktop-sidebar")?.width ?? 0) > 100,
-  );
+  // User can collapse and re-expand the narrow left sidebar
   await app.press("id:next-sidebar-collapse-btn");
   await app.waitUntil(
     () => app.layout("id:next-desktop-sidebar")?.width === 56,
+  );
+  await app.press("id:next-sidebar-collapse-btn");
+  await app.waitUntil(
+    () => (app.layout("id:next-desktop-sidebar")?.width ?? 0) > 100,
   );
 
   // Right-rail toggle opens slide-over drawer; close button, Escape, and backdrop dismiss it
