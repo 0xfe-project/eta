@@ -153,23 +153,14 @@ describe("the personas target", () => {
 describe("putting a session on a card", () => {
   it("switches the card and writes the choice to the session's row, with no card-list frame", async () => {
     const h = await harness();
-    const unload = await h.load();
+    // Seed the existing card before the initial read so no concurrent reload can publish a
+    // different snapshot while we observe the session switch.
     await card(
       join(h.home, ".eta", "persona"),
       "Executor",
       "# Executor\nShip the thing.\n",
     );
-    // Settle the card list first: the directory watcher reloads on its own after the write, and
-    // a push from that landing after the frames are cleared below is not what this test is about.
-    await h.wire.dispatch(
-      {
-        op: "call",
-        target: "personas",
-        action: "reload",
-        args: { cwd: h.project },
-      },
-      { reply: () => undefined } as never,
-    );
+    const unload = await h.load();
     await until(() =>
       h.cards().some((entry) => entry.id === "Executor" && entry.custom),
     );
