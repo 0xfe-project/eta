@@ -2,9 +2,10 @@
  * What the composer's one menu offers, and why.
  *
  * There is a single menu because there is a single thing to be completed — "who or what am I
- * referring to". Two keys open it: `#` for tasks (`#10` reads as a task number, so `#` offers
- * nothing but the board's tasks), and `@` for references, which can mix two kinds. A `/` is a
- * plain character: the composer has no commands, each of those lives where its thing is.
+ * referring to". Three keys open it: `#` for tasks (`#10` reads as a task number, so `#` offers
+ * nothing but the board's tasks), `@` for references (members, skills, and project files), and
+ * `/` for session skills at the start of text or inline after whitespace/punctuation (excluding
+ * URLs like `https://...` and file paths like `./foo`, `../bar`, `a/b`, or `/home/user`).
  *
  * - members of this group, first, because in a group "who" is the question the message answers.
  *   eta-old had only files here; a group needs people, and putting them below a file list would
@@ -67,7 +68,7 @@ export interface MenuTask {
 }
 
 export interface MenuState {
-  kind: "at" | "hash";
+  kind: "at" | "hash" | "slash";
   query: string;
   /** Where the query starts in the draft, so a pick can replace exactly that. */
   start: number;
@@ -133,6 +134,48 @@ export function hashAt(text: string): { query: string; start: number } | null {
 }
 
 /**
+ * The `/` skill command being typed, if the caret is in one.
+ *
+ * Matches at the start of text or after whitespace, CJK punctuation, or `,!?;`.
+ * Excludes `:` and `.` (and `/` inside the query) so URLs (`https://...`),
+ * relative paths (`./foo`, `../bar`), and multi-segment paths (`/home/user`, `a/b`)
+ * never open the skill menu.
+ */
+export function slashAt(text: string): { query: string; start: number } | null {
+  const match = /(?:^|[\s，。！？、；：,!?;])\/([^\s/]*)$/.exec(text);
+  if (match === null) return null;
+  const query = match[1] ?? "";
+  return { query, start: text.length - query.length - 1 };
+}
+
+function scoreSkills(
+  skills: readonly MenuSkill[] | undefined,
+  query: string,
+): MenuItem[] {
+  return (skills ?? [])
+    .map((skill) => {
+      if (!query) return { skill, score: 0 };
+      const nameScore = fuzzyScore(query, skill.name);
+      const descScore = fuzzyScore(query, skill.description);
+      if (nameScore < 0 && descScore < 0) return { skill, score: -1 };
+      const score = nameScore >= 0 ? nameScore + 100 : descScore;
+      return { skill, score };
+    })
+    .filter((entry) => entry.score >= 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, MAX_SKILLS)
+    .map((entry) => ({
+      kind: "skill" as const,
+      value: `/${entry.skill.name} `,
+      label: entry.skill.name,
+      description: entry.skill.description,
+      ...(entry.skill.source === undefined
+        ? {}
+        : { source: entry.skill.source }),
+    }));
+}
+
+/**
  * Whether two tasks differ by "is this the group being written in": 0 when they agree, negative or
  * positive when one of them is. A task with no group is `null` on the wire, so it cannot rank first
  * by accident.
@@ -160,9 +203,26 @@ export function buildMenu(input: {
 }): MenuState | null {
   if (input.dismissed) return null;
 
+  const candidates: Array<{
+    kind: MenuState["kind"];
+    query: string;
+    start: number;
+  }> = [];
   const mention = mentionAt(input.text);
-  if (mention !== null) {
-    const query = mention.query.toLowerCase();
+  if (mention !== null) candidates.push({ kind: "at", ...mention });
+  const hash = hashAt(input.text);
+  if (hash !== null) candidates.push({ kind: "hash", ...hash });
+  const slash = slashAt(input.text);
+  if (slash !== null) candidates.push({ kind: "slash", ...slash });
+  if (candidates.length === 0) return null;
+
+  // In spaceless CJK (e.g. `@Ada，/deploy` or `/deploy，@Ada`), pick the trigger closest to the caret.
+  const active = candidates.reduce((best, current) =>
+    current.start > best.start ? current : best,
+  );
+
+  if (active.kind === "at") {
+    const query = active.query.toLowerCase();
     // Members first: in a group, "who am I talking to" is the question the composer answers, and
     // a file list above the people would bury it.
     const members: MenuItem[] = input.members
@@ -176,27 +236,7 @@ export function buildMenu(input: {
         hint: member.busy ? "busy" : "",
         memberId: member.id,
       }));
-    const skills: MenuItem[] = (input.skills ?? [])
-      .map((skill) => {
-        if (!query) return { skill, score: 0 };
-        const nameScore = fuzzyScore(query, skill.name);
-        const descScore = fuzzyScore(query, skill.description);
-        if (nameScore < 0 && descScore < 0) return { skill, score: -1 };
-        const score = nameScore >= 0 ? nameScore + 100 : descScore;
-        return { skill, score };
-      })
-      .filter((entry) => entry.score >= 0)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, MAX_SKILLS)
-      .map((entry) => ({
-        kind: "skill" as const,
-        value: `/${entry.skill.name} `,
-        label: entry.skill.name,
-        description: entry.skill.description,
-        ...(entry.skill.source === undefined
-          ? {}
-          : { source: entry.skill.source }),
-      }));
+    const skills = scoreSkills(input.skills, query);
     const files: MenuItem[] = input.files
       .map((file) => ({ file, score: fuzzyScore(query, file) }))
       .filter((entry) => entry.score >= 0)
@@ -210,41 +250,44 @@ export function buildMenu(input: {
     const items = [...members, ...skills, ...files];
     return items.length === 0
       ? null
-      : { kind: "at", query: mention.query, start: mention.start, items };
+      : { kind: "at", query: active.query, start: active.start, items };
   }
 
-  const hash = hashAt(input.text);
-  if (hash !== null) {
-    const query = hash.query.toLowerCase();
-    const byNumber = /^\d+$/.test(query);
-    const items: MenuItem[] = input.tasks
-      .filter(
-        (task) =>
-          // `#1` finishes the numbers that begin with it, and any other query the same fuzzy rule
-          // that reads file paths applies to the title.
-          (byNumber && String(task.number).startsWith(query)) ||
-          fuzzyScore(query, task.title) >= 0,
-      )
-      // This group's tasks, then everything else, each newest first: the number is what a person
-      // types when they already know it, and the title is what they type when they do not.
-      .sort(
-        (a, b) => groupFirst(a, b, input.groupId) || b.updatedAt - a.updatedAt,
-      )
-      .slice(0, MAX_TASKS)
-      .map((task) => ({
-        kind: "task" as const,
-        // A trailing space, as with `@name `: the pick is a whole reference, not a prefix.
-        value: `#${task.number} `,
-        label: task.title,
-        number: task.number,
-        status: task.status,
-      }));
+  if (active.kind === "slash") {
+    const query = active.query.toLowerCase();
+    const items = scoreSkills(input.skills, query);
     return items.length === 0
       ? null
-      : { kind: "hash", query: hash.query, start: hash.start, items };
+      : { kind: "slash", query: active.query, start: active.start, items };
   }
 
-  return null;
+  const query = active.query.toLowerCase();
+  const byNumber = /^\d+$/.test(query);
+  const items: MenuItem[] = input.tasks
+    .filter(
+      (task) =>
+        // `#1` finishes the numbers that begin with it, and any other query the same fuzzy rule
+        // that reads file paths applies to the title.
+        (byNumber && String(task.number).startsWith(query)) ||
+        fuzzyScore(query, task.title) >= 0,
+    )
+    // This group's tasks, then everything else, each newest first: the number is what a person
+    // types when they already know it, and the title is what they type when they do not.
+    .sort(
+      (a, b) => groupFirst(a, b, input.groupId) || b.updatedAt - a.updatedAt,
+    )
+    .slice(0, MAX_TASKS)
+    .map((task) => ({
+      kind: "task" as const,
+      // A trailing space, as with `@name `: the pick is a whole reference, not a prefix.
+      value: `#${task.number} `,
+      label: task.title,
+      number: task.number,
+      status: task.status,
+    }));
+  return items.length === 0
+    ? null
+    : { kind: "hash", query: active.query, start: active.start, items };
 }
 
 /** Replace the completed range with the pick. */

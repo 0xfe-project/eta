@@ -64,6 +64,7 @@ interface CliConfig {
   locale: string;
   clicks: ShotActionSpec[];
   fills: ShotFillSpec[];
+  types: ShotFillSpec[];
   html: boolean;
   title: string;
   fullPage: boolean;
@@ -120,6 +121,9 @@ interface PlaywrightPage {
     fn: string | ((arg: never) => R),
     arg?: unknown,
   ) => Promise<R>;
+  keyboard: {
+    type: (text: string, options?: { delay?: number }) => Promise<void>;
+  };
   locator: (selector: string) => {
     first: () => {
       isVisible: (options?: { timeout?: number }) => Promise<boolean>;
@@ -223,6 +227,7 @@ function usageText(): string {
     '  --locale <bcp47>     Browser context locale (default: "en-US")',
     "  --click <spec>       Repeatable click before capture: [shotName:]selector",
     "  --fill <spec>        Repeatable fill before capture: [shotName:]selector=value",
+    "  --type <spec>        Repeatable focus + keyboard.type before capture: [shotName:]selector=value",
     "  --scale <number>     Device scale factor (default: 2)",
     "  --seed <preset>      Seed preset: none | basic | rich (default: basic)",
     "  --html               Generate self-contained <out>/index.html for publish_artifact",
@@ -496,6 +501,7 @@ function parseCli(argv: string[]): CliConfig {
     locale?: string;
     click?: string[];
     fill?: string[];
+    type?: string[];
     scale?: string;
     seed?: string;
     html?: boolean;
@@ -523,6 +529,7 @@ function parseCli(argv: string[]): CliConfig {
         locale: { type: "string" },
         click: { type: "string", multiple: true },
         fill: { type: "string", multiple: true },
+        type: { type: "string", multiple: true },
         scale: { type: "string" },
         seed: { type: "string" },
         html: { type: "boolean", default: false },
@@ -596,6 +603,7 @@ function parseCli(argv: string[]): CliConfig {
     locale: values.locale?.trim() || "en-US",
     clicks: (values.click ?? []).map(parseShotAction),
     fills: (values.fill ?? []).map(parseShotFill),
+    types: (values.type ?? []).map(parseShotFill),
     html: values.html ?? false,
     title: values.title?.trim() || "Eta UI Captures",
     fullPage: values["full-page"] ?? false,
@@ -999,7 +1007,17 @@ async function seedHostData(
   if (preset === "none") return summary;
 
   const demoProjectPath = join(shotHome, "workspace", "demo-project");
-  mkdirSync(demoProjectPath, { recursive: true });
+  const skillsDir = join(demoProjectPath, ".agents", "skills");
+  mkdirSync(join(skillsDir, "deploy-check"), { recursive: true });
+  writeFileSync(
+    join(skillsDir, "deploy-check", "SKILL.md"),
+    "---\nname: deploy-check\ndescription: Verify production release readiness.\n---\n\nRun release checks.\n",
+  );
+  mkdirSync(join(skillsDir, "review-pr"), { recursive: true });
+  writeFileSync(
+    join(skillsDir, "review-pr", "SKILL.md"),
+    "---\nname: review-pr\ndescription: Inspect pull request diffs for regressions.\n---\n\nReview the diff.\n",
+  );
   const { project } = await wire.call<{ project: { id: string } }>(
     "projects",
     "create",
@@ -1610,6 +1628,13 @@ async function main(): Promise<void> {
           await loc.focus({ timeout: config.timeoutMs });
           await loc.fill(action.value, { timeout: config.timeoutMs });
           await page.waitForTimeout(300);
+        }
+        for (const action of config.types) {
+          if (action.shot && action.shot !== shot.name) continue;
+          const loc = page.locator(action.selector).first();
+          await loc.focus({ timeout: config.timeoutMs });
+          await page.keyboard.type(action.value, { delay: 20 });
+          await page.waitForTimeout(600);
         }
         const inputs = await inspectVisibleInputs(page);
 

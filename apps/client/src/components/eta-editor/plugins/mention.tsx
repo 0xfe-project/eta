@@ -35,6 +35,7 @@ const SUGGESTION_CARET_MARGIN = 12;
 const PREFIXES = [
   " ",
   "\n",
+  "\t",
   "，",
   "。",
   "！",
@@ -49,7 +50,12 @@ const PREFIXES = [
   ";",
   ":",
 ];
+/** Excludes `:` and `.` so URLs (`https://...`) and relative paths (`./foo`, `../bar`) do not trigger `/`. */
+const SLASH_PREFIXES = PREFIXES.filter(
+  (prefix) => prefix !== ":" && prefix !== ".",
+);
 const KEYS = ["ArrowUp", "ArrowDown", "Enter", "Tab"];
+type SuggestionKey = "mention" | "task" | "slash";
 
 function MentionView(props: RichNodeViewProps) {
   const skin = EtaEditorSkinContext();
@@ -103,16 +109,17 @@ export function shownMentions(onOpen?: (id: string) => void): TextPlugin {
 }
 
 /**
- * `@` opens the list of members (and the project's files), `#` the board's tasks; picking one puts
- * a mention block in (`@Opus`, sent as the text `@Opus` plus its id in `mentions`), a file's path
- * or a task's number in as text. The list follows the caret (`coordsAtPos`); ↑ ↓ move in it, ⏎ or
- * Tab pick, Escape closes it. A list with nothing in it lets ⏎ through, so it sends.
+ * `@` opens the list of members (and skills and the project's files), `#` the board's tasks, and
+ * `/` session skills (when `options.skills` is supplied); picking one puts a mention block in
+ * (`@Opus`, sent as the text `@Opus` plus its id in `mentions`), a `/skill-name ` trigger, a
+ * file's path, or a task's number in as text. The list follows the caret (`coordsAtPos`); ↑ ↓ move
+ * in it, ⏎ or Tab pick, Escape closes it. A list with nothing in it lets ⏎ through, so it sends.
  */
 export function mention(options: {
   /** The members `@` offers; none: `@` offers files and skills only. */
   members?: () => MenuMember[];
   skills?: () => readonly MenuSkill[];
-  /** Asked for the session's active skills when `@` opens. */
+  /** Asked for the session's active skills when `@` or `/` opens. */
   onSkills?: () => void;
   files?: () => readonly string[];
   /** Asked for the project's files when `@` opens. */
@@ -126,17 +133,20 @@ export function mention(options: {
   onOpen?: (id: string) => void;
 }): TextPlugin {
   const menu = signal<
-    (MenuState & { key: "mention" | "task"; from: number; to: number }) | null
+    (MenuState & { key: SuggestionKey; from: number; to: number }) | null
   >(null);
   const index = signal(0);
   const anchor = signal(0);
   /** An `@` or `#` being typed that nothing matches: the list says so, and ⏎ still sends. */
-  const missed = signal<{ key: "mention" | "task"; query: string } | null>(
-    null,
-  );
+  const missed = signal<{ key: SuggestionKey; query: string } | null>(null);
   let editor: EtaEditorHandle | undefined;
-  let mentionOpen = false;
-  const lastKeys = { mention: 0, task: 0 };
+  let activeKey: SuggestionKey | null = null;
+  let skillsOpenKey: "mention" | "slash" | null = null;
+  const lastKeys: Record<SuggestionKey, number> = {
+    mention: 0,
+    task: 0,
+    slash: 0,
+  };
   const choices = () => menu()?.items ?? [];
   const selected = () => Math.min(index(), Math.max(0, choices().length - 1));
   function pick(item: MenuItem) {
@@ -153,22 +163,50 @@ export function mention(options: {
   }
   function read() {
     if (!editor) return;
-    for (const key of ["mention", "task"] as const) {
+    const keys: SuggestionKey[] = [
+      "mention",
+      ...(options.tasks ? (["task"] as const) : []),
+      ...(options.skills ? (["slash"] as const) : []),
+    ];
+    const activeEntries: Array<{
+      key: SuggestionKey;
+      state: NonNullable<ReturnType<EtaEditorHandle["session"]["suggestion"]>>;
+    }> = [];
+    for (const key of keys) {
       const state = editor.session.suggestion(key);
-      if (!state?.active) continue;
-      if (key === "mention") {
-        options.onFiles?.();
-        if (!mentionOpen) {
-          mentionOpen = true;
+      if (state?.active) activeEntries.push({ key, state });
+    }
+    let active = activeEntries[0];
+    for (const entry of activeEntries.slice(1)) {
+      if (!active || entry.state.range.from > active.state.range.from) {
+        active = entry;
+      }
+    }
+    for (const entry of activeEntries) {
+      if (active && entry.key !== active.key && entry.state.open) {
+        editor.session.run(setSuggestionOpen(false, entry.key));
+      }
+    }
+    if (active) {
+      const { key, state } = active;
+      activeKey = key;
+      if (key === "mention") options.onFiles?.();
+      if (key === "mention" || key === "slash") {
+        if (skillsOpenKey !== key) {
+          skillsOpenKey = key;
           options.onSkills?.();
         }
       } else {
-        mentionOpen = false;
+        skillsOpenKey = null;
       }
+      const triggerChar = key === "mention" ? "@" : key === "task" ? "#" : "/";
       const built = buildMenu({
-        text: `${key === "mention" ? "@" : "#"}${state.query ?? ""}`,
+        text: `${triggerChar}${state.query ?? ""}`,
         members: key === "mention" ? (options.members?.() ?? []) : [],
-        skills: key === "mention" ? (options.skills?.() ?? []) : [],
+        skills:
+          key === "mention" || key === "slash"
+            ? (options.skills?.() ?? [])
+            : [],
         files: key === "mention" ? (options.files?.() ?? []) : [],
         tasks: key === "task" ? (options.tasks?.() ?? []) : [],
         groupId: options.groupId,
@@ -180,6 +218,10 @@ export function mention(options: {
       const previous = menu();
       if (!built) {
         menu.set(null);
+        if (key === "slash") {
+          missed.set(null);
+          return;
+        }
         missed.set({ key, query: state.query ?? "" });
         const at = editor.session.coordsAtPos(state.range.from) as {
           x: number;
@@ -209,7 +251,8 @@ export function mention(options: {
       }
       return;
     }
-    mentionOpen = false;
+    activeKey = null;
+    skillsOpenKey = null;
     menu.set(null);
     missed.set(null);
   }
@@ -265,6 +308,16 @@ export function mention(options: {
                   }),
                 ]
               : []),
+            ...(options.skills
+              ? [
+                  suggestion({
+                    key: "slash",
+                    char: "/",
+                    allowedPrefixes: SLASH_PREFIXES,
+                    captureKeys: KEYS,
+                  }),
+                ]
+              : []),
           ],
         }),
       ],
@@ -272,13 +325,13 @@ export function mention(options: {
       setup(handle) {
         editor = handle;
         const stop = handle.session.on("transaction", read);
-        // Rows that arrive later (the project's files, session skills) refresh an open list.
+        // Rows that arrive later (the project's files, session skills) refresh an active trigger.
         effect(() => {
           options.files?.();
           options.skills?.();
           options.members?.();
           untracked(() => {
-            if (menu()) read();
+            if (activeKey !== null || menu()) read();
           });
         });
         return stop;

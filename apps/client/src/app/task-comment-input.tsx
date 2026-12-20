@@ -7,7 +7,11 @@ import type { ViewStyle } from "nsh";
 import type { EditorStyle } from "../shared/editor-skin-types";
 import { MAX_ATTACHMENTS } from "@eta/client-contracts";
 import { isBlankDoc } from "@eta/client-contracts/composer-doc";
-import { cleanup, effect, Keyboard, signal, untracked } from "nsh";
+import { cleanup, computed, effect, Keyboard, signal, untracked } from "nsh";
+import { useQuery, useQueryClientAccessor } from "tanstack-query-nsh";
+import { conversationsApi } from "../api/domains/conversations";
+import { queryKeys } from "../api/keys";
+import { useTransport } from "../api/transport";
 import {
   attachment,
   chatText,
@@ -106,16 +110,47 @@ export function createTaskCommentInput(options: TaskCommentInputOptions) {
     });
   };
 
+  const transport = useTransport();
+  const getQueryClient = useQueryClientAccessor();
+  const conversationId = () => options.task()?.conversationId ?? "";
+  const skillsEnabled = signal(false);
+  const skillsQuery = useQuery(() => {
+    const id = conversationId();
+    return conversationsApi.queries.skills(transport, id, {
+      enabled: Boolean(id) && skillsEnabled(),
+    });
+  });
+  const skills = computed(() =>
+    conversationId() ? (skillsQuery.data()?.skills ?? []) : [],
+  );
+  function askSkills() {
+    const id = conversationId();
+    if (!id) return;
+    if (!skillsEnabled()) {
+      skillsEnabled.set(true);
+      return;
+    }
+    void untracked(getQueryClient).invalidateQueries({
+      queryKey: queryKeys.conversations.skills(id),
+    });
+  }
+
   const editor = chatText.createEditor({
     doc: untracked(() => store.doc()),
     plugins: [
       submitKeys({ onSubmit: () => void submit() }),
       mention({
         members,
+        skills,
+        onSkills: askSkills,
         tasks: () => host.tasks(),
         groupId: untracked(() => options.task()?.conversationId ?? undefined),
         describe: (item) =>
-          item.kind === "task" ? item.label : uiText("askForAReply"),
+          item.kind === "task"
+            ? item.label
+            : item.kind === "skill"
+              ? item.description
+              : uiText("askForAReply"),
         wide: options.wide,
       }),
       files$,

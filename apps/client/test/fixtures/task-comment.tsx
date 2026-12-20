@@ -169,6 +169,9 @@ function Fixture(props: {
       attachments?: string[];
       clientId?: string;
     };
+    if (target === "conversations" && action === "skills") {
+      return { skills: [] };
+    }
     if (action === "attach") {
       // One chunk is the whole file here: the upload is done at once.
       const chunk = args as {
