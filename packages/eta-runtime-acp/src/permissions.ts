@@ -257,12 +257,20 @@ export function resolvePermissionAnswer(
  * or its internal hooks (such as OMP's `ctx.ui.confirm`) when no ACP `session/request_permission`
  * request was sent to Eta.
  */
-const NON_INTERACTIVE_CONFIRM_RE =
-  /\b(?:no interactive ui|non-interactive(?:\s+(?:mode|session|environment|terminal))?|requires?\s+interactive\s+(?:confirmation|approval|ui)|cannot\s+(?:prompt|ask)\s+for\s+(?:confirmation|approval)|interactive\s+confirmation\s+(?:unavailable|required|not supported)|ctx\.ui\.confirm)\b/i;
+const EXPLICIT_INTERACTIVE_CONFIRM_RE =
+  /\b(?:ctx\.ui\.confirm|requires?\s+interactive\s+(?:confirmation|approval)|cannot\s+(?:prompt|ask)\s+for\s+(?:confirmation|approval)|interactive\s+(?:confirmation|approval)\s+(?:is\s+)?(?:unavailable|required|not\s+supported|disabled))\b/i;
+
+const NON_INTERACTIVE_ENV_RE =
+  /\b(?:no\s+interactive\s+ui|non-interactive|without\s+(?:an?\s+)?interactive\s+(?:ui|terminal|tty))\b/i;
+
+const CONFIRM_INTENT_RE =
+  /\b(?:confirm(?:ation|ing)?|approv(?:al|e|ing)|prompt(?:ing)?\s+(?:for\s+)?(?:confirmation|approval)|user\s+(?:confirmation|approval))\b/i;
 
 export const NON_INTERACTIVE_CONFIRM_GUIDANCE =
   "Blocked: the agent reported that an interactive confirmation is required, but it did not send an ACP permission request to Eta (for example, an internal ctx.ui.confirm prompt in non-interactive ACP mode). Eta did not approve, retry, or bypass it. Next step: confirm and run this operation in an interactive terminal session for that agent, or use an adapter/tool that requests permission via ACP session/request_permission.";
 
 export function isNonInteractiveConfirmBlock(text: string): boolean {
-  return text.trim() !== "" && NON_INTERACTIVE_CONFIRM_RE.test(text);
+  if (text.trim() === "") return false;
+  if (EXPLICIT_INTERACTIVE_CONFIRM_RE.test(text)) return true;
+  return NON_INTERACTIVE_ENV_RE.test(text) && CONFIRM_INTENT_RE.test(text);
 }

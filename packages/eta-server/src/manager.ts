@@ -1006,8 +1006,21 @@ export class SessionManager {
       sessionAsk =
         session.ask === undefined
           ? undefined
-          : async (payload, options) =>
-              await session.ask!.ask(payload, options);
+          : async (payload, options) => {
+              let deliveryFailed = false;
+              const answer = await session.ask!.ask(payload, {
+                ...options,
+                onDeliveryFailed: () => {
+                  deliveryFailed = true;
+                },
+              });
+              if (deliveryFailed) {
+                throw new Error(
+                  "the approval channel could not record or surface this request",
+                );
+              }
+              return answer;
+            };
       if (observe !== undefined) {
         recordAnswer = (payload) => {
           void session.journaling.recordAnswer(payload);

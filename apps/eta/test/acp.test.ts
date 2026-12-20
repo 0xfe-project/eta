@@ -338,6 +338,54 @@ describe("an ACP agent, from the settings page to a reply", () => {
     expect(done.status).toBe("done");
     expect(done.text).toContain("concurrent:allow-a/deny-b");
   });
+
+  it("cancels permission immediately without hanging or leaving waiting_for_input when Inbox persistence fails", async () => {
+    const w = await host();
+    const fake = fakeAgent("fake");
+    await save(w, fake.config);
+    const agent = await w.agent("Ace", { runtime: "acp.fake" });
+    const chat = await alone(w, agent);
+    w.client.subscribe("inbox");
+
+    const inboxRows = (): InteractionView[] =>
+      w.client.section<InteractionView[]>("inbox", "list") ?? [];
+
+    w.host.db.exec(`
+      CREATE TRIGGER fail_interaction_insert
+      BEFORE INSERT ON interaction
+      BEGIN
+        SELECT RAISE(ABORT, 'disk full');
+      END;
+    `);
+    try {
+      const sent = await w.send(chat, "[perm:custom-ids]");
+      const reply = sent.replies[0]!.id;
+      // Completes immediately with cancelled outcome — never hangs waiting_for_input.
+      const done = await w.settled(chat, reply);
+      expect(done.status).toBe("done");
+      expect(done.text).toContain("Blocked:cancelled");
+      expect(
+        fake
+          .log()
+          .filter((entry) => entry.method === "permission")
+          .at(-1),
+      ).toMatchObject({ mode: "custom-ids", outcome: "cancelled" });
+      expect(inboxRows().filter((row) => row.status === "pending")).toEqual([]);
+      const session = sessionOf(w, chat)!;
+      const managed = await w.host.server.sessions.session(session);
+      expect(managed?.session.ask?.pendingAsks()).toEqual([]);
+      const toolResult = managed?.session.journaling
+        .transcript()
+        .find(
+          (message) =>
+            message.role === "toolResult" &&
+            message.toolCallId === "t-perm-custom-ids",
+        );
+      expect(JSON.stringify(toolResult)).toContain("approval channel failed");
+    } finally {
+      w.host.db.exec("DROP TRIGGER IF EXISTS fail_interaction_insert;");
+    }
+  });
 });
 
 describe("the acp target", () => {

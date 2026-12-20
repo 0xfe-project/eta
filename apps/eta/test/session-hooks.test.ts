@@ -47,5 +47,25 @@ describe("combineSessionHooks", () => {
     hooks.askObserve(meta)?.("asked", {} as Parameters<AskObserver>[1]);
     expect(heard).toEqual(["engine:asked", "inbox:asked"]);
     expect(combineSessionHooks([{}]).askObserve(meta)).toBeUndefined();
+
+    let rejected = false;
+    const rejectingHooks = combineSessionHooks([
+      { askObserve: () => ear("engine") },
+      {
+        askObserve: () => (action, _payload, control) => {
+          if (action === "asked") control?.reject();
+        },
+      },
+    ]);
+    rejectingHooks.askObserve(meta)?.(
+      "asked",
+      {} as Parameters<AskObserver>[1],
+      {
+        reject: () => {
+          rejected = true;
+        },
+      },
+    );
+    expect(rejected).toBe(true);
   });
 });

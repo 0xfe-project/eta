@@ -670,9 +670,11 @@ export class AcpDelegate implements RunDelegate {
       }
       const rawError = messageOf(error);
       const baseMessage = `${opened.agent.label} failed: ${rawError}${opened.process.lost ? opened.process.lastWords : ""}`;
-      const message = isNonInteractiveConfirmBlock(rawError)
-        ? `${baseMessage}\n\n${NON_INTERACTIVE_CONFIRM_GUIDANCE}`
-        : baseMessage;
+      const message =
+        !translator.hadPermissionRequest &&
+        isNonInteractiveConfirmBlock(rawError)
+          ? `${baseMessage}\n\n${NON_INTERACTIVE_CONFIRM_GUIDANCE}`
+          : baseMessage;
       translator.finish("failed", message);
       return { kind: "failed", error: message };
     } finally {

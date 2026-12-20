@@ -120,7 +120,7 @@ export class Inbox {
 
   /** One session's questions, recorded as they happen. Never lets a bookkeeping error reach the run. */
   readonly askObserve = (meta: SessionMeta): AskObserver => {
-    return (action, payload) => {
+    return (action, payload, control) => {
       try {
         const id = interactionId(meta.id, payload.questionId);
         let row: InteractionView | undefined;
@@ -180,6 +180,7 @@ export class Inbox {
         }
       } catch (error) {
         this.#warn(`[eta] could not record a question: ${String(error)}`);
+        if (action === "asked") control?.reject();
       }
     };
   };

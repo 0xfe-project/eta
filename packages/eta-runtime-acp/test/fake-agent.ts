@@ -817,6 +817,139 @@ const app = acp
       await say(" File missing.");
       return { stopReason: "end_turn" };
     }
+    // `[non-interactive-ordinary]`: mentions `non-interactive` without any confirmation semantics.
+    if (asked.includes("[non-interactive-ordinary]")) {
+      await client.notify(methods.client.session.update, {
+        sessionId,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "t-ni-ordinary",
+          title: "Format output",
+          kind: "execute",
+          status: "in_progress",
+        },
+      });
+      await client.notify(methods.client.session.update, {
+        sessionId,
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "t-ni-ordinary",
+          status: "failed",
+          content: [
+            {
+              type: "content",
+              content: {
+                type: "text",
+                text: "non-interactive output format unsupported",
+              },
+            },
+          ],
+        },
+      });
+      await say(" Format failed.");
+      return { stopReason: "end_turn" };
+    }
+    // `[non-interactive-mixed-raw]`: brief generic content alongside explicit confirm error in rawOutput.
+    if (asked.includes("[non-interactive-mixed-raw]")) {
+      await client.notify(methods.client.session.update, {
+        sessionId,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "t-ni-mixed",
+          title: "Run guarded deploy",
+          kind: "execute",
+          status: "in_progress",
+        },
+      });
+      await client.notify(methods.client.session.update, {
+        sessionId,
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "t-ni-mixed",
+          status: "failed",
+          content: [
+            {
+              type: "content",
+              content: {
+                type: "text",
+                text: "Hook failed",
+              },
+            },
+          ],
+          rawOutput: {
+            error:
+              'Eval prelude "deploy" requires approval but no interactive UI is available.',
+          },
+        },
+      });
+      await say(" Deploy blocked.");
+      return { stopReason: "end_turn" };
+    }
+    // `[perm-brief-refusal]`: missing allow_once + agent emits brief terminal content `"cancelled"`.
+    if (asked.includes("[perm-brief-refusal]")) {
+      const decision = await client.request(
+        methods.client.session.requestPermission,
+        {
+          sessionId,
+          toolCall: {
+            toolCallId: "t-brief-refusal",
+            title: "Run risky op",
+            kind: "execute",
+          },
+          options: [
+            { optionId: "persist", name: "Always allow", kind: "allow_always" },
+          ],
+        },
+      );
+      const outcome =
+        decision.outcome.outcome === "selected"
+          ? decision.outcome.optionId
+          : "cancelled";
+      log({ method: "permission", mode: "brief-refusal", outcome });
+      await client.notify(methods.client.session.update, {
+        sessionId,
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "t-brief-refusal",
+          status: "failed",
+          content: [
+            {
+              type: "content",
+              content: { type: "text", text: `agent said: ${outcome}` },
+            },
+          ],
+        },
+      });
+      await say(" Refused.");
+      return { stopReason: "end_turn" };
+    }
+    // `[perm-then-prompt-error]`: sends a real permission request, then fails the prompt RPC with
+    // text that matches non-interactive confirm wording — Eta must NOT claim no permission was sent.
+    if (asked.includes("[perm-then-prompt-error]")) {
+      await client.request(methods.client.session.requestPermission, {
+        sessionId,
+        toolCall: {
+          toolCallId: "t-perm-before-err",
+          title: "Check before error",
+          kind: "execute",
+        },
+        options: [
+          { optionId: "ok-1", name: "Allow once", kind: "allow_once" },
+          { optionId: "no-1", name: "Deny", kind: "reject_once" },
+        ],
+      });
+      throw new acp.RequestError(
+        -32001,
+        "Hook requires interactive confirmation before continuing.",
+      );
+    }
+    // `[prompt-non-interactive-confirm]`: fails the prompt RPC without any permission request.
+    if (asked.includes("[prompt-non-interactive-confirm]")) {
+      throw new acp.RequestError(
+        -32001,
+        "Hook requires interactive confirmation before continuing.",
+      );
+    }
     return { stopReason: "end_turn" };
   });
 

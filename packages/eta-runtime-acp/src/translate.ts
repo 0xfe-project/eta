@@ -262,6 +262,11 @@ export class Translator {
     this.#permissionRequested.add(toolCallId);
   }
 
+  /** Whether any ACP `session/request_permission` arrived during this turn. */
+  get hadPermissionRequest(): boolean {
+    return this.#permissionRequested.size > 0;
+  }
+
   /**
    * Surface a permission status or refusal reason on a pending call, and keep it as fallback text
    * if the agent ends the call without its own explanation.
@@ -580,23 +585,24 @@ export class Translator {
   #callEnded(callId: string, call: PendingCall, failed: boolean): void {
     // The call came back: the message that made it is over.
     if (this.#callIndex(callId) >= 0) this.#close("toolUse");
+    const rawOutputText =
+      call.rawOutput === undefined
+        ? undefined
+        : typeof call.rawOutput === "string"
+          ? call.rawOutput
+          : JSON.stringify(call.rawOutput);
     let content = resultContent(call.content);
-    if (content.length === 0 && call.rawOutput !== undefined)
-      content = [
-        {
-          type: "text",
-          text:
-            typeof call.rawOutput === "string"
-              ? call.rawOutput
-              : JSON.stringify(call.rawOutput),
-        },
-      ];
-    if (content.length === 0 && call.note !== undefined)
-      content = [{ type: "text", text: call.note }];
+    if (content.length === 0 && rawOutputText !== undefined)
+      content = [{ type: "text", text: rawOutputText }];
+    if (call.note !== undefined && !textOf(content).includes(call.note))
+      content = [...content, { type: "text", text: call.note }];
+    const diagnosticText = [textOf(content), rawOutputText]
+      .filter((part): part is string => part !== undefined && part !== "")
+      .join("\n");
     if (
       failed &&
       !this.#permissionRequested.has(callId) &&
-      isNonInteractiveConfirmBlock(textOf(content))
+      isNonInteractiveConfirmBlock(diagnosticText)
     ) {
       content = [
         ...content,

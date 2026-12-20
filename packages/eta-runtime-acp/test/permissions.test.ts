@@ -182,7 +182,22 @@ describe("isNonInteractiveConfirmBlock", () => {
         "Hook requires interactive confirmation before continuing.",
       ),
     ).toBe(true);
+    expect(
+      isNonInteractiveConfirmBlock(
+        "Confirmation required, but running in non-interactive terminal.",
+      ),
+    ).toBe(true);
 
+    // Non-confirmation non-interactive errors must NOT false-positive.
+    expect(
+      isNonInteractiveConfirmBlock("non-interactive output format unsupported"),
+    ).toBe(false);
+    expect(
+      isNonInteractiveConfirmBlock("non-interactive shell exited with code 1"),
+    ).toBe(false);
+    expect(
+      isNonInteractiveConfirmBlock("Theme editor requires interactive UI"),
+    ).toBe(false);
     expect(
       isNonInteractiveConfirmBlock("ENOENT: no such file or directory"),
     ).toBe(false);

@@ -38,8 +38,8 @@ export function combineSessionHooks(
         .map((part) => part.askObserve?.(meta))
         .filter((observer): observer is AskObserver => observer !== undefined);
       if (observers.length === 0) return undefined;
-      return (action, payload) => {
-        for (const observe of observers) observe(action, payload);
+      return (action, payload, control) => {
+        for (const observe of observers) observe(action, payload, control);
       };
     },
   };

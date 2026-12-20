@@ -38,10 +38,11 @@ interface PendingAsk {
 /** A caller that answers asks without a human (a test, a scripted run). */
 export type HeadlessAsk = (payload: AskPayload) => Promise<AskResponse | null>;
 
-/** Called with every settled ask, for whatever logs answers. */
+/** Called with every ask lifecycle event, for whatever logs or surfaces questions. */
 export type AskObserver = (
   action: "asked" | "answered" | "canceled" | "expired",
   payload: AskPayload,
+  control?: { reject: () => void },
 ) => void;
 
 export class AskRegistry {
@@ -66,7 +67,11 @@ export class AskRegistry {
   /** The tool waits on this; a timeout or an abort resolves to `none`, never hangs. */
   ask(
     payload: AskPayload,
-    options: { timeoutMs?: number; signal?: AbortSignal } = {},
+    options: {
+      timeoutMs?: number;
+      signal?: AbortSignal;
+      onDeliveryFailed?: () => void;
+    } = {},
   ): Promise<AskResponse> {
     return new Promise<AskResponse>((resolve) => {
       let settled = false;
@@ -105,7 +110,22 @@ export class AskRegistry {
         payload,
         settle: (response) => settle(response, "answered"),
       });
-      this.observe?.("asked", payload);
+      let rejected = false;
+      const control = {
+        reject: () => {
+          rejected = true;
+        },
+      };
+      try {
+        this.observe?.("asked", payload, control);
+      } catch {
+        rejected = true;
+      }
+      if (rejected) {
+        options.onDeliveryFailed?.();
+        settle({ kind: "none" }, "canceled");
+        return;
+      }
       if (this.headless !== undefined) {
         const headless = this.headless;
         void Promise.resolve()

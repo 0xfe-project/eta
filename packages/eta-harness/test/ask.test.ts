@@ -133,6 +133,28 @@ describe("the ask registry", () => {
     });
     await expect(broken.ask(question("q2"))).resolves.toEqual({ kind: "none" });
   });
+
+  it("cancels immediately without hanging when an observer rejects delivery", async () => {
+    const actions: string[] = [];
+    let failed = false;
+    const registry = new AskRegistry({
+      observe: (action, _payload, control) => {
+        actions.push(action);
+        if (action === "asked") control?.reject();
+      },
+    });
+    await expect(
+      registry.ask(question("q-fail"), {
+        onDeliveryFailed: () => {
+          failed = true;
+        },
+      }),
+    ).resolves.toEqual({ kind: "none" });
+    expect(failed).toBe(true);
+    expect(actions).toEqual(["asked", "canceled"]);
+    expect(registry.pendingAsks()).toEqual([]);
+    expect(registry.waiting).toBe(false);
+  });
 });
 
 describe("ask plumbing", () => {

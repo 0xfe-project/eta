@@ -661,6 +661,86 @@ describe("a permission request", () => {
     expect(textOf(toolResult!)).toContain("no approval channel is available");
   });
 
+  it("aborts immediately without hanging when the approval observer rejects delivery", async () => {
+    const agent = fakeAgent("reject-delivery");
+    const warnings: string[] = [];
+    const observed: string[] = [];
+    const runtimes = createAcpRuntimes({
+      configPath: configFile([agent.config]),
+      warn: (message) => warnings.push(message),
+    });
+    const manager = new SessionManager({
+      store: new MemorySessionStore(),
+      modelsFor: () => {
+        throw new Error("an eta model was asked for");
+      },
+      runtimes,
+      askObserve: () => (action, _payload, control) => {
+        observed.push(action);
+        if (action === "asked") control?.reject();
+      },
+    });
+    managers.push(manager);
+
+    const managed = await manager.create({
+      cwd: CWD,
+      runtime: "acp.reject-delivery",
+    });
+    expect((await run(managed, "[perm:custom-ids]")).status).toBe("completed");
+    expect(
+      agent.log().find((entry) => entry.method === "permission"),
+    ).toMatchObject({ mode: "custom-ids", outcome: "cancelled" });
+    expect(managed.session.ask!.pendingAsks()).toEqual([]);
+    expect(observed).toEqual(["asked", "canceled"]);
+    expect(warnings.join("\n")).toContain("approval channel failed");
+    const toolResult = managed.session.journaling
+      .transcript()
+      .find((message) => message.role === "toolResult");
+    expect(textOf(toolResult!)).toContain("approval channel failed");
+  });
+
+  it("preserves refusal reasons in persisted toolResult even when the agent sends brief terminal text", async () => {
+    const { manager } = setup();
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+
+    // 1. Missing allow_once: agent sends brief `"agent said: cancelled"` in terminal update.
+    expect((await run(managed, "[perm-brief-refusal]")).status).toBe(
+      "completed",
+    );
+    const briefResult = managed.session.journaling
+      .transcript()
+      .find(
+        (message) =>
+          message.role === "toolResult" &&
+          message.toolCallId === "t-brief-refusal",
+      );
+    expect(briefResult).toMatchObject({ isError: true });
+    expect(textOf(briefResult!)).toContain("agent said: cancelled");
+    expect(textOf(briefResult!)).toContain(
+      "refusing to escalate to allow_always",
+    );
+
+    // 2. Explicit Deny on `write it`: agent sends `"not written: no"`, Eta also persists refusal note.
+    const denyRun = run(managed, "write it");
+    const denyAsk = await until(
+      () => managed.session.ask!.pendingAsks()[0],
+      "deny write ask",
+    );
+    managed.session.ask!.answer(denyAsk.questionId, {
+      kind: "selection",
+      selections: [PERMISSION_DENY],
+    });
+    expect((await denyRun).status).toBe("completed");
+    const writeResult = managed.session.journaling
+      .transcript()
+      .find(
+        (message) =>
+          message.role === "toolResult" && message.toolCallId === "t-write",
+      );
+    expect(textOf(writeResult!)).toContain("not written: no");
+    expect(textOf(writeResult!)).toContain("Permission denied by user.");
+  });
+
   it("cancels pending permission asks on turn abort", async () => {
     const { manager, agent, asked } = setup();
     const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
@@ -865,6 +945,68 @@ describe("a permission request", () => {
     expect(ordinaryResult).toMatchObject({ isError: true });
     expect(textOf(ordinaryResult!)).toBe(
       "ENOENT: no such file or directory, open 'missing.txt'",
+    );
+
+    // Ordinary non-interactive errors without confirmation intent must NOT attach confirmation guidance.
+    expect((await run(managed, "[non-interactive-ordinary]")).status).toBe(
+      "completed",
+    );
+    const nonInteractiveOrdinary = managed.session.journaling
+      .transcript()
+      .find(
+        (message) =>
+          message.role === "toolResult" &&
+          message.toolCallId === "t-ni-ordinary",
+      );
+    expect(nonInteractiveOrdinary).toMatchObject({ isError: true });
+    expect(textOf(nonInteractiveOrdinary!)).toBe(
+      "non-interactive output format unsupported",
+    );
+
+    // Mixed content + rawOutput where explicit confirmation block appears only in rawOutput:
+    // preserves original content first and appends guidance.
+    expect((await run(managed, "[non-interactive-mixed-raw]")).status).toBe(
+      "completed",
+    );
+    const mixedResult = managed.session.journaling
+      .transcript()
+      .find(
+        (message) =>
+          message.role === "toolResult" && message.toolCallId === "t-ni-mixed",
+      );
+    expect(mixedResult).toMatchObject({ isError: true });
+    const mixedText = textOf(mixedResult!);
+    expect(mixedText.startsWith("Hook failed")).toBe(true);
+    expect(mixedText).toContain("did not send an ACP permission request");
+
+    // Prompt RPC error WITHOUT any permission request in the turn appends guidance.
+    const unrequestedPromptFail = await run(
+      managed,
+      "[prompt-non-interactive-confirm]",
+    );
+    expect(unrequestedPromptFail.status).toBe("failed");
+    expect(unrequestedPromptFail.error).toContain(
+      "did not send an ACP permission request",
+    );
+
+    // Prompt RPC error AFTER the turn already received session/request_permission must NOT claim
+    // that the agent did not send an ACP permission request.
+    const permThenErrorRun = run(managed, "[perm-then-prompt-error]");
+    const permAsk = await until(
+      () => managed.session.ask!.pendingAsks()[0],
+      "permission before prompt error",
+    );
+    managed.session.ask!.answer(permAsk.questionId, {
+      kind: "selection",
+      selections: [PERMISSION_ALLOW_ONCE],
+    });
+    const permThenErrorResult = await permThenErrorRun;
+    expect(permThenErrorResult.status).toBe("failed");
+    expect(permThenErrorResult.error).toContain(
+      "Hook requires interactive confirmation",
+    );
+    expect(permThenErrorResult.error).not.toContain(
+      "did not send an ACP permission request",
     );
   });
 
