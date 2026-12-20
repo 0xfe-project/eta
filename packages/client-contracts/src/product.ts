@@ -1070,6 +1070,34 @@ export type MachinePathContent = {
 /** The largest image `projects.readPath` sends whole: a larger one comes without `data`. */
 export const MAX_PATH_IMAGE_BYTES = 20 * 1024 * 1024;
 
+/** Aggregated CI check counts for a pull request returned by `projects.prMetadata`. */
+export interface PullRequestChecksSummary {
+  total: number;
+  passed: number;
+  failed: number;
+  pending: number;
+  skipped: number;
+}
+
+/** Live read-only pull request metadata returned by `projects.prMetadata`. */
+export interface PullRequestMetadata {
+  /** `owner/name`. */
+  repo: string;
+  number: number;
+  url: string;
+  title: string;
+  state: "open" | "closed" | "merged";
+  draft: boolean;
+  /** `true` if mergeable, `false` if conflicting, `null` if unknown. */
+  mergeable: boolean | null;
+  /** Lowercased GitHub mergeability state (`"clean"`, `"dirty"`, `"behind"`, `"blocked"`, etc.), or `null`. */
+  mergeableState: string | null;
+  author?: string | null;
+  headRef?: string | null;
+  baseRef?: string | null;
+  checksSummary?: PullRequestChecksSummary;
+}
+
 export const PROJECT_ACTIONS = [
   "create",
   "update",
@@ -1077,6 +1105,7 @@ export const PROJECT_ACTIONS = [
   "directory",
   "readFile",
   "readPath",
+  "prMetadata",
   "terminalOpen",
   "terminalList",
   "terminalAttach",
@@ -1119,6 +1148,11 @@ export interface ProjectArgs {
    */
   readPath: { projectId?: string; path: string };
   /**
+   * Read-only cached lookup of GitHub pull request metadata (title, state, CI summary,
+   * mergeability). Returns `{ pr: null }` cleanly when GitHub auth is missing or offline.
+   */
+  prMetadata: { repo: string; number: number };
+  /**
    * Open an interactive shell in the project directory, on the project's machine (this host's,
    * or a daemon's; an SSH machine has none). It is the person's login shell, started as one. It
    * runs until it exits or is closed: a client that goes away leaves it running, and finds it
@@ -1149,6 +1183,7 @@ export interface ProjectResults {
   directory: ProjectDirectoryListing;
   readFile: ProjectFileContent;
   readPath: MachinePathContent;
+  prMetadata: { pr: PullRequestMetadata | null };
   terminalOpen: { terminalId: string };
   terminalList: { terminals: ProjectTerminalInfo[] };
   terminalAttach: {

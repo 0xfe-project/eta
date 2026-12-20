@@ -15,7 +15,7 @@ import type { NextShownPicture } from "./markdown-pictures";
 import { isPictureType } from "@eta/client-contracts";
 import { DOC_NODES, lineCount } from "@eta/client-contracts/composer-doc";
 import { fileSize } from "@eta/client-contracts/composer-draft";
-import { computed, context, openUrl, signal, Text, untracked, View } from "nsh";
+import { computed, context, signal, Text, untracked, View } from "nsh";
 import { TextView } from "nsh/base";
 import {
   selectedText,
@@ -64,6 +64,7 @@ import {
   NextPictureChip,
   NextPictureLightbox,
 } from "./markdown-pictures";
+import { NextPrChip } from "./pr-chip";
 import { NEXT_STRONG_WEIGHT, NEXT_TITLE_WEIGHT, NextText } from "./text";
 
 function sameStand(a: Stand, b: Stand): boolean {
@@ -108,7 +109,6 @@ const EMPTY: TextViewDocument = { blocks: [] };
 const pasteChipMaxWidth = 280;
 const NEXT_PICTURE = "nextPicture";
 const NEXT_PR_CHIP = "nextPrChip";
-const PR_CHIP_HEIGHT = 20;
 const PR_URL_GLOBAL =
   /https:\/\/(?:github\.com|[\w.-]+\.ghe\.com|git\.[\w.-]+)\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:[/#][^\s)>\]"'`]*)?/g;
 
@@ -685,40 +685,18 @@ export function NextMarkdown(props: {
             if (node.name === NEXT_PR_CHIP) {
               const url = node.attributes?.url ?? "";
               const repo = node.attributes?.repo ?? "";
-              const number = node.attributes?.number ?? "";
-              const chipLabel =
-                node.attributes?.label ?? (number ? `#${number}` : url);
+              const number = Number(node.attributes?.number ?? 0);
+              const fallbackLabel =
+                node.attributes?.label ?? (number > 0 ? `#${number}` : url);
               return (
-                <View
-                  testID={`next-pr-chip-${number || "link"}`}
-                  role="button"
-                  accessibilityLabel={repo ? `${repo}#${number}` : url}
-                  onPress={() => {
-                    if (url) void openUrl(url);
-                  }}
-                  hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-                  focusVisibleStyle={focusRing(c(), "inset")}
-                  style={{
-                    ...row,
-                    gap: space[4],
-                    height: PR_CHIP_HEIGHT,
-                    paddingHorizontal: space[4],
-                    borderRadius: radius.sm,
-                    backgroundColor: c().selected,
-                    cursor: "pointer",
-                  }}
-                >
-                  <KubaiIcon name="gitBranch" sm tone="mutedInk" />
-                  <NextText
-                    variant="caption"
-                    tone="ink"
-                    weight={weight.medium}
-                    mono
-                    tabular
-                  >
-                    {chipLabel}
-                  </NextText>
-                </View>
+                <NextPrChip
+                  url={url}
+                  repo={repo}
+                  number={
+                    Number.isSafeInteger(number) && number > 0 ? number : 0
+                  }
+                  fallbackLabel={fallbackLabel}
+                />
               );
             }
             if (node.name === NEXT_PICTURE) {
