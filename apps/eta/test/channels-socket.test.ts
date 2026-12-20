@@ -620,6 +620,28 @@ for (const platform of Object.keys(fixtures) as (keyof typeof fixtures)[]) {
         sent,
         requests,
       );
+      // Two decisions can arrive together for the same incoming WeCom frame.
+      const account = accounts[0]!;
+      const origin = { channelId: ids.get(account)!, senderId, chat: "start" };
+      await Promise.all(
+        ["first prompt", "second prompt"].map((text) =>
+          channels.announce(target, () => ({ text, buttons: [] }), origin),
+        ),
+      );
+      expect(sent.filter((entry) => entry.text.endsWith(" prompt"))).toEqual([
+        {
+          account,
+          to: senderId,
+          text: "first prompt",
+          ref: `req-${account}start`,
+        },
+        {
+          account,
+          to: senderId,
+          text: "second prompt",
+          ref: `req-${account}start`,
+        },
+      ]);
       return;
     }
     for (const account of accounts) {
