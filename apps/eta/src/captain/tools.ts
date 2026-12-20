@@ -45,6 +45,7 @@ import {
   toKernelTool,
   toolError,
 } from "@eta/harness";
+import { ACP_PERMISSION_QUESTION_PREFIX } from "@eta/runtime-acp";
 import { Type } from "typebox";
 import { agentHome } from "../agents/store";
 import { interactionId } from "../inbox/store";
@@ -1146,6 +1147,13 @@ export function captainSessionTools(
       execute: async (args) => {
         try {
           const source = deps.inbox.get(args.interactionId);
+          if (
+            source !== undefined &&
+            source.questionId.startsWith(ACP_PERMISSION_QUESTION_PREFIX)
+          )
+            return toolError(
+              "ACP permission requests require direct user approval in the Inbox.",
+            );
           if (source !== undefined && deps.service.assignmentForInbox(source)) {
             const relay = deps.inbox.relayQuestionOf(source.id);
             const decision =

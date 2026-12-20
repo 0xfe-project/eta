@@ -45,6 +45,7 @@ import type { AgentProposalDeps } from "./propose-agent";
 import type { CaptainReviewRecord, CaptainStore } from "./store";
 import { agentThinking } from "@eta/client-contracts";
 import { DEFAULT_SYSTEM_PROMPT } from "@eta/harness";
+import { ACP_PERMISSION_QUESTION_PREFIX } from "@eta/runtime-acp";
 import { checkExternalPersona } from "../agents/bounds";
 import { createCaptainIdentity } from "../agents/create";
 import { deleteAgent } from "../agents/delete";
@@ -1584,6 +1585,9 @@ export class CaptainService {
   assignmentForInbox(
     interaction: InteractionView,
   ): { assignmentId: string; messageId: string; targetId: string } | undefined {
+    // ACP permission requests must stay directly visible to the user in Inbox, never relayed/auto-answered by Captain.
+    if (interaction.questionId.startsWith(ACP_PERMISSION_QUESTION_PREFIX))
+      return undefined;
     if (interaction.agentId === null || interaction.conversationId === null)
       return undefined;
     // A question asked inside a task run belongs to Captain iff that task carries a Captain assignment.

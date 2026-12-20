@@ -31,3 +31,4 @@ bun run --cwd apps/client test test/next-inbox-tasks.test.tsx
 - `inbox.answer` rejects empty `freeform` strings or empty `selections` arrays.
 - `Up`/`Down`/`Enter` shortcuts use `when: "notEditing"` and pause under open modals; typing inside an answer input must not change selection.
 - Host restarts expire pending questions (`expirePending`); one failing item preview must isolate retry without breaking sibling rows.
+- ACP `session/request_permission` asks (`acp-permission:` prefix) stay directly visible in user Inbox (never auto-answered by `TaskAsks` or Captain), strictly bind to `allow_once`/`reject_once` without escalating to `allow_always`, and cancel immediately on turn abort, session close, or agent disconnect.

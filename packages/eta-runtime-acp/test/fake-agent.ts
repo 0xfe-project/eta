@@ -512,9 +512,9 @@ const app = acp
             rawInput: { path: "out.txt" },
           },
           options: [
-            { optionId: "yes", name: "Allow", kind: "allow_once" },
             { optionId: "always", name: "Always allow", kind: "allow_always" },
             { optionId: "no", name: "Reject", kind: "reject_once" },
+            { optionId: "yes", name: "Allow", kind: "allow_once" },
           ],
         },
       );
@@ -550,6 +550,272 @@ const app = acp
         return { stopReason: "cancelled" };
       }
       await say(allowed ? " Written." : " Not written.");
+    }
+    // `[perm:<mode>]`: exercises specific permission option lists and bound optionIds.
+    const permMode = /\[perm:([\w-]+)\]/.exec(asked)?.[1];
+    if (permMode !== undefined) {
+      const optionsByMode: Record<string, acp.PermissionOption[]> = {
+        "custom-ids": [
+          { optionId: "persist", name: "Continue", kind: "allow_always" },
+          { optionId: "no:4", name: "Continue", kind: "reject_once" },
+          { optionId: "ok:7", name: "Continue", kind: "allow_once" },
+        ],
+        "no-reject": [
+          { optionId: "persist", name: "Always allow", kind: "allow_always" },
+          { optionId: "ok:9", name: "Allow once", kind: "allow_once" },
+          { optionId: "never", name: "Reject always", kind: "reject_always" },
+        ],
+        "always-only": [
+          { optionId: "persist", name: "Always allow", kind: "allow_always" },
+        ],
+        "always-and-reject": [
+          { optionId: "persist", name: "Always allow", kind: "allow_always" },
+          { optionId: "no:4", name: "Reject", kind: "reject_once" },
+        ],
+        "reject-only": [
+          { optionId: "no:4", name: "Reject", kind: "reject_once" },
+        ],
+        empty: [],
+        duplicate: [
+          { optionId: "dup", name: "Allow", kind: "allow_once" },
+          { optionId: "dup", name: "Always", kind: "allow_always" },
+        ],
+      };
+      const options = optionsByMode[permMode] ?? [];
+      const toolCallId = `t-perm-${permMode}`;
+      const decision = await client.request(
+        methods.client.session.requestPermission,
+        {
+          sessionId,
+          toolCall: {
+            toolCallId,
+            title: `Perm ${permMode}`,
+            kind: "execute",
+            rawInput: { mode: permMode },
+            locations: [{ path: "deploy.sh", line: 10 }],
+          },
+          options,
+        },
+      );
+      const outcome =
+        decision.outcome.outcome === "selected"
+          ? decision.outcome.optionId
+          : "cancelled";
+      log({ method: "permission", mode: permMode, outcome });
+      const allowed = options.some(
+        (opt) => opt.optionId === outcome && opt.kind.startsWith("allow"),
+      );
+      await client.notify(methods.client.session.update, {
+        sessionId,
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId,
+          status: allowed ? "completed" : "failed",
+          content: allowed
+            ? [
+                {
+                  type: "content",
+                  content: { type: "text", text: `ok:${outcome}` },
+                },
+              ]
+            : [],
+        },
+      });
+      await say(allowed ? ` Allowed:${outcome}` : ` Blocked:${outcome}`);
+      return { stopReason: "end_turn" };
+    }
+    // `[perm-concurrent]`: two concurrent permission requests sharing the same toolCallId.
+    if (asked.includes("[perm-concurrent]")) {
+      const reqA = client.request(methods.client.session.requestPermission, {
+        sessionId,
+        toolCall: {
+          toolCallId: "t-shared",
+          title: "Step A",
+          kind: "edit",
+          rawInput: { step: "A" },
+        },
+        options: [
+          { optionId: "allow-a", name: "Allow A", kind: "allow_once" },
+          { optionId: "deny-a", name: "Deny A", kind: "reject_once" },
+        ],
+      });
+      const reqB = client.request(methods.client.session.requestPermission, {
+        sessionId,
+        toolCall: {
+          toolCallId: "t-shared",
+          title: "Step B",
+          kind: "edit",
+          rawInput: { step: "B" },
+        },
+        options: [
+          { optionId: "allow-b", name: "Allow B", kind: "allow_once" },
+          { optionId: "deny-b", name: "Deny B", kind: "reject_once" },
+        ],
+      });
+      const [ansA, ansB] = await Promise.all([reqA, reqB]);
+      const outA =
+        ansA.outcome.outcome === "selected"
+          ? ansA.outcome.optionId
+          : "cancelled";
+      const outB =
+        ansB.outcome.outcome === "selected"
+          ? ansB.outcome.optionId
+          : "cancelled";
+      log({ method: "permission-concurrent", a: outA, b: outB });
+      await client.notify(methods.client.session.update, {
+        sessionId,
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "t-shared",
+          status: "completed",
+          content: [
+            {
+              type: "content",
+              content: { type: "text", text: `a=${outA},b=${outB}` },
+            },
+          ],
+        },
+      });
+      await say(` concurrent:${outA}/${outB}`);
+      return { stopReason: "end_turn" };
+    }
+    // `[perm-concurrent-cancel]`: two concurrent requests; cancels B via per-request AbortSignal once `cancel-b.go` appears.
+    if (asked.includes("[perm-concurrent-cancel]")) {
+      const cancelB = new AbortController();
+      void (async () => {
+        while (!existsSync(join(dir, "cancel-b.go"))) await sleep(10);
+        cancelB.abort();
+      })();
+      const reqA = client.request(methods.client.session.requestPermission, {
+        sessionId,
+        toolCall: {
+          toolCallId: "t-shared-a",
+          title: "Keep A",
+          kind: "edit",
+        },
+        options: [
+          { optionId: "allow-a", name: "Allow A", kind: "allow_once" },
+          { optionId: "deny-a", name: "Deny A", kind: "reject_once" },
+        ],
+      });
+      const reqB = client
+        .request(
+          methods.client.session.requestPermission,
+          {
+            sessionId,
+            toolCall: {
+              toolCallId: "t-shared-b",
+              title: "Cancel B",
+              kind: "edit",
+            },
+            options: [
+              { optionId: "allow-b", name: "Allow B", kind: "allow_once" },
+              { optionId: "deny-b", name: "Deny B", kind: "reject_once" },
+            ],
+          },
+          { cancellationSignal: cancelB.signal },
+        )
+        .then(
+          (res) =>
+            res.outcome.outcome === "selected"
+              ? res.outcome.optionId
+              : "cancelled",
+          () => "request-aborted",
+        );
+      const [ansA, outB] = await Promise.all([reqA, reqB]);
+      const outA =
+        ansA.outcome.outcome === "selected"
+          ? ansA.outcome.optionId
+          : "cancelled";
+      log({ method: "permission-concurrent-cancel", a: outA, b: outB });
+      await say(` partial:${outA}/${outB}`);
+      return { stopReason: "end_turn" };
+    }
+    // `[perm-crash]`: requests permission, then crashes once `crash-perm.go` appears while still waiting.
+    if (asked.includes("[perm-crash]")) {
+      void (async () => {
+        while (!existsSync(join(dir, "crash-perm.go"))) await sleep(10);
+        process.exit(9);
+      })();
+      await client.request(methods.client.session.requestPermission, {
+        sessionId,
+        toolCall: {
+          toolCallId: "t-perm-crash",
+          title: "Crash while waiting",
+          kind: "execute",
+        },
+        options: [
+          { optionId: "ok-crash", name: "Allow", kind: "allow_once" },
+          { optionId: "no-crash", name: "Deny", kind: "reject_once" },
+        ],
+      });
+      return { stopReason: "end_turn" };
+    }
+    // `[non-interactive-confirm]`: mimics OMP `ctx.ui.confirm` failing without sending `session/request_permission`.
+    if (asked.includes("[non-interactive-confirm]")) {
+      log({ method: "non-interactive-confirm" });
+      await client.notify(methods.client.session.update, {
+        sessionId,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "t-omp-confirm",
+          title: "Run guarded hook",
+          kind: "execute",
+          status: "in_progress",
+          rawInput: { action: "deploy" },
+        },
+      });
+      await client.notify(methods.client.session.update, {
+        sessionId,
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "t-omp-confirm",
+          status: "failed",
+          content: [
+            {
+              type: "content",
+              content: {
+                type: "text",
+                text: 'Eval prelude "deploy" requires approval but no interactive UI is available.',
+              },
+            },
+          ],
+        },
+      });
+      await say(" Hook blocked.");
+      return { stopReason: "end_turn" };
+    }
+    // `[ordinary-tool-error]`: ordinary tool failure that must NOT be misclassified as non-interactive confirm.
+    if (asked.includes("[ordinary-tool-error]")) {
+      await client.notify(methods.client.session.update, {
+        sessionId,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "t-enoent",
+          title: "Read missing.txt",
+          kind: "read",
+          status: "in_progress",
+        },
+      });
+      await client.notify(methods.client.session.update, {
+        sessionId,
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "t-enoent",
+          status: "failed",
+          content: [
+            {
+              type: "content",
+              content: {
+                type: "text",
+                text: "ENOENT: no such file or directory, open 'missing.txt'",
+              },
+            },
+          ],
+        },
+      });
+      await say(" File missing.");
+      return { stopReason: "end_turn" };
     }
     return { stopReason: "end_turn" };
   });

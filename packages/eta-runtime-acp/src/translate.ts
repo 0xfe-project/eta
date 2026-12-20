@@ -31,6 +31,10 @@ import type {
   Usage,
 } from "@eta/core";
 import { unreportedUsage, withUsageEvidence } from "@eta/core";
+import {
+  isNonInteractiveConfirmBlock,
+  NON_INTERACTIVE_CONFIRM_GUIDANCE,
+} from "./permissions";
 
 type Block = AssistantMessage["content"][number];
 
@@ -66,6 +70,7 @@ interface PendingCall {
   content: readonly ToolCallContent[];
   locations: { path: string; line?: number | null }[];
   rawOutput: unknown;
+  note: string | undefined;
 }
 
 export interface TranslatorTarget {
@@ -206,6 +211,8 @@ export class Translator {
   readonly #pending = new Map<string, PendingCall>();
   /** The calls whose result is written: an update that comes after has nowhere to land. */
   readonly #done = new Set<string>();
+  /** Calls that actually received an ACP `session/request_permission` request during this turn. */
+  readonly #permissionRequested = new Set<string>();
   /** The agent's running cost, and how much of it the messages so far were charged. */
   #cost: number;
   #charged: number;
@@ -248,6 +255,30 @@ export class Translator {
   /** Whether the agent has told of this call: a permission request may be the first to name it. */
   knows(toolCallId: string): boolean {
     return this.#pending.has(toolCallId) || this.#done.has(toolCallId);
+  }
+
+  /** Record that this tool call actually arrived through ACP `session/request_permission`. */
+  markPermissionRequested(toolCallId: string): void {
+    this.#permissionRequested.add(toolCallId);
+  }
+
+  /**
+   * Surface a permission status or refusal reason on a pending call, and keep it as fallback text
+   * if the agent ends the call without its own explanation.
+   */
+  noteCall(toolCallId: string, note: string): void {
+    const call = this.#pending.get(toolCallId);
+    if (call === undefined || this.#done.has(toolCallId)) return;
+    call.note = note;
+    this.#target.emit("tool:update", {
+      runId: this.#target.runId,
+      turnId: call.turnId,
+      toolCallId,
+      toolName: call.name,
+      partialResult: {
+        content: [{ type: "text", text: note }],
+      },
+    });
   }
 
   see(update: SessionUpdate): void {
@@ -347,6 +378,10 @@ export class Translator {
       true,
     );
     for (const [callId, call] of [...this.#pending]) {
+      const fallback =
+        outcome === "aborted"
+          ? "The call was stopped with the turn."
+          : "The agent reported no result for this call.";
       this.#result(
         callId,
         call,
@@ -354,9 +389,7 @@ export class Translator {
           {
             type: "text",
             text:
-              outcome === "aborted"
-                ? "The call was stopped with the turn."
-                : "The agent reported no result for this call.",
+              call.note === undefined ? fallback : `${call.note}\n${fallback}`,
           },
         ],
         true,
@@ -489,6 +522,7 @@ export class Translator {
       content: [],
       locations: [],
       rawOutput: undefined,
+      note: undefined,
     };
     this.#pending.set(callId, call);
     this.#update({
@@ -557,6 +591,18 @@ export class Translator {
               : JSON.stringify(call.rawOutput),
         },
       ];
+    if (content.length === 0 && call.note !== undefined)
+      content = [{ type: "text", text: call.note }];
+    if (
+      failed &&
+      !this.#permissionRequested.has(callId) &&
+      isNonInteractiveConfirmBlock(textOf(content))
+    ) {
+      content = [
+        ...content,
+        { type: "text", text: NON_INTERACTIVE_CONFIRM_GUIDANCE },
+      ];
+    }
     this.#result(callId, call, content, failed);
   }
 

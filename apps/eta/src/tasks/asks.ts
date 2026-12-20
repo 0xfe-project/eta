@@ -27,6 +27,7 @@ import type { TaskBoard } from "./board";
 import type { TaskRunner } from "./runner";
 import type { TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
+import { ACP_PERMISSION_QUESTION_PREFIX } from "@eta/runtime-acp";
 import { GROUP_WAKE_BUDGET, groupWakesSpent, linkedGroup } from "./group-wake";
 import { executorOf } from "./store";
 
@@ -292,6 +293,9 @@ export class TaskAsks {
   #makerOf(
     interaction: InteractionView,
   ): { task: TaskRecord; makerId: string } | undefined {
+    // ACP permission requests require explicit user confirmation and are never delegated to a maker agent.
+    if (interaction.questionId.startsWith(ACP_PERMISSION_QUESTION_PREFIX))
+      return undefined;
     if (!this.#deps.enabled()) return undefined;
     const run = this.#deps.runs.bySession(interaction.sessionId);
     // A mentioned agent's own questions go to the user, or two agents could ask each other for ever.

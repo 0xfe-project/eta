@@ -160,6 +160,7 @@ export type {
   RuntimeListing,
   RuntimeResidency,
   SessionRuntime,
+  SessionRuntimeAsk,
   SessionRuntimeInput,
   SessionRuntimes,
 } from "./runtimes";

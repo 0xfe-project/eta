@@ -12,6 +12,8 @@ import type {
   AcpTestResult,
   AgentRuntimeInfo,
   AgentView,
+  InboxResponse,
+  InteractionView,
   MachineView,
   ToolActivity,
 } from "@eta/client-contracts";
@@ -23,6 +25,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { DaemonLink, DaemonNode } from "@eta/daemon";
+import {
+  ACP_PERMISSION_QUESTION_PREFIX,
+  PERMISSION_ALLOW_ONCE,
+  PERMISSION_DENY,
+} from "@eta/runtime-acp";
 import { fakeAgent } from "@eta/runtime-acp/testing";
 import { describe, expect, it } from "vitest";
 import { MachineStore } from "../src/machines/store";
@@ -197,6 +204,139 @@ describe("an ACP agent, from the settings page to a reply", () => {
     const next = await w.send(chat, "state");
     const said = await w.settled(chat, next.replies[0]!.id);
     expect(JSON.parse(said.text)).toMatchObject({ prompts: 3 });
+  });
+
+  it("routes session/request_permission to Inbox, transitions reply status, and clears pending cards on stop", async () => {
+    const w = await host();
+    const fake = fakeAgent("fake");
+    await save(w, fake.config);
+    const agent = await w.agent("Ace", { runtime: "acp.fake" });
+    const chat = await alone(w, agent);
+    w.client.subscribe("inbox");
+
+    const inboxRows = (): InteractionView[] =>
+      w.client.section<InteractionView[]>("inbox", "list") ?? [];
+    const answerInbox = async (id: string, response: InboxResponse) =>
+      (await w.client.call("inbox", "answer", { id, response })) as {
+        interaction: InteractionView;
+        answered: boolean;
+      };
+
+    // 1. Allow once via Inbox round-trip.
+    const allowSent = await w.send(chat, "[perm:custom-ids]");
+    const allowReply = allowSent.replies[0]!.id;
+    await until(() => inboxRows().some((row) => row.status === "pending"));
+    const allowPending = inboxRows().find((row) => row.status === "pending")!;
+    expect(allowPending).toMatchObject({
+      agentId: agent.id,
+      conversationId: chat,
+      replyId: allowReply,
+      options: [PERMISSION_ALLOW_ONCE, PERMISSION_DENY],
+      multi: false,
+      status: "pending",
+    });
+    expect(
+      allowPending.questionId.startsWith(ACP_PERMISSION_QUESTION_PREFIX),
+    ).toBe(true);
+    await w.settled(chat, allowReply, ["waiting_for_input"]);
+
+    const allowResult = await answerInbox(allowPending.id, {
+      kind: "selection",
+      selections: [PERMISSION_ALLOW_ONCE],
+    });
+    expect(allowResult.answered).toBe(true);
+    expect(allowResult.interaction.status).toBe("answered");
+
+    const allowDone = await w.settled(chat, allowReply);
+    expect(allowDone.status).toBe("done");
+    expect(allowDone.text).toContain("Allowed:ok:7");
+    expect(
+      fake
+        .log()
+        .filter((entry) => entry.method === "permission")
+        .at(-1),
+    ).toMatchObject({ mode: "custom-ids", outcome: "ok:7" });
+
+    // Late answer to the already-settled Inbox item returns answered: false.
+    expect(
+      (
+        await answerInbox(allowPending.id, {
+          kind: "selection",
+          selections: [PERMISSION_DENY],
+        })
+      ).answered,
+    ).toBe(false);
+
+    // 2. Deny via Inbox sends the bound reject_once optionId.
+    const denySent = await w.send(chat, "[perm:custom-ids]");
+    const denyReply = denySent.replies[0]!.id;
+    await until(() => inboxRows().some((row) => row.status === "pending"));
+    const denyPending = inboxRows().find((row) => row.status === "pending")!;
+    await answerInbox(denyPending.id, {
+      kind: "selection",
+      selections: [PERMISSION_DENY],
+    });
+    const denyDone = await w.settled(chat, denyReply);
+    expect(denyDone.status).toBe("done");
+    expect(denyDone.text).toContain("Blocked:no:4");
+
+    // 3. Stopping the conversation cancels pending ACP permission cards in Inbox.
+    const stopSent = await w.send(chat, "write it");
+    const stopReply = stopSent.replies[0]!.id;
+    await until(() => inboxRows().some((row) => row.status === "pending"));
+    const stopPending = inboxRows().find((row) => row.status === "pending")!;
+    await w.settled(chat, stopReply, ["waiting_for_input"]);
+    await w.client.call("conversations", "stop", { conversationId: chat });
+    const stopped = await w.settled(chat, stopReply);
+    expect(stopped.status).toBe("stopped");
+    await until(
+      () =>
+        inboxRows().find((row) => row.id === stopPending.id)?.status ===
+        "canceled",
+    );
+    expect(inboxRows().filter((row) => row.status === "pending")).toEqual([]);
+  });
+
+  it("keeps reply waiting_for_input across concurrent permission requests until all are resolved", async () => {
+    const w = await host();
+    const fake = fakeAgent("fake");
+    await save(w, fake.config);
+    const agent = await w.agent("Ace", { runtime: "acp.fake" });
+    const chat = await alone(w, agent);
+    w.client.subscribe("inbox");
+
+    const inboxRows = (): InteractionView[] =>
+      w.client.section<InteractionView[]>("inbox", "list") ?? [];
+
+    const sent = await w.send(chat, "[perm-concurrent]");
+    const reply = sent.replies[0]!.id;
+    await until(
+      () => inboxRows().filter((row) => row.status === "pending").length === 2,
+    );
+    const pendingTwo = inboxRows().filter((row) => row.status === "pending");
+    const rowA = pendingTwo.find((row) => row.prompt.includes("Step A"))!;
+    const rowB = pendingTwo.find((row) => row.prompt.includes("Step B"))!;
+    await w.settled(chat, reply, ["waiting_for_input"]);
+
+    // Resolve B first: A is still pending so reply must stay waiting_for_input.
+    await w.client.call("inbox", "answer", {
+      id: rowB.id,
+      response: { kind: "selection", selections: [PERMISSION_DENY] },
+    });
+    await until(
+      () =>
+        inboxRows().find((row) => row.id === rowB.id)?.status === "answered",
+    );
+    expect(w.row(chat, reply)?.status).toBe("waiting_for_input");
+
+    // Resolve A: now the turn completes with both bound outcomes.
+    await w.client.call("inbox", "answer", {
+      id: rowA.id,
+      response: { kind: "selection", selections: [PERMISSION_ALLOW_ONCE] },
+    });
+    const done = await w.settled(chat, reply);
+    expect(done.status).toBe("done");
+    expect(done.text).toContain("concurrent:allow-a/deny-b");
   });
 });
 

@@ -3,9 +3,13 @@
  * the fake agent as a real stdio child speaking the protocol through the same SDK.
  *
  * What these pin: a prompt's updates land in the journal as eta turns while they stream; a tool
- * call becomes a call and its result; a permission request is answered yes at once, and nobody
- * is asked; the process starts in the session's directory; a cancel ends the turn; a process that died is replaced and the agent's
- * session picked up again, three ways; and the model the session is on is set on the agent.
+ * call becomes a call and its result; a permission request waits on the session's ask channel
+ * (Inbox) and strictly binds to the request's one-time `optionId` without escalating to
+ * `allow_always`; unusable options, missing ask channels, cancellation, disposal, and process loss
+ * all deny by default and clear pending asks; unforwarded non-interactive confirmation blocks
+ * surface clear guidance without fabricating approvals; the process starts in the session's
+ * directory; a cancel ends the turn; a process that died is replaced and the agent's session picked
+ * up again, three ways; and the model the session is on is set on the agent.
  */
 import type { AcpAgentConfig } from "@eta/client-contracts";
 import type { AgentMessage, KernelTool } from "@eta/core";
@@ -20,7 +24,12 @@ import { kernelOn } from "@eta/core";
 import { listenServed } from "@eta/runtime-kit/testing";
 import { MemorySessionStore, SessionManager } from "@eta/server";
 import { afterEach, describe, expect, it } from "vitest";
-import { createAcpRuntimes } from "../src/index";
+import {
+  ACP_PERMISSION_QUESTION_PREFIX,
+  createAcpRuntimes,
+  PERMISSION_ALLOW_ONCE,
+  PERMISSION_DENY,
+} from "../src/index";
 import { configFile, fakeAgent, until } from "./support";
 
 const textOf = (message: AgentMessage): string =>
@@ -433,14 +442,47 @@ describe("the host's tools", () => {
 });
 
 describe("a permission request", () => {
-  it("is allowed at once, this once, and nobody is asked", async () => {
+  it("routes through the session ask channel (Inbox), waits for user approval, and binds strictly to allow_once", async () => {
     const { manager, agent, asked } = setup();
     const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
-    expect((await run(managed, "write it")).status).toBe("completed");
-    // Not the session's ask channel, so not the Inbox either.
-    expect(asked).toEqual([]);
+
+    const pendingRun = run(managed, "write it");
+    const pendingAsk = await until(
+      () => managed.session.ask!.pendingAsks()[0],
+      "pending permission ask",
+    );
+    expect(
+      pendingAsk.questionId.startsWith(ACP_PERMISSION_QUESTION_PREFIX),
+    ).toBe(true);
+    expect(pendingAsk.question).toContain("Write out.txt");
+    expect(pendingAsk.options).toEqual([
+      PERMISSION_ALLOW_ONCE,
+      PERMISSION_DENY,
+    ]);
+    expect(pendingAsk.multi).toBe(false);
+    // Before the user answers, the agent has NOT received a permission outcome or written anything.
+    expect(agent.log().some((entry) => entry.method === "permission")).toBe(
+      false,
+    );
+
+    expect(
+      managed.session.ask!.answer(pendingAsk.questionId, {
+        kind: "selection",
+        selections: [PERMISSION_ALLOW_ONCE],
+      }),
+    ).toBe(true);
+    // Duplicate / late reply to the already-settled ask does nothing.
+    expect(
+      managed.session.ask!.answer(pendingAsk.questionId, {
+        kind: "selection",
+        selections: [PERMISSION_DENY],
+      }),
+    ).toBe(false);
+
+    expect((await pendingRun).status).toBe("completed");
     expect(managed.session.ask!.pendingAsks()).toEqual([]);
-    // The agent's "allow once", not its "always".
+    expect(asked.map((entry) => entry.action)).toEqual(["asked", "answered"]);
+    // Bound strictly to the agent's `allow_once` optionId (`yes`), never `always`.
     expect(
       agent.log().find((entry) => entry.method === "permission"),
     ).toMatchObject({ outcome: "yes" });
@@ -454,6 +496,460 @@ describe("a permission request", () => {
       },
     });
     expect(transcript(managed).at(-1)).toBe("assistant: Written.");
+
+    // A second identical request must ask again with a fresh questionId (one-time approval only).
+    const secondRun = run(managed, "[perm:custom-ids]");
+    const secondAsk = await until(
+      () => managed.session.ask!.pendingAsks()[0],
+      "second permission ask",
+    );
+    expect(secondAsk.questionId).not.toBe(pendingAsk.questionId);
+    expect(
+      managed.session.ask!.answer(secondAsk.questionId, {
+        kind: "selection",
+        selections: [PERMISSION_ALLOW_ONCE],
+      }),
+    ).toBe(true);
+    expect((await secondRun).status).toBe("completed");
+    expect(
+      agent
+        .log()
+        .find(
+          (entry) =>
+            entry.method === "permission" && entry.mode === "custom-ids",
+        ),
+    ).toMatchObject({ outcome: "ok:7" });
+  });
+
+  it("denies using the bound reject_once optionId, and cancels when reject_once is absent or response is invalid", async () => {
+    const { manager, agent } = setup();
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+
+    // 1. Explicit Deny when reject_once (`no:4`) is present.
+    const denyRun = run(managed, "[perm:custom-ids]");
+    const denyAsk = await until(
+      () => managed.session.ask!.pendingAsks()[0],
+      "deny ask",
+    );
+    managed.session.ask!.answer(denyAsk.questionId, {
+      kind: "selection",
+      selections: [PERMISSION_DENY],
+    });
+    expect((await denyRun).status).toBe("completed");
+    expect(
+      agent
+        .log()
+        .filter((entry) => entry.method === "permission")
+        .at(-1),
+    ).toMatchObject({ mode: "custom-ids", outcome: "no:4" });
+    expect(transcript(managed).at(-1)).toBe("assistant: Blocked:no:4");
+
+    // 2. Explicit Deny when reject_once is absent (only allow_once, allow_always, reject_always):
+    // must return cancelled, never fabricate an optionId or choose reject_always.
+    const noRejectRun = run(managed, "[perm:no-reject]");
+    const noRejectAsk = await until(
+      () => managed.session.ask!.pendingAsks()[0],
+      "no-reject ask",
+    );
+    managed.session.ask!.answer(noRejectAsk.questionId, {
+      kind: "selection",
+      selections: [PERMISSION_DENY],
+    });
+    expect((await noRejectRun).status).toBe("completed");
+    expect(
+      agent
+        .log()
+        .filter((entry) => entry.method === "permission")
+        .at(-1),
+    ).toMatchObject({ mode: "no-reject", outcome: "cancelled" });
+
+    // 3. Freeform / raw optionId / multi-select / dismissal (`none`) NEVER grant permission.
+    for (const badResponse of [
+      { kind: "freeform" as const, text: "Allow once" },
+      { kind: "selection" as const, selections: ["ok:7"] },
+      { kind: "selection" as const, selections: ["allow_once"] },
+      {
+        kind: "selection" as const,
+        selections: [PERMISSION_ALLOW_ONCE, PERMISSION_DENY],
+      },
+      { kind: "none" as const },
+    ]) {
+      const badRun = run(managed, "[perm:custom-ids]");
+      const badAsk = await until(
+        () => managed.session.ask!.pendingAsks()[0],
+        "bad-response ask",
+      );
+      managed.session.ask!.answer(badAsk.questionId, badResponse);
+      expect((await badRun).status).toBe("completed");
+      expect(
+        agent
+          .log()
+          .filter((entry) => entry.method === "permission")
+          .at(-1),
+      ).toMatchObject({ mode: "custom-ids", outcome: "cancelled" });
+    }
+  });
+
+  it("refuses to escalate to allow_always when allow_once is missing, and cancels unusable option lists", async () => {
+    const { manager, agent, asked, warnings } = setup();
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+
+    for (const mode of [
+      "always-only",
+      "always-and-reject",
+      "reject-only",
+      "empty",
+      "duplicate",
+    ]) {
+      const result = await run(managed, `[perm:${mode}]`);
+      expect(result.status).toBe("completed");
+      expect(
+        agent
+          .log()
+          .filter((entry) => entry.method === "permission")
+          .at(-1),
+      ).toMatchObject({ mode, outcome: "cancelled" });
+    }
+    // No unactionable Inbox cards were ever opened.
+    expect(asked).toEqual([]);
+    expect(managed.session.ask!.pendingAsks()).toEqual([]);
+    expect(warnings.join("\n")).toContain(
+      "refusing to escalate to allow_always",
+    );
+    expect(warnings.join("\n")).toContain("no permission options");
+    expect(warnings.join("\n")).toContain(
+      'duplicate permission optionId "dup"',
+    );
+    // The tool result fallback carries the refusal reason to the user transcript.
+    const toolResults = managed.session.journaling
+      .transcript()
+      .filter((message) => message.role === "toolResult");
+    expect(textOf(toolResults[0]!)).toContain(
+      "refusing to escalate to allow_always",
+    );
+  });
+
+  it("defaults to cancelled with a clear reason when no approval channel is available", async () => {
+    const agent = fakeAgent("no-ask");
+    const warnings: string[] = [];
+    const baseRuntimes = createAcpRuntimes({
+      configPath: configFile([agent.config]),
+      warn: (message) => warnings.push(message),
+    });
+    const runtimesWithoutAsk = {
+      open: (input: Parameters<typeof baseRuntimes.open>[0]) =>
+        baseRuntimes.open({ ...input, ask: () => undefined }),
+    };
+    const manager = new SessionManager({
+      store: new MemorySessionStore(),
+      modelsFor: () => {
+        throw new Error("an eta model was asked for");
+      },
+      runtimes: runtimesWithoutAsk,
+    });
+    managers.push(manager);
+
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.no-ask" });
+    expect((await run(managed, "[perm:custom-ids]")).status).toBe("completed");
+    expect(
+      agent.log().find((entry) => entry.method === "permission"),
+    ).toMatchObject({ mode: "custom-ids", outcome: "cancelled" });
+    expect(warnings.join("\n")).toContain("no approval channel is available");
+    const toolResult = managed.session.journaling
+      .transcript()
+      .find((message) => message.role === "toolResult");
+    expect(textOf(toolResult!)).toContain("no approval channel is available");
+  });
+
+  it("cancels pending permission asks on turn abort", async () => {
+    const { manager, agent, asked } = setup();
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+    const pendingRun = run(managed, "write it");
+    const pendingAsk = await until(
+      () => managed.session.ask!.pendingAsks()[0],
+      "ask before abort",
+    );
+    managed.session.runner.abort();
+    expect((await pendingRun).status).toBe("aborted");
+    expect(managed.session.ask!.pendingAsks()).toEqual([]);
+    expect(asked.map((entry) => entry.action)).toEqual(["asked", "canceled"]);
+    expect(
+      managed.session.ask!.answer(pendingAsk.questionId, {
+        kind: "selection",
+        selections: [PERMISSION_ALLOW_ONCE],
+      }),
+    ).toBe(false);
+    await until(() =>
+      agent.log().some((entry) => entry.method === "session/cancel"),
+    );
+  });
+
+  it("cancels pending permission asks on session close (dispose)", async () => {
+    const { manager, asked } = setup();
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+    const pendingRun = run(managed, "write it");
+    const pendingAsk = await until(
+      () => managed.session.ask!.pendingAsks()[0],
+      "ask before dispose",
+    );
+    await manager.close(managed.meta.id);
+    await pendingRun.catch(() => undefined);
+    expect(managed.session.ask!.pendingAsks()).toEqual([]);
+    expect(asked.map((entry) => entry.action)).toEqual(["asked", "canceled"]);
+    expect(
+      managed.session.ask!.answer(pendingAsk.questionId, {
+        kind: "selection",
+        selections: [PERMISSION_ALLOW_ONCE],
+      }),
+    ).toBe(false);
+  });
+
+  it("clears pending permission asks on process crash and prevents late replies from affecting a resumed process", async () => {
+    const { manager, agent, asked } = setup();
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+    const crashedRun = run(managed, "[perm-crash]");
+    const oldAsk = await until(
+      () => managed.session.ask!.pendingAsks()[0],
+      "ask before crash",
+    );
+    writeFileSync(join(agent.dir, "crash-perm.go"), "");
+    const failed = await crashedRun;
+    expect(failed.status).toBe("failed");
+    expect(managed.session.ask!.pendingAsks()).toEqual([]);
+    expect(asked.map((entry) => entry.action)).toEqual(["asked", "canceled"]);
+    // Late reply to the dead process's ask fails cleanly.
+    expect(
+      managed.session.ask!.answer(oldAsk.questionId, {
+        kind: "selection",
+        selections: [PERMISSION_ALLOW_ONCE],
+      }),
+    ).toBe(false);
+
+    // Next run resumes in a new process and still requires fresh explicit approval.
+    const nextRun = run(managed, "[perm:custom-ids]");
+    const freshAsk = await until(
+      () => managed.session.ask!.pendingAsks()[0],
+      "fresh ask after crash",
+    );
+    expect(freshAsk.questionId).not.toBe(oldAsk.questionId);
+    managed.session.ask!.answer(freshAsk.questionId, {
+      kind: "selection",
+      selections: [PERMISSION_ALLOW_ONCE],
+    });
+    expect((await nextRun).status).toBe("completed");
+    expect(
+      agent.log().find((entry) => entry.method === "permission"),
+    ).toMatchObject({ mode: "custom-ids", outcome: "ok:7" });
+  });
+
+  it("isolates concurrent permission requests sharing toolCallId, out-of-order replies, and per-request cancel", async () => {
+    const { manager, agent } = setup();
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+
+    // 1. Two concurrent requests reusing toolCallId `t-shared`; answer B (Deny) then A (Allow once).
+    const concurrentRun = run(managed, "[perm-concurrent]");
+    const pendingTwo = await until(() => {
+      const list = managed.session.ask!.pendingAsks();
+      return list.length === 2 ? list : undefined;
+    }, "two concurrent permission asks");
+    const askA = pendingTwo.find((ask) => ask.question.includes("Step A"))!;
+    const askB = pendingTwo.find((ask) => ask.question.includes("Step B"))!;
+    expect(askA.questionId).not.toBe(askB.questionId);
+
+    // Answer B first with Deny -> A stays pending.
+    expect(
+      managed.session.ask!.answer(askB.questionId, {
+        kind: "selection",
+        selections: [PERMISSION_DENY],
+      }),
+    ).toBe(true);
+    // Double-answering B does nothing and does not affect A.
+    expect(
+      managed.session.ask!.answer(askB.questionId, {
+        kind: "selection",
+        selections: [PERMISSION_ALLOW_ONCE],
+      }),
+    ).toBe(false);
+    expect(managed.session.ask!.pendingAsks().map((a) => a.questionId)).toEqual(
+      [askA.questionId],
+    );
+
+    // Answer A with Allow once.
+    expect(
+      managed.session.ask!.answer(askA.questionId, {
+        kind: "selection",
+        selections: [PERMISSION_ALLOW_ONCE],
+      }),
+    ).toBe(true);
+    expect((await concurrentRun).status).toBe("completed");
+    expect(
+      agent.log().find((entry) => entry.method === "permission-concurrent"),
+    ).toMatchObject({ a: "allow-a", b: "deny-b" });
+
+    // 2. Per-request cancellation (`$/cancel_request`): cancels B's pending ask while A stays answerable.
+    const partialRun = run(managed, "[perm-concurrent-cancel]");
+    const partialPending = await until(() => {
+      const list = managed.session.ask!.pendingAsks();
+      return list.length === 2 ? list : undefined;
+    }, "two concurrent asks before partial cancel");
+    const keepA = partialPending.find((ask) =>
+      ask.question.includes("Keep A"),
+    )!;
+    const cancelB = partialPending.find((ask) =>
+      ask.question.includes("Cancel B"),
+    )!;
+
+    writeFileSync(join(agent.dir, "cancel-b.go"), "");
+    await until(
+      () =>
+        managed.session
+          .ask!.pendingAsks()
+          .every((ask) => ask.questionId !== cancelB.questionId),
+      "B ask cancelled by $/cancel_request",
+    );
+    expect(managed.session.ask!.pendingAsks().map((a) => a.questionId)).toEqual(
+      [keepA.questionId],
+    );
+    expect(
+      managed.session.ask!.answer(keepA.questionId, {
+        kind: "selection",
+        selections: [PERMISSION_ALLOW_ONCE],
+      }),
+    ).toBe(true);
+    expect((await partialRun).status).toBe("completed");
+    expect(
+      agent
+        .log()
+        .find((entry) => entry.method === "permission-concurrent-cancel"),
+    ).toMatchObject({ a: "allow-a", b: "cancelled" });
+  });
+
+  it("surfaces clear guidance for unforwarded non-interactive confirm blocks without fabricating approval or retrying", async () => {
+    const { manager, agent, asked } = setup();
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+
+    expect((await run(managed, "[non-interactive-confirm]")).status).toBe(
+      "completed",
+    );
+    // Zero Inbox cards fabricated, zero retries (only 1 invocation logged).
+    expect(asked).toEqual([]);
+    expect(managed.session.ask!.pendingAsks()).toEqual([]);
+    expect(
+      agent.log().filter((entry) => entry.method === "non-interactive-confirm"),
+    ).toHaveLength(1);
+
+    const blockedResult = managed.session.journaling
+      .transcript()
+      .find(
+        (message) =>
+          message.role === "toolResult" &&
+          message.toolCallId === "t-omp-confirm",
+      );
+    expect(blockedResult).toMatchObject({ isError: true });
+    const blockedText = textOf(blockedResult!);
+    expect(blockedText).toContain("no interactive UI is available");
+    expect(blockedText).toContain("did not send an ACP permission request");
+    expect(blockedText).toContain("Eta did not approve, retry, or bypass it");
+    expect(blockedText).toContain("interactive terminal session");
+
+    // Ordinary tool errors must NOT be misclassified as non-interactive confirmation blocks.
+    expect((await run(managed, "[ordinary-tool-error]")).status).toBe(
+      "completed",
+    );
+    const ordinaryResult = managed.session.journaling
+      .transcript()
+      .find(
+        (message) =>
+          message.role === "toolResult" && message.toolCallId === "t-enoent",
+      );
+    expect(ordinaryResult).toMatchObject({ isError: true });
+    expect(textOf(ordinaryResult!)).toBe(
+      "ENOENT: no such file or directory, open 'missing.txt'",
+    );
+  });
+
+  it("keeps ACP permission confirmation isolated from host tool approval middleware", async () => {
+    const hostNote = {
+      name: "note",
+      description: "write a note on the board",
+      parameters: {
+        type: "object",
+        properties: { text: { type: "string" } },
+      },
+      execute: (args: { text: string }) => ({
+        content: [{ type: "text", text: `noted: ${args.text}` }],
+      }),
+    } as unknown as KernelTool;
+    const { manager } = setup(
+      {},
+      {
+        sessionTools: () => [hostNote],
+        toolMiddleware: ({ session }) => [
+          {
+            name: "approvals",
+            async before(name, args, call) {
+              if (name !== "note") return { ok: true, args };
+              const answer = await session.ask!.ask(
+                {
+                  questionId: `approval:${call.toolCallId}`,
+                  question: `Approve running ${name}?`,
+                  options: ["allow", "deny"],
+                },
+                {
+                  ...(call.signal === undefined ? {} : { signal: call.signal }),
+                },
+              );
+              const approved =
+                answer.kind === "selection" &&
+                answer.selections.includes("allow");
+              return approved
+                ? { ok: true, args }
+                : {
+                    ok: false,
+                    blockReason: `The user did not approve ${name}.`,
+                  };
+            },
+          },
+        ],
+      },
+    );
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+
+    // Approving an ACP permission request does NOT bypass host tool approval middleware.
+    const acpRun = run(managed, "[perm:custom-ids]");
+    const acpAsk = await until(
+      () => managed.session.ask!.pendingAsks()[0],
+      "acp permission ask",
+    );
+    expect(acpAsk.questionId.startsWith(ACP_PERMISSION_QUESTION_PREFIX)).toBe(
+      true,
+    );
+    managed.session.ask!.answer(acpAsk.questionId, {
+      kind: "selection",
+      selections: [PERMISSION_ALLOW_ONCE],
+    });
+    expect((await acpRun).status).toBe("completed");
+
+    // Subsequent host MCP tool call still triggers host approval middleware independently.
+    const boardRun = run(managed, "put it on the board");
+    const hostAsk = await until(
+      () => managed.session.ask!.pendingAsks()[0],
+      "host approval ask",
+    );
+    expect(hostAsk.questionId.startsWith("approval:")).toBe(true);
+    managed.session.ask!.answer(hostAsk.questionId, {
+      kind: "selection",
+      selections: ["deny"],
+    });
+    expect((await boardRun).status).toBe("completed");
+    const boardResult = managed.session.journaling
+      .transcript()
+      .find(
+        (message) =>
+          message.role === "toolResult" && message.toolCallId === "t-note",
+      );
+    expect(boardResult).toMatchObject({ isError: true });
+    expect(textOf(boardResult!)).toContain("did not approve note");
   });
 });
 

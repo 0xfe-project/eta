@@ -563,11 +563,20 @@ export class Engine {
   readonly askObserve = (meta: SessionMeta): AskObserver | undefined => {
     const { agentId, conversationId } = meta;
     if (agentId === undefined || conversationId === undefined) return undefined;
-    return (action) => {
+    const pendingQuestions = new Set<string>();
+    return (action, payload) => {
       const running = this.#running.get(keyOf(conversationId, agentId));
-      if (running === undefined) return;
+      if (running === undefined) {
+        pendingQuestions.clear();
+        return;
+      }
+      if (action === "asked") {
+        pendingQuestions.add(payload.questionId);
+      } else {
+        pendingQuestions.delete(payload.questionId);
+      }
       const row =
-        action === "asked"
+        pendingQuestions.size > 0
           ? this.#timeline.transition(
               running.replyId,
               ["working"],

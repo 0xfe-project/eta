@@ -11,6 +11,7 @@
 import type {
   InitializeRequest,
   InitializeResponse,
+  JsonRpcId,
   RequestPermissionRequest,
   RequestPermissionResponse,
   SessionNotification,
@@ -32,13 +33,21 @@ export interface AcpLaunch {
   cwd: string;
 }
 
+export interface AcpPermissionContext {
+  readonly signal: AbortSignal;
+  readonly requestId: JsonRpcId;
+}
+
 export interface AcpHandlers {
   /** A `session/update` from the agent. */
   update: (notification: SessionNotification) => void;
   /** A `session/request_permission`; what is answered goes back to the agent. */
   permission: (
     request: RequestPermissionRequest,
+    context: AcpPermissionContext,
   ) => Promise<RequestPermissionResponse>;
+  /** The agent process exited or its connection closed. */
+  onLost?: () => void;
 }
 
 export interface AcpProcessOptions {
@@ -80,16 +89,27 @@ export class AcpProcess {
     connection: acp.ClientConnection,
     init: InitializeResponse,
     stderr: string[],
+    onLost?: () => void,
   ) {
     this.#child = child;
     this.#connection = connection;
     this.init = init;
     this.#stderr = stderr;
     const gone = (): void => {
+      if (this.#gone) return;
       this.#gone = true;
+      onLost?.();
     };
-    child.once("exit", gone);
-    void connection.closed.then(gone, gone);
+    if (
+      child.exitCode !== null ||
+      child.signalCode !== null ||
+      connection.signal.aborted
+    ) {
+      gone();
+    } else {
+      child.once("exit", gone);
+      void connection.closed.then(gone, gone);
+    }
   }
 
   /** Start the agent and shake hands. Throws `AcpStartError` when that does not work. */
@@ -152,7 +172,8 @@ export class AcpProcess {
       })
       .onRequest(
         methods.client.session.requestPermission,
-        async ({ params }) => await handlers.permission(params),
+        async ({ params, signal, requestId }) =>
+          await handlers.permission(params, { signal, requestId }),
       )
       .connect(
         acp.ndJsonStream(
@@ -193,7 +214,7 @@ export class AcpProcess {
           `${launch.command} speaks ACP protocol version ${init.protocolVersion}; eta speaks ${acp.PROTOCOL_VERSION}`,
           "error",
         );
-      return new AcpProcess(child, connection, init, stderr);
+      return new AcpProcess(child, connection, init, stderr, handlers.onLost);
     } catch (error) {
       await killTree(child);
       connection.close();

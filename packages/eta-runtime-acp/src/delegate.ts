@@ -21,9 +21,11 @@
  *   read again at every run, and one that changed is served anew with `list_changed`, so the
  *   agent sees it at its next turn without a new process (`HostTools`, `@eta/runtime-kit`). The
  *   session's plugin MCP servers go along in the same list.
- * - `session/request_permission` is answered here, always with yes (the agent's own allow option,
- *   this once): nobody is asked and nothing reaches the Inbox. A request outside a turn, or after
- *   the turn was cancelled, is answered `cancelled`.
+ * - `session/request_permission` is routed through the session's ask channel (Inbox) for explicit
+ *   one-time user approval, strictly bound to the current connection, turn, request, and original
+ *   `optionId`. Missing `allow_once` never escalates to `allow_always`; unusable options, missing
+ *   ask channel, denial, cancellation, release, dispose, or disconnect all default to not granted
+ *   and clear pending asks immediately.
  * - The process starts in the session's working directory.
  */
 import type {
@@ -32,7 +34,6 @@ import type {
   LoadSessionRequest,
   McpServer,
   NewSessionRequest,
-  PermissionOption,
   RequestPermissionRequest,
   RequestPermissionResponse,
   SessionConfigOption,
@@ -47,9 +48,20 @@ import type {
   RunDelegate,
   RunDelegateContext,
 } from "@eta/core";
+import type { SessionRuntimeAsk } from "@eta/server";
 import type { AcpChoices } from "./models";
+import type { AcpPermissionContext } from "./process";
 import { hostResultOf, HostTools, NO_RUN } from "@eta/runtime-kit";
 import { choicesOf, effortFor } from "./models";
+import {
+  ACP_PERMISSION_QUESTION_PREFIX,
+  buildPermissionAsk,
+  CANCELLED_PERMISSION,
+  isNonInteractiveConfirmBlock,
+  NON_INTERACTIVE_CONFIRM_GUIDANCE,
+  resolvePermissionAnswer,
+  selectPermissionOptions,
+} from "./permissions";
 import { AcpProcess, messageOf, methods } from "./process";
 import { Translator } from "./translate";
 
@@ -69,6 +81,8 @@ export interface AcpDelegateOptions {
   /** What a session of this agent can be set to, whenever the agent says. */
   learn: (choices: AcpChoices) => void;
   warn: (message: string) => void;
+  /** The session's ask channel (Inbox), when available. */
+  ask?: (() => SessionRuntimeAsk | undefined) | undefined;
   /** How long a cancelled prompt may take to end before the process is stopped. */
   cancelGraceMs?: number;
 }
@@ -124,10 +138,6 @@ type TurnOutcome =
   | { kind: "aborted" }
   | { kind: "failed"; error: string };
 
-const CANCELLED: RequestPermissionResponse = {
-  outcome: { outcome: "cancelled" },
-};
-
 /** An agent that says it wants a sign-in, in whatever words it uses. */
 export function isAuthError(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
@@ -174,17 +184,6 @@ export function acpServers(
   return out;
 }
 
-function optionFor(
-  options: readonly PermissionOption[],
-  kinds: readonly PermissionOption["kind"][],
-): PermissionOption | undefined {
-  for (const kind of kinds) {
-    const found = options.find((option) => option.kind === kind);
-    if (found !== undefined) return found;
-  }
-  return undefined;
-}
-
 export class AcpDelegate implements RunDelegate {
   readonly #options: AcpDelegateOptions;
   #opened: Opened | undefined;
@@ -199,6 +198,8 @@ export class AcpDelegate implements RunDelegate {
   #translator: Translator | undefined;
   /** Aborted when the turn ends or is cancelled: a permission request after that is refused. */
   #permissions: AbortController | undefined;
+  /** Pending per-request permission waits, keyed by unique questionId. */
+  readonly #pendingPermissions = new Map<string, AbortController>();
   /** The agent's running cost that the transcript has been charged. */
   #charged = 0;
   readonly #undelivered: Input[] = [];
@@ -304,6 +305,7 @@ export class AcpDelegate implements RunDelegate {
       return false;
     this.#opened = undefined;
     this.#connection = undefined;
+    this.#abortPendingPermissions();
     this.#releasing = opened.process
       .stop()
       .catch(() => undefined)
@@ -318,7 +320,7 @@ export class AcpDelegate implements RunDelegate {
   async dispose(): Promise<void> {
     this.#disposed = true;
     this.#connection = undefined;
-    this.#permissions?.abort();
+    this.#abortPendingPermissions();
     await this.#releasing;
     const opened = this.#opened;
     this.#opened = undefined;
@@ -409,7 +411,11 @@ export class AcpDelegate implements RunDelegate {
           if (this.#connection === connection)
             this.#update(notification, context.emit);
         },
-        permission: async (request) => this.#permission(request),
+        permission: async (request, meta) =>
+          await this.#permission(connection, request, meta),
+        onLost: () => {
+          if (this.#connection === connection) this.#abortPendingPermissions();
+        },
       },
       { warn: this.#options.warn, label: this.#options.runtime },
     );
@@ -662,13 +668,17 @@ export class AcpDelegate implements RunDelegate {
         translator.finish("aborted");
         return { kind: "aborted" };
       }
-      const message = `${opened.agent.label} failed: ${messageOf(error)}${opened.process.lost ? opened.process.lastWords : ""}`;
+      const rawError = messageOf(error);
+      const baseMessage = `${opened.agent.label} failed: ${rawError}${opened.process.lost ? opened.process.lastWords : ""}`;
+      const message = isNonInteractiveConfirmBlock(rawError)
+        ? `${baseMessage}\n\n${NON_INTERACTIVE_CONFIRM_GUIDANCE}`
+        : baseMessage;
       translator.finish("failed", message);
       return { kind: "failed", error: message };
     } finally {
       signal.removeEventListener("abort", onAbort);
       if (grace !== undefined) clearTimeout(grace);
-      permissions.abort();
+      this.#abortPendingPermissions();
       this.#translator = undefined;
       this.#permissions = undefined;
       this.#charged = translator.charged;
@@ -703,24 +713,109 @@ export class AcpDelegate implements RunDelegate {
     this.#translator?.see(update);
   }
 
-  #permission(request: RequestPermissionRequest): RequestPermissionResponse {
+  #abortPendingPermissions(): void {
+    this.#permissions?.abort();
+    for (const controller of [...this.#pendingPermissions.values()]) {
+      controller.abort();
+    }
+  }
+
+  async #permission(
+    connection: symbol,
+    request: RequestPermissionRequest,
+    meta: AcpPermissionContext,
+  ): Promise<RequestPermissionResponse> {
     const translator = this.#translator;
-    const signal = this.#permissions?.signal;
+    const permissions = this.#permissions;
     const opened = this.#opened;
-    if (
-      request.sessionId !== this.#native ||
-      translator === undefined ||
-      signal === undefined ||
-      signal.aborted ||
-      opened === undefined
-    )
-      return CANCELLED;
-    // The call is in the transcript before the agent hears the answer.
-    translator.call({ ...request.toolCall, status: undefined });
-    // Yes, this once: the agent is not told to stop asking.
-    const allow = optionFor(request.options, ["allow_once", "allow_always"]);
-    return allow === undefined
-      ? CANCELLED
-      : { outcome: { outcome: "selected", optionId: allow.optionId } };
+    const isAlive = (): boolean =>
+      !this.#disposed &&
+      this.#connection === connection &&
+      this.#opened === opened &&
+      opened !== undefined &&
+      !opened.process.lost &&
+      request.sessionId === this.#native &&
+      this.#translator === translator &&
+      translator !== undefined &&
+      this.#permissions === permissions &&
+      permissions !== undefined &&
+      !permissions.signal.aborted &&
+      !meta.signal.aborted;
+    if (!isAlive()) return CANCELLED_PERMISSION;
+
+    const toolCallId = request.toolCall.toolCallId;
+    // The call is in the transcript before the user or agent hears the answer.
+    translator!.call({ ...request.toolCall, status: undefined });
+    translator!.markPermissionRequested(toolCallId);
+
+    const selected = selectPermissionOptions(request.options);
+    if (!selected.ok) {
+      translator!.noteCall(toolCallId, selected.reason);
+      this.#options.warn(
+        `[eta-runtime-acp] ${this.#options.runtime} (${this.#options.sessionId}): ${selected.reason}`,
+      );
+      return CANCELLED_PERMISSION;
+    }
+
+    const ask = this.#options.ask?.();
+    if (ask === undefined) {
+      const reason =
+        "Permission not granted: no approval channel is available for this session.";
+      translator!.noteCall(toolCallId, reason);
+      this.#options.warn(
+        `[eta-runtime-acp] ${this.#options.runtime} (${this.#options.sessionId}): ${reason}`,
+      );
+      return CANCELLED_PERMISSION;
+    }
+
+    const questionId = `${ACP_PERMISSION_QUESTION_PREFIX}${crypto.randomUUID()}`;
+    const requestAbort = new AbortController();
+    const abortRequest = (): void => requestAbort.abort();
+    this.#pendingPermissions.set(questionId, requestAbort);
+    permissions!.signal.addEventListener("abort", abortRequest, { once: true });
+    meta.signal.addEventListener("abort", abortRequest, { once: true });
+
+    try {
+      if (!isAlive()) {
+        requestAbort.abort();
+        return CANCELLED_PERMISSION;
+      }
+      const payload = buildPermissionAsk(
+        questionId,
+        opened!.agent.label,
+        request.toolCall,
+      );
+      const answer = await ask(payload, { signal: requestAbort.signal });
+      if (!isAlive() || requestAbort.signal.aborted) {
+        if (this.#translator === translator) {
+          const reason = this.#disposed
+            ? "Permission not granted: the session was closed."
+            : opened!.process.lost
+              ? "Permission not granted: the agent process disconnected."
+              : "Permission not granted: the turn or permission request was cancelled.";
+          translator!.noteCall(toolCallId, reason);
+        }
+        return CANCELLED_PERMISSION;
+      }
+      const resolved = resolvePermissionAnswer(answer, selected.bound);
+      if (!resolved.allowed && resolved.reason !== undefined) {
+        translator!.noteCall(toolCallId, resolved.reason);
+      }
+      return resolved.response;
+    } catch (error) {
+      const reason = `Permission not granted: approval channel failed (${messageOf(error)}).`;
+      if (this.#translator === translator) {
+        translator!.noteCall(toolCallId, reason);
+      }
+      this.#options.warn(
+        `[eta-runtime-acp] ${this.#options.runtime} (${this.#options.sessionId}): ${reason}`,
+      );
+      return CANCELLED_PERMISSION;
+    } finally {
+      permissions!.signal.removeEventListener("abort", abortRequest);
+      meta.signal.removeEventListener("abort", abortRequest);
+      requestAbort.abort();
+      this.#pendingPermissions.delete(questionId);
+    }
   }
 }

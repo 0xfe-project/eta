@@ -27,6 +27,11 @@ export {
   checkAcpAgent,
   defaultAcpConfigPath,
 } from "./config";
+export {
+  ACP_PERMISSION_QUESTION_PREFIX,
+  PERMISSION_ALLOW_ONCE,
+  PERMISSION_DENY,
+} from "./permissions";
 
 export interface AcpRuntimes extends SessionRuntimes {
   readonly catalog: AcpCatalog;
@@ -79,6 +84,7 @@ export function createAcpRuntimes(
         hostTools: input.hostTools,
         learn: (choices) => catalog.learn(id, choices),
         warn,
+        ask: input.ask,
       });
       return {
         models: acpModels(input.runtime, () => catalog.models(id)),

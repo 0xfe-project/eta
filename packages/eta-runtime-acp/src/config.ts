@@ -69,8 +69,8 @@ export function checkAcpAgent(raw: unknown): AcpAgentConfig {
     }
   }
   // Anything else is left behind, whatever it holds: `cwd` and `autoAllow` from older files (the
-  // process starts in the session's directory, and every permission request is answered yes)
-  // are read past, and the next write no longer has them.
+  // process starts in the session's directory, and permission requests go through the session's
+  // Inbox approval channel) are read past, and the next write no longer has them.
   return {
     id,
     label,

@@ -12,6 +12,7 @@
 import type {
   AgentRuntimeAccount,
   AgentRuntimeInfo,
+  InboxResponse,
   RuntimeCompaction,
   SessionMcpServer,
 } from "@eta/client-contracts";
@@ -22,8 +23,15 @@ import type {
   RuntimeBackgroundTask,
   RuntimeTaskStop,
 } from "@eta/core";
+import type { AskPayload } from "@eta/core/session";
 
 export type { RuntimeCompaction };
+
+/** Ask the user through the session's own ask channel (Inbox), bounded by an optional signal. */
+export type SessionRuntimeAsk = (
+  payload: AskPayload,
+  options?: { signal?: AbortSignal; timeoutMs?: number },
+) => Promise<InboxResponse>;
 
 export interface SessionRuntimeInput {
   /** The eta session whose runs this takes. */
@@ -69,6 +77,11 @@ export interface SessionRuntimeInput {
   backgroundChanged?:
     | ((tasks: readonly RuntimeBackgroundTask[]) => void)
     | undefined;
+  /**
+   * Ask the user through the session's ask channel (Inbox). Returns `undefined` when the session
+   * has no ask channel available.
+   */
+  ask?: (() => SessionRuntimeAsk | undefined) | undefined;
 }
 
 /** What a session on an external runtime gets from the host beyond its tools. */

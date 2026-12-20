@@ -23,6 +23,7 @@ import type { RuntimeIdlePolicy } from "./runtime-idle";
 import type {
   RuntimeExtras,
   SessionRuntime,
+  SessionRuntimeAsk,
   SessionRuntimes,
 } from "./runtimes";
 import type { Settings } from "./settings";
@@ -860,6 +861,8 @@ export class SessionManager {
     let keptIds = "";
     /** Tells the session's bus, once the session exists. */
     let told: ((tasks: readonly RuntimeBackgroundTask[]) => void) | undefined;
+    /** The session's ask channel, once assembled (`openSession`). */
+    let sessionAsk: SessionRuntimeAsk | undefined;
     const runtime = this.runtimes?.open({
       sessionId: meta.id,
       runtime: runtimeId,
@@ -923,6 +926,7 @@ export class SessionManager {
           background: tasks.length === 0 ? undefined : tasks.map(keptTask),
         });
       },
+      ask: () => sessionAsk,
     });
     if (runtime === undefined)
       throw new Error(`runtime_unavailable: ${runtimeId} does not run here`);
@@ -999,6 +1003,11 @@ export class SessionManager {
         ask,
         kernel: { warn: this.warn },
       });
+      sessionAsk =
+        session.ask === undefined
+          ? undefined
+          : async (payload, options) =>
+              await session.ask!.ask(payload, options);
       if (observe !== undefined) {
         recordAnswer = (payload) => {
           void session.journaling.recordAnswer(payload);
