@@ -1584,10 +1584,15 @@ export class ChannelService {
     buttons?: Prompt["buttons"],
     chat?: string | undefined,
   ): Promise<void> {
-    if (!this.#canRespond(reader, session, target, to, chat)) return;
-    await this.#safely(reader, "sending a message", () =>
-      session.send(to, text, buttons, chat),
-    );
+    const send = () =>
+      this.#safely(reader, "sending a message", async () => {
+        if (!this.#canRespond(reader, session, target, to, chat)) return;
+        await session.send(to, text, buttons, chat);
+      });
+    // WeCom correlates acknowledgements by the incoming request id. A prompt
+    // must wait for any earlier prompt or reply using that same id.
+    if (reader.adapter.platform === "wecom") await this.#enqueue(reader, send);
+    else await send();
   }
 
   /**
