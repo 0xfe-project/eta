@@ -64,13 +64,22 @@ test("busy NextModal blocks Android back until dismissible becomes true", async 
   expect(exits).toBe(0);
 });
 
-test("NextBottomSheet steps back via onEscape, blocks when busy, and closes on back", async () => {
+test("NextBottomSheet steps back via onEscape, blocks when busy, handles nested Popover, and closes on back", async () => {
   const app = await openAndroid();
 
   await app.press("id:open-next-sheet");
   await app.waitFor("id:test-next-sheet");
   expect(app.shows("text:sheet-step:2")).toBe(true);
 
+  // Open nested popover -> first back closes popover only
+  await app.press("id:sheet-popover-trigger");
+  await app.waitFor("id:sheet-popover-body");
+  await app.back();
+  await app.waitUntil(() => !app.shows("id:sheet-popover-body"));
+  expect(app.shows("id:test-next-sheet")).toBe(true);
+  expect(app.shows("text:sheet-step:2")).toBe(true);
+
+  // Closed nested popover/select siblings must not break onEscape step-back
   await app.back();
   await app.waitFor("text:sheet-step:1");
   expect(app.shows("id:test-next-sheet")).toBe(true);

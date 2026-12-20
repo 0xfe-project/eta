@@ -11,7 +11,10 @@ test("collapsed Next sidebar stays 56px, shows single-line tooltips, and does no
   });
 
   await app.waitFor("id:next-desktop-sidebar");
-  expect(app.layout("id:next-desktop-sidebar")?.width).toBe(56);
+  await app.press("id:next-sidebar-collapse-btn");
+  await app.waitUntil(
+    () => app.layout("id:next-desktop-sidebar")?.width === 56,
+  );
   expect(app.shows("id:next-sidebar-peek")).toBe(false);
   expect(app.shows("text:Automations")).toBe(false);
 
@@ -46,7 +49,12 @@ test("collapsed More button opens popover with More items, navigates, and closes
     locale: "en-US",
   });
 
+  await app.waitFor("id:next-desktop-sidebar");
+  await app.press("id:next-sidebar-collapse-btn");
   await app.waitFor("id:next-nav-more");
+  await app.waitUntil(
+    () => app.layout("id:next-desktop-sidebar")?.width === 56,
+  );
   expect(app.shows("id:next-nav-more-popover")).toBe(false);
 
   await app.press("id:next-nav-more");

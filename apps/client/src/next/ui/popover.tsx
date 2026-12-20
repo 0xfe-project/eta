@@ -45,7 +45,8 @@ export function NextPopover(props: {
     );
 
   createDismissable({
-    enabled: () => props.open && props.closeOnEscape !== false,
+    active: () => props.open,
+    enabled: () => props.closeOnEscape !== false,
     onDismiss: () => props.onOpenChange(false),
   });
   registerBackHandler({

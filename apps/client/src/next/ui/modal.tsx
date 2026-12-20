@@ -427,6 +427,7 @@ export function NextFullscreenOverlay(props: {
   };
 
   createDismissable({
+    active: () => props.active !== false,
     onDismiss: () => props.onDismiss?.(),
     enabled: () => Boolean(props.dismissible && props.onDismiss),
     overFocused: props.overFocused,

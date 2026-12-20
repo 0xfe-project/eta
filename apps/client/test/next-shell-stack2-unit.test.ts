@@ -88,20 +88,19 @@ test("resolveNextResponsiveLayout auto-collapses inline right rail below 1200px 
   });
 });
 
-test("resolveNextResponsiveLayout auto-collapses both rails below 1080px unless user explicitly expands narrow controls", () => {
+test("resolveNextResponsiveLayout defaults left sidebar expanded below 1080px while auto-collapsing right rail", () => {
   expect(
     resolveNextResponsiveLayout({
       width: 1024,
       desktopSidebarCollapsed: false,
       desktopRightPanelOpen: true,
-      narrowSidebarExpanded: false,
       narrowRightDrawerOpen: false,
     }),
   ).toEqual({
     phone: false,
     narrowRightRail: true,
     narrowLeftSidebar: true,
-    sidebarCollapsed: true,
+    sidebarCollapsed: false,
     rightSidebarInline: false,
     rightSidebarDrawer: false,
     rightSidebarVisible: false,
@@ -112,14 +111,14 @@ test("resolveNextResponsiveLayout auto-collapses both rails below 1080px unless 
       width: 768,
       desktopSidebarCollapsed: true,
       desktopRightPanelOpen: false,
-      narrowSidebarExpanded: true,
+      narrowSidebarExpanded: false,
       narrowRightDrawerOpen: true,
     }),
   ).toEqual({
     phone: false,
     narrowRightRail: true,
     narrowLeftSidebar: true,
-    sidebarCollapsed: false,
+    sidebarCollapsed: true,
     rightSidebarInline: false,
     rightSidebarDrawer: true,
     rightSidebarVisible: true,

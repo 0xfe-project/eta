@@ -139,6 +139,7 @@ export function NextChatPage(props: {
   const el = () => nextElevation(c());
   const narrowRightDrawerOpen = signal(false);
   const rightSheetDetent = signal<SheetDetent>("medium");
+  const dockedTaskLeaving = signal(false);
   const responsive = () =>
     resolveNextResponsiveLayout({
       width: windowSize().width,
@@ -185,7 +186,7 @@ export function NextChatPage(props: {
   };
   registerBackHandler({
     priority: "detail",
-    enabled: () => Boolean(dockedTaskId()),
+    enabled: () => responsive().rightSidebarVisible && Boolean(dockedTaskId()),
     onBack: () => {
       setDockedTaskId("");
       return true;
@@ -275,6 +276,12 @@ export function NextChatPage(props: {
   effect(() => {
     if (dockedTaskId()) {
       rightTab.set("tasks");
+    }
+  });
+
+  effect(() => {
+    if (dockedTaskId() || rightTab() === "files" || rightTab() === "terminal") {
+      rightSheetDetent.set("large");
     }
   });
 
@@ -758,6 +765,10 @@ export function NextChatPage(props: {
       }}
       captain={isCaptainConversation()}
       drawer={Boolean(mode)}
+      sheet={mode === "sheet"}
+      onDockedLeavingChange={
+        mode === "sheet" ? dockedTaskLeaving.set : undefined
+      }
       insets={mode === "drawer" ? drawerInsets : undefined}
       onCloseDrawer={
         mode ? (dismiss ?? (() => narrowRightDrawerOpen.set(false))) : undefined
@@ -1104,15 +1115,15 @@ export function NextChatPage(props: {
               accessibilityLabel={conversation()?.name ?? text("chat")}
               detents={["medium", "large"]}
               detent={
-                dockedTaskId() ||
-                rightTab() === "files" ||
-                rightTab() === "terminal"
+                dockedTaskId() || dockedTaskLeaving()
                   ? "large"
                   : rightSheetDetent()
               }
               onDetentChange={(next) => rightSheetDetent.set(next)}
               footer={
-                !dockedTaskId() && rightTab() === "tasks" ? (
+                !dockedTaskId() &&
+                !dockedTaskLeaving() &&
+                rightTab() === "tasks" ? (
                   <View
                     style={{
                       paddingHorizontal: space[16],
@@ -1193,15 +1204,23 @@ export function NextChatPage(props: {
                   </View>
                 ) : undefined
               }
-              onEscape={() => {
-                if (dockedTaskId()) {
-                  setDockedTaskId("");
-                  return true;
-                }
-                return false;
-              }}
+              onEscape={
+                dockedTaskId()
+                  ? () => {
+                      setDockedTaskId("");
+                      return true;
+                    }
+                  : undefined
+              }
               onClose={() => {
-                rightSheetDetent.set("medium");
+                dockedTaskLeaving.set(false);
+                rightSheetDetent.set(
+                  dockedTaskId() ||
+                    rightTab() === "files" ||
+                    rightTab() === "terminal"
+                    ? "large"
+                    : "medium",
+                );
                 narrowRightDrawerOpen.set(false);
               }}
             >

@@ -33,7 +33,7 @@ export function Popover(props: {
       placed() ?? props.placement ?? "bottom",
     );
   createDismissable({
-    enabled: () => props.open,
+    active: () => props.open,
     onDismiss: () => props.onOpenChange(false),
   });
   registerBackHandler({

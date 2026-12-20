@@ -150,7 +150,7 @@ export function MenuFrame(props: {
   };
   const close = () => change(false);
   createDismissable({
-    enabled: () => engine() !== "menu" && opened(),
+    active: () => engine() !== "menu" && opened(),
     onDismiss: close,
   });
   registerBackHandler({

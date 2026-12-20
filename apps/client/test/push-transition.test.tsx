@@ -1,5 +1,7 @@
 import type { LayoutTreeNode } from "nsh/test";
 import { expect, open, test } from "nsh/test";
+import { resolveRightSidebarPushTravel } from "../src/next/pages/chat/right-sidebar";
+import { createPushTransition } from "../src/shared/push-transition";
 
 const fixture = "./fixtures/push-transition.tsx";
 
@@ -321,4 +323,24 @@ test("Compositor PushStack Predictive Back respects reduceMotion by skipping scr
   await app.clock!.runFor(10);
   expect(app.shows("id:detail-view")).toBe(false);
   expect(app.shows("id:base-view")).toBe(true);
+});
+
+test("createPushTransition uses phone sheet width instead of desktop panel width when travel resolves via resolveRightSidebarPushTravel", () => {
+  const travel = resolveRightSidebarPushTravel({
+    measuredWidth: 0,
+    sheet: true,
+    viewportWidth: 412,
+    panelWidth: 292,
+  });
+  expect(travel).toBe(412);
+  const tx = createPushTransition({
+    travel: () => travel,
+    parallaxRatio: 0.14,
+    scrimOpacity: 0.6,
+  });
+  tx.scrub(0.5);
+  expect(tx.scrubbing()).toBe(true);
+  expect(tx.animating()).toBe(true);
+  tx.settle();
+  expect(tx.animating()).toBe(false);
 });

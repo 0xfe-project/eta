@@ -148,6 +148,8 @@ test("Collapsed desktop actions support search and opening and cancelling a grou
     width: 920,
     height: 800,
   });
+  await app.waitFor("id:next-sidebar-collapse-btn");
+  await app.press("id:next-sidebar-collapse-btn");
   await app.waitFor("id:next-sidebar-collapsed-new-group-btn");
   await app.press("id:next-sidebar-collapsed-new-group-btn");
   await app.waitFor("id:next-new-conversation-modal");

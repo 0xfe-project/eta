@@ -316,3 +316,84 @@ test("NextChatPage message Copy & Retry bottom bars reveal on hover and focus wi
     "blur-after-focus-within",
   );
 });
+
+test("Android phone right-sidebar sheet handles Back cleanly and pops DockedTaskDetail at phone width without detent shrink", async () => {
+  const app = await open(fixture, {
+    width: 412,
+    height: 892,
+    locale: "en-US",
+    platform: "android",
+    clock: {},
+  });
+
+  // 1. Open conversation and phone right-sidebar bottom sheet
+  await app.waitFor("id:next-phone-conv-conv-eta");
+  await app.press("id:next-phone-conv-conv-eta");
+  await app.waitFor("id:next-chat-rail-toggle");
+  await app.press("id:next-chat-rail-toggle");
+  await app.waitFor("id:next-right-sidebar-sheet");
+  await app.clock!.runFor(450);
+
+  expect(app.layout("id:next-right-sidebar")?.width).toBe(412);
+
+  // 2. Switch to Tasks tab and open DockedTaskDetail (promotes detent to large)
+  await app.press("id:next-rtab-tasks");
+  await app.waitFor("id:next-task-row-task-817");
+  await app.waitFor("id:next-right-sheet-new-task-btn");
+  await app.press("id:next-task-row-task-817");
+  await app.waitFor("id:next-docked-task-detail");
+  await app.clock!.runFor(450);
+
+  const detailPanel = app.layout("id:next-bottom-sheet-panel")!;
+  expect(detailPanel.width).toBe(412);
+
+  // 3. Open nested actions popover -> first Back closes popover only
+  await app.press("id:next-docked-actions-btn");
+  await app.waitFor("id:next-docked-actions-menu");
+  await app.back();
+  await app.clock!.runFor(250);
+  expect(app.shows("id:next-docked-actions-menu")).toBe(false);
+  expect(app.shows("id:next-docked-task-detail")).toBe(true);
+  expect(app.shows("id:next-right-sidebar-sheet")).toBe(true);
+
+  // 4. Back in DockedTaskDetail pops horizontally at full sheet width without vertical shift or footer flash
+  app.clock!.pause();
+  await app.back();
+  await app.clock!.runFor(60);
+  expect(app.shows("id:next-right-sidebar-sheet")).toBe(true);
+  expect(app.shows("id:next-docked-task-detail")).toBe(true);
+  expect(app.shows("id:next-task-row-task-817")).toBe(true);
+  expect(app.layout("id:next-bottom-sheet-panel")!.y).toBe(detailPanel.y);
+  expect(app.layout("id:next-bottom-sheet-panel")!.height).toBe(
+    detailPanel.height,
+  );
+  expect(app.shows("id:next-right-sheet-new-task-btn")).toBe(false);
+
+  // 5. After pop settles, Tasks list and + New Task footer appear without top-edge shift
+  await app.clock!.runFor(250);
+  expect(app.shows("id:next-docked-task-detail")).toBe(false);
+  expect(app.shows("id:next-task-row-task-817")).toBe(true);
+  expect(app.shows("id:next-right-sheet-new-task-btn")).toBe(true);
+  expect(app.layout("id:next-bottom-sheet-panel")!.y).toBe(detailPanel.y);
+
+  // 6. Back at Tasks root closes the bottom sheet while keeping chat open
+  app.clock!.resume();
+  await app.back();
+  await app.clock!.runFor(450);
+  expect(app.shows("id:next-right-sidebar-sheet")).toBe(false);
+  expect(app.shows("id:next-chat-page")).toBe(true);
+
+  // 7. Re-open on Members tab -> Back at root closes the sheet cleanly
+  await app.press("id:next-chat-rail-toggle");
+  await app.waitFor("id:next-right-sidebar-sheet");
+  await app.press("id:next-rtab-members");
+  await app.clock!.runFor(450);
+  await app.back();
+  await app.clock!.runFor(450);
+  expect(app.shows("id:next-right-sidebar-sheet")).toBe(false);
+  expect(app.shows("id:next-chat-page")).toBe(true);
+
+  // 8. Back on chat page pops back to phone chat list
+  await app.back();
+  await app.waitFor("id:next-phone-chat-list");
+});
