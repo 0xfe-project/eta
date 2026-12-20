@@ -1,12 +1,13 @@
 import type {
   CompactResult,
   ConversationInfo,
+  ConversationResults,
   GenerationRate,
   MemberSpend,
   MemberView,
   SessionCompaction,
 } from "@eta/client-contracts";
-import { displaySpend } from "@eta/client-contracts";
+import { displaySpend, isExternalRuntime } from "@eta/client-contracts";
 import { signal, untracked, View } from "nsh";
 import {
   ActionItem,
@@ -57,8 +58,10 @@ export function ConversationMembers(props: {
   const c = colors();
   /** Sessions asked to compact whose host has not said so yet: one press, one compaction. */
   const asked = signal<Record<string, boolean>>({});
+  /** Sessions whose external runtime process is being released right now. */
+  const releasing = signal<Record<string, boolean>>({});
   function compact(session: string, name: string) {
-    if (untracked(asked)[session]) return;
+    if (untracked(asked)[session] || untracked(releasing)[session]) return;
     asked.update((all) => ({ ...all, [session]: true }));
     void host
       .call<CompactResult>(
@@ -76,6 +79,31 @@ export function ConversationMembers(props: {
         }),
       )
       .finally(() => asked.update(({ [session]: _done, ...rest }) => rest));
+  }
+  async function release(agentId: string, sessionId: string, name: string) {
+    const conversationId = props.info?.id;
+    if (!conversationId || untracked(releasing)[sessionId]) return;
+    releasing.update((all) => ({ ...all, [sessionId]: true }));
+    try {
+      const result = await host.action(() =>
+        host.call<ConversationResults["releaseSession"]>(
+          "conversations",
+          "releaseSession",
+          { conversationId, agentId, sessionId },
+        ),
+      );
+      if (result) {
+        showToast({
+          title: uiText(
+            result.released ? "agentProcessReleased" : "agentProcessNotRunning",
+            { name },
+          ),
+          tone: result.released ? "green" : "blue",
+        });
+      }
+    } finally {
+      releasing.update(({ [sessionId]: _done, ...rest }) => rest);
+    }
   }
   /** What became of a compaction someone asked for, as a toast. */
   function compactNote(result: CompactResult, name: string, session: string) {
@@ -177,6 +205,17 @@ export function ConversationMembers(props: {
           const compacting = () =>
             Boolean(compaction()?.active) ||
             asked()[entry().sessionId ?? ""] === true;
+          const isReleasing = () =>
+            releasing()[entry().sessionId ?? ""] === true;
+          const canRelease = () => {
+            const rt = host.agent(entry().agentId)?.runtime;
+            return (
+              Boolean(props.info?.id) &&
+              rt !== undefined &&
+              isExternalRuntime(rt) &&
+              host.can("conversations.releaseSession")
+            );
+          };
           const name = () =>
             host.agent(entry().agentId)?.name ?? uiText("agent");
           return (
@@ -342,11 +381,30 @@ export function ConversationMembers(props: {
                             }
                             disabled={
                               compacting() ||
+                              isReleasing() ||
                               compaction()?.manual.supported === false ||
                               activeReply(entry().status)
                             }
                             onSelect={() => compact(session(), name())}
                           />
+                          <If when={canRelease()}>
+                            <ActionItem
+                              label={uiText("restartAgentProcess")}
+                              detail={
+                                !isReleasing() && activeReply(entry().status)
+                                  ? uiText("compactWhenIdle")
+                                  : undefined
+                              }
+                              disabled={
+                                isReleasing() ||
+                                compacting() ||
+                                activeReply(entry().status)
+                              }
+                              onSelect={() =>
+                                void release(entry().agentId, session(), name())
+                              }
+                            />
+                          </If>
                         </>
                       )}
                     </If>

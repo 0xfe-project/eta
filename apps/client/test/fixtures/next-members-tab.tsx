@@ -182,6 +182,7 @@ function Fixture() {
   host.state.update((s) => ({
     ...s,
     status: "open",
+    ops: ["conversations.releaseSession"],
     targets: {
       ...s.targets,
       conversations: list([conv]),
@@ -248,9 +249,13 @@ function Fixture() {
       },
       agents: list([
         { id: "captain", name: "Captain", systemRole: "captain" } as AgentView,
-        { id: "opus", name: "Opus" } as AgentView,
-        { id: "reviewer", name: "Reviewer" } as AgentView,
-        { id: "executor", name: "Executor" } as AgentView,
+        {
+          id: "opus",
+          name: "Opus",
+          runtime: "acp.fake",
+        } satisfies Partial<AgentView>,
+        { id: "reviewer", name: "Reviewer", runtime: "eta" } as AgentView,
+        { id: "executor", name: "Executor", runtime: "claude" } as AgentView,
       ]),
       tasks: list(tasksSignal()),
       artifacts: list([]),
@@ -264,6 +269,10 @@ function Fixture() {
   }));
 
   host.call = (async (_target: string, action: string, args: unknown) => {
+    if (action === "releaseSession") {
+      calls.update((all) => [...all, `releaseSession:${JSON.stringify(args)}`]);
+      return { released: true };
+    }
     if (action !== "senderAvatar") return {};
     const { channelId, senderId } = args as {
       channelId: string;

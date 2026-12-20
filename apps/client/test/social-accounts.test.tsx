@@ -136,3 +136,46 @@ test("Captain's page has no accounts section when only groups have channels", as
   expect(app.shows("id:social-account:42")).toBe(false);
   expect(asked(app)).toEqual([]);
 });
+
+test("member actions show Restart agent process only for external runtimes with a session", async () => {
+  const app = await open(fixture, {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+    urlScheme: "eta://fixture/release",
+  });
+  const releaseCalls = () =>
+    app
+      .texts()
+      .filter((text) => text.startsWith("conversations.releaseSession"));
+
+  await app.press("label:Actions for Ada");
+  await app.waitFor("text:Compact context");
+  expect(app.shows("text:Restart agent process")).toBe(false);
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("text:Compact context"));
+
+  await app.press("label:Actions for Fresh");
+  await app.waitFor("text:Make steward");
+  expect(app.shows("text:Restart agent process")).toBe(false);
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("text:Make steward"));
+
+  await app.press("label:Actions for Claude");
+  await app.waitFor("text:Restart agent process");
+  await app.press("text:Restart agent process");
+  await app.waitUntil(() =>
+    releaseCalls().includes(
+      'conversations.releaseSession {"conversationId":"group","agentId":"claude","sessionId":"sess-claude"}',
+    ),
+  );
+
+  await app.press("label:Actions for Ace");
+  await app.waitFor("text:Restart agent process");
+  await app.press("text:Restart agent process");
+  await app.waitUntil(() =>
+    releaseCalls().includes(
+      'conversations.releaseSession {"conversationId":"group","agentId":"ace","sessionId":"sess-ace"}',
+    ),
+  );
+});

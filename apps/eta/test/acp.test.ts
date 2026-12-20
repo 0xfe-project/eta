@@ -24,9 +24,9 @@ import { join } from "node:path";
 import process from "node:process";
 import { DaemonLink, DaemonNode } from "@eta/daemon";
 import { fakeAgent } from "@eta/runtime-acp/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MachineStore } from "../src/machines/store";
-import { until } from "./support/client";
+import { connect, until } from "./support/client";
 import { machineView } from "./support/daemon";
 import { scriptedModels } from "./support/models";
 import { remoteWorld, sessionOf } from "./support/remote";
@@ -156,6 +156,159 @@ describe("an ACP agent, from the settings page to a reply", () => {
     ).toEqual(["model-b"]);
   });
 
+  it("releases only the selected room, rejects built-in agents, and loads with updated config", async () => {
+    const w = await host();
+    const fake = fakeAgent("fake");
+    await save(w, fake.config);
+    const agent = await w.agent("Ace", { runtime: "acp.fake" });
+    const builtin = await w.agent("EtaBot", { runtime: "eta" });
+    const chat = await alone(w, agent);
+    const other = await alone(w, agent);
+    const builtinChat = await alone(w, builtin);
+    async function prompt(id: string) {
+      const sent = await w.send(id, "state");
+      return await w.settled(id, sent.replies[0]!.id);
+    }
+    const first = await prompt(chat);
+    await prompt(other);
+    const [target, neighbor] = fake
+      .log()
+      .filter((row) => row.method === "session/prompt");
+    const sessionId = sessionOf(w, chat)!;
+    const release = (conversationId: string, agentId = agent.id) =>
+      w.client.call("conversations", "releaseSession", {
+        conversationId,
+        agentId,
+        sessionId,
+      });
+    await expect(release(other)).rejects.toThrow("external session");
+    await expect(release(builtinChat, builtin.id)).rejects.toThrow(
+      "external session",
+    );
+    expect(alive(target!.pid)).toBe(true);
+    await save(
+      w,
+      { ...fake.config, env: { ...fake.config.env, FAKE_ACP_CAPS: "load" } },
+      "fake",
+    );
+    expect(await release(chat)).toEqual({ released: true });
+    expect(alive(target!.pid)).toBe(false);
+    expect(alive(neighbor!.pid)).toBe(true);
+    expect(await release(chat)).toEqual({ released: false });
+    expect(JSON.parse((await prompt(chat)).text)).toMatchObject({
+      prompts: 2,
+      openedBy: "load",
+    });
+    expect(sessionOf(w, chat)).toBe(sessionId);
+    expect(w.row(chat, first.id)?.text).toBe(first.text);
+    const loaded = fake.log().find((row) => row.method === "session/load")!;
+    expect(loaded.sessionId).toBe(target!.sessionId);
+    expect(loaded.pid).not.toBe(target!.pid);
+    expect(alive(neighbor!.pid)).toBe(true);
+  });
+
+  it("reports a refusal without losing a non-resumable agent", async () => {
+    const w = await host();
+    const fake = fakeAgent("fake", { env: { FAKE_ACP_CAPS: "none" } });
+    await save(w, fake.config);
+    const agent = await w.agent("Ace", { runtime: "acp.fake" });
+    const chat = await alone(w, agent);
+    const sent = await w.send(chat, "state");
+    await w.settled(chat, sent.replies[0]!.id);
+    await expect(
+      w.client.call("conversations", "releaseSession", {
+        conversationId: chat,
+        agentId: agent.id,
+        sessionId: sessionOf(w, chat),
+      }),
+    ).rejects.toThrow("unable to resume");
+    expect(
+      alive(fake.log().find((row) => row.method === "session/prompt")!.pid),
+    ).toBe(true);
+  });
+
+  it("queues concurrent messages until an in-flight release finishes, then runs on the fresh process", async () => {
+    const w = await host();
+    const fake = fakeAgent("fake");
+    await save(w, fake.config);
+    const agent = await w.agent("Ace", { runtime: "acp.fake" });
+    const chat = await alone(w, agent);
+    const first = await w.send(chat, "state");
+    await w.settled(chat, first.replies[0]!.id);
+    const sessionId = sessionOf(w, chat)!;
+    const firstPid = fake
+      .log()
+      .find((row) => row.method === "session/prompt")!.pid;
+    expect(alive(firstPid)).toBe(true);
+
+    let markEntered!: () => void;
+    const enteredRelease = new Promise<void>(
+      (resolve) => (markEntered = resolve),
+    );
+    let finishRelease!: () => void;
+    const releaseGate = new Promise<void>(
+      (resolve) => (finishRelease = resolve),
+    );
+    const engine = w.host.product.engine;
+    const origRelease = engine.releaseSession.bind(engine);
+    const spy = vi
+      .spyOn(engine, "releaseSession")
+      .mockImplementation(async (sid, machine) => {
+        markEntered();
+        await releaseGate;
+        return await origRelease(sid, machine);
+      });
+
+    const second = await connect(`ws://127.0.0.1:${w.host.port}/ws`);
+    try {
+      await second.hello();
+      const releasing = w.client.call("conversations", "releaseSession", {
+        conversationId: chat,
+        agentId: agent.id,
+        sessionId,
+      });
+      await enteredRelease;
+
+      await expect(
+        second.call("conversations", "releaseSession", {
+          conversationId: chat,
+          agentId: agent.id,
+          sessionId,
+        }),
+      ).rejects.toThrow("already restarting");
+
+      const queued = (await second.call("conversations", "send", {
+        conversationId: chat,
+        text: "state",
+      })) as { replies: { id: string }[] };
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(w.row(chat, queued.replies[0]!.id)?.status).toBe("queued");
+      expect(alive(firstPid)).toBe(true);
+      expect(
+        fake.log().filter((row) => row.method === "session/prompt"),
+      ).toHaveLength(1);
+
+      finishRelease();
+      expect(await releasing).toEqual({ released: true });
+      expect(alive(firstPid)).toBe(false);
+
+      const done = await w.settled(chat, queued.replies[0]!.id);
+      expect(done.status).toBe("done");
+      expect(JSON.parse(done.text)).toMatchObject({
+        prompts: 2,
+        openedBy: "resume",
+      });
+      const resumed = fake
+        .log()
+        .find((row) => row.method === "session/resume")!;
+      expect(resumed.pid).not.toBe(firstPid);
+    } finally {
+      finishRelease();
+      second.close();
+      spy.mockRestore();
+    }
+  });
+
   it("streams its reply, and stops when the user stops it", async () => {
     const w = await host();
     const fake = fakeAgent("fake");
@@ -187,6 +340,13 @@ describe("an ACP agent, from the settings page to a reply", () => {
       content: [{ type: "thinking" }, { type: "text" }],
     });
     expect(w.row(chat, reply)!.status).toBe("working");
+    await expect(
+      w.client.call("conversations", "releaseSession", {
+        conversationId: chat,
+        agentId: agent.id,
+        sessionId: session,
+      }),
+    ).rejects.toThrow("reply to finish");
     await w.client.call("conversations", "stop", { conversationId: chat });
     const stopped = await w.settled(chat, reply);
     expect(stopped.status).toBe("stopped");

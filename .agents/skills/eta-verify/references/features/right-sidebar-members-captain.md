@@ -5,7 +5,7 @@ Chat right rail tabs, member management, `MemberInspectModal` Trace/Context insp
 ## Sub-features
 
 - `right-rail-tabs`: 5-tab bar (`members`, `tasks`, `artifacts`, `files`, `terminal`) with drag-reorder (`eta.next.chat.rightTabs`) and resize (`eta.next.panel.width`, `eta.panel.open`).
-- `member-cards`: live status, context usage ring, up to 3 `in_progress` tasks, invite/remove, steward switch, and reset context.
+- `member-cards`: live status, context usage ring, up to 3 `in_progress` tasks, invite/remove, steward switch, compact/reset context, and restart agent process (`conversations.releaseSession` for external runtimes).
 - `channel-accounts`: a read-only list below the agent grid, one allowed sender per bound channel, including silent senders. Captain and group bindings are separate. Agent counts and actions exclude these rows.
 - `member-inspect`: `MemberInspectModal` with `Trace` (live background tasks + `sessions.stopTask`, timing bar, transcript) and `Context` (prompt blocks + tools copy).
 - `captain-controls`: `CaptainModelControls` (model + thinking level) and `NextCaptainReview` observation cards.
@@ -19,6 +19,7 @@ Open a conversation (`>= 1200px` inline rail, or click `next-chat-rail-toggle` b
 ```sh
 bun run --cwd apps/client test test/desktop-window.test.tsx
 bun run --cwd apps/client test test/next-members-tab.test.tsx
+bun run --cwd apps/client test test/social-accounts.test.tsx
 bun run --cwd apps/client test test/next-captain-model.test.tsx
 ```
 
@@ -28,6 +29,7 @@ bun run --cwd apps/client test test/next-captain-model.test.tsx
 - Invite/remove a member or switch steward, then verify `participant` and `conversation` rows in `eta.sqlite`.
 - Open `MemberInspectModal` across `Trace` and `Context` (testing `sessions.stopTask` when active), and update Captain model/thinking with reload read-back.
 - Check that `task_in_review` appears as “Ready for review” in a Captain observation. Both reviewer switches may be off and the observation still arrives. Acceptance is opt-in under Settings → Tasks.
+- For an idle external-runtime member (`isExternalRuntime`, e.g. `acp.*`, `claude`, `codex`) with an existing `sessionId` when `host.can("conversations.releaseSession")`, open Actions → **Restart agent process** in both Next (`next-member-action-release-<agentId>`) and Legacy (`ConversationMembers`). Verify the action is omitted for built-in `eta` agents and members without a `sessionId`, disabled while working/compacting/releasing, stops only that room's child process while keeping participant `sessionId` and history, queues any message sent mid-release until release finishes, and refuses busy or non-resumable agents without killing their process.
 
 ## Gotchas
 

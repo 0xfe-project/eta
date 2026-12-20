@@ -92,6 +92,12 @@ const info: ConversationInfo = {
 const members: MemberView[] = [
   { agentId: "ada", sessionId: null, lastSeq: 0, status: "idle" },
 ];
+const releaseMembers: MemberView[] = [
+  { agentId: "ada", sessionId: "sess-ada", lastSeq: 0, status: "idle" },
+  { agentId: "claude", sessionId: "sess-claude", lastSeq: 0, status: "idle" },
+  { agentId: "ace", sessionId: "sess-ace", lastSeq: 0, status: "idle" },
+  { agentId: "fresh", sessionId: null, lastSeq: 0, status: "idle" },
+];
 
 // What the host writes for a message a channel brought in.
 const written: MessageView = {
@@ -160,12 +166,31 @@ function Fixture() {
     channel("c2", "weixin", "group", ["ann@im.wechat"]),
     elsewhere,
   ];
+  const isRelease = scenario === "release";
   host.state.update((s) => ({
     ...s,
     status: "open",
+    ops: isRelease ? ["conversations.releaseSession"] : [],
     targets: {
       ...s.targets,
-      agents: list([{ id: "ada", name: "Ada" } as AgentView]),
+      agents: list(
+        isRelease
+          ? [
+              { id: "ada", name: "Ada", runtime: "eta" } as AgentView,
+              { id: "claude", name: "Claude", runtime: "claude" } as AgentView,
+              {
+                id: "ace",
+                name: "Ace",
+                runtime: "acp.fake",
+              } satisfies Partial<AgentView>,
+              {
+                id: "fresh",
+                name: "Fresh",
+                runtime: "acp.fake",
+              } satisfies Partial<AgentView>,
+            ]
+          : [{ id: "ada", name: "Ada" } as AgentView],
+      ),
       channels: list(
         scenario === "none"
           ? [elsewhere]
@@ -192,7 +217,14 @@ function Fixture() {
     },
   }));
   host.address.set({ origin: "http://example.invalid" });
-  host.call = (async (_target: string, action: string, args: unknown) => {
+  host.call = (async (target: string, action: string, args: unknown) => {
+    if (target === "conversations" && action === "releaseSession") {
+      calls.update((all) => [
+        ...all,
+        `conversations.releaseSession ${JSON.stringify(args)}`,
+      ]);
+      return { released: true };
+    }
     calls.update((all) => [
       ...all,
       `channels.${action} ${JSON.stringify(args)}`,
@@ -211,7 +243,7 @@ function Fixture() {
     <Host.Provider value={host}>
       <View style={{ width: 360 }}>
         <ConversationMembers
-          members={members}
+          members={isRelease ? releaseMembers : members}
           group={!onCaptainPage}
           info={onCaptainPage ? captainInfo : info}
           expandedSession=""

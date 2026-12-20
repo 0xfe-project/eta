@@ -289,6 +289,19 @@ export function conversationsPlugin(
           };
         }),
 
+        wire.handle("conversations", "releaseSession", async (call) => {
+          const args = new Args(call);
+          const id = args.string("conversationId");
+          existing(id);
+          return {
+            result: await engine.releaseMemberSession(
+              id,
+              args.string("agentId"),
+              args.string("sessionId"),
+            ),
+          };
+        }),
+
         wire.handle("conversations", "resetContext", (call) => {
           const id = new Args(call).string("conversationId");
           existing(id);
