@@ -309,6 +309,7 @@ export const RPC_METHOD_KINDS = {
     directory: "query",
     readFile: "query",
     readPath: "query",
+    prMetadata: "query",
     terminalOpen: "mutation",
     terminalList: "query",
     terminalAttach: "query",

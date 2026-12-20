@@ -54,6 +54,7 @@ interface GithubPrData {
   /** Lowercased GitHub mergeability state (`"clean"`, `"dirty"`, `"unstable"`, `"blocked"`, `"behind"`, `"draft"`, `"unknown"`), or `null`. */
   mergeableState: string | null;
   headSha: string;
+  author?: string | null;
   headBranch?: string | null;
   baseBranch?: string | null;
   additions?: number | null;
@@ -276,6 +277,7 @@ async function prOverApi(
   )) as Record<string, unknown>;
   const head = (pr.head ?? {}) as Record<string, unknown>;
   const baseObj = (pr.base ?? {}) as Record<string, unknown>;
+  const userObj = (pr.user ?? {}) as Record<string, unknown>;
   const sha = str(head.sha);
   const ref = encodeURIComponent(sha);
   const [runs, statuses] = await Promise.all([
@@ -327,6 +329,7 @@ async function prOverApi(
     mergeable: typeof pr.mergeable === "boolean" ? pr.mergeable : null,
     mergeableState: strOrNull(pr.mergeable_state)?.toLowerCase() ?? null,
     headSha: sha,
+    author: strOrNull(userObj.login),
     headBranch: strOrNull(head.ref),
     baseBranch: strOrNull(baseObj.ref),
     additions: typeof pr.additions === "number" ? pr.additions : null,
@@ -391,7 +394,7 @@ async function prOverGh(
       "--repo",
       input.repo,
       "--json",
-      "number,title,state,isDraft,mergeable,mergeStateStatus,headRefOid,headRefName,baseRefName,additions,deletions,url",
+      "number,title,state,isDraft,mergeable,mergeStateStatus,headRefOid,headRefName,baseRefName,additions,deletions,url,author",
     ],
     options,
   );
@@ -453,6 +456,7 @@ async function prOverGh(
     mergeable,
     mergeableState: strOrNull(pr.mergeStateStatus)?.toLowerCase() ?? null,
     headSha: str(pr.headRefOid),
+    author: strOrNull(((pr.author ?? {}) as Record<string, unknown>).login),
     headBranch: strOrNull(pr.headRefName),
     baseBranch: strOrNull(pr.baseRefName),
     additions: typeof pr.additions === "number" ? pr.additions : null,

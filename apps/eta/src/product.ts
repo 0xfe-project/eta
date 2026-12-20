@@ -162,6 +162,7 @@ import { pluginsPlugin } from "./plugins/plugin";
 import { Plugins } from "./plugins/service";
 import { pluginSessionTools } from "./plugins/tools";
 import { projectsPlugin } from "./projects/plugin";
+import { createPrMetadataLookup } from "./projects/pr-metadata";
 import { ProjectStore } from "./projects/store";
 import { windowsPty } from "./projects/windows-pty";
 import {
@@ -2789,6 +2790,20 @@ export function createProduct(options: {
           applied("machines"),
         ),
       );
+      const prMetadata = createPrMetadataLookup({
+        probe: (input) => {
+          const spec = {
+            adapter: "github_pr" as const,
+            repo: input.repo,
+            number: input.number,
+          };
+          const signal = new AbortController().signal;
+          return options.watch?.probe
+            ? options.watch.probe(spec, { signal })
+            : watchProbe(spec, machines.primary()?.id ?? null, { signal });
+        },
+        now: options.watch?.now ?? now,
+      });
       server.mount(
         "projects",
         projectsPlugin(
@@ -2799,6 +2814,7 @@ export function createProduct(options: {
             onMachine,
             changed,
             windowsPty: windowsPty(dataDir),
+            prMetadata,
           },
           applied("projects"),
         ),

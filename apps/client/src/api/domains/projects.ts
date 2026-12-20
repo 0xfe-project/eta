@@ -53,5 +53,33 @@ export const projectsApi = {
         staleTime: 15_000,
         meta: { errorPolicy: options?.errorPolicy ?? ("inline" as const) },
       }),
+
+    prMetadata: (
+      transport: ApiTransport,
+      repo: string,
+      number: number,
+      options?: { enabled?: boolean },
+    ) =>
+      queryOptions({
+        queryKey: queryKeys.projects.prMetadata(repo, number),
+        queryFn:
+          repo && number > 0 && options?.enabled !== false
+            ? async () => {
+                try {
+                  const res = await transport.trpc.projects.prMetadata.query(
+                    { repo, number },
+                    { context: { silent: true } },
+                  );
+                  return res.pr;
+                } catch {
+                  // Progressive enhancement: older hosts without `projects.prMetadata` or offline.
+                  return null;
+                }
+              }
+            : skipToken,
+        staleTime: 60_000,
+        retry: false,
+        meta: { errorPolicy: "silent" as const },
+      }),
   },
 };

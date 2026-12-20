@@ -38,6 +38,8 @@ export const queryKeys = {
       ["projects", "readFile", projectId, path] as const,
     readPath: (projectId: string | undefined, path: string) =>
       ["projects", "readPath", projectId ?? "", path] as const,
+    prMetadata: (repo: string, number: number) =>
+      ["projects", "prMetadata", repo.toLowerCase(), number] as const,
   },
   mcp: {
     all: ["mcp"] as const,

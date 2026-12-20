@@ -5,7 +5,7 @@
  * directory on that machine (for the primary, this filesystem); making one that exists returns
  * the one that exists. A project has no steward: that is each group's own (`conversations`).
  */
-import type { ProjectView } from "@eta/client-contracts";
+import type { ProjectView, PullRequestMetadata } from "@eta/client-contracts";
 import type { WindowsPtyLoader } from "@eta/daemon";
 import type { MachineHub } from "../machines/hub";
 import type { MachineRecord, MachineStore } from "../machines/store";
@@ -40,6 +40,11 @@ export interface ProjectsDeps {
   changed: () => void;
   /** Where `node-pty` comes from on Windows (`./windows-pty.ts`). */
   windowsPty?: WindowsPtyLoader | undefined;
+  /** Cached read-only lookup of GitHub PR metadata (`projects.prMetadata`). */
+  prMetadata?: (input: {
+    repo: string;
+    number: number;
+  }) => Promise<PullRequestMetadata | null>;
 }
 
 /** Where a path named with a project (or none) is read: the project's machine and directory, or
@@ -238,6 +243,16 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
               args.string("path"),
             ),
           };
+        }),
+
+        wire.handle("projects", "prMetadata", async (call) => {
+          const args = new Args(call);
+          const repo = args.string("repo");
+          const number = args.integer("number");
+          const pr = deps.prMetadata
+            ? await deps.prMetadata({ repo, number }).catch(() => null)
+            : null;
+          return { result: { pr } };
         }),
 
         // A person at the keyboard, not an agent. These stay out of the queue so a key is not
