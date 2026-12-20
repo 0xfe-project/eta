@@ -108,13 +108,6 @@ const lateInsertWidth = 356;
 
 function DrawerDismiss(props: { onDismiss: () => void }) {
   createDismissable({ onDismiss: props.onDismiss });
-  registerBackHandler({
-    priority: "drawer",
-    onBack: () => {
-      props.onDismiss();
-      return true;
-    },
-  });
   return null;
 }
 
@@ -1164,6 +1157,9 @@ export function NextChatPage(props: {
   );
 }
 
+const RIGHT_DRAWER_SCRUB_RATIO = 0.45;
+const RIGHT_DRAWER_BACK_END_FALLBACK_MS = 32;
+
 /** Animated slide-in/out right sidebar drawer for tablet & narrow-window viewports. */
 function NextRightDrawer(props: {
   width: number;
@@ -1177,8 +1173,19 @@ function NextRightDrawer(props: {
   const panelMotion = createMotion();
   const leaving = signal(false);
   let gone = false;
+  let backScrubbed = false;
+  let cancelRuns = 0;
+  let backEndTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearBackEndTimer = () => {
+    if (backEndTimer !== undefined) {
+      clearTimeout(backEndTimer);
+      backEndTimer = undefined;
+    }
+  };
   cleanup(() => {
     gone = true;
+    ++cancelRuns;
+    clearBackEndTimer();
     scrimMotion.stop();
     panelMotion.stop();
   });
@@ -1196,9 +1203,44 @@ function NextRightDrawer(props: {
     });
   }
 
+  const cancelPreview = () => {
+    if (!backScrubbed || gone || leaving()) return;
+    backScrubbed = false;
+    const run = ++cancelRuns;
+    if (reduceMotion()) {
+      panelMotion.translateX.set(0);
+      scrimMotion.opacity.set(1);
+      return;
+    }
+    void Promise.all([
+      scrimMotion.opacity.stop(),
+      panelMotion.translateX.stop(),
+    ]).then(([sRes, pRes]) => {
+      if (gone || leaving() || run !== cancelRuns) return;
+      void Promise.all([
+        scrimMotion.play({
+          keyframes: { opacity: [sRes.value, 1] },
+          duration: motion.dialogOut.window,
+          easing: motion.open,
+        }),
+        panelMotion.play({
+          keyframes: { translateX: [pRes.value, 0] },
+          duration: motion.dialogOut.window,
+          easing: motion.open,
+        }),
+      ]);
+    });
+  };
+
   const close = () => {
+    clearBackEndTimer();
     if (leaving()) return;
-    if (!props.onDismiss()) return;
+    if (!props.onDismiss()) {
+      cancelPreview();
+      return;
+    }
+    backScrubbed = false;
+    ++cancelRuns;
     leaving.set(true);
     if (reduceMotion()) {
       props.onClose();
@@ -1227,6 +1269,39 @@ function NextRightDrawer(props: {
       });
     });
   };
+
+  registerBackHandler({
+    priority: "drawer",
+    enabled: () => !leaving(),
+    onBack: () => {
+      close();
+      return true;
+    },
+    onProgress: (event) => {
+      clearBackEndTimer();
+      if (leaving() || reduceMotion()) return;
+      if (event.phase === "start" || event.phase === "move") {
+        ++cancelRuns;
+        void scrimMotion.stop();
+        void panelMotion.stop();
+        const p = Number.isFinite(event.progress)
+          ? Math.max(0, Math.min(1, event.progress))
+          : 0;
+        panelMotion.translateX.set(
+          Math.round(props.width * RIGHT_DRAWER_SCRUB_RATIO * p),
+        );
+        scrimMotion.opacity.set(1 - RIGHT_DRAWER_SCRUB_RATIO * p);
+        backScrubbed = true;
+      } else if (event.phase === "cancel") {
+        cancelPreview();
+      } else if (event.phase === "end") {
+        backEndTimer = setTimeout(() => {
+          backEndTimer = undefined;
+          cancelPreview();
+        }, RIGHT_DRAWER_BACK_END_FALLBACK_MS);
+      }
+    },
+  });
 
   return (
     <Overlay style={{ ...fill, zIndex: layer.modal }}>

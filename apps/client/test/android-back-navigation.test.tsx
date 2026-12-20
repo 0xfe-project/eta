@@ -213,3 +213,97 @@ test("Legacy Onboard-style Modal steps back, blocks while working, and closes cl
   await app.waitUntil(() => !app.shows("id:onboard-step"));
   expect(exits).toBe(0);
 });
+
+test("native progress listener detaches at root and attaches reactively while overlays/drawers are active", async () => {
+  let exits = 0;
+  const app = await openAndroid({ onExit: () => exits++ });
+
+  // At root with only exitAppOnBack registered, no native progress listener is attached.
+  expect(app.shows("text:progressAttached:false")).toBe(true);
+
+  // Opening a modal attaches the native progress listener; closing detaches it back to false.
+  await app.press("id:open-next-modal");
+  await app.waitFor("id:test-next-modal");
+  expect(app.shows("text:progressAttached:true")).toBe(true);
+
+  await app.back();
+  await app.waitUntil(() => !app.shows("id:test-next-modal"));
+  expect(app.shows("text:progressAttached:false")).toBe(true);
+
+  // Opening a bottom sheet attaches; closing detaches.
+  await app.press("id:open-next-sheet");
+  await app.waitFor("id:test-next-sheet");
+  expect(app.shows("text:progressAttached:true")).toBe(true);
+
+  // Step back inside sheet keeps listener attached; second back closes sheet and releases.
+  await app.back();
+  await app.waitFor("text:sheet-step:1");
+  expect(app.shows("text:progressAttached:true")).toBe(true);
+
+  await app.back();
+  await app.waitUntil(() => !app.shows("id:test-next-sheet"));
+  expect(app.shows("text:progressAttached:false")).toBe(true);
+
+  // Root back still calls exitApp.
+  await app.back();
+  await app.waitFor("text:exits:1");
+  expect(exits).toBe(1);
+});
+
+test("Predictive Back scrub, cancel, and end->press work cleanly on NextBottomSheet, NextModal, NextFullscreenOverlay, and drawer", async () => {
+  let exits = 0;
+  const app = await openAndroid({ onExit: () => exits++ });
+
+  // 1. NextBottomSheet: scrub + cancel stays open; scrub + end -> back steps back then closes.
+  await app.press("id:open-next-sheet");
+  await app.waitFor("id:test-next-sheet");
+  await app.press("id:sheet-pb-cancel");
+  await app.wait(200);
+  expect(app.shows("id:test-next-sheet")).toBe(true);
+
+  await app.press("id:sheet-pb-end");
+  await app.back();
+  await app.waitFor("text:sheet-step:1");
+  expect(app.shows("id:test-next-sheet")).toBe(true);
+
+  await app.press("id:sheet-pb-end");
+  await app.back();
+  await app.waitUntil(() => !app.shows("id:test-next-sheet"));
+
+  // 2. NextModal: scrub + cancel keeps modal open; scrub + end -> back closes cleanly.
+  await app.press("id:open-next-modal");
+  await app.waitFor("id:test-next-modal");
+  await app.press("id:modal-pb-cancel");
+  await app.wait(200);
+  expect(app.shows("id:test-next-modal")).toBe(true);
+
+  await app.press("id:modal-pb-end");
+  await app.back();
+  await app.waitUntil(() => !app.shows("id:test-next-modal"));
+
+  // 3. NextFullscreenOverlay: locked ignores scrub & back; dismissible recovers on cancel and closes on end->back.
+  await app.press("id:open-fs-locked");
+  await app.waitFor("id:test-fs-overlay");
+  await app.press("id:fs-pb-end");
+  await app.back();
+  expect(app.shows("id:test-fs-overlay")).toBe(true);
+
+  await app.press("id:fs-allow-dismiss");
+  await app.press("id:fs-pb-cancel");
+  await app.wait(200);
+  expect(app.shows("id:test-fs-overlay")).toBe(true);
+
+  await app.press("id:fs-pb-end");
+  await app.back();
+  await app.waitUntil(() => !app.shows("id:test-fs-overlay"));
+
+  // 4. Narrow drawer receives predictive back progress and closes on end->back.
+  await app.press("id:open-drawer-only");
+  await app.waitFor("text:progressAttached:true");
+  await app.press("id:pb-scrub-hold");
+  await app.waitFor("text:drawerProg:2|move:0.7");
+  await app.back();
+  await app.waitFor("text:event:closed-narrow-sidebar");
+  expect(app.shows("text:progressAttached:false")).toBe(true);
+  expect(exits).toBe(0);
+});
