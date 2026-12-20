@@ -969,6 +969,7 @@ function conversationTools(
         const { route } = board.comment(task.id, args.body, actor, {
           mentions,
           wake: args.wake,
+          fromTaskId: null,
         });
         return text(
           `Commented on #${task.number}.${routeSaid(route!, nameOf, executorOf(task))}${archived?.after() ?? ""}`,

@@ -75,9 +75,22 @@ describe("whom a comment wakes", () => {
     ]);
   });
 
-  it("never wakes an agent with its own comment from the same task session, by @ or without", async () => {
+  it("never wakes an agent with its own comment from the same task session (or default omitted fromTaskId), by @ or without", async () => {
     const { ada, bea, task, as, b } = await board();
-    // The executor's own comment inside this task would go to the executor: to nobody.
+    // Default (omitted fromTaskId) preserves same-task self-wake suppression for direct callers.
+    expect(b.routeComment(task.id, as(ada.id))).toEqual({
+      reason: "none",
+      recipients: [],
+      quiet: "own_comment",
+    });
+    expect(b.routeComment(task.id, as(bea.id), { mentions: [bea.id] })).toEqual(
+      {
+        reason: "none",
+        recipients: [],
+        quiet: "own_comment",
+      },
+    );
+    // Explicit same-task origin (fromTaskId === task.id) also suppresses self-wake.
     expect(
       b.routeComment(task.id, as(ada.id), { fromTaskId: task.id }),
     ).toEqual({
@@ -107,21 +120,27 @@ describe("whom a comment wakes", () => {
     });
     expect(route?.quiet).toBe("own_comment");
     expect(activity.data.wakes).toBeUndefined();
+    const omitted = b.comment(task.id, "Default note.", as(ada.id));
+    expect(omitted.route?.quiet).toBe("own_comment");
+    expect(omitted.activity.data.wakes).toBeUndefined();
   });
 
   it("wakes the same agent's executor when commenting across scopes, while respecting wake: false, not_worked, and budget", async () => {
     const { ada, group, task, as, b } = await board();
-    // Conversation scope (no fromTaskId) wakes Ada's executor with or without @Ada.
-    expect(b.routeComment(task.id, as(ada.id))).toEqual({
+    // Conversation scope (fromTaskId: null) wakes Ada's executor with or without @Ada.
+    expect(b.routeComment(task.id, as(ada.id), { fromTaskId: null })).toEqual({
       reason: "executor",
       recipients: [{ agentId: ada.id, reason: "executor" }],
     });
-    expect(b.routeComment(task.id, as(ada.id), { mentions: [ada.id] })).toEqual(
-      {
-        reason: "mention",
-        recipients: [{ agentId: ada.id, reason: "mention" }],
-      },
-    );
+    expect(
+      b.routeComment(task.id, as(ada.id), {
+        mentions: [ada.id],
+        fromTaskId: null,
+      }),
+    ).toEqual({
+      reason: "mention",
+      recipients: [{ agentId: ada.id, reason: "mention" }],
+    });
     // Another task's scope also wakes Ada's executor.
     expect(
       b.routeComment(task.id, as(ada.id), { fromTaskId: "other-task" }),
@@ -129,7 +148,9 @@ describe("whom a comment wakes", () => {
       reason: "executor",
       recipients: [{ agentId: ada.id, reason: "executor" }],
     });
-    const plain = b.comment(task.id, "Follow up from chat.", as(ada.id));
+    const plain = b.comment(task.id, "Follow up from chat.", as(ada.id), {
+      fromTaskId: null,
+    });
     expect(plain.route).toEqual({
       reason: "executor",
       recipients: [{ agentId: ada.id, reason: "executor" }],
@@ -137,6 +158,7 @@ describe("whom a comment wakes", () => {
     expect(plain.activity.data).toMatchObject({ wakes: [ada.id] });
     const mentioned = b.comment(task.id, "@Ada check this.", as(ada.id), {
       mentions: [ada.id],
+      fromTaskId: null,
     });
     expect(mentioned.route).toEqual({
       reason: "mention",
@@ -148,7 +170,10 @@ describe("whom a comment wakes", () => {
     });
 
     // wake: false still suppresses the wake cross-scope.
-    const quiet = b.comment(task.id, "FYI only.", as(ada.id), { wake: false });
+    const quiet = b.comment(task.id, "FYI only.", as(ada.id), {
+      wake: false,
+      fromTaskId: null,
+    });
     expect(quiet.route).toEqual({
       reason: "none",
       recipients: [],
@@ -159,10 +184,13 @@ describe("whom a comment wakes", () => {
     // Respects TASK_AGENT_WAKES (2 already spent above).
     for (let i = 2; i < TASK_AGENT_WAKES; i++) {
       expect(
-        b.comment(task.id, `Cross-scope ${i}`, as(ada.id)).route?.recipients,
+        b.comment(task.id, `Cross-scope ${i}`, as(ada.id), { fromTaskId: null })
+          .route?.recipients,
       ).toEqual([{ agentId: ada.id, reason: "executor" }]);
     }
-    expect(b.comment(task.id, "Over budget", as(ada.id)).route).toEqual({
+    expect(
+      b.comment(task.id, "Over budget", as(ada.id), { fromTaskId: null }).route,
+    ).toEqual({
       reason: "none",
       recipients: [],
       quiet: "budget",
@@ -170,19 +198,25 @@ describe("whom a comment wakes", () => {
     // User comment resets the budget.
     b.comment(task.id, "Reset budget", { kind: "user", agentId: null });
     expect(
-      b.comment(task.id, "After reset", as(ada.id)).route?.recipients,
+      b.comment(task.id, "After reset", as(ada.id), { fromTaskId: null }).route
+        ?.recipients,
     ).toEqual([{ agentId: ada.id, reason: "executor" }]);
 
     // Respects not_worked (done, backlog, cancelled, and parent tasks with subtasks).
     for (const status of ["backlog", "done", "cancelled"] as const) {
       b.update(task.id, { status }, { kind: "user", agentId: null });
-      expect(b.routeComment(task.id, as(ada.id))).toEqual({
-        reason: "none",
-        recipients: [],
-        quiet: "not_worked",
-      });
+      expect(b.routeComment(task.id, as(ada.id), { fromTaskId: null })).toEqual(
+        {
+          reason: "none",
+          recipients: [],
+          quiet: "not_worked",
+        },
+      );
       expect(
-        b.routeComment(task.id, as(ada.id), { mentions: [ada.id] }),
+        b.routeComment(task.id, as(ada.id), {
+          mentions: [ada.id],
+          fromTaskId: null,
+        }),
       ).toEqual({
         reason: "none",
         recipients: [],
@@ -200,7 +234,7 @@ describe("whom a comment wakes", () => {
       },
       as(ada.id),
     );
-    expect(b.routeComment(task.id, as(ada.id))).toEqual({
+    expect(b.routeComment(task.id, as(ada.id), { fromTaskId: null })).toEqual({
       reason: "none",
       recipients: [],
       quiet: "not_worked",

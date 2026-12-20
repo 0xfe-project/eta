@@ -1195,14 +1195,14 @@ export class TaskRunner implements TaskRuns {
    * Who it wakes is the board's answer (`routeComment`): the agents it mentions, each in its own
    * lane to answer it, or else the executor. A run of the executor that is going reads it even when
    * it is not meant for it (it mentions only others, or wakes nobody), unless the executor wrote it
-   * from inside that same task (`fromTaskId === taskId`): nobody is handed their own same-session
-   * words.
+   * from inside that same task (`fromTaskId === undefined || fromTaskId === taskId`): nobody is
+   * handed their own same-session words.
    */
   deliver(
     taskId: string,
     activity: TaskActivityView,
     route: TaskCommentRoute,
-    options?: { fromTaskId?: string },
+    options?: { fromTaskId?: string | null },
   ): void {
     if (activity.body === null || activity.actor.kind === "system") return;
     const task = this.#deps.tasks.get(taskId);
@@ -1220,7 +1220,8 @@ export class TaskRunner implements TaskRuns {
     const executor = this.#executorOf(task);
     const author =
       activity.actor.kind === "agent" ? activity.actor.agentId : null;
-    const sameTask = options?.fromTaskId === taskId;
+    const sameTask =
+      options?.fromTaskId === undefined || options.fromTaskId === taskId;
     let toExecutor = false;
     for (const { agentId } of route.recipients) {
       if (agentId === executor) {
