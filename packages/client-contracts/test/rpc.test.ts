@@ -271,6 +271,11 @@ describe("etaRpcSchema type contracts", () => {
       Promise<PluginResults["marketCatalog"]>
     >();
 
+    const cancelRun = typedRpc("routines", "cancelRun", { routineId: "r1" });
+    expectTypeOf(cancelRun).toEqualTypeOf<
+      Promise<RoutineResults["cancelRun"]>
+    >();
+
     expect(
       await Promise.all([
         usageQuery,
@@ -283,8 +288,9 @@ describe("etaRpcSchema type contracts", () => {
         taskUpdate,
         convReset,
         catalog,
+        cancelRun,
       ]),
-    ).toHaveLength(10);
+    ).toHaveLength(11);
   });
 
   it("rejects mismatched targets, actions, and argument shapes at compile time", () => {

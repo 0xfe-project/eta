@@ -12,6 +12,8 @@ const upTo = (id: string) =>
     0,
     all.findIndex((m) => m.id === id),
   );
+const through = (id: string) =>
+  all.slice(0, all.findIndex((m) => m.id === id) + 1);
 
 describe("0053-routines-run-by-captain", () => {
   it("drops model and conversation_id, keeps every row and link, and allows skipped", () => {
@@ -30,7 +32,7 @@ describe("0053-routines-run-by-captain", () => {
       "INSERT INTO routine_brief (routine_id, version, text, feedback_id, created_at) VALUES ('r1', 1, 'Do it.', NULL, 1), ('r1', 2, 'Do it shorter.', 'f1', 6)",
     );
 
-    applyMigrations(db, all);
+    applyMigrations(db, upTo("0083-routine-run-steps"));
 
     const columns = db
       .query<{ name: string }, []>("PRAGMA table_info(routine)")
@@ -223,6 +225,158 @@ describe("0080-routine-execution", () => {
         { id: "r1", execution_json: scriptJson },
         { id: "r2", execution_json: scriptJson },
       ]);
+      expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("0083-routine-run-steps", () => {
+  const seedConversation = (
+    db: ReturnType<typeof openDatabase>,
+    id = "conv-1",
+  ) => {
+    db.query(
+      "INSERT INTO machine (id, kind, name, created_at) VALUES ('m1', 'primary', 'local', 1)",
+    ).run();
+    db.query(
+      "INSERT INTO project (id, machine_id, path, name, created_at, updated_at) VALUES ('p1', 'm1', '/repo', 'repo', 1, 1)",
+    ).run();
+    db.query(
+      "INSERT INTO conversation (id, project_id, kind, name, created_at, updated_at) VALUES (?, 'p1', 'group', 'Ops', 1, 1)",
+    ).run(id);
+  };
+
+  it("upgrades an existing 0082 database with null/0 defaults and preserves rows", () => {
+    const db = openDatabase(":memory:");
+    try {
+      applyMigrations(db, upTo("0083-routine-run-steps"));
+      db.exec(
+        "INSERT INTO routine (id, name, schedule, timezone, enabled, created_at, updated_at) VALUES ('r1', 'Digest', '{\"kind\":\"daily\",\"time\":\"09:00\"}', 'UTC', 1, 1, 2)",
+      );
+      db.exec(
+        "INSERT INTO routine_run (id, routine_id, started_by, status, started_at, finished_at, title, report) VALUES ('run1', 'r1', 'schedule', 'sent', 3, 4, 'T', '# T')",
+      );
+
+      expect(applyMigrations(db, through("0083-routine-run-steps"))).toEqual([
+        "0083-routine-run-steps",
+      ]);
+
+      const routineRow = db
+        .query("SELECT id, conversation_id FROM routine WHERE id = 'r1'")
+        .get();
+      expect(routineRow).toEqual({ id: "r1", conversation_id: null });
+
+      const runRow = db
+        .query(
+          "SELECT id, gate_reason, token_count FROM routine_run WHERE id = 'run1'",
+        )
+        .get();
+      expect(runRow).toEqual({
+        id: "run1",
+        gate_reason: null,
+        token_count: 0,
+      });
+
+      expect(
+        db.query("SELECT COUNT(*) AS n FROM routine_run_step").get(),
+      ).toEqual({ n: 0 });
+      expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("enforces ON DELETE SET NULL on routine.conversation_id, ON DELETE CASCADE on routine_run_step, CHECK constraints, and partial indexes", () => {
+    const db = openDatabase(":memory:");
+    try {
+      applyMigrations(db, all);
+      seedConversation(db, "conv-1");
+
+      db.exec(
+        "INSERT INTO routine (id, name, conversation_id, schedule, timezone, enabled, created_at, updated_at) VALUES ('r1', 'Scoped', 'conv-1', NULL, 'UTC', 1, 1, 1)",
+      );
+      db.exec(
+        "INSERT INTO routine_run (id, routine_id, started_by, status, started_at) VALUES ('run1', 'r1', 'user', 'running', 10)",
+      );
+      db.exec(
+        "INSERT INTO routine_run (id, routine_id, started_by, status, started_at) VALUES ('run2', 'r1', 'schedule', 'sent', 20)",
+      );
+      db.exec(
+        "INSERT INTO routine_run_step (run_id, step_index, step_id, kind, title, status, started_at, session_id) VALUES ('run1', 0, 's0', 'code', 'Check', 'completed', 10, NULL)",
+      );
+      db.exec(
+        "INSERT INTO routine_run_step (run_id, step_index, step_id, kind, title, status, started_at, session_id) VALUES ('run1', 1, 's1', 'agent', 'Inspect', 'running', 11, 'sess-1')",
+      );
+      db.exec(
+        "INSERT INTO routine_run_step (run_id, step_index, step_id, kind, title, status, started_at, session_id) VALUES ('run2', 0, 's0', 'gate', 'Gate', 'skipped', 20, NULL)",
+      );
+
+      // Deleting the referenced conversation sets routine.conversation_id to NULL without deleting routine.
+      db.exec("DELETE FROM conversation WHERE id = 'conv-1'");
+      expect(
+        db
+          .query("SELECT id, conversation_id FROM routine WHERE id = 'r1'")
+          .get(),
+      ).toEqual({ id: "r1", conversation_id: null });
+
+      // Invalid kind or status rejected by CHECK constraints.
+      expect(() =>
+        db.exec(
+          "INSERT INTO routine_run_step (run_id, step_index, step_id, kind, title, status, started_at) VALUES ('run1', 2, 's2', 'invalid', 'Bad', 'completed', 12)",
+        ),
+      ).toThrow(/CHECK/);
+      expect(() =>
+        db.exec(
+          "INSERT INTO routine_run_step (run_id, step_index, step_id, kind, title, status, started_at) VALUES ('run1', 2, 's2', 'code', 'Bad', 'invalid', 12)",
+        ),
+      ).toThrow(/CHECK/);
+
+      // Partial indexes exist and serve filtered lookups.
+      const indexes = db
+        .query<{ name: string; sql: string }, []>(
+          "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND name IN ('idx_routine_conversation', 'idx_routine_run_step_session') ORDER BY name",
+        )
+        .all();
+      expect(indexes.map((row) => row.name)).toEqual([
+        "idx_routine_conversation",
+        "idx_routine_run_step_session",
+      ]);
+      expect(indexes[0]!.sql).toMatch(/WHERE conversation_id IS NOT NULL/i);
+      expect(indexes[1]!.sql).toMatch(/WHERE session_id IS NOT NULL/i);
+
+      const sessionPlan = db
+        .query<{ detail: string }, []>(
+          "EXPLAIN QUERY PLAN SELECT run_id, step_index FROM routine_run_step WHERE session_id = 'sess-1'",
+        )
+        .all()
+        .map((row) => row.detail)
+        .join("\n");
+      expect(sessionPlan).toMatch(/idx_routine_run_step_session/);
+
+      // Direct delete on routine_run cascades its steps without touching other runs.
+      db.exec("DELETE FROM routine_run WHERE id = 'run1'");
+      expect(
+        db
+          .query(
+            "SELECT COUNT(*) AS n FROM routine_run_step WHERE run_id = 'run1'",
+          )
+          .get(),
+      ).toEqual({ n: 0 });
+      expect(
+        db
+          .query(
+            "SELECT COUNT(*) AS n FROM routine_run_step WHERE run_id = 'run2'",
+          )
+          .get(),
+      ).toEqual({ n: 1 });
+
+      // Deleting parent routine cascades remaining runs and steps.
+      db.exec("DELETE FROM routine WHERE id = 'r1'");
+      expect(
+        db.query("SELECT COUNT(*) AS n FROM routine_run_step").get(),
+      ).toEqual({ n: 0 });
       expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {
       db.close();

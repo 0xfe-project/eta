@@ -336,6 +336,7 @@ export const RPC_METHOD_KINDS = {
     update: "mutation",
     delete: "mutation",
     run: "mutation",
+    cancelRun: "mutation",
     seen: "mutation",
     feedback: "mutation",
     restoreBrief: "mutation",

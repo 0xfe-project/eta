@@ -307,6 +307,8 @@ function Fixture() {
         sessionId: "sess-wh-1",
         report: "## Webhook 巡检\n\n- 构建任务全部成功",
         error: null,
+        gateReason: null,
+        steps: [],
         seenAt: null,
         feedback: [],
       },

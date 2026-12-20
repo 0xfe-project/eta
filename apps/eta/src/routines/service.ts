@@ -39,6 +39,8 @@ const MAX_POLL_MINUTES = 7 * 24 * 60;
 export interface RoutineFieldsInput {
   name: string;
   brief: string;
+  /** Optional group conversation scope / delivery target; null/undefined means global. */
+  conversationId?: unknown;
   /** Untrusted: read by `parseSchedule`, or null/undefined for trigger-only routines. */
   schedule?: unknown;
   /** Untrusted: read by `parseTrigger`, or null/undefined for schedule-only routines. */
@@ -51,6 +53,7 @@ export interface RoutineFieldsInput {
 export interface CheckedFields {
   name: string;
   brief: string;
+  conversationId: string | null;
   schedule: RoutineSchedule | null;
   trigger: RoutineTrigger | null;
   execution: RoutineExecution | null;
@@ -70,6 +73,7 @@ export interface RoutineServiceDeps {
   scheduler: Scheduler;
   triggers?: TriggerHub | undefined;
   verifyScript?: VerifyRoutineScriptFn | undefined;
+  conversationExists?: ((id: string) => boolean) | undefined;
   now: () => number;
   /** Say that a routine's state moved (and the list, always). */
   changed: (routineId: string) => void;
@@ -106,6 +110,10 @@ export class RoutineService {
         ? null
         : parseTrigger(input.trigger, this.#deps.triggers);
     const execution = parseExecutionInput(input.execution);
+    const conversationId = parseConversationId(
+      input.conversationId,
+      this.#deps.conversationExists,
+    );
     if (schedule === null && trigger === null)
       throw new Error("a routine needs a schedule or a trigger");
     const timezone = input.timezone.trim();
@@ -114,6 +122,7 @@ export class RoutineService {
     return {
       name: nameOf(input.name),
       brief: briefOf(input.brief),
+      conversationId,
       schedule,
       trigger,
       execution,
@@ -255,6 +264,13 @@ export class RoutineService {
     }
 
     const brief = patch.brief === undefined ? undefined : briefOf(patch.brief);
+    const conversationId =
+      patch.conversationId === undefined
+        ? undefined
+        : parseConversationId(
+            patch.conversationId,
+            this.#deps.conversationExists,
+          );
     const enabledAfter = patch.enabled ?? before.enabled;
     let prevalidated = false;
     if (trigger !== undefined && trigger !== null) {
@@ -319,6 +335,7 @@ export class RoutineService {
 
     this.#deps.store.update(before.id, {
       ...(patch.name === undefined ? {} : { name: nameOf(patch.name) }),
+      ...(conversationId === undefined ? {} : { conversationId }),
       ...(schedule === undefined ? {} : { schedule }),
       ...(trigger === undefined ? {} : { trigger }),
       ...(storedExecution === undefined ? {} : { execution: storedExecution }),
@@ -475,6 +492,24 @@ function parseTrigger(value: unknown, hub?: TriggerHub): RoutineTrigger {
     mode,
     pollingIntervalMinutes,
   };
+}
+
+function parseConversationId(
+  raw: unknown,
+  exists?: (id: string) => boolean,
+): string | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "string") {
+    throw new TypeError("conversationId must be a non-empty string or null");
+  }
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    throw new TypeError("conversationId must be a non-empty string or null");
+  }
+  if (exists !== undefined && !exists(trimmed)) {
+    throw new Error(`no such conversation: ${trimmed}`);
+  }
+  return trimmed;
 }
 
 function nameOf(name: string): string {

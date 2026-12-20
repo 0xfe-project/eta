@@ -636,7 +636,9 @@ export function createProduct(options: {
 
   // The routines: their rows, the runs that carry them out and the clock that starts the runs.
   const now = options.routines?.now ?? Date.now;
-  const routines = new RoutineStore(db, now);
+  const routines = new RoutineStore(db, now, {
+    scrubber: () => diagnostics.scrubber(),
+  });
   // A run the last process left going is not going now; reclaim non-expired trigger events back to pending.
   routines.recover(INTERRUPTED, options.routines?.eventTtlMs);
   const routinesChanged = (routineId: string): void => {
@@ -993,6 +995,7 @@ export function createProduct(options: {
     store: routines,
     scheduler,
     triggers: triggerHub,
+    conversationExists: (id) => conversations.get(id) !== undefined,
     verifyScript: async (input) =>
       await verifyRoutineScript({
         ...(input.routineId === undefined

@@ -982,3 +982,101 @@ describe("what a routine's run costs", () => {
     ).toMatchObject({ routineId: routine.id });
   });
 });
+
+describe("group scope, step projection, and cancelRun stub", () => {
+  it("persists conversationId, rejects unknown conversations, serves cancelRun stub, and projects steps on routines.<id> without bloating routines.list", async () => {
+    const t = await setup(runs([[]]));
+    const { conversationId } = await t.w.host.product.captain.conversation();
+
+    await expect(
+      t.create({ conversationId: "missing-conversation" }),
+    ).rejects.toThrow(/no such conversation/);
+
+    const scoped = await t.create({ conversationId });
+    expect(scoped.conversationId).toBe(conversationId);
+    t.w.client.subscribe(`routines.${scoped.id}`);
+    await until(() => t.sections(scoped.id).info() !== undefined);
+    expect(t.sections(scoped.id).info().conversationId).toBe(conversationId);
+
+    const cleared = (
+      await t.act<"update", { routine: RoutineSummary }>("update", {
+        routineId: scoped.id,
+        conversationId: null,
+      })
+    ).routine;
+    expect(cleared.conversationId).toBeUndefined();
+    expect(
+      t.w.host.product.routines.store.get(scoped.id)?.conversationId,
+    ).toBeNull();
+
+    const store = t.w.host.product.routines.store;
+    // Historical run with 0 step rows projects gateReason: null and steps: [].
+    const historical = store.skipRun(scoped.id, "schedule", "Captain is off");
+    // Active run with step rows projects full steps on routines.<id> and lightweight counts only on routines.list.
+    const active = store.startRun(scoped.id, "user")!;
+    store.upsertRunStep({
+      runId: active.id,
+      index: 0,
+      stepId: "s0",
+      kind: "code",
+      title: "Check CI",
+      status: "completed",
+      preview: "ok",
+      tokenCount: 10,
+    });
+    store.upsertRunStep({
+      runId: active.id,
+      index: 1,
+      stepId: "s1",
+      kind: "agent",
+      title: "Inspect logs",
+      status: "running",
+    });
+    store.updateRunSummary(active.id, { tokenCount: 25 });
+    await t.act("seen", { routineId: scoped.id });
+
+    await until(() =>
+      t
+        .sections(scoped.id)
+        .runs()
+        .some((r) => r.id === active.id && r.steps.length === 2),
+    );
+    await until(() =>
+      (t.w.client.section<RoutineSummary[]>("routines", "list") ?? []).some(
+        (r) =>
+          r.id === scoped.id &&
+          r.runs.some(
+            (run) =>
+              run.id === active.id && run.activeStepTitle === "Inspect logs",
+          ),
+      ),
+    );
+
+    const detailed = t.sections(scoped.id).runs();
+    const historicalView = detailed.find((r) => r.id === historical.id)!;
+    expect(historicalView.gateReason).toBeNull();
+    expect(historicalView.steps).toEqual([]);
+
+    const activeView = detailed.find((r) => r.id === active.id)!;
+    expect(activeView.tokenCount).toBe(25);
+    expect(activeView.stepCount).toBe(2);
+    expect(activeView.activeStepTitle).toBe("Inspect logs");
+    expect(activeView.steps.map((s) => s.id)).toEqual(["s0", "s1"]);
+
+    const summary = t.w.client
+      .section<RoutineSummary[]>("routines", "list")!
+      .find((r) => r.id === scoped.id)!;
+    const listedRun = summary.runs.find((r) => r.id === active.id)!;
+    expect(listedRun.tokenCount).toBe(25);
+    expect(listedRun.stepCount).toBe(2);
+    expect(listedRun.activeStepTitle).toBe("Inspect logs");
+    expect("steps" in listedRun).toBe(false);
+
+    const cancel = await t.act<
+      "cancelRun",
+      { routine: RoutineSummary; cancelled: boolean }
+    >("cancelRun", { routineId: scoped.id, runId: active.id });
+    expect(cancel.cancelled).toBe(false);
+    expect(cancel.routine.id).toBe(scoped.id);
+  });
+});
