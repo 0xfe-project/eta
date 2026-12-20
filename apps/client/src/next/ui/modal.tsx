@@ -1,9 +1,21 @@
-import type { JSX, ViewStyle } from "nsh";
-import { cleanup, Overlay, reduceMotion, signal, View, windowSize } from "nsh";
+import type { Edges, JSX, ViewStyle } from "nsh";
+import {
+  cleanup,
+  Overlay,
+  reduceMotion,
+  safeArea,
+  signal,
+  View,
+  windowSize,
+} from "nsh";
+import { uiText } from "../../i18n";
 import { registerBackHandler } from "../../shared/back-handler";
 import { createDismissable } from "../../shared/dismissable";
 import { dialogPresence } from "../../shared/motion";
-import { NEXT_PHONE_WIDTH } from "../../shared/next-responsive";
+import {
+  NEXT_DESKTOP_WIDTH,
+  NEXT_PHONE_WIDTH,
+} from "../../shared/next-responsive";
 import { NotificationDepth } from "../../shared/notification-depth";
 import { canHover } from "../../shared/pointer";
 import { screenInsets } from "../../shared/safe-area";
@@ -29,15 +41,41 @@ import { NextScroll } from "./scroll";
 import { NextText } from "./text";
 
 const defaultModalWidth = 560;
-// design-value: phone modal leaves 8% breathing room vertically
+// design-value: phone/tablet/desktop modal vertical breathing room tiers
 const phoneModalMaxHeight = "92%" as const;
+const tabletModalMaxHeight = "88%" as const;
 const desktopModalMaxHeight = "82%" as const;
+
+/** Responsive outer margin around centered Next UI modals across phone, tablet, and desktop. */
+export function nextModalPadding(width = windowSize().width): number {
+  if (width < NEXT_PHONE_WIDTH) return space[8];
+  if (width < NEXT_DESKTOP_WIDTH) return space[16];
+  return space[24];
+}
+
+/**
+ * Combines window `safeArea()` with `screenInsets()` (surface insets + keyboard height)
+ * so overlays never zero out top/bottom/side safe-area insets on phones or tablets.
+ */
+function combinedSafeInsets(): () => Edges {
+  const surface = screenInsets();
+  return () => {
+    const root = safeArea();
+    const s = surface();
+    return {
+      top: Math.max(root.top, s.top),
+      right: Math.max(root.right, s.right),
+      bottom: Math.max(root.bottom, s.bottom),
+      left: Math.max(root.left, s.left),
+    };
+  };
+}
 
 export function Modal(props: {
   title: string;
   subtitle?: string;
   subtitleMono?: boolean;
-  width?: number;
+  width?: ViewStyle["width"];
   dismissible?: boolean;
   headerLeading?: JSX.Element;
   headerActions?: JSX.Element;
@@ -91,11 +129,23 @@ export function Modal(props: {
     },
   });
 
-  const insets = screenInsets();
+  const insets = combinedSafeInsets();
   const parentDepth = NotificationDepth();
   const modalDepth = () => parentDepth() + 1;
   const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
-  const pad = () => (isPhone() ? space[8] : space[24]);
+  const isTablet = () => {
+    const w = windowSize().width;
+    return w >= NEXT_PHONE_WIDTH && w < NEXT_DESKTOP_WIDTH;
+  };
+  const pad = () => nextModalPadding(windowSize().width);
+  const maxPanelHeight = () =>
+    props.panelStyle?.height !== undefined
+      ? ("100%" as const)
+      : isPhone()
+        ? phoneModalMaxHeight
+        : isTablet()
+          ? tabletModalMaxHeight
+          : desktopModalMaxHeight;
 
   return (
     <>
@@ -128,18 +178,13 @@ export function Modal(props: {
               accessibilityLabel={props.title}
               style={{
                 width: props.width ?? defaultModalWidth,
-                maxWidth: "100%",
-                maxHeight:
-                  props.panelStyle?.height !== undefined
-                    ? "100%"
-                    : isPhone()
-                      ? phoneModalMaxHeight
-                      : desktopModalMaxHeight,
                 ...el().popoverStyle,
                 borderRadius: radius.lg,
                 borderCurve: "continuous",
                 overflow: "hidden",
                 ...props.panelStyle,
+                maxWidth: "100%",
+                maxHeight: maxPanelHeight(),
                 ...presence.panel(),
                 pointerEvents: leaving() ? "none" : "auto",
               }}
@@ -317,5 +362,170 @@ export function NextFullscreenOverlay(props: {
         depth={overlayDepth()}
       />
     </>
+  );
+}
+
+/**
+ * Dedicated edge-to-edge full-screen phone page for Next UI dialogs (`ArtifactPreviewModal`,
+ * `NextProcessModal`, `MemberInspectModal`). Respects window `safeArea()` insets, mounts
+ * inside `NextFullscreenOverlay` (lifting `NotificationDepth` and wiring `registerBackHandler`),
+ * and renders a compact 44px phone header with a back button, title/subtitle, and actions.
+ */
+export function NextPhonePage(props: {
+  title: string;
+  subtitle?: string;
+  subtitleMono?: boolean;
+  headerLeading?: JSX.Element;
+  headerActions?: JSX.Element;
+  subHeader?: JSX.Element;
+  testID?: string;
+  headerTestID?: string;
+  closeTestID?: string;
+  scroll?: boolean;
+  flush?: boolean;
+  background?: "canvas" | "popover";
+  onClose: () => void;
+  children?: JSX.Element;
+}) {
+  const c = colors();
+  const el = () => nextElevation(c());
+  const insets = combinedSafeInsets();
+  const hairline = () => (el().isDark ? el().surfaceBorder : c().border);
+  const bg = () => (props.background === "popover" ? el().popover : c().canvas);
+
+  return (
+    <NextFullscreenOverlay dismissible onDismiss={props.onClose}>
+      <View
+        testID={props.testID}
+        role="dialog"
+        accessibilityLabel={props.title}
+        style={{
+          ...fill,
+          backgroundColor: bg(),
+          paddingTop: insets().top,
+          paddingBottom: insets().bottom,
+          paddingLeft: insets().left,
+          paddingRight: insets().right,
+        }}
+      >
+        <View
+          testID={props.headerTestID}
+          style={{
+            ...row,
+            minHeight: control.touch,
+            paddingHorizontal: space[8],
+            paddingVertical: space[4],
+            gap: space[8],
+            backgroundColor: bg(),
+            borderBottomWidth: border.hair,
+            borderColor: hairline(),
+            flexShrink: 0,
+          }}
+        >
+          <View
+            testID={props.closeTestID}
+            role="button"
+            accessibilityLabel={uiText("back")}
+            onPress={props.onClose}
+            hitSlop={(control.touch - control.lg) / 2}
+            hoverStyle={
+              canHover ? { backgroundColor: el().cardHover } : undefined
+            }
+            activeStyle={{
+              backgroundColor: el().cardHover,
+              opacity: opacity.hover,
+            }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              width: control.lg,
+              height: control.lg,
+              borderRadius: radius.md,
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: "pointer",
+              flexShrink: 0,
+            }}
+          >
+            <KubaiIcon name="back" sm />
+          </View>
+
+          <View style={{ ...row, flex: 1, minWidth: 0, gap: space[8] }}>
+            {props.headerLeading}
+            <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+              <NextText variant="body" weight={weight.strong} lines={1}>
+                {props.title}
+              </NextText>
+              <If when={props.subtitle}>
+                {(sub) => (
+                  <NextText
+                    variant="caption"
+                    tone="muted"
+                    mono={props.subtitleMono}
+                    lines={1}
+                  >
+                    {sub()}
+                  </NextText>
+                )}
+              </If>
+            </View>
+          </View>
+
+          <If when={props.headerActions}>
+            <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+              {props.headerActions}
+            </View>
+          </If>
+        </View>
+
+        <If when={props.subHeader}>
+          <View
+            style={{
+              backgroundColor: bg(),
+              borderBottomWidth: border.hair,
+              borderColor: hairline(),
+              flexShrink: 0,
+            }}
+          >
+            {props.subHeader}
+          </View>
+        </If>
+
+        <If
+          when={props.scroll !== false}
+          else={
+            <View
+              style={{
+                flex: 1,
+                minHeight: 0,
+                ...(props.flush
+                  ? {}
+                  : {
+                      paddingHorizontal: space[16],
+                      paddingVertical: space[12],
+                    }),
+              }}
+            >
+              {props.children}
+            </View>
+          }
+        >
+          <NextScroll
+            style={{
+              flex: 1,
+              minHeight: 0,
+              ...(props.flush
+                ? {}
+                : {
+                    paddingHorizontal: space[16],
+                    paddingVertical: space[12],
+                  }),
+            }}
+            scrollbar={false}
+          >
+            {props.children}
+          </NextScroll>
+        </If>
+      </View>
+    </NextFullscreenOverlay>
   );
 }

@@ -29,7 +29,7 @@ test("NextTaskDetailPane and DockedTaskDetail render all events, live runs, back
   expect(app.texts()).not.toContain("Write shared helpers");
   await app.press("id:next-task-live-log-run-1");
   await app.waitFor("text:Ada process");
-  await app.press("label:Close >> nth=1");
+  await app.press("id:next-process-close-btn");
   await app.waitFor("id:next-task-bg-bg-1");
   await app.press("id:next-task-bg-stop-bg-1");
 
@@ -69,7 +69,7 @@ test("NextTaskDetailPane and DockedTaskDetail render all events, live runs, back
   expect(app.shows("id:next-task-plan-steps-run-1")).toBe(false);
   await app.press("id:next-task-live-log-run-1");
   await app.waitFor("text:Ada process");
-  await app.press("label:Close");
+  await app.press("id:next-process-close-btn");
   await app.waitFor("id:next-task-bg-bg-1");
   await app.waitFor("id:next-task-questions");
   await app.waitFor("id:next-docked-reply-input");

@@ -8,7 +8,15 @@ import type {
 } from "@eta/client-contracts";
 import { logBlocks, savedTools } from "@eta/client-contracts";
 import { fullOutputOf } from "@eta/client-contracts/tool-shape";
-import { cleanup, computed, effect, signal, View, windowSize } from "nsh";
+import {
+  cleanup,
+  computed,
+  effect,
+  safeArea,
+  signal,
+  View,
+  windowSize,
+} from "nsh";
 import { uiText } from "../../../i18n";
 import { followSession, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
@@ -16,6 +24,7 @@ import { ProcessDetails } from "../../../services/process-detail";
 import { fencedCode } from "../../../shared/file-format";
 import { activeReply } from "../../../shared/member-status";
 import { messageTime } from "../../../shared/message-time";
+import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
 import {
   formatRunLength,
   hasToolInput,
@@ -37,6 +46,8 @@ import {
   Modal,
   NextDetailSkeleton,
   NextMarkdown,
+  nextModalPadding,
+  NextPhonePage,
   NextStatusBanner,
   NextText,
   WinkfoldAvatar,
@@ -45,9 +56,7 @@ import { NextSpinner } from "./process-step";
 
 const processPanelWidth = 960;
 const processDesktopMinWidth = 1200;
-const processNarrowMarginX = 144;
 const processDesktopMarginY = 100;
-const processNarrowMarginY = 48;
 const modalAvatarSize = 24;
 const timingBarHeight = 8;
 const timingDotSize = 8;
@@ -412,24 +421,34 @@ export function NextTranscriptBlocks(props: {
   );
 }
 
-/** Fixed dialog width matching Legacy `RunPanel` so content changes never resize the frame. */
+/**
+ * Fixed dialog width matching Legacy `RunPanel` so content changes never resize the frame,
+ * clamped to the `Modal` safe-area-padded region without double-subtracting outer margins.
+ */
 export function processModalWidth(): number {
   const w = windowSize().width;
-  return w >= processDesktopMinWidth
-    ? processPanelWidth
-    : Math.max(0, w - processNarrowMarginX);
+  const inset = safeArea();
+  const avail = Math.max(
+    0,
+    w - inset.left - inset.right - nextModalPadding(w) * 2,
+  );
+  return Math.min(processPanelWidth, avail);
 }
 
-/** Fixed dialog height matching Legacy `RunPanel` so content changes never resize the frame. */
+/**
+ * Fixed dialog height matching Legacy `RunPanel` so content changes never resize the frame,
+ * subtracting window `safeArea()` and `Modal` outer padding once to avoid status-bar overflow.
+ */
 export function processModalHeight(): number {
   const { width, height } = windowSize();
-  return Math.max(
+  const inset = safeArea();
+  const avail = Math.max(
     0,
-    height -
-      (width >= processDesktopMinWidth
-        ? processDesktopMarginY
-        : processNarrowMarginY),
+    height - inset.top - inset.bottom - nextModalPadding(width) * 2,
   );
+  return width >= processDesktopMinWidth
+    ? Math.min(Math.max(0, height - processDesktopMarginY), avail)
+    : avail;
 }
 
 /**
@@ -613,65 +632,87 @@ export function NextProcessModal(props: {
     openMap.update((prev) => ({ ...prev, [id]: !current }));
   };
 
+  const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
+
+  const content = () => (
+    <View style={{ gap: space[12] }}>
+      <If when={timing()}>
+        {(t) => <NextRunTimingBar timing={t()} testID="next-process-timing" />}
+      </If>
+
+      <If when={blocks().length > 0}>
+        <NextTranscriptBlocks
+          testID="next-process-steps"
+          blocks={blocks()}
+          isStepOpen={isStepOpen}
+          onToggleStep={toggleStep}
+        />
+      </If>
+
+      <If when={loadingTranscript()}>
+        <NextDetailSkeleton
+          label={uiText("loadingRunTranscript")}
+          style={{ padding: 0 }}
+        />
+      </If>
+
+      <If when={emptyNotice()}>
+        {(msg) => (
+          <View testID="next-process-empty">
+            <NextText variant="small" tone="muted" mono>
+              {msg()}
+            </NextText>
+          </View>
+        )}
+      </If>
+
+      <If when={failure()}>
+        {(err) => (
+          <NextStatusBanner
+            testID="next-process-failure"
+            tone="danger"
+            role="alert"
+            message={err()}
+          />
+        )}
+      </If>
+    </View>
+  );
+
   return (
-    <Modal
-      testID="next-process-modal"
-      title={uiText("processOf", { name: props.senderName })}
-      subtitle={subtitle()}
-      width={processModalWidth()}
-      panelStyle={{
-        height: processModalHeight(),
-        maxHeight: "100%",
-      }}
-      headerLeading={
-        <WinkfoldAvatar seed={props.avatarSeed} size={modalAvatarSize} />
+    <If
+      when={isPhone()}
+      else={
+        <Modal
+          testID="next-process-modal"
+          title={uiText("processOf", { name: props.senderName })}
+          subtitle={subtitle()}
+          width={processModalWidth()}
+          panelStyle={{
+            height: processModalHeight(),
+          }}
+          headerLeading={
+            <WinkfoldAvatar seed={props.avatarSeed} size={modalAvatarSize} />
+          }
+          onClose={props.onClose}
+        >
+          {content()}
+        </Modal>
       }
-      onClose={props.onClose}
     >
-      <View style={{ gap: space[12] }}>
-        <If when={timing()}>
-          {(t) => (
-            <NextRunTimingBar timing={t()} testID="next-process-timing" />
-          )}
-        </If>
-
-        <If when={blocks().length > 0}>
-          <NextTranscriptBlocks
-            testID="next-process-steps"
-            blocks={blocks()}
-            isStepOpen={isStepOpen}
-            onToggleStep={toggleStep}
-          />
-        </If>
-
-        <If when={loadingTranscript()}>
-          <NextDetailSkeleton
-            label={uiText("loadingRunTranscript")}
-            style={{ padding: 0 }}
-          />
-        </If>
-
-        <If when={emptyNotice()}>
-          {(msg) => (
-            <View testID="next-process-empty">
-              <NextText variant="small" tone="muted" mono>
-                {msg()}
-              </NextText>
-            </View>
-          )}
-        </If>
-
-        <If when={failure()}>
-          {(err) => (
-            <NextStatusBanner
-              testID="next-process-failure"
-              tone="danger"
-              role="alert"
-              message={err()}
-            />
-          )}
-        </If>
-      </View>
-    </Modal>
+      <NextPhonePage
+        testID="next-process-modal"
+        headerTestID="next-process-phone-header"
+        closeTestID="next-process-close-btn"
+        title={uiText("processOf", { name: props.senderName })}
+        subtitle={subtitle()}
+        headerLeading={
+          <WinkfoldAvatar seed={props.avatarSeed} size={modalAvatarSize} />
+        }
+        onClose={props.onClose}
+      >
+        {content()}
+      </NextPhonePage>
+    </If>
   );
 }

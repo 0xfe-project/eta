@@ -34,7 +34,9 @@ import {
   savedNotice,
 } from "../../shared/artifact-preview";
 import { openExternalLink, openLinkOrPickBrowser } from "../../shared/browsers";
+import { NEXT_PHONE_WIDTH } from "../../shared/next-responsive";
 import { settled } from "../../shared/pending";
+import { canHover } from "../../shared/pointer";
 import {
   hostArtifactUrl,
   validateArtifactShareUrl,
@@ -60,16 +62,73 @@ import {
 } from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
 import { NextEmptyState } from "./load-state";
-import { Modal } from "./modal";
+import { Modal, NextPhonePage } from "./modal";
+import { NextPopover } from "./popover";
 import { NextSelect } from "./select";
 import { NextDetailSkeleton } from "./skeleton";
 import { NextStatusBanner } from "./status-banner";
 import { NextText } from "./text";
 
-const artifactModalMargin = 64;
 const toolbarHeight = control.touch;
 const shareBannerHeight = 36;
 const versionSelectMinWidth = 128;
+const phoneVersionSelectMinWidth = 92;
+const phoneMenuMinWidth = 188;
+
+function PhoneMenuItem(props: {
+  label: string;
+  icon: KubaiIconName;
+  iconTone?: Parameters<typeof KubaiIcon>[0]["tone"];
+  active?: boolean;
+  disabled?: boolean;
+  testID?: string;
+  onPress: (event: PressEvent) => void;
+}) {
+  const c = colors();
+  const el = () => nextElevation(c());
+  return (
+    <View
+      testID={props.testID}
+      role="menuitem"
+      accessibilityLabel={props.label}
+      accessibilityState={{ disabled: props.disabled }}
+      onPress={props.disabled ? undefined : props.onPress}
+      hoverStyle={
+        props.disabled || !canHover
+          ? undefined
+          : { backgroundColor: el().cardHover }
+      }
+      activeStyle={
+        props.disabled ? undefined : { backgroundColor: el().cardHover }
+      }
+      focusVisibleStyle={focusRing(c(), "inset")}
+      style={{
+        ...row,
+        gap: space[8],
+        minHeight: control.lg,
+        paddingHorizontal: space[12],
+        borderRadius: radius.sm,
+        opacity: props.disabled ? opacity.disabled : 1,
+        cursor: props.disabled ? "default" : "pointer",
+      }}
+    >
+      <KubaiIcon
+        name={props.icon}
+        sm
+        tone={props.iconTone ?? (props.active ? "green" : undefined)}
+      />
+      <NextText
+        variant="small"
+        tone={props.active ? "green" : "ink"}
+        weight={weight.medium}
+        lines={1}
+        style={{ flex: 1, minWidth: 0 }}
+      >
+        {props.label}
+      </NextText>
+    </View>
+  );
+}
 
 function ToolbarButton(props: {
   label: string;
@@ -208,6 +267,8 @@ export function ArtifactPreviewModal(props: {
   const busy = signal(false);
   const copied = signal(false);
   const confirmingShare = signal(false);
+  const phoneMenuOpen = signal(false);
+  const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
   const files = createArtifactFileSaver();
   const saveArtifactFile = files.save;
   const downloading = signal(false);
@@ -225,6 +286,7 @@ export function ArtifactPreviewModal(props: {
   let exportProgress: ProgressHandle | undefined;
   let exportPdfBtnRef: ViewRef | undefined;
   let downloadBtnRef: ViewRef | undefined;
+  let phoneMenuRef: ViewRef | undefined;
   let nativeShareLinkBtnRef: ViewRef | undefined;
   let frame: WebViewRef | undefined;
   /** The renderer is mounted for an export (`rendersOnDemand`). */
@@ -411,7 +473,7 @@ export function ArtifactPreviewModal(props: {
         number,
         "pdf",
         controller.signal,
-        exportPdfBtnRef,
+        exportPdfBtnRef ?? phoneMenuRef,
       );
       if (controller.signal.aborted) {
         progress.dismiss();
@@ -508,7 +570,7 @@ export function ArtifactPreviewModal(props: {
         current.number,
         "zip",
         request.signal,
-        downloadBtnRef,
+        downloadBtnRef ?? phoneMenuRef,
       );
       if (request.signal.aborted) {
         progress.dismiss();
@@ -569,148 +631,8 @@ export function ArtifactPreviewModal(props: {
     downloading();
   const downloadDisabled = () => !item() || downloading() || exportingPdf();
 
-  return (
-    <Modal
-      testID="next-artifact-preview-modal"
-      title={title()}
-      width={Math.max(0, windowSize().width - artifactModalMargin)}
-      scroll={false}
-      hideHeader
-      flush
-      panelStyle={{
-        height: Math.max(0, windowSize().height - artifactModalMargin),
-        maxHeight: "100%",
-      }}
-      onClose={props.onClose}
-    >
-      <View
-        testID="next-artifact-preview-toolbar"
-        style={{
-          ...row,
-          height: toolbarHeight,
-          paddingHorizontal: space[12],
-          gap: space[8],
-          backgroundColor: el().popover,
-          borderBottomWidth: border.hair,
-          borderColor: hairlineColor(),
-          flexShrink: 0,
-        }}
-      >
-        <View style={{ ...row, flex: 1, minWidth: 0, gap: space[8] }}>
-          <KubaiIcon name="artifact" sm />
-          <NextText
-            variant="small"
-            weight={weight.strong}
-            lines={1}
-            style={{ flex: 1, minWidth: 0 }}
-          >
-            {title()}
-          </NextText>
-        </View>
-
-        <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
-          <If when={versions().length > 0}>
-            <NextSelect
-              testID="next-artifact-version-select"
-              popupTestID="next-artifact-version-list"
-              label={uiText("artifactVersion")}
-              value={version() !== undefined ? String(version()) : ""}
-              options={versionOptions()}
-              minWidth={versionSelectMinWidth}
-              align="end"
-              onChange={(next) => selectedVersion.set(Number(next))}
-            />
-          </If>
-
-          <View
-            testID="next-artifact-action-group"
-            role="group"
-            style={{
-              ...row,
-              padding: space[2],
-              gap: space[2],
-              borderRadius: radius.lg,
-              backgroundColor: el().isDark ? el().canvas : c().selectedSoft,
-              borderWidth: el().isDark ? border.hair : 0,
-              borderColor: el().isDark ? el().surfaceBorder : undefined,
-              flexShrink: 0,
-            }}
-          >
-            <ToolbarButton
-              grouped
-              testID="next-artifact-share-btn"
-              label={
-                item()?.shareUrl ? uiText("unshare") : uiText("sharePublicly")
-              }
-              icon="globe"
-              active={Boolean(item()?.shareUrl)}
-              disabled={busy() || !item()}
-              onPress={() =>
-                item()?.shareUrl ? void unshare() : confirmingShare.set(true)
-              }
-            />
-
-            <If when={hasViewer()}>
-              <ToolbarButton
-                grouped
-                testID="next-artifact-export-pdf-btn"
-                buttonRef={(node) => {
-                  exportPdfBtnRef = node;
-                }}
-                label={uiText("exportPdf")}
-                icon="printer"
-                disabled={exportDisabled()}
-                onPress={() => void exportPdf()}
-              />
-            </If>
-
-            <If when={hasViewer()}>
-              <ToolbarButton
-                grouped
-                testID="next-artifact-open-browser-btn"
-                label={text("nextOpen")}
-                accessibilityLabel={text("nextOpenInBrowser")}
-                icon="external"
-                disabled={!url()}
-                onPress={(event) => openPreview(event)}
-              />
-            </If>
-
-            <ToolbarButton
-              grouped
-              testID="next-artifact-download-btn"
-              buttonRef={(node) => {
-                downloadBtnRef = node;
-              }}
-              label={uiText(downloading() ? "downloading" : "download")}
-              icon="download"
-              disabled={downloadDisabled()}
-              onPress={() => void download()}
-            />
-          </View>
-
-          <View
-            testID="next-artifact-close-btn"
-            role="button"
-            accessibilityLabel="Close"
-            onPress={props.onClose}
-            hoverStyle={{ backgroundColor: el().cardHover }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              width: control.md,
-              height: control.md,
-              borderRadius: radius.md,
-              alignItems: "center",
-              justifyContent: "center",
-              cursor: "pointer",
-              flexShrink: 0,
-            }}
-          >
-            <KubaiIcon name="close" sm />
-          </View>
-        </View>
-      </View>
-
+  const previewBody = () => (
+    <>
       {files.writer()}
 
       <If when={downloadProblem()}>
@@ -1093,6 +1015,281 @@ export function ArtifactPreviewModal(props: {
           </NextText>
         </Modal>
       </If>
-    </Modal>
+    </>
+  );
+
+  return (
+    <If
+      when={isPhone()}
+      else={
+        <Modal
+          testID="next-artifact-preview-modal"
+          title={title()}
+          width="100%"
+          scroll={false}
+          hideHeader
+          flush
+          panelStyle={{ height: "100%" }}
+          onClose={props.onClose}
+        >
+          <View
+            testID="next-artifact-preview-toolbar"
+            style={{
+              ...row,
+              height: toolbarHeight,
+              paddingHorizontal: space[12],
+              gap: space[8],
+              backgroundColor: el().popover,
+              borderBottomWidth: border.hair,
+              borderColor: hairlineColor(),
+              flexShrink: 0,
+            }}
+          >
+            <View style={{ ...row, flex: 1, minWidth: 0, gap: space[8] }}>
+              <KubaiIcon name="artifact" sm />
+              <NextText
+                variant="small"
+                weight={weight.strong}
+                lines={1}
+                style={{ flex: 1, minWidth: 0 }}
+              >
+                {title()}
+              </NextText>
+            </View>
+
+            <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+              <If when={versions().length > 0}>
+                <NextSelect
+                  testID="next-artifact-version-select"
+                  popupTestID="next-artifact-version-list"
+                  label={uiText("artifactVersion")}
+                  value={version() !== undefined ? String(version()) : ""}
+                  options={versionOptions()}
+                  minWidth={versionSelectMinWidth}
+                  align="end"
+                  onChange={(next) => selectedVersion.set(Number(next))}
+                />
+              </If>
+
+              <View
+                testID="next-artifact-action-group"
+                role="group"
+                style={{
+                  ...row,
+                  padding: space[2],
+                  gap: space[2],
+                  borderRadius: radius.lg,
+                  backgroundColor: el().isDark ? el().canvas : c().selectedSoft,
+                  borderWidth: el().isDark ? border.hair : 0,
+                  borderColor: el().isDark ? el().surfaceBorder : undefined,
+                  flexShrink: 0,
+                }}
+              >
+                <ToolbarButton
+                  grouped
+                  testID="next-artifact-share-btn"
+                  label={
+                    item()?.shareUrl
+                      ? uiText("unshare")
+                      : uiText("sharePublicly")
+                  }
+                  icon="globe"
+                  active={Boolean(item()?.shareUrl)}
+                  disabled={busy() || !item()}
+                  onPress={() =>
+                    item()?.shareUrl
+                      ? void unshare()
+                      : confirmingShare.set(true)
+                  }
+                />
+
+                <If when={hasViewer()}>
+                  <ToolbarButton
+                    grouped
+                    testID="next-artifact-export-pdf-btn"
+                    buttonRef={(node) => {
+                      exportPdfBtnRef = node;
+                    }}
+                    label={uiText("exportPdf")}
+                    icon="printer"
+                    disabled={exportDisabled()}
+                    onPress={() => void exportPdf()}
+                  />
+                </If>
+
+                <If when={hasViewer()}>
+                  <ToolbarButton
+                    grouped
+                    testID="next-artifact-open-browser-btn"
+                    label={text("nextOpen")}
+                    accessibilityLabel={text("nextOpenInBrowser")}
+                    icon="external"
+                    disabled={!url()}
+                    onPress={(event) => openPreview(event)}
+                  />
+                </If>
+
+                <ToolbarButton
+                  grouped
+                  testID="next-artifact-download-btn"
+                  buttonRef={(node) => {
+                    downloadBtnRef = node;
+                  }}
+                  label={uiText(downloading() ? "downloading" : "download")}
+                  icon="download"
+                  disabled={downloadDisabled()}
+                  onPress={() => void download()}
+                />
+              </View>
+
+              <View
+                testID="next-artifact-close-btn"
+                role="button"
+                accessibilityLabel="Close"
+                onPress={props.onClose}
+                hoverStyle={{ backgroundColor: el().cardHover }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  width: control.md,
+                  height: control.md,
+                  borderRadius: radius.md,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                  flexShrink: 0,
+                }}
+              >
+                <KubaiIcon name="close" sm />
+              </View>
+            </View>
+          </View>
+          {previewBody()}
+        </Modal>
+      }
+    >
+      <NextPhonePage
+        testID="next-artifact-preview-modal"
+        headerTestID="next-artifact-phone-header"
+        closeTestID="next-artifact-close-btn"
+        title={title()}
+        scroll={false}
+        flush
+        background="popover"
+        onClose={props.onClose}
+        headerActions={
+          <>
+            <If when={versions().length > 0}>
+              <NextSelect
+                testID="next-artifact-version-select"
+                popupTestID="next-artifact-version-list"
+                label={uiText("artifactVersion")}
+                value={version() !== undefined ? String(version()) : ""}
+                options={versionOptions()}
+                minWidth={phoneVersionSelectMinWidth}
+                align="end"
+                onChange={(next) => selectedVersion.set(Number(next))}
+              />
+            </If>
+            <NextPopover
+              open={phoneMenuOpen()}
+              placement="bottom"
+              align="end"
+              onOpenChange={phoneMenuOpen.set}
+              popupStyle={{
+                minWidth: phoneMenuMinWidth,
+                padding: space[4],
+              }}
+              trigger={
+                <View
+                  ref={(node) => {
+                    phoneMenuRef = node;
+                  }}
+                  testID="next-artifact-phone-menu-btn"
+                  role="button"
+                  accessibilityLabel={uiText("artifactActions")}
+                  accessibilityState={{ expanded: phoneMenuOpen() }}
+                  onPress={() => phoneMenuOpen.set(!phoneMenuOpen())}
+                  hitSlop={(control.touch - control.lg) / 2}
+                  hoverStyle={
+                    canHover ? { backgroundColor: el().cardHover } : undefined
+                  }
+                  activeStyle={{
+                    backgroundColor: el().cardHover,
+                    opacity: opacity.hover,
+                  }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    width: control.lg,
+                    height: control.lg,
+                    borderRadius: radius.md,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    cursor: "pointer",
+                    flexShrink: 0,
+                  }}
+                >
+                  <KubaiIcon name="more" sm />
+                </View>
+              }
+            >
+              <View testID="next-artifact-phone-menu" style={{ gap: space[2] }}>
+                <PhoneMenuItem
+                  testID="next-artifact-share-btn"
+                  label={
+                    item()?.shareUrl
+                      ? uiText("unshare")
+                      : uiText("sharePublicly")
+                  }
+                  icon="globe"
+                  active={Boolean(item()?.shareUrl)}
+                  disabled={busy() || !item()}
+                  onPress={() => {
+                    phoneMenuOpen.set(false);
+                    if (item()?.shareUrl) void unshare();
+                    else confirmingShare.set(true);
+                  }}
+                />
+                <If when={hasViewer()}>
+                  <PhoneMenuItem
+                    testID="next-artifact-export-pdf-btn"
+                    label={uiText("exportPdf")}
+                    icon="printer"
+                    disabled={exportDisabled()}
+                    onPress={() => {
+                      phoneMenuOpen.set(false);
+                      void exportPdf();
+                    }}
+                  />
+                </If>
+                <If when={hasViewer()}>
+                  <PhoneMenuItem
+                    testID="next-artifact-open-browser-btn"
+                    label={text("nextOpenInBrowser")}
+                    icon="external"
+                    disabled={!url()}
+                    onPress={(event) => {
+                      phoneMenuOpen.set(false);
+                      openPreview(event);
+                    }}
+                  />
+                </If>
+                <PhoneMenuItem
+                  testID="next-artifact-download-btn"
+                  label={uiText(downloading() ? "downloading" : "download")}
+                  icon="download"
+                  disabled={downloadDisabled()}
+                  onPress={() => {
+                    phoneMenuOpen.set(false);
+                    void download();
+                  }}
+                />
+              </View>
+            </NextPopover>
+          </>
+        }
+      >
+        {previewBody()}
+      </NextPhonePage>
+    </If>
   );
 }
