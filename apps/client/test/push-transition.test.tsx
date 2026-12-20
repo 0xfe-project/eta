@@ -1,15 +1,109 @@
+import type { LayoutTreeNode } from "nsh/test";
 import { expect, open, test } from "nsh/test";
 
 const fixture = "./fixtures/push-transition.tsx";
 
-test("PushStack animates push/pop while preserving leaving snapshot content", async () => {
+function hasNodeType(nodes: LayoutTreeNode[], type: string): boolean {
+  for (const node of nodes) {
+    if (node.type === type) return true;
+    if (hasNodeType(node.children, type)) return true;
+  }
+  return false;
+}
+
+test("PushStack uses native NavStack on iOS and Android, preserving base state and syncing onDismiss/onChange", async () => {
+  for (const platform of ["ios", "android"] as const) {
+    const app = await open(fixture, {
+      width: 390,
+      height: 844,
+      platform,
+    });
+
+    // Native NavStack mounts a `stack` + `screen` node in the layout tree.
+    expect(hasNodeType(app.layoutTree(), "stack")).toBe(true);
+    expect(app.shows("id:base-view")).toBe(true);
+    expect(app.shows("id:detail-view")).toBe(false);
+    expect(app.shows("text:base-mounts:1")).toBe(true);
+
+    // Mutate local state inside base layer before pushing.
+    await app.press("id:inc-base-counter");
+    expect(app.shows("text:base-counter:1")).toBe(true);
+
+    // Push Alpha -> detail screen is on top; onBack has not fired.
+    await app.press("id:open-alpha");
+    await app.waitFor("id:detail-view");
+    expect(app.shows("text:Detail:Alpha")).toBe(true);
+    expect(app.shows("text:on-back:0")).toBe(true);
+
+    // User back (iOS swipe / Android native stack pop) fires onBack exactly once
+    // and reveals the base screen with its mounted state preserved (no remount).
+    await app.back();
+    await app.waitFor("id:base-view");
+    expect(app.shows("id:detail-view")).toBe(false);
+    expect(app.shows("text:on-back:1")).toBe(true);
+    expect(app.shows("text:base-counter:1")).toBe(true);
+    expect(app.shows("text:base-mounts:1")).toBe(true);
+
+    // App-driven pop (pressing Back button inside pushed view) does NOT double-fire onBack.
+    await app.press("id:open-beta");
+    await app.waitFor("id:detail-view");
+    expect(app.shows("text:Detail:Beta")).toBe(true);
+
+    await app.press("id:close-detail");
+    await app.waitFor("id:base-view");
+    expect(app.shows("id:detail-view")).toBe(false);
+    expect(app.shows("text:on-back:1")).toBe(true);
+    expect(app.shows("text:parent-back:0")).toBe(true);
+  }
+});
+
+test("PushStack on Android coordinates native NavStack with BackHandler overlays and parent handlers", async () => {
   const app = await open(fixture, {
     width: 390,
     height: 844,
     platform: "android",
+  });
+
+  // At root, parent navigation handler is active so progress listener is attached.
+  expect(app.shows("text:progress:true")).toBe(true);
+
+  // Pushing native NavStack detaches JS progress listener so Android native Predictive Back previews the pop.
+  await app.press("id:open-alpha");
+  await app.waitFor("id:detail-view");
+  expect(app.shows("text:progress:false")).toBe(true);
+
+  // Opening an overlay above the pushed NavStack re-attaches progress listener and intercepts back first.
+  await app.press("id:toggle-overlay");
+  await app.waitFor("id:test-overlay");
+  expect(app.shows("text:progress:true")).toBe(true);
+
+  // Back #1: closes overlay without popping NavStack underneath.
+  await app.back();
+  await app.waitFor("id:test-overlay", { state: "gone" });
+  expect(app.shows("id:detail-view")).toBe(true);
+  expect(app.shows("text:on-back:0")).toBe(true);
+  expect(app.shows("text:progress:false")).toBe(true);
+
+  // Back #2: native NavStack pops detail -> onBack fires once, parent not reached.
+  await app.back();
+  await app.waitFor("id:base-view");
+  expect(app.shows("text:on-back:1")).toBe(true);
+  expect(app.shows("text:parent-back:0")).toBe(true);
+
+  // Back #3: reaches parent navigation handler cleanly.
+  await app.back();
+  await app.waitFor("text:parent-back:1");
+});
+
+test("PushStack on Web keeps compositor createPushTransition without native NavStack", async () => {
+  const app = await open(fixture, {
+    width: 390,
+    height: 844,
+    platform: "web",
     clock: {},
   });
 
+  expect(hasNodeType(app.layoutTree(), "stack")).toBe(false);
   app.clock!.pause();
   expect(app.shows("id:base-view")).toBe(true);
   expect(app.shows("id:detail-view")).toBe(false);
@@ -37,7 +131,7 @@ test("PushStack animates push/pop while preserving leaving snapshot content", as
   expect(app.shows("id:detail-view")).toBe(false);
 });
 
-test("PushStack is interruptible mid-flight on push->pop and pop->push", async () => {
+test("Compositor PushStack is interruptible mid-flight on push->pop and pop->push", async () => {
   const app = await open(fixture, {
     width: 390,
     height: 844,
@@ -45,6 +139,7 @@ test("PushStack is interruptible mid-flight on push->pop and pop->push", async (
     clock: {},
   });
 
+  await app.press("id:use-compositor");
   app.clock!.pause();
 
   // Interrupt push mid-flight with Android back.
@@ -87,7 +182,7 @@ test("PushStack Android back disables immediately on pop so rapid double-back re
   await app.clock!.runFor(300);
   expect(app.shows("text:parent-back:0")).toBe(true);
 
-  // First back pops detail; second back during exit animation reaches parent.
+  // First back pops detail; second back reaches parent.
   await app.back();
   await app.clock!.runFor(40);
   await app.back();
@@ -97,7 +192,7 @@ test("PushStack Android back disables immediately on pop so rapid double-back re
   expect(app.shows("text:parent-back:1")).toBe(true);
 });
 
-test("PushStack settles immediately without linger when reduceMotion is enabled", async () => {
+test("Compositor PushStack settles immediately without linger when reduceMotion is enabled", async () => {
   const app = await open(fixture, {
     width: 390,
     height: 844,
@@ -106,6 +201,7 @@ test("PushStack settles immediately without linger when reduceMotion is enabled"
     clock: {},
   });
 
+  await app.press("id:use-compositor");
   app.clock!.pause();
   await app.press("id:open-alpha");
   await app.clock!.runFor(10);
@@ -139,7 +235,7 @@ test("PushStack switches layers immediately without mid-flight coexistence when 
   expect(app.shows("id:detail-view")).toBe(false);
 });
 
-test("PushStack Predictive Back scrub mounts base underneath and cancel restores settled detail", async () => {
+test("Compositor PushStack Predictive Back scrub mounts base underneath and cancel restores settled detail", async () => {
   const app = await open(fixture, {
     width: 390,
     height: 844,
@@ -147,6 +243,7 @@ test("PushStack Predictive Back scrub mounts base underneath and cancel restores
     clock: {},
   });
 
+  await app.press("id:use-compositor");
   app.clock!.pause();
   await app.press("id:open-alpha");
   await app.clock!.runFor(300);
@@ -166,7 +263,7 @@ test("PushStack Predictive Back scrub mounts base underneath and cancel restores
   expect(app.shows("id:base-view")).toBe(false);
 });
 
-test("PushStack Predictive Back end->press continues leave() seamlessly from scrubbed position (left & right edge)", async () => {
+test("Compositor PushStack Predictive Back end->press continues leave() seamlessly from scrubbed position (left & right edge)", async () => {
   for (const edgeButton of ["id:scrub-end-left", "id:scrub-end-right"]) {
     const app = await open(fixture, {
       width: 390,
@@ -175,6 +272,7 @@ test("PushStack Predictive Back end->press continues leave() seamlessly from scr
       clock: {},
     });
 
+    await app.press("id:use-compositor");
     app.clock!.pause();
     await app.press("id:open-alpha");
     await app.clock!.runFor(300);
@@ -198,7 +296,7 @@ test("PushStack Predictive Back end->press continues leave() seamlessly from scr
   }
 });
 
-test("PushStack Predictive Back respects reduceMotion by skipping scrub preview", async () => {
+test("Compositor PushStack Predictive Back respects reduceMotion by skipping scrub preview", async () => {
   const app = await open(fixture, {
     width: 390,
     height: 844,
@@ -207,6 +305,7 @@ test("PushStack Predictive Back respects reduceMotion by skipping scrub preview"
     clock: {},
   });
 
+  await app.press("id:use-compositor");
   app.clock!.pause();
   await app.press("id:open-alpha");
   await app.clock!.runFor(10);

@@ -59,7 +59,10 @@ import { border, control, radius, space, weight } from "../shared/tokens";
 import { NextClientUpdateNotice } from "./navigation/client-update-notice";
 import { NextPhoneChatList } from "./navigation/phone-chat-list";
 import { NextPhoneMorePage } from "./navigation/phone-more-page";
-import { NextPhoneTabBar } from "./navigation/phone-tab-bar";
+import {
+  NextPhoneTabBar,
+  useNativePhoneTabBar,
+} from "./navigation/phone-tab-bar";
 import { NextReconnectingBanner } from "./navigation/reconnecting-banner";
 import { NextSearchPalette } from "./navigation/search-palette";
 import { NextSidebar } from "./navigation/sidebar";
@@ -706,18 +709,23 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     </>
   );
 
-  const renderPhoneTabShell = (content: () => JSX.Element) => (
-    <View style={{ ...grow, minHeight: 0 }}>
+  const nativeIosTabBar = useNativePhoneTabBar();
+
+  const renderPhoneTabShell = (content: () => JSX.Element) =>
+    nativeIosTabBar ? (
       <View style={{ ...grow, minHeight: 0 }}>{content()}</View>
-      <If when={!keyboardShown()}>
-        <NextPhoneTabBar
-          page={workspacePage()}
-          pendingCount={pendingCount()}
-          onSelect={selectPhoneTab}
-        />
-      </If>
-    </View>
-  );
+    ) : (
+      <View style={{ ...grow, minHeight: 0 }}>
+        <View style={{ ...grow, minHeight: 0 }}>{content()}</View>
+        <If when={!keyboardShown()}>
+          <NextPhoneTabBar
+            page={workspacePage()}
+            pendingCount={pendingCount()}
+            onSelect={selectPhoneTab}
+          />
+        </If>
+      </View>
+    );
 
   const renderPhoneMoreSubpage = () => (
     <View style={{ ...grow, minHeight: 0, backgroundColor: c().canvas }}>
@@ -763,7 +771,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   );
 
   const renderMainWorkspace = () => (
-    <View style={{ ...grow, minHeight: 0 }}>
+    <View style={{ ...grow, minHeight: 0, position: "relative" }}>
       <If when={isPhone()}>
         <If when={workspacePage() === "chat" || workspacePage() === "captain"}>
           <PushStack
@@ -833,6 +841,15 @@ export function NextWorkspace(props: NextWorkspaceProps) {
               onDetailClosed={() => focusedTask.set("")}
             />
           ))}
+        </If>
+
+        <If when={nativeIosTabBar}>
+          <NextPhoneTabBar
+            page={workspacePage()}
+            pendingCount={pendingCount()}
+            hidden={keyboardShown() || page() === "settings"}
+            onSelect={selectPhoneTab}
+          />
         </If>
       </If>
 
@@ -917,6 +934,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           testID="next-settings-stack"
           open={page() === "settings"}
           animated={isPhone()}
+          native={isPhone()}
           backPriority="navigation"
           onBack={() => navigate(previousPage())}
           base={renderMainWorkspace}

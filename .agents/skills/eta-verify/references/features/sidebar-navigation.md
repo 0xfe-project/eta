@@ -12,7 +12,7 @@ Persistent workspace shell: left rail, utility nav order, groups, `Cmd/Ctrl+K` p
 - `group-actions`: context menu to rename, reset context, or archive a conversation.
 - `search-palette`: `Cmd/Ctrl+K` switcher across groups, tasks, messages, agents, artifacts, and quick actions.
 - `host-switcher`: `ETA ⌄` (`next-host-btn`) popover plus reconnecting banner and client update notice.
-- `android-back-stack`: unified LIFO `BackHandler` stack (`src/shared/back-handler.ts`, priority `overlay > drawer > detail > navigation > root`) across Colorful (`NextWorkspace` and Next overlays/sub-pages) and Minimalist (`Workspace` and Legacy overlays/layers) down to `BackHandler.exitApp()`. Includes Android 14+ Predictive Back (`BackHandler.on("progress")` / `dispatchBackProgress`) with reactive root-level listener release (so system back-to-home preview stays intact at root), interactive scrub/cancel/seamless-pop in `createPushTransition` & `PushStack`, and compositor-only preview feedback in `NextBottomSheet`, `NextModal`, `NextFullscreenOverlay`, and narrow left/right sidebar drawers.
+- `android-back-stack`: unified LIFO `BackHandler` stack (`src/shared/back-handler.ts`, priority `overlay > drawer > detail > navigation > root`) across Colorful (`NextWorkspace` and Next overlays/sub-pages) and Minimalist (`Workspace` and Legacy overlays/layers) down to `BackHandler.exitApp()`. Includes Android 14+ Predictive Back (`BackHandler.on("progress")` / `dispatchBackProgress`) with reactive root-level listener release (so system back-to-home preview stays intact at root), interactive scrub/cancel/seamless-pop in `createPushTransition` & `PushStack`, compositor-only preview feedback in `NextBottomSheet`, `NextModal`, `NextFullscreenOverlay`, and narrow left/right sidebar drawers, `registerNativeNavStack` coordination with mobile native `<NavStack>` (`PushStack`) so overlays still intercept back first while native stack pops yield cleanly without double-pop, and an iOS-only native Liquid Glass `<TabBar>` (`useNativePhoneTabBar` in `src/next/navigation/phone-tab-bar.tsx`, keeping Android's custom `NextPhoneTabBar`).
 
 ## How to get to it (user POV)
 
@@ -30,6 +30,7 @@ bun run --cwd apps/client test test/next-shell-parity.test.tsx
 bun run --cwd apps/client test test/next-drag-customization.test.tsx
 bun run --cwd apps/client test test/back-handler.test.ts
 bun run --cwd apps/client test test/push-transition.test.tsx
+bun run --cwd apps/client test test/mobile-nav-tabbar.test.tsx
 bun run --cwd apps/client test test/android-back-navigation.test.tsx
 ```
 

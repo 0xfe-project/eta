@@ -1,0 +1,120 @@
+name: iOS Simulator Screenshots
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS GitHub Actions runner image (macos-26 for Xcode 26 / iOS 26 Liquid Glass)
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-latest
+      test_path:
+        description: Client nsh test file to execute on iOS Simulator
+        type: string
+        default: test/ios-simulator-screenshots.test.tsx
+  pull_request:
+    paths:
+      - .github/workflows/ios-simulator-screenshots.yml
+      - apps/client/src/next/navigation/phone-tab-bar.tsx
+      - apps/client/src/next/ui/push-stack.tsx
+      - apps/client/test/ios-simulator-screenshots.test.tsx
+      - apps/client/test/fixtures/ios-simulator-showcase.tsx
+
+permissions:
+  contents: read
+
+jobs:
+  ios-simulator:
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - run: bun install --frozen-lockfile --ignore-scripts
+
+      - uses: ./.github/actions/setup-nsh
+
+      - name: Install Rust iOS Simulator target
+        run: rustup target add aarch64-apple-ios-sim
+
+      - name: Cache NSH and Cargo build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.nsh
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/client/.nsh
+          key: ios-sim-${{ runner.os }}-${{ hashFiles('.nsh_version', 'apps/client/nsh.json') }}
+          restore-keys: |
+            ios-sim-${{ runner.os }}-
+
+      - name: Boot newest iPhone Simulator
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun simctl list runtimes
+          xcrun simctl list devices available
+
+          udid=$(xcrun simctl list devices available -j | bun -e '
+            const data = JSON.parse(await Bun.stdin.text());
+            const iosRuntimes = Object.keys(data.devices)
+              .filter((r) => r.includes("iOS"))
+              .sort()
+              .reverse();
+            for (const runtime of iosRuntimes) {
+              const iphones = (data.devices[runtime] || []).filter(
+                (d) => d.isAvailable && d.name.startsWith("iPhone"),
+              );
+              const preferred =
+                iphones.find((d) => /iPhone (17|16|15) Pro$/.test(d.name)) ||
+                iphones.find((d) => /iPhone (17|16|15)$/.test(d.name)) ||
+                iphones.at(-1);
+              if (preferred) {
+                console.log(preferred.udid);
+                process.exit(0);
+              }
+            }
+            process.exit(1);
+          ')
+          echo "Selected simulator UDID: $udid"
+          echo "SIM_UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid" || true
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl status_bar "$udid" override \
+            --time "9:41" \
+            --batteryState charged \
+            --batteryLevel 100 \
+            --wifiBars 3 \
+            --cellularMode active \
+            --cellularBars 4 || true
+
+      - name: Capture iOS Simulator screenshots via nsh test --target ios
+        env:
+          TEST_PATH: ${{ inputs.test_path || 'test/ios-simulator-screenshots.test.tsx' }}
+        run: |
+          set -euo pipefail
+          rm -rf apps/client/.nsh/ios-screenshots
+          mkdir -p apps/client/.nsh/ios-screenshots
+          bun scripts/nsh-client.ts test -v --target ios --device "$SIM_UDID" "$TEST_PATH"
+          ls -lh apps/client/.nsh/ios-screenshots
+
+      - name: Upload iOS Simulator screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-screenshots
+          path: apps/client/.nsh/ios-screenshots/*.png
+          retention-days: 14
+          if-no-files-found: error

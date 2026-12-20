@@ -3,8 +3,12 @@ import type {
   BackPriority,
   BackProgressEvent,
 } from "../../shared/back-handler";
-import { cleanup, effect, View, windowSize } from "nsh";
-import { registerBackHandler } from "../../shared/back-handler";
+import { cleanup, effect, platform, View, windowSize } from "nsh";
+import { createNavStack, NavPage, NavStack } from "nsh/base";
+import {
+  registerBackHandler,
+  registerNativeNavStack,
+} from "../../shared/back-handler";
 import { motion } from "../../shared/motion";
 import {
   createPushTransition,
@@ -15,6 +19,12 @@ import {
 import { colors, fill, grow } from "../../shared/theme";
 
 const END_FALLBACK_MS = 32;
+
+type PushRoute = "base" | "pushed";
+
+function isNativeMobilePlatform(): boolean {
+  return platform.os === "ios" || platform.os === "android";
+}
 
 export interface PushStackProps {
   /** Whether the pushed layer is currently open. */
@@ -43,20 +53,121 @@ export interface PushStackProps {
   testID?: string;
   /** Optional testID for the pushed layer container. */
   pushedTestID?: string;
+  /** Hide the native iOS bottom TabBar while the pushed page is on top (default `true`). */
+  hidesBottomBarWhenPushed?: boolean;
+  /** Force compositor mode (`false`) even on iOS/Android. Defaults to `true` on mobile phone stacks. */
+  native?: boolean;
   /** Base layer (e.g. list or root page). */
   base: () => JSX.Element;
   /** Pushed layer (e.g. detail or subpage). Kept mounted during pop exit. */
   pushed: () => JSX.Element;
 }
 
+function NativePushStack(props: PushStackProps) {
+  const c = colors();
+  const stack = createNavStack<PushRoute>(
+    props.open ? ["base", "pushed"] : ["base"],
+  );
+  let popNotified = false;
+
+  if (props.onBack) {
+    registerNativeNavStack({
+      priority: props.backPriority ?? "detail",
+      enabled: () => props.open && (props.backEnabled ?? true),
+    });
+  }
+
+  effect(() => {
+    const isOpen = props.open;
+    const depth = stack.routes().length;
+    if (isOpen && depth < 2) {
+      popNotified = false;
+      stack.push("pushed");
+    } else if (!isOpen && depth > 1) {
+      stack.popToRoot();
+    }
+  });
+
+  const handleUserPop = () => {
+    if (popNotified || !props.open) return;
+    popNotified = true;
+    props.onBack?.();
+  };
+
+  const canPop = () => Boolean(props.onBack) && (props.backEnabled ?? true);
+
+  return (
+    <NavStack
+      testID={props.testID}
+      state={stack}
+      style={{
+        ...grow,
+        minHeight: 0,
+      }}
+      onChange={(event) => {
+        if (event.routes.length < 2) {
+          handleUserPop();
+        } else {
+          popNotified = false;
+        }
+      }}
+    >
+      {(route) =>
+        route === "base" ? (
+          <NavPage headerVisible={false} style={{ ...grow, minHeight: 0 }}>
+            {props.base()}
+          </NavPage>
+        ) : (
+          <NavPage
+            testID={props.pushedTestID}
+            headerVisible={false}
+            hidesBottomBarWhenPushed={props.hidesBottomBarWhenPushed ?? true}
+            popOnBack={canPop()}
+            popOnSwipe={canPop()}
+            animation={props.animated === false ? "none" : undefined}
+            onDismiss={handleUserPop}
+            style={{
+              ...grow,
+              minHeight: 0,
+              backgroundColor: c().canvas,
+            }}
+          >
+            {props.pushed()}
+          </NavPage>
+        )
+      }
+    </NavStack>
+  );
+}
+
 /**
  * Declarative two-layer push/pop navigation container.
- * Mounts both layers only while animating or scrubbing so idle views carry zero
- * off-screen layout or scroll cost, blocks pointer events on a leaving or
- * scrubbed layer, and wires `registerBackHandler` (including Android 14+
- * predictive-back `onProgress` preview) when `onBack` is supplied.
+ *
+ * - On **iOS & Android** phone stacks (no custom `fade` / `travel` override),
+ *   delegates to NSH's native `<NavStack>` + `<NavPage headerVisible={false}>`
+ *   for real `UINavigationController` swipe-back, Android native Predictive
+ *   Back, preserved underlying page state, and `hidesBottomBarWhenPushed`
+ *   coordination.
+ * - On **Desktop & Web** (and tablet subtle fade-slide transitions), mounts
+ *   both layers only while animating or scrubbing via `createPushTransition`,
+ *   blocks pointer events on a leaving or scrubbed layer, and wires
+ *   `registerBackHandler` when `onBack` is supplied.
  */
 export function PushStack(props: PushStackProps) {
+  const useNative =
+    isNativeMobilePlatform() &&
+    props.native !== false &&
+    !props.fade &&
+    props.travel === undefined;
+
+  if (useNative) {
+    return <NativePushStack {...props} />;
+  }
+
+  return <CompositorPushStack {...props} />;
+}
+
+function CompositorPushStack(props: PushStackProps) {
   const c = colors();
   const tx = createPushTransition({
     travel: () =>
