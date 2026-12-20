@@ -6,6 +6,7 @@
 
 export const NEXT_RIGHT_RAIL_AUTO_COLLAPSE_WIDTH = 1200;
 export const NEXT_LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH = 1080;
+export const NEXT_DESKTOP_WIDTH = 1024;
 export const NEXT_PHONE_WIDTH = 600;
 
 export interface NextResponsiveLayout {

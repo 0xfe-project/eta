@@ -60,7 +60,7 @@ test("NextProcessWindow renders live steps, collapse/expand, brief vs detailed m
   await app.press("id:next-process-strip >> nth=0");
   await app.waitFor("id:next-process-modal");
   const collapsedBox = app.layout("id:next-process-modal")!;
-  expect(collapsedBox.width).toBe(956);
+  expect(collapsedBox.width).toBe(960);
   expect(collapsedBox.height).toBe(772);
   expect(app.texts()).toContain("Ada process");
   expect(app.texts()).toContain("read_file");
@@ -98,7 +98,7 @@ test("NextProcessWindow renders live steps, collapse/expand, brief vs detailed m
   expect(expandedAnswer.y - (expandedTool2.y + expandedTool2.height)).toBe(0);
 
   const expandedBox = app.layout("id:next-process-modal")!;
-  expect(expandedBox.width).toBe(956);
+  expect(expandedBox.width).toBe(960);
   expect(expandedBox.height).toBe(772);
 
   await app.press("label:Close");

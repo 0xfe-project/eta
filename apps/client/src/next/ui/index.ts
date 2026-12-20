@@ -14,7 +14,12 @@ export {
   NextLocalFileViewer,
 } from "./local-file-viewer";
 export { MarkdownSelectionTestHook, NextMarkdown } from "./markdown";
-export { Modal, NextFullscreenOverlay } from "./modal";
+export {
+  Modal,
+  NextFullscreenOverlay,
+  nextModalPadding,
+  NextPhonePage,
+} from "./modal";
 export { NextNotificationHost } from "./notifications";
 export { NextPopover } from "./popover";
 export { NextScroll } from "./scroll";
