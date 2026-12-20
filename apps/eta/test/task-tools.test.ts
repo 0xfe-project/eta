@@ -90,9 +90,7 @@ describe("the task tools", () => {
       "#1 [todo] Write the docs — never run, created by Ada",
     );
     expect(results[2]).toBe('#1 is now [in_review] "Write the docs".');
-    expect(results[3]).toBe(
-      "Commented on #1. It wakes nobody: you are the only one it would go to.",
-    );
+    expect(results[3]).toBe("Commented on #1. It goes to Ada (the executor).");
     // The task in full: its line, its description, and a timeline an agent can read.
     expect(results[4]).toContain(
       "#1 [in_review] Write the docs — never run, created by Ada",
@@ -268,7 +266,7 @@ describe("the task tools", () => {
       /^#2 is now \[todo\] "Renamed"\.\n\nNote: #2 was archived: the user archived it by hand at \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC: they put it away on purpose\. This change brought it back onto the board; tell the user\.$/,
     );
     expect(commented).toMatch(
-      /^Commented on #3\. It wakes nobody: you are the only one it would go to\.\n\nNote: #3 was archived: the user archived it by hand at .*This change brought it back onto the board; tell the user\.$/,
+      /^Commented on #3\. It goes to Ada \(the executor\)\.\n\nNote: #3 was archived: the user archived it by hand at .*This change brought it back onto the board; tell the user\.$/,
     );
     expect(reread).toMatch(
       /^#2 \[todo\] Renamed — never run, created by Ada\nWorks in/,
@@ -285,7 +283,7 @@ describe("the task tools", () => {
     // A task that is not archived gets no note.
     expect(plainUpdate).toBe('#1 is now [todo] "Kept still".');
     expect(plainComment).toBe(
-      "Commented on #1. It wakes nobody: you are the only one it would go to.",
+      "Commented on #1. It goes to Ada (the executor).",
     );
   });
 
@@ -1184,5 +1182,57 @@ describe("the task tools", () => {
     });
     expect(expiredEdit.isError).toBe(true);
     expect(expiredEdit.text).toContain("expired");
+  });
+
+  it("documents cross-scope self-wake in conversation comment_task and keeps own-comment rule in task scope", async () => {
+    const { models } = scriptedModels(() => say("ok"));
+    const w = await world({ models, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id]);
+    const task = w.host.product.board.create(
+      {
+        title: "Scoped description",
+        conversationId: group.id,
+        workspace: "local",
+      },
+      { kind: "agent", agentId: ada.id },
+    );
+
+    const convComment = w.host.product.sessionHooks
+      .sessionTools({
+        meta: {
+          id: "conv-desc-session",
+          createdAt: 0,
+          cwd: project.path,
+          agentId: ada.id,
+          conversationId: group.id,
+        },
+        session: undefined as never,
+      })
+      .find((tool) => tool.name === "comment_task")!;
+    const runComment = w.host.product.sessionHooks
+      .sessionTools({
+        meta: {
+          id: "run-desc-session",
+          createdAt: 0,
+          cwd: project.path,
+          agentId: ada.id,
+          conversationId: taskKey(task.id),
+        },
+        session: undefined as never,
+      })
+      .find((tool) => tool.name === "comment_task")!;
+
+    expect(convComment.description).not.toContain(
+      "Your own comment never wakes you",
+    );
+    expect(convComment.description).toContain(
+      "still wakes that task's isolated executor session",
+    );
+    expect(convComment.description).toContain("wake: false");
+    expect(runComment.description).toContain(
+      "Your own comment never wakes you.",
+    );
   });
 });

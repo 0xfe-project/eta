@@ -67,13 +67,20 @@ function normalizeAssignee(assignee: string | undefined): string | undefined {
  * How a comment is routed, for every agent that can comment: the rule, and when to wake nobody.
  * It is the board's `routeComment` in words.
  */
-const COMMENT_ROUTING =
-  "Who a comment wakes: without an @mention it goes to the task's executor; with @mentions " +
-  "(write @Name in the body, or list the names in `mentions`) it goes only to the agents named, " +
-  "each woken in a run of its own on the task, and not to the executor unless it is one of them. " +
-  "Your own comment never wakes you. Pass `wake: false` to record it without waking anyone: do " +
-  "that when you only approve, acknowledge or thank (or say it in the group instead). When you " +
-  "want rework, comment normally so the executor is woken to do it.";
+function commentRouting(scope: "conversation" | "task"): string {
+  const selfRule =
+    scope === "conversation"
+      ? "From a conversation, commenting on a task whose executor is you still wakes that task's isolated executor session unless `wake: false` is passed."
+      : "Your own comment never wakes you.";
+  return (
+    "Who a comment wakes: without an @mention it goes to the task's executor; with @mentions " +
+    "(write @Name in the body, or list the names in `mentions`) it goes only to the agents named, " +
+    "each woken in a run of its own on the task, and not to the executor unless it is one of them. " +
+    `${selfRule} Pass \`wake: false\` to record it without waking anyone: do ` +
+    "that when you only approve, acknowledge or thank (or say it in the group instead). When you " +
+    "want rework, comment normally so the executor is woken to do it."
+  );
+}
 
 const commentParameters = {
   mentions: Type.Optional(
@@ -99,7 +106,7 @@ const commentParameters = {
 function mentionsOf(
   deps: Pick<TaskToolDeps, "board" | "agents">,
   taskId: string,
-  self: string,
+  self: string | null,
   body: string,
   names: readonly string[] | undefined,
 ): string[] {
@@ -112,9 +119,11 @@ function mentionsOf(
       name: agent.name,
       systemRole: agent.systemRole,
     }));
-  const listed = resolveNamed(names ?? [], members, self);
+  const listed = resolveNamed(names ?? [], members, self ?? "");
   if (listed.unknown.length > 0) {
-    const others = members.filter((m) => m.id !== self).map((m) => m.name);
+    const others = members
+      .filter((m) => self === null || m.id !== self)
+      .map((m) => m.name);
     throw new Error(
       `nobody here is called ${listed.unknown.join(", ")}; the agents you can mention on this task are: ${others.join(", ") || "(none)"}`,
     );
@@ -131,7 +140,7 @@ function mentionsOf(
       return false;
     })
     .map((member) => member.id)
-    .filter((id) => id !== self);
+    .filter((id) => self === null || id !== self);
   return [...new Set([...listed.ids, ...inBody])];
 }
 
@@ -938,7 +947,7 @@ function conversationTools(
     label: "comment_task",
     description:
       `Comment on a task. The comment is on its timeline and in its card, and if a run of its ` +
-      `executor is working it reads the comment and carries on with it. ${COMMENT_ROUTING} ${
+      `executor is working it reads the comment and carries on with it. ${commentRouting("conversation")} ${
         ARCHIVED_RULE
       }`,
     parameters: Type.Object({
@@ -952,7 +961,7 @@ function conversationTools(
         const mentions = mentionsOf(
           deps,
           task.id,
-          who.agentId,
+          null,
           args.body,
           args.mentions,
         );
@@ -1076,7 +1085,7 @@ function mentionedTools(
     description:
       `Answer in this task's thread, in your name: what you were asked for, said once and in ` +
       `full. The user and the executor read it there. After it, stop: you are woken again when ` +
-      `you are mentioned again. ${COMMENT_ROUTING} ${ARCHIVED_RULE}`,
+      `you are mentioned again. ${commentRouting("task")} ${ARCHIVED_RULE}`,
     parameters: Type.Object({
       body: Type.String({ description: "Your answer" }),
       ...commentParameters,
@@ -1294,7 +1303,7 @@ function runTools(
     label: "comment_task",
     description:
       `Post a comment on this task: a progress note or a question for the user. It is on the ` +
-      `task's timeline. It does not end your run; finish_task does. ${COMMENT_ROUTING} You are ` +
+      `task's timeline. It does not end your run; finish_task does. ${commentRouting("task")} You are ` +
       `the executor, so a comment without @ wakes nobody; @mention another agent to ask it ` +
       `something in the task's thread. Do not write a bare @Name here expecting to reach the ` +
       `linked group — use ask_group for that. ${ARCHIVED_RULE}`,
@@ -1317,6 +1326,7 @@ function runTools(
         const { route } = board.comment(task().id, args.body, actor, {
           mentions,
           wake: args.wake,
+          fromTaskId: who.taskId,
         });
         return text(
           `Commented on #${taskOf(who.taskId).number}.${mentions.length === 0 && args.wake !== false ? "" : routeSaid(route!, nameOf, who.agentId)}${archived?.after() ?? ""}`,
