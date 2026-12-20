@@ -1,7 +1,12 @@
-import type { MemberView } from "@eta/client-contracts";
+import type {
+  AgentView,
+  BoardTaskDetail,
+  MemberView,
+} from "@eta/client-contracts";
 import { mount, signal, Text, View } from "nsh";
 import { EditorSurfaceSkin } from "../../src/app/editor-skin";
 import { NextComposer } from "../../src/next/pages/chat/composer";
+import { NextTaskCommentBox } from "../../src/next/pages/tasks/task-comment-box";
 import { Composer } from "../../src/pages/chat/composer";
 import { createHost, Host } from "../../src/services/host";
 
@@ -9,9 +14,11 @@ function Fixture() {
   const host = createHost();
   host.address.set({ origin: "http://example.invalid" });
   host.state.update((state) => ({ ...state, status: "open" }));
-  const mode = signal<"next" | "legacy">("next");
+  const mode = signal<"next" | "legacy" | "task">("next");
+  const taskLinked = signal(true);
   const sent = signal("");
   const skillsCallCount = signal(0);
+  const agents: AgentView[] = [{ id: "ada", name: "Ada" } as AgentView];
   let hostSkills = [
     {
       name: "deploy-check",
@@ -25,8 +32,12 @@ function Fixture() {
     },
   ];
   Object.assign(host, {
-    agent: (id: string) => ({ id, name: id }),
+    agent: (id: string) => agents.find((a) => a.id === id) ?? { id, name: id },
+    agents: () => agents,
+    projects: () => [],
+    conversation: () => undefined,
     tasks: () => [],
+    can: () => true,
     async call(target: string, action: string, args: Record<string, unknown>) {
       if (target === "projects" && action === "files") {
         return { files: ["README.md"] };
@@ -38,6 +49,10 @@ function Fixture() {
       if (target === "conversations" && action === "send") {
         sent.set(`SENT:${String(args.text)}`);
         return { message: {} };
+      }
+      if (target === "tasks" && action === "comment") {
+        sent.set(`COMMENT:${String(args.body)}`);
+        return { activity: {} };
       }
       return {};
     },
@@ -51,6 +66,25 @@ function Fixture() {
       lastSeq: 0,
     },
   ];
+
+  const taskDetail = (): BoardTaskDetail =>
+    ({
+      id: taskLinked() ? "task-linked" : "task-unlinked",
+      number: taskLinked() ? 12 : 13,
+      title: taskLinked() ? "Linked task" : "Unlinked task",
+      description: "Task comment skill completion fixture",
+      status: "in_progress",
+      createdBy: { kind: "user", agentId: null },
+      assigneeAgentId: "ada",
+      conversationId: taskLinked() ? "conv-next" : null,
+      projectId: "proj-1",
+      runStatus: null,
+      comments: 0,
+      runs: [],
+      artifacts: [],
+      createdAt: 1,
+      updatedAt: 1,
+    }) as unknown as BoardTaskDetail;
 
   return (
     <Host.Provider value={host}>
@@ -69,6 +103,20 @@ function Fixture() {
             onPress={() => mode.set("legacy")}
           >
             <Text>Legacy</Text>
+          </View>
+          <View
+            testID="mode-task"
+            role="button"
+            onPress={() => mode.set("task")}
+          >
+            <Text>Task</Text>
+          </View>
+          <View
+            testID="toggle-task-conv"
+            role="button"
+            onPress={() => taskLinked.set(!taskLinked())}
+          >
+            <Text>{taskLinked() ? "Linked" : "Unlinked"}</Text>
           </View>
           <View
             testID="add-skill"
@@ -90,35 +138,43 @@ function Fixture() {
         <Text testID="skills-calls">{`CALLS:${skillsCallCount()}`}</Text>
         <Text testID="sent-result">{sent()}</Text>
         <View style={{ flex: 1, justifyContent: "flex-end" }}>
-          <If
-            when={mode() === "next"}
-            else={
-              <EditorSurfaceSkin surface="legacy">
-                <Composer
-                  id="conv-legacy"
-                  name="Legacy"
-                  members={members}
-                  steward="ada"
-                  group={false}
-                  projectId="proj-1"
-                  tablet={false}
-                  writing={false}
-                  phone={false}
-                  held={[]}
-                />
-              </EditorSurfaceSkin>
-            }
-          >
+          <If when={mode() === "next"}>
             <EditorSurfaceSkin surface="next">
               <NextComposer
                 conversationId="conv-next"
                 name="Next"
                 members={members}
                 steward="ada"
-                group={false}
+                group
                 projectId="proj-1"
                 writing={false}
                 held={[]}
+              />
+            </EditorSurfaceSkin>
+          </If>
+          <If when={mode() === "legacy"}>
+            <EditorSurfaceSkin surface="legacy">
+              <Composer
+                id="conv-legacy"
+                name="Legacy"
+                members={members}
+                steward="ada"
+                group
+                projectId="proj-1"
+                tablet={false}
+                writing={false}
+                phone={false}
+                held={[]}
+              />
+            </EditorSurfaceSkin>
+          </If>
+          <If when={mode() === "task"}>
+            <EditorSurfaceSkin surface="next">
+              <NextTaskCommentBox
+                taskId={taskDetail().id}
+                task={taskDetail()}
+                activity={[]}
+                assigneeName="Ada"
               />
             </EditorSurfaceSkin>
           </If>

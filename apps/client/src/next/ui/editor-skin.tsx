@@ -375,6 +375,11 @@ function NextSuggestionList(props: EditorSuggestionListProps) {
     const missed = props.missed();
     if (!missed) return "";
     const query = missed.query.trim();
+    if (missed.key === "slash") {
+      return query
+        ? uiText("noMatchingSkills", { query })
+        : uiText("noSkillsInThisDirectory");
+    }
     if (missed.key === "task") {
       return query
         ? uiText("noTaskSuggestionsMatch", { query })
@@ -423,9 +428,12 @@ function NextSuggestionList(props: EditorSuggestionListProps) {
             style={{ textTransform: "uppercase" }}
           >
             {uiText(
-              props.menu()?.kind === "hash" || props.missed()?.key === "task"
-                ? "taskSuggestions"
-                : "mentions",
+              props.menu()?.kind === "slash" || props.missed()?.key === "slash"
+                ? "skillSuggestions"
+                : props.menu()?.kind === "hash" ||
+                    props.missed()?.key === "task"
+                  ? "taskSuggestions"
+                  : "mentions",
             )}
           </NextText>
         </View>

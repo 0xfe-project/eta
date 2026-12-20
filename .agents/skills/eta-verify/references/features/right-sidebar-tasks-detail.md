@@ -5,7 +5,7 @@ Conversation-scoped task list (`NextTasksTab`), 3-zone `DockedTaskDetail`, comme
 ## Sub-features
 
 - `tasks-tab`: conversation/project task list with sort menu, collapsible parent/subtask tree, needing-you highlights, and create button.
-- `docked-detail`: 3-zone `DockedTaskDetail` (header with back/share/expand-modal, timeline/goal/deliverable PRs/dependencies/live-run strip/questions, bottom `NextTaskCommentBox` with `@` mention, `#` task completion, iOS/iPadOS `InputAccessoryView` quick toolbar, and `NextTaskStatusPicker`).
+- `docked-detail`: 3-zone `DockedTaskDetail` (header with back/share/expand-modal, timeline/goal/deliverable PRs/dependencies/live-run strip/questions, bottom `NextTaskCommentBox` with `@` mention, `#` task completion, `/` and `@` session skill completion when linked to a `conversationId`, iOS/iPadOS `InputAccessoryView` quick toolbar, and `NextTaskStatusPicker`).
 - `detail-modal-and-prompts`: `NextTaskDetailModal`, `NextTaskRunConfirm` (status/rerun confirmation), and `NextTaskReturnModal`, with native `Share` for task summaries and deliverable PR links when `Share.available()` is true.
 
 ## How to get to it (user POV)

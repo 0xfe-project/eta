@@ -47,6 +47,22 @@ const TRIGGER_PREFIXES = new Set([
   ";",
   ":",
 ]);
+const SLASH_TRIGGER_PREFIXES = new Set([
+  " ",
+  "\n",
+  "\t",
+  "，",
+  "。",
+  "！",
+  "？",
+  "、",
+  "；",
+  "：",
+  ",",
+  "!",
+  "?",
+  ";",
+]);
 
 function insertEditorTrigger(
   session: RichEditorSession,
@@ -61,13 +77,8 @@ function insertEditorTrigger(
     const prevNode = session.nodeAt(from - 1);
     if (prevNode?.type !== "hardBreak") {
       const prevChar = session.textBetween(from - 1, from, "\n");
-      needsSpace =
-        prevChar.length > 0
-          ? !(
-              TRIGGER_PREFIXES.has(prevChar) ||
-              (char === "/" && prevChar === "/")
-            )
-          : true;
+      const prefixes = char === "/" ? SLASH_TRIGGER_PREFIXES : TRIGGER_PREFIXES;
+      needsSpace = prevChar.length > 0 ? !prefixes.has(prevChar) : true;
     }
   }
   session.run(oneStep(insertContent(needsSpace ? ` ${char}` : char)));

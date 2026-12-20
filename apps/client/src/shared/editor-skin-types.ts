@@ -73,7 +73,7 @@ export interface EditorLightboxProps {
 
 export interface EditorSuggestionListProps {
   menu: () => (MenuState & { key: string }) | null;
-  missed: () => { key: "mention" | "task"; query: string } | null;
+  missed: () => { key: "mention" | "task" | "slash"; query: string } | null;
   selected: () => number;
   anchor: () => number;
   wide?: () => boolean;

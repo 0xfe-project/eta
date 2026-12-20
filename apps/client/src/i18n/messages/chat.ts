@@ -219,6 +219,7 @@ export const chatMessages = {
   copyCode: ["Copy code", "复制代码"],
   copyAction: ["Copy", "复制"],
   taskSuggestions: ["Tasks", "任务"],
+  skillSuggestions: ["Skills", "技能"],
   pastedLines: ["{{count}} lines", "{{count}} 行"],
   unfoldPaste: [
     "Unfold pasted text ({{count}} lines)",

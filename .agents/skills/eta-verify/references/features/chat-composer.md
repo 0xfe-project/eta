@@ -5,7 +5,7 @@
 ## Sub-features
 
 - `rich-editor`: `EtaEditor` Markdown lists, code fences, paste blocks, and quote selection from stream text.
-- `recipients-mentions`: sticky recipient bar plus `@` member/agent (always including `@Captain` in groups with lazy join on send, without adding Captain to sticky pills beforehand) and `#` file/context mentions.
+- `recipients-mentions`: sticky recipient bar plus `@` member/agent (always including `@Captain` in groups with lazy join on send, without adding Captain to sticky pills beforehand), skill, and project file mentions; `#` board task suggestions; and `/` start-of-line or inline session skill completion (`Skills` / `技能` header, inserting `/<skill-name> ` while excluding URLs like `https://...` and paths like `./foo`, `../bar`, `a/b`, or `/home/user`).
 - `attachments`: `+` file/image picker and clipboard image paste (`MAX_ATTACHMENTS`).
 - `held-outbox`: `NextHeldMessages` live queued-messages card and failed-outbox retry/discard controls.
 - `blocked-and-drafts`: archived/empty blocked banner (`next-composer-blocked`) and per-conversation `Storage` drafts (`eta.composer.v2.*`).
@@ -20,6 +20,7 @@ Click the composer at the bottom of a conversation. Type `@` to mention, click `
 ```sh
 bun run --cwd apps/client test test/next-composer-parity.test.tsx
 bun run --cwd apps/client test test/composer.test.tsx
+bun run --cwd apps/client test test/composer-skills.test.tsx
 bun run --cwd apps/client test test/next-ios-input-accessory.test.tsx
 ```
 
@@ -33,3 +34,4 @@ bun run --cwd apps/client test test/next-ios-input-accessory.test.tsx
 - `Enter` inside a code block adds a newline and exits only after two trailing blank lines; unsent attachments expire after 24 hours.
 - Archived conversations block input with `next-composer-blocked`; native OS file drag-and-drop stays manual outside `agent-browser`.
 - On Android, desktop, and web, `createComposerAccessoryId` returns `undefined` and `NextComposerAccessory` renders nothing; native 120Hz UIKit keyboard tracking requires an iOS/iPadOS device or Simulator.
+- Unmatched `/` queries close the popover cleanly (no empty `missed` state) so `Enter` sends normally; `/` also avoids false triggers after `:` or `.` or when the query contains another `/`.

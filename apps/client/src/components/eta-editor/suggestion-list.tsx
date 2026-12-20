@@ -11,7 +11,7 @@ import { control, opacity, shadow, space, weight } from "../tokens";
 const menuWidth = 300;
 const listHeight = 224;
 
-/** Legacy Minimalist suggestion popover for `@mention`, `@file`, and `#task` completion. */
+/** Legacy Minimalist suggestion popover for `@mention`, `@file`, `#task`, and `/skill` completion. */
 export function LegacySuggestionList(props: EditorSuggestionListProps) {
   const c = colors();
   const open = computed(
@@ -29,6 +29,10 @@ export function LegacySuggestionList(props: EditorSuggestionListProps) {
     const missed = props.missed();
     if (!missed) return "";
     const query = missed.query.trim();
+    if (missed.key === "slash")
+      return query
+        ? uiText("noMatchingSkills", { query })
+        : uiText("noSkillsInThisDirectory");
     if (missed.key === "task")
       return query
         ? uiText("noTaskSuggestionsMatch", { query })
@@ -58,9 +62,11 @@ export function LegacySuggestionList(props: EditorSuggestionListProps) {
       >
         <Caption
           text={uiText(
-            props.menu()?.kind === "hash" || props.missed()?.key === "task"
-              ? "taskSuggestions"
-              : "mentions",
+            props.menu()?.kind === "slash" || props.missed()?.key === "slash"
+              ? "skillSuggestions"
+              : props.menu()?.kind === "hash" || props.missed()?.key === "task"
+                ? "taskSuggestions"
+                : "mentions",
           )}
           style={{
             paddingHorizontal: space[12],

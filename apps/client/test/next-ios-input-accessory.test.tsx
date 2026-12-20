@@ -98,9 +98,11 @@ test("iOS NextComposer mounts InputAccessoryView with 44px touch targets and wor
   await app.press("label:#42");
   await app.waitUntil(() => !app.shows("role:listbox"));
 
-  // Smart space before / inserts slash skill command and sends cleanly.
+  // Smart space before / opens slash skill completion and sends cleanly.
   await app.type("id:next-composer-input", "run");
   await app.press("id:next-composer-accessory-skill");
+  await app.waitFor("role:listbox");
+  expect(app.shows("text:/deploy-check")).toBe(true);
   await app.type("id:next-composer-input", "deploy-check");
   await app.press("id:next-composer-send-btn");
   await app.waitFor("text:/SENT_CHAT:.*\\/deploy-check/");
@@ -220,7 +222,10 @@ test("iPadOS dual-mounted NextComposer and NextTaskCommentBox instances wire dis
   await app.waitUntil(() => !app.shows("role:listbox"));
 
   await app.press("id:next-task-comment-accessory-skill");
+  await app.waitFor("role:listbox");
+  expect(app.shows("text:/deploy-check")).toBe(true);
   await app.type("id:next-task-detail-comment-input", "review-pr");
+  await app.waitUntil(() => !app.shows("role:listbox"));
   await app.press("id:next-task-detail-send-btn");
   await app.waitFor("text:/SENT_COMMENT:.*#42.*\\/review-pr/");
 
