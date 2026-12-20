@@ -515,9 +515,6 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   const activeMoreSubpage = createLeavingSnapshot(() =>
     isMoreSubpageOf(workspacePage()) ? workspacePage() : undefined,
   );
-  const desktopSettingsTravel = 24;
-  const desktopSettingsEnterMs = 180;
-  const desktopSettingsExitMs = 140;
 
   registerBackHandler({
     priority: "drawer",
@@ -829,13 +826,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
         <PushStack
           testID="next-settings-stack"
           open={page() === "settings"}
-          animated
-          travel={isPhone() ? undefined : desktopSettingsTravel}
-          parallaxRatio={isPhone() ? undefined : 0}
-          scrimOpacity={isPhone() ? undefined : 0}
-          fade={!isPhone()}
-          enterDuration={isPhone() ? undefined : desktopSettingsEnterMs}
-          exitDuration={isPhone() ? undefined : desktopSettingsExitMs}
+          animated={isPhone()}
           base={renderMainWorkspace}
           pushed={() => (
             <NextSettingsPage
