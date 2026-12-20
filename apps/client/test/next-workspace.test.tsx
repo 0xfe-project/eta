@@ -54,3 +54,64 @@ test("NextWorkspace renders Captain card, collapsible More nav, real Plugins & S
   await app.press("id:next-sidebar-collapse-btn");
   await app.waitFor("text:群聊与会话");
 });
+
+test("desktop and tablet Settings switch instantly without PushStack animation", async () => {
+  for (const viewport of [
+    { width: 1280, height: 800 },
+    { width: 768, height: 1024 },
+  ]) {
+    const app = await open(fixture, {
+      width: viewport.width,
+      height: viewport.height,
+      locale: "zh-CN",
+      clock: {},
+    });
+
+    await app.waitFor("id:next-desktop-sidebar");
+    app.clock!.pause();
+
+    await app.press("id:next-nav-settings");
+    await app.clock!.runFor(10);
+    expect(app.shows("id:next-settings-page")).toBe(true);
+    expect(app.shows("id:next-desktop-sidebar")).toBe(false);
+    expect(app.layout("id:next-settings-page")?.x).toBe(0);
+
+    await app.press("id:next-settings-back-btn");
+    await app.clock!.runFor(10);
+    expect(app.shows("id:next-desktop-sidebar")).toBe(true);
+    expect(app.shows("id:next-settings-page")).toBe(false);
+  }
+});
+
+test("phone Settings preserves PushStack push/pop slide transition", async () => {
+  const app = await open(fixture, {
+    width: 390,
+    height: 844,
+    platform: "android",
+    locale: "zh-CN",
+    clock: {},
+  });
+
+  await app.waitFor("id:next-phone-tab-more");
+  await app.press("id:next-phone-tab-more");
+  await app.waitFor("id:next-phone-more-settings");
+  app.clock!.pause();
+
+  await app.press("id:next-phone-more-settings");
+  await app.clock!.runFor(60);
+  expect(app.shows("id:next-phone-more-page")).toBe(true);
+  expect(app.shows("id:next-settings-page")).toBe(true);
+
+  await app.clock!.runFor(300);
+  expect(app.shows("id:next-phone-more-page")).toBe(false);
+  expect(app.shows("id:next-settings-page")).toBe(true);
+
+  await app.press("id:next-settings-back-btn");
+  await app.clock!.runFor(50);
+  expect(app.shows("id:next-phone-more-page")).toBe(true);
+  expect(app.shows("id:next-settings-page")).toBe(true);
+
+  await app.clock!.runFor(250);
+  expect(app.shows("id:next-settings-page")).toBe(false);
+  expect(app.shows("id:next-phone-more-page")).toBe(true);
+});

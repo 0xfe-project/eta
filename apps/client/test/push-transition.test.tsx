@@ -117,3 +117,24 @@ test("PushStack settles immediately without linger when reduceMotion is enabled"
   expect(app.shows("id:detail-view")).toBe(false);
   expect(app.shows("id:base-view")).toBe(true);
 });
+
+test("PushStack switches layers immediately without mid-flight coexistence when animated is false", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    clock: {},
+  });
+
+  await app.press("id:toggle-animated");
+  app.clock!.pause();
+
+  await app.press("id:open-alpha");
+  await app.clock!.runFor(10);
+  expect(app.shows("id:detail-view")).toBe(true);
+  expect(app.shows("id:base-view")).toBe(false);
+
+  await app.press("id:close-detail");
+  await app.clock!.runFor(10);
+  expect(app.shows("id:base-view")).toBe(true);
+  expect(app.shows("id:detail-view")).toBe(false);
+});

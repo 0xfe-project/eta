@@ -6,6 +6,7 @@ import { grow } from "../../src/shared/theme";
 
 function PushTransitionFixture() {
   const activeItem = signal<string>("");
+  const animated = signal(true);
   const parentBackCount = signal(0);
   const snapshot = createLeavingSnapshot(() => activeItem() || undefined);
 
@@ -21,11 +22,18 @@ function PushTransitionFixture() {
   return (
     <View style={grow}>
       <Text testID="parent-back-count">{`parent-back:${parentBackCount()}`}</Text>
+      <View
+        testID="toggle-animated"
+        role="button"
+        onPress={() => animated.set(!animated())}
+      >
+        <Text>Toggle Animated</Text>
+      </View>
       <PushStack
         testID="push-stack"
         pushedTestID="pushed-layer"
         open={Boolean(activeItem())}
-        animated
+        animated={animated()}
         onBack={() => activeItem.set("")}
         backPriority="detail"
         base={() => (
