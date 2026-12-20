@@ -142,8 +142,8 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   await app.waitFor("id:next-artifact-preview-modal");
   await app.waitFor("id:next-artifact-preview-frame");
   const previewBox = app.layout("id:next-artifact-preview-modal")!;
-  expect(previewBox.width).toBe(1216);
-  expect(previewBox.height).toBe(736);
+  expect(previewBox.width).toBe(1232);
+  expect(previewBox.height).toBe(752);
   const toolbarBox = app.layout("id:next-artifact-preview-toolbar")!;
   expect(toolbarBox.height).toBe(44);
   const frameBox = app.layout("id:next-artifact-preview-frame")!;
