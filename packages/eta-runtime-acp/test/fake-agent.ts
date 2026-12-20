@@ -206,6 +206,16 @@ const app = acp
           ...(messageId === undefined ? {} : { messageId }),
         },
       });
+    if (
+      asked.includes("[agy-quota-all]") ||
+      (asked.includes("[agy-quota]") && stored.model !== "model-b")
+    ) {
+      await say("\n⚠ Individual quota ");
+      await say(
+        "reached. Please upgrade your subscription to increase your limits. Resets in 1h59m41s.\n",
+      );
+      return { stopReason: "end_turn" };
+    }
     // `[[call <tool> <base64url JSON>]]`, any number of them: it calls each of the host's tools over
     // the `eta` MCP server it was given, in order, says what each answered, and ends its turn. The
     // arguments are base64url so a directive can carry another one (a watch's handoff) unharmed.

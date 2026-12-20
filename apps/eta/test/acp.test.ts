@@ -12,6 +12,7 @@ import type {
   AcpTestResult,
   AgentRuntimeInfo,
   AgentView,
+  InteractionView,
   MachineView,
   ToolActivity,
 } from "@eta/client-contracts";
@@ -90,6 +91,75 @@ async function alone(w: World, agent: AgentView) {
 }
 
 describe("an ACP agent, from the settings page to a reply", () => {
+  it("blocks an exhausted ACP task with the reset hint, without nudging it", async () => {
+    const w = await host();
+    const fake = fakeAgent("agy");
+    await save(w, fake.config);
+    const agent = await w.agent("Ace", { runtime: "acp.agy" });
+    const group = await w.group((await w.project()).id, [agent.id]);
+    const task = w.host.product.board.create(
+      {
+        title: "Quota",
+        description: "[agy-quota-all]",
+        status: "todo",
+        conversationId: group.id,
+        workspace: "local",
+      },
+      { kind: "agent", agentId: agent.id },
+    );
+    await until(
+      () => w.host.product.board.detail(task.id)?.status === "blocked",
+    );
+    expect(
+      w.host.db
+        .query("SELECT error, nudged FROM task_run WHERE task_id = ?")
+        .all(task.id),
+    ).toEqual([
+      { error: expect.stringContaining("Resets in 1h59m41s."), nudged: 0 },
+    ]);
+    expect(
+      fake.log().filter((entry) => entry.method === "session/prompt"),
+    ).toHaveLength(1);
+  });
+
+  it("keeps the current steward until the user chooses a replacement after quota exhaustion", async () => {
+    const w = await host();
+    await save(w, fakeAgent("agy").config);
+    const ace = await w.agent("Ace", { runtime: "acp.agy" });
+    const bea = await w.agent("Bea", { runtime: "acp.agy" });
+    const group = await w.group((await w.project()).id, [ace.id, bea.id]);
+    await w.watch(group.id);
+    w.client.subscribe("inbox");
+    const steward = () =>
+      w.host.db
+        .query<{ steward_id: string }, [string]>(
+          "SELECT steward_id FROM conversation WHERE id = ?",
+        )
+        .get(group.id)?.steward_id;
+    for (const accept of [false, true]) {
+      const sent = await w.send(group.id, "[agy-quota-all]");
+      const reply = await w.settled(group.id, sent.replies[0]!.id);
+      expect(reply.status).toBe("failed");
+      expect(reply.text).toContain("Resets in 1h59m41s.");
+      const question = () =>
+        w.client
+          .section<InteractionView[]>("inbox", "list")
+          ?.find((row) => row.replyId === reply.id && row.status === "pending");
+      await until(() => question() !== undefined);
+      const pending = question()!;
+      expect(steward()).toBe(ace.id);
+      const choice = pending.options.find((option) => option.endsWith("Bea"))!;
+      expect(choice).toBeDefined();
+      await w.client.call("inbox", "answer", {
+        id: pending.id,
+        response: accept
+          ? { kind: "selection", selections: [choice] }
+          : { kind: "none" },
+      });
+      expect(steward()).toBe(accept ? bea.id : ace.id);
+    }
+  });
+
   it("is saved, listed as a runtime, and answers an agent's conversation", async () => {
     const w = await host();
     const fake = fakeAgent("fake");

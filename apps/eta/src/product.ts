@@ -1455,6 +1455,8 @@ export function createProduct(options: {
     },
   ]);
   const engine = new Engine({
+    acpModels: (id) => options.acp?.catalog.models(id) ?? [],
+    inbox,
     db,
     attachments,
     shell: (machine) => transportOn(machine, hub),
@@ -1682,6 +1684,7 @@ export function createProduct(options: {
     retained.delete(q.id);
   });
   const taskRunner = new TaskRunner({
+    inbox,
     reported(task, runId, summary) {
       const reply = origins.read("channel-origin", task.id, "reply");
       if (typeof reply !== "string") return;
@@ -2981,6 +2984,7 @@ export function createProduct(options: {
       // answer, and a banner for them would point at something that does not open.
       const questionIsVisible = (interaction: InteractionView) =>
         interaction.status !== "pending" ||
+        inbox.isHandoff(interaction.id) ||
         (captain.assignmentForInbox(interaction) === undefined &&
           !taskAsks.holds(interaction));
       server.mount(

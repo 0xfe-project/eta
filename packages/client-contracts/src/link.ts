@@ -556,6 +556,8 @@ export interface RunOutcome {
   error?: string;
   /** The provider or host's classified failure, when the run had one. */
   failure?: RunFailureView | undefined;
+  /** A failed native generation streamed output that did not enter the transcript. */
+  partialOutput?: boolean;
   text: string;
   thinking: string;
   /** The tool calls the run made, shortened for the reply's row; absent when there were none. */

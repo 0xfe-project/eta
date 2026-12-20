@@ -158,6 +158,7 @@ export class TaskRunStore {
   /**
    * The run whose session a continuation carries on: the newest session of this lane of the task
    * (the executor's, or a mentioned agent's), if it has one.
+   * Never cross an executor handoff, even if the new run stopped before opening a session.
    */
   lastSessionOf(
     taskId: string,
@@ -166,7 +167,12 @@ export class TaskRunStore {
     const row = this.#db
       .query<Row, [string, string | null]>(
         `SELECT * FROM task_run
-          WHERE task_id = ? AND agent_id IS ? AND session_id IS NOT NULL
+          WHERE task_id = ?1 AND agent_id IS ?2 AND session_id IS NOT NULL
+            AND (?2 IS NOT NULL OR rowid >= COALESCE((
+              SELECT MAX(r.rowid) FROM task_activity a JOIN task_run r ON r.id = a.run_id
+              WHERE a.task_id = ?1 AND a.kind = 'run_queued'
+                AND json_extract(a.data, '$.handoffTo') IS NOT NULL
+            ), 0))
           ORDER BY created_at DESC, rowid DESC LIMIT 1`,
       )
       .get(taskId, agentId);

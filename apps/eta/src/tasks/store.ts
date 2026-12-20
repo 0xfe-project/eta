@@ -368,6 +368,13 @@ export class TaskStore {
     return this.get(id);
   }
 
+  /** Written with the user-confirmed run_queued entry by TaskBoard.handoff. */
+  assign(id: string, agentId: string): void {
+    this.#db
+      .query("UPDATE task SET assignee_agent = ? WHERE id = ?")
+      .run(agentId, id);
+  }
+
   /** The worktree a run made for the task: kept for the next run, and shown on the task. */
   setWorktree(id: string, path: string, branch: string): void {
     this.#db

@@ -26,6 +26,7 @@ import type { MachineRecord } from "../machines/store";
 import { kernelOn } from "@eta/core";
 import { lastSeq, runAndWait, waitBackground } from "@eta/daemon";
 import { formatModelId } from "@eta/server";
+import { runWithBackups } from "../model-fallback";
 
 /** One session, as the engine drives it. */
 export interface SessionHandle {
@@ -200,10 +201,15 @@ export function tellUsage(
 /** The runtime a session's row names; a row that names none runs on eta's own loop. */
 const runtimeOf = (runtime: string | undefined): string => runtime ?? "eta";
 
+type AcpModels = (id: string) => readonly { id: string }[];
+
 /** A session in this process. */
 class LocalHandle implements SessionHandle {
   readonly #sessions: SessionsService;
   readonly #managed: ManagedSession;
+  readonly #primary: string | null;
+  readonly #acpModels: AcpModels | undefined;
+  #stops = 0;
   readonly #usage: RunUsageSink | undefined;
   readonly #warn: (message: string) => void;
 
@@ -212,7 +218,11 @@ class LocalHandle implements SessionHandle {
     managed: ManagedSession,
     usage: RunUsageSink | undefined,
     warn: (message: string) => void,
+    acpModels: AcpModels | undefined,
+    primary: string | null = null,
   ) {
+    this.#primary = primary;
+    this.#acpModels = acpModels;
     this.#sessions = sessions;
     this.#managed = managed;
     this.#usage = usage;
@@ -271,12 +281,26 @@ class LocalHandle implements SessionHandle {
     keepGoing: () => boolean,
     images?: PromptImage[],
   ): Promise<RunOutcome> {
-    return runAndWait(this.#managed, prompt, keepGoing, images).then(
-      (outcome) => {
+    const { meta, session } = this.#managed;
+    const stops = this.#stops;
+    const active = () => stops === this.#stops && keepGoing();
+    return runWithBackups({
+      agentId: meta.agentId,
+      runtime: runtimeOf(meta.runtime),
+      primary: this.#primary,
+      images: !!images?.length,
+      models: () => session.models,
+      acpModels: async (id) => this.#acpModels?.(id) ?? [],
+      current: () => this.model(),
+      select: (model) => this.#sessions.modelSet(this.id, model),
+      keepGoing: active,
+      warn: this.#warn,
+      run: async () => {
+        const outcome = await runAndWait(this.#managed, prompt, active, images);
         this.#tellUsage(outcome);
         return outcome;
       },
-    );
+    });
   }
 
   #tellUsage(outcome: RunOutcome): void {
@@ -309,6 +333,7 @@ class LocalHandle implements SessionHandle {
   }
 
   abort(): void {
+    this.#stops++;
     this.#managed.session.runner.abort();
   }
 
@@ -351,6 +376,7 @@ class LocalHandle implements SessionHandle {
 /** This process's own sessions, through the upstream session host. */
 export class LocalPlace implements SessionPlace {
   readonly #opened: Map<string, string>;
+  readonly #acpModels: AcpModels | undefined;
   readonly #warn: (message: string) => void;
   readonly #usage: RunUsageSink | undefined;
   #sessions: SessionsService | undefined;
@@ -361,10 +387,12 @@ export class LocalPlace implements SessionPlace {
    */
   constructor(options: {
     opened: Map<string, string>;
+    acpModels?: AcpModels | undefined;
     warn: (message: string) => void;
     usage?: RunUsageSink | undefined;
   }) {
     this.#opened = options.opened;
+    this.#acpModels = options.acpModels;
     this.#warn = options.warn;
     this.#usage = options.usage;
   }
@@ -381,7 +409,13 @@ export class LocalPlace implements SessionPlace {
   handleOf(managed: ManagedSession): SessionHandle | undefined {
     return this.#sessions === undefined
       ? undefined
-      : new LocalHandle(this.#sessions, managed, this.#usage, this.#warn);
+      : new LocalHandle(
+          this.#sessions,
+          managed,
+          this.#usage,
+          this.#warn,
+          this.#acpModels,
+        );
   }
 
   async ensure(input: EnsureInput): Promise<SessionHandle> {
@@ -399,6 +433,8 @@ export class LocalPlace implements SessionPlace {
             (await sessions.open(input.existing)).managed,
             this.#usage,
             this.#warn,
+            this.#acpModels,
+            agent.model,
           );
         }
         // The agent moved to another runtime: a conversation is one runtime's, so it starts over.
@@ -437,6 +473,8 @@ export class LocalPlace implements SessionPlace {
       (await sessions.open(id)).managed,
       this.#usage,
       this.#warn,
+      this.#acpModels,
+      agent.model,
     );
     return handle;
   }

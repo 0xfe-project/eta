@@ -1436,6 +1436,26 @@ export class TaskBoard {
 
   /* ---------------------------------------------------------------- runs */
 
+  /** Commit the user's executor choice and its new session boundary together. */
+  handoff(task: TaskRecord, agentId: string, machineId: string | null): string {
+    const { tasks, runs } = this.#deps;
+    let runId: string;
+    this.#commit(task.id, "changed", () => {
+      tasks.assign(task.id, agentId);
+      runId = runs.create(task.id, machineId, null, null, true).id;
+      tasks.record(
+        task.id,
+        "run_queued",
+        { kind: "user", agentId: null },
+        {
+          runId,
+          data: { handoffFrom: executorOf(task), handoffTo: agentId },
+        },
+      );
+    });
+    return runId!;
+  }
+
   /**
    * Something happened to a run of the task: it goes on the timeline and into the cards, and the
    * board is told. `kind` is absent when the run changed in a way the timeline has no entry for

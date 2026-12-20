@@ -83,6 +83,7 @@ import type { RunHooks, RunInfo } from "../conversations/engine";
 import type { Backgrounded, SessionHandle } from "../conversations/places";
 import type { ConversationStore } from "../conversations/store";
 import type { Timeline } from "../conversations/timeline";
+import type { Inbox } from "../inbox/inbox";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type {
@@ -104,7 +105,8 @@ import { isExternalRuntime } from "@eta/client-contracts";
 import { LinkError } from "@eta/daemon";
 import { shellQuote } from "@eta/ssh";
 import { externalAgentProjectError } from "../agents/bounds";
-import { explainRunError } from "../agents/model";
+import { explainRunError, missingModel } from "../agents/model";
+import { isQuotaExhausted } from "../quota";
 import { mentionKey, sessionKeyOf, taskKey } from "../session-owner";
 import {
   checkEventWatch,
@@ -123,6 +125,7 @@ import { dryRunEsmWatch, fitWatchExtract } from "../watches/realm";
 import { machineOfWatch } from "../watches/scheduler";
 import { WatchError } from "../watches/store";
 import { dryRunWatch } from "../watches/tree";
+import { assigneeScopeFor } from "./assignee";
 import {
   GROUP_WAKE_BUDGET,
   groupMembersNamed,
@@ -178,6 +181,7 @@ const isInfraFailure = (run: RunRecord): boolean =>
   run.error === RUN_RESTART_TEXT;
 
 export interface TaskRunnerDeps {
+  inbox?: Pick<Inbox, "offerHandoff">;
   reported?: (task: TaskRecord, runId: string, summary: string) => void;
   board: TaskBoard;
   tasks: TaskStore;
@@ -2379,6 +2383,7 @@ export class TaskRunner implements TaskRuns {
     options: {
       continues?: boolean;
       agentId?: string | null;
+      handoff?: string;
       /** A task with subtasks, woken by its wait on them (`#wakeParent`). */
       parent?: boolean;
     } = {},
@@ -2392,7 +2397,7 @@ export class TaskRunner implements TaskRuns {
           `the agent mentioned on this task (${agentId}) is not registered`,
         );
     } else {
-      const executor = this.#executorOf(task);
+      const executor = options.handoff ?? this.#executorOf(task);
       // A task the user made runs too, once it names its executor (`TaskBoard.make`).
       if (executor === null)
         throw new Error("this task has no executor: only an agent's task runs");
@@ -2414,7 +2419,9 @@ export class TaskRunner implements TaskRuns {
     // The run is on the machine of the agent that works in it — the mentioned agent, else the
     // executor (the assignee before the maker) — external runtimes use only their pinned machine,
     // while eta agents fall back to the project's machine.
-    const runner = agents.get(agentId ?? this.#executorOf(task) ?? "");
+    const runner = agents.get(
+      agentId ?? options.handoff ?? this.#executorOf(task) ?? "",
+    );
     const machineId =
       runner === undefined
         ? project.machineId
@@ -2422,6 +2429,12 @@ export class TaskRunner implements TaskRuns {
           ? runner.machineId
           : (this.#deps.engine.machineFor(runner, project.machineId)?.id ??
             project.machineId);
+    if (options.handoff !== undefined) {
+      const runId = board.handoff(task, options.handoff, machineId);
+      this.#cancelWatch(task.id, "The task was reassigned.");
+      this.pump();
+      return runs.get(runId)!;
+    }
     // The executor's run that starts the work (a first run, a rerun) waits for the task's
     // dependencies; one woken by a comment carries on work that started, and a mentioned agent
     // only answers.
@@ -2635,7 +2648,8 @@ export class TaskRunner implements TaskRuns {
     if (task === undefined || !workable(task.status)) return;
     if (this.#deps.board.isParent(task.id)) return;
     const error = run.error ?? "The run failed.";
-    const infra = isInfraFailure(run);
+    const quota = isQuotaExhausted(error) || isQuotaExhausted(run.errorCode);
+    const infra = !quota && isInfraFailure(run);
     const lane = this.#deps.runs
       .ofTask(task.id)
       .filter((other) => other.agentId === null);
@@ -2662,6 +2676,80 @@ export class TaskRunner implements TaskRuns {
       runId: run.id,
       error,
       retried,
+    });
+    if (quota) this.#offerHandoff(task, run, error);
+  }
+
+  #offerHandoff(task: TaskRecord, run: RunRecord, error: string): void {
+    const {
+      agents,
+      board,
+      conversations,
+      inbox,
+      machines,
+      projects,
+      runs,
+      tasks,
+    } = this.#deps;
+    const executor = executorOf(task);
+    if (
+      inbox === undefined ||
+      executor === null ||
+      run.sessionId === null ||
+      task.archivedAt != null
+    )
+      return;
+    const blocked = tasks.lastStatusEntry(task.id);
+    if (blocked?.data.runId !== run.id) return;
+    const eligible = () => {
+      const project =
+        task.projectId === null ? undefined : projects.get(task.projectId);
+      if (project === undefined) return [];
+      const scope = assigneeScopeFor(task.conversationId, conversations);
+      return agents
+        .list()
+        .filter(
+          (agent) =>
+            agent.id !== executor &&
+            agent.systemRole !== "captain" &&
+            missingModel(agent) === undefined &&
+            scope?.memberIds?.has(agent.id) !== false &&
+            externalAgentProjectError(agent, project, machines) === undefined,
+        );
+    };
+    const candidates = eligible().map(({ id, name }) => ({ id, name }));
+    if (candidates.length === 0) return;
+    inbox.offerHandoff({
+      scope: `task:${task.id}`,
+      sessionId: run.sessionId,
+      agentId: executor,
+      conversationId: task.conversationId,
+      replyId: null,
+      question: `${error}\n\nChange the executor of #${task.number} ${task.title} and start a fresh run? The group steward will not change.`,
+      candidates,
+      confirm: (agentId) => {
+        const current = tasks.get(task.id);
+        if (
+          current?.status !== "blocked" ||
+          current.archivedAt != null ||
+          current.conversationId !== task.conversationId ||
+          executorOf(current) !== executor ||
+          tasks.lastStatusEntry(task.id)?.id !== blocked.id ||
+          board.isParent(task.id) ||
+          runs
+            .ofTask(task.id)
+            .reverse()
+            .find((other) => other.agentId === null)?.id !== run.id ||
+          !eligible().some(
+            (agent) =>
+              agent.id === agentId &&
+              agent.name ===
+                candidates.find((candidate) => candidate.id === agentId)?.name,
+          )
+        )
+          throw new Error("This task handoff is no longer available.");
+        this.#queue(task.id, { handoff: agentId });
+      },
     });
   }
 

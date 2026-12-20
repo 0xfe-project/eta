@@ -15,6 +15,8 @@ Exercised through chat wakes, non-blocking conversation external watches, task e
 
 ## How to verify
 
+- Exhaust the executor's configured quota. Check that `task_run.error` retains the provider reset hint rather than a missing `finish_task` warning. Decline the Inbox handoff, then confirm one on a new failure: only confirmation changes the executor and queues a fresh session. The group steward must stay unchanged.
+
 ```sh
 bun run --cwd apps/eta test test/tasks.test.ts test/sessions.test.ts test/task-worktree-release.test.ts test/task-watch.test.ts test/conversation-watch.test.ts
 ```

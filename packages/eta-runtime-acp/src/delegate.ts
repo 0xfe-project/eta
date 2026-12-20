@@ -651,6 +651,12 @@ export class AcpDelegate implements RunDelegate {
         translator.finish("aborted", undefined, answer.usage);
         return { kind: "aborted" };
       }
+      // Antigravity sends its quota refusal as a normal end_turn.
+      const warning = translator.quotaWarning;
+      if (warning !== undefined) {
+        translator.finish("failed", warning, answer.usage);
+        return { kind: "failed", error: warning };
+      }
       translator.finish("completed", undefined, answer.usage);
       if (answer.stopReason !== "end_turn")
         this.#options.warn(

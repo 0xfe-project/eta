@@ -8,8 +8,8 @@
  *
  * Tasks are created by agents (`draft_task`, `create_task`, `create_subtask`) with an optional
  * `assignee`, or by the user via `tasks.create` with an explicit `assignee`. A task's executor is
- * `assigneeAgentId ?? createdBy.agentId`, fixed at creation time: every run is a session of that
- * agent in a workspace of the task's project (`TaskWorkspace`). The user confirms the draft that
+ * `assigneeAgentId ?? createdBy.agentId`. A user-confirmed quota handoff starts a fresh session
+ * for the new executor in the task's workspace (`TaskWorkspace`). The user confirms the draft that
  * starts it, moves it between statuses, comments (a comment reaches the executor: it steers the run
  * that is going, or wakes the task into another run in the same session when none is), interrupts a
  * run, and reruns the task from scratch.

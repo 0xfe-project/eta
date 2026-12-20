@@ -342,6 +342,8 @@ export function connectionReason(
             provider,
           );
     case "rate_limited":
+      if (connection.error?.code !== "quota_exhausted")
+        return { ...paced(), params: provider };
       return problem(
         "quota_exhausted",
         `${name} account quota is used up.`,

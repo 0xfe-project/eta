@@ -397,6 +397,34 @@ describe("the ask channel's own endings", () => {
     return { interactions, inbox, registry, moved, warned };
   }
 
+  it("does not let an agent relay approve a host handoff", async () => {
+    const { inbox } = open();
+    const changes: string[] = [];
+    inbox.offerHandoff({
+      scope: "task:t1",
+      sessionId: "s1",
+      agentId: "a",
+      conversationId: null,
+      replyId: null,
+      question: "Change executor?",
+      candidates: [{ id: "b", name: "Bea" }],
+      confirm: (id) => changes.push(id),
+    });
+    const [row] = inbox.list();
+    await expect(
+      inbox.answerWith(
+        row!.id,
+        {
+          kind: "selection",
+          selections: [row!.options[0]!],
+        },
+        async () => true,
+      ),
+    ).rejects.toThrow(/Only the user/);
+    expect(changes).toEqual([]);
+    expect(inbox.get(row!.id)?.status).toBe("pending");
+  });
+
   it("expires a question whose deadline passed", async () => {
     const { interactions, registry, moved } = open();
     const response = await registry.ask(payload("q1"), { timeoutMs: 10 });

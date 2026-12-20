@@ -49,6 +49,7 @@ export function listen(managed: ManagedSession): {
     activity: ToolActivity[];
     process: ProcessStep[];
     failure: RunOutcome["failure"];
+    partialOutput: boolean;
     usage: RunMessageUsage[] | undefined;
   };
   stop: () => void;
@@ -60,6 +61,7 @@ export function listen(managed: ManagedSession): {
   let text = "";
   let thinking = "";
   let failure: RunOutcome["failure"];
+  let partialOutput = false;
   const activity = new ActivityRecorder();
   const off = kernelOn(managed.session.kernel.ctx)(
     "message:end",
@@ -81,6 +83,17 @@ export function listen(managed: ManagedSession): {
       if (spoken.trim() !== "") text = spoken;
     },
   );
+  // Failed native generations emit turn:end, but never message:end. Do not
+  // expose their discarded text as a reply or treat them as safe to replay.
+  const offTurn =
+    managed.meta.runtime === undefined
+      ? kernelOn(managed.session.kernel.ctx)("turn:end", ({ message }) => {
+          if (message.stopReason === "error")
+            partialOutput = message.content.some(
+              (part) => part.type === "text" && part.text.trim() !== "",
+            );
+        })
+      : undefined;
   const offFailure = kernelOn(managed.session.kernel.ctx)(
     "turn:run-failed",
     ({ failure: classified }: { failure?: RunOutcome["failure"] }) => {
@@ -94,11 +107,13 @@ export function listen(managed: ManagedSession): {
       activity: activity.list(),
       process: activity.steps(),
       failure,
+      partialOutput,
       usage,
     }),
     stop: () => {
       off();
       offFailure();
+      offTurn?.();
     },
   };
 }
@@ -168,6 +183,7 @@ export function outcomeOf(
       ? {
           error: error ?? "The run failed.",
           ...(said.failure === undefined ? {} : { failure: said.failure }),
+          ...(said.partialOutput ? { partialOutput: true } : {}),
         }
       : {}),
     text: said.text,

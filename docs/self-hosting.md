@@ -59,6 +59,16 @@ First visit to a gated host: open `http://host:8787/?token=<token>` once in the 
 cookie takes over; scripts use `Authorization: Bearer <token>`. `/up` is the health check and needs no
 token. Details in [Access control](architecture/access.md).
 
+## Backup models for quota failures
+
+Set `ETA_AGENT_BACKUP_MODELS` on the primary host to a JSON object keyed by **agent ID**, not display name. For example, replace the IDs and model names below with your own:
+
+```sh
+export ETA_AGENT_BACKUP_MODELS='{"agent-id":["acp.agy:model-b"],"another-agent-id":["provider:model-id"]}'
+```
+
+Restart the host. With no entry, Eta does not pick another model. After an account quota failure, a chat reply or task can retry on the same agent in the listed order, once per distinct model per turn. Native models must be available from a configured provider; ACP models must be offered by that agent's own runtime. Listing a provider authorizes sending it the session context. Eta does not replay a turn that ran tools or took steering input. A switch changes the session's model, not the agent's default or other sessions.
+
 ## Behind a reverse proxy
 
 Set `ETA_ALLOW_ORIGIN=https://your.domain`, and give the host `--allow-origin https://your.domain` when

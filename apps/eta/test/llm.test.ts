@@ -9,6 +9,7 @@ import type { LlmAccounts, LlmModel, LlmQuota } from "@eta/client-contracts";
  */
 import type { AssistantMessage, Context } from "@eta/core";
 import { describe, expect, it } from "vitest";
+import { isQuotaExhausted } from "../src/quota";
 import { connect, until } from "./support/client";
 import { cpaExtraFor, fakeUpstream, MODEL } from "./support/fake-upstream";
 import { testHost } from "./support/host";
@@ -20,6 +21,103 @@ const ask = (text: string): Context => ({
 describe.skipIf(process.platform === "win32")(
   "the LLM gateway in the host",
   () => {
+    it("uses only matching credentials before reporting quota and respects cooldowns", async () => {
+      const attempts: (string | null)[] = [];
+      const upstream = fakeUpstream((key, body) => {
+        attempts.push(key);
+        if (attempts.length === 1) return "stream";
+        if (attempts.length === 2 || body.includes("all-exhausted"))
+          return "http";
+        return undefined;
+      });
+      try {
+        const extra = cpaExtraFor(upstream);
+        const groups = extra["api-keys"]!.codex!;
+        groups[0]!.keys = ["one", "two", "three"].map((key) => ({
+          "api-key": key,
+        }));
+        groups.push({
+          "base-url": upstream.url,
+          keys: [{ "api-key": "unrelated" }],
+          models: [{ name: "other", alias: "other" }],
+        });
+        const { server } = await testHost({ llm: { cpaExtra: extra } });
+        const models = server.models;
+        const model = models.getModel("llm", MODEL)!;
+        const generate = (prompt: string) =>
+          models.completeSimple(model, ask(prompt), {});
+        expect((await generate("try-next")).stopReason).toBe("stop");
+        expect([...attempts].sort()).toEqual([
+          "Bearer one",
+          "Bearer three",
+          "Bearer two",
+        ]);
+        const failed = await generate("all-exhausted");
+        expect(failed.stopReason).toBe("error");
+        expect(failed.errorMessage).toContain("usage_limit_reached");
+        expect(isQuotaExhausted(failed.errorMessage)).toBe(true);
+        expect(failed.errorMessage).toContain("Resets in 1h59m41s.");
+        expect(attempts.slice(3)).toEqual([attempts[2]]);
+        const cooled = await generate("still-cooling");
+        expect(cooled.errorMessage).toContain("model_cooldown");
+        expect(isQuotaExhausted(cooled.errorMessage)).toBe(true);
+        expect(cooled.errorMessage).toContain("Individual quota reached");
+        expect(attempts).toHaveLength(4);
+        for (const body of upstream.bodies)
+          expect(JSON.parse(body).model).toBe(MODEL);
+      } finally {
+        upstream.stop();
+      }
+    }, 30_000);
+
+    it("does not treat request pacing or its cooldown as exhausted quota", async () => {
+      const upstream = fakeUpstream();
+      try {
+        const { server } = await testHost({
+          llm: { cpaExtra: cpaExtraFor(upstream) },
+        });
+        const models = server.models;
+        const model = models.getModel("llm", MODEL)!;
+        for (const code of ["rate_limit_exceeded", "model_cooldown"]) {
+          const failed = await models.completeSimple(
+            model,
+            ask("paced-429"),
+            {},
+          );
+          expect(failed.stopReason).toBe("error");
+          expect(failed.errorMessage).toContain(code);
+          expect(isQuotaExhausted(failed.errorMessage)).toBe(false);
+        }
+        expect(upstream.requests).toBe(1);
+      } finally {
+        upstream.stop();
+      }
+    }, 30_000);
+
+    it("does not replay a generation after output on another account", async () => {
+      const upstream = fakeUpstream();
+      try {
+        const extra = cpaExtraFor(upstream);
+        extra["api-keys"]!.codex![0]!.keys!.push({ "api-key": "spare" });
+        const { server } = await testHost({ llm: { cpaExtra: extra } });
+        const models = server.models;
+        const model = models.getModel("llm", MODEL)!;
+        const failed = await models.completeSimple(
+          model,
+          ask("partial-quota"),
+          {},
+        );
+        expect(failed.errorMessage).toContain("Individual quota reached");
+        expect(failed.content).toContainEqual(
+          expect.objectContaining({ type: "text", text: "Partial" }),
+        );
+        expect(failed.stopReason).toBe("error");
+        expect(upstream.requests).toBe(1);
+      } finally {
+        upstream.stop();
+      }
+    }, 30_000);
+
     it("serves its models, generates through them, bills the tokens and survives failures", async () => {
       const upstream = fakeUpstream();
       try {

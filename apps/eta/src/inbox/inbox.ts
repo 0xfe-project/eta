@@ -45,6 +45,55 @@ export class Inbox {
    * answered but not with what, so the answer waits here for the moment the observer hears it.
    */
   readonly #answering = new Map<string, InboxResponse>();
+  readonly #handoffs = new Map<
+    string,
+    {
+      scope: string;
+      confirm: (agentId: string) => void;
+      candidates: readonly { id: string; name: string }[];
+    }
+  >();
+
+  isHandoff(id: string): boolean {
+    return this.#handoffs.has(id);
+  }
+
+  // Host decisions bypass session tools, Captain relays and headless answers.
+  offerHandoff(input: {
+    scope: string;
+    sessionId: string;
+    agentId: string;
+    conversationId: string | null;
+    replyId: string | null;
+    question: string;
+    candidates: readonly { id: string; name: string }[];
+    confirm: (agentId: string) => void;
+  }): void {
+    for (const [id, previous] of this.#handoffs) {
+      if (previous.scope !== input.scope) continue;
+      this.#handoffs.delete(id);
+      this.#interactions.settle(id, "expired");
+      this.#changed();
+    }
+    if (input.candidates.length === 0) return;
+    const options = input.candidates.map(({ name }, i) => `${i + 1}. ${name}`);
+    const row = this.#interactions.open({
+      sessionId: input.sessionId,
+      questionId: `handoff:${crypto.randomUUID()}`,
+      conversationId: input.conversationId,
+      agentId: input.agentId,
+      replyId: input.replyId,
+      prompt: input.question,
+      options: [...options, "Keep current agent"],
+      multi: false,
+    });
+    this.#handoffs.set(row.id, {
+      scope: input.scope,
+      confirm: input.confirm,
+      candidates: input.candidates,
+    });
+    this.#changed();
+  }
 
   constructor(deps: InboxDeps) {
     this.#interactions = deps.interactions;
@@ -194,6 +243,40 @@ export class Inbox {
     id: string,
     response: InboxResponse,
   ): Promise<{ interaction: InteractionView; answered: boolean }> {
+    const handoff = this.#handoffs.get(id);
+    if (handoff) {
+      const row = this.#interactions.get(id);
+      if (row?.status === "pending") {
+        if (response.kind !== "none") {
+          const choice =
+            response.kind === "selection" && response.selections.length === 1
+              ? response.selections[0]
+              : undefined;
+          const index = choice === undefined ? -1 : row.options.indexOf(choice);
+          if (index < 0) throw new Error("Choose one of the offered agents.");
+          const candidate = handoff.candidates[index];
+          if (candidate) {
+            try {
+              handoff.confirm(candidate.id);
+            } catch (error) {
+              this.#handoffs.delete(id);
+              this.#interactions.settle(id, "expired");
+              this.#changed();
+              throw error;
+            }
+          }
+        }
+        this.#handoffs.delete(id);
+        const interaction = this.#interactions.settle(
+          id,
+          response.kind === "none" ? "canceled" : "answered",
+          response,
+        )!;
+        this.#changed();
+        return { interaction, answered: true };
+      }
+      this.#handoffs.delete(id);
+    }
     return await this.answerWith(id, response, (sessionId, questionId, value) =>
       sessions.answer(sessionId, questionId, value),
     );
@@ -215,6 +298,8 @@ export class Inbox {
     const row = this.#interactions.get(id);
     if (row === undefined) throw new Error(`no such question: ${id}`);
     if (row.status !== "pending") return { interaction: row, answered: false };
+    if (this.#handoffs.has(id))
+      throw new Error("Only the user can confirm a handoff.");
 
     this.#answering.set(id, response);
     let delivered: boolean;

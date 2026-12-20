@@ -190,7 +190,13 @@ async function launch(
           codex: { "header-defaults": { "user-agent": ETA_USER_AGENT } },
         },
       },
-      routing: { retry: { "request-retry": 1 } },
+      // CPA owns credential selection and cooldowns. Zero means all matching credentials,
+      // not another pass over the catalog; only the agent can authorize a different model.
+      routing: { retry: { "request-retry": 1, "max-retry-credentials": 0 } },
+      "quota-exceeded": {
+        "switch-project": true,
+        "switch-preview-model": false,
+      },
       // CPA adds OpenAI's hosted image tool to every Codex request unless told not to. Agents
       // then say they can draw (`image_gen.imagegen`), and eta has nowhere to show the image.
       multimedia: { "disable-image-generation": true },

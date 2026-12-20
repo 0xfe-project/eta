@@ -256,6 +256,12 @@ describe("a model's state", () => {
   });
 
   it("is the account's when the account is down", () => {
+    const paced = active([cooldown({ reason: "quota", http_status: 429 })]);
+    expect(modelState(paced, "gpt-x", "Codex", false)).toMatchObject({
+      status: "unavailable",
+      reason: { code: "rate_limited", params: { provider: "Codex" } },
+      retryAt: later,
+    });
     const limited = active([cooldown({ reason: "credential_quota" })]);
     expect(modelState(limited, "gpt-x", "Codex", false)).toMatchObject({
       status: "unavailable",

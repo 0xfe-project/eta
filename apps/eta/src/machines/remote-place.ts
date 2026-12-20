@@ -44,6 +44,7 @@ import { LinkError, modelSpecOf } from "@eta/daemon";
 import { builtinPersonas } from "@eta/harness";
 import { discoverPersonas, parseModelId } from "@eta/server";
 import { tellUsage } from "../conversations/places";
+import { runWithBackups } from "../model-fallback";
 
 /**
  * How long a stop may take to reach a daemon and be answered. Shorter than the engine's wait for
@@ -85,20 +86,27 @@ class RemoteHandle implements SessionHandle {
     (kind: DaemonRunEvent["kind"]) => void
   >();
   #running = false;
+  #stops = 0;
+  readonly #runtime: string;
+  readonly #primary: string | null;
+  readonly #deps: RemotePlaceDeps;
 
   constructor(
     id: string,
     link: MachineLink,
-    warn: (message: string) => void,
+    deps: RemotePlaceDeps,
     cutOff: (session: string) => void,
     owner: RunOwner,
-    usage: RunUsageSink | undefined,
+    agent: EnsureInput["agent"],
   ) {
+    this.#primary = agent.model;
+    this.#runtime = agent.runtime;
+    this.#deps = deps;
     this.id = id;
     this.#owner = owner;
-    this.#usage = usage;
+    this.#usage = deps.runUsage;
     this.#link = link;
-    this.#warn = warn;
+    this.#warn = deps.warn;
     this.#cutOff = cutOff;
   }
 
@@ -135,7 +143,7 @@ class RemoteHandle implements SessionHandle {
 
   async run(
     prompt: string,
-    _keepGoing?: () => boolean,
+    keepGoing: () => boolean,
     images?: PromptImage[],
   ): Promise<RunOutcome> {
     this.#running = true;
@@ -144,21 +152,54 @@ class RemoteHandle implements SessionHandle {
         ? undefined
         : (raw: unknown): void => this.#tellActivity(raw);
     try {
-      const outcome = await this.#link.daemon(
-        "run",
-        {
-          session: this.id,
-          text: prompt,
-          ...(images === undefined || images.length === 0 ? {} : { images }),
-          ...(onEvent === undefined ? {} : { activity: true }),
+      const stops = this.#stops;
+      return await runWithBackups({
+        agentId: this.#owner.agentId,
+        runtime: this.#runtime,
+        primary: this.#primary,
+        images: !!images?.length,
+        models: this.#deps.models,
+        acpModels: async () => {
+          const { runtimes } = await this.#link.daemon(
+            "runtimes",
+            { fresh: false },
+            { timeoutMs: 60_000 },
+          );
+          return (
+            runtimes.find((runtime) => runtime.id === this.#runtime)?.models ??
+            []
+          );
         },
-        {
-          timeoutMs: LINK_LIMITS.runTimeoutMs,
-          ...(onEvent === undefined ? {} : { onEvent }),
+        current: () => this.model(),
+        select: (model) => {
+          const args = { session: this.id, model };
+          // Only native models need teaching to the daemon from the host catalog.
+          return this.#runtime === "eta"
+            ? this.#deps.forward("modelSet", args)
+            : this.#link.pipe.call("sessions", "modelSet", args);
         },
-      );
-      tellUsage(this.#usage, this.#owner, outcome, this.#warn);
-      return outcome;
+        keepGoing: () => stops === this.#stops && keepGoing(),
+        warn: this.#warn,
+        run: async () => {
+          const outcome = await this.#link.daemon(
+            "run",
+            {
+              session: this.id,
+              text: prompt,
+              ...(images === undefined || images.length === 0
+                ? {}
+                : { images }),
+              ...(onEvent === undefined ? {} : { activity: true }),
+            },
+            {
+              timeoutMs: LINK_LIMITS.runTimeoutMs,
+              ...(onEvent === undefined ? {} : { onEvent }),
+            },
+          );
+          tellUsage(this.#usage, this.#owner, outcome, this.#warn);
+          return outcome;
+        },
+      });
     } catch (error) {
       if (
         error instanceof LinkError &&
@@ -245,6 +286,7 @@ class RemoteHandle implements SessionHandle {
   }
 
   async stop(): Promise<void> {
+    this.#stops++;
     await this.#link.pipe.call(
       "sessions",
       "abort",
@@ -353,7 +395,7 @@ export class RemotePlace implements SessionPlace {
     return new RemoteHandle(
       session,
       link,
-      this.#deps.warn,
+      this.#deps,
       (cut) => {
         const sessions = this.#cutOff.get(machine.id) ?? new Set<string>();
         sessions.add(cut);
@@ -365,7 +407,7 @@ export class RemotePlace implements SessionPlace {
         conversationId: conversation.id,
         cwd: input.cwd,
       },
-      this.#deps.runUsage,
+      agent,
     );
   }
 

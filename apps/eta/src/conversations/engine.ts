@@ -32,6 +32,7 @@ import type { SshTransport } from "@eta/ssh";
  */
 import type { Database } from "bun:sqlite";
 import type { AgentInput, AgentRecord, AgentStore } from "../agents/store";
+import type { Inbox } from "../inbox/inbox";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { ConversationWatchService } from "../watches/conversation";
@@ -54,9 +55,11 @@ import { lastSeq, LinkError, listen } from "@eta/daemon";
 import { imageLimitsFor } from "@eta/harness";
 import { externalAgentProjectError } from "../agents/bounds";
 import { explainRunError, missingModel } from "../agents/model";
+import { isQuotaFailure } from "../quota";
 import { heldIn } from "../session-owner";
 import { viewOf as attachmentView } from "./attachments";
 import { briefing } from "./briefing";
+import { setGroupSteward } from "./groups";
 import { readOutgoing } from "./outgoing";
 import { LocalPlace, messageOf } from "./places";
 import { judgeMention, resolveNamed, WAKE_BUDGET } from "./routing";
@@ -183,6 +186,8 @@ export interface EngineOptions {
    */
   remote?: SessionPlace | undefined;
   db: Database;
+  inbox?: Pick<Inbox, "offerHandoff">;
+  acpModels?: ((id: string) => readonly { id: string }[]) | undefined;
   agents: AgentStore;
   machines: MachineStore;
   projects: ProjectStore;
@@ -222,6 +227,7 @@ interface Running {
 
 export class Engine {
   readonly #db: Database;
+  readonly #inbox: EngineOptions["inbox"];
   readonly #agents: AgentStore;
   readonly #machines: MachineStore;
   readonly #projects: ProjectStore;
@@ -263,6 +269,7 @@ export class Engine {
 
   constructor(options: EngineOptions) {
     this.#db = options.db;
+    this.#inbox = options.inbox;
     this.#agents = options.agents;
     this.#machines = options.machines;
     this.#projects = options.projects;
@@ -286,6 +293,7 @@ export class Engine {
       this.#machineLost(machineId, reason),
     );
     this.#local = new LocalPlace({
+      acpModels: options.acpModels,
       opened: this.#opened,
       warn: options.warn,
       usage: options.runUsage,
@@ -2033,6 +2041,8 @@ export class Engine {
           thinking: result.thinking,
           data: { ...reply.data, ...activity, code: "run_failed" },
         });
+        if (isQuotaFailure(result))
+          this.#offerSteward(conversationId, agent, handle.id, replyId);
       } else {
         this.#timeline.finish(replyId, {
           status: result.status === "aborted" ? "stopped" : "done",
@@ -2065,6 +2075,69 @@ export class Engine {
       this.#changed([conversationId]);
       this.#afterRun(info);
     }
+  }
+
+  #offerSteward(
+    conversationId: string,
+    agent: AgentRecord,
+    sessionId: string,
+    replyId: string,
+  ): void {
+    const group = this.#conversations.get(conversationId);
+    if (
+      group?.kind !== "group" ||
+      group.stewardId !== agent.id ||
+      group.archived
+    )
+      return;
+    const candidates = this.#conversations
+      .participants(conversationId)
+      .flatMap(({ agentId }) => {
+        const member = this.#agents.get(agentId);
+        return member &&
+          agentId !== agent.id &&
+          member.systemRole !== "captain" &&
+          !missingModel(member)
+          ? [{ id: agentId, name: member.name }]
+          : [];
+      });
+    this.#inbox?.offerHandoff({
+      scope: `group:${conversationId}`,
+      sessionId,
+      agentId: agent.id,
+      conversationId,
+      replyId,
+      candidates,
+      question: `${agent.name} is out of quota. Choose a new steward for ${group.name}? This does not reassign tasks.`,
+      confirm: (agentId) => {
+        const current = this.#conversations.get(conversationId);
+        const replacement = this.#agents.get(agentId);
+        if (
+          !current ||
+          current.archived ||
+          current.stewardId !== agent.id ||
+          !replacement ||
+          missingModel(replacement) ||
+          replacement.name !==
+            candidates.find((candidate) => candidate.id === agentId)?.name ||
+          this.#conversations.participant(conversationId, agent.id)
+            ?.sessionId !== sessionId ||
+          !this.#conversations.participant(conversationId, agentId)
+        )
+          throw new Error(
+            "The group changed. Choose a steward in group settings.",
+          );
+        setGroupSteward(
+          {
+            agents: this.#agents,
+            conversations: this.#conversations,
+            timeline: this.#timeline,
+            changed: this.#changed,
+          },
+          { conversation: current, agentId },
+        );
+      },
+    });
   }
 
   /** Where the session stands before a run; a machine that cannot say does not stop the run. */

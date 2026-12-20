@@ -28,7 +28,9 @@ function event(name: string, data: unknown): Uint8Array {
   return encoder.encode(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
-export function fakeUpstream(): FakeUpstream {
+export function fakeUpstream(
+  refuse?: (key: string | null, body: string) => "http" | "stream" | undefined,
+): FakeUpstream {
   const state = {
     requests: 0,
     cancelled: 0,
@@ -45,8 +47,29 @@ export function fakeUpstream(): FakeUpstream {
       state.userAgents.push(request.headers.get("user-agent"));
       const prompt = await request.text();
       state.bodies.push(prompt);
+      const quota = {
+        type: "usage_limit_reached",
+        message: "Individual quota reached. Resets in 1h59m41s.",
+        resets_in_seconds: 7181,
+      };
+      const refusal = refuse?.(request.headers.get("authorization"), prompt);
+      if (refusal === "http")
+        return Response.json(
+          { error: quota },
+          { status: 429, headers: { "retry-after": "120" } },
+        );
       if (prompt.includes("fail-500"))
         return Response.json({ error: { message: "boom" } }, { status: 500 });
+      if (prompt.includes("paced-429"))
+        return Response.json(
+          {
+            error: {
+              type: "rate_limit_exceeded",
+              message: "Too many requests",
+            },
+          },
+          { status: 429, headers: { "retry-after": "120" } },
+        );
       if (prompt.includes("fail-429")) {
         return Response.json(
           { error: { type: "usage_limit_reached", message: "slow down" } },
@@ -75,6 +98,16 @@ export function fakeUpstream(): FakeUpstream {
       let timer: ReturnType<typeof setInterval> | undefined;
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
+          const failQuota = () => {
+            controller.enqueue(
+              event("response.failed", {
+                type: "response.failed",
+                response: { ...response, status: "failed", error: quota },
+              }),
+            );
+            controller.close();
+          };
+          if (refusal === "stream") return failQuota();
           controller.enqueue(
             event("response.created", { type: "response.created", response }),
           );
@@ -106,6 +139,10 @@ export function fakeUpstream(): FakeUpstream {
               controller.enqueue(delta(` ${i++}`));
             }, 20);
             return;
+          }
+          if (prompt.includes("partial-quota")) {
+            controller.enqueue(delta("Partial"));
+            return failQuota();
           }
           for (const word of words) controller.enqueue(delta(word));
           const done = {

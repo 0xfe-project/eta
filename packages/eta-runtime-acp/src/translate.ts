@@ -224,6 +224,19 @@ export class Translator {
     this.#charged = charged;
   }
 
+  get quotaWarning(): string | undefined {
+    if (this.#identity.provider !== "acp.agy") return;
+    const blocks = this.#open?.message.content;
+    if (blocks?.length !== 1 || blocks[0]?.type !== "text") return;
+    const text = blocks[0].text.trim();
+    if (
+      /^⚠\uFE0F?\s*Individual quota reached\.(?: Please upgrade your subscription to increase your limits\.)?(?: Resets in [\dhms ]+\.)?$/u.test(
+        text,
+      )
+    )
+      return text;
+  }
+
   /** The running cost charged so far, for the next prompt of the same agent session. */
   get charged(): number {
     return this.#charged;

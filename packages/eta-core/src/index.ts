@@ -29,6 +29,7 @@ export {
   createAssistantMessageEventStream,
   EventStream,
 } from "./kernel/event-stream";
+export { isProviderQuotaError } from "./kernel/failure";
 export {
   DEFAULT_MAX_INTERRUPTS,
   type GenerationInterrupt,

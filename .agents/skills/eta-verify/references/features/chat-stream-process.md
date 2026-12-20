@@ -16,6 +16,8 @@ Select any conversation or Captain chat. Send a prompt, hover a completed messag
 
 ## How to verify
 
+- Exhaust a group steward's quota with another eligible member present. Check the failed reply and Inbox choice. Dismissal must leave `conversation.steward_id` unchanged; selecting a replacement changes only the group's steward and posts the normal system announcement.
+
 ```sh
 bun run --cwd apps/client test test/next-chat-stack3.test.tsx
 bun run --cwd apps/client test test/next-process.test.tsx

@@ -111,6 +111,16 @@ const stateOf = (managed: ManagedSession) => {
 };
 
 describe("a session on an ACP agent", () => {
+  it("preserves a split Antigravity quota refusal without classifying other runtimes", async () => {
+    for (const id of ["agy", "fake"]) {
+      const { manager } = setup({ id });
+      const managed = await manager.create({ cwd: CWD, runtime: `acp.${id}` });
+      const result = await run(managed, "[agy-quota]");
+      expect(result.status).toBe(id === "agy" ? "failed" : "completed");
+      if (id === "agy") expect(result.error).toContain("Resets in 1h59m41s.");
+    }
+  });
+
   it("publishes the ACP pair while billing stays unknown, then records field coverage", async () => {
     const { manager } = setup();
     const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });

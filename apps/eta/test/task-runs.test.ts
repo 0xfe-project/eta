@@ -6,6 +6,7 @@
  */
 import type {
   BoardTaskDetail,
+  InteractionView,
   MachineView,
   MessageView,
   TaskActivityView,
@@ -1195,6 +1196,75 @@ describe("stopping and running again", () => {
       "SECRET-OF-THE-FIRST-RUN",
     );
   });
+
+  it.each(["accept", "decline", "cancel task"])(
+    "offers a quota handoff only to another group executor: %s",
+    async (decision) => {
+      const error =
+        "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h59m41s.";
+      const finish = finishes();
+      const { models } = scriptedModels((request) =>
+        isRun(request) && request.agent === "Ada"
+          ? { ...say(""), stopReason: "error", errorMessage: error }
+          : finish(request),
+      );
+      const w = await world({ models });
+      const ada = await w.agent("Ada");
+      const bob = await w.agent("Bob");
+      await w.agent("Outside");
+      const project = await w.project({});
+      const group = await w.group(project.id, [ada.id, bob.id], "login");
+      w.client.subscribe("inbox");
+      const task = make({ w, ada, group }, "Recover");
+      await until(() => taskOf(w, task.id).status === "blocked");
+      const [failed] = runsOf(w, task.id);
+      expect(failed?.error).toContain(error);
+      let pending: InteractionView | undefined;
+      await until(() => {
+        pending = w.client
+          .section<InteractionView[]>("inbox", "list")
+          ?.find((row) => row.status === "pending");
+        return pending !== undefined;
+      });
+      const question = pending!;
+      expect(question.prompt).toContain(error);
+      expect(question.options).toEqual(["1. Bob", "Keep current agent"]);
+      expect(runStatuses(w, task.id)).toEqual(["failed"]);
+      expect(taskOf(w, task.id).assigneeAgentId).toBeNull();
+      if (decision === "cancel task")
+        w.host.product.board.update(
+          task.id,
+          { status: "cancelled" },
+          { kind: "user", agentId: null },
+        );
+      const answer = w.client.call("inbox", "answer", {
+        id: question.id,
+        response: {
+          kind: "selection",
+          selections: [question.options[decision === "decline" ? 1 : 0]],
+        },
+      });
+      if (decision === "cancel task")
+        await expect(answer).rejects.toThrow(/no longer available/);
+      else await answer;
+      if (decision === "accept") {
+        await until(() => reviewed(w, task.id));
+        expect(runStatuses(w, task.id)).toEqual(["failed", "completed"]);
+        const next = runsOf(w, task.id)[1]!;
+        expect(next.continuesRunId).toBeNull();
+        expect(next.sessionId).not.toBe(failed!.sessionId);
+        expect(taskOf(w, task.id).assigneeAgentId).toBe(bob.id);
+      } else {
+        expect(runStatuses(w, task.id)).toEqual(["failed"]);
+        expect(taskOf(w, task.id).assigneeAgentId).toBeNull();
+      }
+      expect(
+        w.host.db
+          .query("SELECT steward_id FROM conversation WHERE id = ?")
+          .get(group.id),
+      ).toEqual({ steward_id: ada.id });
+    },
+  );
 
   it("fails a run that stops without reporting, after one reminder", async () => {
     const r = await room((request) =>

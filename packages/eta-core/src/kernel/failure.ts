@@ -93,7 +93,7 @@ export function remedyFor(code: FailureCode): string | undefined {
     case "auth":
       return "Check the API key for this provider, then retry this reply.";
     case "quota":
-      return "Top up the provider's account, then retry this reply.";
+      return "Check the provider's quota or wait for it to reset before retrying.";
     case "model_not_found":
       return "Switch this session to a model the provider has.";
     case "invalid_request":
@@ -156,7 +156,12 @@ function truncate(text: string): string {
 }
 
 interface ErrorBody {
-  error?: { message?: unknown; code?: unknown; type?: unknown };
+  error?: {
+    message?: unknown;
+    code?: unknown;
+    type?: unknown;
+    last_upstream_error?: unknown;
+  };
   message?: unknown;
 }
 
@@ -250,10 +255,27 @@ export function classifyFailure(
   };
 }
 
+// A gateway cooldown can wrap a prior quota refusal. An ordinary 429 is
+// transient, and must not authorize switching models.
+export function isProviderQuotaError(text: string): boolean {
+  if (/^(?:⚠\uFE0F?\s*)?Individual quota reached\./iu.test(text)) return true;
+  if (!text.includes("{")) return false;
+  const detail = jsonBody(text)?.error;
+  return (
+    detail?.type === "usage_limit_reached" ||
+    detail?.code === "usage_limit_reached" ||
+    detail?.code === "insufficient_quota" ||
+    (detail?.code === "model_cooldown" &&
+      typeof detail.last_upstream_error === "string" &&
+      detail.last_upstream_error.startsWith("usage_limit_reached:"))
+  );
+}
+
 function codeOf(text: string, httpStatus: number | undefined): FailureCode {
   // Money first, whatever the status says: a 400 carrying "Insufficient
   // Balance" is still a wallet problem, and retrying it burns time.
   if (
+    isProviderQuotaError(text) ||
     /insufficient_quota|insufficient balance|out of budget|quota exceeded|余额|欠费/i.test(
       text,
     )
@@ -329,7 +351,7 @@ function headline(code: FailureCode): string {
     case "auth":
       return "The provider refused the credential";
     case "quota":
-      return "The provider's account is out of money";
+      return "The provider's quota or balance is exhausted";
     case "model_not_found":
       return "The provider has no such model";
     case "context_overflow":

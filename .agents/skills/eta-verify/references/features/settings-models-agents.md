@@ -15,6 +15,8 @@ Open Settings (`next-nav-settings`) or `Cmd/Ctrl+K`, then pick Model services, A
 
 ## How to verify
 
+- Set `ETA_AGENT_BACKUP_MODELS` on the primary as described in `docs/self-hosting.md`. Trigger a quota failure in a native task and an ACP chat. Verify the same session changes to the configured model, not an unlisted one, and the agent's settings stay unchanged. Test both local and daemon sessions. Exhaust the backup too and verify the quota reason survives. See `apps/eta/test/model-fallback.test.ts`.
+
 ```sh
 bun run --cwd apps/client test test/next-settings-stack5.test.tsx
 bun run --cwd apps/client test test/next-agent-runtimes-cache.test.tsx
