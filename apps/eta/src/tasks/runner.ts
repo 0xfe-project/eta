@@ -589,7 +589,7 @@ interface Live {
   /** The run parked on this watch (`wait_external`): it ends with its turn, and the host waits. */
   watch?: string | undefined;
   /** The last `ask_group` posted in this run, so `wait_external` (`reply`) watches that group too. */
-  askedGroup?: { conversationId: string; at: number } | undefined;
+  askedGroup?: { conversationId: string; at: number; seq?: number } | undefined;
   /**
    * The run is waiting on work its runtime runs in the background, no turn in flight: what is
    * said to it, or a stop, ends the wait.
@@ -1425,6 +1425,9 @@ export class TaskRunner implements TaskRuns {
       ) {
         spec.condition.group = {
           conversationId: live.askedGroup.conversationId,
+          ...(live.askedGroup.seq === undefined
+            ? {}
+            : { afterSeq: live.askedGroup.seq }),
         };
         spec.condition.since ??= live.askedGroup.at;
       }
@@ -2047,9 +2050,10 @@ export class TaskRunner implements TaskRuns {
 
   /**
    * Ask the task's linked group a question mid-task (`ask_group`): quotes the task number,
-   * @-mentions only current members of that group (never the executor itself), wakes them there
-   * within the task's group wake budget, and remembers the question so a following `wait_external`
-   * (`reply`) wakes on a reply in the group or a comment on the task. Refused when unlinked.
+   * @-mentions only current members of that group (including the executor's group session when
+   * named), wakes them there within the task's group wake budget, and remembers the question so a
+   * following `wait_external` (`reply`) wakes on a reply in the group or a comment on the task.
+   * Refused when unlinked.
    */
   askGroup(
     runId: string,
@@ -2072,12 +2076,7 @@ export class TaskRunner implements TaskRuns {
     const group = linkedGroup(task, this.#deps.conversations);
     if (group === undefined)
       throw new Error("this task is not linked to a group");
-    const named = this.#groupMembersNamed(
-      task,
-      group,
-      request.mention ?? [],
-      executorId,
-    );
+    const named = this.#groupMembersNamed(task, group, request.mention ?? []);
     const posted = this.#postToGroup({
       task,
       conversationId: group.id,
@@ -2087,26 +2086,24 @@ export class TaskRunner implements TaskRuns {
       event: "task_question",
     });
     if (posted.createdAt !== undefined)
-      live.askedGroup = { conversationId: group.id, at: posted.createdAt };
+      live.askedGroup = {
+        conversationId: group.id,
+        at: posted.createdAt,
+        ...(posted.seq === undefined ? {} : { seq: posted.seq }),
+      };
     return `Posted your question to "${group.name}".${posted.note} You can keep working, or call wait_external with { mode: "event", condition: { kind: "reply" }, ... } to park and wake when someone replies in the group or on the task.`;
   }
 
   /** The members `finish_task`'s `notify` names, checked against the task's linked group. */
   #notifyOf(task: TaskRecord, names: readonly string[]): string[] {
     const group = linkedGroup(task, this.#deps.conversations);
-    return this.#groupMembersNamed(
-      task,
-      group,
-      names,
-      this.#executorOf(task) ?? "",
-    );
+    return this.#groupMembersNamed(task, group, names);
   }
 
   #groupMembersNamed(
     _task: TaskRecord,
     group: ReturnType<typeof linkedGroup>,
     names: readonly string[],
-    self: string,
   ): string[] {
     const members =
       group === undefined
@@ -2123,7 +2120,7 @@ export class TaskRunner implements TaskRuns {
                   },
                 ];
           });
-    return groupMembersNamed(names, group, members, self);
+    return groupMembersNamed(names, group, members);
   }
 
   /**
@@ -2244,7 +2241,7 @@ export class TaskRunner implements TaskRuns {
     wake: readonly string[];
     event: "task_result" | "task_question";
     artifacts?: readonly ArtifactRef[] | undefined;
-  }): { createdAt?: number; note: string } {
+  }): { createdAt?: number; seq?: number; note: string } {
     const { task, conversationId, executorId, body, event } = input;
     const { agents, timeline } = this.#deps;
     const named = [...new Set(input.wake)];
@@ -2294,12 +2291,14 @@ export class TaskRunner implements TaskRuns {
         this.#deps.changed([notice.conversationId]);
         return {
           createdAt: message.createdAt,
+          seq: message.seq,
           note: ` It mentions ${names.join(", ")} but woke nobody: the task has used its ${GROUP_WAKE_BUDGET} automatic wake-ups of the group since the user last wrote.`,
         };
       }
       const wokeNames = woke.map((id) => agents.get(id)?.name ?? id);
       return {
         createdAt: message.createdAt,
+        seq: message.seq,
         note:
           woke.length === 0
             ? ""
@@ -2317,16 +2316,16 @@ export class TaskRunner implements TaskRuns {
 
   /**
    * With `tasks.reactToResults` on, the agent that made the task is woken by its result, in the
-   * linked group, to follow it up there with the group's whole history. The user's tasks, the
-   * executor's own, Captain's, an agent that is gone or cannot work in the task's project, and
-   * tasks with no group to come back to are left as they are.
+   * linked group, to follow it up there with the group's whole history (even when it also executed
+   * the task, since the task and group run in separate sessions). The user's tasks, Captain's, an
+   * agent that is gone or cannot work in the task's project, and tasks with no group to come back
+   * to are left as they are.
    */
   #makerToWake(task: TaskRecord): string | undefined {
     const makerId = task.createdBy.agentId;
     if (
       this.#deps.reactToResults?.() !== true ||
       makerId === null ||
-      makerId === this.#executorOf(task) ||
       this.#deps.isCaptain?.(makerId) === true
     )
       return undefined;

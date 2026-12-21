@@ -14,8 +14,10 @@
  * Whether a question is the maker's is worked out from the row each time, as Captain's
  * `assignmentForInbox` does, so nothing here outlives a restart (which expires every pending
  * question anyway) and the Inbox hides exactly what this says it holds. Left as they were: a task
- * the user made (no maker agent), one its maker executes itself, and Captain's, whose questions are
- * Captain's own relay.
+ * the user made (no maker agent), one its maker executes itself with no linked group to consult
+ * (no same-task self-consult lane), and Captain's, whose questions are Captain's own relay. When a
+ * self-executed task is linked to a group and the maker is still a member, the question is routed
+ * to the maker's group session first.
  */
 import type { InboxResponse, InteractionView } from "@eta/client-contracts";
 import type { AgentStore } from "../agents/store";
@@ -109,11 +111,29 @@ export class TaskAsks {
       });
       return;
     }
+    if (route.makerId === executorOf(route.task)) {
+      this.#send(interaction, route.task, {
+        kind: "system",
+        why: "could not wake the maker in the linked group",
+      });
+      return;
+    }
     this.#deps.runner.consult(
       route.task.id,
       route.makerId,
       this.#brief(route.task, interaction),
     );
+  }
+
+  #canWakeInGroup(task: TaskRecord, makerId: string): boolean {
+    const { conversations, engine } = this.#deps;
+    if (conversations === undefined || engine === undefined) return false;
+    const group = linkedGroup(task, conversations);
+    if (group === undefined) return false;
+    if (executorOf(task) === null) return false;
+    return conversations
+      .participants(group.id)
+      .some((member) => member.agentId === makerId);
   }
 
   #wakeInGroup(
@@ -288,7 +308,7 @@ export class TaskAsks {
     return { interaction, task: route.task };
   }
 
-  /** The maker whose question this is, when it is one: asked by a task's executor, made by another agent. */
+  /** The maker whose question this is, when it is one: asked by a task's executor, made by an agent. */
   #makerOf(
     interaction: InteractionView,
   ): { task: TaskRecord; makerId: string } | undefined {
@@ -301,7 +321,7 @@ export class TaskAsks {
     if (
       task === undefined ||
       makerId === null ||
-      makerId === executorOf(task) ||
+      (makerId === executorOf(task) && !this.#canWakeInGroup(task, makerId)) ||
       this.#deps.agents.get(makerId) === undefined ||
       this.#deps.captainOwns(interaction, makerId)
     )

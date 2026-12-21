@@ -507,13 +507,17 @@ export function checkEventWatch(
               since,
               afterSeq,
             ) ?? []);
-      const replies =
-        condition.group === null
-          ? taskReplies
-          : [...taskReplies, ...groupReplies].sort((a, b) => a.at - b.at);
-      const met = replies.filter((reply) =>
-        replyMatches(condition, reply, executor),
-      );
+      // Task-owned reply watches treat linked-group messages as cross-scope even when written by
+      // the same agent (task broadcast rows are already excluded by groupRepliesReader).
+      const groupExecutor = ownerKind === "conversation" ? executor : null;
+      const met = [
+        ...taskReplies.filter((reply) =>
+          replyMatches(condition, reply, executor),
+        ),
+        ...groupReplies.filter((reply) =>
+          replyMatches(condition, reply, groupExecutor),
+        ),
+      ].sort((a, b) => a.at - b.at);
       return {
         kind: "checked",
         holds: met.length > 0,
@@ -613,6 +617,7 @@ export function groupRepliesReader(
           WHERE conversation_id = ? AND created_at >= ?
             AND (? IS NULL OR seq > ?)
             AND kind IN ('message', 'mention')
+            AND COALESCE(json_extract(data, '$.event'), '') NOT IN ('task_result', 'task_question', 'task_ask')
             AND status = 'done' AND author IN ('user', 'agent') AND text <> ''
           ORDER BY seq LIMIT 50`,
       )

@@ -40,6 +40,20 @@ const TASK_QUESTION =
 const TASK_ASK =
   "(The executor of a task you made asked the user a question, and it came to you first here in the group so you can check the group's full history and project memory. Answer it yourself with answer_task_question — passing the interaction id shown above and a one-sentence basis — ONLY if what was agreed here, the task description, or project memory settles it. When it involves anything irreversible, spending money, sending outside, deleting, granting access/authorization, the user's personal preference, or when in doubt, call escalate_task_question to send it to the user's Inbox. Do not use comment_task for this.)";
 
+const CROSS_SCOPE_TASK_TO_GROUP =
+  "Even though the executor shares your agent identity, it ran in an isolated task session without this group's conversation history, and you are woken here in your group session.";
+
+function isTaskPost(row: MessageView): boolean {
+  const event = row.data.event;
+  return (
+    event === "task_result" || event === "task_question" || event === "task_ask"
+  );
+}
+
+function withCrossScope(note: string, sameAgent: boolean): string {
+  return sameAgent ? `(${CROSS_SCOPE_TASK_TO_GROUP} ${note.slice(1)}` : note;
+}
+
 export interface Briefing {
   text: string;
   /** How far the agent has now been shown: the member's new `lastSeq`. */
@@ -65,13 +79,18 @@ export function briefing(input: {
   activeWatchesHint?: string | undefined;
 }): Briefing {
   const filesOf = input.filesOf ?? (() => []);
+  const speakerOf = (row: MessageView): string =>
+    row.author === "agent" && row.agentId === input.me && isTaskPost(row)
+      ? `${input.nameOf(row)} (from task session)`
+      : input.nameOf(row);
   const earlier: { seq: number; text: string }[] = [];
   let seen = input.lastSeq;
   // A reply still being written is not readable yet, and the mark must not move past it, or its
   // text would never be shown once it lands. Everything after it is shown now and shown again.
   let blocked = false;
   for (const row of input.rows) {
-    const mine = row.author === "agent" && row.agentId === input.me;
+    const mine =
+      row.author === "agent" && row.agentId === input.me && !isTaskPost(row);
     if (
       row.id === input.trigger.id ||
       mine ||
@@ -105,7 +124,7 @@ export function briefing(input: {
     earlier.push({
       seq: row.seq,
       text: [
-        `- ${input.nameOf(row)}: ${clip(row.text, row.seq)}${to === "" ? "" : ` ${to}`}`,
+        `- ${speakerOf(row)}: ${clip(row.text, row.seq)}${to === "" ? "" : ` ${to}`}`,
         ...files,
       ].join("\n"),
     });
@@ -133,15 +152,21 @@ export function briefing(input: {
       "",
     );
   }
+  const sameAgentTrigger =
+    input.trigger.author === "agent" && input.trigger.agentId === input.me;
   parts.push(
-    `${input.nameOf(input.trigger)} says:`,
+    `${speakerOf(input.trigger)} says:`,
     input.trigger.text,
     ...filesOf(input.trigger),
-    ...(input.trigger.data.event === "task_result" ? ["", TASK_RESULT] : []),
-    ...(input.trigger.data.event === "task_question"
-      ? ["", TASK_QUESTION]
+    ...(input.trigger.data.event === "task_result"
+      ? ["", withCrossScope(TASK_RESULT, sameAgentTrigger)]
       : []),
-    ...(input.trigger.data.event === "task_ask" ? ["", TASK_ASK] : []),
+    ...(input.trigger.data.event === "task_question"
+      ? ["", withCrossScope(TASK_QUESTION, sameAgentTrigger)]
+      : []),
+    ...(input.trigger.data.event === "task_ask"
+      ? ["", withCrossScope(TASK_ASK, sameAgentTrigger)]
+      : []),
   );
   return { text: parts.join("\n"), seen };
 }

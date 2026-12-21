@@ -125,7 +125,7 @@ describe("ask_group", () => {
       }
       return call("ask_group", {
         question: "Teal or coral?",
-        mention: ["Ada", "Bea"],
+        mention: ["Ada"],
       });
     });
 
@@ -164,6 +164,89 @@ describe("ask_group", () => {
     );
 
     // Bea was woken in the same session with Ada's group reply in the wake message.
+    const beaTaskWakes = r.requests.filter(
+      (req) =>
+        req.agent === "Bea" &&
+        onTask(req) &&
+        req.lastRole === "user" &&
+        req.last.includes(WAKE),
+    );
+    expect(beaTaskWakes).toHaveLength(1);
+    expect(beaTaskWakes[0]!.last).toContain("Use coral.");
+
+    const detail = r.w.host.product.board.detail(r.task.id)!;
+    expect(detail.status).toBe("in_review");
+    expect(detail.runs).toHaveLength(2);
+    expect(detail.runs[1]!.sessionId).toBe(detail.runs[0]!.sessionId);
+  });
+
+  it("wakes the executor's own group session on ask_group and resumes on its group reply", async () => {
+    let releaseReply!: () => void;
+    const parkedReady = new Promise<void>((resolve) => {
+      releaseReply = resolve;
+    });
+    const r = await room((request) => {
+      if (!onTask(request)) {
+        if (request.agent === "Bea")
+          return parkedReady.then(() => say("Use coral."));
+        return say("noted");
+      }
+      if (request.lastRole === "toolResult") {
+        if (request.last.startsWith("Posted your question")) {
+          return call("wait_external", {
+            summary: "own group answer on color",
+            watch: {
+              mode: "event",
+              condition: { kind: "reply" },
+              handoff: "Use the chosen color.",
+              timeoutMs: 60_000,
+              onTimeout: "wake",
+            },
+          });
+        }
+        if (request.last.startsWith("Waiting on")) return say("Parked.");
+        if (request.last.startsWith("Nothing to wait for"))
+          return call("finish_task", { summary: "Answered already." });
+        return say("ok");
+      }
+      if (request.last.includes(WAKE)) {
+        return call("finish_task", { summary: "Painted it coral." });
+      }
+      return call("ask_group", {
+        question: "Teal or coral?",
+        mention: ["Bea"],
+      });
+    });
+
+    await until(() => {
+      const detail = r.w.host.product.board.detail(r.task.id);
+      return (
+        detail !== undefined &&
+        detail.runs.length === 1 &&
+        detail.runs[0]!.status === "completed" &&
+        r.w.host.product.watches.store.activeOf(r.task.id) !== undefined
+      );
+    });
+    releaseReply();
+    await settled(r);
+
+    const asked = questions(r);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.text).toContain("@Bea");
+    expect(asked[0]!.data).toMatchObject({
+      event: "task_question",
+      taskId: r.task.id,
+      woke: [r.ids.bea],
+      taskWake: r.task.id,
+    });
+
+    const beaGroupReq = r.requests.find(
+      (req) => req.agent === "Bea" && !onTask(req),
+    );
+    expect(beaGroupReq).toBeDefined();
+    expect(beaGroupReq!.last).toContain("Bea (from task session) says:");
+    expect(beaGroupReq!.last).toContain("isolated task session");
+
     const beaTaskWakes = r.requests.filter(
       (req) =>
         req.agent === "Bea" &&
