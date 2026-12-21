@@ -57,7 +57,7 @@ export function ownerOf(
     return { kind: "task", taskId: taskOfRun(key.slice(LEGACY_RUN.length)) };
   if (key.startsWith(ROUTINE)) {
     const rest = key.slice(ROUTINE.length);
-    const stepMatch = /^([^:]+):step:(\d+)$/.exec(rest);
+    const stepMatch = /^(.+):step:(\d+)$/.exec(rest);
     if (stepMatch !== null) {
       return {
         kind: "routine",
@@ -65,7 +65,7 @@ export function ownerOf(
         stepIndex: Number(stepMatch[2]),
       };
     }
-    return { kind: "routine", runId: rest.split(":")[0]! };
+    return { kind: "routine", runId: rest };
   }
   return { kind: "conversation", conversationId: key };
 }
