@@ -6,7 +6,10 @@ import type {
   TaskActor,
   TaskRunView,
 } from "@eta/client-contracts";
-import type { ActivityTarget } from "../../shared/task-activity";
+import type {
+  ActivityDotTone,
+  ActivityTarget,
+} from "../../shared/task-activity";
 import { signal, Text, View } from "nsh";
 import {
   Caption,
@@ -26,15 +29,17 @@ import { EmptyState } from "../../components/empty-state";
 import { chatText, shownFiles } from "../../components/eta-editor";
 import { canHover, touchScreen } from "../../components/menu";
 import { densityDefaults } from "../../components/theme";
-import { icon, space, weight } from "../../components/tokens";
+import { border, icon, radius, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { follow, useHost } from "../../services/host";
+import { follow, relativeTime, useHost } from "../../services/host";
 import {
+  activityDotTone,
   activityTarget,
   activityTone,
   commentPreview,
   resolveActivityTarget,
   rowKey,
+  segmentTaskThread,
   sentenceAround,
   lineActor as sharedLineActor,
   taskActivitySentence,
@@ -43,6 +48,15 @@ import {
 } from "../../shared/task-activity";
 import { taskMoment } from "./facts";
 
+const stepperRailWidth = space[16];
+// design-value: 7px semantic stepper dot per approved prototype 5c9727cf-5658-4cda-a5d4-e155856f8bc9 v1
+const stepperDotSize = 7;
+// design-value: 1.5px hollow stepper ring per approved prototype 5c9727cf-5658-4cda-a5d4-e155856f8bc9 v1
+const hollowDotBorder = 1.5;
+// design-value: 6px top rail segment centers the 7px dot on the 14px first caption line
+const stepperTopRail = 6;
+const stepperBottomRailMin = space[4];
+
 export function TaskActivity(props: {
   entries: TaskActivityView[];
   runs: TaskRunView[];
@@ -50,7 +64,7 @@ export function TaskActivity(props: {
   createdBy: TaskActor;
   /** The heading over the thread; the chat panel has its own "N replies" rule instead. */
   heading?: "desktop" | "tablet" | "phone";
-  /** The space between a face and its text; a line's text starts at 20 + this. */
+  /** The space between a face and its text in comment rows. */
   gap?: number;
   onLog?: (run: TaskRunView) => void;
   /** Go to another task the timeline names, the way its task links go there. */
@@ -68,7 +82,6 @@ export function TaskActivity(props: {
   /** An author's face: the density's (24 in a task's page, 16 in the side panel). */
   const face = densityDefaults();
   const gap = () => props.gap ?? 8;
-  const indent = () => face().avatar + gap();
   const name = (actor: TaskActor) =>
     host.agent(actor.agentId)?.name ??
     (actor.kind === "user" ? uiText("taskMe") : "Eta");
@@ -77,6 +90,7 @@ export function TaskActivity(props: {
   const runOf = (entry: TaskActivityView) =>
     entry.runId ? props.runs.find((run) => run.id === entry.runId) : undefined;
   const items = () => taskThread(props.entries, props.runs);
+  const segments = () => segmentTaskThread(items());
   /** What a target is now: open it, it is gone, or nothing is known yet (the lists are loading). */
   const resolve = (
     target: ActivityTarget,
@@ -96,17 +110,72 @@ export function TaskActivity(props: {
     if (!open) return undefined;
     return { open: () => open(resolved.taskId) };
   };
+  const StepperRail = (rail: {
+    id: string;
+    first: boolean;
+    last: boolean;
+    dotTone?: ActivityDotTone;
+    hollow?: boolean;
+  }) => (
+    <View
+      testID={`task-rail-${rail.id}`}
+      accessibilityElementsHidden
+      style={{
+        width: stepperRailWidth,
+        flexShrink: 0,
+        alignItems: "center",
+      }}
+    >
+      <View
+        testID={`task-rail-top-${rail.id}`}
+        style={{
+          width: border.hair,
+          height: stepperTopRail,
+          backgroundColor: rail.first ? "transparent" : c().border,
+        }}
+      />
+      <View
+        testID={`task-dot-${rail.id}`}
+        style={{
+          width: stepperDotSize,
+          height: stepperDotSize,
+          borderRadius: radius.pill,
+          marginVertical: space[2],
+          flexShrink: 0,
+          ...(rail.hollow
+            ? {
+                backgroundColor: "transparent",
+                borderWidth: hollowDotBorder,
+                borderColor: c().muted,
+              }
+            : { backgroundColor: c()[rail.dotTone ?? "faint"] }),
+        }}
+      />
+      <View
+        testID={`task-rail-bottom-${rail.id}`}
+        style={{
+          width: border.hair,
+          flex: 1,
+          minHeight: stepperBottomRailMin,
+          backgroundColor: rail.last ? "transparent" : c().border,
+        }}
+      />
+    </View>
+  );
+
   /**
-   * A sentence around a named target, rendered as one inline paragraph so quotes and trailing
-   * words wrap continuously with the title. While the target can be opened, the paragraph carries
-   * the link role, label and keyboard focus ring, and the title span highlights on hover or focus.
+   * A sentence around a named target, rendered as one inline paragraph so actor, quotes, and
+   * trailing words wrap continuously in a single right column. While the target can be opened,
+   * the paragraph carries the link role, label and keyboard focus ring, and the title span
+   * highlights on hover or focus.
    */
   const TargetSentence = (sentence: {
+    actor: string;
     target: ActivityTarget;
     parts: [string, string, string];
+    open: () => void;
   }) => {
     const focused = signal(false);
-    const state = () => resolve(sentence.target);
     const label = () =>
       sentence.target.kind === "artifact"
         ? uiText("activityOpenArtifact", { title: sentence.parts[1] })
@@ -115,125 +184,184 @@ export function TaskActivity(props: {
             title: sentence.target.title || `#${sentence.target.number}`,
           });
     return (
-      <If
-        when={typeof state() === "object" ? state() : undefined}
-        else={
-          <Label
-            variant="caption"
-            tone="muted"
-            style={{ flexShrink: 1, minWidth: 0 }}
-          >
-            {`${sentence.parts[0]}${sentence.parts[1]}${sentence.parts[2]}`}
-          </Label>
+      <Text
+        role="link"
+        accessibilityLabel={label()}
+        onPress={sentence.open}
+        onFocus={() => focused.set(true)}
+        onBlur={() => focused.set(false)}
+        focusVisibleStyle={focusRing(c())}
+        hitSlop={
+          touchScreen ? { top: 12, bottom: 12, left: 6, right: 6 } : undefined
         }
-      >
-        {(target) => {
-          const open = () => (target() as { open: () => void }).open();
-          return (
-            <Text
-              role="link"
-              accessibilityLabel={label()}
-              onPress={open}
-              onFocus={() => focused.set(true)}
-              onBlur={() => focused.set(false)}
-              focusVisibleStyle={focusRing(c())}
-              hitSlop={
-                touchScreen
-                  ? { top: 12, bottom: 12, left: 6, right: 6 }
-                  : undefined
-              }
-              style={{
-                fontFamily: fontFamily(fonts().interface),
-                ...textStyle(type("caption")),
-                fontWeight: weight.regular,
-                color: c().muted,
-                flexShrink: 1,
-                minWidth: 0,
-              }}
-            >
-              {sentence.parts[0]}
-              <Text
-                focusable={false}
-                onPress={open}
-                hoverStyle={
-                  canHover
-                    ? { color: c().blue, textDecorationLine: "underline" }
-                    : undefined
-                }
-                style={{
-                  color: focused() ? c().blue : c().ink,
-                  textDecorationLine: focused() ? "underline" : "none",
-                  textDecorationThickness: 1,
-                  cursor: "pointer",
-                }}
-              >
-                {sentence.parts[1]}
-              </Text>
-              {sentence.parts[2]}
-            </Text>
-          );
+        style={{
+          fontFamily: fontFamily(fonts().interface),
+          ...textStyle(type("caption")),
+          fontWeight: weight.regular,
+          color: c().muted,
+          flexShrink: 1,
+          minWidth: 0,
         }}
-      </If>
-    );
-  };
-  const Line = (line: { entry: TaskActivityView }) => {
-    const run = () => runOf(line.entry);
-    const parts = () => sentenceAround(line.entry);
-    /** An artifact deleted since says so; a task gone is only no longer a link. */
-    const gone = () => {
-      const target = activityTarget(line.entry);
-      return target?.kind === "artifact" && resolve(target) === "gone";
-    };
-    return (
-      <View style={{ ...row, alignItems: "flex-start", gap: space[4] }}>
-        <Label variant="caption" tone="muted" style={{ flexShrink: 0 }}>
-          {name(lineActor(line.entry))}
-        </Label>
-        <View
+      >
+        <Text
+          focusable={false}
+          style={{ color: c().ink, fontWeight: weight.strong }}
+        >
+          {sentence.actor}
+        </Text>{" "}
+        {sentence.parts[0]}
+        <Text
+          focusable={false}
+          onPress={sentence.open}
+          hoverStyle={
+            canHover
+              ? { color: c().blue, textDecorationLine: "underline" }
+              : undefined
+          }
           style={{
-            ...row,
-            gap: space[4],
-            flexWrap: "wrap",
-            flex: 1,
-            minWidth: 0,
+            color: focused() ? c().blue : c().ink,
+            textDecorationLine: focused() ? "underline" : "none",
+            textDecorationThickness: 1,
+            cursor: "pointer",
           }}
         >
-          <If
-            when={parts()}
-            else={
-              <Label
-                variant="caption"
-                tone={activityTone(line.entry)}
-                style={{ flexShrink: 1, minWidth: 0 }}
-              >
-                {taskActivitySentence(line.entry)}
-              </Label>
-            }
+          {sentence.parts[1]}
+        </Text>
+        {sentence.parts[2]}
+      </Text>
+    );
+  };
+  const Line = (line: {
+    entry: TaskActivityView;
+    first: boolean;
+    last: boolean;
+  }) => {
+    const run = () => runOf(line.entry);
+    const parts = () => sentenceAround(line.entry);
+    const target = () => activityTarget(line.entry);
+    const resolved = () => {
+      const t = target();
+      return t ? resolve(t) : undefined;
+    };
+    const openable = () => {
+      const r = resolved();
+      return typeof r === "object" ? r : undefined;
+    };
+    /** An artifact deleted since says so; a task gone is only no longer a link. */
+    const gone = () => target()?.kind === "artifact" && resolved() === "gone";
+    return (
+      <View
+        testID={`task-event-${line.entry.id}`}
+        style={{
+          flexDirection: "row",
+          alignItems: "stretch",
+          gap: space[8],
+        }}
+      >
+        <StepperRail
+          id={line.entry.id}
+          first={line.first}
+          last={line.last}
+          dotTone={activityDotTone(line.entry)}
+        />
+        <View
+          style={{
+            flex: 1,
+            minWidth: 0,
+            paddingVertical: space[4],
+            gap: space[2],
+          }}
+        >
+          <View
+            style={{
+              ...row,
+              alignItems: "flex-start",
+              justifyContent: "space-between",
+              gap: space[8],
+            }}
           >
-            {(part) => (
-              <TargetSentence
-                target={activityTarget(line.entry)!}
-                parts={part()}
-              />
-            )}
-          </If>
-          <If when={gone()}>
-            <Label variant="caption" tone="faint">
-              {uiText("activityArtifactDeleted")}
+            <If
+              when={parts() && openable() ? openable() : undefined}
+              else={
+                <Text
+                  testID={
+                    gone()
+                      ? `task-artifact-deleted-${line.entry.id}`
+                      : undefined
+                  }
+                  style={{
+                    fontFamily: fontFamily(fonts().interface),
+                    ...textStyle(type("caption")),
+                    fontWeight: weight.regular,
+                    color: c().muted,
+                    flexShrink: 1,
+                    minWidth: 0,
+                  }}
+                >
+                  <Text
+                    focusable={false}
+                    style={{ color: c().ink, fontWeight: weight.strong }}
+                  >
+                    {name(lineActor(line.entry))}
+                  </Text>{" "}
+                  <Text
+                    focusable={false}
+                    style={{
+                      color: c()[parts() ? "muted" : activityTone(line.entry)],
+                    }}
+                  >
+                    {parts()
+                      ? `${parts()![0]}${parts()![1]}${parts()![2]}`
+                      : taskActivitySentence(line.entry)}
+                  </Text>
+                  <If when={gone()}>
+                    {() => (
+                      <>
+                        {" "}
+                        <Text focusable={false} style={{ color: c().faint }}>
+                          {uiText("activityArtifactDeleted")}
+                        </Text>
+                      </>
+                    )}
+                  </If>
+                </Text>
+              }
+            >
+              {(found) => (
+                <TargetSentence
+                  actor={name(lineActor(line.entry))}
+                  target={target()!}
+                  parts={parts()!}
+                  open={() => (found() as { open: () => void }).open()}
+                />
+              )}
+            </If>
+            <Label
+              variant="caption"
+              tone="faint"
+              mono
+              tabular
+              style={{ flexShrink: 0 }}
+            >
+              {relativeTime(line.entry.createdAt)}
             </Label>
-          </If>
-          <Label variant="caption" tone="muted">
-            {taskMoment(line.entry.createdAt)}
-          </Label>
+          </View>
           <If when={props.onLog && run()}>
             {(item) => (
               <View
+                testID={`task-event-log-${line.entry.id}`}
                 role="button"
                 accessibilityLabel={uiText("executionLog")}
                 onPress={() => props.onLog?.(item())}
-                style={{ cursor: "pointer" }}
+                hoverStyle={
+                  canHover ? { backgroundColor: c().selected } : undefined
+                }
+                focusVisibleStyle={focusRing(c())}
+                style={{ alignSelf: "flex-start", cursor: "pointer" }}
               >
-                <Label variant="caption">{uiText("executionLog")}</Label>
+                <Label variant="caption" tone="muted">
+                  {uiText("executionLog")}
+                </Label>
               </View>
             )}
           </If>
@@ -241,40 +369,94 @@ export function TaskActivity(props: {
       </View>
     );
   };
-  const Updates = (fold: { entries: TaskActivityView[] }) => {
+  const Updates = (fold: {
+    entries: TaskActivityView[];
+    isFirst: boolean;
+    isLast: boolean;
+  }) => {
     const open = signal(false);
     const label = () =>
       uiText(fold.entries.length === 1 ? "oneTaskUpdate" : "taskUpdates", {
         count: fold.entries.length,
       });
     return (
-      <View
-        style={{ gap: space[4], paddingTop: space[8], paddingLeft: indent() }}
-      >
+      <View testID="task-updates-group" style={{ flexDirection: "column" }}>
         <View
-          role="button"
-          accessibilityLabel={label()}
-          accessibilityState={{ expanded: open() }}
-          onPress={() => open.set(!open())}
           style={{
-            ...row,
-            gap: space[4],
-            alignSelf: "flex-start",
-            cursor: "pointer",
+            flexDirection: "row",
+            alignItems: "stretch",
+            gap: space[8],
           }}
         >
-          <Icon
-            name={open() ? "down" : "right"}
-            size={icon.sm}
-            tone={open() ? "ink" : "muted"}
+          <StepperRail
+            id={`u-${fold.entries[0]!.id}`}
+            first={fold.isFirst}
+            last={fold.isLast && !open()}
+            hollow
           />
-          <Label variant="caption" tone={open() ? "ink" : "muted"}>
-            {label()}
-          </Label>
+          <View
+            style={{
+              flex: 1,
+              minWidth: 0,
+              paddingVertical: space[4],
+            }}
+          >
+            <View
+              style={{
+                ...row,
+                alignItems: "flex-start",
+                justifyContent: "space-between",
+                gap: space[8],
+              }}
+            >
+              <View
+                testID="task-updates-toggle"
+                role="button"
+                accessibilityLabel={label()}
+                accessibilityState={{ expanded: open() }}
+                onPress={() => open.set(!open())}
+                hoverStyle={
+                  canHover ? { backgroundColor: c().selected } : undefined
+                }
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  gap: space[4],
+                  flexShrink: 1,
+                  minWidth: 0,
+                  cursor: "pointer",
+                }}
+              >
+                <Icon
+                  name={open() ? "down" : "right"}
+                  size={icon.sm}
+                  tone={open() ? "ink" : "muted"}
+                />
+                <Label variant="caption" tone={open() ? "ink" : "muted"}>
+                  {label()}
+                </Label>
+              </View>
+              <Label
+                variant="caption"
+                tone="faint"
+                mono
+                tabular
+                style={{ flexShrink: 0 }}
+              >
+                {relativeTime(fold.entries.at(-1)!.createdAt)}
+              </Label>
+            </View>
+          </View>
         </View>
         <If when={open()}>
           <Each of={fold.entries} key={(entry) => entry.id}>
-            {(entry) => <Line entry={entry()} />}
+            {(entry, idx) => (
+              <Line
+                entry={entry()}
+                first={false}
+                last={fold.isLast && idx() === fold.entries.length - 1}
+              />
+            )}
           </Each>
         </If>
       </View>
@@ -298,6 +480,7 @@ export function TaskActivity(props: {
         : [];
     return (
       <View
+        testID={`task-comment-${message.entry.id}`}
         style={{
           ...row,
           alignItems: "flex-start",
@@ -382,24 +565,54 @@ export function TaskActivity(props: {
         </Label>
       </If>
       <Each
-        of={items()}
-        key={(item) =>
-          item.kind === "updates"
-            ? `u-${item.entries[0]!.id}`
+        of={segments()}
+        key={(segment) =>
+          segment.kind === "stepper"
+            ? `s-${segment.id}`
             : // A row is drawn once per key: a comment the host later says more about (its
               // pictures were not shown to an agent) is drawn again. A comment sent from here is
               // keyed by its client id, so the host's row takes the place of the one on its way.
-              `${rowKey(item.entry)}:${unseenCount(item.entry)}`
+              `${rowKey(segment.entry)}:${unseenCount(segment.entry)}`
         }
       >
-        {(item) => {
-          const at = item();
-          if (at.kind === "updates") return <Updates entries={at.entries} />;
+        {(segment) => {
+          const at = segment();
           if (at.kind === "message")
             return <Message entry={at.entry} head={at.head} />;
           return (
-            <View style={{ paddingTop: space[8], paddingLeft: indent() }}>
-              <Line entry={at.entry} />
+            <View
+              testID={`task-stepper-${at.id}`}
+              style={{
+                flexDirection: "column",
+                paddingTop: space[8],
+                paddingBottom: space[4],
+              }}
+            >
+              <Each
+                of={at.steps}
+                key={(step) =>
+                  step.kind === "updates"
+                    ? `u-${step.entries[0]!.id}`
+                    : step.entry.id
+                }
+              >
+                {(step, index) => {
+                  const s = step();
+                  const isFirst = () => index() === 0;
+                  const isLast = () => index() === at.steps.length - 1;
+                  if (s.kind === "updates")
+                    return (
+                      <Updates
+                        entries={s.entries}
+                        isFirst={isFirst()}
+                        isLast={isLast()}
+                      />
+                    );
+                  return (
+                    <Line entry={s.entry} first={isFirst()} last={isLast()} />
+                  );
+                }}
+              </Each>
             </View>
           );
         }}

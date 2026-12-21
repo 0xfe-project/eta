@@ -1107,17 +1107,49 @@ async function seedHostData(
       },
     );
     summary.taskIds = tasks.map((t) => t.id);
-    if (summary.taskIds[1]) {
-      await wire.call("tasks", "update", {
-        taskId: summary.taskIds[1],
-        status: "in_review",
-      });
-    }
     if (summary.taskIds[2]) {
       await wire.call("tasks", "update", {
         taskId: summary.taskIds[2],
         status: "done",
       });
+    }
+    if (summary.taskIds[1]) {
+      const target = summary.taskIds[1];
+      await wire.call("tasks", "update", {
+        taskId: target,
+        title: "Smoke-test capture-ui CLI presets",
+      });
+      await wire.call("tasks", "update", {
+        taskId: target,
+        description:
+          "Verify WS seeding, theme switching, vertical stepper timeline, and HTML gallery output.",
+      });
+      if (summary.taskIds[2]) {
+        await wire.call("tasks", "addDependency", {
+          taskId: target,
+          dependsOn: summary.taskIds[2],
+        });
+      }
+      await wire.call("tasks", "comment", {
+        taskId: target,
+        body: "Confirmed the right-sidebar panel matches the Tasks page stepper.",
+        clientId: crypto.randomUUID(),
+        wake: false,
+      });
+      await wire.call("tasks", "update", {
+        taskId: target,
+        title: "Smoke-test capture-ui.ts CLI presets",
+      });
+      await wire.call("tasks", "update", {
+        taskId: target,
+        status: "in_review",
+      });
+      if (summary.taskIds[0]) {
+        await wire.call("tasks", "addDependency", {
+          taskId: target,
+          dependsOn: summary.taskIds[0],
+        });
+      }
     }
 
     const { routine } = await wire.call<{ routine: { id: string } }>(

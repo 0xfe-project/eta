@@ -12,8 +12,10 @@ import {
   taskMentionMembers,
 } from "../src/shared/comment-route";
 import {
+  activityDotTone,
   activityTarget,
   resolveActivityTarget,
+  segmentTaskThread,
   sentenceAround,
   taskActivitySentence,
   taskThread,
@@ -255,4 +257,142 @@ test("commentRouteLine, taskMentionMembers, and @mention helpers format wake pre
   expect(members[0]!.id).toBe("b1");
   expect(members.filter((m) => m.name.startsWith("Ada")).length).toBe(2);
   expect(new Set(members.map((m) => m.name)).size).toBe(3);
+});
+
+test("segmentTaskThread groups consecutive activity runs between comments and activityDotTone maps semantic colors", () => {
+  const entries: TaskActivityView[] = [
+    ev("u1", "status", 1000, { from: "todo", to: "in_progress" }),
+    ev("u2", "title", 2000, { to: "Renamed" }),
+    ev("a1", "artifact", 3000, {
+      artifactId: "art",
+      title: "Spec",
+      version: 1,
+    }),
+    ev("w1", "watch", 4000, {
+      event: "parked",
+      summary: "CI checks",
+      state: "ci",
+    }),
+    ev("w2", "watch", 5000, {
+      event: "woken",
+      summary: "CI checks",
+      state: "red",
+    }),
+    ev("c1", "comment", 6000, {}, "First user note"),
+    ev("c2", "comment", 7000, {}, "Follow-up note"),
+    ev("n1", "run_nudged", 8000),
+    ev("u3", "run_completed", 9000),
+    ev("c3", "comment", 10_000, {}, "Looks good"),
+    ev("f1", "run_failed", 11_000, {}, "timeout"),
+  ];
+
+  const segments = segmentTaskThread(taskThread(entries, []));
+  expect(segments.map((s) => s.kind)).toEqual([
+    "stepper",
+    "message",
+    "message",
+    "stepper",
+    "message",
+    "stepper",
+  ]);
+  expect(segments[0]).toMatchObject({ kind: "stepper", id: "u-u1" });
+  expect(
+    (segments[0] as { steps: unknown[] }).steps.map(
+      (s) => (s as { kind: string }).kind,
+    ),
+  ).toEqual(["updates", "line", "line", "line"]);
+  expect(segments[3]).toMatchObject({ kind: "stepper", id: "u-n1" });
+  expect((segments[3] as { steps: unknown[] }).steps).toHaveLength(1);
+  expect(segments[5]).toMatchObject({ kind: "stepper", id: "f1" });
+  expect((segments[5] as { steps: unknown[] }).steps).toHaveLength(1);
+
+  expect(activityDotTone(ev("d-fail", "run_failed", 1))).toBe("red");
+  expect(activityDotTone(ev("d-done", "run_completed", 1))).toBe("green");
+  expect(activityDotTone(ev("d-nudge", "run_nudged", 1))).toBe("green");
+  expect(activityDotTone(ev("d-start", "run_started", 1))).toBe("blue");
+  expect(activityDotTone(ev("d-art", "artifact", 1))).toBe("blue");
+  expect(activityDotTone(ev("d-int", "run_interrupted", 1))).toBe("warning");
+  expect(
+    activityDotTone(
+      ev("d-wp", "watch", 1, { event: "parked", summary: "CI", state: "ci" }),
+    ),
+  ).toBe("warning");
+  expect(
+    activityDotTone(
+      ev("d-wt", "watch", 1, { event: "timed_out", summary: "CI", state: "" }),
+    ),
+  ).toBe("warning");
+  expect(
+    activityDotTone(
+      ev("d-wb", "watch", 1, { event: "blocked", summary: "CI", state: "red" }),
+    ),
+  ).toBe("red");
+  expect(
+    activityDotTone(
+      ev("d-wf", "watch", 1, { event: "failed", summary: "CI", state: "" }),
+    ),
+  ).toBe("red");
+  expect(
+    activityDotTone(
+      ev("d-wg", "watch", 1, { event: "woken", summary: "CI", state: "green" }),
+    ),
+  ).toBe("green");
+  expect(
+    activityDotTone(
+      ev("d-wr", "watch", 1, { event: "woken", summary: "CI", state: "red" }),
+    ),
+  ).toBe("red");
+  expect(
+    activityDotTone(
+      ev("d-wc", "watch", 1, {
+        event: "woken",
+        summary: "CI",
+        state: "closed",
+      }),
+    ),
+  ).toBe("warning");
+  expect(
+    activityDotTone(
+      ev("d-wx", "watch", 1, { event: "cancelled", summary: "CI", state: "" }),
+    ),
+  ).toBe("faint");
+  expect(
+    activityDotTone(
+      ev("d-sp", "status", 1, { from: "todo", to: "in_progress" }),
+    ),
+  ).toBe("blue");
+  expect(
+    activityDotTone(
+      ev("d-sr", "status", 1, { from: "in_progress", to: "in_review" }),
+    ),
+  ).toBe("warning");
+  expect(
+    activityDotTone(ev("d-sd", "status", 1, { from: "in_review", to: "done" })),
+  ).toBe("green");
+  expect(
+    activityDotTone(
+      ev("d-sb", "status", 1, { from: "in_progress", to: "blocked" }),
+    ),
+  ).toBe("red");
+  expect(
+    activityDotTone(ev("d-st", "status", 1, { from: "backlog", to: "todo" })),
+  ).toBe("faint");
+  expect(
+    activityDotTone(
+      ev("d-db", "dependency", 1, {
+        action: "blocked",
+        number: 1,
+        title: "Dep",
+      }),
+    ),
+  ).toBe("red");
+  expect(
+    activityDotTone(ev("d-du", "dependency", 1, { action: "unblocked" })),
+  ).toBe("green");
+  expect(
+    activityDotTone(
+      ev("d-da", "dependency", 1, { action: "added", number: 1, title: "Dep" }),
+    ),
+  ).toBe("faint");
+  expect(activityDotTone(ev("d-title", "title", 1, { to: "X" }))).toBe("faint");
 });
