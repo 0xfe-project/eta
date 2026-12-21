@@ -226,6 +226,7 @@ describe("the journal and the toolset", () => {
         "read_email",
         "send_email",
         "reply",
+        "show_widget",
       ],
     });
     await first.journaling.flush();

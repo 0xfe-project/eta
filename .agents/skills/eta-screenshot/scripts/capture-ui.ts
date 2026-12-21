@@ -18,7 +18,7 @@ import { buildEtaStorageInitEntries } from "./video-helpers.ts";
 
 type ThemeMode = "light" | "dark";
 type UiMode = "legacy" | "next";
-type SeedPreset = "none" | "basic" | "rich" | "inbox";
+type SeedPreset = "none" | "basic" | "rich" | "inbox" | "markdown-blocks";
 
 interface ViewportSpec {
   width: number;
@@ -230,7 +230,7 @@ function usageText(): string {
     "  --fill <spec>        Repeatable fill before capture: [shotName:]selector=value",
     "  --type <spec>        Repeatable focus + keyboard.type before capture: [shotName:]selector=value",
     "  --scale <number>     Device scale factor (default: 2)",
-    "  --seed <preset>      Seed preset: none | basic | rich | inbox (default: basic)",
+    "  --seed <preset>      Seed preset: none | basic | rich | inbox | markdown-blocks (default: basic)",
     "  --html               Generate self-contained <out>/index.html for publish_artifact",
     '  --title <text>       HTML gallery title (default: "Eta UI Captures")',
     "  --full-page          Capture full scrollable page instead of viewport",
@@ -303,12 +303,13 @@ function parseSeedPreset(raw: string): SeedPreset {
     token === "none" ||
     token === "basic" ||
     token === "rich" ||
-    token === "inbox"
+    token === "inbox" ||
+    token === "markdown-blocks"
   ) {
     return token;
   }
   failCli(
-    `invalid --seed value "${raw}" (expected none, basic, rich, or inbox)`,
+    `invalid --seed value "${raw}" (expected none, basic, rich, inbox, or markdown-blocks)`,
   );
 }
 
@@ -1071,6 +1072,104 @@ async function seedHostData(
   );
   summary.conversationId = conversation.id;
 
+  if (preset === "markdown-blocks") {
+    const userPrompt =
+      "Summarize the release readiness rollout with metrics, latency chart, patch diff, and tabbed breakdown.";
+    const agentReply = [
+      '```plot type="bar" title="Latency by Day" unit="ms"',
+      '[{"day":"Mon","api":120,"worker":45},{"day":"Tue","api":98,"worker":39},{"day":"Wed","api":112,"worker":51},{"day":"Thu","api":91,"worker":36}]',
+      "```",
+      "",
+      ":::tabs",
+      ":::tab[Patch Diff]",
+      '```diff path="apps/client/src/app.ts"',
+      "@@ -1,4 +1,4 @@",
+      " const a = 1;",
+      '-const mode = "legacy";',
+      '+const mode = "native";',
+      " export { a, mode };",
+      "```",
+      ":::",
+      ":::tab[Trend]",
+      '```plot type="line" title="Nested Trend" unit="ms"',
+      "day,p50,p95",
+      "Mon,40,120",
+      "Tue,35,98",
+      "```",
+      ":::",
+      ":::tab[Table]",
+      "| Service | Status |",
+      "| --- | --- |",
+      "| API | Healthy |",
+      ":::",
+      ":::",
+      "",
+      '```metrics columns=2 title="Release KPIs"',
+      "[",
+      '  { "label": "P95 Latency", "value": "142 ms", "delta": "-18%", "tone": "positive", "prompt": "Break down P95 latency by endpoint" },',
+      '  { "label": "Error Rate", "value": "0.12%", "delta": "+0.03%", "tone": "warning", "detail": "Retry spikes on eu-west" }',
+      "]",
+      "```",
+    ].join("\n");
+    const dbPath = join(shotHome, ".eta", "eta.sqlite");
+    const db = new Database(dbPath);
+    try {
+      db.exec("PRAGMA busy_timeout = 5000;");
+      const now = Date.now();
+      const userId = `msg-shot-user-${now}`;
+      const replyId = `msg-shot-reply-${now}`;
+      const insertRow = db.transaction(() => {
+        const takeSeq = () => {
+          const row = db
+            .query<{ last_seq: number }, [number, string]>(
+              "UPDATE conversation SET last_seq = last_seq + 1, updated_at = ? WHERE id = ? RETURNING last_seq",
+            )
+            .get(now, conversation.id);
+          if (!row) {
+            throw new Error(`missing seeded conversation: ${conversation.id}`);
+          }
+          return row.last_seq;
+        };
+        const stmt = db.query(
+          `INSERT INTO message
+             (id, conversation_id, seq, kind, author, agent_id, text, thinking, status, revision,
+              mentions, root_message_id, reply_to_id, data, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, '', 'done', 1, '[]', ?, ?, '{}', ?, ?)`,
+        );
+        stmt.run(
+          userId,
+          conversation.id,
+          takeSeq(),
+          "message",
+          "user",
+          null,
+          userPrompt,
+          null,
+          null,
+          now,
+          now,
+        );
+        stmt.run(
+          replyId,
+          conversation.id,
+          takeSeq(),
+          "message",
+          "agent",
+          ada.id,
+          agentReply,
+          userId,
+          userId,
+          now + 1,
+          now + 1,
+        );
+      });
+      insertRow();
+    } finally {
+      db.close();
+    }
+    return summary;
+  }
+
   const sampleMessages = [
     "Review the Pure Graphite surface contrast and compact spacing across desktop and phone viewports.",
     [
@@ -1824,7 +1923,9 @@ async function main(): Promise<void> {
           config.seed !== "none" &&
           (shot.route === "/" || shot.route.startsWith("/?")) &&
           shot.viewport.width >= 600
-            ? "Pure Graphite"
+            ? config.seed === "markdown-blocks"
+              ? "Release KPIs"
+              : "Pure Graphite"
             : undefined;
         await waitForAppReady(
           page,

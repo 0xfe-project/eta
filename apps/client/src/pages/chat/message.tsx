@@ -1178,6 +1178,7 @@ export function Message(props: {
                     label={uiText("replyOf", {
                       name: host.agent(item().agentId)?.name ?? uiText("agent"),
                     })}
+                    onDraft={props.onWidgetDraft}
                     onSelectionChange={(event) =>
                       props.onSelectionChange?.(event, reply)
                     }

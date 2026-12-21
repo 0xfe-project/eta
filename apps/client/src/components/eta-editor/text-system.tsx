@@ -4,6 +4,8 @@ import type {
 } from "@eta/client-contracts/composer-doc";
 import type { JSX, ViewRef, ViewStyle } from "nsh";
 import type {
+  TextViewBlock,
+  TextViewCustomNode,
   TextViewDocument,
   TextViewSelectionEvent,
   TextViewStyles,
@@ -48,6 +50,8 @@ interface TextViewProps {
   streaming?: boolean;
   /** Its text can be selected and copied (default true). */
   selectable?: boolean;
+  /** Optional callback to populate the composer draft (e.g., from a card `prompt` button). */
+  onDraft?: (text: string) => void;
   /** The selection changed (to quote a part of it). */
   onSelectionChange?: (event: TextSelection) => void;
   style?: ViewStyle;
@@ -160,6 +164,9 @@ export function createTextSystem(plugins: TextPlugin[]): TextSystem {
       const own = viewOf([...plugins, ...(props.plugins ?? [])]);
       const { extensions } = own;
       // Read as it is used, so a drawing follows the theme.
+      let renderNested: (blocks: TextViewBlock[]) => JSX.Element = () => (
+        <View />
+      );
       const context: ViewContext = {
         get theme() {
           return theme();
@@ -170,6 +177,10 @@ export function createTextSystem(plugins: TextPlugin[]): TextSystem {
         get variant() {
           return props.variant ?? "body";
         },
+        get onDraft() {
+          return props.onDraft;
+        },
+        renderNestedBlocks: (blocks: TextViewBlock[]) => renderNested(blocks),
       };
       // Each plugin's part in this text, made once, here (where contexts can be read).
       const shown = own.plugins.flatMap((plugin) => {
@@ -207,7 +218,7 @@ export function createTextSystem(plugins: TextPlugin[]): TextSystem {
           TextView.parse(
             markdown,
             { html: false, streaming: props.streaming },
-            extensions,
+            [lineEnds, ...neededExtensions(extensions, stands, markdown)],
           ),
           stands,
         );
@@ -222,7 +233,11 @@ export function createTextSystem(plugins: TextPlugin[]): TextSystem {
         const { markdown, stands } = source();
         const whole = direct()
           ? viewDocument(
-              TextView.parse(markdown, { html: false }, extensions),
+              TextView.parse(
+                markdown,
+                { html: false },
+                neededExtensions(extensions, stands, markdown),
+              ),
               stands,
             )
           : read();
@@ -238,6 +253,34 @@ export function createTextSystem(plugins: TextPlugin[]): TextSystem {
         baseActions: own.codeBlockActions,
         fallbackAnchor: () => rootRef,
       });
+      const renderCustomNode = (readNode: TextViewCustomNode) => {
+        const node = direct()
+          ? standNode(readNode, untracked(source).stands)
+          : readNode;
+        return (
+          renderers[node.name]?.(node, context) ?? (
+            <Text>{node.text ?? ""}</Text>
+          )
+        );
+      };
+      renderNested = (blocks: TextViewBlock[]) => (
+        <TextView
+          document={{ blocks }}
+          options={{ html: false, streaming: props.streaming }}
+          selectable={props.selectable ?? true}
+          links="open"
+          onLinkPress={local.onLinkPress}
+          renderImage={(image) => (
+            <MarkdownPicture image={image} picture={local.pictureOf(image)} />
+          )}
+          onImagePress={({ image }) => local.openImage(image)}
+          styles={styles(own.plugins, theme(), props.variant ?? "body")}
+          renderCustom={renderCustomNode}
+          codeBlockActions={codeActions.actions()}
+          renderCodeBlockAction={codeActions.renderAction}
+          onCodeBlockAction={codeActions.onAction}
+        />
+      );
       return (
         <View
           ref={(node) => {
@@ -252,7 +295,11 @@ export function createTextSystem(plugins: TextPlugin[]): TextSystem {
             document={document()}
             extensions={
               direct()
-                ? neededExtensions(extensions, source().stands)
+                ? neededExtensions(
+                    extensions,
+                    source().stands,
+                    source().markdown,
+                  )
                 : undefined
             }
             options={{ html: false, streaming: props.streaming }}
@@ -269,16 +316,7 @@ export function createTextSystem(plugins: TextPlugin[]): TextSystem {
             )}
             onImagePress={({ image }) => local.openImage(image)}
             styles={styles(own.plugins, theme(), props.variant ?? "body")}
-            renderCustom={(read) => {
-              const node = direct()
-                ? standNode(read, untracked(source).stands)
-                : read;
-              return (
-                renderers[node.name]?.(node, context) ?? (
-                  <Text>{node.text ?? ""}</Text>
-                )
-              );
-            }}
+            renderCustom={renderCustomNode}
             codeBlockActions={codeActions.actions()}
             renderCodeBlockAction={codeActions.renderAction}
             onCodeBlockAction={codeActions.onAction}

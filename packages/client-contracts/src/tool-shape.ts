@@ -265,7 +265,7 @@ const PREFERRED = [
   "url",
   "goal",
   "text",
-  // `show_widget`'s other argument is the widget's JSONL, which reads as noise in a row.
+  // `show_html` (and legacy `show_widget`)'s other argument is the widget code, which reads as noise in a row.
   "title",
 ];
 

@@ -17,6 +17,7 @@ import {
   TOKEN_BASE,
   TOKEN_END,
 } from "@eta/client-contracts/composer-markdown";
+import { extensionMatchesMarkdown } from "./markdown-blocks";
 
 /** Text as kept (a message, a description) as the editor's document. */
 export interface StoredText {
@@ -74,20 +75,23 @@ export function standIn(kind: string): MarkdownExtension {
 }
 
 /** The extensions the view needs to read `markdown` itself: a stand-in's only where a block of
- * its kind is (most texts have none, and each extension is looked for in all of the text). */
+ * its kind is, and a custom block extension's only where matching syntax appears. */
 export function neededExtensions(
   extensions: readonly MarkdownExtension[],
   stands: readonly Stand[],
+  markdown?: string,
 ): MarkdownExtension[] {
   return extensions.filter(
     (extension) =>
       extension !== lineEnds &&
       (!standIns.has(extension) ||
-        stands.some((stand) => stand.type === extension.name)),
+        stands.some((stand) => stand.type === extension.name)) &&
+      (markdown === undefined || extensionMatchesMarkdown(extension, markdown)),
   );
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+const DIRECTIVE_LINE = /^ {0,3}:{3,}/;
 /** What a text as written would need changed: a line after a line, or a private use character. */
 const PLAIN_NOT = /[^\n]\n[^\n]|[\uE000-\uF8FF\u{F0000}-\u{FFFFD}]/u;
 const STARTS_BLOCK = /^ {0,3}(?:[-*+] |1[.)] |#{1,6}(?: |$))/;
@@ -135,7 +139,14 @@ function markLineEnds(source: string, stands: readonly Stand[]): string {
       continue;
     }
     const next = written(lines[at + 1]!);
-    if (!line.trim() || !next.trim() || FENCE.test(next)) continue;
+    if (
+      !line.trim() ||
+      !next.trim() ||
+      FENCE.test(next) ||
+      DIRECTIVE_LINE.test(line) ||
+      DIRECTIVE_LINE.test(next)
+    )
+      continue;
     // The next line starts a block of its own (an item, a heading), or this one is a
     // heading: there is no line of a paragraph to keep.
     if (STARTS_BLOCK.test(next) || HEADING.test(line)) continue;
@@ -263,7 +274,7 @@ function inline(
 
 /** Where the parser could read a block's stand-in as code, or a line end matters: the view
  * cannot read such Markdown itself (`viewDocument` puts them right). */
-const CODE_LIKE = /`|~~~|\]\(|<|(?:^|\n)(?: {4}|\t)/;
+const CODE_LIKE = /`|~~~|\]\(|<|(?:^|\n)(?: {4}|\t| {0,3}:{3,})/;
 
 /** Whether the view can read `markdown` itself, its blocks' custom nodes taken back one by one
  * as they are drawn (`standNode`): no line of a paragraph to keep, no block where code is. */
@@ -290,13 +301,24 @@ function custom(
   stands: readonly Stand[],
 ): TextViewInline {
   const stand = standAt(node.attributes?.["1"], stands);
-  if (!stand || stand.type !== node.name)
+  if (!stand || stand.type !== node.name) {
+    const cleanedAttrs = node.attributes
+      ? Object.fromEntries(
+          Object.entries(node.attributes).map(([key, value]) => [
+            key,
+            plain(value, stands),
+          ]),
+        )
+      : undefined;
     return {
       type: "custom",
       ...node,
+      ...(cleanedAttrs ? { attributes: cleanedAttrs } : {}),
+      ...(node.text !== undefined ? { text: plain(node.text, stands) } : {}),
       ...(node.content ? { content: inline(node.content, stands) } : {}),
       ...(node.children ? { children: blocks(node.children, stands) } : {}),
     };
+  }
   const attributes: Record<string, string> = {};
   for (const [key, value] of Object.entries(stand.attrs ?? {}))
     attributes[key] = String(value);
@@ -458,6 +480,15 @@ export function swapInline(
               children: walk(node.children),
             },
           ];
+        case "custom":
+          if (!node.content && !node.children) return [node];
+          return [
+            {
+              ...node,
+              ...(node.content ? { content: nodes(node.content) } : {}),
+              ...(node.children ? { children: walk(node.children) } : {}),
+            },
+          ];
         default:
           return [node];
       }
@@ -496,6 +527,11 @@ export function someInline(
           );
         case "details":
           return nodes(node.summary) || walk(node.children);
+        case "custom":
+          return (
+            (node.content ? nodes(node.content) : false) ||
+            (node.children ? walk(node.children) : false)
+          );
         default:
           return false;
       }

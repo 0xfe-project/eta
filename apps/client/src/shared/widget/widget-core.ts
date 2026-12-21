@@ -39,11 +39,18 @@ export function appFontBytes(file: string): Promise<string> {
   return data;
 }
 
-/** Extracts a renderable `show_widget` specification from a run block, if valid. */
+const WIDGET_TOOL_NAMES = new Set([
+  "show_html",
+  "show_widget",
+  "mcp__eta__show_html",
+  "mcp__eta__show_widget",
+]);
+
+/** Extracts a renderable `show_html` (or legacy `show_widget`) specification from a run block, if valid. */
 export function widgetFrom(block: RunBlock): WidgetSpec | undefined {
   if (
     block.type !== "tool" ||
-    block.name !== "show_widget" ||
+    !WIDGET_TOOL_NAMES.has(block.name) ||
     block.status === "failed"
   ) {
     return undefined;

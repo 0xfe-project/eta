@@ -8,6 +8,7 @@ import type {
   RichExtensionClass,
   RichNodeViewProps,
   RichPluginSpec,
+  TextViewBlock,
   TextViewCodeAction,
   TextViewCustomNode,
   TextViewDocument,
@@ -49,6 +50,10 @@ export interface ViewContext {
   parts: TextParts;
   /** The text's size. */
   variant: "body" | "small";
+  /** Optional composer draft callback for interactive Markdown blocks (`metrics`/`cards` `prompt`). */
+  onDraft?: (text: string) => void;
+  /** Renders nested Markdown AST blocks (for `:::tabs` panels) using the enclosing view's pipeline. */
+  renderNestedBlocks?: (blocks: TextViewBlock[]) => JSX.Element;
 }
 
 /** What a plugin adds where the text is shown (nsh `TextView`). */
