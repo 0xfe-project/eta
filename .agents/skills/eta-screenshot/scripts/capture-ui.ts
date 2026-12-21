@@ -78,6 +78,8 @@ interface CliConfig {
 interface SeedSummary {
   projectId?: string;
   conversationId?: string;
+  conversationIds?: Record<string, string>;
+  expectedTexts?: Record<string, string>;
   agentIds: string[];
   taskIds: string[];
   routineId?: string;
@@ -1060,6 +1062,291 @@ async function seedHostData(
   );
   summary.agentIds.push(ada.id, lin.id);
 
+  if (preset === "markdown-blocks") {
+    const showcases: Array<{
+      id: string;
+      name: string;
+      prompt: string;
+      readyText: string;
+      reply: string;
+    }> = [
+      {
+        id: "md-plot",
+        name: "Plot",
+        prompt: "Show API and Worker P95 latency over the last 5 days.",
+        readyText: "API & Worker P95 Latency",
+        reply: [
+          '```plot type="bar" title="API & Worker P95 Latency" subtitle="Rolling 5-day window" unit="ms"',
+          '[{"day":"Mon","api":120,"worker":48},{"day":"Tue","api":98,"worker":42},{"day":"Wed","api":112,"worker":54},{"day":"Thu","api":91,"worker":39},{"day":"Fri","api":84,"worker":35}]',
+          "```",
+        ].join("\n"),
+      },
+      {
+        id: "md-diff",
+        name: "Diff",
+        prompt:
+          "Show the renderer mode switch diff for apps/client/src/app.ts.",
+        readyText: "apps/client/src/app.ts",
+        reply: [
+          '```diff path="apps/client/src/app.ts"',
+          "--- a/apps/client/src/app.ts",
+          "+++ b/apps/client/src/app.ts",
+          "@@ -1,5 +1,6 @@",
+          " const a = 1;",
+          " const b = 2;",
+          '-const mode = "legacy";',
+          '+const mode = "native";',
+          "+const plots = true;",
+          " export { a, b, mode };",
+          "```",
+        ].join("\n"),
+      },
+      {
+        id: "md-metrics",
+        name: "Metrics",
+        prompt: "Summarize release health KPIs for this rollout.",
+        readyText: "Release Health",
+        reply: [
+          '```metrics columns=3 title="Release Health"',
+          "[",
+          '  { "label": "P95 Latency", "value": "142 ms", "delta": "-18%", "tone": "positive", "detail": "Down from 173 ms", "prompt": "Break down P95 latency by endpoint" },',
+          '  { "label": "Error Rate", "value": "0.12%", "delta": "+0.03%", "tone": "warning", "detail": "Retry spikes on eu-west" },',
+          '  { "label": "Throughput", "value": "4,280 rps", "delta": "+11%", "tone": "info", "detail": "Peak load window" }',
+          "]",
+          "```",
+        ].join("\n"),
+      },
+      {
+        id: "md-tabs",
+        name: "Tabs",
+        prompt:
+          "Organize rollout notes, endpoint status, and checklist in tabs.",
+        readyText: "Endpoints",
+        reply: [
+          ":::tabs",
+          ":::tab[Summary]",
+          "Native Markdown UI blocks now render directly with NSH views across **Colorful** and **Minimalist** themes.",
+          "",
+          "- Zero WebView overhead for charts, diffs, metrics, and tabs",
+          "- Tab selection persists while later prose continues streaming",
+          ":::",
+          ":::tab[Endpoints]",
+          "| Service | Region | Status |",
+          "| --- | --- | --- |",
+          "| API | us-east | Healthy |",
+          "| Worker | eu-west | Healthy |",
+          ":::",
+          ":::tab[Rollout]",
+          "Canary traffic holds at **25%** with automatic rollback armed.",
+          ":::",
+          ":::",
+        ].join("\n"),
+      },
+      {
+        id: "md-tabs-diff",
+        name: "Tabs + Diff",
+        prompt: "Put the patch diffs into tabs with verification notes.",
+        readyText: "client/app.ts",
+        reply: [
+          ":::tabs",
+          ":::tab[client/app.ts]",
+          '```diff path="apps/client/src/app.ts"',
+          "--- a/apps/client/src/app.ts",
+          "+++ b/apps/client/src/app.ts",
+          "@@ -1,5 +1,6 @@",
+          " const a = 1;",
+          " const b = 2;",
+          '-const mode = "legacy";',
+          '+const mode = "native";',
+          "+const plots = true;",
+          " export { a, b, mode };",
+          "```",
+          ":::",
+          ":::tab[server/tools.ts]",
+          '```diff path="apps/eta/src/widget/tools.ts"',
+          "--- a/apps/eta/src/widget/tools.ts",
+          "+++ b/apps/eta/src/widget/tools.ts",
+          "@@ -10,3 +10,3 @@",
+          " export const toolSpec = {",
+          '-  name: "show_widget",',
+          '+  name: "show_html",',
+          " };",
+          "```",
+          ":::",
+          ":::tab[Verification]",
+          "All parser unit tests and `nsh/test` component tests passed.",
+          ":::",
+          ":::",
+        ].join("\n"),
+      },
+      {
+        id: "md-tabs-plot",
+        name: "Tabs + Plot",
+        prompt: "Show latency trends and error budget breakdown in tabs.",
+        readyText: "P50 vs P95 Trend",
+        reply: [
+          ":::tabs",
+          ":::tab[Latency Trend]",
+          '```plot type="line" title="P50 vs P95 Trend" unit="ms"',
+          "day,p50,p95",
+          "Mon,42,120",
+          "Tue,38,104",
+          "Wed,41,116",
+          "Thu,35,94",
+          "Fri,33,86",
+          "```",
+          ":::",
+          ":::tab[Error Budget]",
+          '```plot type="bar" title="Budget Burn" unit="%"',
+          '[{"week":"W1","used":12},{"week":"W2","used":18},{"week":"W3","used":9}]',
+          "```",
+          ":::",
+          ":::tab[Notes]",
+          "Latency improved steadily after switching to native `<Plot>`.",
+          ":::",
+          ":::",
+        ].join("\n"),
+      },
+      {
+        id: "md-tabs-metrics",
+        name: "Tabs + Metrics",
+        prompt: "Present KPI summary cards and regional split inside tabs.",
+        readyText: "KPI Summary",
+        reply: [
+          ":::tabs",
+          ":::tab[KPI Summary]",
+          "Release candidate **v0.10.0** meets all latency and reliability targets across production regions.",
+          "",
+          "```metrics columns=3",
+          "[",
+          '  { "label": "Availability", "value": "99.98%", "delta": "+0.02%", "tone": "positive", "detail": "Last 30 days" },',
+          '  { "label": "P95 Latency", "value": "142 ms", "delta": "-18%", "tone": "positive", "prompt": "Compare P95 by region" },',
+          '  { "label": "Retry Rate", "value": "0.12%", "delta": "+0.03%", "tone": "warning", "detail": "eu-west bursts" }',
+          "]",
+          "```",
+          ":::",
+          ":::tab[Regional Split]",
+          "| Region | P95 | Status |",
+          "| --- | --- | --- |",
+          "| us-east | 128 ms | Healthy |",
+          "| eu-west | 159 ms | Monitoring |",
+          ":::",
+          ":::tab[Follow-ups]",
+          "Investigate transient retry spikes during batch sync in `eu-west`.",
+          ":::",
+          ":::",
+        ].join("\n"),
+      },
+      {
+        id: "md-report",
+        name: "Report Composition",
+        prompt:
+          "Give me a concise release readiness report with metrics, chart, and diff.",
+        readyText: "Latency by Region",
+        reply: [
+          "Rollout checks passed across all canary regions.",
+          "",
+          "```metrics columns=3",
+          "[",
+          '  { "label": "P95 Latency", "value": "142 ms", "delta": "-18%", "tone": "positive" },',
+          '  { "label": "Error Rate", "value": "0.12%", "delta": "+0.03%", "tone": "warning" },',
+          '  { "label": "Throughput", "value": "4,280 rps", "delta": "+11%", "tone": "info" }',
+          "]",
+          "```",
+          "",
+          '```plot type="bar" title="Latency by Region" unit="ms"',
+          '[{"region":"us-east","p50":44,"p95":128},{"region":"eu-west","p50":52,"p95":159},{"region":"ap-east","p50":47,"p95":136}]',
+          "```",
+          "",
+          '```diff path="config.ts"',
+          "--- a/config.ts",
+          "+++ b/config.ts",
+          "@@ -1,3 +1,3 @@",
+          " export const config = {",
+          "-  canaryPct: 10,",
+          "+  canaryPct: 25,",
+          " };",
+          "```",
+        ].join("\n"),
+      },
+    ];
+    const conversationIds: Record<string, string> = {};
+    const expectedTexts: Record<string, string> = {};
+    for (const item of showcases) {
+      const { conversation } = await wire.call<{
+        conversation: { id: string };
+      }>("conversations", "create", {
+        projectId: project.id,
+        agentIds: [ada.id, lin.id],
+        stewardId: null,
+        name: item.name,
+      });
+      conversationIds[item.id] = conversation.id;
+      expectedTexts[conversation.id] = item.readyText;
+    }
+    summary.conversationIds = conversationIds;
+    summary.expectedTexts = expectedTexts;
+    summary.conversationId = conversationIds["md-report"];
+    const dbPath = join(shotHome, ".eta", "eta.sqlite");
+    const db = new Database(dbPath);
+    try {
+      db.exec("PRAGMA busy_timeout = 5000;");
+      const baseNow = Date.now();
+      const msgStmt = db.query(
+        `INSERT INTO message
+           (id, conversation_id, seq, kind, author, agent_id, text, thinking, status, revision,
+            mentions, root_message_id, reply_to_id, data, created_at, updated_at)
+         VALUES (?, ?, ?, 'message', ?, ?, ?, '', 'done', 1, '[]', ?, ?, '{}', ?, ?)`,
+      );
+      const takeSeqStmt = db.query<{ last_seq: number }, [number, string]>(
+        "UPDATE conversation SET last_seq = last_seq + 1, updated_at = ? WHERE id = ? RETURNING last_seq",
+      );
+      const insertAll = db.transaction(() => {
+        for (let idx = 0; idx < showcases.length; idx++) {
+          const item = showcases[idx]!;
+          const realId = conversationIds[item.id]!;
+          const ts = baseNow + idx * 10;
+          const userSeq = takeSeqStmt.get(ts, realId);
+          if (!userSeq)
+            throw new Error(`missing seeded conversation: ${realId}`);
+          const userId = `msg-shot-user-${item.id}`;
+          const replyId = `msg-shot-reply-${item.id}`;
+          msgStmt.run(
+            userId,
+            realId,
+            userSeq.last_seq,
+            "user",
+            null,
+            item.prompt,
+            null,
+            null,
+            ts,
+            ts,
+          );
+          const replySeq = takeSeqStmt.get(ts + 1, realId);
+          if (!replySeq)
+            throw new Error(`missing seeded conversation: ${realId}`);
+          msgStmt.run(
+            replyId,
+            realId,
+            replySeq.last_seq,
+            "agent",
+            ada.id,
+            item.reply,
+            userId,
+            userId,
+            ts + 1,
+            ts + 1,
+          );
+        }
+      });
+      insertAll();
+    } finally {
+      db.close();
+    }
+    return summary;
+  }
+
   const { conversation } = await wire.call<{ conversation: { id: string } }>(
     "conversations",
     "create",
@@ -1071,104 +1358,6 @@ async function seedHostData(
     },
   );
   summary.conversationId = conversation.id;
-
-  if (preset === "markdown-blocks") {
-    const userPrompt =
-      "Summarize the release readiness rollout with metrics, latency chart, patch diff, and tabbed breakdown.";
-    const agentReply = [
-      '```plot type="bar" title="Latency by Day" unit="ms"',
-      '[{"day":"Mon","api":120,"worker":45},{"day":"Tue","api":98,"worker":39},{"day":"Wed","api":112,"worker":51},{"day":"Thu","api":91,"worker":36}]',
-      "```",
-      "",
-      ":::tabs",
-      ":::tab[Patch Diff]",
-      '```diff path="apps/client/src/app.ts"',
-      "@@ -1,4 +1,4 @@",
-      " const a = 1;",
-      '-const mode = "legacy";',
-      '+const mode = "native";',
-      " export { a, mode };",
-      "```",
-      ":::",
-      ":::tab[Trend]",
-      '```plot type="line" title="Nested Trend" unit="ms"',
-      "day,p50,p95",
-      "Mon,40,120",
-      "Tue,35,98",
-      "```",
-      ":::",
-      ":::tab[Table]",
-      "| Service | Status |",
-      "| --- | --- |",
-      "| API | Healthy |",
-      ":::",
-      ":::",
-      "",
-      '```metrics columns=2 title="Release KPIs"',
-      "[",
-      '  { "label": "P95 Latency", "value": "142 ms", "delta": "-18%", "tone": "positive", "prompt": "Break down P95 latency by endpoint" },',
-      '  { "label": "Error Rate", "value": "0.12%", "delta": "+0.03%", "tone": "warning", "detail": "Retry spikes on eu-west" }',
-      "]",
-      "```",
-    ].join("\n");
-    const dbPath = join(shotHome, ".eta", "eta.sqlite");
-    const db = new Database(dbPath);
-    try {
-      db.exec("PRAGMA busy_timeout = 5000;");
-      const now = Date.now();
-      const userId = `msg-shot-user-${now}`;
-      const replyId = `msg-shot-reply-${now}`;
-      const insertRow = db.transaction(() => {
-        const takeSeq = () => {
-          const row = db
-            .query<{ last_seq: number }, [number, string]>(
-              "UPDATE conversation SET last_seq = last_seq + 1, updated_at = ? WHERE id = ? RETURNING last_seq",
-            )
-            .get(now, conversation.id);
-          if (!row) {
-            throw new Error(`missing seeded conversation: ${conversation.id}`);
-          }
-          return row.last_seq;
-        };
-        const stmt = db.query(
-          `INSERT INTO message
-             (id, conversation_id, seq, kind, author, agent_id, text, thinking, status, revision,
-              mentions, root_message_id, reply_to_id, data, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, '', 'done', 1, '[]', ?, ?, '{}', ?, ?)`,
-        );
-        stmt.run(
-          userId,
-          conversation.id,
-          takeSeq(),
-          "message",
-          "user",
-          null,
-          userPrompt,
-          null,
-          null,
-          now,
-          now,
-        );
-        stmt.run(
-          replyId,
-          conversation.id,
-          takeSeq(),
-          "message",
-          "agent",
-          ada.id,
-          agentReply,
-          userId,
-          userId,
-          now + 1,
-          now + 1,
-        );
-      });
-      insertRow();
-    } finally {
-      db.close();
-    }
-    return summary;
-  }
 
   const sampleMessages = [
     "Review the Pure Graphite surface contrast and compact spacing across desktop and phone viewports.",
@@ -1461,14 +1650,14 @@ function resolveTargetUrl(
   port: number,
   route: string,
   conversationId?: string,
+  conversationIds?: Record<string, string>,
 ): string {
   const base = `http://127.0.0.1:${port}`;
   const url = new URL(route, base);
-  if (
-    conversationId &&
-    url.pathname === "/" &&
-    !url.searchParams.has("conversation")
-  ) {
+  const requested = url.searchParams.get("conversation");
+  if (requested && conversationIds?.[requested]) {
+    url.searchParams.set("conversation", conversationIds[requested]!);
+  } else if (conversationId && url.pathname === "/" && !requested) {
     url.searchParams.set("conversation", conversationId);
   }
   return url.href;
@@ -1914,17 +2103,22 @@ async function main(): Promise<void> {
           host.port,
           shot.route,
           seeded.conversationId,
+          seeded.conversationIds,
         );
         await page.goto(targetUrl, {
           waitUntil: "domcontentloaded",
           timeout: config.timeoutMs,
         });
+        const resolvedConv = new URL(targetUrl).searchParams.get(
+          "conversation",
+        );
         const expectedText =
           config.seed !== "none" &&
           (shot.route === "/" || shot.route.startsWith("/?")) &&
           shot.viewport.width >= 600
             ? config.seed === "markdown-blocks"
-              ? "Release KPIs"
+              ? (resolvedConv && seeded.expectedTexts?.[resolvedConv]) ||
+                "Latency by Region"
               : "Pure Graphite"
             : undefined;
         await waitForAppReady(

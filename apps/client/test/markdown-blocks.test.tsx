@@ -3,6 +3,7 @@ import { DOC_NODES } from "@eta/client-contracts/composer-doc";
 import { TextView } from "nsh/base";
 import { expect, open, test } from "nsh/test";
 import {
+  computeNicePlotDomain,
   computeStackedAreaSeries,
   ETA_MARKDOWN_EXTENSIONS,
   extractTabPanels,
@@ -184,6 +185,13 @@ test("parsePlotSpec handles bar/line/area/pie/donut, CSV/TSV, progressive stream
   expect(malformed.status).toBe("error");
   expect(formatPlotValue(1200, "ms")).toBe("1,200 ms");
   expect(formatPlotValue(12.5, "%")).toBe("12.5%");
+
+  expect(computeNicePlotDomain(0, 0)).toEqual([0, 1]);
+  expect(computeNicePlotDomain(0, 120)).toEqual([0, 160]);
+  expect(computeNicePlotDomain(100, 100)).toEqual([0, 160]);
+  const neg = computeNicePlotDomain(-20, 80);
+  expect(neg[0]).toBeLessThan(-20);
+  expect(neg[1]).toBeGreaterThan(80);
 });
 
 test("prepareDiffPatch normalizes single/multi-file patches, streaming hunks, hunkless snippets, and fallbacks", () => {
@@ -206,6 +214,50 @@ test("prepareDiffPatch normalizes single/multi-file patches, streaming hunks, hu
   expect(unified.hasFileHeaders).toBe(true);
   expect(unified.fileCount).toBe(1);
   expect(unified.patch).toContain("@@ -10,3 +10,4 @@ export function run()");
+  expect(unified.files).toHaveLength(1);
+  expect(unified.files[0]?.oldValue).toBeUndefined();
+  expect(unified.files[0]?.clipLeadingEmptySeparator).toBe(false);
+  expect(unified.files[0]?.added).toBe(2);
+  expect(unified.files[0]?.deleted).toBe(1);
+
+  const lineOneClean = prepareDiffPatch(
+    `path="src/app.ts"`,
+    [
+      "--- a/src/app.ts",
+      "+++ b/src/app.ts",
+      "@@ -1,4 +1,4 @@",
+      " const a = 1;",
+      '-const mode = "legacy";',
+      '+const mode = "native";',
+      " export { a, mode };",
+    ].join("\n"),
+  );
+  expect(lineOneClean.files).toHaveLength(1);
+  expect(lineOneClean.files[0]?.oldValue).toBe(
+    'const a = 1;\nconst mode = "legacy";\nexport { a, mode };\n',
+  );
+  expect(lineOneClean.files[0]?.newValue).toBe(
+    'const a = 1;\nconst mode = "native";\nexport { a, mode };\n',
+  );
+  expect(lineOneClean.files[0]?.clipLeadingEmptySeparator).toBe(false);
+
+  const offsetNoSuffix = prepareDiffPatch(
+    `path="src/offset.ts"`,
+    [
+      "@@ -10,2 +10,3 @@",
+      " const a = 1;",
+      "+const b = 2;",
+      " export { a };",
+      "@@ -40,1 +41,2 @@",
+      " const c = 3;",
+      "+const d = 4;",
+    ].join("\n"),
+  );
+  expect(offsetNoSuffix.files[0]?.oldValue).toBeUndefined();
+  expect(offsetNoSuffix.files[0]?.clipLeadingEmptySeparator).toBe(true);
+  expect(offsetNoSuffix.files[0]?.patch).toContain(
+    "@@ -40,1 +41,2 @@ @@ -40,1 +41,2 @@",
+  );
 
   const multiFile = prepareDiffPatch(
     undefined,
@@ -227,6 +279,10 @@ test("prepareDiffPatch normalizes single/multi-file patches, streaming hunks, hu
   expect(multiFile.fileCount).toBe(2);
   expect(multiFile.hasFileHeaders).toBe(true);
   expect(multiFile.patch).toBeDefined();
+  expect(multiFile.files).toHaveLength(2);
+  expect(multiFile.files.map((f) => f.path)).toEqual(["src/a.ts", "src/b.ts"]);
+  expect(multiFile.files[0]?.oldValue).toBe("const a = 1;\n");
+  expect(multiFile.files[1]?.newValue).toBe("const b = 2;\n");
 
   const streamingHunk = prepareDiffPatch(
     `path="src/stream.ts"`,
@@ -234,6 +290,8 @@ test("prepareDiffPatch normalizes single/multi-file patches, streaming hunks, hu
   );
   expect(streamingHunk.patch).toContain("--- a/src/stream.ts");
   expect(streamingHunk.patch).toContain("@@ -1,1 +1,2 @@");
+  expect(streamingHunk.files[0]?.oldValue).toBe("const a = 1;\n");
+  expect(streamingHunk.files[0]?.newValue).toBe("const a = 1;\nconst b = 2;\n");
 
   const hunkless = prepareDiffPatch(
     `path="src/snippet.ts"`,
@@ -241,16 +299,20 @@ test("prepareDiffPatch normalizes single/multi-file patches, streaming hunks, hu
   );
   expect(hunkless.patch).toContain("--- a/src/snippet.ts");
   expect(hunkless.patch).toContain("@@ -1,1 +1,1 @@");
+  expect(hunkless.files[0]?.oldValue).toBe("const oldVal = 1;\n");
+  expect(hunkless.files[0]?.newValue).toBe("const newVal = 2;\n");
 
   const headerOnly = prepareDiffPatch(
     undefined,
     "--- a/src/a.ts\n+++ b/src/a.ts",
   );
   expect(headerOnly.patch).toBeUndefined();
+  expect(headerOnly.files).toEqual([]);
   expect(headerOnly.path).toBe("src/a.ts");
 
   const plain = prepareDiffPatch(`path="notes.txt"`, "just some plain text");
   expect(plain.patch).toBeUndefined();
+  expect(plain.files).toEqual([]);
   expect(plain.path).toBe("notes.txt");
 });
 
@@ -429,9 +491,28 @@ test("Next UI and Legacy UI render plot, diff, metrics, :::tabs with parity and 
     ),
   ).toBe(true);
 
-  // Switching to Tab 2 ("Chart") renders nested plot inside :::tabs in Next UI.
+  // Switching across :::tabs compositions renders diff, plot, metrics, and table cleanly in both Next and Legacy.
+  await app.press("id:next-tabs-control >> label:Diff");
+  await app.waitFor("text:apps/client/src/nested.ts");
   await app.press("id:next-tabs-control >> label:Chart");
   await app.waitFor("text:Nested Trend");
+  await app.press("id:next-tabs-control >> label:Metrics");
+  await app.waitFor("text:Nested KPI");
+  await app.press("id:next-tabs-control >> label:Table");
+  await app.waitFor("text:Worker");
+
+  await app.press("id:legacy-tab-1");
+  await app.waitFor("text:apps/client/src/nested.ts");
+  await app.press("id:legacy-tab-3");
+  await app.waitFor("text:Nested KPI");
+
+  // Multi-file diff renders separate native DiffView instances for each file.
+  await app.press("id:fixture-mode-multi-diff");
+  await app.waitFor("id:next-diff-view-1");
+  expect(app.shows("id:next-diff-view")).toBe(true);
+  expect(app.shows("id:next-diff-view-1")).toBe(true);
+  expect(app.shows("id:legacy-diff-view")).toBe(true);
+  expect(app.shows("id:legacy-diff-view-1")).toBe(true);
 
   // Streaming auto-close preserves selected tab while more tokens arrive in both Next and Legacy.
   await app.press("id:fixture-mode-stream");

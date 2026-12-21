@@ -11,12 +11,21 @@ import type {
   PlotSpec,
   TabPanelSpec,
 } from "../shared/markdown-blocks";
-import { Clipboard, computed, Scroll, signal, View, windowSize } from "nsh";
+import {
+  Clipboard,
+  computed,
+  context,
+  Scroll,
+  signal,
+  View,
+  windowSize,
+} from "nsh";
 import { DiffView } from "nsh/base";
 import { Area, Bar, Grid, Line, Pie, Plot, PlotAxis } from "nsh/base/plot";
 import { uiText } from "../i18n";
 import {
   chunkItems,
+  computeNicePlotDomain,
   computeStackedAreaSeries,
   diffStateKey,
   ETA_BLOCK_NAMES,
@@ -43,16 +52,20 @@ import {
   weight,
 } from "../shared/tokens";
 
-const plotCanvasHeight = 188;
-const pieCanvasHeight = 200;
-const plotLeftMargin = 48;
+const plotCanvasHeight = 160;
+const pieCanvasHeight = 188;
+// design-value: room for formatted y-axis labels with unit
+const plotLeftMargin = 52;
 const plotBottomMargin = 24;
 const plotRightMargin = 12;
-const plotTopMargin = 12;
+const plotTopMargin = space[16];
+const diffRowHeight = space[20];
 const swatchSize = 8;
 const tooltipMinWidth = 112;
 const copiedResetMs = 1600;
 const skeletonBlockHeight = 120;
+
+const InsideTabPanel = context(false);
 
 type BlockTextTone =
   | "ink"
@@ -85,6 +98,7 @@ export interface MarkdownBlocksSkin {
   monoFont: () => string;
   seriesPalette: () => string[];
   frameStyle: () => ViewStyle;
+  diffFrameStyle?: () => ViewStyle;
   headerBarStyle: () => ViewStyle;
   cardStyle: () => ViewStyle;
   chipActiveStyle: () => ViewStyle;
@@ -157,6 +171,7 @@ function SharedPlotBlock(props: {
 }) {
   const c = colors();
   const face = textFaces();
+  const inTab = InsideTabPanel();
   const { skin } = props;
   const TextEl = skin.renderText;
   const parsed = computed(() => parsePlotSpec(props.meta, props.text));
@@ -268,8 +283,7 @@ function SharedPlotBlock(props: {
           }
         }
       }
-      if (maxVal === minVal) return [0, Math.max(1, maxVal)];
-      return [minVal, maxVal * 1.08];
+      return computeNicePlotDomain(minVal, maxVal);
     });
 
     const summaryText = () => {
@@ -387,20 +401,41 @@ function SharedPlotBlock(props: {
         testID={`${skin.testPrefix}-plot-block`}
         style={{
           ...skin.frameStyle(),
-          padding: space[12],
+          marginVertical: inTab ? 0 : space[8],
+          paddingVertical: space[12],
+          paddingHorizontal: space[16],
           gap: space[8],
         }}
       >
-        <If when={spec.title || spec.subtitle || spec.unit || summaryText()}>
+        <If
+          when={
+            spec.title ||
+            spec.subtitle ||
+            spec.unit ||
+            summaryText() ||
+            legendItems().length > 1 ||
+            isPie
+          }
+        >
           <View
             style={{
               ...row,
               justifyContent: "space-between",
+              alignItems: "center",
               gap: space[8],
               flexWrap: "wrap",
             }}
           >
-            <View style={{ gap: space[2], flex: 1, minWidth: 0 }}>
+            <View
+              style={{
+                ...row,
+                alignItems: "baseline",
+                gap: space[8],
+                flex: 1,
+                minWidth: 0,
+                flexWrap: "wrap",
+              }}
+            >
               <If when={spec.title}>
                 {(title) => (
                   <TextEl variant="small" weight={weight.strong}>
@@ -415,64 +450,71 @@ function SharedPlotBlock(props: {
                   </TextEl>
                 )}
               </If>
-            </View>
-            <If when={summaryText() || spec.unit}>
-              <TextEl
-                variant="caption"
-                tone={summaryText() ? "mutedInk" : "faint"}
-                mono
-                tabular
-                lines={1}
-              >
-                {summaryText() || spec.unit || ""}
-              </TextEl>
-            </If>
-          </View>
-        </If>
-
-        <If when={legendItems().length > 1 || isPie}>
-          <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
-            <Each of={legendItems()} key={(item) => item.key}>
-              {(item) => (
-                <View
-                  testID={`${skin.testPrefix}-plot-series-${item().key}`}
-                  role="button"
-                  accessibilityLabel={item().label}
-                  accessibilityState={{ selected: item().active }}
-                  onPress={() => toggleKey(item().key)}
-                  hoverStyle={
-                    canHover
-                      ? { backgroundColor: skin.chipHoverBg() }
-                      : undefined
-                  }
-                  focusVisibleStyle={focusRing(c(), "inset")}
-                  style={{
-                    ...row,
-                    gap: space[4],
-                    height: control.sm,
-                    paddingHorizontal: space[8],
-                    borderRadius: skin.chipRadius,
-                    ...(item().active
-                      ? skin.chipActiveStyle()
-                      : skin.chipIdleStyle()),
-                    opacity: item().active ? 1 : opacity.disabled,
-                    cursor: "pointer",
-                  }}
+              <If when={summaryText() || spec.unit}>
+                <TextEl
+                  variant="caption"
+                  tone={summaryText() ? "mutedInk" : "faint"}
+                  mono
+                  tabular
+                  lines={1}
                 >
-                  <View
-                    style={{
-                      width: swatchSize,
-                      height: swatchSize,
-                      borderRadius: skin.swatchRadius,
-                      backgroundColor: item().color,
-                    }}
-                  />
-                  <TextEl variant="caption" tone="ink" weight={weight.medium}>
-                    {item().label}
-                  </TextEl>
-                </View>
-              )}
-            </Each>
+                  {summaryText() || spec.unit || ""}
+                </TextEl>
+              </If>
+            </View>
+            <If when={legendItems().length > 1 || isPie}>
+              <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
+                <Each of={legendItems()} key={(item) => item.key}>
+                  {(item) => (
+                    <View
+                      testID={`${skin.testPrefix}-plot-series-${item().key}`}
+                      role="button"
+                      accessibilityLabel={item().label}
+                      accessibilityState={{ selected: item().active }}
+                      onPress={() => toggleKey(item().key)}
+                      hoverStyle={
+                        canHover
+                          ? { backgroundColor: skin.chipHoverBg() }
+                          : undefined
+                      }
+                      focusVisibleStyle={focusRing(c(), "inset")}
+                      style={{
+                        ...row,
+                        gap: space[4],
+                        height: control.sm,
+                        paddingHorizontal: space[8],
+                        borderRadius: skin.chipRadius,
+                        ...(item().active
+                          ? skin.chipActiveStyle()
+                          : skin.chipIdleStyle()),
+                        opacity: item().active ? 1 : opacity.disabled,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: swatchSize,
+                          height: swatchSize,
+                          borderRadius: skin.swatchRadius,
+                          backgroundColor: item().color,
+                        }}
+                      />
+                      <TextEl
+                        variant="caption"
+                        tone="ink"
+                        weight={
+                          skin.testPrefix === "legacy"
+                            ? weight.regular
+                            : weight.medium
+                        }
+                      >
+                        {item().label}
+                      </TextEl>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
           </View>
         </If>
 
@@ -696,7 +738,10 @@ function SharedPlotBlock(props: {
           else={
             <View
               testID={`${skin.testPrefix}-plot-error`}
-              style={skin.frameStyle()}
+              style={{
+                ...skin.frameStyle(),
+                marginVertical: inTab ? 0 : space[8],
+              }}
             >
               <FallbackCodeBox
                 skin={skin}
@@ -714,7 +759,9 @@ function SharedPlotBlock(props: {
             testID={`${skin.testPrefix}-plot-streaming`}
             style={{
               ...skin.frameStyle(),
-              padding: space[12],
+              marginVertical: inTab ? 0 : space[8],
+              paddingVertical: space[12],
+              paddingHorizontal: space[16],
               gap: space[8],
             }}
           >
@@ -745,14 +792,24 @@ function SharedDiffBlock(props: {
   state: MarkdownBlockStateStore;
 }) {
   const c = colors();
+  const inTab = InsideTabPanel();
   const { skin } = props;
   const TextEl = skin.renderText;
   const IconEl = skin.renderIcon;
   const prepared = computed(() => prepareDiffPatch(props.meta, props.text));
   const copied = signal(false);
-  const stats = signal<{ added: number; deleted: number } | undefined>(
-    undefined,
-  );
+  const collapsedFiles = signal<ReadonlySet<number>>(new Set());
+  const diffContainerStyle = () => ({
+    ...(skin.diffFrameStyle ? skin.diffFrameStyle() : skin.frameStyle()),
+    marginVertical: inTab ? 0 : space[8],
+  });
+
+  function toggleFile(index: number) {
+    const next = new Set(collapsedFiles());
+    if (next.has(index)) next.delete(index);
+    else next.add(index);
+    collapsedFiles.set(next);
+  }
 
   function handleCopy(raw: string) {
     void Clipboard.writeText(raw).then(() => {
@@ -764,11 +821,11 @@ function SharedDiffBlock(props: {
 
   return (
     <If
-      when={Boolean(prepared().patch)}
+      when={prepared().files.length > 0}
       else={
         <View
           testID={`${skin.testPrefix}-diff-fallback`}
-          style={skin.frameStyle()}
+          style={diffContainerStyle()}
         >
           <If when={prepared().path}>
             {(path) => (
@@ -789,15 +846,19 @@ function SharedDiffBlock(props: {
         const collapsed = props.state.diffCollapsed(key, spec().collapsed);
         const layout = props.state.diffLayout(key, spec().layout);
         const effectiveLayout = () => (skin.isPhone() ? "unified" : layout());
+        const totalStats = () => ({
+          added: spec().files.reduce((sum, f) => sum + f.added, 0),
+          deleted: spec().files.reduce((sum, f) => sum + f.deleted, 0),
+        });
         const headerTitle = () =>
-          spec().fileCount > 1
-            ? uiText("diffFilesCount", { count: spec().fileCount })
+          spec().files.length > 1
+            ? uiText("diffFilesCount", { count: spec().files.length })
             : (spec().path ?? uiText("diffKind"));
 
         return (
           <View
             testID={`${skin.testPrefix}-diff-block`}
-            style={skin.frameStyle()}
+            style={diffContainerStyle()}
           >
             <View style={skin.headerBarStyle()}>
               <View style={{ ...row, gap: space[8], minWidth: 0, flex: 1 }}>
@@ -811,18 +872,14 @@ function SharedDiffBlock(props: {
                 >
                   {headerTitle()}
                 </TextEl>
-                <If when={stats()}>
-                  {(s) => (
-                    <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-                      <TextEl variant="caption" tone="green" mono tabular>
-                        {`+${s().added}`}
-                      </TextEl>
-                      <TextEl variant="caption" tone="red" mono tabular>
-                        {`−${s().deleted}`}
-                      </TextEl>
-                    </View>
-                  )}
-                </If>
+                <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+                  <TextEl variant="caption" tone="green" mono tabular>
+                    {`+${totalStats().added}`}
+                  </TextEl>
+                  <TextEl variant="caption" tone="red" mono tabular>
+                    {`−${totalStats().deleted}`}
+                  </TextEl>
+                </View>
               </View>
               <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
                 <If when={!skin.isPhone() && !collapsed()}>
@@ -914,19 +971,158 @@ function SharedDiffBlock(props: {
             </View>
             <If when={!collapsed()}>
               <View testID={`${skin.testPrefix}-diff-body`}>
-                <DiffView
-                  testID={`${skin.testPrefix}-diff-view`}
-                  patch={spec().patch}
-                  language={spec().hasFileHeaders ? undefined : spec().path}
-                  layout={effectiveLayout()}
-                  indicators="classic"
-                  inline="wordAlt"
-                  fontFamily={skin.monoFont()}
-                  styles={skin.diffViewStyles()}
-                  onStatsChange={({ stats: next }) =>
-                    stats.set({ added: next.added, deleted: next.deleted })
-                  }
-                />
+                <Each
+                  of={spec().files}
+                  key={(file, idx) => `${idx}:${file.path ?? "file"}`}
+                >
+                  {(file, idx) => {
+                    const isFileCollapsed = () => collapsedFiles().has(idx());
+                    const viewTestID = () =>
+                      idx() === 0
+                        ? `${skin.testPrefix}-diff-view`
+                        : `${skin.testPrefix}-diff-view-${idx()}`;
+                    return (
+                      <View>
+                        <If when={spec().files.length > 1}>
+                          <View
+                            role="button"
+                            accessibilityLabel={
+                              file().path ?? uiText("diffKind")
+                            }
+                            accessibilityState={{
+                              expanded: !isFileCollapsed(),
+                            }}
+                            onPress={() => toggleFile(idx())}
+                            hoverStyle={
+                              canHover
+                                ? { backgroundColor: c().selectedSoft }
+                                : undefined
+                            }
+                            focusVisibleStyle={focusRing(c(), "inset")}
+                            style={{
+                              ...row,
+                              justifyContent: "space-between",
+                              gap: space[8],
+                              paddingVertical: space[4],
+                              paddingHorizontal: space[12],
+                              borderTopWidth: idx() === 0 ? 0 : border.hair,
+                              borderBottomWidth: border.hair,
+                              borderColor: c().border,
+                              backgroundColor: c().surface,
+                              cursor: "pointer",
+                            }}
+                          >
+                            <View
+                              style={{
+                                ...row,
+                                gap: space[4],
+                                flex: 1,
+                                minWidth: 0,
+                              }}
+                            >
+                              <TextEl variant="caption" tone="muted" mono>
+                                {isFileCollapsed() ? "▸" : "▾"}
+                              </TextEl>
+                              <TextEl
+                                variant="caption"
+                                tone="ink"
+                                mono
+                                lines={1}
+                                style={{ flexShrink: 1, minWidth: 0 }}
+                              >
+                                {file().path ?? uiText("diffKind")}
+                              </TextEl>
+                            </View>
+                            <View
+                              style={{ ...row, gap: space[4], flexShrink: 0 }}
+                            >
+                              <TextEl
+                                variant="caption"
+                                tone="green"
+                                mono
+                                tabular
+                              >
+                                {`+${file().added}`}
+                              </TextEl>
+                              <TextEl variant="caption" tone="red" mono tabular>
+                                {`−${file().deleted}`}
+                              </TextEl>
+                            </View>
+                          </View>
+                        </If>
+                        <If when={!isFileCollapsed()}>
+                          <If
+                            when={
+                              file().oldValue !== undefined &&
+                              file().newValue !== undefined
+                            }
+                            else={
+                              <View style={{ overflow: "hidden" }}>
+                                <View
+                                  style={
+                                    file().clipLeadingEmptySeparator
+                                      ? { marginTop: -diffRowHeight }
+                                      : undefined
+                                  }
+                                >
+                                  <DiffView
+                                    testID={viewTestID()}
+                                    patch={file().patch}
+                                    language={file().path}
+                                    layout={effectiveLayout()}
+                                    indicators="classic"
+                                    inline="wordAlt"
+                                    lineHeight={diffRowHeight}
+                                    fontFamily={skin.monoFont()}
+                                    styles={skin.diffViewStyles()}
+                                    renderSeparator={(sep) =>
+                                      sep.first && !sep.header ? (
+                                        <View />
+                                      ) : (
+                                        <View
+                                          style={{
+                                            flex: 1,
+                                            flexDirection: "row",
+                                            alignItems: "center",
+                                            paddingHorizontal: space[8],
+                                            backgroundColor: c().surface,
+                                          }}
+                                        >
+                                          <TextEl
+                                            variant="caption"
+                                            tone="muted"
+                                            mono
+                                            lines={1}
+                                          >
+                                            {sep.header || `⋯ ${sep.lines}`}
+                                          </TextEl>
+                                        </View>
+                                      )
+                                    }
+                                  />
+                                </View>
+                              </View>
+                            }
+                          >
+                            <DiffView
+                              testID={viewTestID()}
+                              oldValue={file().oldValue}
+                              newValue={file().newValue}
+                              expandAll
+                              language={file().path}
+                              layout={effectiveLayout()}
+                              indicators="classic"
+                              inline="wordAlt"
+                              lineHeight={diffRowHeight}
+                              fontFamily={skin.monoFont()}
+                              styles={skin.diffViewStyles()}
+                            />
+                          </If>
+                        </If>
+                      </View>
+                    );
+                  }}
+                </Each>
               </View>
             </If>
           </View>
@@ -944,6 +1140,7 @@ function SharedCardsBlock(props: {
   onDraft?: (text: string) => void;
 }) {
   const c = colors();
+  const inTab = InsideTabPanel();
   const { skin } = props;
   const TextEl = skin.renderText;
   const IconEl = skin.renderIcon;
@@ -958,7 +1155,8 @@ function SharedCardsBlock(props: {
           flex: 1,
           minWidth: 0,
           ...skin.cardStyle(),
-          padding: space[12],
+          paddingVertical: space[12],
+          paddingHorizontal: skin.isPhone() ? space[12] : space[16],
           gap: space[4],
           justifyContent: "space-between",
         }}
@@ -1078,7 +1276,10 @@ function SharedCardsBlock(props: {
           else={
             <View
               testID={`${skin.testPrefix}-cards-error`}
-              style={skin.frameStyle()}
+              style={{
+                ...skin.frameStyle(),
+                marginVertical: inTab ? 0 : space[8],
+              }}
             >
               <FallbackCodeBox
                 skin={skin}
@@ -1096,7 +1297,9 @@ function SharedCardsBlock(props: {
             testID={`${skin.testPrefix}-cards-streaming`}
             style={{
               ...skin.frameStyle(),
-              padding: space[12],
+              marginVertical: inTab ? 0 : space[8],
+              paddingVertical: space[12],
+              paddingHorizontal: space[16],
               gap: space[8],
             }}
           >
@@ -1124,14 +1327,15 @@ function SharedCardsBlock(props: {
         const cols = () =>
           resolveCardColumns(spec.columns, spec.items.length, skin.isPhone());
         const cardRows = () => chunkItems(spec.items, cols());
+        const gridGap = () => (skin.isPhone() ? space[8] : space[12]);
         return (
           <View
             testID={`${skin.testPrefix}-cards-block`}
             style={{
               alignSelf: "stretch",
               minWidth: 0,
-              gap: space[8],
-              marginVertical: space[4],
+              gap: gridGap(),
+              marginVertical: inTab ? 0 : space[8],
             }}
           >
             <If when={spec.title}>
@@ -1147,7 +1351,7 @@ function SharedCardsBlock(props: {
                   style={{
                     flexDirection: "row",
                     alignItems: "stretch",
-                    gap: space[8],
+                    gap: gridGap(),
                   }}
                 >
                   <Each
@@ -1173,6 +1377,7 @@ function SharedTabsBlock(props: {
   state: MarkdownBlockStateStore;
   renderNestedBlocks: (blocks: TextViewBlock[]) => JSX.Element;
 }) {
+  const inTab = InsideTabPanel();
   const { skin } = props;
   const panels = extractTabPanels(props.node.children, (index) =>
     uiText("tabUntitled", { index }),
@@ -1187,19 +1392,24 @@ function SharedTabsBlock(props: {
   return (
     <View
       testID={`${skin.testPrefix}-tabs-block`}
-      style={skin.tabsFrameStyle()}
+      style={{
+        ...skin.tabsFrameStyle(),
+        marginVertical: inTab ? 0 : space[8],
+      }}
     >
       {skin.renderTabStrip({
         panels,
         activeIndex: safeIndex,
         onChange: (next) => active.set(next),
       })}
-      <View
-        testID={`${skin.testPrefix}-tabs-panel`}
-        style={skin.tabsPanelStyle()}
-      >
-        {props.renderNestedBlocks(panels[safeIndex()]?.children ?? [])}
-      </View>
+      <InsideTabPanel.Provider value={true}>
+        <View
+          testID={`${skin.testPrefix}-tabs-panel`}
+          style={skin.tabsPanelStyle()}
+        >
+          {props.renderNestedBlocks(panels[safeIndex()]?.children ?? [])}
+        </View>
+      </InsideTabPanel.Provider>
     </View>
   );
 }

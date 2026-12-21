@@ -13,12 +13,15 @@ import type {
   CardTone,
   MarkdownBlockStateStore,
 } from "../../shared/markdown-blocks";
-import { Scroll, windowSize } from "nsh";
+import { Scroll, View, windowSize } from "nsh";
 import { TextView } from "nsh/base";
 import { renderSharedMarkdownBlock } from "../../app/markdown-blocks";
 import { NEXT_PHONE_WIDTH } from "../../shared/next-responsive";
+import { mixHex } from "../../shared/palettes";
+import { canHover } from "../../shared/pointer";
 import {
   colors,
+  focusRing,
   Fonts,
   monoFontFamily,
   nextElevation,
@@ -26,9 +29,8 @@ import {
   nextMonoFont,
   row,
 } from "../../shared/theme";
-import { border, radius, space } from "../../shared/tokens";
+import { border, control, radius, space, weight } from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
-import { SegControl } from "./seg-control";
 import { NextCardSkeleton } from "./skeleton";
 import { NextText } from "./text";
 
@@ -56,7 +58,15 @@ function createNextSkin(): MarkdownBlocksSkin {
     minWidth: 0,
     borderRadius: radius.lg,
     ...el().surfaceStyle,
-    marginVertical: space[4],
+    overflow: "hidden" as const,
+  });
+  const diffFrameStyle = () => ({
+    alignSelf: "stretch" as const,
+    minWidth: 0,
+    borderRadius: radius.lg,
+    backgroundColor: el().isDark ? el().recessed : c().canvas,
+    borderWidth: border.hair,
+    borderColor: el().isDark ? el().surfaceBorder : c().border,
     overflow: "hidden" as const,
   });
 
@@ -66,17 +76,27 @@ function createNextSkin(): MarkdownBlocksSkin {
     monoFont: () => monoFontFamily(fonts(), nextMonoFont),
     seriesPalette: () => {
       const hues = nextIconHues(el().isDark);
+      if (el().isDark) {
+        return [
+          mixHex(c().blue, el().card, 0.82),
+          mixHex(hues.teal, el().card, 0.78),
+          mixHex(hues.indigo, el().card, 0.8),
+          mixHex(c().warning, el().card, 0.8),
+          mixHex(c().red, el().card, 0.76),
+          mixHex(hues.violet, el().card, 0.76),
+        ];
+      }
       return [
-        c().blue,
-        hues.teal,
-        hues.violet,
-        c().warning,
-        c().green,
-        c().red,
-        hues.indigo,
+        mixHex(c().blue, hues.slate, 0.72),
+        mixHex(hues.teal, c().canvas, 0.78),
+        mixHex(hues.indigo, c().canvas, 0.76),
+        mixHex(c().warning, c().canvas, 0.8),
+        mixHex(c().red, c().canvas, 0.72),
+        mixHex(hues.violet, c().canvas, 0.72),
       ];
     },
     frameStyle,
+    diffFrameStyle,
     headerBarStyle: () => ({
       ...row,
       justifyContent: "space-between",
@@ -85,13 +105,13 @@ function createNextSkin(): MarkdownBlocksSkin {
       paddingHorizontal: space[12],
       borderBottomWidth: border.hair,
       borderColor: el().isDark ? el().surfaceBorder : c().border,
-      backgroundColor: el().isDark ? el().card : c().canvas,
+      backgroundColor: el().isDark ? el().card : c().surface,
       flexWrap: "wrap",
     }),
-    cardStyle: () => ({
-      ...el().cardStyle,
-      borderRadius: radius.lg,
-    }),
+    cardStyle: () =>
+      el().isDark
+        ? { ...el().cardStyle, borderRadius: radius.lg }
+        : { ...el().surfaceStyle, borderRadius: radius.lg },
     chipActiveStyle: () => el().cardStyle,
     chipIdleStyle: () => el().cardGhostStyle,
     chipHoverBg: () => el().cardHover,
@@ -117,17 +137,15 @@ function createNextSkin(): MarkdownBlocksSkin {
     deltaRadius: radius.sm,
     buttonRadius: radius.sm,
     tabsFrameStyle: () => ({
-      ...frameStyle(),
-      padding: space[12],
+      alignSelf: "stretch",
+      minWidth: 0,
       gap: space[12],
     }),
     tabsPanelStyle: () => ({
-      paddingTop: space[4],
-      borderTopWidth: border.hair,
-      borderColor: el().isDark ? el().surfaceBorder : c().border,
+      minWidth: 0,
     }),
     diffViewStyles: () => ({
-      gutter: { backgroundColor: el().isDark ? el().card : c().canvas },
+      gutter: { backgroundColor: el().isDark ? el().recessed : c().canvas },
       lineNumber: { color: c().faint },
       lineNumberAdded: { color: c().green },
       lineNumberDeleted: { color: c().red },
@@ -137,9 +155,12 @@ function createNextSkin(): MarkdownBlocksSkin {
       wordDeleted: { backgroundColor: c().redFill },
       indicatorAdded: { color: c().green },
       indicatorDeleted: { color: c().red },
-      separator: { backgroundColor: c().selectedSoft, color: c().muted },
+      separator: {
+        backgroundColor: el().isDark ? el().card : c().surface,
+        color: c().muted,
+      },
       fileHeader: {
-        backgroundColor: el().isDark ? el().card : c().selectedSoft,
+        backgroundColor: el().isDark ? el().card : c().surface,
         color: c().ink,
       },
     }),
@@ -166,15 +187,57 @@ function createNextSkin(): MarkdownBlocksSkin {
     ),
     renderTabStrip: ({ panels, activeIndex, onChange }) => (
       <Scroll horizontal scrollbar={false}>
-        <SegControl
+        <View
           testID="next-tabs-control"
-          value={activeIndex()}
-          options={panels.map((panel, index) => ({
-            value: index,
-            label: panel.label,
-          }))}
-          onChange={onChange}
-        />
+          role="tablist"
+          style={{
+            ...row,
+            minWidth: "100%",
+            gap: space[4],
+            borderBottomWidth: border.hair,
+            borderColor: el().isDark ? el().surfaceBorder : c().border,
+          }}
+        >
+          <Each of={panels} key={(panel, index) => `${index}:${panel.label}`}>
+            {(panel, index) => {
+              const selected = () => activeIndex() === index();
+              return (
+                <View
+                  testID={`next-tab-${index()}`}
+                  role="tab"
+                  accessibilityLabel={panel().label}
+                  accessibilityState={{ selected: selected() }}
+                  onPress={() => onChange(index())}
+                  hoverStyle={
+                    canHover && !selected()
+                      ? { backgroundColor: c().selectedSoft }
+                      : undefined
+                  }
+                  focusVisibleStyle={focusRing(c(), "inset")}
+                  style={{
+                    ...row,
+                    height: control.lg,
+                    paddingHorizontal: space[12],
+                    borderTopLeftRadius: radius.md,
+                    borderTopRightRadius: radius.md,
+                    borderBottomWidth: border.thick,
+                    borderColor: selected() ? c().ink : "transparent",
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText
+                    variant="small"
+                    tone={selected() ? "ink" : "muted"}
+                    weight={selected() ? weight.strong : weight.medium}
+                    lines={1}
+                  >
+                    {panel().label}
+                  </NextText>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
       </Scroll>
     ),
   };

@@ -13,6 +13,7 @@ import {
   ETA_BLOCK_NAMES,
   ETA_MARKDOWN_EXTENSIONS,
 } from "../../../shared/markdown-blocks";
+import { mixHex } from "../../../shared/palettes";
 import { Icon, Label } from "../../../ui/text";
 import { SkeletonBar } from "../../loading-skeleton";
 import { canHover } from "../../menu";
@@ -20,9 +21,7 @@ import {
   colors,
   focusRing,
   Fonts,
-  isDarkCanvas,
   monoFontFamily,
-  nextIconHues,
   row,
   Screen,
 } from "../../theme";
@@ -36,19 +35,15 @@ function legacyToneStyle(
 ) {
   switch (tone) {
     case "positive":
-      return { bg: c.greenFill, border: c.green, fg: "green" as const };
+      return { bg: c.greenFill, fg: "green" as const };
     case "negative":
-      return { bg: c.redFill, border: c.red, fg: "red" as const };
+      return { bg: c.redFill, fg: "red" as const };
     case "warning":
-      return {
-        bg: c.warningFill,
-        border: c.warning,
-        fg: "warningInk" as const,
-      };
+      return { bg: c.warningFill, fg: "warningInk" as const };
     case "info":
-      return { bg: c.blueFill, border: c.blue, fg: "blue" as const };
+      return { bg: c.blueFill, fg: "blue" as const };
     default:
-      return { bg: c.selected, border: c.border, fg: "muted" as const };
+      return { bg: c.selected, fg: "muted" as const };
   }
 }
 
@@ -63,26 +58,22 @@ function createLegacySkin(): MarkdownBlocksSkin {
     borderColor: c().border,
     borderRadius: 0,
     backgroundColor: c().canvas,
-    marginVertical: space[4],
   });
 
   return {
     testPrefix: "legacy",
     isPhone: () => screen() === "phone" || windowSize().width < phoneBreakpoint,
     monoFont: () => monoFontFamily(fonts()),
-    seriesPalette: () => {
-      const hues = nextIconHues(isDarkCanvas(c().canvas));
-      return [
-        c().ink,
-        c().blue,
-        c().green,
-        c().warning,
-        hues.teal,
-        c().red,
-        hues.violet,
-      ];
-    },
+    seriesPalette: () => [
+      mixHex(c().ink, c().canvas, 0.74),
+      mixHex(c().blue, c().muted, 0.45),
+      mixHex(c().ink, c().canvas, 0.36),
+      mixHex(c().green, c().muted, 0.45),
+      mixHex(c().warning, c().muted, 0.48),
+      mixHex(c().red, c().muted, 0.45),
+    ],
     frameStyle,
+    diffFrameStyle: frameStyle,
     headerBarStyle: () => ({
       ...row,
       justifyContent: "space-between",
@@ -133,13 +124,17 @@ function createLegacySkin(): MarkdownBlocksSkin {
     promptButtonHoverBg: () => c().selected,
     promptButtonTone: "ink",
     promptIconTone: "muted",
-    cardLabelUppercase: true,
+    cardLabelUppercase: false,
     deltaRadius: 0,
     buttonRadius: 0,
-    tabsFrameStyle: frameStyle,
-    tabsPanelStyle: () => ({ padding: space[12] }),
+    tabsFrameStyle: () => ({
+      alignSelf: "stretch",
+      minWidth: 0,
+      gap: space[12],
+    }),
+    tabsPanelStyle: () => ({ minWidth: 0 }),
     diffViewStyles: () => ({
-      gutter: { backgroundColor: c().surface },
+      gutter: { backgroundColor: c().canvas },
       lineNumber: { color: c().faint },
       lineNumberAdded: { color: c().green },
       lineNumberDeleted: { color: c().red },
@@ -171,15 +166,14 @@ function createLegacySkin(): MarkdownBlocksSkin {
     renderTabStrip: ({ panels, activeIndex, onChange }) => (
       <Scroll horizontal scrollbar={false}>
         <View
+          testID="legacy-tabs-control"
           role="tablist"
           style={{
             ...row,
             minWidth: "100%",
-            paddingHorizontal: space[12],
-            gap: space[4],
+            gap: space[16],
             borderBottomWidth: border.hair,
             borderColor: c().border,
-            backgroundColor: c().surface,
           }}
         >
           <Each of={panels} key={(panel, index) => `${index}:${panel.label}`}>
@@ -194,14 +188,14 @@ function createLegacySkin(): MarkdownBlocksSkin {
                   onPress={() => onChange(index())}
                   hoverStyle={
                     canHover && !selected()
-                      ? { backgroundColor: c().selected }
+                      ? { backgroundColor: c().selectedSoft }
                       : undefined
                   }
                   focusVisibleStyle={focusRing(c(), "inset")}
                   style={{
                     ...row,
-                    paddingVertical: space[8],
-                    paddingHorizontal: space[12],
+                    height: control.lg,
+                    paddingHorizontal: space[4],
                     borderBottomWidth: border.thick,
                     borderColor: selected() ? c().ink : "transparent",
                     cursor: "pointer",

@@ -864,6 +864,50 @@ export function formatPlotValue(value: number, unit?: string): string {
   return `${formatted} ${trimmed}`;
 }
 
+function niceTickStep(rawStep: number): number {
+  if (rawStep <= 0 || !Number.isFinite(rawStep)) return 1;
+  const exp = Math.floor(Math.log10(rawStep));
+  const base = 10 ** exp;
+  const frac = rawStep / base;
+  const mult =
+    frac <= 1
+      ? 1
+      : frac <= 2
+        ? 2
+        : frac <= 2.5
+          ? 2.5
+          : frac <= 4
+            ? 4
+            : frac <= 5
+              ? 5
+              : 10;
+  return mult * base;
+}
+
+/**
+ * Computes a nice rounded Y-axis domain with at least ~22% top headroom so bars and lines
+ * never slam into the top edge and 4-tick gridlines land on clean round numbers.
+ */
+export function computeNicePlotDomain(
+  minVal: number,
+  maxVal: number,
+): [number, number] {
+  if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) return [0, 1];
+  if (maxVal <= 0 && minVal >= 0) return [0, 1];
+  if (minVal >= 0) {
+    const rawMax = maxVal * 1.22;
+    const step = niceTickStep(rawMax / 4);
+    return [0, Number((step * 4).toPrecision(12))];
+  }
+  const span = Math.max(1, maxVal - minVal);
+  const rawMin = Math.min(0, minVal - span * 0.18);
+  const rawMax = Math.max(0, maxVal + span * 0.2);
+  const step = niceTickStep((rawMax - rawMin) / 4);
+  const lo = Number((Math.floor(rawMin / step) * step).toPrecision(12));
+  const hi = Number((Math.ceil(rawMax / step) * step).toPrecision(12));
+  return [lo, hi === lo ? lo + step * 4 : hi];
+}
+
 export interface StackedAreaPoint {
   label: string;
   x: number;
@@ -897,6 +941,19 @@ export function computeStackedAreaSeries(
 
 type DiffBlockLayout = "unified" | "split";
 
+interface PreparedDiffFile {
+  path?: string;
+  added: number;
+  deleted: number;
+  /** Populated when the file has 1 hunk starting at line 1 (`oldStart === 1 && newStart === 1`) with no trailing `@@` function context — renders via `<DiffView oldValue newValue expandAll />` with zero separator rows. */
+  oldValue?: string;
+  newValue?: string;
+  /** Single-file unified diff patch (preserves `oldStart > 1` line numbers, multi-hunk gaps, and `@@` function headers). */
+  patch: string;
+  /** True when `oldValue` is not used and hunk 0 has no trailing `@@` function header, so row 0 is an empty separator row that should be clipped by `lineHeight`. */
+  clipLeadingEmptySeparator: boolean;
+}
+
 export interface PreparedDiffPatch {
   path?: string;
   collapsed: boolean;
@@ -905,10 +962,32 @@ export interface PreparedDiffPatch {
   fileCount: number;
   /** Normalized unified diff patch for NSH `<DiffView patch={...} />`, or `undefined` when incomplete/non-diff. */
   patch?: string;
+  /** Per-file normalized diff descriptors enabling flush single-file and multi-file `<DiffView>` rendering. */
+  files: PreparedDiffFile[];
   raw: string;
 }
 
+interface DraftHunk {
+  oldStart: number;
+  newStart: number;
+  oldCount: number;
+  newCount: number;
+  suffix: string;
+  bodyLines: string[];
+  added: number;
+  deleted: number;
+}
+
+interface DraftDiffFile {
+  headerLines: string[];
+  hasFileHeaders: boolean;
+  oldPath?: string;
+  newPath?: string;
+  hunks: DraftHunk[];
+}
+
 const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/;
+const GIT_DIFF_HEADER = /^diff --git a\/(\S+) b\/(\S+)$/;
 const EXTENDED_HEADER_PREFIXES = [
   "index ",
   "old mode ",
@@ -937,10 +1016,95 @@ function isFileHeaderLine(line: string): boolean {
   );
 }
 
+function reconstructDiffTexts(bodyLines: readonly string[]): {
+  oldValue: string;
+  newValue: string;
+} {
+  const buildSide = (side: "old" | "new"): string => {
+    const lines: string[] = [];
+    const noNewline: boolean[] = [];
+    for (let idx = 0; idx < bodyLines.length; idx++) {
+      const line = bodyLines[idx]!;
+      if (line.startsWith("\\ ")) continue;
+      const followedByNoNewline =
+        bodyLines[idx + 1]?.startsWith("\\ ") ?? false;
+      if (line.startsWith("+")) {
+        if (side === "new") {
+          lines.push(line.slice(1));
+          noNewline.push(followedByNoNewline);
+        }
+      } else if (line.startsWith("-")) {
+        if (side === "old") {
+          lines.push(line.slice(1));
+          noNewline.push(followedByNoNewline);
+        }
+      } else {
+        lines.push(line.startsWith(" ") ? line.slice(1) : line);
+        noNewline.push(followedByNoNewline);
+      }
+    }
+    if (lines.length === 0) return "";
+    return `${lines.join("\n")}${noNewline[noNewline.length - 1] ? "" : "\n"}`;
+  };
+  return { oldValue: buildSide("old"), newValue: buildSide("new") };
+}
+
+function finalizeDiffFile(
+  draft: DraftDiffFile,
+  path: string | undefined,
+): PreparedDiffFile {
+  const added = draft.hunks.reduce((sum, h) => sum + h.added, 0);
+  const deleted = draft.hunks.reduce((sum, h) => sum + h.deleted, 0);
+  const h0 = draft.hunks[0]!;
+  const canUseValues =
+    draft.hunks.length === 1 &&
+    h0.oldStart === 1 &&
+    h0.newStart === 1 &&
+    h0.suffix.trim() === "";
+  const headerLines =
+    draft.headerLines.length > 0
+      ? draft.headerLines
+      : path
+        ? [`--- a/${path}`, `+++ b/${path}`]
+        : [];
+  const patchLines = [...headerLines];
+  for (let hIdx = 0; hIdx < draft.hunks.length; hIdx++) {
+    const hunk = draft.hunks[hIdx]!;
+    const range = `@@ -${hunk.oldStart},${hunk.oldCount} +${hunk.newStart},${hunk.newCount} @@`;
+    const header =
+      hIdx > 0 && hunk.suffix.trim() === ""
+        ? `${range} ${range}`
+        : `${range}${hunk.suffix}`;
+    patchLines.push(header, ...hunk.bodyLines);
+  }
+  const patch = patchLines.join("\n");
+  if (canUseValues) {
+    const { oldValue, newValue } = reconstructDiffTexts(h0.bodyLines);
+    return {
+      path,
+      added,
+      deleted,
+      oldValue,
+      newValue,
+      patch,
+      clipLeadingEmptySeparator: false,
+    };
+  }
+  return {
+    path,
+    added,
+    deleted,
+    patch,
+    clipLeadingEmptySeparator: h0.suffix.trim() === "",
+  };
+}
+
 /**
- * Prepares a unified diff fence for NSH's native `<DiffView patch={...} />`.
+ * Prepares a unified diff fence for NSH's native `<DiffView>`.
  * Normalizes streaming hunk header counts (which `nsh-base`'s `parse_patch` requires to match
- * the body lines present) and wraps hunkless `+`/`-` snippets in a synthetic `@@` hunk.
+ * the body lines present), wraps hunkless `+`/`-` snippets in a synthetic `@@` hunk, and splits
+ * files into `PreparedDiffFile` entries so line-1 single-hunk diffs avoid the empty leading
+ * separator row emitted by `patch` mode.
  */
 export function prepareDiffPatch(
   metaRaw: string | undefined,
@@ -959,12 +1123,15 @@ export function prepareDiffPatch(
       layout,
       hasFileHeaders: false,
       fileCount: 0,
+      files: [],
       raw,
     };
   }
 
   const inputLines = raw.split("\n");
   const outLines: string[] = [];
+  const draftFiles: DraftDiffFile[] = [];
+  let currentFile: DraftDiffFile | undefined;
   let hasFileHeaders = false;
   let sawAnyHunk = false;
   let emittedHunks = 0;
@@ -973,6 +1140,18 @@ export function prepareDiffPatch(
   let oldPath: string | undefined;
   let newPath: string | undefined;
 
+  const ensureFile = (fileHasHeaders: boolean): DraftDiffFile => {
+    if (!currentFile) {
+      currentFile = {
+        headerLines: [],
+        hasFileHeaders: fileHasHeaders,
+        hunks: [],
+      };
+      draftFiles.push(currentFile);
+    }
+    return currentFile;
+  };
+
   let i = 0;
   while (i < inputLines.length) {
     const line = inputLines[i]!;
@@ -980,6 +1159,15 @@ export function prepareDiffPatch(
       hasFileHeaders = true;
       inGitFile = true;
       fileCount++;
+      const gitMatch = GIT_DIFF_HEADER.exec(line);
+      currentFile = {
+        headerLines: [line],
+        hasFileHeaders: true,
+        oldPath: gitMatch?.[1],
+        newPath: gitMatch?.[2],
+        hunks: [],
+      };
+      draftFiles.push(currentFile);
       outLines.push(line);
       i++;
       continue;
@@ -989,12 +1177,27 @@ export function prepareDiffPatch(
       (inputLines[i + 1]?.startsWith("+++ ") ?? false)
     ) {
       hasFileHeaders = true;
+      const startNew =
+        !inGitFile || !currentFile || currentFile.hunks.length > 0;
       if (!inGitFile) fileCount++;
       inGitFile = false;
       const oldCandidate = stripDiffPrefix(line.slice(4));
       const newCandidate = stripDiffPrefix(inputLines[i + 1]!.slice(4));
       if (!oldPath) oldPath = oldCandidate;
       if (!newPath) newPath = newCandidate;
+      if (startNew) {
+        currentFile = {
+          headerLines: [],
+          hasFileHeaders: true,
+          hunks: [],
+        };
+        draftFiles.push(currentFile);
+      }
+      const target = ensureFile(true);
+      target.hasFileHeaders = true;
+      if (oldCandidate) target.oldPath = oldCandidate;
+      if (newCandidate) target.newPath = newCandidate;
+      target.headerLines.push(line, inputLines[i + 1]!);
       outLines.push(line, inputLines[i + 1]!);
       i += 2;
       continue;
@@ -1005,6 +1208,9 @@ export function prepareDiffPatch(
       line.startsWith("+++ ")
     ) {
       hasFileHeaders = true;
+      const target = ensureFile(true);
+      target.hasFileHeaders = true;
+      target.headerLines.push(line);
       outLines.push(line);
       i++;
       continue;
@@ -1019,15 +1225,19 @@ export function prepareDiffPatch(
       const bodyLines: string[] = [];
       let oldCount = 0;
       let newCount = 0;
+      let added = 0;
+      let deleted = 0;
       i++;
       while (i < inputLines.length) {
         const next = inputLines[i]!;
         if (next.startsWith("@@ ") || isFileHeaderLine(next)) break;
         if (next.startsWith("+")) {
           newCount++;
+          added++;
           bodyLines.push(next);
         } else if (next.startsWith("-")) {
           oldCount++;
+          deleted++;
           bodyLines.push(next);
         } else if (next.startsWith(" ") || next === "") {
           oldCount++;
@@ -1043,12 +1253,24 @@ export function prepareDiffPatch(
             layout,
             hasFileHeaders,
             fileCount,
+            files: [],
             raw,
           };
         }
         i++;
       }
       if (bodyLines.length > 0) {
+        const target = ensureFile(false);
+        target.hunks.push({
+          oldStart,
+          newStart,
+          oldCount,
+          newCount,
+          suffix,
+          bodyLines,
+          added,
+          deleted,
+        });
         outLines.push(
           `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@${suffix}`,
           ...bodyLines,
@@ -1062,6 +1284,14 @@ export function prepareDiffPatch(
 
   const resolvedPath = explicitPath ?? newPath ?? oldPath;
   if (emittedHunks > 0) {
+    const activeDrafts = draftFiles.filter((file) => file.hunks.length > 0);
+    const files = activeDrafts.map((file) => {
+      const filePath =
+        activeDrafts.length === 1
+          ? (explicitPath ?? file.newPath ?? file.oldPath)
+          : (file.newPath ?? file.oldPath);
+      return finalizeDiffFile(file, filePath);
+    });
     const needsSyntheticHeader = !hasFileHeaders && Boolean(explicitPath);
     const patch = needsSyntheticHeader
       ? [`--- a/${explicitPath}`, `+++ b/${explicitPath}`, ...outLines].join(
@@ -1075,6 +1305,7 @@ export function prepareDiffPatch(
       hasFileHeaders,
       fileCount: Math.max(1, fileCount),
       patch,
+      files,
       raw,
     };
   }
@@ -1086,6 +1317,7 @@ export function prepareDiffPatch(
       layout,
       hasFileHeaders,
       fileCount,
+      files: [],
       raw,
     };
   }
@@ -1105,10 +1337,16 @@ export function prepareDiffPatch(
   if (allDiffPrefixed && hasChange) {
     let oldCount = 0;
     let newCount = 0;
+    let added = 0;
+    let deleted = 0;
     for (const line of inputLines) {
-      if (line.startsWith("+")) newCount++;
-      else if (line.startsWith("-")) oldCount++;
-      else if (line.startsWith("\\ ")) continue;
+      if (line.startsWith("+")) {
+        newCount++;
+        added++;
+      } else if (line.startsWith("-")) {
+        oldCount++;
+        deleted++;
+      } else if (line.startsWith("\\ ")) continue;
       else {
         oldCount++;
         newCount++;
@@ -1117,18 +1355,35 @@ export function prepareDiffPatch(
     const header = explicitPath
       ? [`--- a/${explicitPath}`, `+++ b/${explicitPath}`]
       : [];
-    const patch = [
-      ...header,
-      `@@ -1,${oldCount} +1,${newCount} @@`,
-      ...inputLines,
-    ].join("\n");
+    const file = finalizeDiffFile(
+      {
+        headerLines: header,
+        hasFileHeaders: false,
+        oldPath: explicitPath,
+        newPath: explicitPath,
+        hunks: [
+          {
+            oldStart: 1,
+            newStart: 1,
+            oldCount,
+            newCount,
+            suffix: "",
+            bodyLines: inputLines,
+            added,
+            deleted,
+          },
+        ],
+      },
+      resolvedPath,
+    );
     return {
       path: resolvedPath,
       collapsed,
       layout,
       hasFileHeaders: false,
       fileCount: 1,
-      patch,
+      patch: file.patch,
+      files: [file],
       raw,
     };
   }
@@ -1139,6 +1394,7 @@ export function prepareDiffPatch(
     layout,
     hasFileHeaders: false,
     fileCount: 0,
+    files: [],
     raw,
   };
 }
