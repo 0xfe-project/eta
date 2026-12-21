@@ -16,8 +16,14 @@ function Fixture() {
   host.state.update((state) => ({ ...state, status: "open" }));
   const mode = signal<"next" | "legacy" | "task">("next");
   const taskLinked = signal(true);
+  const projectId = signal<string | undefined>("proj-1");
   const sent = signal("");
   const skillsCallCount = signal(0);
+  const filesCallCount = signal(0);
+  let projectFiles = ["README.md"];
+  let holdFiles = false;
+  let failFiles = false;
+  const pendingFiles: Array<(files: string[]) => void> = [];
   const agents: AgentView[] = [{ id: "ada", name: "Ada" } as AgentView];
   let hostSkills = [
     {
@@ -40,7 +46,17 @@ function Fixture() {
     can: () => true,
     async call(target: string, action: string, args: Record<string, unknown>) {
       if (target === "projects" && action === "files") {
-        return { files: ["README.md"] };
+        filesCallCount.set(filesCallCount() + 1);
+        if (failFiles) {
+          failFiles = false;
+          throw new Error("files unavailable");
+        }
+        if (holdFiles) {
+          return new Promise<{ files: string[] }>((resolve) => {
+            pendingFiles.push((files) => resolve({ files }));
+          });
+        }
+        return { files: projectFiles.slice() };
       }
       if (target === "conversations" && action === "skills") {
         skillsCallCount.set(skillsCallCount() + 1);
@@ -134,8 +150,68 @@ function Fixture() {
           >
             <Text>AddSkill</Text>
           </View>
+          <View
+            testID="add-file"
+            role="button"
+            onPress={() => {
+              projectFiles = [...projectFiles, "src/new-file.ts"];
+            }}
+          >
+            <Text>AddFile</Text>
+          </View>
+          <View
+            testID="hold-files"
+            role="button"
+            onPress={() => {
+              holdFiles = true;
+            }}
+          >
+            <Text>HoldFiles</Text>
+          </View>
+          <View
+            testID="fail-files"
+            role="button"
+            onPress={() => {
+              failFiles = true;
+            }}
+          >
+            <Text>FailFiles</Text>
+          </View>
+          <View
+            testID="release-newest"
+            role="button"
+            onPress={() => {
+              pendingFiles.pop()?.(["README.md", "src/new-file.ts"]);
+            }}
+          >
+            <Text>ReleaseNew</Text>
+          </View>
+          <View
+            testID="release-oldest"
+            role="button"
+            onPress={() => {
+              pendingFiles.shift()?.(["README.md", "stale-only.ts"]);
+            }}
+          >
+            <Text>ReleaseOld</Text>
+          </View>
+          <View
+            testID="clear-project"
+            role="button"
+            onPress={() => projectId.set(undefined)}
+          >
+            <Text>ClearProject</Text>
+          </View>
+          <View
+            testID="set-project"
+            role="button"
+            onPress={() => projectId.set("proj-1")}
+          >
+            <Text>SetProject</Text>
+          </View>
         </View>
         <Text testID="skills-calls">{`CALLS:${skillsCallCount()}`}</Text>
+        <Text testID="file-calls">{`FILES:${filesCallCount()}`}</Text>
         <Text testID="sent-result">{sent()}</Text>
         <View style={{ flex: 1, justifyContent: "flex-end" }}>
           <If when={mode() === "next"}>
@@ -146,7 +222,7 @@ function Fixture() {
                 members={members}
                 steward="ada"
                 group
-                projectId="proj-1"
+                projectId={projectId()}
                 writing={false}
                 held={[]}
               />
@@ -160,7 +236,7 @@ function Fixture() {
                 members={members}
                 steward="ada"
                 group
-                projectId="proj-1"
+                projectId={projectId()}
                 tablet={false}
                 writing={false}
                 phone={false}

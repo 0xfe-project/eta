@@ -81,6 +81,110 @@ test("reopening @ after skills change on host refetches without per-keystroke st
   await app.waitFor("text:SENT:@dep /hotfix-release");
 });
 
+test("reopening @ after a project file appears refetches once, not per keystroke", async () => {
+  const app = await open(fixture, {
+    platform: "macos",
+    width: 900,
+    height: 640,
+    locale: "en-US",
+  });
+
+  await app.waitFor("id:next-composer-input");
+  await app.type("id:next-composer-input", "@");
+  await app.waitFor("text:@README.md");
+  await app.waitFor("text:FILES:1");
+
+  // Typing a query while @ stays open must not ask projects.files again.
+  await app.type("id:next-composer-input", "READ");
+  await app.waitFor("text:@README.md");
+  await app.waitFor("text:FILES:1");
+
+  // Close @, add a file on the host, then reopen @. One more call, and the new path is offered.
+  await app.keyboard.press("escape");
+  await app.press("id:add-file");
+  await app.type("id:next-composer-input", " @");
+  await app.waitFor("text:FILES:2");
+  await app.waitFor("text:@src/new-file.ts");
+  await app.type("id:next-composer-input", "new");
+  await app.waitFor("text:@src/new-file.ts");
+  await app.waitFor("text:FILES:2");
+});
+
+test("a late project file list does not cover a newer one", async () => {
+  const app = await open(fixture, {
+    platform: "macos",
+    width: 900,
+    height: 640,
+    locale: "en-US",
+  });
+
+  await app.waitFor("id:next-composer-input");
+  await app.press("id:hold-files");
+  await app.type("id:next-composer-input", "@");
+  await app.waitFor("text:FILES:1");
+  await app.keyboard.press("escape");
+  await app.type("id:next-composer-input", " @");
+  await app.waitFor("text:FILES:2");
+
+  // The newer opening answers first, with the file that just appeared.
+  await app.press("id:release-newest");
+  await app.waitFor("text:@src/new-file.ts");
+  // The older opening answers later, with a list that never had that file.
+  await app.press("id:release-oldest");
+  await app.wait(20);
+  expect(app.shows("text:@src/new-file.ts")).toBe(true);
+  expect(app.shows("text:@stale-only.ts")).toBe(false);
+  expect(app.shows("text:FILES:2")).toBe(true);
+});
+
+test("a failed file refresh keeps the list and the next open tries again", async () => {
+  const app = await open(fixture, {
+    platform: "macos",
+    width: 900,
+    height: 640,
+    locale: "en-US",
+  });
+
+  await app.waitFor("id:next-composer-input");
+  await app.type("id:next-composer-input", "@");
+  await app.waitFor("text:@README.md");
+  await app.waitFor("text:FILES:1");
+  await app.keyboard.press("escape");
+  await app.press("id:add-file");
+  await app.press("id:fail-files");
+  await app.type("id:next-composer-input", " @");
+  await app.waitFor("text:FILES:2");
+  await app.waitFor("text:@README.md");
+  expect(app.shows("text:@src/new-file.ts")).toBe(false);
+
+  await app.keyboard.press("escape");
+  await app.type("id:next-composer-input", " @");
+  await app.waitFor("text:FILES:3");
+  await app.waitFor("text:@src/new-file.ts");
+});
+
+test("opening @ with no project does not lock out a later file fetch", async () => {
+  const app = await open(fixture, {
+    platform: "macos",
+    width: 900,
+    height: 640,
+    locale: "en-US",
+  });
+
+  await app.waitFor("id:next-composer-input");
+  await app.press("id:clear-project");
+  await app.type("id:next-composer-input", "@");
+  await app.waitFor("label:Mention Ada");
+  await app.type("id:next-composer-input", "Ad");
+  expect(app.shows("text:FILES:0")).toBe(true);
+
+  await app.keyboard.press("escape");
+  await app.press("id:set-project");
+  await app.type("id:next-composer-input", " @");
+  await app.waitFor("text:FILES:1");
+  await app.waitFor("text:@README.md");
+});
+
 test("Next UI composer supports start-of-line and inline / skill completion with Skills header and keyboard selection", async () => {
   const app = await open(fixture, {
     platform: "macos",

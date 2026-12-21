@@ -1,9 +1,30 @@
 import type { ApiTransport } from "../transport";
-import { queryOptions, skipToken } from "tanstack-query-nsh";
+import { keepPreviousData, queryOptions, skipToken } from "tanstack-query-nsh";
 import { queryKeys } from "../keys";
 
 export const projectsApi = {
   queries: {
+    files: (
+      transport: ApiTransport,
+      projectId: string,
+      options?: { enabled?: boolean },
+    ) =>
+      queryOptions({
+        queryKey: queryKeys.projects.files(projectId),
+        queryFn:
+          projectId && options?.enabled !== false
+            ? ({ signal }) =>
+                transport.trpc.projects.files.query(
+                  { projectId },
+                  { context: { silent: true }, signal },
+                )
+            : skipToken,
+        staleTime: 2_000,
+        placeholderData: keepPreviousData,
+        retry: false,
+        meta: { errorPolicy: "silent" as const },
+      }),
+
     directory: (transport: ApiTransport, projectId: string, dirPath: string) =>
       queryOptions({
         queryKey: queryKeys.projects.directory(projectId, dirPath),

@@ -2,7 +2,6 @@ import type {
   AttachmentView,
   MemberView,
   MessageView,
-  ProjectResults,
   TimelineSection,
 } from "@eta/client-contracts";
 import type { DocNode } from "@eta/client-contracts/composer-doc";
@@ -24,6 +23,7 @@ import {
 import { computed, effect, Keyboard, signal, untracked } from "nsh";
 import { useQuery, useQueryClientAccessor } from "tanstack-query-nsh";
 import { conversationsApi } from "../api/domains/conversations";
+import { projectsApi } from "../api/domains/projects";
 import { queryKeys } from "../api/keys";
 import { useTransport } from "../api/transport";
 import {
@@ -140,27 +140,31 @@ export function createChatInput(options: ChatInputOptions) {
     return [...current, { id: captain.id, name: captain.name, busy: false }];
   });
 
-  const files = signal<string[]>([]);
-  let filesAsked = false;
-  function askFiles() {
-    const projectId = options.projectId();
-    if (filesAsked || !projectId) return;
-    filesAsked = true;
-    void host
-      .call<ProjectResults["files"]>(
-        "projects",
-        "files",
-        { projectId },
-        { silent: true },
-      )
-      .then((result) => files.set(result.files))
-      .catch(() => {
-        filesAsked = false;
-      });
-  }
-
   const transport = useTransport();
   const getQueryClient = useQueryClientAccessor();
+
+  const filesEnabled = signal(false);
+  const filesQuery = useQuery(() =>
+    projectsApi.queries.files(transport, options.projectId() ?? "", {
+      enabled: filesEnabled(),
+    }),
+  );
+  const files = computed(() =>
+    options.projectId() ? (filesQuery.data()?.files ?? []) : [],
+  );
+  function askFiles() {
+    const projectId = options.projectId();
+    if (!projectId) return;
+    if (!filesEnabled()) {
+      filesEnabled.set(true);
+      return;
+    }
+    const queryKey = queryKeys.projects.files(projectId);
+    const client = untracked(getQueryClient);
+    void client.cancelQueries({ queryKey }, { revert: false, silent: true });
+    void client.invalidateQueries({ queryKey });
+  }
+
   const skillsEnabled = signal(false);
   const skillsQuery = useQuery(() =>
     conversationsApi.queries.skills(transport, conversationId, {

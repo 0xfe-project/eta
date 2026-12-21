@@ -32,6 +32,7 @@ export const queryKeys = {
   },
   projects: {
     all: ["projects"] as const,
+    files: (projectId: string) => ["projects", "files", projectId] as const,
     directory: (projectId: string, dirPath: string) =>
       ["projects", "directory", projectId, dirPath] as const,
     readFile: (projectId: string, path: string) =>
