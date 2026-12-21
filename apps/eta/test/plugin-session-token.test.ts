@@ -268,14 +268,23 @@ describe("the sign-in token of an OAuth server, for an external runtime", () => 
     });
   });
 
-  it("goes to a daemon with the servers of an external runtime, and not with eta's own", async () => {
-    const { plugins, signIn, agent, link } = await setup();
+  it("never hands plugin servers or sign-in tokens to a remote daemon session", async () => {
+    const { plugins, signIn } = await setup();
     await signIn();
-    const authorization = async () =>
-      (await plugins.openOn(link, "ada"))[0]?.servers.remote?.headers
-        ?.Authorization;
-    expect(await authorization()).toBe(`Bearer ${ACCESS}`);
-    agent.runtime = "eta";
-    expect(await authorization()).toBeUndefined();
+    expect(
+      await plugins.runtimeExtrasFor({
+        id: "s1",
+        createdAt: 0,
+        cwd: "/work",
+        agentId: "ada",
+        runtime: "codex",
+        machineScope: "remote",
+      } as SessionMeta),
+    ).toEqual({});
+    expect(
+      plugins
+        .redactionsFor("ada", { machineScope: "remote" })
+        .map((one) => one.value),
+    ).not.toContain(ACCESS);
   });
 });

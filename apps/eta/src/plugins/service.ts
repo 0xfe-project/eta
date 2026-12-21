@@ -11,7 +11,6 @@
  */
 import type {
   FieldIssue,
-  OpenedPlugin,
   PluginAgentLevel,
   PluginEnvView,
   PluginField,
@@ -44,7 +43,7 @@ import type {
 import type { Database } from "bun:sqlite";
 import type { Buffer } from "node:buffer";
 import type { AgentStore } from "../agents/store";
-import type { MachineHub, MachineLink } from "../machines/hub";
+import type { MachineHub } from "../machines/hub";
 import type { MachineStore } from "../machines/store";
 import type { PluginEntry } from "./registry";
 import type { UserHeader } from "./store";
@@ -63,7 +62,6 @@ import {
   claimServerNames,
   mcpServerKey,
   plainRemote,
-  pluginChunks,
   PluginError,
   pluginMcpSources,
   resolvePluginServers,
@@ -213,8 +211,6 @@ export class Plugins {
   readonly #handedOut = new Map<string, string>();
   /** What a daemon has, by machine, of the commands asked about. */
   readonly #found = new Map<string, Set<string>>();
-  /** The sends in flight, by `machine:hash`. */
-  readonly #sending = new Map<string, Promise<void>>();
   readonly #runtimeCapabilities: PluginsOptions["runtimeCapabilities"];
   readonly #machineScopeFor: PluginsOptions["machineScopeFor"];
   #virtual: VirtualPlugins | undefined;
@@ -573,6 +569,22 @@ export class Plugins {
     const builtinDirs = this.builtinSkillDirs();
     const cwd = overrides?.cwd ?? meta.cwd;
     const home = overrides?.home ?? this.#home;
+    if (
+      overrides?.cwd === undefined &&
+      this.machineScopeFor(meta) === "remote"
+    ) {
+      const userSkillsDir = join(home, ".agents", "skills");
+      const skills = await discoverSkillDirsOnly({
+        extraDirs: [userSkillsDir, ...extraDirs],
+        builtinDirs,
+        warn: this.#warn,
+      });
+      return skills.map((skill) =>
+        isWithinDir(skill.filePath, userSkillsDir)
+          ? { ...skill, source: "user" as const }
+          : skill,
+      );
+    }
     if (typeof cwd === "string" && cwd.length > 0) {
       return await discoverSessionSkills({
         cwd,
@@ -589,6 +601,18 @@ export class Plugins {
     });
   }
 
+  /** Whether a session runs on the primary host or a remote daemon. */
+  machineScopeFor(meta: SessionMeta): PluginMachineScope {
+    if (meta.machineScope !== undefined) return meta.machineScope;
+    if (this.#machineScopeFor !== undefined) return this.#machineScopeFor(meta);
+    if (
+      meta.agentId !== undefined &&
+      this.#isRemoteDaemon(this.#agents.get(meta.agentId)?.machineId)
+    )
+      return "remote";
+    return "primary";
+  }
+
   /** Known plugin-delivery capabilities for a session's runtime. */
   runtimeCapabilitiesFor(meta: SessionMeta): RuntimeCapabilities {
     if (meta.runtime === undefined || meta.runtime === "eta")
@@ -602,7 +626,7 @@ export class Plugins {
   deliveryTierFor(meta: SessionMeta): PluginDeliveryTier {
     return resolvePluginDeliveryTier({
       capabilities: this.runtimeCapabilitiesFor(meta),
-      machineScope: this.#machineScopeFor?.(meta) ?? "primary",
+      machineScope: this.machineScopeFor(meta),
     });
   }
 
@@ -736,10 +760,8 @@ export class Plugins {
         .filter((skill) => skill.builtin === true)
         .map((skill) => [skill.name, skill]),
     );
-    const agent =
-      meta.agentId === undefined ? undefined : this.#agents.get(meta.agentId);
     const omitLocation =
-      this.#isRemoteDaemon(agent?.machineId) ||
+      this.machineScopeFor(meta) === "remote" ||
       this.deliveryTierFor(meta) === "tier2";
     const skills = entry.plugin.skills.map((declared) => {
       const resolved = byName.get(declared.name);
@@ -766,6 +788,11 @@ export class Plugins {
     const { agentId } = meta;
     if (agentId === undefined) return {};
     const capabilities = this.runtimeCapabilitiesFor(meta);
+    if (this.machineScopeFor(meta) === "remote") {
+      return capabilities.nativeMcp
+        ? withSessionServers({}, this.toolkitServersFor(agentId), this.#warn)
+        : {};
+    }
     const tier = this.deliveryTierFor(meta);
     const { active } = this.#split(agentId);
     const external = meta.runtime !== undefined && meta.runtime !== "eta";
@@ -1005,10 +1032,39 @@ export class Plugins {
   }
 
   /**
-   * The saved secrets a session must not pass on: every plugin's, whether its agent uses the plugin
-   * or not. The ones it is allowed to read as `value` stay: taking them out would undo the answer.
+   * The saved secrets a session must not pass on.
+   *
+   * On the primary host (default), this includes every plugin's secrets except fields the agent may
+   * read as `value`. For remote daemon sessions (`machineScope: "remote"`), only secrets that may
+   * actually exist on the daemon are returned — virtual Composio toolkit secrets and `level: "file"`
+   * config fields of the agent's active plugins — so Host-only plugin `.env`, HTTP header,
+   * `level: "none"`, Cursor, and OAuth sign-in secrets never cross the link.
    */
-  redactionsFor(agentId: string | undefined): Redaction[] {
+  redactionsFor(
+    agentId: string | undefined,
+    options?: { machineScope?: PluginMachineScope },
+  ): Redaction[] {
+    if (options?.machineScope === "remote") {
+      const redactions: Redaction[] = [...(this.#virtual?.secrets() ?? [])];
+      if (agentId !== undefined)
+        for (const entry of this.active(agentId)) {
+          const levels = this.rows.levels(entry.name);
+          const values = this.rows.values(entry.name);
+          for (const field of entry.plugin!.fields) {
+            const value = values[field.name];
+            if (
+              field.secret &&
+              typeof value === "string" &&
+              agentLevel(field, levels[field.name]) === "file"
+            )
+              redactions.push({
+                value,
+                label: `[secret ${entry.name}.${field.name}]`,
+              });
+          }
+        }
+      return redactions;
+    }
     const readable = new Set<string>();
     if (agentId !== undefined)
       for (const entry of this.active(agentId)) {
@@ -1072,71 +1128,6 @@ export class Plugins {
       }
     }
     return redactions;
-  }
-
-  /**
-   * The agent's plugins on a daemon's machine: the files it does not keep yet are sent, and the
-   * open says what its servers get (their environment and headers, whatever runtime the agent is
-   * on). A plugin that cannot be sent is left out and reported.
-   */
-  async openOn(link: MachineLink, agentId: string): Promise<OpenedPlugin[]> {
-    const active = this.active(agentId).filter(
-      (entry) => entry.source.kind !== "built-in",
-    );
-    if (active.length === 0) return [];
-    const runtime = this.#agents.get(agentId)?.runtime;
-    const external = runtime !== undefined && runtime !== "eta";
-    const { missing } = await link.machine("pluginHave", {
-      hashes: [...new Set(active.map((entry) => entry.hash!))],
-    });
-    const opened: OpenedPlugin[] = [];
-    for (const entry of active) {
-      try {
-        if (missing.includes(entry.hash!)) await this.#send(link, entry);
-      } catch (error) {
-        this.#warn(
-          `[eta] plugin ${entry.name} could not be sent: ${messageOf(error)}`,
-        );
-        continue;
-      }
-      opened.push({
-        name: entry.name,
-        hash: entry.hash!,
-        // An external runtime and eta's own loop both start the servers on the machine. Only an
-        // external runtime is given the sign-in token: eta's own loop signs in on its own.
-        servers: external
-          ? await this.#withSignIns(entry, this.#config(entry))
-          : this.#config(entry),
-      });
-    }
-    return opened;
-  }
-
-  /** Send a plugin's files; two sessions opening at once wait for the same send. */
-  async #send(link: MachineLink, entry: PluginEntry): Promise<void> {
-    const key = `${link.machineId}:${entry.hash!}`;
-    const sending = this.#sending.get(key);
-    if (sending !== undefined) return await sending;
-    const send = this.#sendFiles(link, entry).finally(() =>
-      this.#sending.delete(key),
-    );
-    this.#sending.set(key, send);
-    await send;
-  }
-
-  async #sendFiles(link: MachineLink, entry: PluginEntry): Promise<void> {
-    const hash = entry.hash!;
-    const chunks = pluginChunks(entry.dir);
-    let next = chunks.next();
-    while (next.done !== true) {
-      const after = chunks.next();
-      await link.machine(
-        "pluginPut",
-        { hash, files: next.value, done: after.done === true },
-        { timeoutMs: 60_000 },
-      );
-      next = after;
-    }
   }
 
   /* ------------------------------------------------------------------ the wire */

@@ -28,8 +28,7 @@ import { remoteWorld, sessionOf } from "./support/remote";
 type FetchLike = NonNullable<McpTuning["fetch"]>;
 
 const ORIGIN = "https://eta.test";
-const PLUGIN = "remote-plugin";
-const SERVER = "remote-plugin-remote";
+const SERVER = "remote";
 const KEY = mcpServerKey(MCP_URL);
 
 /**
@@ -117,20 +116,12 @@ async function setUp() {
   const auth = createFakeAuthServer();
   const server = endpoint(auth);
   const dataDir = await tempDir();
-  const root = join(dataDir, "plugins", PLUGIN);
-  await mkdir(root, { recursive: true });
+  const hostHome = await tempDir("eta-host-home-");
+  await mkdir(join(hostHome, ".eta"), { recursive: true });
   await writeFile(
-    join(root, "plugin.json"),
+    join(hostHome, ".eta", "mcp.json"),
     JSON.stringify({
-      $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-      name: PLUGIN,
-    }),
-  );
-  await writeFile(
-    join(root, "mcp.json"),
-    JSON.stringify({
-      $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
-      mcpServers: { remote: { type: "streamable-http", url: MCP_URL } },
+      mcpServers: { [SERVER]: { url: MCP_URL, auth: "oauth" } },
     }),
   );
   const tuning: McpTuning = {
@@ -138,21 +129,17 @@ async function setUp() {
     manager: { resolvers: false, checkIntervalMs: 0 },
   };
   const r = await remoteWorld(
-    { dataDir, models, mcp: tuning },
+    { dataDir, home: hostHome, models, mcp: tuning },
     { node: { mcpFetch: server.fetch, mcp: tuning.manager! } },
   );
-  r.client.subscribe("plugins");
-  r.client.subscribe("mcp");
-  await until(() =>
-    (r.client.section<{ name: string }[]>("plugins", "list") ?? []).some(
-      (plugin) => plugin.name === PLUGIN,
-    ),
+  await writeFile(
+    join(r.dir, ".mcp.json"),
+    JSON.stringify({
+      mcpServers: { [SERVER]: { url: MCP_URL, auth: "oauth" } },
+    }),
   );
+  r.client.subscribe("mcp");
   const agent = await r.agent("Designer");
-  await r.client.call("agents", "update", {
-    agentId: agent.id,
-    plugins: [PLUGIN],
-  });
   const group = await r.group(r.remoteProject.id, [agent.id]);
   await r.watch(group.id);
   const store = new CredentialRows(r.host.db, loadSecretKey(dataDir));

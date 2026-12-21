@@ -207,9 +207,9 @@ export interface MachineActionArgs {
   release: { session: string };
   /** Which of these commands are on the machine's PATH (what plugins say they need). */
   which: { commands: string[] };
-  /** Which plugin contents the machine does not keep yet. */
+  /** Legacy rolling-upgrade compatibility only: new primary hosts never call `pluginHave`. */
   pluginHave: { hashes: string[] };
-  /** Some of a plugin's files; `done` says that was the last of them. */
+  /** Legacy rolling-upgrade compatibility only: new primary hosts never copy plugin files via `pluginPut`. */
   pluginPut: { hash: string; files: PluginFileChunk[]; done: boolean };
 }
 export interface MachineActionResults {
@@ -463,12 +463,18 @@ export type ModelSpec = Record<string, unknown> & {
   lookup?: { provider: string; id: string };
 };
 
-/** A piece of one file of a plugin, base64 to fit a frame; `append` continues the file. */
-export interface PluginFileChunk {
+/** Legacy chunk shape kept for rolling-upgrade wire compatibility with older primary hosts. */
+interface PluginFileChunk {
   path: string;
   executable: boolean;
   append: boolean;
   base64: string;
+}
+
+/** Built-in `Eta Platform` baseline rules and skill manifest forwarded on `machine.open` (no Host paths). */
+export interface OpenSessionEtaPlatform {
+  baseline?: readonly string[];
+  skills?: readonly { name: string; description: string }[];
 }
 
 /** One MCP server as a session's runtime attaches it (oar's `McpServer`). */
@@ -487,10 +493,10 @@ export type SessionMcpServer =
     };
 
 /**
- * A plugin a session is opened with, in a copy the machine already keeps. `servers` is what its MCP
- * servers are given, by server; it stays in the daemon's memory and reaches them as they start.
+ * Legacy plugin payload kept for rolling-upgrade wire compatibility with older primary hosts.
+ * New primary hosts execute plugins centrally via Host `eta_plugin` and omit `OpenSessionArgs.plugins`.
  */
-export interface OpenedPlugin {
+interface OpenedPlugin {
   name: string;
   hash: string;
   servers: Record<
@@ -531,7 +537,9 @@ export interface OpenSessionArgs {
   /** The model's definition, so the daemon can resolve it without a catalog. */
   modelSpec?: ModelSpec;
   tools: ToolSpec[];
-  /** The plugins the agent has that can run, sent ahead with `pluginPut`. */
+  /** Built-in `Eta Platform` baseline rules and skill manifest without Host filesystem paths. */
+  etaPlatform?: OpenSessionEtaPlatform;
+  /** Legacy rolling-upgrade compatibility only: new primary hosts omit this and route plugins via Host `eta_plugin`. */
   plugins?: OpenedPlugin[];
   /**
    * More MCP servers for a session on an external runtime, as the runtime takes them: the agent's

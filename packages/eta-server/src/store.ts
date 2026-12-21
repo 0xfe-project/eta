@@ -14,6 +14,7 @@
  */
 import type { RuntimeBackgroundTask } from "@eta/core";
 import type { StorageService } from "@eta/core/storage";
+import type { PluginMachineScope } from "./runtimes";
 
 /** What a sidebar needs about a session without opening it. */
 export interface SessionMeta {
@@ -41,6 +42,8 @@ export interface SessionMeta {
   runtime?: string | undefined;
   /** That runtime's own session id, so a reopen picks up the same conversation. */
   runtimeSession?: string | undefined;
+  /** Whether this session executes on the primary host or a remote daemon (used for plugin delivery tiering). */
+  machineScope?: PluginMachineScope | undefined;
   /** Kept at the top of the sidebar. */
   pinned?: boolean | undefined;
   /** Put out of the way without being deleted. */
