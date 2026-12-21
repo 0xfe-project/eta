@@ -375,6 +375,7 @@ export interface ScriptAstAuditResult {
   hasCheck: boolean;
   hasRun: boolean;
   requiresTla: boolean;
+  workflowGraph?: RoutineWorkflowGraph;
   budgets: NormalizedRoutineScriptBudgets;
   issues: ScriptAstIssue[];
 }

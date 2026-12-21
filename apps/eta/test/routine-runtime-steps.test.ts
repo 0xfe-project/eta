@@ -615,6 +615,97 @@ export async function run() {
       skipped: true,
       engine: "skipped",
     });
+
+    // Computed string-literal write detection: routine.tasks["comment"]
+    const bracketWrite = auditRoutineScript({
+      mode: "script",
+      script: [
+        'import { routine } from "eta:routine";',
+        "export async function run() {",
+        '  await routine.tasks["comment"]("1", "hi");',
+        "  return routine.noNews();",
+        "}",
+      ].join("\n"),
+    });
+    expect(bracketWrite.ok).toBe(false);
+    expect(bracketWrite.detectedWrites).toEqual([
+      { permission: "tasks.comment", line: 3, column: 23 },
+    ]);
+    expect(bracketWrite.issues.some((i) => i.code === "undeclared_write")).toBe(
+      true,
+    );
+
+    // AST whitelist / escape hatches via acorn ESTree walker
+    const escapes = auditRoutineScript({
+      mode: "script",
+      script: [
+        'import { routine } from "eta:routine";',
+        "export async function run(x) {",
+        '  eval("1");',
+        '  new Function("return 1")();',
+        "  process.exit(1);",
+        "  await import(x);",
+        "  return routine.noNews();",
+        "}",
+      ].join("\n"),
+    });
+    expect(escapes.ok).toBe(false);
+    expect(
+      escapes.issues.filter((i) => i.code === "forbidden_escape").length,
+    ).toBe(4);
+
+    // Extracted RoutineWorkflowGraph: idempotent looped steps pass opt-in Gate 1 TLA+
+    const idempotentAst = auditRoutineScript({
+      mode: "script",
+      writes: ["tasks.comment"],
+      script: [
+        'import { routine } from "eta:routine";',
+        'import { ai } from "eta:ai";',
+        "export async function run() {",
+        '  const items = await routine.step("Load", () => routine.tasks.list());',
+        "  for (const item of items) {",
+        '    await ai.agent("Captain", { title: "Triage", prompt: "Inspect" });',
+        '    await routine.step("Comment", { idempotencyKey: "c:" + item.id }, async () => {',
+        '      await routine.tasks.comment(item.id, "done");',
+        "    });",
+        "  }",
+        '  return routine.report("Done", "ok");',
+        "}",
+      ].join("\n"),
+    });
+    expect(idempotentAst.ok).toBe(true);
+    expect(idempotentAst.workflowGraph).toBeDefined();
+    const idempotentTla = await verifyRoutineTla({
+      requiresTla: true,
+      workflowGraph: idempotentAst.workflowGraph,
+      budgets: idempotentAst.budgets,
+    });
+    expect(idempotentTla.ok).toBe(true);
+    expect(idempotentTla.distinctStates).toBeGreaterThan(1);
+
+    // Omitting idempotencyKey on a writing step fails IdempotentWrites when checked via TLA+
+    const nonIdempotentAst = auditRoutineScript({
+      mode: "script",
+      writes: ["tasks.comment"],
+      script: [
+        'import { routine } from "eta:routine";',
+        "export async function run() {",
+        '  await routine.step("Comment", async () => {',
+        '    await routine.tasks.comment("1", "dup");',
+        "  });",
+        '  return routine.report("Done", "ok");',
+        "}",
+      ].join("\n"),
+    });
+    expect(nonIdempotentAst.ok).toBe(true);
+    expect(nonIdempotentAst.workflowGraph).toBeDefined();
+    const nonIdempotentTla = await verifyRoutineTla({
+      requiresTla: true,
+      workflowGraph: nonIdempotentAst.workflowGraph,
+      budgets: nonIdempotentAst.budgets,
+    });
+    expect(nonIdempotentTla.ok).toBe(false);
+    expect(nonIdempotentTla.violatedProperty).toBe("IdempotentWrites");
   });
 
   it("engine causal-chain cycle guard suppresses direct A->A, indirect A->B->A, and depth>=3 A->B->C->D loops", async () => {
