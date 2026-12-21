@@ -11,6 +11,7 @@
  * count is read from the rows, so it is shared by everything that wakes for the task and survives
  * a restart.
  */
+import type { BudgetScope } from "../captain/budget-checkpoint";
 import type {
   ConversationRecord,
   ConversationStore,
@@ -19,7 +20,7 @@ import type { Timeline } from "../conversations/timeline";
 import type { TaskRecord, TaskStore } from "./store";
 import { resolveNamed } from "../conversations/routing";
 
-/** How many automatic wakes of its group a task gets between two words of the user. */
+/** How many automatic wakes of its group a task gets before Captain checkpoint / stop. */
 export const GROUP_WAKE_BUDGET = 3;
 
 /** The group a task is linked to now, if it is linked to one. */
@@ -30,6 +31,49 @@ export function linkedGroup(
   if (task.conversationId === null) return undefined;
   const conversation = conversations.get(task.conversationId);
   return conversation?.kind === "group" ? conversation : undefined;
+}
+
+/** Monotonic marker of the latest user word in either the group or on the task. */
+function taskGroupUserEpoch(
+  deps: {
+    timeline: Pick<Timeline, "lastUserSeq">;
+    tasks: Pick<TaskStore, "activity">;
+  },
+  taskId: string,
+  groupId: string,
+): string {
+  const groupSeq = deps.timeline.lastUserSeq(groupId);
+  let lastTaskAt = 0;
+  let lastTaskId = "";
+  for (const entry of deps.tasks.activity(taskId)) {
+    if (entry.kind === "comment" && entry.actor.kind === "user") {
+      if (entry.createdAt >= lastTaskAt) {
+        lastTaskAt = entry.createdAt;
+        lastTaskId = entry.id;
+      }
+    }
+  }
+  return `g:${groupSeq}:t:${lastTaskAt}:${lastTaskId}`;
+}
+
+/** Unified budget scope for task-to-group automatic wakes (`finish_task`, `ask_group`, `TaskAsks`). */
+export function taskGroupWakeScope(
+  deps: {
+    timeline: Pick<Timeline, "lastUserSeq">;
+    tasks: Pick<TaskStore, "activity">;
+  },
+  task: Pick<TaskRecord, "id" | "number">,
+  group: Pick<ConversationRecord, "id" | "name">,
+): BudgetScope {
+  return {
+    kind: "task_group_wake",
+    scopeId: `${task.id}:${group.id}`,
+    base: GROUP_WAKE_BUDGET,
+    label: `Task #${task.number} -> group "${group.name}"`,
+    userEpoch: taskGroupUserEpoch(deps, task.id, group.id),
+    conversationId: group.id,
+    taskId: task.id,
+  };
 }
 
 /** How many of its group wakes a task has used since the user last wrote, there or on the task. */

@@ -151,7 +151,7 @@ describe("the wake budget", () => {
             message: "your turn",
           }),
     );
-    const w = await world({ models });
+    const w = await world({ models, captain: false });
     const { group } = await pair(w);
 
     const sent = await w.send(group.id, "start", {
@@ -214,7 +214,7 @@ describe("the wake budget", () => {
             message: "your turn",
           }),
     );
-    const w = await world({ models });
+    const w = await world({ models, captain: false });
     const { ada, group } = await pair(w);
 
     // The user names Ada; the five wakes between the agents are all still to come.

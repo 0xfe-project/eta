@@ -13,7 +13,7 @@ import { world } from "./support/world";
 
 async function board() {
   const { models } = scriptedModels(() => say("ok"));
-  const w = await world({ models, tasks: { runs: false } });
+  const w = await world({ models, captain: false, tasks: { runs: false } });
   const ada = await w.agent("Ada");
   const bea = await w.agent("Bea");
   const project = await w.project();

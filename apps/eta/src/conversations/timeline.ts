@@ -784,14 +784,34 @@ export class Timeline {
       .map(viewOf);
   }
 
-  /** How many agent-to-agent mentions descend from a user row. */
-  countMentions(conversationId: string, rootMessageId: string): number {
+  /** The sequence number of the user's latest message in a conversation (0 if none). */
+  lastUserSeq(conversationId: string): number {
+    return (
+      this.#db
+        .query<{ seq: number }, [string]>(
+          "SELECT COALESCE(MAX(seq), 0) AS seq FROM message WHERE conversation_id = ? AND author = 'user'",
+        )
+        .get(conversationId)?.seq ?? 0
+    );
+  }
+
+  /** How many agent-to-agent mentions descending from a root row actually woke at least one member. */
+  countWokenMentions(
+    conversationId: string,
+    rootMessageId: string,
+    sinceSeq = 0,
+  ): number {
     return this.#db
-      .query<{ n: number }, [string, string]>(
-        `SELECT COUNT(*) AS n FROM message
-          WHERE conversation_id = ? AND root_message_id = ? AND kind = 'mention'`,
+      .query<{ n: number }, [string, string, number]>(
+        `SELECT COUNT(*) AS n FROM message m
+          WHERE m.conversation_id = ? AND m.root_message_id = ? AND m.kind = 'mention'
+            AND m.seq > ?
+            AND EXISTS (
+              SELECT 1 FROM message r
+               WHERE r.conversation_id = m.conversation_id AND r.reply_to_id = m.id
+            )`,
       )
-      .get(conversationId, rootMessageId)!.n;
+      .get(conversationId, rootMessageId, sinceSeq)!.n;
   }
 
   /**

@@ -1555,7 +1555,7 @@ export function captainSessionTools(
     const setSetting = defineTool({
       name: "set_captain_setting",
       description:
-        "Change a typed supervisor setting: enabled, patrol/inbox/stuck minutes, retry limit or loop rounds. Credentials cannot be read or set here.",
+        "Change a typed supervisor setting: enabled, patrol/inbox/stuck minutes, retry limit, loop rounds, or maxAutoWakeLimit (10..100). Credentials cannot be read or set here.",
       parameters: Type.Object({
         key: Type.Union([
           Type.Literal("supervisorEnabled"),
@@ -1564,6 +1564,7 @@ export function captainSessionTools(
           Type.Literal("stuckMinutes"),
           Type.Literal("retryLimit"),
           Type.Literal("loopRounds"),
+          Type.Literal("maxAutoWakeLimit"),
         ]),
         value: Type.Union([
           Type.Boolean(),
@@ -1597,6 +1598,7 @@ export function captainSessionTools(
           Type.Literal("stuckMinutes"),
           Type.Literal("retryLimit"),
           Type.Literal("loopRounds"),
+          Type.Literal("maxAutoWakeLimit"),
         ]),
         limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
       }),
@@ -1617,6 +1619,7 @@ export function captainSessionTools(
           Type.Literal("stuckMinutes"),
           Type.Literal("retryLimit"),
           Type.Literal("loopRounds"),
+          Type.Literal("maxAutoWakeLimit"),
         ]),
         version: Type.Integer({ minimum: 1 }),
       }),
@@ -2017,6 +2020,46 @@ export function captainSessionTools(
       },
     });
 
+    const decideBudgetCheckpoint = defineTool({
+      name: "decide_budget_checkpoint",
+      description: [
+        "Decide a paused automatic wake-budget checkpoint (`wake_budget_checkpoint`).",
+        "Rubric — effective progress vs spinning/bikeshedding:",
+        '- Choose "advance" ONLY when recent turns show concrete, verifiable forward progress: new commits or PRs, test/CI state changes, newly published artifacts, concrete root-cause findings, or task state progression. Advancing linearly increases the scope limit by +base (clamped to the configured hard cap, default 10) and immediately resumes the paused wake.',
+        '- Choose "stop" immediately when agents are spinning, repeating acknowledgements ("收到"/"好的"), arguing in circles, bikeshedding, ping-ponging, or retrying identical failing actions without new signal. Stopping halts automatic wakes until the user writes again and posts your concise one-line `reason` to the group/task timeline.',
+      ].join("\n"),
+      parameters: Type.Object({
+        id: Type.String({
+          description:
+            "The checkpoint id from the wake_budget_checkpoint observation.",
+        }),
+        decision: Type.Union([Type.Literal("advance"), Type.Literal("stop")], {
+          description:
+            '"advance" only for concrete verifiable progress; "stop" for spinning, loops, redundant acknowledgements, or repeated identical failures.',
+        }),
+        reason: Type.String({
+          minLength: 1,
+          description:
+            "Concise one-line justification (posted to the group/task timeline when stopping).",
+        }),
+      }),
+      execute(args) {
+        try {
+          const result = deps.service.decideBudgetCheckpoint(args);
+          return text(
+            result.decision === "advance"
+              ? `Advanced checkpoint ${result.checkpoint.id}: new limit ${result.newLimit}/${result.checkpoint.hardCap}, resumed ${result.resumedCount} wake(s).`
+              : `Stopped checkpoint ${result.checkpoint.id} at limit ${result.newLimit}: ${result.reason}`,
+            result,
+          );
+        } catch (error) {
+          return toolError(
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+      },
+    });
+
     return [
       listAgents,
       readAgent,
@@ -2056,6 +2099,7 @@ export function captainSessionTools(
       setSetting,
       settingHistory,
       rollbackSetting,
+      decideBudgetCheckpoint,
       requestDeleteAgent,
       recommendAcceptance,
       post,

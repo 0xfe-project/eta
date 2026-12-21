@@ -295,7 +295,7 @@ describe("the timeline", () => {
     expect(timeline.after(conv.id, 8).map((m) => m.seq)).toEqual([9, 10]);
   });
 
-  it("counts mentions under a root, in one conversation", () => {
+  it("counts woken mentions under a root, in one conversation, since a seq", () => {
     const { timeline, conv, conversations, project, ada } = conversation();
     const other = conversations.create({
       projectId: project.id,
@@ -303,16 +303,29 @@ describe("the timeline", () => {
       name: "o",
       agentIds: [],
     });
-    const mention = (conversationId: string, root: string) =>
-      timeline.append({
+    const mention = (conversationId: string, root: string, woken = true) => {
+      const m = timeline.append({
         conversationId,
         kind: "mention",
         author: "agent",
         agentId: ada.id,
         rootMessageId: root,
       });
+      if (woken) {
+        timeline.append({
+          conversationId,
+          kind: "message",
+          author: "agent",
+          agentId: ada.id,
+          rootMessageId: root,
+          replyToId: m.id,
+        });
+      }
+      return m;
+    };
+    const first = mention(conv.id, "r1");
     mention(conv.id, "r1");
-    mention(conv.id, "r1");
+    mention(conv.id, "r1", false);
     mention(conv.id, "r2");
     mention(other.id, "r1");
     timeline.append({
@@ -321,9 +334,10 @@ describe("the timeline", () => {
       author: "agent",
       rootMessageId: "r1",
     });
-    expect(timeline.countMentions(conv.id, "r1")).toBe(2);
-    expect(timeline.countMentions(conv.id, "r2")).toBe(1);
-    expect(timeline.countMentions(conv.id, "none")).toBe(0);
+    expect(timeline.countWokenMentions(conv.id, "r1")).toBe(2);
+    expect(timeline.countWokenMentions(conv.id, "r1", first.seq)).toBe(1);
+    expect(timeline.countWokenMentions(conv.id, "r2")).toBe(1);
+    expect(timeline.countWokenMentions(conv.id, "none")).toBe(0);
   });
 
   it("digests what a list shows: unread agent rows that ended, and the last thing said", () => {

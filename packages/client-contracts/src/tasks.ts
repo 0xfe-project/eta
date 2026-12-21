@@ -365,6 +365,13 @@ export interface TaskDraftTimeout {
 export const CROSS_GROUP_MODES = ["steward", "captain"] as const;
 export type CrossGroupMode = (typeof CROSS_GROUP_MODES)[number];
 
+/** Hard ceiling for Captain-adjudicated automatic wake-budget checkpoints (default 10, adjustable upward). */
+export const MAX_AUTO_WAKE_LIMIT = {
+  min: 10,
+  max: 100,
+  default: 10,
+} as const;
+
 /** The board's own settings, on `tasks`. */
 export interface TaskBoardSettings {
   /** Days a done or cancelled task stays quiet before the host archives it; null never does. */
@@ -377,8 +384,9 @@ export interface TaskBoardSettings {
   autoAnswerAsks: boolean;
   /** What happens to a draft nobody confirmed or discarded in time. Absent from a host that predates it. */
   draftTimeout?: TaskDraftTimeout | undefined;
-  /** How `coordinate_group` routes requests across groups: direct to target steward or via Captain. */
   crossGroupMode?: CrossGroupMode | undefined;
+  /** Hard ceiling for Captain-gated automatic wake-budget checkpoints (`MAX_AUTO_WAKE_LIMIT`). Absent on older hosts. */
+  maxAutoWakeLimit?: number | undefined;
 }
 
 /** The newest version of an artifact published for a task. */

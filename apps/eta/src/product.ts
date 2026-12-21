@@ -66,6 +66,7 @@ import {
   createHostRelocateProof,
   directPlatform,
   isValidHostRelocateNonce,
+  MAX_AUTO_WAKE_LIMIT,
   WELL_KNOWN_HOST_PATH,
 } from "@eta/client-contracts";
 import { kernelOn, thinkingLevelsFor } from "@eta/core";
@@ -78,6 +79,7 @@ import {
 import { acpPlugin } from "./acp/plugin";
 import { AcpService } from "./acp/service";
 import { deleteAgent } from "./agents/delete";
+import { missingModel } from "./agents/model";
 import { agentsPlugin } from "./agents/plugin";
 import { agentHome, AgentStore } from "./agents/store";
 import { approvalMiddleware } from "./approval-middleware";
@@ -91,6 +93,11 @@ import { ArtifactStore } from "./artifacts/store";
 import { artifactSessionTools } from "./artifacts/tools";
 import { DailyBackups } from "./backups";
 import { CaptainAudit } from "./captain/audit";
+import {
+  BudgetCheckpoint,
+  checkpointReviewData,
+  formatCheckpointReviewBody,
+} from "./captain/budget-checkpoint";
 import { CaptainMemory } from "./captain/memory";
 import { repairCaptainToolPin } from "./captain/pin";
 import { captainPlugin } from "./captain/plugin";
@@ -1605,6 +1612,54 @@ export function createProduct(options: {
   });
   const taskSettings = new SettingStore(db);
   const memoryGovernanceSettings = new SettingStore(db);
+  const budgetCheckpoint = new BudgetCheckpoint({
+    settings: taskSettings,
+    hardCap: () =>
+      boardSettings(taskSettings).maxAutoWakeLimit ??
+      MAX_AUTO_WAKE_LIMIT.default,
+    isCaptainAvailable: () => {
+      if (!captainOn) return false;
+      if (captainStore.settings().supervisorEnabled !== true) return false;
+      const agent = captainStore.captainAgent();
+      return agent !== undefined && missingModel(agent) === undefined;
+    },
+    requestAdjudication: (cp) => {
+      const conversationId =
+        cp.scope.conversationId != null &&
+        conversations.get(cp.scope.conversationId) !== undefined
+          ? cp.scope.conversationId
+          : null;
+      const taskId =
+        cp.scope.taskId != null && taskRows.get(cp.scope.taskId) !== undefined
+          ? cp.scope.taskId
+          : null;
+      captainStore.createReview({
+        kind: "wake_budget_checkpoint",
+        dedupeKey: `budget-checkpoint:${cp.id}`,
+        conversationId,
+        taskId,
+        body: formatCheckpointReviewBody(cp),
+        data: checkpointReviewData(cp),
+      });
+      void made.captain?.observeReviews().catch((error: unknown) => {
+        warn(
+          `[eta] Captain could not review wake checkpoint ${cp.id}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+    },
+    onSettled: (cp) => {
+      const review = captainStore.reviewByDedupe(`budget-checkpoint:${cp.id}`);
+      if (review !== undefined && review.status !== "completed") {
+        captainStore.finishReview(review.id, "completed");
+      }
+    },
+    warn,
+  });
+  board.setBudgetCheckpoint(
+    budgetCheckpoint,
+    () => made.captain?.identity()?.agentId,
+  );
+  engine.setBudgetCheckpoint(budgetCheckpoint);
   // External waits (#1285, #1079): the host checks them with the read-only adapters from the
   // machine a watch was made on, and dispatches ends by `ownerKind` (TaskRunner vs conversations).
   const watchProbe = (
@@ -1824,6 +1879,8 @@ export function createProduct(options: {
     warn,
     reactToResults: () => boardSettings(taskSettings).reactToResults,
     isCaptain: (agentId) => made.captain?.identity()?.agentId === agentId,
+    budgetCheckpoint,
+    captainAgentId: () => made.captain?.identity()?.agentId,
   });
   later.taskRunner = taskRunner;
   void taskUsage
@@ -1901,6 +1958,10 @@ export function createProduct(options: {
     },
     runtimes: options.runtimes,
     machineRuntimes,
+    budgetCheckpoint,
+    onSettingChanged: (key) => {
+      if (key === "maxAutoWakeLimit") wire?.pushNow("tasks");
+    },
   });
   made.captain = captain;
   made.engine = engine;
@@ -2294,9 +2355,16 @@ export function createProduct(options: {
       captain.identity()?.agentId === makerId ||
       captain.assignmentForInbox(interaction) !== undefined,
     enabled: () => boardSettings(taskSettings).autoAnswerAsks,
-    changed: () => wire?.pushNow("inbox"),
+    changed: (ids) => {
+      wire?.pushNow("inbox");
+      if (ids !== undefined) {
+        for (const id of ids) wire?.pushNow(`conversations.${id}`);
+      }
+    },
     warn,
     timeoutMs: options.tasks?.askTimeoutMs,
+    budgetCheckpoint,
+    captainAgentId: () => made.captain?.identity()?.agentId,
   });
   inbox.onOpened((interaction) => taskAsks.opened(interaction));
   // What waits on a person is offered, with buttons, to the channels that write into its conversation.

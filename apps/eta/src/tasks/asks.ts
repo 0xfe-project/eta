@@ -21,6 +21,7 @@
  */
 import type { InboxResponse, InteractionView } from "@eta/client-contracts";
 import type { AgentStore } from "../agents/store";
+import type { BudgetCheckpoint } from "../captain/budget-checkpoint";
 import type { Engine } from "../conversations/engine";
 import type { ConversationStore } from "../conversations/store";
 import type { Timeline } from "../conversations/timeline";
@@ -29,7 +30,16 @@ import type { TaskBoard } from "./board";
 import type { TaskRunner } from "./runner";
 import type { TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
-import { GROUP_WAKE_BUDGET, groupWakesSpent, linkedGroup } from "./group-wake";
+import {
+  buildConversationProgressLog,
+  buildTaskProgressLog,
+} from "../captain/budget-checkpoint";
+import {
+  GROUP_WAKE_BUDGET,
+  groupWakesSpent,
+  linkedGroup,
+  taskGroupWakeScope,
+} from "./group-wake";
 import { executorOf } from "./store";
 
 /** How long the maker has before the question goes to the user. */
@@ -37,7 +47,8 @@ const ASK_OWNER_TIMEOUT_MS = 10 * 60_000;
 
 export interface TaskAsksDeps {
   tasks: Pick<TaskStore, "get" | "activity">;
-  timeline: Pick<Timeline, "countTaskWakes">;
+  timeline: Pick<Timeline, "countTaskWakes" | "lastUserSeq"> &
+    Partial<Pick<Timeline, "window" | "system">>;
   runs: Pick<TaskRunStore, "bySession">;
   agents: Pick<AgentStore, "get">;
   board: Pick<TaskBoard, "comment">;
@@ -56,9 +67,13 @@ export interface TaskAsksDeps {
   /** Whether the user turned the maker's answering on; read at each question, so a change is at once. */
   enabled: () => boolean;
   /** The Inbox moved. */
-  changed: () => void;
+  changed: (conversationIds?: readonly string[]) => void;
   warn: (message: string) => void;
   timeoutMs?: number | undefined;
+  /** Shared Captain-gated linear wake-budget checkpoint service. */
+  budgetCheckpoint?: BudgetCheckpoint | undefined;
+  /** Returns Captain's agent id when posting Captain stop notices on a task timeline. */
+  captainAgentId?: (() => string | undefined) | undefined;
 }
 
 export class TaskAsks {
@@ -103,7 +118,7 @@ export class TaskAsks {
     // judge using the group's full conversation history. Fall back to an isolated
     // task consult run when there is no linked group or the maker left the group.
     const result = this.#wakeInGroup(route.task, route.makerId, interaction);
-    if (result === "woken") return;
+    if (result === "woken" || result === "paused") return;
     if (result === "exhausted") {
       this.#send(interaction, route.task, {
         kind: "system",
@@ -140,54 +155,157 @@ export class TaskAsks {
     task: TaskRecord,
     makerId: string,
     interaction: InteractionView,
-  ): "woken" | "unavailable" | "exhausted" {
+  ): "woken" | "paused" | "unavailable" | "exhausted" {
     const { conversations, engine } = this.#deps;
     if (conversations === undefined || engine === undefined)
       return "unavailable";
     const group = linkedGroup(task, conversations);
     if (group === undefined) return "unavailable";
-    if (groupWakesSpent(this.#deps, task.id, group.id) >= GROUP_WAKE_BUDGET)
-      return "exhausted";
     const inGroup = conversations
       .participants(group.id)
       .some((member) => member.agentId === makerId);
     if (!inGroup) return "unavailable";
     const executorId = executorOf(task);
     if (executorId === null) return "unavailable";
-    const makerName = this.#deps.agents.get(makerId)?.name;
-    const minutes = Math.max(1, Math.round(this.#timeoutMs / 60_000));
-    const text = [
-      `#${task.number} ${task.title} — question for the user (id ${interaction.id})`,
-      interaction.prompt,
-      ...(interaction.options.length === 0
-        ? []
-        : [
-            `Options${interaction.multi ? " (more than one may be chosen)" : ""}:\n${interaction.options.map((option) => `- ${option}`).join("\n")}`,
-          ]),
-      `If not answered or escalated within ${minutes} min, this goes to the user's Inbox.`,
-      ...(makerName === undefined ? [] : [`@${makerName}`]),
-    ].join("\n\n");
-    try {
-      const { woke } = engine.postFrom({
-        conversationId: group.id,
-        agentId: executorId,
-        text,
-        mentions: [makerId],
-        wake: [makerId],
-        wokeData: { taskWake: task.id },
-        data: {
-          event: "task_ask",
-          taskId: task.id,
-          interactionId: interaction.id,
-        },
-      });
-      return woke.includes(makerId) ? "woken" : "unavailable";
-    } catch (error) {
-      this.#deps.warn(
-        `[eta] could not wake task maker in linked group ${group.id}; falling back to task consult: ${String(error)}`,
-      );
-      return "unavailable";
+
+    const postAsk = (): "woken" | "unavailable" => {
+      const makerName = this.#deps.agents.get(makerId)?.name;
+      const minutes = Math.max(1, Math.round(this.#timeoutMs / 60_000));
+      const text = [
+        `#${task.number} ${task.title} — question for the user (id ${interaction.id})`,
+        interaction.prompt,
+        ...(interaction.options.length === 0
+          ? []
+          : [
+              `Options${interaction.multi ? " (more than one may be chosen)" : ""}:\n${interaction.options.map((option) => `- ${option}`).join("\n")}`,
+            ]),
+        `If not answered or escalated within ${minutes} min, this goes to the user's Inbox.`,
+        ...(makerName === undefined ? [] : [`@${makerName}`]),
+      ].join("\n\n");
+      try {
+        const { woke } = engine.postFrom({
+          conversationId: group.id,
+          agentId: executorId,
+          text,
+          mentions: [makerId],
+          wake: [makerId],
+          wokeData: { taskWake: task.id },
+          data: {
+            event: "task_ask",
+            taskId: task.id,
+            interactionId: interaction.id,
+          },
+        });
+        return woke.includes(makerId) ? "woken" : "unavailable";
+      } catch (error) {
+        this.#deps.warn(
+          `[eta] could not wake task maker in linked group ${group.id}; falling back to task consult: ${String(error)}`,
+        );
+        return "unavailable";
+      }
+    };
+
+    const currentSpent = () => groupWakesSpent(this.#deps, task.id, group.id);
+    const budget = this.#deps.budgetCheckpoint;
+    if (budget === undefined) {
+      if (currentSpent() >= GROUP_WAKE_BUDGET) return "exhausted";
+      return postAsk();
     }
+
+    const scope = taskGroupWakeScope(this.#deps, task, group);
+    const escalate = (why: string) => {
+      if (!this.holds(interaction)) return;
+      this.#send(interaction, task, { kind: "system", why });
+    };
+    const outcome = budget.gate({
+      scope,
+      spent: currentSpent(),
+      progressLog: () => [
+        ...(this.#deps.timeline.window
+          ? buildConversationProgressLog(
+              this.#deps.timeline.window(group.id, 4).messages,
+              (id) => this.#deps.agents.get(id)?.name,
+              4,
+            )
+          : []),
+        ...buildTaskProgressLog(
+          this.#deps.tasks.activity(task.id),
+          (id) => this.#deps.agents.get(id)?.name,
+          4,
+        ),
+      ],
+      wake: {
+        currentSpent,
+        onResume: () => {
+          if (!this.holds(interaction)) return;
+          const res = postAsk();
+          if (res === "unavailable") {
+            if (makerId === executorId) {
+              escalate("could not wake the maker in the linked group");
+            } else {
+              this.#deps.runner.consult(
+                task.id,
+                makerId,
+                this.#brief(task, interaction),
+              );
+            }
+          }
+        },
+        stopNoticeKey: `task_group_wake:${task.id}:${group.id}`,
+        postStopNotice: (reason, limit) => {
+          if (this.#deps.timeline.system) {
+            const notice = this.#deps.timeline.system(
+              group.id,
+              `Captain stopped automatic group wake-ups for Task #${task.number} after ${limit} wakes: ${reason}`,
+              {
+                event: "captain_wake_stop",
+                scope: "task_group_wake",
+                taskId: task.id,
+                taskNumber: task.number,
+                budget: limit,
+                reason,
+              },
+            );
+            this.#deps.changed([notice.conversationId]);
+          }
+          const captainId = this.#deps.captainAgentId?.();
+          this.#deps.board.comment(
+            task.id,
+            `Captain stopped automatic group wake-ups after ${limit} wakes: ${reason}`,
+            captainId === undefined
+              ? { kind: "system", agentId: null }
+              : { kind: "agent", agentId: captainId },
+            { deliver: false },
+          );
+        },
+        onCaptainStop: (reason) => {
+          escalate(`Captain stopped automatic group wake-ups: ${reason}`);
+        },
+        onHardStop: () => {
+          escalate("the task has used its automatic group wake budget");
+        },
+        onSuperseded: () => {
+          if (!this.holds(interaction)) return;
+          const retried = this.#wakeInGroup(task, makerId, interaction);
+          if (retried === "exhausted") {
+            escalate("the task has used its automatic group wake budget");
+          } else if (retried === "unavailable") {
+            if (makerId === executorId) {
+              escalate("could not wake the maker in the linked group");
+            } else {
+              this.#deps.runner.consult(
+                task.id,
+                makerId,
+                this.#brief(task, interaction),
+              );
+            }
+          }
+        },
+      },
+    });
+    if (outcome.action === "allow") return postAsk();
+    if (outcome.action === "paused") return "paused";
+    return "exhausted";
   }
 
   /** The maker answers for the user; the answer and its basis go on the task's timeline. */

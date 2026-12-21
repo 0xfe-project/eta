@@ -611,6 +611,17 @@ export const settingsMessages = {
     "When on, an agent's question in a task goes first to the agent that made the task. It answers if it can, and sends the rest to you. Each answer it gives is written on the task's timeline.",
     "开启后，任务里 agent 的提问先由创建任务的负责人回答，答不了再转给你，自答会记在任务时间线。",
   ],
+  autoWakeBudgetSection: ["Automatic wake limit", "自动唤醒上限"],
+  maxAutoWakeLimit: ["Maximum automatic wake-ups", "最大自动唤醒次数"],
+  maxAutoWakeLimitHint: [
+    "Hard ceiling per thread or task before stopping until you write again (Captain reviews checkpoints in between). Whole number, {{min}} to {{max}}.",
+    "在等你再次发言前，单个会话或任务的自动唤醒硬上限（期间由 Captain 审核检查点）。整数，{{min}} 到 {{max}}。",
+  ],
+  maxAutoWakeLimitInvalid: [
+    "Enter a whole number of wake-ups from {{min}} to {{max}}.",
+    "请输入 {{min}} 到 {{max}} 之间的整数次数。",
+  ],
+  maxAutoWakeLimitUnit: ["wakes", "次"],
   pluginsHint: [
     "Tick the plugins this agent may use.",
     "勾选这个智能体可以使用的插件。",

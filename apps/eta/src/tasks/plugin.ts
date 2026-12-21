@@ -376,8 +376,10 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
             autoAnswerAsks: raw.autoAnswerAsks,
             draftTimeout: raw.draftTimeout,
             crossGroupMode: raw.crossGroupMode,
+            maxAutoWakeLimit: raw.maxAutoWakeLimit,
           });
           wire.pushNow("tasks");
+          wire.pushNow("captain");
           deps.settingsChanged?.();
           return { result: { settings: saved } };
         }),

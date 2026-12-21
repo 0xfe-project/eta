@@ -234,6 +234,7 @@ function Fixture() {
             autoAnswerAsks: false,
             archiveAfterDays: 7,
             draftTimeout: { enabled: true, minutes: 30, action: "discard" },
+            maxAutoWakeLimit: 10,
           },
         },
         revisions: {},
@@ -253,8 +254,29 @@ function Fixture() {
   host.address.set({ origin: "http://127.0.0.1:4242" });
   const sent = signal("");
   host.call = (async (target: string, action: string, args: unknown) => {
-    if (target === "tasks" && action === "setSettings")
+    if (target === "tasks" && action === "setSettings") {
       sent.set(`tasks.setSettings ${JSON.stringify(args)}`);
+      const patch = args as Record<string, unknown>;
+      host.state.update((state) => ({
+        ...state,
+        targets: {
+          ...state.targets,
+          tasks: {
+            ...state.targets.tasks!,
+            sections: {
+              ...state.targets.tasks!.sections,
+              settings: {
+                ...(state.targets.tasks!.sections.settings as Record<
+                  string,
+                  unknown
+                >),
+                ...patch,
+              },
+            },
+          },
+        },
+      }));
+    }
     if (target === "mcp" && action === "servers") {
       return { path: "~/.eta/mcp.json", servers: mcpFileServers };
     }
