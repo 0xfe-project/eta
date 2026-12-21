@@ -7,7 +7,11 @@ import type {
 import { effect, Image, signal, View, windowSize } from "nsh";
 import { Tooltip as BaseTooltip } from "nsh/base";
 import { uiText } from "../../i18n";
-import { editorChipMaxWidth } from "../../shared/editor-skin-types";
+import {
+  clampInlineChipMaxWidth,
+  editorChipMaxWidth,
+  LineRoom,
+} from "../../shared/editor-skin-types";
 import {
   mediaGridColumns,
   mediaGridImageHeight,
@@ -109,6 +113,7 @@ function NextPictureCardCaption(props: {
   return (
     <View
       style={{
+        minWidth: 0,
         paddingVertical: space[8],
         paddingHorizontal: space[12],
         gap: space[2],
@@ -495,9 +500,11 @@ export function NextPictureChip(props: {
   detail?: string;
   label?: string;
   onOpen: () => void;
+  onWidth?: (width: number) => void;
 }) {
   const c = colors();
   const type = textFaces();
+  const room = LineRoom();
   const el = () => nextElevation(c());
   effect(() => props.picture.load());
 
@@ -511,6 +518,11 @@ export function NextPictureChip(props: {
         compactPreviewDelay,
       )}
       accessibilityLabel={props.label ?? openLabel(props.picture)}
+      onLayout={
+        props.onWidth
+          ? ({ bounds }) => props.onWidth?.(bounds.size.width)
+          : undefined
+      }
       onPress={props.onOpen}
       focusVisibleStyle={focusRing(c(), "inset")}
       hoverStyle={{
@@ -520,7 +532,9 @@ export function NextPictureChip(props: {
       style={{
         ...row,
         gap: space[4],
-        maxWidth: editorChipMaxWidth,
+        maxWidth: clampInlineChipMaxWidth(room(), editorChipMaxWidth),
+        minWidth: 0,
+        overflow: "hidden",
         height: type("small").line + space[8],
         paddingLeft: props.picture.src() ? space[2] : space[8],
         paddingRight: space[8],
@@ -541,6 +555,7 @@ export function NextPictureChip(props: {
               height: type("small").line,
               borderRadius: radius.sm,
               objectFit: "cover",
+              flexShrink: 0,
             }}
           />
         )}

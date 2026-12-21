@@ -15,6 +15,7 @@ import { uiText } from "../../i18n";
 import { registerBackHandler } from "../../shared/back-handler";
 import {
   canHoverPointer,
+  clampInlineChipMaxWidth,
   editorChipMaxWidth,
   LineRoom,
 } from "../../shared/editor-skin-types";
@@ -85,10 +86,7 @@ function NextEditorChip(props: EditorChipProps) {
       style={{
         ...row,
         gap: space[4],
-        maxWidth:
-          room() > 0
-            ? Math.max(0, Math.min(editorChipMaxWidth, room() - space[16]))
-            : editorChipMaxWidth,
+        maxWidth: clampInlineChipMaxWidth(room()),
         overflow: "hidden",
         height: type("small").line + space[8],
         paddingLeft: props.thumbnail ? space[2] : space[8],
@@ -229,6 +227,7 @@ function NextEditorChip(props: EditorChipProps) {
 
 function NextMentionChip(props: EditorMentionChipProps) {
   const c = colors();
+  const room = LineRoom();
   const hovered = signal(false);
   const chip = () => (
     <View
@@ -238,6 +237,9 @@ function NextMentionChip(props: EditorMentionChipProps) {
       onMouseLeave={props.onPress ? undefined : () => hovered.set(false)}
       style={{
         ...row,
+        maxWidth: clampInlineChipMaxWidth(room()),
+        minWidth: 0,
+        overflow: "hidden",
         paddingHorizontal: space[4],
         paddingVertical: space[1],
         borderRadius: radius.sm,
@@ -250,6 +252,8 @@ function NextMentionChip(props: EditorMentionChipProps) {
         variant={props.variant === "small" ? "caption" : "small"}
         tone="blue"
         weight={weight.medium}
+        lines={1}
+        style={{ flexShrink: 1, minWidth: 0 }}
       >
         {`@${props.label}`}
       </NextText>

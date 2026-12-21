@@ -8,6 +8,10 @@ import { QueryClientContext, useQuery } from "tanstack-query-nsh";
 import { projectsApi } from "../../api/domains/projects";
 import { createTransport } from "../../api/transport";
 import { Host } from "../../services/host";
+import {
+  clampInlineChipMaxWidth,
+  LineRoom,
+} from "../../shared/editor-skin-types";
 import { colors, focusRing, nextElevation, row } from "../../shared/theme";
 import { border, radius, space, weight } from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
@@ -165,12 +169,17 @@ function PrMarkerGlyph(props: { marker: PrChipMarker; testID?: string }) {
           height: STATUS_DOT_SIZE,
           borderRadius: radius.pill,
           backgroundColor: c()[props.marker.tone],
+          flexShrink: 0,
         }}
       />
     );
   }
   return (
-    <View testID={props.testID} accessibilityLabel={props.marker.label}>
+    <View
+      testID={props.testID}
+      accessibilityLabel={props.marker.label}
+      style={{ flexShrink: 0 }}
+    >
       <KubaiIcon
         name={props.marker.glyph === "check" ? "check" : "close"}
         sm
@@ -188,6 +197,8 @@ export interface NextPrChipProps {
   fallbackLabel?: string;
   /** Optional preloaded metadata override (skips host query when provided). */
   metadata?: PullRequestMetadata | null;
+  /** Optional laid-out width observer used by `NextMarkdown` to preserve bubble width. */
+  onWidth?: (width: number) => void;
 }
 
 function PrChipView(props: {
@@ -197,8 +208,10 @@ function PrChipView(props: {
   fallbackLabel?: string;
   metadata: PullRequestMetadata | null | undefined;
   isLoading: boolean;
+  onWidth?: (width: number) => void;
 }) {
   const c = colors();
+  const room = LineRoom();
   const el = () => nextElevation(c());
   const open = signal(false);
 
@@ -272,6 +285,11 @@ function PrChipView(props: {
       testID={`next-pr-chip-${props.number || "link"}`}
       role="button"
       accessibilityLabel={a11yLabel()}
+      onLayout={
+        props.onWidth
+          ? ({ bounds }) => props.onWidth?.(bounds.size.width)
+          : undefined
+      }
       onPress={() => {
         clearTimers();
         open.set(false);
@@ -285,6 +303,9 @@ function PrChipView(props: {
         ...row,
         ...el().cardStyle,
         gap: space[4],
+        maxWidth: clampInlineChipMaxWidth(room()),
+        minWidth: 0,
+        overflow: "hidden",
         height: PR_CHIP_HEIGHT,
         paddingHorizontal: space[8],
         borderRadius: radius.sm,
@@ -298,6 +319,7 @@ function PrChipView(props: {
           tone="muted"
           weight={weight.medium}
           lines={1}
+          style={{ flexShrink: 1, minWidth: 0 }}
         >
           {shortRepo()}
         </NextText>
@@ -309,6 +331,9 @@ function PrChipView(props: {
         mono
         tabular
         lines={1}
+        style={
+          props.number > 0 ? { flexShrink: 0 } : { flexShrink: 1, minWidth: 0 }
+        }
       >
         {numberLabel()}
       </NextText>
@@ -514,6 +539,7 @@ function ConnectedNextPrChip(props: {
   repo: string;
   number: number;
   fallbackLabel?: string;
+  onWidth?: (width: number) => void;
 }) {
   const transport = createTransport(props.host);
   const query = useQuery(() =>
@@ -530,6 +556,7 @@ function ConnectedNextPrChip(props: {
       fallbackLabel={props.fallbackLabel}
       metadata={query.data()}
       isLoading={query.isLoading()}
+      onWidth={props.onWidth}
     />
   );
 }
@@ -551,6 +578,7 @@ export function NextPrChip(props: NextPrChipProps) {
         fallbackLabel={props.fallbackLabel}
         metadata={props.metadata}
         isLoading={false}
+        onWidth={props.onWidth}
       />
     );
   }
@@ -562,6 +590,7 @@ export function NextPrChip(props: NextPrChipProps) {
       repo={props.repo}
       number={props.number}
       fallbackLabel={props.fallbackLabel}
+      onWidth={props.onWidth}
     />
   );
 }
