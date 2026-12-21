@@ -1,6 +1,6 @@
 import type { ViewLayout } from "nsh/test";
 import { expect, open, test } from "nsh/test";
-import { palette } from "../src/shared/theme";
+import { nextElevation, palette } from "../src/shared/theme";
 
 const fixture = "./fixtures/next-task-timeline-artifacts.tsx";
 
@@ -86,6 +86,20 @@ for (const scheme of ["light", "dark"] as const) {
       await app.waitFor("id:next-task-artifact-deleted-ev-art-gone");
       expect(app.shows("id:next-task-artifact-art-gone")).toBe(false);
       expect(app.texts()).toContain("published artifact “Old draft”");
+
+      // User comment bubble switches cleanly between default "surface" (pane) and "card" (compact rail).
+      const pal = palette(scheme);
+      const el = nextElevation(pal);
+      const bubble = app.viewStyle(
+        "id:next-task-comment-bubble-ev-comment-user",
+      );
+      if (mode === "pane") {
+        expect(bubble?.backgroundColor).toBe(rgbaHex(el.recessed));
+        expect(bubble?.backgroundColor).not.toBe(rgbaHex(pal.canvas));
+      } else {
+        expect(bubble?.backgroundColor).toBe(rgbaHex(el.card));
+        expect(bubble?.backgroundColor).not.toBe(rgbaHex(el.recessed));
+      }
     });
   }
 

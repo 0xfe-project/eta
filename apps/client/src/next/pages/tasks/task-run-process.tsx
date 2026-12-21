@@ -229,7 +229,10 @@ export function NextTaskLiveRunStrip(props: {
 /**
  * Unified Next UI Background Processes list shared by `NextTaskDetailPane` and `DockedTaskDetail`.
  */
-export function NextTaskBackgroundList(props: { task: BoardTaskDetail }) {
+export function NextTaskBackgroundList(props: {
+  task: BoardTaskDetail;
+  variant?: "surface" | "card";
+}) {
   const host = useHost();
   const c = colors();
   const stoppingBg = signal<Record<string, boolean>>({});
@@ -299,7 +302,9 @@ export function NextTaskBackgroundList(props: { task: BoardTaskDetail }) {
           paddingVertical: space[8],
           paddingHorizontal: space[12],
           borderRadius: radius.lg,
-          ...nextElevation(c()).surfaceStyle,
+          ...(props.variant === "card"
+            ? nextElevation(c()).cardStyle
+            : nextElevation(c()).surfaceStyle),
         }}
       >
         <NextText variant="caption" tone="muted" weight={weight.medium} mono>

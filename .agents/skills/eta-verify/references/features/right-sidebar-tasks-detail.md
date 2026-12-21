@@ -31,3 +31,4 @@ bun run --cwd apps/client test test/next-ios-input-accessory.test.tsx
 - `DockedTaskDetail` intentionally omits a Mark Done button above the reply box; initial load must show a skeleton until `tasks.<id>` settles.
 - Scroll position restores per task ID; moving or rerunning tasks with active runs or worktrees prompts for confirmation first.
 - `NextTaskCommentBox` creates a unique per-instance `inputAccessoryViewID` on iOS/iPadOS (preventing collisions when pane and docked composers coexist) and renders zero accessory chrome on Android, desktop, and web.
+- `DockedTaskDetail` renders on the `recessed` right-sidebar surface and passes `bubbleVariant="card"` to `NextTaskTimeline` and `variant="card"` to `NextTaskBackgroundList` and `NextTaskQuestions` so those cards keep elevated `cardStyle` contrast in Light and Dark themes (while `NextTaskDetailPane` on `canvas` uses default `"surface"`).

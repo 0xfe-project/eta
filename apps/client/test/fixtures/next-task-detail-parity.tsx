@@ -7,11 +7,11 @@ import type {
   TaskStepView,
   TranscriptSection,
 } from "@eta/client-contracts";
-import { mount, signal, Text, View } from "nsh";
+import { colorScheme, mount, signal, Text, View } from "nsh";
 import { NextTasksTab } from "../../src/next/pages/chat/tasks-tab";
 import { NextTaskDetailPane } from "../../src/next/pages/tasks/task-detail-pane";
 import { createHost, Host } from "../../src/services/host";
-import { palette, Palette } from "../../src/shared/theme";
+import { nextElevation, palette, Palette } from "../../src/shared/theme";
 
 const now = Date.now();
 const minsAgo = (m: number) => now - m * 60_000;
@@ -341,9 +341,11 @@ function Fixture() {
     },
   }));
 
+  const c = () => palette(colorScheme() === "dark" ? "dark" : "light");
+
   return (
     <Host.Provider value={host}>
-      <Palette.Provider value={() => palette("light")}>
+      <Palette.Provider value={c}>
         <View style={{ width: 480, height: 1400 }}>
           <View style={{ flexDirection: "row", gap: 4 }}>
             <View
@@ -376,12 +378,20 @@ function Fixture() {
             <If
               when={mode() === "pane"}
               else={
-                <NextTasksTab
-                  tasks={tasks}
-                  dockedTaskId={selectedId()}
-                  onSelectTask={(id) => selectedId.set(id)}
-                  onCreateTask={() => {}}
-                />
+                <View
+                  testID="test-docked-rail"
+                  style={{
+                    flex: 1,
+                    backgroundColor: nextElevation(c()).recessed,
+                  }}
+                >
+                  <NextTasksTab
+                    tasks={tasks}
+                    dockedTaskId={selectedId()}
+                    onSelectTask={(id) => selectedId.set(id)}
+                    onCreateTask={() => {}}
+                  />
+                </View>
               }
             >
               <NextTaskDetailPane

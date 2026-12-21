@@ -963,6 +963,7 @@ function DockedTaskDetail(props: {
                   createdBy={item().createdBy}
                   fallbackSeed={resolveAgentAvatarSeed(host, execId())}
                   compact
+                  bubbleVariant="card"
                   onSelectTask={props.onSelectTask}
                   onPreviewArtifact={(art) => previewArtifact.set(art)}
                   onInspectRun={(run) => inspectingRun.set(run)}
@@ -970,11 +971,11 @@ function DockedTaskDetail(props: {
               </If>
 
               {/* Running Background Processes */}
-              <NextTaskBackgroundList task={item()} />
+              <NextTaskBackgroundList task={item()} variant="card" />
 
               {/* Inline Task Questions */}
               <If when={item().runs.length}>
-                <NextTaskQuestions runs={item().runs} />
+                <NextTaskQuestions runs={item().runs} variant="card" />
               </If>
             </NextScroll>
 
