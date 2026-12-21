@@ -479,11 +479,6 @@ export function NextInboxPage(props: {
         flex: isPhone() ? 1 : undefined,
         flexShrink: isPhone() ? undefined : 0,
         backgroundColor: isPhone() ? c().canvas : nextElevation(c()).recessed,
-        borderLeftWidth: isPhone() ? 0 : border.hair,
-        borderRightWidth: isPhone() ? 0 : border.hair,
-        borderColor: nextElevation(c()).isDark
-          ? nextElevation(c()).railBorder
-          : c().border,
         paddingHorizontal: listPadding,
         paddingBottom: listPadding,
         gap: space[8],

@@ -341,7 +341,6 @@ const messages = {
   nextEdit: ["Edit", "编辑"],
   nextArchive: ["Archive", "归档"],
   nextCancelWait: ["Cancel wait", "取消等待"],
-  nextGroupChatPrefix: ["Group", "群聊"],
   nextTaskPrefix: ["Task", "任务"],
   nextProposalAction: ["Action", "操作"],
   nextProposalTarget: ["Details", "详情"],

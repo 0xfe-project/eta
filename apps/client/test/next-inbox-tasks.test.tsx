@@ -53,10 +53,25 @@ test("NextInboxPage previews all 5 variants, supports full actions, and jumps to
   await app.press("id:next-inbox-submit-answer");
   await app.waitFor("id:next-inbox-review-controls");
 
-  // Variant 2: In Review task shows executor summary, PR #1398 chip, clickable artifact, and safe dock (no inline rework input)
+  // Variant 2: In Review task shows executor summary, PR #1398 chip, clickable artifact, right-aligned header actions (no duplicate PR button), and safe dock (no inline rework input)
   await app.waitFor("id:next-inbox-task-summary");
   await app.waitFor("id:next-inbox-pr-1398");
   await app.waitFor("id:next-inbox-artifact-art-1");
+  expect(app.shows("id:next-inbox-header-pr-btn")).toBe(false);
+  expect(app.shows("id:next-inbox-open-tasks-btn")).toBe(true);
+  expect(app.shows("id:next-inbox-open-btn")).toBe(true);
+  const barBox = app.layout("id:next-inbox-preview-bar")!;
+  const openBtnBox = app.layout("id:next-inbox-open-btn")!;
+  const previewBox = app.layout("id:next-inbox-preview")!;
+  const reviewDockBox = app.layout("id:next-inbox-triage-dock")!;
+  expect(openBtnBox.x).toBeGreaterThan(barBox.x + barBox.width / 2);
+  expect(
+    Math.abs(
+      reviewDockBox.y +
+        reviewDockBox.height -
+        (previewBox.y + previewBox.height),
+    ),
+  ).toBeLessThanOrEqual(1);
   expect(app.shows("id:next-inbox-mark-done")).toBe(true);
   expect(app.shows("id:next-inbox-review-open-task")).toBe(true);
   expect(app.shows("id:next-inbox-review-input")).toBe(false);
@@ -219,7 +234,7 @@ test("NextInboxPage shows Task #number breadcrumb and jumps directly to the task
   await app.waitFor("id:next-inbox-page");
   await app.waitFor("id:next-inbox-row-q:q-task");
   expect(app.texts()).toContain("Hydrogen · 任务 #811 · eta");
-  expect(app.texts()).toContain("群聊 eta › 任务 #811");
+  expect(app.texts()).not.toContain("群聊 eta › 任务 #811");
   // Header Open button jumps directly to Tasks, so the duplicate Tasks button is hidden.
   expect(app.shows("id:next-inbox-open-tasks-btn")).toBe(false);
 
