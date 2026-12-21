@@ -123,7 +123,12 @@ import { validateWatchUrl, watchLinkOf } from "../watches/link";
 import { dryRunEsmWatch, fitWatchExtract } from "../watches/realm";
 import { machineOfWatch } from "../watches/scheduler";
 import { WatchError } from "../watches/store";
-import { dryRunWatch } from "../watches/tree";
+import {
+  isTimerWatchInput,
+  TIMER_WAITING,
+  validateTimerWatch,
+} from "../watches/timer";
+import { dryRunWatch, WATCH_MAX_TIMEOUT_MS } from "../watches/tree";
 import {
   GROUP_WAKE_BUDGET,
   groupMembersNamed,
@@ -353,15 +358,21 @@ function wakeMessageOf(
   let initial = watch.currentState;
   try {
     initial =
-      watch.mode === "event" ? EVENT_WAITING : machineOfWatch(watch).initial;
+      watch.mode === "timer"
+        ? TIMER_WAITING
+        : watch.mode === "event"
+          ? EVENT_WAITING
+          : machineOfWatch(watch).initial;
   } catch {
     // A machine that no longer reads still has its row to tell from.
   }
   const why =
     end === "woken"
-      ? watch.mode === "event"
-        ? `what you waited for happened${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}`
-        : `it reached "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}, a state you said to wake on`
+      ? watch.mode === "timer"
+        ? `your timer reached ${clock(watch.nextCheckAt)}`
+        : watch.mode === "event"
+          ? `what you waited for happened${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}`
+          : `it reached "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}, a state you said to wake on`
       : end === "timed_out"
         ? `it ran out of time (${clock(watch.expiresAt)}) while still in "${watch.currentState}"`
         : end === "failed"
@@ -1399,7 +1410,30 @@ export class TaskRunner implements TaskRuns {
       | "headCommit"
     >;
     let warnings: string[];
-    if (isEventWatchInput(request.watch)) {
+    if (isTimerWatchInput(request.watch)) {
+      const at = now();
+      const checked = validateTimerWatch(request.watch, {
+        now: at,
+        maxTimeoutMs: WATCH_MAX_TIMEOUT_MS,
+        allowOnTimeout: true,
+      });
+      if (!checked.ok) return { kind: "event_invalid", errors: checked.errors };
+      const spec = checked.watch;
+      kept = {
+        mode: "timer",
+        handoff: spec.handoff,
+        spec,
+        initialState: TIMER_WAITING,
+        phaseLabel: `wake at ${clock(spec.wakeAt)}`,
+        lastResult: {
+          data: { kind: "timer", wakeAt: spec.wakeAt, delayMs: spec.delayMs },
+        },
+        nextCheckAt: spec.wakeAt,
+        expiresAt: spec.wakeAt,
+        createdAt: at,
+      };
+      warnings = [];
+    } else if (isEventWatchInput(request.watch)) {
       const events = watches.events;
       if (events === undefined)
         throw new Error("this host does not keep waits on eta's own events");

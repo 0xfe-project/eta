@@ -175,7 +175,7 @@ function conversationWatchTools(
       }),
       watch: Type.Record(Type.String(), Type.Unknown(), {
         description:
-          'The watch: { mode: "declarative", probe, initial, states, handoff?, timeoutMs?, maxProbeFailures? }, { mode: "esm", script, initial, states, vars?, handoff?, timeoutMs?, maxProbeFailures? }, or { mode: "event", condition, handoff?, timeoutMs? }',
+          'The watch: { mode: "timer", kind: "timer", delaySeconds?, wakeAt?, handoff? }, { mode: "declarative", probe, initial, states, handoff?, timeoutMs?, maxProbeFailures? }, { mode: "esm", script, initial, states, vars?, handoff?, timeoutMs?, maxProbeFailures? }, or { mode: "event", condition, handoff?, timeoutMs? }',
       }),
       url: Type.Optional(
         Type.String({
@@ -348,6 +348,10 @@ function normalizeConversationWaitArgs(args: unknown): unknown {
   ) {
     const watch = { ...(top.watch as Record<string, unknown>) };
     let changed = false;
+    if (watch.kind === "timer" && watch.mode === undefined) {
+      watch.mode = "timer";
+      changed = true;
+    }
     if (watch.dedupeKey !== undefined) {
       if (top.dedupeKey === undefined) top.dedupeKey = watch.dedupeKey;
       delete watch.dedupeKey;
@@ -392,6 +396,7 @@ function conversationWaitExternalDescription(): string {
     '`"pr:1536"`) to replace your previous active watch for the same target. Use `list_watches` and ' +
     "`cancel_watch` to inspect or stop active watches (when a user says to stop watching).\n\n" +
     "Supported watch modes:\n" +
+    '- `timer`: `{ mode: "timer", kind: "timer", delaySeconds?, wakeAt?, handoff? }` (one-shot reminder; pass exactly one of positive `delaySeconds` or future `wakeAt` epoch-ms/ISO-8601).\n' +
     '- `declarative`: `{ mode: "declarative", probe: { adapter: "github_pr", repo, number } | { adapter: "http", url }, initial, states, handoff?, timeoutMs?, maxProbeFailures? }` (intervalMs >= 15000).\n' +
     '- `esm`: `{ mode: "esm", script, initial, states, vars?, handoff?, timeoutMs?, maxProbeFailures? }` (`eta:watch` provides `github.pr` and `http.get`).\n' +
     '- `event`: `{ mode: "event", condition: { kind: "task_status", task, status: "done"|"in_review"|"blocked"|"ended" } | { kind: "reply", from? }, handoff?, timeoutMs? }`.'
@@ -434,6 +439,7 @@ function conversationWaitResult(outcome: ConversationWatchOutcome): ToolResult {
         { watching: false, state: decision.state },
       );
     }
+    case "timer_invalid":
     case "event_invalid":
       return toolError(
         [
@@ -458,9 +464,11 @@ function conversationWaitResult(outcome: ConversationWatchOutcome): ToolResult {
     case "watching": {
       const { watch, replaced, warnings } = outcome;
       const where =
-        watch.mode === "event"
-          ? `${watch.phaseLabel ?? "waiting"}; wakes you when it happens, expires ${new Date(watch.expiresAt).toISOString()}`
-          : `state "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}; next check ${new Date(watch.nextCheckAt).toISOString()}, expires ${new Date(watch.expiresAt).toISOString()}`;
+        watch.mode === "timer"
+          ? `timer due at ${new Date(watch.nextCheckAt).toISOString()}`
+          : watch.mode === "event"
+            ? `${watch.phaseLabel ?? "waiting"}; wakes you when it happens, expires ${new Date(watch.expiresAt).toISOString()}`
+            : `state "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}; next check ${new Date(watch.nextCheckAt).toISOString()}, expires ${new Date(watch.expiresAt).toISOString()}`;
       return text(
         [
           `Watching "${watch.summary}" in the background (id: ${watch.id}${watch.dedupeKey ? `, dedupeKey: ${watch.dedupeKey}` : ""}): ${where}.`,

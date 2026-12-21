@@ -162,6 +162,7 @@ export const RPC_METHOD_KINDS = {
   conversations: {
     create: "mutation",
     recall: "mutation",
+    cancelWatch: "mutation",
     update: "mutation",
     invite: "mutation",
     remove: "mutation",

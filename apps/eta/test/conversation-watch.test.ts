@@ -4,7 +4,7 @@
  * automatic GC (hard TTL + silent timeout/failure, cascade cancel without DELETE, atomic
  * `dedupeKey` replacement + caps, and 1-line active-watch briefing hint).
  */
-import type { MessageView } from "@eta/client-contracts";
+import type { ConversationWatchView, MessageView } from "@eta/client-contracts";
 import type { Server } from "node:http";
 import type { Request } from "./support/models";
 import type { World } from "./support/world";
@@ -1036,5 +1036,346 @@ describe("conversation & captain non-blocking watches", () => {
     expect(adaWakes[0]).toContain("Summarize task completion.");
     expect(bobPrompts).toHaveLength(0);
     expect(watchesForOwner(w, group.id, ada.id)[0]!.status).toBe("woken");
+  });
+
+  it("supports mode='timer' via delaySeconds and wakeAt (epoch ms & ISO), wakes cleanly as woken, and enforces TTL caps", async () => {
+    const toolResults: string[] = [];
+    const wakePrompts: string[] = [];
+    const { models } = scriptedModels((request) => {
+      if (request.lastRole === "toolResult") {
+        toolResults.push(request.last);
+        return say("Timer tool finished.");
+      }
+      if (request.last.includes("Your non-blocking external wait")) {
+        wakePrompts.push(request.last);
+        return say("Timer wake handled!");
+      }
+      const text = triggerText(request);
+      if (text === "timer-delay") {
+        return call("wait_external", {
+          summary: "Check staging in 20m",
+          watch: {
+            mode: "timer",
+            delaySeconds: 1200,
+            handoff: "HANDOFF: check staging logs.",
+          },
+        });
+      }
+      if (text === "timer-kind-only") {
+        return call("wait_external", {
+          summary: "Check canary at ISO",
+          watch: {
+            kind: "timer",
+            wakeAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+            handoff: "Check canary.",
+          },
+        });
+      }
+      if (text === "timer-group-too-long") {
+        return call("wait_external", {
+          summary: "Too long for group",
+          watch: {
+            mode: "timer",
+            delaySeconds: GROUP_WATCH_MAX_TIMEOUT_MS / 1000 + 60,
+          },
+        });
+      }
+      if (text === "timer-both") {
+        return call("wait_external", {
+          summary: "Both fields",
+          watch: {
+            mode: "timer",
+            delaySeconds: 60,
+            wakeAt: Date.now() + 60_000,
+          },
+        });
+      }
+      if (text === "timer-past") {
+        return call("wait_external", {
+          summary: "In the past",
+          watch: {
+            mode: "timer",
+            wakeAt: Date.now() - 10_000,
+          },
+        });
+      }
+      if (text === "timer-captain-48h") {
+        return call("wait_external", {
+          summary: "Captain 48h reminder",
+          watch: {
+            mode: "timer",
+            delaySeconds: 48 * 3600,
+          },
+        });
+      }
+      if (text === "timer-captain-too-long") {
+        return call("wait_external", {
+          summary: "Captain 80h reminder",
+          watch: {
+            mode: "timer",
+            delaySeconds: CAPTAIN_WATCH_MAX_TIMEOUT_MS / 1000 + 60,
+          },
+        });
+      }
+      return say("ok");
+    });
+
+    const w = await world({ models, captain: true, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id], "timers", ada.id);
+    await w.watch(group.id);
+
+    // Idle group starts with watches: []
+    expect(
+      w.client.section<ConversationWatchView[]>(
+        `conversations.${group.id}`,
+        "watches",
+      ),
+    ).toEqual([]);
+
+    // Reject >24h in group, both delaySeconds+wakeAt, and past wakeAt
+    await settledReplies(
+      w,
+      await w.send(group.id, "timer-group-too-long"),
+      group.id,
+    );
+    expect(toolResults.at(-1)).toContain("exceeds maximum of 24 hours");
+    await settledReplies(w, await w.send(group.id, "timer-both"), group.id);
+    expect(toolResults.at(-1)).toContain(
+      "exactly one of delaySeconds or wakeAt",
+    );
+    await settledReplies(w, await w.send(group.id, "timer-past"), group.id);
+    expect(toolResults.at(-1)).toContain("must be in the future");
+    expect(watchesForOwner(w, group.id)).toHaveLength(0);
+
+    // Valid delaySeconds timer persists with nextCheckAt === expiresAt and pushes live wire state
+    await settledReplies(w, await w.send(group.id, "timer-delay"), group.id);
+    expect(toolResults.at(-1)).toContain("timer due at");
+    await until(
+      () =>
+        (
+          w.client.section<ConversationWatchView[]>(
+            `conversations.${group.id}`,
+            "watches",
+          ) ?? []
+        ).length === 1,
+    );
+    const liveTimer = w.client.section<ConversationWatchView[]>(
+      `conversations.${group.id}`,
+      "watches",
+    )![0]!;
+    expect(liveTimer.mode).toBe("timer");
+    expect(liveTimer.agentId).toBe(ada.id);
+    expect(liveTimer.summary).toBe("Check staging in 20m");
+    expect(liveTimer.lastCheckedAt).toBeNull();
+    expect(liveTimer.deadlineAt).toBe(liveTimer.nextCheckAt);
+
+    // Valid ISO wakeAt via kind: "timer" alone (mode normalized automatically)
+    await settledReplies(
+      w,
+      await w.send(group.id, "timer-kind-only"),
+      group.id,
+    );
+    await until(
+      () =>
+        (
+          w.client.section<ConversationWatchView[]>(
+            `conversations.${group.id}`,
+            "watches",
+          ) ?? []
+        ).length === 2,
+    );
+
+    // When due, scheduler wakes timer as "woken" (NOT silent "timed_out") even with notifyOnTimeout: false
+    await expireNow(w, liveTimer.id);
+    await until(() =>
+      allMessagesInDb(w, group.id).some(
+        (m) => m.author === "agent" && m.text.includes("Timer wake handled!"),
+      ),
+    );
+    const ended = w.host.product.watches.store.get(liveTimer.id)!;
+    expect(ended.status).toBe("woken");
+    expect(ended.currentState).toBe("fired");
+    expect(wakePrompts[0]).toContain("your timer reached");
+    expect(wakePrompts[0]).toContain("HANDOFF: check staging logs.");
+    await until(
+      () =>
+        (
+          w.client.section<ConversationWatchView[]>(
+            `conversations.${group.id}`,
+            "watches",
+          ) ?? []
+        ).length === 1,
+    );
+    await checkDueNow(w, group.id);
+    await until(
+      () =>
+        (
+          w.client.section<ConversationWatchView[]>(
+            `conversations.${group.id}`,
+            "watches",
+          ) ?? []
+        ).length === 0,
+    );
+
+    // Captain allows 48h (<=72h) and rejects >72h
+    const { conversationId: captainId } = (await w.client.call(
+      "captain",
+      "direct",
+      {},
+    )) as { conversationId: string };
+    await w.watch(captainId);
+    await settledReplies(
+      w,
+      await w.send(captainId, "timer-captain-48h"),
+      captainId,
+    );
+    expect(toolResults.at(-1)).toContain("timer due at");
+    expect(watchesForOwner(w, captainId)).toHaveLength(1);
+    await settledReplies(
+      w,
+      await w.send(captainId, "timer-captain-too-long"),
+      captainId,
+    );
+    expect(toolResults.at(-1)).toContain("exceeds maximum of 72 hours");
+  });
+
+  it("pushes live watches on watchStore.onChange (ignoring task watches) and supports conversations.cancelWatch RPC", async () => {
+    const wakes: string[] = [];
+    const { models } = scriptedModels((request) => {
+      if (request.lastRole === "toolResult") return say("Timer armed.");
+      if (request.last.includes("Your non-blocking external wait")) {
+        wakes.push(request.last);
+        return say("Woke unexpectedly.");
+      }
+      if (triggerText(request) === "arm") {
+        return call("wait_external", {
+          summary: "Check deploy later",
+          watch: { mode: "timer", delaySeconds: 3600 },
+        });
+      }
+      return say("ok");
+    });
+
+    const w = await world({ models, captain: false, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const bob = await w.agent("Bob");
+    const project = await w.project();
+    const g1 = await w.group(project.id, [ada.id, bob.id], "g1", ada.id);
+    const g2 = await w.group(project.id, [ada.id], "g2", ada.id);
+    await w.watch(g1.id);
+    await w.watch(g2.id);
+
+    // Bob creates a watch in g1
+    await settledReplies(
+      w,
+      await w.send(g1.id, "arm", { mentions: [bob.id] }),
+      g1.id,
+    );
+    await until(
+      () =>
+        (
+          w.client.section<ConversationWatchView[]>(
+            `conversations.${g1.id}`,
+            "watches",
+          ) ?? []
+        ).length === 1,
+    );
+    const g1Watch = w.client.section<ConversationWatchView[]>(
+      `conversations.${g1.id}`,
+      "watches",
+    )![0]!;
+
+    // g2 stays []
+    expect(
+      w.client.section<ConversationWatchView[]>(
+        `conversations.${g2.id}`,
+        "watches",
+      ),
+    ).toEqual([]);
+
+    // Task watch changes must NOT leak into conversation watches or push g1/g2
+    const task = w.host.product.board.create(
+      {
+        title: "Unrelated task",
+        description: "desc",
+        status: "in_progress",
+        conversationId: g1.id,
+        workspace: "local",
+      },
+      { kind: "agent", agentId: ada.id },
+    );
+    const g1FramesBefore = w.client.frames.filter(
+      (f) => f.type === "state" && f.target === `conversations.${g1.id}`,
+    ).length;
+    w.host.product.watches.store.create({
+      ownerKind: "task",
+      ownerId: task.id,
+      taskId: task.id,
+      mode: "timer",
+      summary: "Task timer",
+      spec: {
+        mode: "timer",
+        kind: "timer",
+        wakeAt: Date.now() + 60_000,
+        delayMs: 60_000,
+        handoff: "",
+      },
+      initialState: "waiting",
+      nextCheckAt: Date.now() + 60_000,
+      expiresAt: Date.now() + 60_000,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const g1FramesAfter = w.client.frames.filter(
+      (f) => f.type === "state" && f.target === `conversations.${g1.id}`,
+    ).length;
+    expect(g1FramesAfter).toBe(g1FramesBefore);
+
+    // Cross-conversation cancelWatch is rejected
+    await expect(
+      w.client.call("conversations", "cancelWatch", {
+        conversationId: g2.id,
+        watchId: g1Watch.id,
+      }),
+    ).rejects.toThrow(/no such watch/i);
+
+    // Valid user cancelWatch RPC cancels Bob's watch with last_error='cancelled_by_user'
+    const res = (await w.client.call("conversations", "cancelWatch", {
+      conversationId: g1.id,
+      watchId: g1Watch.id,
+    })) as { conversationId: string; watchId: string; cancelled: boolean };
+    expect(res).toEqual({
+      conversationId: g1.id,
+      watchId: g1Watch.id,
+      cancelled: true,
+    });
+
+    const row = w.host.product.watches.store.get(g1Watch.id)!;
+    expect(row.status).toBe("cancelled");
+    expect(row.lastError).toBe("cancelled_by_user");
+    expect(wakes).toHaveLength(0);
+
+    // Wire pushes empty watches[] back immediately
+    await until(
+      () =>
+        (
+          w.client.section<ConversationWatchView[]>(
+            `conversations.${g1.id}`,
+            "watches",
+          ) ?? []
+        ).length === 0,
+    );
+
+    // Idempotent repeat cancel returns cancelled: false
+    const repeat = (await w.client.call("conversations", "cancelWatch", {
+      conversationId: g1.id,
+      watchId: g1Watch.id,
+    })) as { conversationId: string; watchId: string; cancelled: boolean };
+    expect(repeat).toEqual({
+      conversationId: g1.id,
+      watchId: g1Watch.id,
+      cancelled: false,
+    });
   });
 });

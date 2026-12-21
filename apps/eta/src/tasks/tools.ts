@@ -1613,9 +1613,11 @@ function waitResult(outcome: ParkOutcome): ToolResult {
     case "parked": {
       const { watch, warnings } = outcome;
       const where =
-        watch.mode === "event"
-          ? `${watch.phaseLabel ?? "waiting"}; you are woken the moment it happens, at the latest at ${new Date(watch.expiresAt).toISOString()}.`
-          : `now in "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}; next check ${new Date(watch.nextCheckAt).toISOString()}, at the latest until ${new Date(watch.expiresAt).toISOString()}.`;
+        watch.mode === "timer"
+          ? `timer due at ${new Date(watch.nextCheckAt).toISOString()}.`
+          : watch.mode === "event"
+            ? `${watch.phaseLabel ?? "waiting"}; you are woken the moment it happens, at the latest at ${new Date(watch.expiresAt).toISOString()}.`
+            : `now in "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}; next check ${new Date(watch.nextCheckAt).toISOString()}, at the latest until ${new Date(watch.expiresAt).toISOString()}.`;
       return text(
         [
           `Waiting on "${watch.summary}": ${where}`,

@@ -14,6 +14,7 @@
  */
 import type { CallFrame } from "@eta/client-wire-proto";
 import type { PendingView } from "./background";
+import type { ConversationWatchView } from "./conversations";
 import type { ThinkingLevel } from "./data";
 import type { DaemonInstall } from "./link";
 import type { SearchArgs, SearchResult } from "./search";
@@ -337,6 +338,7 @@ export interface ConversationSections {
   info: ConversationInfo;
   members: MemberView[];
   timeline: TimelineSection;
+  watches: ConversationWatchView[];
 }
 
 /* ------------------------------------------------------------------ agents */
@@ -1210,6 +1212,7 @@ export type ProjectCall = {
 export const CONVERSATION_ACTIONS = [
   "create",
   "recall",
+  "cancelWatch",
   "update",
   "invite",
   "remove",
@@ -1244,6 +1247,8 @@ export interface ConversationArgs {
    * picked it up, and the words are in the conversation now.
    */
   recall: { conversationId: string; messageId: string };
+  /** Cancels an active external watch belonging to this conversation on behalf of the user. */
+  cancelWatch: { conversationId: string; watchId: string };
   update: {
     conversationId: string;
     name?: string;
@@ -1409,6 +1414,7 @@ export interface ConversationResults {
   setSteward: { conversation: ConversationSummary };
   send: SendResult;
   recall: { conversationId: string; recalled: boolean };
+  cancelWatch: { conversationId: string; watchId: string; cancelled: boolean };
   stop: { stopped: MessageView[] };
   read: { conversation: ConversationSummary };
   history: HistoryResult;

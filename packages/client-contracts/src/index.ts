@@ -13,6 +13,7 @@ export * from "./backups";
 export * from "./captain";
 export * from "./channels";
 export * from "./context-usage";
+export * from "./conversations";
 export type * from "./data";
 export * from "./diagnostics";
 export * from "./host-launcher";

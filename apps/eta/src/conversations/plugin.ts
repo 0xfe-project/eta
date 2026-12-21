@@ -14,6 +14,7 @@ import type { AgentStore } from "../agents/store";
 import type { MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { SearchService } from "../search/service";
+import type { ConversationWatchService } from "../watches/conversation";
 import type { AttachmentStore } from "./attachments";
 import type { Engine } from "./engine";
 import type { ConversationPolicies } from "./policy";
@@ -43,6 +44,7 @@ export interface ConversationsDeps {
   targets: ConversationTargets;
   /** The background work of members' sessions, shared with `targets`. */
   pending: MemberPending;
+  watches?: ConversationWatchService;
   search: SearchService;
   skillsForConversation?: (
     conversation: ConversationRecord,
@@ -315,6 +317,25 @@ export function conversationsPlugin(
             args.optionalString("messageId"),
           );
           return { result: { stopped } };
+        }),
+
+        wire.handle("conversations", "cancelWatch", (call) => {
+          const args = new Args(call);
+          const id = args.string("conversationId");
+          const watchId = args.string("watchId").trim();
+          if (watchId === "")
+            throw new Error("conversations.cancelWatch needs watchId");
+          existing(id);
+          if (deps.watches === undefined)
+            throw new Error("this host does not keep external watches");
+          const ended = deps.watches.cancel(id, watchId, "cancelled_by_user");
+          return {
+            result: {
+              conversationId: id,
+              watchId,
+              cancelled: ended !== undefined,
+            },
+          };
         }),
 
         wire.handle("conversations", "read", (call) => {

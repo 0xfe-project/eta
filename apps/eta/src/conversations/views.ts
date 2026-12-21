@@ -6,10 +6,12 @@ import type {
   ConversationInfo,
   ConversationKind,
   ConversationSummary,
+  ConversationWatchView,
   MemberView,
   PendingView,
 } from "@eta/client-contracts";
 import type { SessionsService } from "@eta/server";
+import type { WatchStore } from "../watches/store";
 import type { ConversationRecord, ConversationStore } from "./store";
 import type { Timeline } from "./timeline";
 
@@ -18,6 +20,8 @@ export interface ViewDeps {
   timeline: Timeline;
   /** What members' sessions run in the background; without it, members show none. */
   pending?: MemberPending;
+  /** Active conversation watches (`wait_external`); without it, conversations expose `[]`. */
+  watches?: Pick<WatchStore, "activeForOwner" | "onChange">;
 }
 
 /**
@@ -114,4 +118,38 @@ export function infoOf(
     createdAt: conversation.createdAt,
     updatedAt: conversation.updatedAt,
   };
+}
+
+/** Active non-blocking external watches owned by a conversation (`[]` when idle). */
+export function watchesOf(
+  deps: ViewDeps,
+  conversationId: string,
+): ConversationWatchView[] {
+  if (deps.watches === undefined) return [];
+  return deps.watches
+    .activeForOwner("conversation", conversationId)
+    .flatMap((watch) => {
+      if (watch.agentId === null) return [];
+      const lastCheckedAt =
+        watch.mode === "timer"
+          ? null
+          : watch.updatedAt > watch.createdAt
+            ? watch.updatedAt
+            : watch.lastResult !== null && watch.mode !== "event"
+              ? watch.createdAt
+              : null;
+      return [
+        {
+          id: watch.id,
+          agentId: watch.agentId,
+          mode: watch.mode,
+          summary: watch.summary,
+          phaseLabel: watch.phaseLabel,
+          createdAt: watch.createdAt,
+          deadlineAt: watch.expiresAt,
+          lastCheckedAt,
+          nextCheckAt: watch.nextCheckAt,
+        },
+      ];
+    });
 }

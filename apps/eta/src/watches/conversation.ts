@@ -25,6 +25,7 @@ import type { EventCheck, EventWatchReader } from "./event";
 import type { EsmWatchDryRun } from "./realm";
 import type { WatchEnding, WatchSchedulerProbe } from "./scheduler";
 import type { WatchRecord, WatchStore } from "./store";
+import type { TimerWatchIssue } from "./timer";
 import type { WatchDryRun } from "./tree";
 import { CAPTAIN_KIND } from "../captain/policy";
 import {
@@ -37,6 +38,7 @@ import { validateWatchUrl } from "./link";
 import { dryRunEsmWatch, fitWatchExtract } from "./realm";
 import { machineOfWatch } from "./scheduler";
 import { WatchError } from "./store";
+import { isTimerWatchInput, TIMER_WAITING, validateTimerWatch } from "./timer";
 import { dryRunWatch } from "./tree";
 
 export const GROUP_WATCH_DEFAULT_TIMEOUT_MS = 2 * 60 * 60 * 1000;
@@ -55,6 +57,7 @@ type AnyWatchDryRun = WatchDryRun | EsmWatchDryRun;
 export type ConversationWatchOutcome =
   | { kind: "invalid"; dryRun: Extract<AnyWatchDryRun, { ok: false }> }
   | { kind: "ready"; dryRun: Extract<AnyWatchDryRun, { ok: true }> }
+  | { kind: "timer_invalid"; errors: TimerWatchIssue[] }
   | { kind: "event_invalid"; errors: { path: string; message: string }[] }
   | { kind: "event_ready"; check: Extract<EventCheck, { kind: "checked" }> }
   | { kind: "limit_exceeded"; limit: number }
@@ -126,15 +129,21 @@ function conversationWakeMessageOf(
   let initial = watch.currentState;
   try {
     initial =
-      watch.mode === "event" ? EVENT_WAITING : machineOfWatch(watch).initial;
+      watch.mode === "timer"
+        ? TIMER_WAITING
+        : watch.mode === "event"
+          ? EVENT_WAITING
+          : machineOfWatch(watch).initial;
   } catch {
     // Keep row state when spec cannot be re-parsed.
   }
   const why =
     end === "woken"
-      ? watch.mode === "event"
-        ? `what you waited for happened${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}`
-        : `it reached "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}, a state you said to wake on`
+      ? watch.mode === "timer"
+        ? `your timer reached ${clock(watch.nextCheckAt)}`
+        : watch.mode === "event"
+          ? `what you waited for happened${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}`
+          : `it reached "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}, a state you said to wake on`
       : `it ran out of time (${clock(watch.expiresAt)}) while still in "${watch.currentState}"`;
   return [
     `Your non-blocking external wait "${watch.summary}" (watch ${watch.id}) is over: ${why}.`,
@@ -232,7 +241,29 @@ export class ConversationWatchService {
     >;
     let warnings: string[];
 
-    if (isEventWatchInput(input.watch)) {
+    if (isTimerWatchInput(input.watch)) {
+      const at = now();
+      const checked = validateTimerWatch(input.watch, {
+        now: at,
+        maxTimeoutMs: limits.maxTimeoutMs,
+      });
+      if (!checked.ok) return { kind: "timer_invalid", errors: checked.errors };
+      const spec = checked.watch;
+      kept = {
+        mode: "timer",
+        handoff: spec.handoff,
+        spec,
+        initialState: TIMER_WAITING,
+        phaseLabel: `wake at ${clock(spec.wakeAt)}`,
+        lastResult: {
+          data: { kind: "timer", wakeAt: spec.wakeAt, delayMs: spec.delayMs },
+        },
+        nextCheckAt: spec.wakeAt,
+        expiresAt: spec.wakeAt,
+        createdAt: at,
+      };
+      warnings = [];
+    } else if (isEventWatchInput(input.watch)) {
       const events = this.#deps.events;
       if (events === undefined)
         throw new Error("this host does not keep waits on eta's own events");
@@ -418,6 +449,12 @@ export class ConversationWatchService {
     });
   }
 
+  /** Cancel one active watch in a conversation on behalf of the user (any member agent's watch). */
+  cancel(
+    conversationId: string,
+    watchId: string,
+    reason: string,
+  ): WatchRecord | undefined;
   /** Cancel one watch (by id or dedupeKey) or all active watches owned by `(conversationId, agentId)`. */
   cancel(
     conversationId: string,
@@ -428,7 +465,40 @@ export class ConversationWatchService {
       all?: boolean | undefined;
       reason?: string | undefined;
     },
-  ): { cancelled: WatchRecord[]; error?: string } {
+  ): { cancelled: WatchRecord[]; error?: string };
+  cancel(
+    conversationId: string,
+    agentIdOrWatchId: string,
+    inputOrReason:
+      | string
+      | {
+          watchId?: string | undefined;
+          dedupeKey?: string | undefined;
+          all?: boolean | undefined;
+          reason?: string | undefined;
+        },
+  ): WatchRecord | undefined | { cancelled: WatchRecord[]; error?: string } {
+    if (typeof inputOrReason === "string") {
+      const watchId = agentIdOrWatchId.trim();
+      if (watchId === "") throw new Error("cancelWatch needs watchId");
+      const exact = this.#deps.store.get(watchId);
+      if (
+        exact === undefined ||
+        exact.ownerKind !== "conversation" ||
+        exact.ownerId !== conversationId
+      ) {
+        throw new Error(
+          `no such watch in conversation ${conversationId}: ${watchId}`,
+        );
+      }
+      if (exact.status !== "active") return undefined;
+      const reason = inputOrReason.trim() || "cancelled_by_user";
+      const ended = this.#deps.store.cancel(exact.id, reason);
+      if (ended !== undefined) this.#deps.poke();
+      return ended;
+    }
+    const agentId = agentIdOrWatchId;
+    const input = inputOrReason;
     const reason = input.reason?.trim() || "Cancelled by agent.";
     if (input.all === true) {
       const cancelled = this.#deps.store.cancelAllForOwner(
