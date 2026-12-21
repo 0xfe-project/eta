@@ -23,6 +23,8 @@ async function openNewAgent(app: Awaited<ReturnType<typeof openDesktop>>) {
   await app.waitFor("label:New");
   await app.press("label:New");
   await app.waitFor("text:1/3");
+  expect(app.shows("label:From a template")).toBe(false);
+  expect(app.texts()).not.toContain("From a template");
 }
 
 test("desktop: browsing Plugins Market from New Agent preserves draft and returns to step 3", async () => {
@@ -132,6 +134,8 @@ test("phone: back button from Plugins Market returns to New Agent step 3 with dr
   await app.waitFor("label:New");
   await app.press("label:New");
   await app.waitFor("text:1/3");
+  expect(app.shows("label:From a template")).toBe(false);
+  expect(app.texts()).not.toContain("From a template");
 
   await app.type("label:Name", "Mobile Agent");
   await app.press("label:Next");

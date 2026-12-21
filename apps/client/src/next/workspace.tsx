@@ -346,11 +346,6 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     if (id) selectConversation(id);
   }
 
-  function openTemplates() {
-    templateDraft.set(undefined);
-    templateGallery.set("");
-  }
-
   function openPluginAgent(pluginName: string, agent: PluginBundledAgentView) {
     templateDraft.set(pluginBundledAgentDraft(pluginName, agent));
     templateGallery.set("");
@@ -976,7 +971,6 @@ export function NextWorkspace(props: NextWorkspaceProps) {
               onConnect={props.onConnect}
               onSwitchHost={props.onSwitchHost}
               onNavigatePlugins={() => navigate("plugins")}
-              onTemplates={openTemplates}
               onOpenMarketFromAgent={() =>
                 openPlugins({ scene: "market", returnToNewAgent: true })
               }

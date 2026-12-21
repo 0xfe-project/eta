@@ -6,7 +6,7 @@ Settings search, model services/CPA connectors, agents, external ACP agents, run
 
 - `settings-search`: live sidebar filtering (`next-settings-search-input`) across all 17 sections and individual rows.
 - `model-services`: `ModelServicesSection` + `NextAddSourceModal` (API-key providers, `providers.discover`, checks, Codex/Grok/Gemini CPA connectors, enable toggles).
-- `agents-crud`: `AgentsSection` (3-tab Basic/Prompt/Plugins modal, `eta` vs ACP runtime, machine pin, model/thinking, templates) and `ExternalAgentsSection`.
+- `agents-crud`: `AgentsSection` (3-tab Basic/Prompt/Plugins modal, `eta` vs ACP runtime, machine pin, model/thinking; standalone Template Gallery entry hidden) and `ExternalAgentsSection`.
 - `runtimes-plugins-channels`: `RuntimesSection`, `PluginsPage`/`PluginsSettingsSection`, and `ChannelsSection` (Telegram/Discord/Weixin/Feishu/KOOK/QQ/WeCom/Slack/DingTalk/Matrix/LINE/WhatsApp Business/Microsoft Teams).
 
 ## How to get to it (user POV)
