@@ -74,6 +74,8 @@ export interface StateSender {
    * "is anybody watching" needs a number.
    */
   watcherCount: (target: string) => number;
+  /** Clear every subscriber's baseline for a target that went away, so if it returns they get a full snapshot. */
+  reset: (target: string) => void;
   /** Forget a socket (it disconnected). */
   drop: (socketId: number) => void;
 }
@@ -182,6 +184,13 @@ export function createStateSender(options: StateSenderOptions): StateSender {
         });
       }
       return out.sort((left, right) => left.socketId - right.socketId);
+    },
+
+    reset(target): void {
+      for (const targets of subscriptions.values()) {
+        const held = targets.get(target);
+        if (held !== undefined) held.revisions = undefined;
+      }
     },
 
     drop(socketId): void {

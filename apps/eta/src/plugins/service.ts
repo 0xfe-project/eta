@@ -34,8 +34,12 @@ import type {
 } from "@eta/mcp";
 import type {
   DiscoveredSessionSkill,
+  PluginDeliveryTier,
+  PluginMachineScope,
+  RuntimeCapabilities,
   RuntimeExtras,
   SessionMeta,
+  SessionSkillSource,
 } from "@eta/server";
 import type { Database } from "bun:sqlite";
 import type { Buffer } from "node:buffer";
@@ -44,8 +48,9 @@ import type { MachineHub, MachineLink } from "../machines/hub";
 import type { MachineStore } from "../machines/store";
 import type { PluginEntry } from "./registry";
 import type { UserHeader } from "./store";
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import process from "node:process";
 import {
   agentLevel,
@@ -69,7 +74,12 @@ import {
 } from "@eta/daemon";
 import { formatSkillsForSystemPrompt } from "@eta/harness";
 import { createRefreshDedupingFetch, refreshStoredTokens } from "@eta/mcp";
-import { discoverSessionSkills, discoverSkillDirsOnly } from "@eta/server";
+import {
+  discoverSessionSkills,
+  discoverSkillDirsOnly,
+  ETA_HARNESS_CAPABILITIES,
+  resolvePluginDeliveryTier,
+} from "@eta/server";
 import { CredentialRows } from "../mcp/credentials";
 import { CURSOR_AUTH_HEADER, isCursorServer } from "./cursor-login";
 import {
@@ -95,6 +105,12 @@ export interface PluginsOptions {
   /** Say that what plugins are, or what agents make of them, moved. */
   changed: () => void;
   warn: (message: string) => void;
+  /** Known capabilities of an external runtime (`SessionRuntimes.capabilities`). */
+  runtimeCapabilities?:
+    | ((runtime: string) => RuntimeCapabilities | undefined)
+    | undefined;
+  /** Optional machine scope hook for plugin delivery tiering (Part 3/3). */
+  machineScopeFor?: ((meta: SessionMeta) => PluginMachineScope) | undefined;
   /** What refreshes a sign-in, shared with the connections that use it (`McpService.refreshFetch`). */
   fetchFn?: RefreshStoredTokensOptions["fetchFn"];
 }
@@ -143,6 +159,39 @@ function isValue(value: unknown): value is PluginValue {
   );
 }
 
+function canonicalPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+function isWithinDir(filePath: string, dir: string): boolean {
+  const resolvedFile = canonicalPath(filePath);
+  const resolvedDir = canonicalPath(dir);
+  return (
+    resolvedFile === resolvedDir ||
+    resolvedFile.startsWith(`${resolvedDir}${sep}`)
+  );
+}
+
+/** Remove `disable-model-invocation` from a `SKILL.md` YAML frontmatter block without touching the body. */
+export function stripDisableModelInvocation(markdown: string): string {
+  const normalized = markdown.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  if (!normalized.startsWith("---\n")) return markdown;
+  const endIndex = normalized.indexOf("\n---", 3);
+  if (endIndex === -1) return markdown;
+  const frontmatter = normalized
+    .slice(4, endIndex)
+    .split("\n")
+    .filter((line) => !/^disable-model-invocation\s*:/.test(line))
+    .join("\n");
+  const rest = normalized.slice(endIndex + 4);
+  return frontmatter.trim().length === 0
+    ? `---\n---${rest}`
+    : `---\n${frontmatter}\n---${rest}`;
+}
 /** Read from the environment each time, so a command installed since is found. */
 const has = (command: string): boolean =>
   Bun.which(command, { PATH: process.env.PATH ?? "" }) !== null;
@@ -166,6 +215,8 @@ export class Plugins {
   readonly #found = new Map<string, Set<string>>();
   /** The sends in flight, by `machine:hash`. */
   readonly #sending = new Map<string, Promise<void>>();
+  readonly #runtimeCapabilities: PluginsOptions["runtimeCapabilities"];
+  readonly #machineScopeFor: PluginsOptions["machineScopeFor"];
   #virtual: VirtualPlugins | undefined;
 
   constructor(options: PluginsOptions) {
@@ -188,6 +239,8 @@ export class Plugins {
     this.#warn = options.warn;
     this.#signIns = new CredentialRows(options.db, options.key);
     this.#refreshFetch = options.fetchFn ?? createRefreshDedupingFetch();
+    this.#runtimeCapabilities = options.runtimeCapabilities;
+    this.#machineScopeFor = options.machineScopeFor;
     // A machine that connects (or reconnects) is asked again what it has.
     options.hub.onReady(() => void this.recheck());
   }
@@ -536,6 +589,141 @@ export class Plugins {
     });
   }
 
+  /** Known plugin-delivery capabilities for a session's runtime. */
+  runtimeCapabilitiesFor(meta: SessionMeta): RuntimeCapabilities {
+    if (meta.runtime === undefined || meta.runtime === "eta")
+      return ETA_HARNESS_CAPABILITIES;
+    return (
+      this.#runtimeCapabilities?.(meta.runtime) ?? ETA_HARNESS_CAPABILITIES
+    );
+  }
+
+  /** Whether a session receives native Tier-1 plugin delivery or Host-side Tier-2 `eta_plugin`. */
+  deliveryTierFor(meta: SessionMeta): PluginDeliveryTier {
+    return resolvePluginDeliveryTier({
+      capabilities: this.runtimeCapabilitiesFor(meta),
+      machineScope: this.#machineScopeFor?.(meta) ?? "primary",
+    });
+  }
+
+  /** Resolve active plugin MCP server summaries without URLs, headers, env, or secrets. */
+  etaPluginServerSummariesFor(
+    agentId: string | undefined,
+  ): { name: string; plugin: string }[] {
+    if (agentId === undefined) return [];
+    this.#virtual?.refresh();
+    const { active, virtual } = this.#split(agentId);
+    const out: { name: string; plugin: string }[] = [];
+    const seen = new Set<string>();
+    const resolved =
+      active.length === 0
+        ? []
+        : resolvePluginServers(
+            active.map((entry) => ({
+              plugin: entry.plugin!,
+              config: this.#config(entry),
+            })),
+            this.#dataDir,
+            () => {},
+          );
+    for (const server of resolved) {
+      if (seen.has(server.name)) continue;
+      seen.add(server.name);
+      out.push({ name: server.name, plugin: server.plugin });
+    }
+    for (const server of this.#sessionServersOf(virtual)) {
+      if (seen.has(server.name)) continue;
+      seen.add(server.name);
+      out.push({ name: server.name, plugin: "composio" });
+    }
+    return out;
+  }
+
+  /**
+   * Resolve Eta plugin skills (`Eta Platform` + enabled installed plugins) using the single
+   * session catalog precedence (`project > user > installed plugin > builtin`).
+   */
+  async etaPluginSkillsFor(meta: SessionMeta): Promise<
+    {
+      name: string;
+      description: string;
+      filePath: string;
+      plugin: string;
+      source: SessionSkillSource;
+      builtin: boolean;
+      disableModelInvocation: boolean;
+      rawDisableModelInvocation: boolean;
+    }[]
+  > {
+    const entries =
+      meta.agentId === undefined
+        ? this.#builtinEntries()
+        : this.active(meta.agentId);
+    const declaredBySkill = new Map<string, string>();
+    for (const entry of entries) {
+      for (const skill of entry.plugin?.skills ?? []) {
+        if (!declaredBySkill.has(skill.name))
+          declaredBySkill.set(skill.name, entry.name);
+      }
+    }
+    const catalog = await this.discoverSkillsFor(meta);
+    return catalog
+      .filter(
+        (skill) =>
+          skill.source === "plugin" ||
+          skill.builtin === true ||
+          declaredBySkill.has(skill.name),
+      )
+      .map((skill) => {
+        const plugin =
+          declaredBySkill.get(skill.name) ??
+          entries.find((entry) =>
+            entry.plugin!.skills.some((candidate) =>
+              isWithinDir(skill.filePath, candidate.dir),
+            ),
+          )?.name ??
+          (skill.builtin === true ? ETA_PLATFORM_PLUGIN : "plugin");
+        return {
+          name: skill.name,
+          description: skill.description,
+          filePath: skill.filePath,
+          plugin,
+          source: skill.source,
+          builtin: skill.builtin === true,
+          disableModelInvocation: skill.disableModelInvocation === true,
+          rawDisableModelInvocation: skill.rawDisableModelInvocation === true,
+        };
+      });
+  }
+
+  /** Synchronous initial `eta_plugin` index snapshot from in-memory registry state. */
+  etaPluginSyncSnapshotFor(meta: SessionMeta): {
+    skills: { name: string; description: string; plugin: string }[];
+    servers: { name: string; plugin: string }[];
+  } {
+    const entries =
+      meta.agentId === undefined
+        ? this.#builtinEntries()
+        : this.active(meta.agentId);
+    const skills: { name: string; description: string; plugin: string }[] = [];
+    const seen = new Set<string>();
+    for (const entry of entries) {
+      for (const skill of entry.plugin?.skills ?? []) {
+        if (seen.has(skill.name)) continue;
+        seen.add(skill.name);
+        skills.push({
+          name: skill.name,
+          description: skill.description,
+          plugin: entry.name,
+        });
+      }
+    }
+    return {
+      skills,
+      servers: this.etaPluginServerSummariesFor(meta.agentId),
+    };
+  }
+
   /** Concise baseline rules and resolved skill manifest for `<platform>`. */
   async etaPlatformFor(
     meta: SessionMeta,
@@ -550,13 +738,15 @@ export class Plugins {
     );
     const agent =
       meta.agentId === undefined ? undefined : this.#agents.get(meta.agentId);
-    const remoteDaemon = this.#isRemoteDaemon(agent?.machineId);
+    const omitLocation =
+      this.#isRemoteDaemon(agent?.machineId) ||
+      this.deliveryTierFor(meta) === "tier2";
     const skills = entry.plugin.skills.map((declared) => {
       const resolved = byName.get(declared.name);
       return {
         name: declared.name,
         description: resolved?.description ?? declared.description,
-        ...(remoteDaemon
+        ...(omitLocation
           ? {}
           : {
               location: resolved?.filePath ?? join(declared.dir, "SKILL.md"),
@@ -575,41 +765,54 @@ export class Plugins {
   async runtimeExtrasFor(meta: SessionMeta): Promise<RuntimeExtras> {
     const { agentId } = meta;
     if (agentId === undefined) return {};
+    const capabilities = this.runtimeCapabilitiesFor(meta);
+    const tier = this.deliveryTierFor(meta);
     const { active } = this.#split(agentId);
     const external = meta.runtime !== undefined && meta.runtime !== "eta";
-    const baseExtras = await runtimeExtras(
-      await Promise.all(
-        active.map(async (entry) => ({
-          plugin: entry.plugin!,
-          hash: entry.hash!,
-          config: external
-            ? await this.#withSignIns(entry, this.#config(entry))
-            : this.#config(entry),
-        })),
-      ),
-      {
-        dataDir: this.#dataDir,
-        runtime: meta.runtime,
-        warn: this.#warn,
-        builtinSkillDirs: this.builtinSkillDirs(),
-      },
-    );
-    const nextExtras =
-      baseExtras.skills === undefined
-        ? baseExtras
-        : {
-            ...baseExtras,
-            skills: formatSkillsForSystemPrompt(
-              (await this.discoverSkillsFor(meta)).filter(
-                (skill) => skill.source === "plugin" || skill.builtin === true,
+    const baseExtras: RuntimeExtras = capabilities.nativeMcp
+      ? await runtimeExtras(
+          await Promise.all(
+            active.map(async (entry) => ({
+              plugin: entry.plugin!,
+              hash: entry.hash!,
+              config: external
+                ? await this.#withSignIns(entry, this.#config(entry))
+                : this.#config(entry),
+            })),
+          ),
+          {
+            dataDir: this.#dataDir,
+            runtime: meta.runtime,
+            warn: this.#warn,
+            builtinSkillDirs: this.builtinSkillDirs(),
+          },
+        )
+      : {};
+    const nextExtras: RuntimeExtras =
+      tier === "tier2" || !capabilities.nativeSkills
+        ? {
+            ...(baseExtras.mcpServers === undefined
+              ? {}
+              : { mcpServers: baseExtras.mcpServers }),
+          }
+        : baseExtras.skills === undefined
+          ? baseExtras
+          : {
+              ...baseExtras,
+              skills: formatSkillsForSystemPrompt(
+                (await this.discoverSkillsFor(meta)).filter(
+                  (skill) =>
+                    skill.source === "plugin" || skill.builtin === true,
+                ),
               ),
-            ),
-          };
-    return withSessionServers(
-      nextExtras,
-      this.toolkitServersFor(agentId),
-      this.#warn,
-    );
+            };
+    return capabilities.nativeMcp
+      ? withSessionServers(
+          nextExtras,
+          this.toolkitServersFor(agentId),
+          this.#warn,
+        )
+      : nextExtras;
   }
 
   /**
@@ -730,6 +933,30 @@ export class Plugins {
    * `McpHost` to put before the user's and the project's files. An agent on an external runtime has
    * none here; its runtime is given them (`runtimeExtrasFor`), its Composio toolkits among them.
    */
+  /**
+   * The MCP servers of an agent's active plugins and ready virtual Composio toolkits for
+   * Host-side MCP proxying (regardless of the agent's runtime). Installed plugin servers are
+   * placed after virtual toolkits so they win any name clash.
+   */
+  pluginMcpSourcesFor(agentId: string): McpConfigSource[] {
+    this.#virtual?.refresh();
+    const { active, virtual } = this.#split(agentId);
+    const own =
+      active.length === 0
+        ? []
+        : pluginMcpSources(
+            active.map((entry) => ({
+              plugin: entry.plugin!,
+              config: this.#config(entry),
+            })),
+            this.#dataDir,
+            this.#warn,
+          );
+    const toolkits =
+      virtual.length === 0 ? undefined : this.#virtual?.mcpSource(virtual);
+    return toolkits === undefined ? own : [toolkits, ...own];
+  }
+
   mcpSourcesFor(agentId: string): McpConfigSource[] {
     if (this.#agents.get(agentId)?.runtime !== "eta") return [];
     this.#virtual?.refresh();
@@ -820,6 +1047,28 @@ export class Plugins {
         const label = `${entry.name}.${field.name}`;
         if (field.secret && typeof value === "string" && !readable.has(label))
           redactions.push({ value, label: `[secret ${label}]` });
+      }
+    }
+    return redactions;
+  }
+
+  /**
+   * Redactions applied to `eta_plugin` fallback tool outputs (`list`, `list_tools`, `call_tool`),
+   * including stored OAuth credentials of remote plugin MCP servers proxied on the Host.
+   */
+  etaPluginRedactionsFor(agentId: string | undefined): Redaction[] {
+    const redactions = this.redactionsFor(agentId);
+    for (const entry of this.registry.entries()) {
+      if (entry.plugin === undefined) continue;
+      for (const def of entry.plugin.servers) {
+        if (def.config.type === "stdio") continue;
+        for (const value of this.#signIns.secretsOf(
+          mcpServerKey(def.config.url),
+        ))
+          redactions.push({
+            value,
+            label: `[secret ${entry.name}.${def.name} sign-in]`,
+          });
       }
     }
     return redactions;

@@ -8,9 +8,12 @@
  * - `FAKE_ACP_CAPS`: `resume` (default), `load`, or `none`: how a session can be picked up.
  * - `FAKE_ACP_AUTH=1`: `session/new` answers that a sign-in is needed.
  * - `FAKE_ACP_SYSTEM_PROMPT=1`: it takes a system prompt.
+ * - `FAKE_ACP_HTTP_MCP=0`: it accepts only stdio MCP servers (no `mcpCapabilities.http`).
  * - `FAKE_ACP_INIT_DELAY_MS`: how long `initialize` waits before it answers (none by default).
  */
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { Buffer } from "node:buffer";
+import { spawn } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
@@ -27,8 +30,14 @@ const dir = process.env.FAKE_ACP_DIR ?? process.cwd();
 const caps = process.env.FAKE_ACP_CAPS ?? "resume";
 
 interface Stored {
-  /** The `eta` MCP server the session was given, when it was. */
+  /** The `eta` MCP server the session was given, when it was over HTTP. */
   eta?: { url: string; headers: { name: string; value: string }[] };
+  /** The `eta` MCP server the session was given, when it was bridged over stdio. */
+  etaStdio?: {
+    command: string;
+    args: string[];
+    env: { name: string; value: string }[];
+  };
   prompts: string[];
   model: string;
   effort: string;
@@ -36,11 +45,184 @@ interface Stored {
   openedBy: string;
 }
 
+interface StdioMcpReply {
+  id?: number;
+  method?: string;
+  result?: unknown;
+  error?: { message: string };
+}
+
+interface StdioMcpClient {
+  request: (
+    method: string,
+    params?: Record<string, unknown>,
+  ) => Promise<StdioMcpReply>;
+  close: () => void;
+}
+
 const log = (entry: Record<string, unknown>): void =>
   appendFileSync(
     join(dir, "log.jsonl"),
     `${JSON.stringify({ pid: process.pid, ...entry })}\n`,
   );
+
+const stdioClients = new Map<string, StdioMcpClient>();
+
+function closeStdioClient(sessionId: string): void {
+  const client = stdioClients.get(sessionId);
+  if (client === undefined) return;
+  stdioClients.delete(sessionId);
+  client.close();
+}
+
+function closeAllStdioClients(): void {
+  for (const sessionId of [...stdioClients.keys()]) closeStdioClient(sessionId);
+}
+
+function captureEtaServer(
+  stored: Stored,
+  mcpServers: readonly acp.McpServer[] | undefined,
+): void {
+  if (mcpServers === undefined) return;
+  const eta = mcpServers.find((server) => server.name === "eta");
+  delete stored.eta;
+  delete stored.etaStdio;
+  if (eta === undefined) return;
+  if ("url" in eta) {
+    stored.eta = { url: eta.url, headers: eta.headers };
+  } else if ("command" in eta) {
+    stored.etaStdio = {
+      command: eta.command,
+      args: [...eta.args],
+      env: eta.env.map((entry) => ({ name: entry.name, value: entry.value })),
+    };
+  }
+}
+
+async function getStdioClient(
+  sessionId: string,
+  spec: NonNullable<Stored["etaStdio"]>,
+): Promise<StdioMcpClient> {
+  const existing = stdioClients.get(sessionId);
+  if (existing !== undefined) return existing;
+  const child: ChildProcessWithoutNullStreams = spawn(spec.command, spec.args, {
+    env: {
+      ...process.env,
+      ...Object.fromEntries(spec.env.map((entry) => [entry.name, entry.value])),
+    },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let nextId = 1;
+  let buffer = "";
+  const pending = new Map<
+    number,
+    {
+      resolve: (reply: StdioMcpReply) => void;
+      reject: (error: Error) => void;
+    }
+  >();
+  child.stdout.on("data", (chunk: Buffer) => {
+    buffer += chunk.toString("utf8");
+    for (let nl = buffer.indexOf("\n"); nl >= 0; nl = buffer.indexOf("\n")) {
+      const line = buffer.slice(0, nl).replace(/\r$/u, "");
+      buffer = buffer.slice(nl + 1);
+      if (line.trim() === "") continue;
+      let msg: StdioMcpReply;
+      try {
+        msg = JSON.parse(line) as StdioMcpReply;
+      } catch {
+        continue;
+      }
+      if (typeof msg.id === "number") {
+        const waiter = pending.get(msg.id);
+        if (waiter !== undefined) {
+          pending.delete(msg.id);
+          waiter.resolve(msg);
+        }
+      } else if (typeof msg.method === "string") {
+        log({
+          method: "eta/notification",
+          sessionId,
+          notification: msg.method,
+        });
+      }
+    }
+  });
+  const send = (payload: Record<string, unknown>): void => {
+    child.stdin.write(`${JSON.stringify(payload)}\n`);
+  };
+  const request = (
+    method: string,
+    params?: Record<string, unknown>,
+  ): Promise<StdioMcpReply> => {
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      send({
+        jsonrpc: "2.0",
+        id,
+        method,
+        ...(params === undefined ? {} : { params }),
+      });
+    });
+  };
+  const client: StdioMcpClient = {
+    request,
+    close: () => {
+      try {
+        child.stdin.end();
+      } catch {
+        // Ignore already closed stdin.
+      }
+      child.kill();
+    },
+  };
+  child.once("exit", () => {
+    for (const waiter of pending.values())
+      waiter.reject(new Error("stdio mcp bridge exited"));
+    pending.clear();
+    if (stdioClients.get(sessionId) === client) stdioClients.delete(sessionId);
+  });
+  stdioClients.set(sessionId, client);
+  await request("initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "fake-agent", version: "0.0.1" },
+  });
+  send({ jsonrpc: "2.0", method: "notifications/initialized" });
+  return client;
+}
+
+async function etaRequest(
+  sessionId: string,
+  stored: Stored,
+  method: string,
+  params?: Record<string, unknown>,
+): Promise<StdioMcpReply | undefined> {
+  if (stored.eta !== undefined) {
+    const response = await fetch(stored.eta.url, {
+      method: "POST",
+      headers: {
+        ...Object.fromEntries(stored.eta.headers.map((h) => [h.name, h.value])),
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method,
+        ...(params === undefined ? {} : { params }),
+      }),
+    });
+    return (await response.json()) as StdioMcpReply;
+  }
+  if (stored.etaStdio !== undefined) {
+    const client = await getStdioClient(sessionId, stored.etaStdio);
+    return await client.request(method, params);
+  }
+  return undefined;
+}
+
 const fileOf = (sessionId: string): string => join(dir, `${sessionId}.json`);
 const load = (sessionId: string): Stored => {
   if (!existsSync(fileOf(sessionId)))
@@ -94,7 +276,8 @@ const app = acp
       agentCapabilities: {
         loadSession: caps === "load",
         promptCapabilities: { image: true },
-        mcpCapabilities: { http: true },
+        mcpCapabilities:
+          process.env.FAKE_ACP_HTTP_MCP === "0" ? {} : { http: true },
         sessionCapabilities: {
           ...(caps === "resume" ? { resume: {} } : {}),
           close: {},
@@ -127,9 +310,7 @@ const app = acp
       systemPrompt: systemPromptOf(params.systemPrompt),
       openedBy: "new",
     };
-    const eta = params.mcpServers.find((server) => server.name === "eta");
-    if (eta !== undefined && "url" in eta)
-      stored.eta = { url: eta.url, headers: eta.headers };
+    captureEtaServer(stored, params.mcpServers);
     save(sessionId, stored);
     log({
       method: "session/new",
@@ -141,12 +322,16 @@ const app = acp
   })
   .onRequest(methods.agent.session.resume, ({ params }) => {
     const stored = load(params.sessionId);
+    captureEtaServer(stored, params.mcpServers);
+    closeStdioClient(params.sessionId);
     save(params.sessionId, { ...stored, openedBy: "resume" });
     log({ method: "session/resume", sessionId: params.sessionId });
     return { configOptions: configOptions(stored) };
   })
   .onRequest(methods.agent.session.load, async ({ params, client }) => {
     const stored = load(params.sessionId);
+    captureEtaServer(stored, params.mcpServers);
+    closeStdioClient(params.sessionId);
     save(params.sessionId, { ...stored, openedBy: "load" });
     log({ method: "session/load", sessionId: params.sessionId });
     // The replay a client that keeps its own transcript has to drop.
@@ -169,6 +354,7 @@ const app = acp
     return { configOptions: configOptions(stored) };
   })
   .onRequest(methods.agent.session.close, ({ params }) => {
+    closeStdioClient(params.sessionId);
     log({ method: "session/close", sessionId: params.sessionId });
     return {};
   })
@@ -218,27 +404,16 @@ const app = acp
           Buffer.from(encoded!, "base64url").toString("utf8"),
         ) as Record<string, unknown>;
         let answer = "no eta server";
-        if (stored.eta !== undefined) {
-          const response = await fetch(stored.eta.url, {
-            method: "POST",
-            headers: {
-              ...Object.fromEntries(
-                stored.eta.headers.map((h) => [h.name, h.value]),
-              ),
-              "content-type": "application/json",
-              accept: "application/json, text/event-stream",
-            },
-            body: JSON.stringify({
-              jsonrpc: "2.0",
-              id: 1,
-              method: "tools/call",
-              params: { name, arguments: args },
-            }),
-          });
-          const reply = (await response.json()) as {
-            result?: { content: { text?: string }[] };
-            error?: { message: string };
-          };
+        const reply = (await etaRequest(sessionId, stored, "tools/call", {
+          name,
+          arguments: args,
+        })) as
+          | {
+              result?: { content: { text?: string }[] };
+              error?: { message: string };
+            }
+          | undefined;
+        if (reply !== undefined) {
           answer =
             reply.result?.content.map((part) => part.text ?? "").join("") ??
             reply.error?.message ??
@@ -266,23 +441,10 @@ const app = acp
       });
       const silent = asked.includes("[silent]");
       if (!silent) await say("worked. ");
-      if (stored.eta !== undefined)
-        await fetch(stored.eta.url, {
-          method: "POST",
-          headers: {
-            ...Object.fromEntries(
-              stored.eta.headers.map((h) => [h.name, h.value]),
-            ),
-            "content-type": "application/json",
-            accept: "application/json, text/event-stream",
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-            params: { name: "finish_task", arguments: { summary: "worked" } },
-          }),
-        });
+      await etaRequest(sessionId, stored, "tools/call", {
+        name: "finish_task",
+        arguments: { summary: "worked" },
+      });
       if (!silent) await say("finished.");
       return usage === "none"
         ? { stopReason: "end_turn" }
@@ -388,27 +550,18 @@ const app = acp
     if (asked.includes("listing")) {
       // What the host's MCP server lists now, as an agent lists it again on `list_changed`.
       let names = "no eta server";
-      if (stored.eta !== undefined) {
-        const response = await fetch(stored.eta.url, {
-          method: "POST",
-          headers: {
-            ...Object.fromEntries(
-              stored.eta.headers.map((h) => [h.name, h.value]),
-            ),
-            "content-type": "application/json",
-            accept: "application/json, text/event-stream",
-          },
-          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-        });
-        const reply = (await response.json()) as {
-          result: {
-            tools: {
-              name: string;
-              description?: string;
-              inputSchema: { properties?: object };
-            }[];
-          };
-        };
+      const reply = (await etaRequest(sessionId, stored, "tools/list")) as
+        | {
+            result: {
+              tools: {
+                name: string;
+                description?: string;
+                inputSchema: { properties?: object };
+              }[];
+            };
+          }
+        | undefined;
+      if (reply !== undefined) {
         names = reply.result.tools
           .map((tool) =>
             [
@@ -461,27 +614,16 @@ const app = acp
       });
       let answer = "no eta server";
       let failed = true;
-      if (stored.eta !== undefined) {
-        const response = await fetch(stored.eta.url, {
-          method: "POST",
-          headers: {
-            ...Object.fromEntries(
-              stored.eta.headers.map((h) => [h.name, h.value]),
-            ),
-            "content-type": "application/json",
-            accept: "application/json, text/event-stream",
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-            params: { name: "note", arguments: { text: "from the agent" } },
-          }),
-        });
-        const reply = (await response.json()) as {
-          result?: { content: { text?: string }[]; isError?: boolean };
-          error?: { message: string };
-        };
+      const reply = (await etaRequest(sessionId, stored, "tools/call", {
+        name: "note",
+        arguments: { text: "from the agent" },
+      })) as
+        | {
+            result?: { content: { text?: string }[]; isError?: boolean };
+            error?: { message: string };
+          }
+        | undefined;
+      if (reply !== undefined) {
         answer =
           reply.result?.content.map((part) => part.text ?? "").join("") ??
           reply.error?.message ??
@@ -617,4 +759,7 @@ const connection = app.connect(
     Readable.toWeb(process.stdin) as unknown as ReadableStream<Uint8Array>,
   ),
 );
-void connection.closed.then(() => process.exit(0));
+void connection.closed.then(() => {
+  closeAllStdioClients();
+  process.exit(0);
+});

@@ -15,6 +15,7 @@ import type { AcpRuntimes } from "@eta/runtime-acp";
 import type {
   AssembledServer,
   RemoteSessions,
+  RuntimeCapabilities,
   RuntimeExtras,
   SessionMeta,
   WebSearchSecretConfig,
@@ -166,7 +167,7 @@ import { Market, PROXY_KEY } from "./plugins/market";
 import { CatalogCache } from "./plugins/market-cache";
 import { pluginsPlugin } from "./plugins/plugin";
 import { Plugins } from "./plugins/service";
-import { pluginSessionTools } from "./plugins/tools";
+import { pluginSessionAttach, pluginSessionTools } from "./plugins/tools";
 import { projectsPlugin } from "./projects/plugin";
 import { createPrMetadataLookup } from "./projects/pr-metadata";
 import { ProjectStore } from "./projects/store";
@@ -509,6 +510,10 @@ export function createProduct(options: {
   web?: Omit<WebOptions, "warn"> | undefined;
   /** The external runtimes the primary machine has, with their models, for the agent editor. */
   runtimes?: ((fresh: boolean) => Promise<AgentRuntimeInfo[]>) | undefined;
+  /** Known plugin-delivery capabilities of an external runtime. */
+  runtimeCapabilities?:
+    | ((runtime: string) => RuntimeCapabilities | undefined)
+    | undefined;
   /** A runtime's sign-in and plan usage on the primary; undefined for one it does not have. */
   runtimeAccount?:
     | ((runtime: string) => Promise<AgentRuntimeAccount | undefined>)
@@ -1151,6 +1156,7 @@ export function createProduct(options: {
     },
     warn,
     fetchFn: mcp.refreshFetch,
+    runtimeCapabilities: options.runtimeCapabilities,
   });
   later.plugins = plugins;
   const storedSecrets = hostSecrets(
@@ -2356,12 +2362,14 @@ export function createProduct(options: {
     {
       sessionTools: pluginSessionTools({
         plugins,
+        mcp,
         transportOf: (meta) => {
           const machine = machineOfSession(meta.id);
           if (machine === undefined) throw new Error("no such machine");
           return transport(machine);
         },
       }),
+      sessionAttach: pluginSessionAttach(),
       toolMiddleware: ({ meta }) => [
         redactionMiddleware(() => plugins.redactionsFor(meta.agentId)),
       ],

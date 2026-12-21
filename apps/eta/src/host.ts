@@ -461,12 +461,19 @@ export async function startHost(options: HostOptions): Promise<Host> {
       warn(
         `[eta] the database has ${ahead.length} migration(s) this build (${VERSION}) does not carry, the last ${ahead.at(-1)}: another build wrote it`,
       );
+    const mcpBridge = COMPILED
+      ? {
+          command: process.execPath,
+          args: ["mcp-bridge"],
+        }
+      : undefined;
     const acp =
       options.acp === false
         ? undefined
         : (options.acp ??
           createAcpRuntimes({
             configPath: join(options.dataDir, "acp.json"),
+            ...(mcpBridge === undefined ? {} : { mcpBridge }),
             warn,
           }));
     const others =
@@ -475,14 +482,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
         : (options.runtimes ??
           createOarRuntimes({
             warn,
-            ...(COMPILED
-              ? {
-                  mcpBridge: {
-                    command: process.execPath,
-                    args: ["mcp-bridge"],
-                  },
-                }
-              : {}),
+            ...(mcpBridge === undefined ? {} : { mcpBridge }),
           }));
     // Each set answers for its own ids; the catalog is one after the other.
     const runtimes =
@@ -525,6 +525,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
         ? {}
         : {
             runtimes: async (fresh) => await runtimes.catalog.list(fresh),
+            runtimeCapabilities: (runtime) => runtimes.capabilities?.(runtime),
             runtimeAccount: async (runtime) =>
               await runtimes.catalog.account?.(runtime),
             runtimeUsage: async (runtime) =>

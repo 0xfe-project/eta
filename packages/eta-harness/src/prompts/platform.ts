@@ -201,24 +201,32 @@ function waitExternalLines(tools: readonly string[]): string[] {
   ];
 }
 
-function etaPlatformLines(etaPlatform?: EtaPlatformPromptInfo): string[] {
+function etaPlatformLines(
+  etaPlatform?: EtaPlatformPromptInfo,
+  tools?: readonly string[],
+): string[] {
   if (etaPlatform === undefined) return [];
   const baseline = (etaPlatform.baseline ?? [])
     .map((rule) => rule.trim())
     .filter((rule) => rule.length > 0);
   const skills = etaPlatform.skills ?? [];
   if (baseline.length === 0 && skills.length === 0) return [];
+  const viaEtaPlugin = tools?.includes("eta_plugin") === true;
   const lines: string[] = ["Eta Platform (built-in plugin `eta-platform`):"];
   for (const rule of baseline) {
     lines.push(rule.startsWith("- ") ? rule : `- ${rule}`);
   }
   if (skills.length > 0) {
     lines.push(
-      "- Package skills (read the full `SKILL.md` on demand when a task matches):",
+      viaEtaPlugin
+        ? "- Package skills (read the full `SKILL.md` on demand via `eta_plugin` `read_skill` when a task matches):"
+        : "- Package skills (read the full `SKILL.md` on demand when a task matches):",
     );
     for (const skill of skills) {
       const where =
-        skill.location !== undefined && skill.location.trim().length > 0
+        !viaEtaPlugin &&
+        skill.location !== undefined &&
+        skill.location.trim().length > 0
           ? ` (\`${skill.location}\`)`
           : "";
       lines.push(`  - \`${skill.name}\`${where}: ${skill.description}`);
@@ -307,7 +315,7 @@ export function renderPlatformBlock(info: PlatformPromptInfo): string {
   if (artifacts.length > 0) lines.push("", ...artifacts);
   const waitExternal = waitExternalLines(info.tools ?? []);
   if (waitExternal.length > 0) lines.push("", ...waitExternal);
-  const etaPlatform = etaPlatformLines(info.etaPlatform);
+  const etaPlatform = etaPlatformLines(info.etaPlatform, info.tools);
   if (etaPlatform.length > 0) lines.push("", ...etaPlatform);
   if (info.realm === true) lines.push("", ...realmLines(info.mcpServers ?? []));
   lines.push("</platform>");
@@ -352,7 +360,7 @@ export function renderRuntimePlatformBlock(
       : [];
   const artifacts = artifactLines(info.tools);
   const waitExternal = waitExternalLines(info.tools);
-  const etaPlatform = etaPlatformLines(info.etaPlatform);
+  const etaPlatform = etaPlatformLines(info.etaPlatform, info.tools);
   const memory =
     info.memoryPaused === true
       ? [

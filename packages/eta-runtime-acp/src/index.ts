@@ -6,6 +6,7 @@
  * names one, it opens a delegate that starts the agent as a stdio child and hands it the
  * session's runs. `catalog` is what a settings screen reads; `config` is the file.
  */
+import type { McpBridgeLauncher } from "@eta/runtime-kit";
 import type {
   SessionRuntime,
   SessionRuntimeInput,
@@ -27,6 +28,7 @@ export {
   checkAcpAgent,
   defaultAcpConfigPath,
 } from "./config";
+export { acpRuntimeCapabilities } from "./delegate";
 
 export interface AcpRuntimes extends SessionRuntimes {
   readonly catalog: AcpCatalog;
@@ -36,6 +38,8 @@ export interface AcpRuntimes extends SessionRuntimes {
 export interface AcpRuntimesOptions {
   /** The file that lists the agents; `~/.eta/acp.json` by default. */
   configPath?: string;
+  /** How a stdio-only ACP peer starts the stdio→HTTP host MCP bridge. */
+  mcpBridge?: McpBridgeLauncher;
   warn?: (message: string) => void;
   /** How long a catalog answer is good for. */
   ttlMs?: number;
@@ -56,6 +60,10 @@ export function createAcpRuntimes(
   return {
     catalog,
     config,
+    capabilities: (runtime) => {
+      const id = acpAgentId(runtime);
+      return id === undefined ? undefined : catalog.capabilities(id);
+    },
     open: (input: SessionRuntimeInput): SessionRuntime | undefined => {
       const id = acpAgentId(input.runtime);
       if (id === undefined) return undefined;
@@ -78,7 +86,11 @@ export function createAcpRuntimes(
         mcpServers: input.mcpServers,
         hostTools: input.hostTools,
         ask: input.ask,
+        mcpBridge: options.mcpBridge,
         learn: (choices) => catalog.learn(id, choices),
+        learnCapabilities: (capabilities) =>
+          catalog.learnCapabilities(id, capabilities),
+        onCapabilities: input.onCapabilities,
         warn,
       });
       return {

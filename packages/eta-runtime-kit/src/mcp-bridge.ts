@@ -495,6 +495,23 @@ function hasInitializeMethod(parsed: unknown): boolean {
   return items.some((item) => isRecord(item) && item.method === "initialize");
 }
 
+function hasListChangedCapability(parsed: unknown): boolean {
+  const items = Array.isArray(parsed) ? parsed : [parsed];
+  return items.some((item) => {
+    if (!isRecord(item) || !isRecord(item.result)) return false;
+    const { capabilities } = item.result;
+    if (!isRecord(capabilities)) return false;
+    return (
+      (isRecord(capabilities.tools) &&
+        capabilities.tools.listChanged === true) ||
+      (isRecord(capabilities.resources) &&
+        capabilities.resources.listChanged === true) ||
+      (isRecord(capabilities.prompts) &&
+        capabilities.prompts.listChanged === true)
+    );
+  });
+}
+
 function rpcErrorResponse(
   id: JsonRpcId | null,
   code: number,
@@ -787,7 +804,42 @@ async function runHttpBridge(
 
   let sessionId: string | undefined;
   let initializing: Promise<void> | undefined;
+  let sseController: AbortController | undefined;
+  let sseTask: Promise<void> | undefined;
   const pending = new Set<Promise<void>>();
+
+  const openNotificationStream = (
+    activeSessionId: string | undefined,
+  ): void => {
+    sseController?.abort();
+    const ac = new AbortController();
+    sseController = ac;
+    sseTask = (async () => {
+      try {
+        const res = await fetchImpl(targetUrl, {
+          method: "GET",
+          headers: {
+            accept: "text/event-stream",
+            ...extraHeaders,
+            ...(activeSessionId === undefined
+              ? {}
+              : { "mcp-session-id": activeSessionId }),
+          },
+          signal: ac.signal,
+        });
+        if (
+          !res.ok ||
+          !(res.headers.get("content-type") ?? "").includes("text/event-stream")
+        ) {
+          await res.body?.cancel().catch(() => undefined);
+          return;
+        }
+        await forwardSseResponse(res, writeLine);
+      } catch {
+        // Stream aborted or closed during shutdown.
+      }
+    })();
+  };
 
   const forwardLine = async (
     line: string,
@@ -848,9 +900,24 @@ async function runHttpBridge(
         return;
       }
 
+      let openStreamAfter = false;
+      const write = (outLine: string): void => {
+        if (isInit) {
+          try {
+            if (hasListChangedCapability(JSON.parse(outLine)))
+              openStreamAfter = true;
+          } catch {
+            // Non-JSON line; do not open notification stream.
+          }
+        }
+        writeLine(outLine);
+      };
+
       const contentType = response.headers.get("content-type") ?? "";
       if (contentType.includes("text/event-stream")) {
-        await forwardSseResponse(response, writeLine);
+        await forwardSseResponse(response, write);
+        if (openStreamAfter && !controller.signal.aborted)
+          openNotificationStream(sessionId);
         return;
       }
 
@@ -858,10 +925,12 @@ async function runHttpBridge(
       const trimmed = bodyText.trim();
       if (trimmed === "") return;
       try {
-        writeLine(JSON.stringify(JSON.parse(trimmed)));
+        write(JSON.stringify(JSON.parse(trimmed)));
       } catch {
-        writeLine(trimmed.replaceAll(/[\r\n]+/gu, " "));
+        write(trimmed.replaceAll(/[\r\n]+/gu, " "));
       }
+      if (openStreamAfter && !controller.signal.aborted)
+        openNotificationStream(sessionId);
     } catch (caught) {
       if (controller.signal.aborted) return;
       const message = caught instanceof Error ? caught.message : String(caught);
@@ -954,8 +1023,12 @@ async function runHttpBridge(
       input.resume?.();
     });
     await Promise.allSettled(pending);
+    sseController?.abort();
+    await sseTask?.catch(() => undefined);
     return 0;
   } finally {
+    sseController?.abort();
+    await sseTask?.catch(() => undefined);
     options.signal?.removeEventListener("abort", onAbort);
   }
 }

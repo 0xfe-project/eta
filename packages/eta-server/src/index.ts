@@ -137,7 +137,7 @@ export {
   type ProviderConfigStoreOptions,
 } from "./providers/store";
 export type { WebSearchSecretConfig } from "./providers/store";
-export { redactionMiddleware } from "./redact";
+export { redactionMiddleware, redactText } from "./redact";
 export {
   type OpContext,
   type OpHandler,
@@ -155,7 +155,10 @@ export {
 export type { RuntimeIdlePolicy } from "./runtime-idle";
 export type {
   ListedRuntimes,
+  PluginDeliveryTier,
+  PluginMachineScope,
   RuntimeAsk,
+  RuntimeCapabilities,
   RuntimeCompaction,
   RuntimeExtras,
   RuntimeListing,
@@ -164,7 +167,11 @@ export type {
   SessionRuntimeInput,
   SessionRuntimes,
 } from "./runtimes";
-export { composeRuntimes } from "./runtimes";
+export {
+  composeRuntimes,
+  ETA_HARNESS_CAPABILITIES,
+  resolvePluginDeliveryTier,
+} from "./runtimes";
 export {
   branchMessages,
   firstHit,

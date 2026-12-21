@@ -13,6 +13,7 @@ import type {
   AgentRuntimeInfo,
   AgentRuntimeModel,
 } from "@eta/client-contracts";
+import type { RuntimeCapabilities } from "@eta/server";
 import type { AcpConfigFile } from "./config";
 import type { AcpChoices } from "./models";
 import { accessSync, constants, mkdtempSync, rmSync, statSync } from "node:fs";
@@ -20,7 +21,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { env } from "node:process";
 import { acpRuntimeId } from "./config";
-import { isAuthError } from "./delegate";
+import { acpRuntimeCapabilities, isAuthError } from "./delegate";
 import { choicesOf, modelsOf } from "./models";
 import { AcpProcess, AcpStartError, messageOf, methods } from "./process";
 
@@ -35,6 +36,7 @@ interface Probe {
   agentName?: string;
   authMethods?: string[];
   models: AgentRuntimeModel[];
+  capabilities?: RuntimeCapabilities;
 }
 
 interface Entry {
@@ -84,6 +86,47 @@ export class AcpCatalog {
   /** The models last seen for an agent; none before anything was seen. */
   models(id: string): readonly AgentRuntimeModel[] {
     return this.#entries.get(id)?.probe.models ?? [];
+  }
+
+  /** Known capabilities for an agent, falling back to conservative Tier-2 defaults before probing. */
+  capabilities(id: string): RuntimeCapabilities {
+    let agent: AcpAgentConfig | undefined;
+    try {
+      agent = this.#config.get(id);
+    } catch {
+      return acpRuntimeCapabilities(undefined);
+    }
+    const entry = this.#entries.get(id);
+    if (
+      agent !== undefined &&
+      entry !== undefined &&
+      entry.key === JSON.stringify(agent) &&
+      entry.probe.capabilities !== undefined
+    ) {
+      return entry.probe.capabilities;
+    }
+    return acpRuntimeCapabilities(undefined);
+  }
+
+  /** Remember capabilities observed during an active session's `initialize` handshake. */
+  learnCapabilities(id: string, capabilities: RuntimeCapabilities): void {
+    const entry = this.#entries.get(id);
+    if (entry === undefined) {
+      let agent: AcpAgentConfig | undefined;
+      try {
+        agent = this.#config.get(id);
+      } catch {
+        return;
+      }
+      if (agent === undefined) return;
+      this.#entries.set(id, {
+        key: JSON.stringify(agent),
+        probe: { status: "available", models: [], capabilities },
+        at: 0,
+      });
+      return;
+    }
+    entry.probe = { ...entry.probe, capabilities };
   }
 
   /** A session of this agent opened and said what it can be set to. */
@@ -245,8 +288,10 @@ export class AcpCatalog {
         { timeoutMs: this.#timeoutMs, label: `acp.${agent.id}` },
       );
       const { init } = process;
+      const capabilities = acpRuntimeCapabilities(init.agentCapabilities);
       const authMethods = (init.authMethods ?? []).map((method) => method.name);
       const base = {
+        capabilities,
         ...(init.agentInfo == null
           ? {}
           : {

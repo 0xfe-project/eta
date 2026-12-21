@@ -67,6 +67,10 @@ import { forkWrites } from "./fork";
 import { parseModelId } from "./model-id";
 import { resolvePersona } from "./personas";
 import { runtimeIdlePolicyFromEnv } from "./runtime-idle";
+import {
+  ETA_HARNESS_CAPABILITIES,
+  resolvePluginDeliveryTier,
+} from "./runtimes";
 import { attachSessionCompaction } from "./session-compaction";
 import { attachSessionContext } from "./session-context";
 
@@ -807,13 +811,25 @@ export class SessionManager {
     runtimeId: string,
   ): Promise<ManagedSession> {
     const tools: { names: readonly string[] } = { names: [] };
+    let allHostToolNames: readonly string[] = [];
+    let activeCapabilities =
+      this.runtimes?.capabilities?.(runtimeId) ?? ETA_HARNESS_CAPABILITIES;
+    let activeTier = resolvePluginDeliveryTier({
+      capabilities: activeCapabilities,
+    });
+    const syncOfferedTools = (): void => {
+      tools.names =
+        activeTier === "tier2"
+          ? allHostToolNames
+          : allHostToolNames.filter((name) => name !== "eta_plugin");
+    };
     /** Starts a run for a turn the runtime began itself, once the session exists. */
     let wake: ((wanted: () => boolean) => void) | undefined;
     /** The session's ask channel, once the session exists. */
     let sessionAsk: AskRegistry | undefined;
     const agentPrompt = this.agentPromptFor?.(meta);
-    const platform = await this.platformFor?.(meta);
-    const extras = await this.runtimeExtrasFor?.(meta);
+    let platform = await this.platformFor?.(meta);
+    let extras = await this.runtimeExtrasFor?.(meta);
     const stored = (await this.store.open(meta.id))!;
     const memoryEnabled = this.memoryEnabledFor?.(meta) ?? true;
     const wiring = memoryEnabled ? this.memoryFor?.(meta) : undefined;
@@ -889,7 +905,9 @@ export class SessionManager {
               ? {}
               : { etaPlatform: platform.etaPlatform }),
           }),
-          ...(extras?.skills === undefined ? [] : [extras.skills]),
+          ...(activeTier === "tier1" && extras?.skills !== undefined
+            ? [extras.skills]
+            : []),
           ...(memoryController === undefined ||
           memoryController.frozenText.length === 0
             ? []
@@ -920,6 +938,22 @@ export class SessionManager {
       },
       hostTools: () => tools.names,
       ask: () => sessionAsk,
+      onCapabilities: async (next) => {
+        const nextTier = resolvePluginDeliveryTier({ capabilities: next });
+        const changed =
+          nextTier !== activeTier ||
+          next.nativeSkills !== activeCapabilities.nativeSkills ||
+          next.nativeMcp !== activeCapabilities.nativeMcp;
+        activeCapabilities = next;
+        activeTier = nextTier;
+        syncOfferedTools();
+        if (changed) {
+          [platform, extras] = await Promise.all([
+            this.platformFor?.(meta),
+            this.runtimeExtrasFor?.(meta),
+          ]);
+        }
+      },
       wake: (wanted) => wake?.(wanted),
       lost,
       lostTold: () => {
@@ -1085,7 +1119,8 @@ export class SessionManager {
       );
       await this.sessionAttach?.({ meta, session });
       session.pump.start();
-      tools.names = hostTools.map((tool) => tool.name);
+      allHostToolNames = hostTools.map((tool) => tool.name);
+      syncOfferedTools();
       wake = (wanted) => wakeRun(session, wanted);
       const background = runtime.background;
       const backgroundTasks = runtime.backgroundTasks;

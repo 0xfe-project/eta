@@ -35,6 +35,35 @@ export interface RuntimeAsk {
   ) => Promise<AskResponse>;
 }
 
+export interface RuntimeCapabilities {
+  /** Whether the runtime natively delivers per-session skills (`<skills>`, `--plugin-dir`, or an accepted per-session `systemPrompt` / `appendSystemPrompt`). */
+  readonly nativeSkills: boolean;
+  /** Whether the runtime natively attaches all session plugin MCP servers (`mcpServers` / `McpHost`, including HTTP servers). */
+  readonly nativeMcp: boolean;
+  /** Whether the runtime directly accepts HTTP MCP servers (`type: "http"`) without needing a stdio `mcp-bridge` wrapper. */
+  readonly supportsHttpMcp: boolean;
+}
+
+export type PluginDeliveryTier = "tier1" | "tier2";
+export type PluginMachineScope = "primary" | "remote";
+
+export const ETA_HARNESS_CAPABILITIES: RuntimeCapabilities = {
+  nativeSkills: true,
+  nativeMcp: true,
+  supportsHttpMcp: true,
+};
+
+export function resolvePluginDeliveryTier(options: {
+  capabilities: RuntimeCapabilities;
+  /** Hook ready for Part 3/3 remote Daemon routing. */
+  machineScope?: PluginMachineScope | undefined;
+}): PluginDeliveryTier {
+  if (options.machineScope === "remote") return "tier2";
+  return options.capabilities.nativeSkills && options.capabilities.nativeMcp
+    ? "tier1"
+    : "tier2";
+}
+
 export interface SessionRuntimeInput {
   /** The eta session whose runs this takes. */
   sessionId: string;
@@ -57,6 +86,10 @@ export interface SessionRuntimeInput {
    * (a task board, a way to reach other agents). Read when the runtime opens, after they exist.
    */
   hostTools: () => readonly string[];
+  /** Called when a runtime negotiates or refines peer capabilities at session open (e.g. ACP `initialize`). */
+  onCapabilities?:
+    | ((capabilities: RuntimeCapabilities) => void | Promise<void>)
+    | undefined;
   /** MCP servers the runtime starts for this session itself: what its agent's plugins bring. */
   mcpServers?: readonly SessionMcpServer[] | undefined;
   /** Arguments for the runtime's process; a runtime's own way of being told something. */
@@ -148,6 +181,8 @@ export interface RuntimeResidency {
 export interface SessionRuntimes {
   /** The runtime for one session; `undefined` when this host does not run that one. */
   open: (input: SessionRuntimeInput) => SessionRuntime | undefined;
+  /** Known capabilities of `runtime`, or `undefined` when this runtime set does not own `runtime`. */
+  capabilities?: (runtime: string) => RuntimeCapabilities | undefined;
 }
 
 /** Which runtimes a set has on this machine, and their models: what a settings screen reads. */
@@ -183,6 +218,13 @@ export function composeRuntimes(
       for (const part of parts) {
         const runtime = part.open(input);
         if (runtime !== undefined) return runtime;
+      }
+      return undefined;
+    },
+    capabilities: (runtime) => {
+      for (const part of parts) {
+        const capabilities = part.capabilities?.(runtime);
+        if (capabilities !== undefined) return capabilities;
       }
       return undefined;
     },

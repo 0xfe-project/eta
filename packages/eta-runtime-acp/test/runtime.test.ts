@@ -21,7 +21,7 @@ import { kernelOn } from "@eta/core";
 import { listenServed } from "@eta/runtime-kit/testing";
 import { MemorySessionStore, SessionManager } from "@eta/server";
 import { afterEach, describe, expect, it } from "vitest";
-import { createAcpRuntimes } from "../src/index";
+import { acpRuntimeCapabilities, createAcpRuntimes } from "../src/index";
 import { configFile, fakeAgent, until } from "./support";
 
 const textOf = (message: AgentMessage): string =>
@@ -431,6 +431,112 @@ describe("the host's tools", () => {
       seen.filter((method) => /^session\/(?:new|resume|load)$/.test(method)),
     ).toEqual(["session/new"]);
     stream.close();
+  });
+
+  it("bridges stdio-only ACP peers through mcp-bridge-cli.ts with zero HTTP drop warnings and forwards list_changed", async () => {
+    const state = { description: "pin v1" };
+    const pin = {
+      name: "pin",
+      get description() {
+        return state.description;
+      },
+      parameters: { type: "object", properties: {} },
+      execute: () => ({ content: [{ type: "text", text: "pinned" }] }),
+    } as unknown as KernelTool;
+    const { manager, agent, warnings } = setup(
+      { env: { FAKE_ACP_HTTP_MCP: "0" } },
+      { sessionTools: () => [note, pin] },
+    );
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+    await run(managed, "listing");
+    expect(warnings.join("\n")).not.toContain("takes no HTTP MCP servers");
+    const opened = agent
+      .log()
+      .find((entry) => entry.method === "session/new") as unknown as {
+      mcpServers: {
+        name: string;
+        command?: string;
+        args?: string[];
+        env?: { name: string; value: string }[];
+      }[];
+    };
+    const eta = opened.mcpServers.find((server) => server.name === "eta");
+    expect(eta?.command).toBeDefined();
+    expect(eta?.env?.map((entry) => entry.name).sort()).toEqual([
+      "ETA_HOST_MCP_TOKEN",
+      "ETA_HOST_MCP_URL",
+    ]);
+    expect(transcript(managed).at(-1)).toContain("pin pin v1 {}");
+
+    await run(managed, "put it on the board");
+    expect(
+      managed.session.journaling
+        .transcript()
+        .find((message) => message.role === "toolResult"),
+    ).toMatchObject({
+      isError: false,
+      content: [{ type: "text", text: "noted: from the agent" }],
+    });
+
+    // Wait briefly for the bridge's SSE notification stream to open, then mutate tool description.
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    state.description = "pin v2";
+    await run(managed, "listing");
+    expect(transcript(managed).at(-1)).toContain("pin pin v2 {}");
+    await until(
+      () =>
+        agent
+          .log()
+          .some(
+            (entry) =>
+              entry.method === "eta/notification" &&
+              entry.notification === "notifications/tools/list_changed",
+          ),
+      "stdio bridge list_changed notification",
+    );
+  });
+
+  it("derives runtime capabilities from ACP initialize negotiation", async () => {
+    expect(acpRuntimeCapabilities(undefined)).toEqual({
+      nativeSkills: false,
+      nativeMcp: false,
+      supportsHttpMcp: false,
+    });
+    expect(
+      acpRuntimeCapabilities({
+        mcpCapabilities: { http: true },
+        sessionCapabilities: { systemPrompt: {} },
+      }),
+    ).toEqual({
+      nativeSkills: true,
+      nativeMcp: true,
+      supportsHttpMcp: true,
+    });
+    const capable = fakeAgent("cap", {
+      env: { FAKE_ACP_SYSTEM_PROMPT: "1" },
+    });
+    const stdioOnly = fakeAgent("stdio", {
+      env: { FAKE_ACP_HTTP_MCP: "0" },
+    });
+    const runtimes = createAcpRuntimes({
+      configPath: configFile([capable.config, stdioOnly.config]),
+    });
+    expect(runtimes.capabilities?.("acp.cap")).toEqual({
+      nativeSkills: false,
+      nativeMcp: false,
+      supportsHttpMcp: false,
+    });
+    await runtimes.catalog.list();
+    expect(runtimes.capabilities?.("acp.cap")).toEqual({
+      nativeSkills: true,
+      nativeMcp: true,
+      supportsHttpMcp: true,
+    });
+    expect(runtimes.capabilities?.("acp.stdio")).toEqual({
+      nativeSkills: false,
+      nativeMcp: false,
+      supportsHttpMcp: false,
+    });
   });
 });
 

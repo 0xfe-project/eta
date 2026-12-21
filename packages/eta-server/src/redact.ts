@@ -32,6 +32,17 @@ function scrub(value: unknown, redactions: readonly Redaction[]): unknown {
   return value;
 }
 
+/** Scrub known secret values (>= MIN_LENGTH, longest first) out of a string. */
+export function redactText(
+  text: string,
+  redactions: readonly Redaction[],
+): string {
+  const sorted = redactions
+    .filter(({ value }) => value.length >= MIN_LENGTH)
+    .sort((a, b) => b.value.length - a.value.length);
+  return sorted.length === 0 ? text : scrubText(text, sorted);
+}
+
 /** `read` is asked at each call, so a value saved while a session is open counts from then on. */
 export function redactionMiddleware(
   read: () => readonly Redaction[],
