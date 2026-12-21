@@ -26,18 +26,34 @@ const TIMEOUT_MS = 60_000;
 /** The branch of a task's worktree. */
 const branchOf = (number: number): string => `eta/task-${number}`;
 
-/** Whether a directory is inside a git work tree. A machine that cannot be asked says so. */
-async function isGitRepo(
+const noCommitsMessage = (path: string): string =>
+  `${path} has no commits yet, so a git worktree cannot be created; use local mode or make an initial commit first`;
+
+type GitRepoState = "none" | "empty" | "ready";
+
+/**
+ * Whether a directory is outside git (`"none"`), inside an unborn git repository with no commits
+ * yet (`"empty"`), or inside a repository with a `HEAD` commit (`"ready"`). A machine that cannot
+ * be asked says so.
+ */
+async function gitRepoState(
   transport: SshTransport,
   path: string,
-): Promise<boolean> {
-  const result = await transport.run(
-    `cd ${shellQuote(path)} 2>/dev/null && git rev-parse --is-inside-work-tree >/dev/null 2>&1`,
-    { timeoutMs: 15_000 },
-  );
+): Promise<GitRepoState> {
+  const script = [
+    `cd ${shellQuote(path)} 2>/dev/null || exit 1`,
+    `git rev-parse --is-inside-work-tree >/dev/null 2>&1`,
+    `rc=$?`,
+    `if [ "$rc" -eq 127 ]; then exit 127; fi`,
+    `if [ "$rc" -ne 0 ]; then exit 1; fi`,
+    `git rev-parse --verify HEAD >/dev/null 2>&1 || exit 2`,
+  ].join("\n");
+  const result = await transport.run(script, { timeoutMs: 15_000 });
   if (result.code === 127 || result.timedOut === true)
     throw new Error(result.stderr.trim() || "the machine did not answer");
-  return result.code === 0;
+  if (result.code === 0) return "ready";
+  if (result.code === 2) return "empty";
+  return "none";
 }
 
 /**
@@ -159,24 +175,37 @@ export async function prepareWorktree(
 ): Promise<Worktree> {
   const branch = branchOf(input.number);
   const base = input.base?.trim();
+  const hasBase = base !== undefined && base !== "";
+  const verifyCommit = hasBase
+    ? [
+        `    if ! git rev-parse --verify ${shellQuote(`${base}^{commit}`)} >/dev/null 2>&1; then`,
+        `      git rev-parse --verify HEAD >/dev/null 2>&1 || exit 6`,
+        `    fi`,
+      ]
+    : [`    git rev-parse --verify HEAD >/dev/null 2>&1 || exit 6`];
   const script = [
     `cd ${shellQuote(input.projectPath)} || { echo ${shellQuote(`no such directory: ${input.projectPath}`)} >&2; exit 2; }`,
     `git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo ${shellQuote(`${input.projectPath} is not a git repository, so its tasks can only run in local mode`)} >&2; exit 3; }`,
     `prefix=$(git rev-parse --show-prefix)`,
     `wt=${input.root}/worktrees/${shellQuote(input.projectId)}/task-${input.number}`,
     `if [ ! -d "$wt" ]; then`,
-    `  mkdir -p "$(dirname "$wt")" || exit 4`,
     `  if git show-ref --verify --quiet ${shellQuote(`refs/heads/${branch}`)}; then`,
+    `    mkdir -p "$(dirname "$wt")" || exit 4`,
     `    git worktree add "$wt" ${shellQuote(branch)} >&2 || exit 5`,
     `  else`,
+    ...verifyCommit,
+    `    mkdir -p "$(dirname "$wt")" || exit 4`,
     // The path comes before the base: after `-b <branch> <path> <base>`, with the path last,
     // git takes the path for a commit-ish ("invalid reference").
-    `    git worktree add -b ${shellQuote(branch)} "$wt"${base === undefined || base === "" ? "" : ` ${shellQuote(base)}`} >&2 || exit 5`,
+    `    git worktree add -b ${shellQuote(branch)} "$wt"${hasBase ? ` ${shellQuote(base)}` : ""} >&2 || exit 5`,
     `  fi`,
     `fi`,
     `printf '%s\\n%s' "$wt" "$prefix"`,
   ].join("\n");
   const result = await transport.run(script, { timeoutMs: TIMEOUT_MS });
+  if (result.code === 6) {
+    throw new Error(noCommitsMessage(input.projectPath));
+  }
   if (result.code !== 0) {
     throw new Error(
       result.stderr.trim() ||
@@ -201,10 +230,11 @@ export async function prepareWorktree(
 
 /**
  * The workspace of a task proposed in a conversation: what the agent asked for, or, when it did
- * not say, a worktree for a project that is a git repository and the directory itself for one
- * that is not. A worktree in a project with no repository is refused, so the agent hears it when
- * it proposes the task and not when the run fails. A machine that cannot be asked (it is away)
- * does not keep a task from being proposed: the choice stands, and the run says what is wrong.
+ * not say, a worktree for a project that is a git repository with commits and the directory itself
+ * for one that is not a git repository or has no commits yet. A worktree in a project with no
+ * repository or no commits is refused, so the agent hears it when it proposes the task and not
+ * when the run fails. A machine that cannot be asked (it is away) does not keep a task from being
+ * proposed: the choice stands, and the run says what is wrong.
  */
 export function workspaceChooser(deps: {
   conversations: ConversationStore;
@@ -225,16 +255,20 @@ export function workspaceChooser(deps: {
       project === undefined ? undefined : deps.machines.get(project.machineId);
     if (project === undefined || machine === undefined)
       throw new Error("this conversation's project is gone");
-    let git: boolean | undefined;
+    let git: GitRepoState | undefined;
     try {
-      git = await isGitRepo(deps.transport(machine), project.path);
+      git = await gitRepoState(deps.transport(machine), project.path);
     } catch {
       git = undefined;
     }
-    if (requested === "worktree" && git === false)
+    if (requested === "worktree" && git === "none")
       throw new Error(
         `${project.path} is not a git repository, so the task can only run in local mode (the project directory)`,
       );
-    return requested ?? (git === false ? "local" : "worktree");
+    if (requested === "worktree" && git === "empty")
+      throw new Error(noCommitsMessage(project.path));
+    return (
+      requested ?? (git === "none" || git === "empty" ? "local" : "worktree")
+    );
   };
 }
