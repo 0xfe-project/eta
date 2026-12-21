@@ -1,6 +1,4 @@
 import type {
-  CaptainOperationView,
-  CaptainRoutineProposal,
   RoutineArgs,
   RoutineSections,
   RoutineSummary,
@@ -24,7 +22,6 @@ import type { ServerWebSocket } from "bun";
 import type { HostOptions } from "../src/host";
 import type { TriggerProvider } from "../src/routines/triggers";
 import type { Request } from "./support/models";
-import { captainProposalOf } from "@eta/client-contracts";
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { databasePath } from "../src/db";

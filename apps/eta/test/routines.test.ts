@@ -7,8 +7,6 @@
  */
 import type {
   BriefView,
-  CaptainOperationView,
-  CaptainRoutineProposal,
   FeedbackView,
   RoutineArgs,
   RoutineSections,
@@ -20,7 +18,6 @@ import type {
 } from "@eta/client-contracts";
 import type { HostOptions } from "../src/host";
 import type { Answer, Request } from "./support/models";
-import { captainProposalOf } from "@eta/client-contracts";
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "vitest";
 import { databasePath } from "../src/db";

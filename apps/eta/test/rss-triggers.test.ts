@@ -12,8 +12,6 @@
  * - End-to-end `TriggerHub` + `RoutineService` + `RoutineRunner` + Captain `list_triggers` loop
  */
 import type {
-  CaptainOperationView,
-  CaptainRoutineProposal,
   RoutineArgs,
   RoutineSections,
   RoutineSummary,
@@ -29,7 +27,6 @@ import type {
 import type { IncomingTriggerEvent } from "../src/routines/triggers";
 import type { Request } from "./support/models";
 import { createHash } from "node:crypto";
-import { captainProposalOf } from "@eta/client-contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { openDatabase } from "../src/db";
 import {

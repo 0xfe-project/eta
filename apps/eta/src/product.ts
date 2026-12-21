@@ -172,6 +172,7 @@ import { projectsPlugin } from "./projects/plugin";
 import { createPrMetadataLookup } from "./projects/pr-metadata";
 import { ProjectStore } from "./projects/store";
 import { windowsPty } from "./projects/windows-pty";
+import { RoutineCards } from "./routines/cards";
 import {
   currentRoutineCausalChain,
   recordTaskCausalChain,
@@ -182,7 +183,6 @@ import {
   TASK_RUN_FINISHED_TRIGGER,
   TASK_STATUS_CHANGED_TRIGGER,
 } from "./routines/eta-events-triggers";
-import { RoutineCards } from "./routines/cards";
 import { FileWatchTriggerProvider } from "./routines/file-watch-triggers";
 import { routinesPlugin } from "./routines/plugin";
 import { RssTriggerProvider } from "./routines/rss-triggers";

@@ -13,7 +13,6 @@ import type { JSX, ViewStyle } from "nsh";
 import type { ChatWidth } from "../../../shared/appearance-types";
 import type { ChatFocusTarget } from "../../../shared/chat-decisions";
 import type { HistoryWindow } from "../../../shared/history-window";
-import type { RoutineDeepLink } from "../../../shared/inbox-items";
 import type { SheetDetent } from "../../ui";
 import type { NextRightTab } from "./right-sidebar";
 import {
@@ -140,7 +139,7 @@ export function NextChatPage(props: {
   onNavigateCaptain: () => void;
   onNewConversation?: () => void;
   onPending?: (focus?: string) => void;
-  onOpenRoutines?: (target?: RoutineDeepLink) => void;
+  onOpenRoutines?: (target?: { routineId: string; runId?: string }) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -1287,17 +1286,6 @@ export function NextChatPage(props: {
           />
         </If>
 
-        <If when={editingDraft()}>
-          {(ed) => (
-            <NextTaskDraftModal
-              draft={ed().draft}
-              initialMode={ed().mode}
-              onUpdated={patchWindowMessage}
-              onClose={() => editingDraft.set(undefined)}
-            />
-          )}
-        </If>
-
         <If when={editingRoutineDraft()}>
           {(rd) => (
             <NextRoutineDraftModal
@@ -1305,6 +1293,17 @@ export function NextChatPage(props: {
               phone={props.phone ?? responsive().phone}
               onUpdated={patchWindowMessage}
               onClose={() => editingRoutineDraft.set(undefined)}
+            />
+          )}
+        </If>
+
+        <If when={editingDraft()}>
+          {(ed) => (
+            <NextTaskDraftModal
+              draft={ed().draft}
+              initialMode={ed().mode}
+              onUpdated={patchWindowMessage}
+              onClose={() => editingDraft.set(undefined)}
             />
           )}
         </If>
