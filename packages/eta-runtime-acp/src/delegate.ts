@@ -16,8 +16,9 @@
  *   since a new session would not know the conversation.
  * - Cancelling is `session/cancel`; the agent answers the prompt as `cancelled`. One that does
  *   not, in time, loses its process.
- * - The host's tools reach the agent as an MCP server on this machine (`eta`), where the agent
- *   takes HTTP MCP servers; a call runs through the session's own middleware chain. The set is
+ * - The host's tools reach the agent as an MCP server on this machine (`eta`): directly over HTTP
+ *   where the agent declares `mcpCapabilities.http`, or through `@eta/runtime-kit`'s stdio
+ *   `mcp-bridge` otherwise. A call runs through the session's own middleware chain. The set is
  *   read again at every run, and one that changed is served anew with `list_changed`, so the
  *   agent sees it at its next turn without a new process (`HostTools`, `@eta/runtime-kit`). The
  *   session's plugin MCP servers go along in the same list.
@@ -49,9 +50,21 @@ import type {
   RunDelegate,
   RunDelegateContext,
 } from "@eta/core";
-import type { RuntimeAsk } from "@eta/server";
+import type { McpBridgeLauncher } from "@eta/runtime-kit";
+import type {
+  RuntimeAsk,
+  RuntimeCapabilities,
+  SessionRuntimeInput,
+} from "@eta/server";
 import type { AcpChoices } from "./models";
-import { hostResultOf, HostTools, NO_RUN } from "@eta/runtime-kit";
+import {
+  defaultMcpBridge,
+  HOST_MCP_TOKEN_ENV,
+  HOST_MCP_URL_ENV,
+  hostResultOf,
+  HostTools,
+  NO_RUN,
+} from "@eta/runtime-kit";
 import { executeElicitationPlan, planElicitation } from "./elicitation";
 import { choicesOf, effortFor } from "./models";
 import { AcpProcess, messageOf, methods } from "./process";
@@ -72,8 +85,14 @@ export interface AcpDelegateOptions {
   hostTools: () => readonly string[];
   /** The session's ask channel, for ACP `elicitation/create` forms. */
   ask?: (() => RuntimeAsk | undefined) | undefined;
+  /** How a stdio-only ACP peer starts the stdio→HTTP host MCP bridge. */
+  mcpBridge?: McpBridgeLauncher | undefined;
   /** What a session of this agent can be set to, whenever the agent says. */
   learn: (choices: AcpChoices) => void;
+  /** Negotiated capabilities seen during `initialize`. */
+  learnCapabilities?: ((capabilities: RuntimeCapabilities) => void) | undefined;
+  /** Called during session open once peer `initialize` capabilities are known. */
+  onCapabilities?: SessionRuntimeInput["onCapabilities"];
   warn: (message: string) => void;
   /** How long a cancelled prompt may take to end before the process is stopped. */
   cancelGraceMs?: number;
@@ -164,6 +183,29 @@ export function isAuthError(error: unknown): boolean {
     code === -32000 ||
     /auth|log ?in|sign ?in|credential|api key/i.test(messageOf(error))
   );
+}
+
+/** Derive Eta's plugin-delivery capabilities from negotiated ACP peer capabilities. */
+export function acpRuntimeCapabilities(
+  capabilities?: AgentCapabilities,
+): RuntimeCapabilities {
+  const supportsHttpMcp = capabilities?.mcpCapabilities?.http === true;
+  const nativeSkills = capabilities?.sessionCapabilities?.systemPrompt != null;
+  return {
+    nativeSkills,
+    nativeMcp: supportsHttpMcp,
+    supportsHttpMcp,
+  };
+}
+
+/** The bearer token from `serveMcpTools`'s Authorization header, if any. */
+function bearerTokenOf(
+  headers?: Readonly<Record<string, string>>,
+): string | undefined {
+  const header = (headers?.Authorization ?? headers?.authorization)?.trim();
+  if (header === undefined || !/^bearer\s/iu.test(header)) return undefined;
+  const token = header.slice(6).trim();
+  return token === "" ? undefined : token;
 }
 
 /** The session's MCP servers in ACP's shape; one the agent cannot take is left out. */
@@ -401,9 +443,10 @@ export class AcpDelegate implements RunDelegate {
   }
 
   /**
-   * The host's tools (a task board, a way to reach other agents) as an MCP server on this
-   * machine, for an agent that takes HTTP MCP servers. A call runs through the session's own
-   * middleware chain, under the run in flight: a tool's policy holds here as anywhere.
+   * The host's tools (a task board, a way to reach other agents, and `eta_plugin` on Tier-2
+   * sessions) as an MCP server on this machine: over HTTP when the peer accepts HTTP MCP servers,
+   * or bridged over stdio via `mcp-bridge-cli.ts` otherwise. A call runs through the session's
+   * own middleware chain, under the run in flight: a tool's policy holds here as anywhere.
    */
   async #serve(
     context: RunDelegateContext,
@@ -411,21 +454,34 @@ export class AcpDelegate implements RunDelegate {
   ): Promise<SessionMcpServer | undefined> {
     const names = new Set(this.#options.hostTools());
     if (names.size === 0) return undefined;
-    if (capabilities.mcpCapabilities?.http !== true) {
-      this.#options.warn(
-        `[eta-runtime-acp] ${this.#options.runtime} takes no HTTP MCP servers: its sessions do not get eta's own tools`,
-      );
-      return undefined;
-    }
     const server = await this.#host.serve(context);
     if (server === undefined) return undefined;
+    if (capabilities.mcpCapabilities?.http === true) {
+      return {
+        name: server.name,
+        type: "http",
+        url: server.url,
+        ...(server.headers === undefined
+          ? {}
+          : { headers: { ...server.headers } }),
+      };
+    }
+    const launcher = this.#options.mcpBridge ?? defaultMcpBridge();
+    const token = bearerTokenOf(server.headers);
     return {
       name: server.name,
-      type: "http",
-      url: server.url,
-      ...(server.headers === undefined
+      command: launcher.command,
+      ...(launcher.args === undefined || launcher.args.length === 0
         ? {}
-        : { headers: { ...server.headers } }),
+        : { args: [...launcher.args] }),
+      ...(token === undefined
+        ? {}
+        : {
+            env: {
+              [HOST_MCP_URL_ENV]: server.url,
+              [HOST_MCP_TOKEN_ENV]: token,
+            },
+          }),
     };
   }
 
@@ -490,6 +546,9 @@ export class AcpDelegate implements RunDelegate {
   ): Promise<Opened> {
     const { runtime, warn, cwd } = this.#options;
     const capabilities = process.init.agentCapabilities ?? {};
+    const runtimeCapabilities = acpRuntimeCapabilities(capabilities);
+    this.#options.learnCapabilities?.(runtimeCapabilities);
+    await this.#options.onCapabilities?.(runtimeCapabilities);
     const host = await this.#serve(context, capabilities);
     const mcpServers = acpServers(
       [

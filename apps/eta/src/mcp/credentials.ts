@@ -30,6 +30,32 @@ export class CredentialRows implements CredentialStore {
     return this.#table.read(INTEGRATION, serverKey, kind) !== undefined;
   }
 
+  /** Known secret token values stored for `serverKey`, for redaction without leaking them. */
+  secretsOf(serverKey: string): string[] {
+    const out: string[] = [];
+    const tokens = this.#table.read(INTEGRATION, serverKey, "tokens") as
+      | Partial<CredentialRecord["tokens"]>
+      | undefined;
+    if (typeof tokens?.access_token === "string" && tokens.access_token !== "")
+      out.push(tokens.access_token);
+    if (
+      typeof tokens?.refresh_token === "string" &&
+      tokens.refresh_token !== ""
+    )
+      out.push(tokens.refresh_token);
+    const client = this.#table.read(
+      INTEGRATION,
+      serverKey,
+      "clientInformation",
+    ) as Partial<CredentialRecord["clientInformation"]> | undefined;
+    if (
+      typeof client?.client_secret === "string" &&
+      client.client_secret !== ""
+    )
+      out.push(client.client_secret);
+    return out;
+  }
+
   /** When this credential was saved (epoch milliseconds); undefined when none is stored. */
   savedAt(serverKey: string, kind: CredentialKind): number | undefined {
     return this.#table.writtenAt(INTEGRATION, serverKey, kind);

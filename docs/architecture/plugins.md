@@ -88,11 +88,14 @@ When config is no longer valid after an upgrade, fall back to pending configurat
 
 A plugin also has one global switch (table `plugin_disabled`, default on; `plugins.setEnabled`). Off, `Plugins.#split` leaves it out for every agent, so `skillDirsFor`, `runtimeExtrasFor`, `mcpSourcesFor` and `stampOf` all see nothing of it, whatever the agent enabled; it applies at read time and open sessions reopen. On does not enable it for an agent: each agent's own choice (`agent_plugin`) is never touched by the switch. An off plugin stays installed with its values; removing its git source clears the switch.
 
-| Runtime             | Skill                                                                                        | MCP                                                  |
-| ------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| Built-in kernel     | Directory wired into `skillDirsFor`, included in the skills block of the system prompt       | `McpHost`, source `plugin:<plugin>` (main node only) |
-| Claude Code         | `--plugin-dir` natively loads a generated directory containing only valid skills             | oar's `mcpServers`                                   |
-| Codex, OpenCode, Pi | Name, description, and path written into the system prompt; the agent reads the files itself | oar's `mcpServers`                                   |
+| Runtime             | Skill                                                                                        | MCP                                                              |
+| ------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Built-in kernel     | Directory wired into `skillDirsFor`, included in the skills block of the system prompt       | `McpHost`, source `plugin:<plugin>` (main node only)             |
+| Claude Code         | `--plugin-dir` natively loads a generated directory containing only valid skills             | oar's `mcpServers`                                               |
+| Codex, OpenCode, Pi | Name, description, and path written into the system prompt; the agent reads the files itself | oar's `mcpServers`                                               |
+| Tier-2 / restricted | Omitted from system prompt; read on demand via Host `eta_plugin` (`list`, `read_skill`)      | Proxied on the Host via `eta_plugin` (`list_tools`, `call_tool`) |
+
+Plugin delivery selects Tier 1 vs Tier 2 from each runtime adapter's explicit capability declaration (`nativeSkills`, `nativeMcp`, `supportsHttpMcp`, plus dynamic ACP `initialize` negotiation for `sessionCapabilities.systemPrompt` and `mcpCapabilities.http`). Tier-1 primary-host sessions (`eta` and capable local OAR runtimes) never mount `eta_plugin`. Tier-2 sessions mount `eta_plugin` on Eta's Host MCP with a dynamic one-line-per-item index description refreshed via `notifications/tools/list_changed`, strict path-traversal and symlink containment on `read_skill`, and Host-side `McpManager` proxying so credentials never leave the Host.
 
 Claude Code cannot use the plugin directory directly: `--plugin-dir` treats it as a Claude plugin, runs its `hooks/`, and loads its `commands/`, which eta does not support. The generated directory is at `<dataDir>/plugin-runtime/claude/<content hash>/<plugin name>/skills/`, containing symlinks to valid skills.
 

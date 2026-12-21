@@ -5,7 +5,11 @@
 import type { AgentRuntimeInfo } from "@eta/client-contracts";
 import type { SessionRuntime, SessionRuntimeInput } from "../src/index";
 import { describe, expect, it } from "vitest";
-import { composeRuntimes } from "../src/index";
+import {
+  composeRuntimes,
+  ETA_HARNESS_CAPABILITIES,
+  resolvePluginDeliveryTier,
+} from "../src/index";
 
 const info = (id: string): AgentRuntimeInfo =>
   ({ id, label: id, status: "available", models: [] }) as AgentRuntimeInfo;
@@ -63,5 +67,71 @@ describe("composeRuntimes", () => {
     ]);
     await runtimes.catalog.list(true);
     expect(asked).toEqual([false, true]);
+  });
+
+  it("forwards capabilities(runtime) and resolves Tier 1 vs Tier 2 from explicit metadata", () => {
+    const first = {
+      ...part(["codex"]),
+      capabilities: (runtime: string) =>
+        runtime === "codex"
+          ? { nativeSkills: true, nativeMcp: true, supportsHttpMcp: true }
+          : undefined,
+    };
+    const second = {
+      ...part(["acp.stdio"]),
+      capabilities: (runtime: string) =>
+        runtime === "acp.stdio"
+          ? { nativeSkills: false, nativeMcp: false, supportsHttpMcp: false }
+          : undefined,
+    };
+    const runtimes = composeRuntimes([first, second]);
+    expect(runtimes.capabilities?.("codex")).toEqual({
+      nativeSkills: true,
+      nativeMcp: true,
+      supportsHttpMcp: true,
+    });
+    expect(runtimes.capabilities?.("acp.stdio")).toEqual({
+      nativeSkills: false,
+      nativeMcp: false,
+      supportsHttpMcp: false,
+    });
+    expect(runtimes.capabilities?.("missing")).toBeUndefined();
+
+    expect(
+      resolvePluginDeliveryTier({ capabilities: ETA_HARNESS_CAPABILITIES }),
+    ).toBe("tier1");
+    expect(
+      resolvePluginDeliveryTier({
+        capabilities: {
+          nativeSkills: true,
+          nativeMcp: true,
+          supportsHttpMcp: false,
+        },
+      }),
+    ).toBe("tier1");
+    expect(
+      resolvePluginDeliveryTier({
+        capabilities: {
+          nativeSkills: false,
+          nativeMcp: true,
+          supportsHttpMcp: true,
+        },
+      }),
+    ).toBe("tier2");
+    expect(
+      resolvePluginDeliveryTier({
+        capabilities: {
+          nativeSkills: true,
+          nativeMcp: false,
+          supportsHttpMcp: false,
+        },
+      }),
+    ).toBe("tier2");
+    expect(
+      resolvePluginDeliveryTier({
+        capabilities: ETA_HARNESS_CAPABILITIES,
+        machineScope: "remote",
+      }),
+    ).toBe("tier2");
   });
 });

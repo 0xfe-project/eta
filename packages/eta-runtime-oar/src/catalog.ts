@@ -11,7 +11,9 @@ import type {
  * the answer is kept and asked again only when it is old. `peek` is the synchronous read a model
  * lookup needs; `list` is the fresh-enough read a settings screen needs.
  */
+import type { RuntimeCapabilities } from "@eta/server";
 import { createHash } from "node:crypto";
+import { installedSessionCapabilities } from "@botiverse/oar";
 
 /** The runtimes eta offers, in the order a picker shows them. */
 export const RUNTIME_IDS = [
@@ -236,6 +238,39 @@ export class RuntimeCatalog {
 
   runtime(id: RuntimeId): Runtime {
     return this.#registry.require(id);
+  }
+
+  /** Known plugin-delivery capabilities for `id`, or `undefined` if not in this registry. */
+  capabilities(id: RuntimeId): RuntimeCapabilities | undefined {
+    const runtime = this.#registry.get(id);
+    if (runtime === undefined) return undefined;
+    const installation = this.#entries.get(id)?.installation;
+    const declared =
+      installation !== undefined
+        ? installedSessionCapabilities(runtime, installation)
+        : {
+            refusedSessionOptions: runtime.refusedSessionOptions,
+            mcpTransports: undefined,
+          };
+    const refused = declared.refusedSessionOptions ?? {};
+    const nativeSkills =
+      id === "claude"
+        ? refused.launchArgs === undefined ||
+          refused.appendSystemPrompt === undefined
+        : refused.appendSystemPrompt === undefined;
+    const nativeMcp =
+      refused.mcpServers === undefined &&
+      !(
+        refused.mcpServerCredentials !== undefined && refused.env !== undefined
+      ) &&
+      (declared.mcpTransports === undefined ||
+        declared.mcpTransports.length > 0);
+    const supportsHttpMcp =
+      refused.mcpServers === undefined &&
+      refused.mcpServerCredentials === undefined &&
+      (declared.mcpTransports === undefined ||
+        declared.mcpTransports.includes("http"));
+    return { nativeSkills, nativeMcp, supportsHttpMcp };
   }
 
   /** What the user calls a runtime. */

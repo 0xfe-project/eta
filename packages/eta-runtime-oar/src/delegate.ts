@@ -60,7 +60,11 @@ import type {
   RuntimeTaskStop,
 } from "@eta/core";
 import type { HostToolServer, McpBridgeLauncher } from "@eta/runtime-kit";
-import type { RuntimeCompaction } from "@eta/server";
+import type {
+  RuntimeCapabilities,
+  RuntimeCompaction,
+  SessionRuntimeInput,
+} from "@eta/server";
 import type { RuntimeCatalog, RuntimeId } from "./catalog";
 import { Buffer } from "node:buffer";
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -103,6 +107,8 @@ export interface OarDelegateOptions {
   remember: (nativeSession: string) => void | Promise<void>;
   /** The tools the host gave the session, by name: what is served to the runtime. */
   hostTools: () => readonly string[];
+  /** Called when installed or negotiated runtime capabilities refine the initial table. */
+  onCapabilities?: SessionRuntimeInput["onCapabilities"];
   /** MCP servers the runtime starts itself, beside the one serving the host's tools. */
   mcpServers?: readonly McpServer[] | undefined;
   /** How a runtime that refuses credentials on `mcpServers` starts the stdio host MCP bridge. */
@@ -964,7 +970,34 @@ export class OarDelegate implements RunDelegate {
     const { runtime: id, catalog } = this.#options;
     const runtime = catalog.runtime(id);
     const installation = await catalog.installation(id);
-    const refusals = this.#refused(installation);
+    const declaredCapabilities = installedSessionCapabilities(
+      catalog.runtime(id),
+      installation,
+    );
+    const refusals = declaredCapabilities.refusedSessionOptions ?? {};
+    const capabilitiesOf = (
+      effective: RefusedSessionOptions,
+    ): RuntimeCapabilities => ({
+      nativeSkills:
+        id === "claude"
+          ? effective.launchArgs === undefined ||
+            effective.appendSystemPrompt === undefined
+          : effective.appendSystemPrompt === undefined,
+      nativeMcp:
+        effective.mcpServers === undefined &&
+        !(
+          effective.mcpServerCredentials !== undefined &&
+          effective.env !== undefined
+        ) &&
+        (declaredCapabilities.mcpTransports === undefined ||
+          declaredCapabilities.mcpTransports.length > 0),
+      supportsHttpMcp:
+        effective.mcpServers === undefined &&
+        effective.mcpServerCredentials === undefined &&
+        (declaredCapabilities.mcpTransports === undefined ||
+          declaredCapabilities.mcpTransports.includes("http")),
+    });
+    await this.#options.onCapabilities?.(capabilitiesOf(refusals));
     // A runtime that refuses credentials on `mcpServers` (Antigravity keeps an entry's env and
     // headers in plain text in its conversation database) gets credential-free stdio MCP bridge
     // entries for host tools and credentialed plugins, passing URLs/headers/env via
@@ -1082,6 +1115,10 @@ export class OarDelegate implements RunDelegate {
             ...effectiveRefusals,
             appendSystemPrompt: error.message,
           };
+          await this.#options.onCapabilities?.(
+            capabilitiesOf(effectiveRefusals),
+          );
+          await this.#host.refresh(context);
           return await runtime.session(
             installation,
             this.#sessionOptions(

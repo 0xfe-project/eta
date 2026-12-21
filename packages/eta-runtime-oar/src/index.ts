@@ -137,6 +137,8 @@ export function createOarRuntimes(
   const warn = options.warn ?? (() => undefined);
   return {
     catalog,
+    capabilities: (runtime) =>
+      isRuntimeId(runtime) ? catalog.capabilities(runtime) : undefined,
     open: (input: SessionRuntimeInput): SessionRuntime | undefined => {
       if (!isRuntimeId(input.runtime)) return undefined;
       // The first look at a runtime fills the catalog the model lookups read.
@@ -150,6 +152,7 @@ export function createOarRuntimes(
         agentPrompt: input.agentPrompt,
         remember: input.remember,
         hostTools: input.hostTools,
+        onCapabilities: input.onCapabilities,
         mcpServers: input.mcpServers,
         mcpBridge: options.mcpBridge,
         launchArgs: input.launchArgs,

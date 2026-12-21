@@ -131,7 +131,7 @@ export class HostTools {
   async serve(
     context: RunDelegateContext,
   ): Promise<HostToolServer | undefined> {
-    const tools = this.#listed(context);
+    const tools = await this.#listed(context);
     const signature = signatureOf(tools);
     if (this.#served !== undefined) {
       if (signature !== this.#signature) {
@@ -166,14 +166,18 @@ export class HostTools {
   }
 
   /** The host's tools for the runtime, read from the session now. */
-  #listed(context: RunDelegateContext): HostTool[] {
+  async #listed(context: RunDelegateContext): Promise<HostTool[]> {
     const names = new Set(this.#options.offered());
-    return context
-      .tools()
-      .filter((tool) => names.has(tool.name))
-      .map((tool) => ({
-        ...hostToolDefinition(tool),
-        handler: async (input) => await this.#options.call(tool.name, input),
-      }));
+    const selected = context.tools().filter((tool) => names.has(tool.name));
+    await Promise.all(
+      selected.map(
+        async (tool) =>
+          await (tool as { refresh?: () => void | Promise<void> }).refresh?.(),
+      ),
+    );
+    return selected.map((tool) => ({
+      ...hostToolDefinition(tool),
+      handler: async (input) => await this.#options.call(tool.name, input),
+    }));
   }
 }

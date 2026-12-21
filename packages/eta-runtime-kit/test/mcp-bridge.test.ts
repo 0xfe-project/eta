@@ -218,6 +218,74 @@ describe("stdio ↔ HTTP MCP bridge", () => {
     expect(stderr).toBe("");
   });
 
+  it("opens GET SSE stream after initialize with capabilities and forwards notifications/tools/list_changed", async () => {
+    const served = await serve([
+      {
+        name: "dynamic",
+        description: "v1",
+        inputSchema: { type: "object", properties: {} },
+        handler: () => "ok",
+      },
+    ]);
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const reader = createLineReader(output);
+    const running = runMcpBridge({
+      env: authEnvOf(served),
+      input,
+      output,
+      error: new PassThrough(),
+    });
+
+    input.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "sse-notify-test", version: "1.0.0" },
+        },
+      })}\n`,
+    );
+    const initReply = await reader.next<{
+      id: number;
+      result: { capabilities: { tools?: { listChanged?: boolean } } };
+    }>();
+    expect(initReply.id).toBe(1);
+    expect(initReply.result.capabilities.tools?.listChanged).toBe(true);
+
+    // Wait briefly for the bridge's GET SSE connection to register on serveMcpTools.
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    served.setTools([
+      {
+        name: "dynamic",
+        description: "v2",
+        inputSchema: { type: "object", properties: {} },
+        handler: () => "ok",
+      },
+    ]);
+    const notif = await reader.next<{ method: string }>();
+    expect(notif.method).toBe("notifications/tools/list_changed");
+
+    input.write(
+      `${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })}\n`,
+    );
+    const listed = await reader.next<{
+      id: number;
+      result: { tools: { name: string; description?: string }[] };
+    }>();
+    expect(listed.result.tools[0]).toMatchObject({
+      name: "dynamic",
+      description: "v2",
+    });
+
+    // Bridge exits promptly on stdin EOF even with an open SSE notification stream.
+    input.end();
+    expect(await running).toBe(0);
+  });
+
   it("exits 1 with diagnostic on stderr when URL or token is missing", async () => {
     const input = new PassThrough();
     const output = new PassThrough();
