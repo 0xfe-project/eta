@@ -24,6 +24,16 @@ it.each([
   // A task id that looks like another prefix is still the task's.
   ["task:routine", task("routine"), undefined],
   [owner.routineKey("r1"), { kind: "routine", runId: "r1" }, undefined],
+  [
+    owner.routineStepKey("r1", 0),
+    { kind: "routine", runId: "r1", stepIndex: 0 },
+    undefined,
+  ],
+  [
+    "routine:task:1:step:2",
+    { kind: "routine", runId: "task:1", stepIndex: 2 },
+    undefined,
+  ],
   // The bytes a 0.3.0 host wrote, as they are on disk: they must keep naming the same owner.
   ["task-run:r1", task("t1"), "c1"],
   ["task:t1:a1", task("t1"), "c1"],

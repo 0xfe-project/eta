@@ -283,6 +283,15 @@ export class RssTriggerProvider implements TriggerProvider {
     return [RSS_CATALOG_ITEM];
   }
 
+  /** Validates RSS trigger config statically before saving or enabling (no network fetch). */
+  validate(input: {
+    trigger: RoutineTrigger;
+    routineId?: string | undefined;
+    enabled: boolean;
+  }): void {
+    parseRssConfig(input.trigger);
+  }
+
   async provision(input: {
     routineId: string;
     trigger: RoutineTrigger;

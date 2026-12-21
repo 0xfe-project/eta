@@ -14,11 +14,12 @@
  * - `task-run:<runId>`: a session made before the key named the task. Which task it is takes a
  *   look at the run, so the caller passes `taskOfRun`; without it the task is unknown.
  * - `routine:<runId>`: a routine run's Captain session.
+ * - `routine:<runId>:step:<stepIndex>`: a scripted routine's `ai.agent()` child session.
  */
 export type SessionOwner =
   | { kind: "conversation"; conversationId: string }
   | { kind: "task"; taskId: string | undefined }
-  | { kind: "routine"; runId: string };
+  | { kind: "routine"; runId: string; stepIndex?: number };
 
 const TASK = "task:";
 const LEGACY_RUN = "task-run:";
@@ -33,6 +34,10 @@ export const mentionKey = (taskId: string, agentId: string): string =>
 
 /** The key a routine run's session is held in. */
 export const routineKey = (runId: string): string => `${ROUTINE}${runId}`;
+
+/** The key a scripted routine's `ai.agent()` child session is held in. */
+export const routineStepKey = (runId: string, stepIndex: number): string =>
+  `${ROUTINE}${runId}:step:${stepIndex}`;
 
 /** The key a task run's session is held in: the one it recorded, or the one it was made with. */
 export const sessionKeyOf = (run: {
@@ -50,8 +55,18 @@ export function ownerOf(
     return { kind: "task", taskId: key.slice(TASK.length).split(":")[0] };
   if (key.startsWith(LEGACY_RUN))
     return { kind: "task", taskId: taskOfRun(key.slice(LEGACY_RUN.length)) };
-  if (key.startsWith(ROUTINE))
-    return { kind: "routine", runId: key.slice(ROUTINE.length) };
+  if (key.startsWith(ROUTINE)) {
+    const rest = key.slice(ROUTINE.length);
+    const stepMatch = /^(.+):step:(\d+)$/.exec(rest);
+    if (stepMatch !== null) {
+      return {
+        kind: "routine",
+        runId: stepMatch[1]!,
+        stepIndex: Number(stepMatch[2]),
+      };
+    }
+    return { kind: "routine", runId: rest };
+  }
   return { kind: "conversation", conversationId: key };
 }
 

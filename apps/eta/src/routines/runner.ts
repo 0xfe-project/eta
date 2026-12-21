@@ -34,6 +34,7 @@
  *   when the runner is attached.
  */
 import type {
+  RoutineRunStepView,
   RoutineScriptExecution,
   RoutinesStatus,
   RunTrigger,
@@ -53,10 +54,12 @@ import type {
 import type { Said } from "./tools";
 import { mkdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { kernelOn } from "@eta/core";
+import { kernelOn, sessionTokenTotal } from "@eta/core";
 import { ownerOf, routineKey } from "../session-owner";
+import { withRoutineCausalContext } from "./causal";
 import { nudgePrompt, revisionPrompt, runPrompt } from "./prompts";
 import { normalizeScriptBudgets } from "./script-ast";
+import { MAX_STEP_COMMAND_LINES } from "./store";
 import { routineTools } from "./tools";
 
 /** What a run says when the process died under it. */
@@ -125,6 +128,14 @@ export type ExecuteRoutineScriptFn = (input: {
   previousRunAt?: number | undefined;
   triggerEvents?: PromptTriggerBatch | undefined;
   signal: AbortSignal;
+  onStepBoundary: (
+    step: RoutineRunStepView,
+    summary: { tokenCount: number; gateReason: string | null },
+  ) => void;
+  onStepProgress: (
+    step: RoutineRunStepView,
+    summary: { tokenCount: number },
+  ) => void;
 }) => Promise<RunOutcome>;
 
 export interface RunnerOptions {
@@ -140,6 +151,12 @@ export interface RunnerOptions {
   executeScript?: ExecuteRoutineScriptFn | undefined;
   /** Say that a routine's state moved. */
   changed: (routineId: string) => void;
+  /** Immediate push on step boundaries (`routines.<id>` pushNow + paced `routines`). */
+  stepBoundary?: ((routineId: string) => void) | undefined;
+  /** Paced push on intra-step log/tool/token updates (`routines.<id>`). */
+  stepProgress?: ((routineId: string) => void) | undefined;
+  /** Captain's agent id for attributing prompt-mode synthesized steps. */
+  captainAgentId?: (() => string | undefined) | undefined;
   /** Called after a run finishes and its slot is free (used by `TriggerHub` to drain queued events). */
   onRunFinished?: ((routineId: string) => void) | undefined;
   warn: (message: string) => void;
@@ -153,8 +170,19 @@ interface Active {
   parkedAtClose?: boolean;
 }
 
+interface RunningControl {
+  runId: string;
+  controller: AbortController;
+  cancelled: boolean;
+  abort: () => void;
+  task?: Promise<void>;
+}
+
+/** What a run says when cancelled by the user. */
+const CANCELLED = "Cancelled by user";
+
 /** Why a session was stopped from outside, if it was. */
-type Stopped = "closing" | "timeout" | undefined;
+type Stopped = "closing" | "timeout" | "cancelled" | undefined;
 
 export class RoutineRunner {
   readonly #store: RoutineStore;
@@ -166,6 +194,9 @@ export class RoutineRunner {
   readonly #eventTtlMs: number | undefined;
   readonly #executeScript: ExecuteRoutineScriptFn | undefined;
   readonly #changed: RunnerOptions["changed"];
+  readonly #stepBoundary: (routineId: string) => void;
+  readonly #stepProgress: (routineId: string) => void;
+  readonly #captainAgentId: (() => string | undefined) | undefined;
   #onRunFinished: RunnerOptions["onRunFinished"];
   readonly #warn: (message: string) => void;
 
@@ -173,6 +204,8 @@ export class RoutineRunner {
   #closing = false;
   /** The runs that are going, by run id. */
   readonly #active = new Map<string, Active>();
+  /** Per-routine abort controls for active runs (`routines.cancelRun`). */
+  readonly #runningByRoutine = new Map<string, RunningControl>();
   /** What stops each session that is working for the runner (a run or a revision). */
   readonly #aborts = new Set<() => void>();
   readonly #runs = new Set<Promise<void>>();
@@ -189,6 +222,9 @@ export class RoutineRunner {
     this.#eventTtlMs = options.eventTtlMs;
     this.#executeScript = options.executeScript;
     this.#changed = options.changed;
+    this.#stepBoundary = options.stepBoundary ?? options.changed;
+    this.#stepProgress = options.stepProgress ?? options.changed;
+    this.#captainAgentId = options.captainAgentId;
     this.#onRunFinished = options.onRunFinished;
     this.#warn = options.warn;
   }
@@ -231,7 +267,11 @@ export class RoutineRunner {
    */
   readonly sessionTools = (input: { meta: SessionMeta }): KernelTool[] => {
     const owner = ownerOf(input.meta.conversationId);
-    if (owner?.kind !== "routine" || !this.#captain.is(input.meta.agentId))
+    if (
+      owner?.kind !== "routine" ||
+      owner.stepIndex !== undefined ||
+      !this.#captain.is(input.meta.agentId)
+    )
       return [];
     const runId = owner.runId;
     const run = this.#store.run(runId);
@@ -321,6 +361,36 @@ export class RoutineRunner {
   }
 
   /**
+   * Cancel an active run of `routineId` (optionally matching `runId`).
+   * Aborts the active `Realm` / child `ai.agent()` / Captain session, marks running steps and run
+   * rows `failed` (`"Cancelled by user"`), pushes immediately, and returns `true` when cancelled.
+   */
+  async cancel(routineId: string, runId?: string): Promise<boolean> {
+    const control = this.#runningByRoutine.get(routineId);
+    if (
+      control === undefined ||
+      (runId !== undefined && control.runId !== runId)
+    ) {
+      return false;
+    }
+    if (control.cancelled) {
+      await control.task?.catch(() => {});
+      return true;
+    }
+    control.cancelled = true;
+    this.#store.failOrphanedRunningSteps(CANCELLED, { runId: control.runId });
+    this.#store.finishRun(control.runId, {
+      status: "failed",
+      error: CANCELLED,
+    });
+    control.controller.abort(new Error(CANCELLED));
+    control.abort();
+    this.#changed(routineId);
+    await control.task?.catch(() => {});
+    return true;
+  }
+
+  /**
    * Execute a trigger run whose `routine_run` row and coalesced event batch were claimed
    * atomically by `RoutineStore.claimTriggerBatch`.
    */
@@ -328,30 +398,51 @@ export class RoutineRunner {
     routine: RoutineRecord,
     run: RunRecord,
     triggerEvents: PromptTriggerBatch,
+    ancestorChain?: readonly string[],
   ): void {
-    this.#launch(routine, run, triggerEvents);
+    this.#launch(routine, run, triggerEvents, ancestorChain);
   }
 
   #launch(
     routine: RoutineRecord,
     run: RunRecord,
     triggerEvents?: PromptTriggerBatch,
+    ancestorChain?: readonly string[],
   ): void {
+    const control: RunningControl = {
+      runId: run.id,
+      controller: new AbortController(),
+      cancelled: false,
+      abort: () => {},
+    };
+    this.#runningByRoutine.set(routine.id, control);
     this.#changed(routine.id);
-    const task = this.#execute(routine, run, triggerEvents).catch(
-      (error: unknown) => {
-        this.#warn(
-          `[eta] routine ${routine.id}: run ${run.id} could not be settled: ${messageOf(error)}`,
-        );
+    const task = withRoutineCausalContext(
+      {
+        routineId: routine.id,
+        runId: run.id,
+        chain: [...(ancestorChain ?? []), routine.id],
       },
-    );
+      () => this.#execute(routine, run, control, triggerEvents),
+    ).catch((error: unknown) => {
+      this.#warn(
+        `[eta] routine ${routine.id}: run ${run.id} could not be settled: ${messageOf(error)}`,
+      );
+    });
+    control.task = task;
     this.#runs.add(task);
-    void task.finally(() => this.#runs.delete(task));
+    void task.finally(() => {
+      if (this.#runningByRoutine.get(routine.id) === control) {
+        this.#runningByRoutine.delete(routine.id);
+      }
+      this.#runs.delete(task);
+    });
   }
 
   async #execute(
     routine: RoutineRecord,
     run: RunRecord,
+    control: RunningControl,
     triggerEvents?: PromptTriggerBatch,
   ): Promise<void> {
     if (routine.execution?.mode === "script") {
@@ -359,6 +450,7 @@ export class RoutineRunner {
         routine,
         run,
         routine.execution,
+        control,
         triggerEvents,
       );
       return;
@@ -375,8 +467,18 @@ export class RoutineRunner {
     let abort: (() => void) | undefined;
     /** The wait on background work, while there is one. */
     let parked: AbortController | undefined;
+    const stepCommands: string[] = [];
+    let stepTokens = 0;
+    let detachListeners: (() => void) | undefined;
+    const stepTitle = `Captain · ${routine.name}`;
     const stopped = (): Stopped =>
-      this.#closing ? "closing" : timedOut ? "timeout" : undefined;
+      control.cancelled
+        ? "cancelled"
+        : this.#closing
+          ? "closing"
+          : timedOut
+            ? "timeout"
+            : undefined;
     try {
       const cwd = routineHome(this.#dataDir, routine.id);
       await mkdir(cwd, { recursive: true });
@@ -390,18 +492,89 @@ export class RoutineRunner {
         created: (id) => {
           sessionId = id;
           this.#store.setRunSession(run.id, id);
-          this.#changed(routine.id);
+          if (!control.cancelled) {
+            this.#store.upsertRunStep({
+              runId: run.id,
+              index: 0,
+              stepId: "step-0",
+              kind: "agent",
+              title: stepTitle,
+              status: "running",
+              startedAt: run.startedAt,
+              agentId: this.#captainAgentId?.() ?? null,
+              sessionId: id,
+            });
+            this.#stepBoundary(routine.id);
+          } else {
+            this.#changed(routine.id);
+          }
         },
       });
       sessionId = handle.id;
       this.#store.setRunSession(run.id, handle.id);
-      this.#changed(routine.id);
+      if (!control.cancelled) {
+        this.#store.upsertRunStep({
+          runId: run.id,
+          index: 0,
+          stepId: "step-0",
+          kind: "agent",
+          title: stepTitle,
+          status: "running",
+          startedAt: run.startedAt,
+          agentId: this.#captainAgentId?.() ?? null,
+          sessionId: handle.id,
+        });
+        this.#stepBoundary(routine.id);
+      }
+      if (this.#sessions !== undefined) {
+        const managed =
+          typeof this.#sessions.session === "function"
+            ? this.#sessions.session(handle.id)
+            : undefined;
+        if (managed !== undefined) {
+          const on = kernelOn(managed.session.kernel.ctx);
+          const offs = [
+            on("tool:start", ({ toolName }) => {
+              if (control.cancelled) return;
+              if (stepCommands.length >= MAX_STEP_COMMAND_LINES) return;
+              stepCommands.push(`$ ${toolName}`);
+              this.#store.upsertRunStep({
+                runId: run.id,
+                index: 0,
+                commands: stepCommands,
+              });
+              this.#stepProgress(routine.id);
+            }),
+            on("message:end", ({ message }) => {
+              if (control.cancelled || message.role !== "assistant") return;
+              const delta = sessionTokenTotal(message.usage);
+              if (delta <= 0) return;
+              stepTokens += delta;
+              this.#store.upsertRunStep({
+                runId: run.id,
+                index: 0,
+                tokenCount: stepTokens,
+              });
+              this.#store.updateRunSummary(run.id, { tokenCount: stepTokens });
+              this.#stepProgress(routine.id);
+            }),
+          ];
+          detachListeners = () => {
+            for (const off of offs) off();
+          };
+        }
+      }
       abort = () => {
         if (parked !== undefined && this.#closing) active.parkedAtClose = true;
         handle.abort();
         parked?.abort();
       };
+      control.abort = abort;
       this.#aborts.add(abort);
+      if (control.cancelled) {
+        abort();
+        throw new Error(CANCELLED);
+      }
       const arm = () => {
         armedAt = Date.now();
         timer = setTimeout(() => {
@@ -416,6 +589,28 @@ export class RoutineRunner {
       };
       arm();
       const keepGoing = (): boolean => stopped() === undefined;
+      const raceCancel = <T>(work: Promise<T>): Promise<T> => {
+        if (control.controller.signal.aborted) {
+          work.catch(() => {});
+          return Promise.reject(new Error(CANCELLED));
+        }
+        return new Promise<T>((resolve, reject) => {
+          const onCancel = () => reject(new Error(CANCELLED));
+          control.controller.signal.addEventListener("abort", onCancel, {
+            once: true,
+          });
+          work.then(
+            (val) => {
+              control.controller.signal.removeEventListener("abort", onCancel);
+              resolve(val);
+            },
+            (err) => {
+              control.controller.signal.removeEventListener("abort", onCancel);
+              reject(err);
+            },
+          );
+        });
+      };
       /**
        * A turn that ended with nothing said and work in the background: wait for the runtime's
        * own turn when that work ends, which is the run's next result. The run's clock stops
@@ -437,15 +632,17 @@ export class RoutineRunner {
           let following = false;
           let came: Backgrounded;
           try {
-            came = await handle.backgrounded({
-              limitMs: BACKGROUND_LIMIT_MS,
-              signal: wait.signal,
-              following: () => {
-                following = true;
-                parked = undefined;
-                arm();
-              },
-            });
+            came = await raceCancel(
+              handle.backgrounded({
+                limitMs: BACKGROUND_LIMIT_MS,
+                signal: wait.signal,
+                following: () => {
+                  following = true;
+                  parked = undefined;
+                  arm();
+                },
+              }),
+            );
           } finally {
             if (parked === wait) parked = undefined;
             if (!following) arm();
@@ -456,19 +653,21 @@ export class RoutineRunner {
         }
         return { result, waited };
       };
-      let result = await handle.run(
-        runPrompt({
-          name: routine.name,
-          schedule: routine.schedule,
-          trigger: this.#store.triggerView(routine.id) ?? null,
-          triggerEvents,
-          timezone: routine.timezone,
-          now: this.#now(),
-          previousRunAt: previous?.startedAt,
-          brief: this.#store.brief(routine.id)!,
-          handoff: this.#store.handoff(routine.id),
-        }),
-        keepGoing,
+      let result = await raceCancel(
+        handle.run(
+          runPrompt({
+            name: routine.name,
+            schedule: routine.schedule,
+            trigger: this.#store.triggerView(routine.id) ?? null,
+            triggerEvents,
+            timezone: routine.timezone,
+            now: this.#now(),
+            previousRunAt: previous?.startedAt,
+            brief: this.#store.brief(routine.id)!,
+            handoff: this.#store.handoff(routine.id),
+          }),
+          keepGoing,
+        ),
       );
       const after = await afterBackground(result);
       result = after.result;
@@ -478,15 +677,18 @@ export class RoutineRunner {
         stopped() === undefined &&
         result.status === "completed"
       ) {
-        result = await handle.run(nudgePrompt(after.waited), keepGoing);
+        result = await raceCancel(
+          handle.run(nudgePrompt(after.waited), keepGoing),
+        );
         result = (await afterBackground(result)).result;
       }
       outcome = this.#outcomeOf(active, stopped(), result);
     } catch (error) {
       // The session could not be made or run at all. What was already recorded still says how the
       // run meant to end.
-      outcome =
-        active.said !== undefined
+      outcome = control.cancelled
+        ? { status: "failed", error: CANCELLED }
+        : active.said !== undefined
           ? saidOutcome(active)
           : {
               status: "failed",
@@ -497,11 +699,28 @@ export class RoutineRunner {
             };
     } finally {
       clearTimeout(timer);
+      detachListeners?.();
       if (abort !== undefined) this.#aborts.delete(abort);
       this.#active.delete(run.id);
     }
     // Put away before the row says the run is over, so whoever sees it over finds it put away.
     if (sessionId !== undefined) await this.#putAway(sessionId);
+    if (!control.cancelled && sessionId !== undefined) {
+      this.#store.upsertRunStep({
+        runId: run.id,
+        index: 0,
+        stepId: "step-0",
+        kind: "agent",
+        title: stepTitle,
+        status: outcome.status === "failed" ? "failed" : "completed",
+        finishedAt: this.#now(),
+        commands: stepCommands,
+        error: outcome.status === "failed" ? outcome.error : null,
+        agentId: this.#captainAgentId?.() ?? null,
+        sessionId,
+        tokenCount: stepTokens,
+      });
+    }
     const keepTriggerEventsPending =
       stopped() === "closing" ||
       (outcome.status === "failed" && outcome.error === INTERRUPTED);
@@ -511,13 +730,15 @@ export class RoutineRunner {
         ? {}
         : { eventTtlMs: this.#eventTtlMs }),
     });
-    this.#changed(routine.id);
-    if (ended?.status === "sent")
-      await this.#captain.reported(routine, ended).catch((error: unknown) => {
-        this.#warn(
-          `[eta] routine ${routine.id}: the report could not be announced: ${messageOf(error)}`,
-        );
-      });
+    if (!control.cancelled) {
+      this.#changed(routine.id);
+      if (ended?.status === "sent")
+        await this.#captain.reported(routine, ended).catch((error: unknown) => {
+          this.#warn(
+            `[eta] routine ${routine.id}: the report could not be announced: ${messageOf(error)}`,
+          );
+        });
+    }
     if (!this.#closing) this.#onRunFinished?.(routine.id);
   }
 
@@ -525,6 +746,7 @@ export class RoutineRunner {
     routine: RoutineRecord,
     run: RunRecord,
     execution: RoutineScriptExecution,
+    control: RunningControl,
     triggerEvents?: PromptTriggerBatch,
   ): Promise<void> {
     let outcome: RunOutcome;
@@ -536,7 +758,7 @@ export class RoutineRunner {
     } else {
       const budgets = normalizeScriptBudgets(execution.budgets).budgets;
       const limitMs = Math.min(budgets.maxDurationMs, this.#timeoutMs);
-      const controller = new AbortController();
+      const controller = control.controller;
       let timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
@@ -547,7 +769,9 @@ export class RoutineRunner {
         );
       }, limitMs);
       const abort = () => controller.abort(new Error(INTERRUPTED));
+      control.abort = abort;
       this.#aborts.add(abort);
+      if (control.cancelled) abort();
       try {
         const previous = this.#store
           .runs(routine.id, 2)
@@ -559,8 +783,56 @@ export class RoutineRunner {
           previousRunAt: previous?.startedAt,
           triggerEvents,
           signal: controller.signal,
+          onStepBoundary: (step, summary) => {
+            if (control.cancelled) return;
+            this.#store.upsertRunStep({
+              runId: run.id,
+              index: step.index,
+              stepId: step.id,
+              kind: step.kind,
+              title: step.title,
+              status: step.status,
+              startedAt: step.startedAt,
+              finishedAt: step.finishedAt,
+              durationMs: step.durationMs,
+              preview: step.preview,
+              commands: step.commands,
+              error: step.error,
+              skipReason: step.skipReason,
+              agentId: step.agentId,
+              sessionId: step.sessionId,
+              tokenCount: step.tokenCount,
+            });
+            this.#store.updateRunSummary(run.id, {
+              tokenCount: summary.tokenCount,
+              ...(summary.gateReason !== null
+                ? { gateReason: summary.gateReason }
+                : {}),
+            });
+            this.#stepBoundary(routine.id);
+          },
+          onStepProgress: (step, summary) => {
+            if (control.cancelled) return;
+            this.#store.upsertRunStep({
+              runId: run.id,
+              index: step.index,
+              stepId: step.id,
+              kind: step.kind,
+              title: step.title,
+              status: step.status,
+              startedAt: step.startedAt,
+              commands: step.commands,
+              tokenCount: step.tokenCount,
+            });
+            this.#store.updateRunSummary(run.id, {
+              tokenCount: summary.tokenCount,
+            });
+            this.#stepProgress(routine.id);
+          },
         });
-        if (this.#closing) {
+        if (control.cancelled) {
+          outcome = { status: "failed", error: CANCELLED };
+        } else if (this.#closing) {
           outcome = { status: "failed", error: INTERRUPTED };
         } else if (timedOut && outcome.status === "failed") {
           outcome = {
@@ -571,16 +843,21 @@ export class RoutineRunner {
       } catch (error) {
         outcome = {
           status: "failed",
-          error: this.#closing
-            ? INTERRUPTED
-            : timedOut
-              ? `The run took longer than ${describeLimit(limitMs)} and was stopped.`
-              : messageOf(error),
+          error: control.cancelled
+            ? CANCELLED
+            : this.#closing
+              ? INTERRUPTED
+              : timedOut
+                ? `The run took longer than ${describeLimit(limitMs)} and was stopped.`
+                : messageOf(error),
         };
       } finally {
         clearTimeout(timer);
         this.#aborts.delete(abort);
       }
+    }
+    if (!control.cancelled && outcome.status === "failed") {
+      this.#store.failOrphanedRunningSteps(outcome.error, { runId: run.id });
     }
     const keepTriggerEventsPending =
       this.#closing ||
@@ -591,13 +868,15 @@ export class RoutineRunner {
         ? {}
         : { eventTtlMs: this.#eventTtlMs }),
     });
-    this.#changed(routine.id);
-    if (ended?.status === "sent")
-      await this.#captain.reported(routine, ended).catch((error: unknown) => {
-        this.#warn(
-          `[eta] routine ${routine.id}: the report could not be announced: ${messageOf(error)}`,
-        );
-      });
+    if (!control.cancelled) {
+      this.#changed(routine.id);
+      if (ended?.status === "sent")
+        await this.#captain.reported(routine, ended).catch((error: unknown) => {
+          this.#warn(
+            `[eta] routine ${routine.id}: the report could not be announced: ${messageOf(error)}`,
+          );
+        });
+    }
     if (!this.#closing) this.#onRunFinished?.(routine.id);
   }
 
@@ -611,6 +890,8 @@ export class RoutineRunner {
     if (active.said !== undefined) return saidOutcome(active);
     const handoff =
       active.handoff === undefined ? {} : { handoff: active.handoff };
+    if (stopped === "cancelled")
+      return { status: "failed", error: CANCELLED, ...handoff };
     if (stopped === "closing" && active.parkedAtClose === true)
       return {
         status: "failed",

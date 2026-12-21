@@ -48,7 +48,7 @@ import {
 import { defineTool, text, toKernelTool, toolError } from "@eta/harness";
 import { Type } from "typebox";
 import { resolveNamed } from "../conversations/routing";
-import { taskOf } from "../session-owner";
+import { heldIn, taskOf } from "../session-owner";
 import { ARCHIVED_RULE, archivedNote, archivedSaid } from "./archived";
 import { GROUP_WAKE_BUDGET } from "./group-wake";
 import { executorOf } from "./store";
@@ -208,11 +208,13 @@ export function taskSessionTools(
       meta.conversationId,
       (runId) => deps.runner.runOf(runId)?.taskId,
     );
-    if (taskId === undefined)
+    if (taskId === undefined) {
+      if (heldIn(meta.conversationId) === "routine") return [];
       return conversationTools(deps, {
         agentId: meta.agentId,
         conversationId: meta.conversationId,
       });
+    }
     // A session of the task that is not its executor's is an agent mentioned on it: the
     // executor is the assignee when one was named, which is not always the maker.
     const task = deps.board.find(taskId);

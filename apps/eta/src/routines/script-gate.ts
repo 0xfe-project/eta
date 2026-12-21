@@ -1,12 +1,12 @@
 /**
  * Pre-Creation Verification Gate for Code-First `execution.mode = "script"` routines.
  *
- * Orchestrates the 3 mandatory gates before a scripted routine can be saved or activated:
- * - Gate 2: Static AST, import whitelist (`eta:watch`, `eta:routine`, `eta:ai`), write permissions, and budgets.
- * - Gate 1: TLA+/TLC formal verification (requires companion `tlaSpec` or `workflowGraph` when the script
- *   performs writes, loops, or AI calls; pure read-only pre-filters skip TLA+).
- * - Gate 3: Read-only Dry-Run execution of `check(ctx)` + `run(ctx)` against live read-only data with all
- *   writes captured by the dry-run recorder (0 real side effects).
+ * Orchestrates the 3 verification gates before a scripted routine can be saved or activated:
+ * - Gate 2: Real static AST/lexical check, import whitelist (`eta:watch`, `eta:routine`, `eta:ai`),
+ *   export validation, write permissions, `check()` purity, and budgets.
+ * - Gate 1: Opt-in TLA+/TLC formal verification when `tlaSpec` or `workflowGraph` is provided.
+ * - Gate 3: Read-only Dry-Run execution of `check(ctx)` + `run(ctx)` against live read-only data
+ *   with all writes captured by the dry-run recorder (0 real side effects) and `steps[]` recorded.
  */
 import type {
   RoutineExecution,
@@ -191,7 +191,7 @@ export async function verifyRoutineScript(
     };
   }
 
-  // Gate 1: TLA+/TLC model checking (skipped only for pure read-only scripts with no spec).
+  // Gate 1: Opt-in TLA+/TLC model checking (runs when `tlaSpec` or `workflowGraph` is supplied).
   const tla: ScriptTlaResult = await verifyRoutineTla({
     requiresTla: ast.requiresTla,
     tlaSpec: input.execution.tlaSpec,
@@ -220,6 +220,7 @@ export async function verifyRoutineScript(
   const now = (input.runtimeDeps.now ?? Date.now)();
   const dryRunResult = await executeRoutineScript(input.runtimeDeps, {
     routineId: input.routineId ?? "dry-run",
+    runId: "dry-run",
     routineName: input.routineName ?? "Dry-Run Routine",
     timezone: input.timezone ?? "UTC",
     script: input.execution.script,

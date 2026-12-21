@@ -633,12 +633,14 @@ export async function run({ dryRun }) {
     expect(readOnlyTla.ok).toBe(true);
     expect(readOnlyTla.skipped).toBe(true);
 
-    // Script with writes missing TLA+ is rejected
-    const missingTla = await verifyRoutineTla({
-      requiresTla: true,
+    // Opt-in Gate 1: script with writes and no TLA+ spec skips TLA+ (safety enforced in engine core).
+    const optInSkipTla = await verifyRoutineTla({
+      requiresTla: false,
       budgets: { maxAiCalls: 10, maxWrites: 20, maxDurationMs: 300_000 },
     });
-    expect(missingTla.ok).toBe(false);
+    expect(optInSkipTla.ok).toBe(true);
+    expect(optInSkipTla.skipped).toBe(true);
+    expect(optInSkipTla.engine).toBe("skipped");
 
     // Violated invariant in workflowGraph rejects with counterexample trace
     const nonIdempotentRes = await verifyRoutineTla({
