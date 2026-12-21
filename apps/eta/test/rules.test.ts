@@ -420,5 +420,58 @@ describe("briefing", () => {
     const normal = tell([row(1, { text: "hello" })], 1);
     expect(normal.text).not.toContain("Do not rubber-stamp");
     expect(normal.text).not.toContain("gh pr diff");
+    expect(result.text).not.toContain("(from task session)");
+    expect(result.text).not.toContain("isolated task session");
+  });
+
+  it("frames same-agent task_result, task_question, and task_ask posts as cross-scope and keeps earlier unseen task posts visible", () => {
+    const cases: { event: string; phrase: string }[] = [
+      { event: "task_result", phrase: "Do not rubber-stamp" },
+      { event: "task_question", phrase: "mid-task question" },
+      { event: "task_ask", phrase: "answer_task_question" },
+    ];
+    for (const { event, phrase } of cases) {
+      const told = tell(
+        [
+          row(1, {
+            author: "agent",
+            agentId: "a",
+            text: "own normal reply",
+          }),
+          row(2, {
+            author: "agent",
+            agentId: "a",
+            text: "#10 Earlier post",
+            data: { event: "task_result" },
+          }),
+          row(3, {
+            author: "agent",
+            agentId: "a",
+            text: `#12 Current ${event}`,
+            data: { event },
+          }),
+          row(4, {
+            author: "agent",
+            agentId: "a",
+            replyToId: "m3",
+            status: "working",
+            text: "",
+          }),
+        ],
+        3,
+        0,
+        "a",
+      );
+      expect(told.text).not.toContain("own normal reply");
+      expect(told.text).toContain(
+        "- Ada (from task session): #10 Earlier post",
+      );
+      expect(told.text).toContain(
+        `Ada (from task session) says:\n#12 Current ${event}`,
+      );
+      expect(told.text).toContain("isolated task session");
+      expect(told.text).toContain(phrase);
+      expect(told.seen).toBe(4);
+    }
   });
 });

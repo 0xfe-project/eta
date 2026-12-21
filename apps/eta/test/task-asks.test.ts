@@ -38,10 +38,11 @@ async function room(
   } = {},
 ) {
   const { models, requests } = scriptedModels((request) => {
-    if (request.agent === "Ada") {
+    if (request.agent === "Ada" || !onTask(request)) {
       if (request.lastRole === "toolResult") return say("done");
       const interactionId = questionIdOf(request);
-      if (interactionId === undefined) return say("noted");
+      if (interactionId === undefined)
+        return say(request.agent === "Ada" ? "noted" : "ok");
       if (maker === "nothing") return say("done");
       return maker === "answer"
         ? call("answer_task_question", {
@@ -54,7 +55,6 @@ async function room(
             reason: "it is the user's taste",
           });
     }
-    if (!onTask(request)) return say("ok");
     if (request.lastRole === "toolResult" && options.questions !== undefined) {
       const answered = request.transcript.filter((line) =>
         line.startsWith("toolResult"),
@@ -293,12 +293,37 @@ describe("an executor's question on a task", () => {
     ).toBe(true);
   });
 
-  it("goes to the user at once when the executor made the task itself", async () => {
+  it("routes a self-created group-linked task's question to the maker's group session", async () => {
     const r = await room("answer", { bySelf: true });
+    await until(() => status(r.w, r.task.id) === "in_review");
+    expect(rows(r.w).filter((row) => row.status === "pending")).toEqual([]);
+    expect(rows(r.w).map((row) => row.status)).toEqual(["answered"]);
+    const notes = timeline(r.w, r.task.id).join("\n");
+    expect(notes).toContain("Answer: teal");
+    const asked = r.requests.find(
+      (request) =>
+        request.agent === "Bea" &&
+        !onTask(request) &&
+        questionIdOf(request) !== undefined,
+    );
+    expect(asked).toBeDefined();
+    expect(asked!.last).toContain("Bea (from task session) says:");
+    expect(asked!.last).toContain("isolated task session");
+    expect(r.w.host.product.board.detail(r.task.id)?.runs).toHaveLength(1);
+  });
+
+  it("goes to the user at once when a self-created task has no linked group", async () => {
+    const r = await room("answer", { bySelf: true, unlinked: true });
     await until(() => rows(r.w).some((row) => row.status === "pending"));
     expect(
-      r.requests.some((request) => request.agent === "Ada" && onTask(request)),
+      r.requests.some(
+        (request) =>
+          request.agent === "Bea" &&
+          !onTask(request) &&
+          questionIdOf(request) !== undefined,
+      ),
     ).toBe(false);
+    expect(r.w.host.product.board.detail(r.task.id)?.runs).toHaveLength(1);
   });
 
   it("completes the maker's consult fallback run without posting trailing prose as a second comment after answer_task_question", async () => {

@@ -1352,8 +1352,9 @@ function runTools(
       "the delivery, says what the user should check, and states any decision they have to make. " +
       "With blocked, say what you need instead. Call it when you are done: a run that stops " +
       "without it is reminded once, then fails. When the task is linked to a group, the result " +
-      "is posted there; notify @-mentions other members of that group in it, who wake in the " +
-      "group with its whole history to look at the result (conversation_info lists them). A task " +
+      "is posted there; notify @-mentions members of that group in it (including your group " +
+      "session when named), who wake in the group with its whole history to look at the result " +
+      "(conversation_info lists them). A task " +
       `wakes its group at most ${GROUP_WAKE_BUDGET} times until the user writes again; past that ` +
       "the result is posted but wakes nobody.",
     parameters: Type.Object({
@@ -1369,7 +1370,7 @@ function runTools(
       notify: Type.Optional(
         Type.Array(Type.String(), {
           description:
-            "Members of the task's linked group to @-mention in the result and wake there, by name: only current members, not you",
+            "Members of the task's linked group to @-mention in the result and wake there, by name: any current member (including your group session)",
         }),
       ),
     }),
@@ -1444,8 +1445,9 @@ function runTools(
     description:
       "Ask the task's currently linked group a question mid-task (for decisions or questions that " +
       "need the group's history; execution details stay on the task). Posts in the linked group " +
-      "quoting this task's number, @-mentions only current members of that group (never you), and " +
-      "wakes them there (conversation_info lists them). Refused when the task has no linked group. " +
+      "quoting this task's number, @-mentions only current members of that group (including your " +
+      "group session when named), and wakes them there (conversation_info lists them). Refused when " +
+      "the task has no linked group. " +
       `A task wakes its group at most ${GROUP_WAKE_BUDGET} times until the user writes again; past ` +
       "that the question is posted but wakes nobody. After asking, you can keep working or call " +
       'wait_external with { mode: "event", condition: { kind: "reply" }, ... } to release your ' +
@@ -1457,7 +1459,7 @@ function runTools(
       mention: Type.Optional(
         Type.Array(Type.String(), {
           description:
-            "Members of the task's linked group to @-mention and wake there, by name: only current members, not you",
+            "Members of the task's linked group to @-mention and wake there, by name: any current member (including your group session)",
         }),
       ),
     }),

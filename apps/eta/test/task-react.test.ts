@@ -232,14 +232,35 @@ describe("a finished task and the agent that made it", () => {
     });
   });
 
-  it("leaves a task its executor made itself, and the user's task, alone", async () => {
-    for (const by of ["self", "user"] as const) {
-      const r = await room({ react: true, by });
-      await settled(r);
-      expect(results(r)[0]?.mentions).toEqual([]);
-      expect(inGroup(r, "Ada")).toHaveLength(0);
-      expect(onTheTask(r, "Ada")).toHaveLength(0);
-    }
+  it("wakes the maker's group session on a self-made task and leaves the user's task alone", async () => {
+    const self = await room({ react: true, by: "self" });
+    await settled(self);
+    expect(results(self)[0]).toMatchObject({
+      author: "agent",
+      agentId: self.ids.bea,
+      mentions: [self.ids.bea],
+      data: {
+        taskId: self.task.id,
+        woke: [self.ids.bea],
+        taskWake: self.task.id,
+      },
+    });
+    expect(inGroup(self, "Bea")).toHaveLength(1);
+    expect(inGroup(self, "Bea")[0]!.last).toContain(
+      "Bea (from task session) says:",
+    );
+    expect(inGroup(self, "Bea")[0]!.last).toContain("isolated task session");
+    expect(
+      onTheTask(self, "Bea").filter((q) => q.lastRole !== "toolResult"),
+    ).toHaveLength(1);
+    expect(inGroup(self, "Ada")).toHaveLength(0);
+
+    const user = await room({ react: true, by: "user" });
+    await settled(user);
+    expect(results(user)[0]?.mentions).toEqual([]);
+    expect(inGroup(user, "Ada")).toHaveLength(0);
+    expect(inGroup(user, "Bea")).toHaveLength(0);
+    expect(onTheTask(user, "Ada")).toHaveLength(0);
   });
 
   it("takes the setting at the next finish_task, without a restart", async () => {
@@ -299,7 +320,7 @@ describe("finish_task's notify", () => {
       /not a member/.test(q.last),
     );
     expect(refusal?.last).toContain(
-      'Dee is not a member of the group "ui"; you can notify: Ada, Cy',
+      'Dee is not a member of the group "ui"; you can notify: Ada, Bea, Cy',
     );
     // The retry without notify is the one result; Dee is not woken anywhere.
     expect(results(r)).toHaveLength(1);

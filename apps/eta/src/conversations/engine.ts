@@ -1230,11 +1230,13 @@ export class Engine {
   }
 
   /**
-   * A message the host writes in an agent's name from outside the conversation (a task's result),
-   * naming `mentions` and waking `wake` of them: each woken member answers it in the conversation,
-   * in its own session there, told everything it has not seen yet. It is its own root, so what the
-   * woken members mention among themselves has a wake budget of its own. Members who left are not
-   * woken. Returns the row and whom it woke.
+   * A message the host writes in an agent's name from outside the conversation (a task's result,
+   * question, or escalated ask), naming `mentions` and waking `wake` of them: each woken member
+   * answers it in the conversation, in its own session there, told everything it has not seen yet.
+   * Because it originates from an external scope (such as an isolated task session) rather than a
+   * member's conversation session, `wake` may include `input.agentId` itself (still requiring
+   * `members.has(id)`). It is its own root, so what the woken members mention among themselves has
+   * a wake budget of its own. Members who left are not woken. Returns the row and whom it woke.
    */
   postFrom(input: {
     conversationId: string;
@@ -1251,9 +1253,7 @@ export class Engine {
         .participants(input.conversationId)
         .map((participant) => participant.agentId),
     );
-    const woke = [...new Set(input.wake)].filter(
-      (id) => id !== input.agentId && members.has(id),
-    );
+    const woke = [...new Set(input.wake)].filter((id) => members.has(id));
     const replies: MessageView[] = [];
     let message!: MessageView;
     this.#db.transaction(() => {

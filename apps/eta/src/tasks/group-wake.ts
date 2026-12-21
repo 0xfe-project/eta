@@ -50,8 +50,10 @@ export function groupWakesSpent(
 
 /**
  * The members of a task's linked group that `names` (names or ids, any case, with or without @)
- * stand for, without `self`. A name that is not a current member's is refused, with the members
- * there are; so is any name on a task that is not linked to a group.
+ * stand for, excluding `self` when non-empty. Cross-scope task-to-group callers omit `self` so an
+ * executor in an isolated task session can target its own group session. A name that is not a
+ * current member's is refused, with the members there are; so is any name on a task that is not
+ * linked to a group.
  */
 export function groupMembersNamed(
   names: readonly string[],
@@ -61,7 +63,7 @@ export function groupMembersNamed(
     name: string;
     systemRole?: "captain" | null | undefined;
   }[],
-  self: string,
+  self = "",
 ): string[] {
   const wanted = names.filter((name) => name.trim() !== "");
   if (wanted.length === 0) return [];
