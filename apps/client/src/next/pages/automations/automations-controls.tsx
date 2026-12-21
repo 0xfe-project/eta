@@ -117,10 +117,23 @@ export function StatusDot(props: {
   );
 }
 
-/** Leading 16px trigger-kind glyph for calm Pure Graphite rows. */
+/** Leading 16px trigger/mode glyph for calm Prototype v5 rows. */
 export function triggerGlyphName(
-  routine: Pick<RoutineSummary, "schedule" | "trigger">,
+  routine: Pick<RoutineSummary, "schedule" | "trigger" | "execution">,
 ): KubaiIconName {
+  const exec = routine.execution;
+  if (exec?.mode === "script") {
+    const usesAi =
+      exec.script.includes("eta:ai") || exec.script.includes("ai.agent(");
+    if (!usesAi) return "terminal";
+    if (
+      routine.schedule?.kind === "cron" &&
+      routine.schedule.cron.startsWith("*/")
+    ) {
+      return "captain";
+    }
+    return "workflow";
+  }
   const provider = routine.trigger?.provider;
   if (provider === "webhook") return "globe";
   if (provider === "watch") return "terminal";

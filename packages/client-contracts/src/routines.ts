@@ -572,6 +572,7 @@ export interface RoutineArgs {
   webhookSetSecret: { routineId: string; secret: string };
   /** Runs the Pre-Creation Verification Gate (AST/budget audit, TLA+/TLC, read-only dry-run). */
   verifyScript: {
+    routineId?: string;
     name?: string;
     trigger?: RoutineTrigger | null;
     execution: RoutineExecution;

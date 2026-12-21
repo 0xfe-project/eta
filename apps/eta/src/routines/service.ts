@@ -157,6 +157,13 @@ export class RoutineService {
       input.trigger === undefined || input.trigger === null
         ? null
         : parseTrigger(input.trigger, this.#deps.triggers);
+    if (trigger !== null) {
+      await this.#deps.triggers?.validateTrigger({
+        trigger,
+        routineId: input.routineId,
+        enabled: true,
+      });
+    }
     if (this.#deps.verifyScript === undefined) {
       throw new Error("script verification is not configured on this host");
     }

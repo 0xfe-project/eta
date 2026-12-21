@@ -4,8 +4,9 @@ Scheduled/triggered routines (`AutomationsPage`) and spend/token/quota analytics
 
 ## Sub-features
 
-- `automations-roster`: attention cards, active/paused duty roster with health strips, Run/Toggle/Mark-read, and `ReportReaderModal` (brief versions + feedback).
-- `rule-and-triggers`: `RuleEditorModal` with cron/timezone schedules and triggers (Composio, webhook, RSS, web-monitor, file-watch, eta-events, watch).
+- `automations-roster`: Rules | Runs tabs, attention cards, active/paused rows, Run/Stop (`routines.cancelRun`), Toggle/Mark-read, and Empty State `<StarterRecipes />` 2-col grid (1-col on Phone) + compact `"Start from recipe"` strip in `+ New`.
+- `pipeline-spine`: Borderless tonal `<PipelineSpine />` (`apps/client/src/next/pages/automations/pipeline-spine.tsx` backed by `shared/routines/spine.ts`) inside a 204px Left Run Rail (180px Tablet, `.phone-run-picker` bottom-sheet bar below 768px) + 680px Editorial Column; solid/dashed 1px connectors, amber `.gate-stop` banner, and `"Inspect session"` modal (`NextProcessModal` + `followSession`).
+- `rule-and-triggers`: In-page `RuleConfigView` hydrating & persisting `execution` (`mode`, `script`, `writes`, `budgets`) and first-class `conversationId` (falling back to legacy brief suffix via `resolveRoutineConversationId`), auto-suggesting missing Gate 2 `detectedWrites` (`Grant writes`), wiring `Test` to real `routines.verifyScript` + `TriggerProvider.validate()`, and rendering live Gate 3 Dry-Run `<PipelineSpine />` preview inline below the editor.
 - `script-mode`: Code-First `execution.mode = "script"` running ESM `check(ctx)` / `run(ctx)` inside `@eta/harness` `Realm` (`"eta:routine"` exporting `routine`, `"eta:ai"` exporting `ai`, `"eta:watch"` exporting `github`/`http`/`board`, never `eta`), with `routine.step` (`setTitle`, `log`, `kind`, `when`, `skipReason`, `idempotencyKey`), `routine.skip`, implicit single-step fallback, and capability-scoped `ai.agent` child sessions (`routine:<runId>:step:<idx>`). Verified by real Gate 2 AST auditing (`hasCheck`, `hasRun`, `detectedWrites`, `detectedAiCalls`, `detectedLoops`, `check()` purity, forbidden `"eta"` imports), opt-in Gate 1 TLA+/TLC (when `tlaSpec` or `workflowGraph` is provided), engine-level causal-chain cycle protection, and Gate 3 read-only dry-run `steps[]` preview.
 - `live-steps-and-cancel`: Two-tier wire streaming (`wire.pushNow("routines.<id>")` + paced `wire.push("routines")` on step boundaries; paced `wire.push("routines.<id>")` on intra-step logs/tools/tokens), live `activeStepTitle` on `RunListing`, real `routines.cancelRun` cancellation via per-routine `AbortController`, and 1-row `agent` Spine synthesis (`Captain · <routine.name>`) for prompt-mode runs with a `sessionId`.
 - `trigger-validation`: All built-in trigger providers (`watch`, `webhook`, `rss`, `web-monitor`, `file-watch`) implement pre-save `TriggerProvider.validate()` (`rss` and `web-monitor` validate statically without network fetches so temporarily unreachable hosts can still save in `status: "error"` during `provision()`).
@@ -19,7 +20,7 @@ Open Automations (`next-nav-routines`) or Usage (`next-nav-usage`) from the side
 ## How to verify
 
 ```sh
-bun run --cwd apps/client test test/next-automations-usage-stack6.test.tsx
+bun run --cwd apps/client test test/routines-spine-recipes.test.ts test/next-automations.test.tsx test/next-automations-pr3.test.tsx test/next-automations-usage-stack6.test.tsx
 bun run --cwd apps/eta test test/routines.test.ts test/watch-triggers.test.ts test/routine-script-mode.test.ts test/routine-runtime-steps.test.ts test/usage.test.ts
 ```
 

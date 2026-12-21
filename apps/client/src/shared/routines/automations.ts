@@ -306,10 +306,6 @@ export function formatRunDuration(
   return rem > 0 ? `${minutes}m ${rem}s` : `${minutes}m`;
 }
 
-export function runIsOk(status: RunStatus): boolean {
-  return status === "sent" || status === "no_news";
-}
-
 /** The report markdown without a leading heading that only repeats `run.title`. */
 export function reportBody(run: Pick<RunView, "title" | "report">): string {
   const report = run.report ?? "";
@@ -425,6 +421,38 @@ const TARGET_SUFFIX_PATTERNS = [
   /\n*Send the summary to group "([^"]+)"\.\s*$/,
 ] as const;
 
+/** Strip any legacy appended target-group delivery suffix from a brief. */
+export function stripTargetGroupSuffix(brief: string): string {
+  let cleaned = brief.trim();
+  for (const pattern of TARGET_SUFFIX_PATTERNS) {
+    cleaned = cleaned.replace(pattern, "").trimEnd();
+  }
+  return cleaned;
+}
+
+/**
+ * Prefer first-class `routine.conversationId` over legacy brief suffix parsing,
+ * keeping regex fallback read-compat for older routines created before migration 0082.
+ */
+export function resolveRoutineConversationId(
+  routine: Pick<RoutineInfo, "conversationId"> | null | undefined,
+  brief: string,
+  groups: readonly Pick<ConversationSummary, "id" | "name">[],
+): { body: string; conversationId: string | null } {
+  const direct =
+    typeof routine?.conversationId === "string"
+      ? routine.conversationId.trim()
+      : "";
+  if (direct !== "") {
+    return { body: stripTargetGroupSuffix(brief), conversationId: direct };
+  }
+  const legacy = extractTargetGroupFromBrief(brief, groups);
+  return {
+    body: legacy.body,
+    conversationId: legacy.groupId ? legacy.groupId : null,
+  };
+}
+
 /** Extract a previously appended target-group delivery suffix from a brief when editing. */
 export function extractTargetGroupFromBrief(
   brief: string,
@@ -451,10 +479,7 @@ export function composeBriefWithTarget(
   brief: string,
   targetGroupName: string | null,
 ): string {
-  let cleaned = brief.trim();
-  for (const pattern of TARGET_SUFFIX_PATTERNS) {
-    cleaned = cleaned.replace(pattern, "").trimEnd();
-  }
+  const cleaned = stripTargetGroupSuffix(brief);
   if (!targetGroupName) return cleaned;
   const suffix = localizedText(
     `Send the summary to group "${targetGroupName}".`,
@@ -613,13 +638,6 @@ export function buildRoutineTriggerPayload(input: {
     mode: input.effectiveMode,
     pollingIntervalMinutes,
   };
-}
-
-/** Count finished runs or total runs for report modal subtitle. */
-export function formatRunCount(count: number): string {
-  return formatLocale() === "zh-CN"
-    ? `共 ${count} 次记录`
-    : `${count} ${count === 1 ? "run" : "runs"}`;
 }
 
 /** Status badge label and semantic tone for a RunView in the Report Reader Modal. */
