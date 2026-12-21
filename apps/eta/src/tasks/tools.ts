@@ -1406,6 +1406,12 @@ function runTools(
         description:
           'The watch: { mode: "declarative", probe, initial, states, handoff, timeoutMs, onTimeout, maxProbeFailures }, { mode: "esm", script, initial, states, vars?, handoff, timeoutMs, onTimeout, maxProbeFailures }, or { mode: "event", condition, handoff, timeoutMs, onTimeout }',
       }),
+      url: Type.Optional(
+        Type.String({
+          description:
+            "Optional http(s) URL to link from the wait card (auto-derived for GitHub PR CI watches)",
+        }),
+      ),
     }),
     prepareArguments: (args) => {
       // A model sends the machine as a JSON string now and then.
@@ -1429,7 +1435,7 @@ function runTools(
       try {
         const outcome = await runner.park(
           workingRun().id,
-          { watch: args.watch, summary: args.summary },
+          { watch: args.watch, summary: args.summary, url: args.url },
           call.signal,
         );
         return waitResult(outcome);

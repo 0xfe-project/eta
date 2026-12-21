@@ -23,6 +23,10 @@ const summary: TaskWatchSummaryView = {
   expiresAt: now + 55 * 60_000,
   consecutiveFailures: 0,
   lastError: null,
+  link: {
+    label: "PR #1339 CI",
+    url: "https://github.com/0xfe-project/eta/pull/1339/checks",
+  },
 };
 
 const detail = (

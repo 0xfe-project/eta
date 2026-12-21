@@ -635,7 +635,11 @@ function listPlaywrightModuleCandidates(): string[] {
   const bunCacheDir = join(home, ".bun", "install", "cache");
   if (existsSync(bunCacheDir)) {
     const cached = readdirSync(bunCacheDir)
-      .filter((entry) => entry.startsWith("playwright-core"))
+      .filter(
+        (entry) =>
+          entry.startsWith("playwright-core") ||
+          entry.startsWith("playwright@"),
+      )
       .sort()
       .reverse();
     for (const entry of cached) {
@@ -1160,6 +1164,121 @@ async function seedHostData(
           dependsOn: summary.taskIds[0],
         });
       }
+    }
+    if (preset === "rich" && summary.taskIds[0]) {
+      const watchTaskId = summary.taskIds[0];
+      const dbPath = join(shotHome, ".eta", "eta.sqlite");
+      const now = Date.now();
+      const db = new Database(dbPath);
+      try {
+        db.query(
+          `INSERT INTO task_run (id, task_id, status, created_at, started_at, finished_at)
+           VALUES (?, ?, 'completed', ?, ?, ?)`,
+        ).run(
+          "run-seed-watch",
+          watchTaskId,
+          now - 240_000,
+          now - 240_000,
+          now - 180_000,
+        );
+        db.query("UPDATE task SET status = 'in_progress' WHERE id = ?").run(
+          watchTaskId,
+        );
+        const watchSpec = {
+          mode: "declarative",
+          probe: {
+            adapter: "github_pr",
+            repo: "0xfe-project/eta",
+            number: 1694,
+          },
+          initial: "ci",
+          states: {
+            ci: {
+              label: "CI running",
+              intervalMs: 60_000,
+              on: [
+                {
+                  when: { eq: [{ path: "data.summary.pending" }, 0] },
+                  to: "green",
+                },
+              ],
+            },
+            green: { label: "CI passed", wake: true },
+          },
+          handoff: "Leave PR open for review once 3-platform CI turns green.",
+          timeoutMs: 7_200_000,
+          onTimeout: "wake",
+          maxProbeFailures: 3,
+        };
+        const lastResult = {
+          adapter: "github_pr",
+          via: "api",
+          ok: true,
+          truncated: false,
+          elapsedMs: 142,
+          data: {
+            repo: "0xfe-project/eta",
+            number: 1694,
+            title: "Simplify external wait card",
+            state: "open",
+            draft: false,
+            mergeable: true,
+            mergeableState: "clean",
+            headSha: "abc1234",
+            url: "https://github.com/0xfe-project/eta/pull/1694",
+            summary: {
+              total: 4,
+              pass: 3,
+              fail: 0,
+              pending: 1,
+              skipping: 0,
+              cancel: 0,
+            },
+            checks: [],
+          },
+        };
+        const history = [
+          { from: "queued", to: "ci", label: "CI started", at: now - 120_000 },
+        ];
+        const lastEffects = [
+          {
+            name: "probe.github_pr",
+            status: "ok",
+            ms: 142,
+            detail: "open https://github.com/0xfe-project/eta/pull/1694",
+          },
+        ];
+        db.query(
+          `INSERT INTO task_watch
+             (id, owner_kind, owner_id, task_id, agent_id, dedupe_key, notify_on_timeout,
+              run_id, machine_id, mode, status, summary, handoff, spec_json, current_state,
+              phase_label, vars_json, history_json, last_effects_json, last_result_json,
+              last_error, consecutive_failures, consecutive_timeouts, next_check_at, expires_at,
+              created_at, updated_at, finished_at)
+           VALUES (?, 'task', ?, ?, NULL, NULL, 1, 'run-seed-watch', NULL, 'declarative', 'active', ?, ?, ?, 'ci', 'CI running', '{}', ?, ?, ?, NULL, 0, 0, ?, ?, ?, ?, NULL)`,
+        ).run(
+          "watch-seed-1694",
+          watchTaskId,
+          watchTaskId,
+          "CI of PR #1694 — waiting for macOS, Linux, and Windows checks",
+          "Leave PR open for review once 3-platform CI turns green.",
+          JSON.stringify(watchSpec),
+          JSON.stringify(history),
+          JSON.stringify(lastEffects),
+          JSON.stringify(lastResult),
+          now + 3_600_000,
+          now + 7_200_000,
+          now - 180_000,
+          now - 30_000,
+        );
+      } finally {
+        db.close();
+      }
+      await wire.call("tasks", "update", {
+        taskId: watchTaskId,
+        description:
+          "Confirm equal-width cards on desktop and compact rows on mobile while parked on PR #1694 CI.",
+      });
     }
 
     const { routine } = await wire.call<{ routine: { id: string } }>(

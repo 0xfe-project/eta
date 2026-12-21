@@ -109,10 +109,19 @@ test("NextInboxPage previews all 5 variants, supports full actions, and jumps to
 });
 
 test("NextTasksPage supports List/Board switching, Display Options, Detail pane, and 560px Modal", async () => {
+  const opened: string[] = [];
   const app = await open(fixture, {
     width: 1280,
     height: 800,
     locale: "zh-CN",
+    modules: {
+      nsh: {
+        openUrl: (url: string) => {
+          opened.push(url);
+          return { opened: true };
+        },
+      },
+    },
   });
 
   // Navigate to Tasks (任务). The detail stays closed until a row is opened.
@@ -152,7 +161,24 @@ test("NextTasksPage supports List/Board switching, Display Options, Detail pane,
   expect(app.texts()).toContain(
     "Rebase claude/logs-debugging-polish onto origin/main.",
   );
-  // Shows external wait & subtasks & delete/archive buttons
+  // Shows external wait (collapsed by default with CI link), subtasks & delete/archive buttons
+  await app.waitFor("id:next-modal-external-wait");
+  expect(app.shows("id:next-modal-external-wait-details")).toBe(false);
+  expect(app.shows("id:next-modal-cancel-watch-btn")).toBe(true);
+  await app.press("id:next-modal-external-wait-link");
+  expect(opened).toEqual([
+    "https://github.com/0xfe-project/eta/pull/1322/checks",
+  ]);
+  expect(app.shows("id:next-modal-external-wait-details")).toBe(false);
+  await app.press("id:next-modal-external-wait-toggle");
+  await app.waitFor("id:next-modal-external-wait-details");
+  expect(app.texts()).toContain("Waiting for PR #1322 CI checks");
+  expect(app.texts()).toContain("PR #1322 (open) · 1 pass, 2 pending");
+  expect(
+    app.texts().some((t) => t.includes("queued → pending (CI started)")),
+  ).toBe(true);
+  await app.press("id:next-modal-external-wait-toggle");
+  await app.waitFor("id:next-modal-external-wait-details", { state: "gone" });
   await app.waitFor("id:next-modal-archive");
   await app.waitFor("id:next-modal-delete");
   await app.waitFor("id:next-modal-add-subtask-btn");
@@ -165,8 +191,22 @@ test("NextTasksPage supports List/Board switching, Display Options, Detail pane,
   await app.waitFor("id:next-modal-delete-confirm", { state: "gone" });
   await app.press("id:next-modal-close");
 
-  // Detail pane: external wait, artifact preview, and wake: false comment toggle
+  // Detail pane: external wait (collapsed by default with CI link + expand), artifact preview, and wake: false comment toggle
   await app.waitFor("id:next-task-pane-external-wait");
+  expect(app.shows("id:next-task-pane-external-wait-details")).toBe(false);
+  await app.press("id:next-task-pane-external-wait-link");
+  expect(opened).toEqual([
+    "https://github.com/0xfe-project/eta/pull/1322/checks",
+    "https://github.com/0xfe-project/eta/pull/1322/checks",
+  ]);
+  await app.press("id:next-task-pane-external-wait-toggle");
+  await app.waitFor("id:next-task-pane-external-wait-details");
+  expect(app.texts()).toContain("Waiting for PR #1322 CI checks");
+  expect(app.texts()).toContain("PR #1322 (open) · 1 pass, 2 pending");
+  await app.press("id:next-task-pane-external-wait-toggle");
+  await app.waitFor("id:next-task-pane-external-wait-details", {
+    state: "gone",
+  });
   await app.waitFor("id:next-task-artifact-art-1");
   await app.press("id:next-task-detail-note-only-btn");
   expect(app.texts()).toContain("不唤醒任何人");

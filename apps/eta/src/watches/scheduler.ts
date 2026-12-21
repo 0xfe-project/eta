@@ -389,7 +389,15 @@ export class WatchScheduler {
         ...watch.history,
         ...tick.moves.map((move) => ({ ...move, at })),
       ].slice(-HISTORY_KEPT);
+      const nextSpec =
+        machine.url === undefined &&
+        tick.probedLink !== undefined &&
+        (machine.probedLink?.url !== tick.probedLink.url ||
+          machine.probedLink?.label !== tick.probedLink.label)
+          ? { ...machine, probedLink: tick.probedLink }
+          : undefined;
       const patch = {
+        ...(nextSpec === undefined ? {} : { spec: nextSpec }),
         currentState: tick.state,
         phaseLabel: tick.phaseLabel,
         vars: tick.vars,

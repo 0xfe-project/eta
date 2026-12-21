@@ -37,6 +37,7 @@ import type { BoardTaskStatus, TaskActivityView } from "@eta/client-contracts";
 import type { Database } from "bun:sqlite";
 import type { WatchOwnerKind, WatchTransition } from "./store";
 import type { WatchValidationOptions } from "./tree";
+import { validateWatchUrl } from "./link";
 import { WATCH_MAX_TIMEOUT_MS } from "./tree";
 
 /** The statuses `task_status` waits for. */
@@ -81,6 +82,8 @@ export interface EventWatch {
   mode: "event";
   condition: EventCondition;
   handoff: string;
+  /** Optional explicit http(s) URL shown on the external wait card. */
+  url?: string | undefined;
   timeoutMs: number;
   onTimeout: "wake" | "block";
 }
@@ -140,7 +143,11 @@ export function validateEventWatch(
           `unknown field "${key}"; expected one of ${allowed.join(", ")}`,
         );
   };
-  keys(input, ["mode", "condition", "handoff", "timeoutMs", "onTimeout"], "");
+  keys(
+    input,
+    ["mode", "condition", "handoff", "url", "timeoutMs", "onTimeout"],
+    "",
+  );
   if (input.mode !== "event") fail("mode", 'must be "event"');
 
   let handoff = "";
@@ -149,6 +156,13 @@ export function validateEventWatch(
     else if (input.handoff.length > MAX_HANDOFF)
       fail("handoff", `must be at most ${MAX_HANDOFF} characters`);
     else handoff = input.handoff;
+  }
+
+  let url: string | undefined;
+  if (input.url !== undefined) {
+    const checkedUrl = validateWatchUrl(input.url);
+    if (!checkedUrl.ok) fail("url", checkedUrl.message);
+    else url = checkedUrl.url;
   }
 
   const maxTimeoutMs = options.maxTimeoutMs ?? WATCH_MAX_TIMEOUT_MS;
@@ -177,7 +191,14 @@ export function validateEventWatch(
     return { ok: false, errors };
   return {
     ok: true,
-    watch: { mode: "event", condition, handoff, timeoutMs, onTimeout },
+    watch: {
+      mode: "event",
+      condition,
+      handoff,
+      ...(url === undefined ? {} : { url }),
+      timeoutMs,
+      onTimeout,
+    },
   };
 }
 

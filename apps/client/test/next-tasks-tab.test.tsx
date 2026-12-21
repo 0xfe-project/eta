@@ -150,14 +150,23 @@ test("DockedTaskDetail header is borderless and omits redundant executor/run-tag
 });
 
 test("DockedTaskDetail renders active external wait and blocked strips in Zone C directly above the composer", async () => {
+  const opened: string[] = [];
   const app = await open(fixture, {
     width: 1280,
     height: 800,
     locale: "en-US",
+    modules: {
+      nsh: {
+        openUrl: (url: string) => {
+          opened.push(url);
+          return { opened: true };
+        },
+      },
+    },
   });
   await app.waitFor("id:next-tasks-sort-btn");
 
-  // 1. Active external wait sits inside Zone C above reply input, not in Zone B scroll
+  // 1. Active external wait sits inside Zone C above reply input, collapsed by default
   await app.press("id:test-open-task-wait-active");
   await app.waitFor("id:next-docked-external-wait");
 
@@ -168,7 +177,32 @@ test("DockedTaskDetail renders active external wait and blocked strips in Zone C
     app.shows("id:next-docked-scroll >> id:next-docked-external-wait"),
   ).toBe(false);
   expect(app.texts()).toContain("External wait · Watching PR");
+  expect(app.texts()).toContain("PR #1694 CI ↗");
+  // Collapsed by default: summary, check times, probe summary, and error are hidden.
+  expect(app.texts()).not.toContain("Waiting for CI checks");
+  expect(app.texts().some((t) => t.includes("Next check:"))).toBe(false);
+  expect(app.texts().some((t) => t.includes("PR #1694 (open)"))).toBe(false);
+  expect(app.texts()).not.toContain("Transient timeout on previous check");
+
+  // Clicking CI link opens the checks URL directly without expanding details.
+  await app.press("id:next-docked-external-wait-link");
+  expect(opened).toEqual([
+    "https://github.com/0xfe-project/eta/pull/1694/checks",
+  ]);
+  expect(app.shows("id:next-docked-external-wait-details")).toBe(false);
+
+  // Expanding reveals full summary, timestamps, probe summary, and lastError.
+  await app.press("id:next-docked-external-wait-toggle");
+  await app.waitFor("id:next-docked-external-wait-details");
   expect(app.texts()).toContain("Waiting for CI checks");
+  expect(app.texts().some((t) => t.includes("Next check:"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("Expires:"))).toBe(true);
+  expect(app.texts()).toContain("PR #1694 (open) · 2 pass, 1 pending");
+  expect(app.texts()).toContain("Transient timeout on previous check");
+
+  // Collapsing hides details again.
+  await app.press("id:next-docked-external-wait-toggle");
+  await app.waitFor("id:next-docked-external-wait-details", { state: "gone" });
 
   const waitRect = app.layout("id:next-docked-external-wait")!;
   const inputRect = app.layout("id:next-docked-reply-input")!;

@@ -694,6 +694,7 @@ export const tasksMessages = {
   watchNoCheckYet: ["No check run yet", "尚未执行检查"],
   watchNextCheck: ["Next check: {{time}}", "下次检查：{{time}}"],
   watchExpires: ["Expires: {{time}}", "超时时间：{{time}}"],
+  watchViewCi: ["View CI", "查看 CI"],
   watchDueNow: ["due now", "即将检查"],
   watchExpired: ["expired", "已超时"],
   watchInMinutes: ["in {{count}} min", "{{count}} 分钟后"],

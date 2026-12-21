@@ -22,13 +22,10 @@ import { buildTaskSharePayload } from "../../../shared/share-format";
 import { showShare, useShareAvailable } from "../../../shared/system-share";
 import {
   activeExternalWait,
-  externalWaitPhase,
   formatTaskUsage,
-  isWatchActive,
   taskBlockReason,
   taskCompactTime,
   taskRunTag,
-  watchFutureTime,
 } from "../../../shared/task-facts";
 import {
   confirmNextTaskMove,
@@ -66,6 +63,7 @@ import {
   TaskGlyph,
   WinkfoldAvatar,
 } from "../../ui";
+import { NextExternalWaitCard } from "./external-wait-card";
 import {
   NextTaskArchiveModal,
   NextTaskCancelModal,
@@ -1652,55 +1650,12 @@ export function NextTaskDetailModal(props: {
                 {/* External Wait */}
                 <If when={watch()}>
                   {(w) => (
-                    <View style={{ gap: space[8] }}>
-                      <NextText
-                        variant="caption"
-                        tone="muted"
-                        weight={weight.strong}
-                      >
-                        {text("nextExternalWait")}
-                      </NextText>
-                      <NextStatusBanner
-                        testID="next-modal-external-wait"
-                        tone="warning"
-                        indicator="dot"
-                        compact
-                        title={externalWaitPhase(w())}
-                        trailing={
-                          isWatchActive(w()) ? (
-                            <View
-                              role="button"
-                              onPress={() => void cancelWatch()}
-                              hoverStyle={{
-                                backgroundColor: nextElevation(c()).cardHover,
-                              }}
-                              style={{
-                                paddingVertical: space[4],
-                                paddingHorizontal: space[8],
-                                borderRadius: radius.md,
-                                ...nextElevation(c()).cardStyle,
-                                cursor: "pointer",
-                              }}
-                            >
-                              <NextText
-                                variant="caption"
-                                tone="red"
-                                weight={weight.medium}
-                              >
-                                {text("nextCancelWait")}
-                              </NextText>
-                            </View>
-                          ) : undefined
-                        }
-                      >
-                        <NextText variant="caption" tone="ink">
-                          {w().summary}
-                        </NextText>
-                        <NextText variant="caption" tone="faint" mono>
-                          {`${text("nextNextCheck")}: ${watchFutureTime(w().nextCheckAt)} · ${text("nextExpires")}: ${watchFutureTime(w().expiresAt, true)}`}
-                        </NextText>
-                      </NextStatusBanner>
-                    </View>
+                    <NextExternalWaitCard
+                      testID="next-modal-external-wait"
+                      cancelTestID="next-modal-cancel-watch-btn"
+                      watch={w()}
+                      onCancel={() => void cancelWatch()}
+                    />
                   )}
                 </If>
 

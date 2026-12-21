@@ -119,6 +119,7 @@ import {
   replyOfComment,
   validateEventWatch,
 } from "../watches/event";
+import { validateWatchUrl, watchLinkOf } from "../watches/link";
 import { dryRunEsmWatch, fitWatchExtract } from "../watches/realm";
 import { machineOfWatch } from "../watches/scheduler";
 import { WatchError } from "../watches/store";
@@ -278,6 +279,7 @@ export interface TaskRunnerDeps {
 export interface ParkRequest {
   watch: unknown;
   summary: string;
+  url?: string | undefined;
 }
 
 type AnyWatchDryRun = WatchDryRun | EsmWatchDryRun;
@@ -535,6 +537,7 @@ function watchSummaryOf(watch: WatchRecord): TaskWatchSummaryView {
     expiresAt: watch.expiresAt,
     consecutiveFailures: watch.consecutiveFailures,
     lastError: watch.lastError,
+    link: watchLinkOf(watch),
   };
 }
 
@@ -1377,6 +1380,9 @@ export class TaskRunner implements TaskRuns {
     const summary = request.summary.trim();
     if (summary === "")
       throw new Error("say in a line what you are waiting for (summary)");
+    const urlCheck = validateWatchUrl(request.url);
+    if (!urlCheck.ok) throw new Error(`invalid url: ${urlCheck.message}`);
+    const explicitUrl = urlCheck.url;
     const pending = live.handle?.pendingBackground?.() ?? 0;
     if (pending > 0) return { kind: "background", pending };
     const machine = live.machine;
@@ -1450,7 +1456,7 @@ export class TaskRunner implements TaskRuns {
       kept = {
         mode: "event",
         handoff: spec.handoff,
-        spec,
+        spec: explicitUrl === undefined ? spec : { ...spec, url: explicitUrl },
         initialState: EVENT_WAITING,
         phaseLabel: check.label,
         lastResult: { data: check.seen },
@@ -1483,10 +1489,18 @@ export class TaskRunner implements TaskRuns {
       if (dryRun.decision.wake) return { kind: "ready", dryRun };
       const at = now();
       const { machine: spec, decision } = dryRun;
+      const specWithLink =
+        explicitUrl !== undefined
+          ? { ...spec, url: explicitUrl }
+          : "probedLink" in dryRun &&
+              dryRun.probedLink !== undefined &&
+              (spec as { url?: string }).url === undefined
+            ? { ...spec, probedLink: dryRun.probedLink }
+            : spec;
       kept = {
         mode: spec.mode,
         handoff: spec.handoff,
-        spec,
+        spec: specWithLink,
         initialState: decision.state,
         phaseLabel: decision.phaseLabel,
         vars: "vars" in dryRun ? dryRun.vars : {},
