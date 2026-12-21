@@ -83,3 +83,37 @@ test("a link to an item opens the page at it", async () => {
   const app = await start(1440, { focus: "task:t1" });
   expect(selected(app, task)).toBe(true);
 });
+
+test("task-origin questions show Task #number breadcrumb and open the task directly while chat-origin questions open the conversation", async () => {
+  const app = await open("./fixtures/pending-board.tsx", {
+    width: 1440,
+    height: 800,
+    locale: "en-US",
+    platform: "web",
+    storage: { mode: "task-question" },
+  });
+  await app.waitFor("text:Which branch should I cut?");
+  expect(selected(app, "Which branch should I cut?")).toBe(true);
+  expect(app.texts()).toContain("Ada · Task #1 · Design");
+  expect(
+    app.texts().some((t) => t.startsWith("Ada · Task #1 · Design ·")),
+  ).toBe(true);
+  expect(app.shows("label:Open task")).toBe(true);
+  expect(app.shows("label:Open in conversation")).toBe(false);
+
+  // Clicking Open task jumps directly to task #1
+  await app.press("label:Open task");
+  await app.waitFor("text:OPENED_TASK:t-cut");
+
+  // Pressing Enter jumps directly to task #1
+  await app.press("label:Open conversation");
+  await app.waitFor("text:OPENED_CONV:group");
+  await app.keyboard.press("enter");
+  await app.waitFor("text:OPENED_TASK:t-cut");
+
+  // Moving to a chat-origin question (without taskId) still shows Open in conversation
+  await app.keyboard.press("down");
+  expect(selected(app, first)).toBe(true);
+  expect(app.shows("label:Open in conversation")).toBe(true);
+  expect(app.shows("label:Open task")).toBe(false);
+});

@@ -360,6 +360,7 @@ export function PendingBoard(props: {
             title={entry.item.prompt}
             detail={source(
               host.agent(entry.item.agentId)?.name ?? uiText("agent"),
+              taskLabelOf(entry.item.taskId),
               conversationName(entry.item.conversationId),
             )}
             agent={entry.item.agentId}
@@ -432,6 +433,16 @@ export function PendingBoard(props: {
     }
   }
 
+  function taskLabelOf(taskId: string | undefined): string | undefined {
+    if (!taskId) return undefined;
+    const found =
+      host.tasks().find((t) => t.id === taskId) ??
+      host
+        .list<BoardTaskView>("tasks", "archived")
+        .find((t) => t.id === taskId);
+    return found ? uiText("task", { number: found.number }) : undefined;
+  }
+
   function executorName(task: BoardTaskView) {
     const id =
       task.assigneeAgentId ??
@@ -456,12 +467,16 @@ export function PendingBoard(props: {
           entry.item.conversationId,
           entry.item.replyId,
         );
-        const open = openAt(
+        const openConversation = openAt(
           entry.item.conversationId,
           source,
           detail.onConversation,
           detail.onMessage,
         );
+        const openTask =
+          entry.item.taskId && detail.onTask
+            ? () => detail.onTask!(entry.item.taskId!)
+            : undefined;
         return (
           <DetailFrame
             title={uiText("questionFromWithCount", {
@@ -469,14 +484,19 @@ export function PendingBoard(props: {
             })}
             leading={<AgentFace id={entry.item.agentId} size={avatar.md} />}
             layout={detail.layout}
-            openLabel={uiText("pendingOpenInConversation")}
-            onOpen={open}
+            openLabel={
+              openTask
+                ? uiText("pendingOpenTask")
+                : uiText("pendingOpenInConversation")
+            }
+            onOpen={openTask ?? openConversation}
           >
             <Question
               item={entry.item}
               sheet
               wide
               keys
+              onConversation={openTask ? openConversation : undefined}
               source={<SourceContext message={source()} />}
             />
           </DetailFrame>

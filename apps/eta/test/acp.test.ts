@@ -402,6 +402,8 @@ describe("elicitation.form through the Inbox, while request_permission stays byp
       multi: false,
       status: "pending",
     });
+    expect("taskId" in pending1).toBe(false);
+    expect(pending1.taskId).toBeUndefined();
     await w.client.call("inbox", "answer", {
       id: pending1.id,
       response: { kind: "selection", selections: ["Confirm"] },
@@ -552,6 +554,54 @@ describe("elicitation.form through the Inbox, while request_permission stays byp
       fake.log().find((entry) => entry.method === "permission"),
     ).toMatchObject({ outcome: "yes" });
     expect(inboxList(w)).toEqual([]);
+  });
+
+  it("populates taskId and omits replyId when an ACP task executor raises elicitation.form", async () => {
+    const w = await host();
+    const fake = fakeAgent("fake");
+    w.client.subscribe("inbox");
+    await save(w, fake.config);
+    const agent = await w.agent("Ace", { runtime: "acp.fake" });
+    const group = await w.group(agent.homeProjectId, [agent.id], "Release Ops");
+    await w.watch(group.id);
+
+    const task = w.host.product.board.create(
+      {
+        title: "Verify release checklist",
+        description: elicitDirective(confirmPayload),
+        status: "todo",
+        conversationId: group.id,
+        workspace: "local",
+        assignee: agent.name,
+      },
+      { kind: "agent", agentId: agent.id },
+    );
+
+    await until(() => inboxList(w).some((row) => row.status === "pending"));
+    const pending = inboxList(w).find((row) => row.status === "pending")!;
+    expect(pending).toMatchObject({
+      agentId: agent.id,
+      conversationId: group.id,
+      replyId: null,
+      taskId: task.id,
+      prompt: "Push branch to origin?",
+      options: ["Confirm", "Deny"],
+      status: "pending",
+    });
+
+    const res = (await w.client.call("inbox", "answer", {
+      id: pending.id,
+      response: { kind: "selection", selections: ["Confirm"] },
+    })) as { answered: boolean };
+    expect(res.answered).toBe(true);
+    await until(() =>
+      ["completed", "failed", "interrupted"].includes(
+        w.host.product.board.detail(task.id)?.runs.at(-1)?.status ?? "",
+      ),
+    );
+    expect(inboxList(w).find((row) => row.id === pending.id)?.status).toBe(
+      "answered",
+    );
   });
 });
 

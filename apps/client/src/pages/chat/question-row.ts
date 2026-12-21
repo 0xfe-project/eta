@@ -19,7 +19,7 @@ export type QuestionSource =
  * (a run's session is the question's session), else nothing.
  */
 export function questionSource(
-  question: { replyId: string | null; sessionId: string },
+  question: { replyId: string | null; sessionId: string; taskId?: string },
   rows: readonly { id: string }[],
   tasks: readonly {
     id: string;
@@ -28,6 +28,7 @@ export function questionSource(
 ): QuestionSource | undefined {
   const index = questionRowIndex(rows, question.replyId);
   if (index !== undefined) return { kind: "row", index };
+  if (question.taskId) return { kind: "task", taskId: question.taskId };
   const task = tasks.find((entry) =>
     entry.runs.some((run) => run.sessionId === question.sessionId),
   );

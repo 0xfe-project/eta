@@ -1218,6 +1218,11 @@ export function createProduct(options: {
     interactions,
     settings: new SettingStore(db),
     timeline,
+    originOf: (taskId) => {
+      const task = taskRows.get(taskId);
+      return task?.conversationId ?? task?.originConversationId;
+    },
+    taskOfRun,
     changed: () => {
       wire?.pushNow("inbox");
       // The notifications are the same questions, said for outside the app: they move with them.
@@ -2354,7 +2359,7 @@ export function createProduct(options: {
       ],
     },
     {
-      askObserve: (meta: SessionMeta) => inbox.askObserve(originOf(meta)),
+      askObserve: inbox.askObserve,
     },
     ...(web === undefined
       ? []

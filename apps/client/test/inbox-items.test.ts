@@ -7,6 +7,7 @@ import type {
   TaskActivityView,
 } from "@eta/client-contracts";
 import { expect, test } from "nsh/test";
+import { inboxItemSubtitle } from "../src/next/pages/inbox/inbox-preview";
 import {
   collectPendingChatDecisions,
   filterOffScreenDecisions,
@@ -839,4 +840,60 @@ test("isDecisionOnScreen and filterOffScreenDecisions handle initial undefined, 
       loadedMessages,
     }),
   ).toEqual([]);
+});
+
+test("buildInboxItems propagates taskId on question items and inboxItemSubtitle includes Task #number only when present", () => {
+  const baseQuestion: InteractionView = {
+    id: "q-base",
+    sessionId: "s-1",
+    questionId: "qid-1",
+    agentId: "ada",
+    conversationId: "conv-1",
+    replyId: "m-1",
+    prompt: "Proceed?",
+    options: ["Yes", "No"],
+    multi: false,
+    status: "pending",
+    answer: null,
+    revision: 1,
+    createdAt: now - 1_000,
+    updatedAt: now - 1_000,
+  };
+  const taskQuestion: InteractionView = {
+    ...baseQuestion,
+    id: "q-task",
+    replyId: null,
+    taskId: "task-42",
+  };
+  const [taskItem, chatItem] = buildInboxItems({
+    pending: [
+      { ...taskQuestion, updatedAt: now },
+      { ...baseQuestion, updatedAt: now - 1_000 },
+    ],
+    tasks: [],
+    operations: [],
+    routines: [],
+  });
+  expect(taskItem?.taskId).toBe("task-42");
+  expect(chatItem?.taskId).toBeNull();
+
+  const text = (key: string) =>
+    ({
+      nextTaskPrefix: "Task",
+      nextAgentQuestion: "Agent question",
+    })[key] ?? key;
+
+  expect(
+    inboxItemSubtitle(taskItem!, text as never, {
+      agentName: "Ada",
+      convName: "Release Ops",
+      taskNumber: 42,
+    }),
+  ).toBe("Ada · Task #42 · Release Ops");
+  expect(
+    inboxItemSubtitle(chatItem!, text as never, {
+      agentName: "Ada",
+      convName: "Release Ops",
+    }),
+  ).toBe("Ada · Release Ops");
 });

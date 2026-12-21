@@ -1,5 +1,6 @@
 import type {
   ArtifactView,
+  BoardTaskView,
   InboxResponse,
   MessageView,
   RunView,
@@ -177,17 +178,22 @@ export function inboxItemTitle(item: NextInboxItem): string {
 export function inboxItemSubtitle(
   item: NextInboxItem,
   text: ReturnType<typeof useText>,
-  meta?: { agentName?: string; convName?: string },
+  meta?: { agentName?: string; convName?: string; taskNumber?: number },
 ): string {
   const join = (...parts: (string | undefined)[]) =>
     parts.filter(Boolean).join(" · ");
   switch (item.variant) {
-    case "question":
+    case "question": {
+      const taskLabel =
+        meta?.taskNumber !== undefined
+          ? `${text("nextTaskPrefix")} #${meta.taskNumber}`
+          : undefined;
       return (
-        join(meta?.agentName, meta?.convName) ||
+        join(meta?.agentName, taskLabel, meta?.convName) ||
         item.interaction.context?.trim() ||
         text("nextAgentQuestion")
       );
+    }
     case "review":
       return join(
         meta?.agentName,
@@ -1369,14 +1375,27 @@ export function NextInboxPreview(props: {
     return host.captain()?.name ?? "Captain";
   };
 
+  const linkedTask = () => {
+    if (props.item.variant === "review" || props.item.variant === "blocked") {
+      return props.item.task;
+    }
+    const taskId = props.item.taskId;
+    if (!taskId) return undefined;
+    return (
+      host.tasks().find((t) => t.id === taskId) ??
+      host.list<BoardTaskView>("tasks", "archived").find((t) => t.id === taskId)
+    );
+  };
+
   const sourceLabel = () => {
     const parts: string[] = [];
     if (props.item.conversationId) {
       const conv = host.conversation(props.item.conversationId);
       if (conv?.name) parts.push(`${text("nextGroupChatPrefix")} ${conv.name}`);
     }
-    if (props.item.variant === "review" || props.item.variant === "blocked") {
-      parts.push(`${text("nextTaskPrefix")} #${props.item.task.number}`);
+    const task = linkedTask();
+    if (task) {
+      parts.push(`${text("nextTaskPrefix")} #${task.number}`);
     } else if (props.item.variant === "routine") {
       const latest = latestAttentionRun(props.item.routine);
       parts.push(
@@ -1769,7 +1788,9 @@ export function NextInboxPreview(props: {
             )}
           </If>
 
-          <If when={props.item.taskId}>
+          <If
+            when={props.item.variant !== "question" ? props.item.taskId : null}
+          >
             {(tid) => (
               <View
                 testID="next-inbox-open-tasks-btn"
@@ -1799,7 +1820,11 @@ export function NextInboxPreview(props: {
             testID="next-inbox-open-btn"
             role="button"
             focusable
-            accessibilityLabel={text("nextInboxOpenInChat")}
+            accessibilityLabel={
+              props.item.variant === "question" && props.item.taskId
+                ? uiText("pendingOpenTask")
+                : text("nextInboxOpenInChat")
+            }
             onPress={() => props.onOpenTarget(props.item)}
             hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
             focusVisibleStyle={focusRing(c())}

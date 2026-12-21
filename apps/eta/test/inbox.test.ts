@@ -104,6 +104,8 @@ describe("a question from a session", () => {
         "members",
       )![0]!.sessionId,
     );
+    expect("taskId" in pending).toBe(false);
+    expect(pending.taskId).toBeUndefined();
     // The reply says it is waiting for the user, and the row is how the user finds out why.
     await w.settled(group.id, reply.id, ["waiting_for_input"]);
 
@@ -257,6 +259,56 @@ describe("a question from a session", () => {
     );
     expect(requests.length).toBeGreaterThanOrEqual(3);
     await w.client.call("conversations", "stop", { conversationId: group.id });
+  });
+
+  it("records taskId and omits replyId for task-origin asks, while resuming the task on inbox.answer", async () => {
+    const { models } = scriptedModels((request) => {
+      if (request.lastRole === "toolResult")
+        return request.tools.includes("finish_task")
+          ? call("finish_task", { summary: `Got: ${request.last}` })
+          : say(`Done: ${request.last}`);
+      return call(
+        "ask_user",
+        {
+          question: "Which branch should I cut?",
+          options: [{ title: "main" }, { title: "release/1.0" }],
+        },
+        "q-task",
+      );
+    });
+    const w = await world({ models });
+    const { agent, group } = await ada(w);
+    const task = w.host.product.board.create(
+      {
+        title: "Cut release branch",
+        description: "Cut the release branch.",
+        status: "todo",
+        conversationId: group.id,
+        workspace: "local",
+        assignee: agent.name,
+      },
+      { kind: "agent", agentId: agent.id },
+    );
+
+    const pending = await listed(w, "pending");
+    expect(pending).toMatchObject({
+      questionId: "q-task",
+      agentId: agent.id,
+      conversationId: group.id,
+      replyId: null,
+      taskId: task.id,
+      prompt: "Which branch should I cut?",
+      status: "pending",
+    });
+
+    const result = await answer(w, pending.id, {
+      kind: "selection",
+      selections: ["release/1.0"],
+    });
+    expect(result.answered).toBe(true);
+    await until(
+      () => w.host.product.board.detail(task.id)?.status === "in_review",
+    );
   });
 
   it("refuses an answer it cannot read, and a question it does not have", async () => {
@@ -462,5 +514,45 @@ describe("the ask channel's own endings", () => {
     const asked = registry.ask(payload("q1"), { timeoutMs: 5 });
     await expect(asked).resolves.toEqual({ kind: "none" });
     expect(warned[0]).toMatch(/disk full/);
+  });
+
+  it("resolves legacy task-run keys via taskOfRun and omits taskId for historical null rows", () => {
+    const db = openDatabase(":memory:");
+    applyMigrations(db, loadMigrations());
+    const interactions = new InteractionStore(db);
+    const inbox = new Inbox({
+      interactions,
+      settings: new SettingStore(db),
+      timeline: { active: () => [] } as never,
+      originOf: (taskId) => (taskId === "task-legacy" ? "group-1" : undefined),
+      taskOfRun: (runId) => (runId === "run-1" ? "task-legacy" : undefined),
+      changed: () => undefined,
+      warn: () => undefined,
+    });
+    const registry = new AskRegistry({
+      observe: inbox.askObserve({
+        id: "s-legacy",
+        createdAt: 0,
+        cwd: "/tmp",
+        agentId: "ada",
+        conversationId: "task-run:run-1",
+      } as SessionMeta),
+    });
+    void registry.ask(payload("q-legacy"), { timeoutMs: 5 });
+    const row = interactions.get("s-legacy:q-legacy");
+    expect(row).toMatchObject({
+      taskId: "task-legacy",
+      conversationId: "group-1",
+      replyId: null,
+    });
+
+    // Historical row written before task_id existed: column is NULL, omitted on InteractionView.
+    db.query(
+      `INSERT INTO interaction (id, session_id, question_id, prompt, status, created_at, updated_at)
+       VALUES ('hist:q1', 'hist', 'q1', 'Old question?', 'pending', 1, 1)`,
+    ).run();
+    const historical = interactions.get("hist:q1")!;
+    expect("taskId" in historical).toBe(false);
+    expect(historical.taskId).toBeUndefined();
   });
 });

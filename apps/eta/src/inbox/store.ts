@@ -22,6 +22,7 @@ interface Row {
   agent_id: string | null;
   conversation_id: string | null;
   reply_id: string | null;
+  task_id: string | null;
   prompt: string;
   context: string | null;
   options: string;
@@ -55,6 +56,7 @@ const viewOf = (row: Row): InteractionView => ({
   agentId: row.agent_id,
   conversationId: row.conversation_id,
   replyId: row.reply_id,
+  ...(row.task_id === null ? {} : { taskId: row.task_id }),
   prompt: row.prompt,
   ...(row.context === null ? {} : { context: row.context }),
   options:
@@ -92,6 +94,7 @@ export interface NewInteraction {
   agentId: string | null;
   conversationId: string | null;
   replyId: string | null;
+  taskId?: string | null | undefined;
 }
 
 export class InteractionStore {
@@ -112,11 +115,11 @@ export class InteractionStore {
     this.#db
       .query(
         `INSERT INTO interaction
-           (id, session_id, question_id, agent_id, conversation_id, reply_id, prompt, context, options, multi,
+           (id, session_id, question_id, agent_id, conversation_id, reply_id, task_id, prompt, context, options, multi,
             status, revision, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
-           reply_id = excluded.reply_id, prompt = excluded.prompt, context = excluded.context,
+           reply_id = excluded.reply_id, task_id = excluded.task_id, prompt = excluded.prompt, context = excluded.context,
            options = excluded.options,
            multi = excluded.multi, status = 'pending', answer = NULL,
            revision = interaction.revision + 1, updated_at = excluded.updated_at
@@ -129,6 +132,7 @@ export class InteractionStore {
         input.agentId,
         input.conversationId,
         input.replyId,
+        input.taskId ?? null,
         input.prompt,
         input.context ?? null,
         JSON.stringify(input.options),

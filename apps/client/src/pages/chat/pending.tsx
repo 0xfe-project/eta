@@ -1,4 +1,5 @@
 import type {
+  BoardTaskView,
   CaptainOperationView,
   InteractionView,
   RoutineSummary,
@@ -44,6 +45,7 @@ export function QuestionDialog(props: {
   item: InteractionView;
   phone: boolean;
   onClose: () => void;
+  onTask?: () => void;
   onConversation?: () => void;
   onSource?: () => void;
 }) {
@@ -83,6 +85,7 @@ export function QuestionDialog(props: {
         item={props.item}
         sheet
         onDone={props.onClose}
+        onTask={props.onTask}
         onConversation={props.onConversation}
         onSource={props.onSource}
       />
@@ -109,6 +112,15 @@ export function Pending(props: {
   const phone = () => props.layout === "phone";
   follow(() => "routines");
   const load = useLoadState({ targets: () => ["inbox", "tasks"] });
+  const taskLabel = (taskId: string | undefined) => {
+    if (!taskId) return undefined;
+    const found =
+      host.tasks().find((t) => t.id === taskId) ??
+      host
+        .list<BoardTaskView>("tasks", "archived")
+        .find((t) => t.id === taskId);
+    return found ? uiText("task", { number: found.number }) : undefined;
+  };
   /** Nothing waits for the user: or not yet known, or it did not load. */
   function Nothing(nothing: { width?: "narrow" | "wide" }) {
     return (
@@ -424,12 +436,16 @@ export function Pending(props: {
                 title={entry().prompt}
                 detail={uiText("questionFrom", {
                   value1: host.agent(entry().agentId)?.name ?? uiText("agent"),
-                  value2: entry().conversationId
-                    ? ` · ${
-                        host.conversation(entry().conversationId)?.name ??
-                        uiText("conversation")
-                      }`
-                    : "",
+                  value2: [
+                    taskLabel(entry().taskId),
+                    entry().conversationId
+                      ? (host.conversation(entry().conversationId)?.name ??
+                        uiText("conversation"))
+                      : undefined,
+                  ]
+                    .filter(Boolean)
+                    .map((part) => ` · ${part}`)
+                    .join(""),
                 })}
                 agent={entry().agentId}
                 attention
@@ -519,6 +535,15 @@ export function Pending(props: {
             item={entry()}
             phone={phone()}
             onClose={() => chosenId.set("")}
+            onTask={
+              entry().taskId && props.onTask
+                ? () => {
+                    const taskId = entry().taskId!;
+                    chosenId.set("");
+                    props.onTask!(taskId);
+                  }
+                : undefined
+            }
             onConversation={
               entry().conversationId && props.onConversation
                 ? () => props.onConversation!(entry().conversationId!)

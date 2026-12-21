@@ -4,7 +4,7 @@ import type {
   InteractionView,
 } from "@eta/client-contracts";
 import type { Layout } from "../../src/components";
-import { mount, Storage, View, windowSize } from "nsh";
+import { mount, signal, Storage, Text, View, windowSize } from "nsh";
 import { Pending } from "../../src/pages/chat/pending";
 import { createHost, Host } from "../../src/services/host";
 
@@ -73,14 +73,41 @@ function layoutOf(width: number): Layout {
   return width >= 1200 ? "desktop" : width >= 700 ? "tablet" : "phone";
 }
 
-function Fixture(props: { focus?: string }) {
+function Fixture(props: { focus?: string; mode?: string }) {
   const host = createHost();
+  const opened = signal("");
   const list = <T,>(items: T[]) => ({
     version: 1,
     revisions: {},
     sections: { list: items },
   });
+  const taskCut = {
+    id: "t-cut",
+    number: 1,
+    title: "Cut release branch",
+    status: "in_progress",
+    createdBy: { kind: "user" },
+    assigneeAgentId: "ada",
+    conversationId: "group",
+    runStatus: "running",
+    comments: 0,
+    createdAt: now - 50 * minute,
+    updatedAt: now - 40 * minute,
+  } as unknown as BoardTaskView;
   const inbox = [
+    ...(props.mode === "task-question"
+      ? [
+          {
+            ...question(
+              "q-task",
+              "Which branch should I cut?",
+              ["main", "release/1.0"],
+              now - 40 * minute,
+            ),
+            taskId: "t-cut",
+          },
+        ]
+      : []),
     question(
       "q1",
       "Which colour for the button?",
@@ -119,7 +146,9 @@ function Fixture(props: { focus?: string }) {
         },
       ]),
       inbox: list(inbox),
-      tasks: list([review]),
+      tasks: list(
+        props.mode === "task-question" ? [taskCut, review] : [review],
+      ),
       captain: {
         version: 1,
         revisions: {},
@@ -158,12 +187,23 @@ function Fixture(props: { focus?: string }) {
   return (
     <Host.Provider value={host}>
       <View style={{ flex: 1 }}>
-        <Pending layout={layoutOf(windowSize().width)} focus={props.focus} />
+        <If when={opened()}>
+          <Text>{opened()}</Text>
+        </If>
+        <Pending
+          layout={layoutOf(windowSize().width)}
+          focus={props.focus}
+          onTask={(id) => opened.set(`OPENED_TASK:${id}`)}
+          onConversation={(id) => opened.set(`OPENED_CONV:${id}`)}
+        />
       </View>
     </Host.Provider>
   );
 }
 
-void Storage.getItem("focus").then((focus) =>
-  mount(() => <Fixture focus={focus ?? undefined} />),
+void Promise.all([Storage.getItem("focus"), Storage.getItem("mode")]).then(
+  ([focus, mode]) =>
+    mount(() => (
+      <Fixture focus={focus ?? undefined} mode={mode ?? undefined} />
+    )),
 );
