@@ -177,6 +177,12 @@ function conversationWatchTools(
         description:
           'The watch: { mode: "declarative", probe, initial, states, handoff?, timeoutMs?, maxProbeFailures? }, { mode: "esm", script, initial, states, vars?, handoff?, timeoutMs?, maxProbeFailures? }, or { mode: "event", condition, handoff?, timeoutMs? }',
       }),
+      url: Type.Optional(
+        Type.String({
+          description:
+            "Optional http(s) URL to link from the wait card (auto-derived for GitHub PR CI watches)",
+        }),
+      ),
       dedupeKey: Type.Optional(
         Type.String({
           description:
@@ -199,6 +205,7 @@ function conversationWatchTools(
             agentId,
             summary: args.summary,
             watch: args.watch,
+            url: args.url,
             dedupeKey: args.dedupeKey,
             notifyOnTimeout: args.notifyOnTimeout,
           },
@@ -350,6 +357,11 @@ function normalizeConversationWaitArgs(args: unknown): unknown {
       if (top.notifyOnTimeout === undefined)
         top.notifyOnTimeout = watch.notifyOnTimeout;
       delete watch.notifyOnTimeout;
+      changed = true;
+    }
+    if (watch.url !== undefined && top.url === undefined) {
+      top.url = watch.url;
+      delete watch.url;
       changed = true;
     }
     if (changed) top.watch = watch;

@@ -5,6 +5,7 @@ import type {
   TaskWatchSummaryView,
 } from "@eta/client-contracts";
 import { mount, signal, View, windowSize } from "nsh";
+import { PanelTask } from "../../src/pages/chat/panel-task";
 import { Tasks } from "../../src/pages/tasks/tasks";
 import { TaskDetail } from "../../src/pages/tasks/task-detail";
 import { createHost, Host } from "../../src/services/host";
@@ -23,6 +24,10 @@ const summary: TaskWatchSummaryView = {
   expiresAt: now + 55 * 60_000,
   consecutiveFailures: 0,
   lastError: null,
+  link: {
+    label: "PR #1339 CI",
+    url: "https://github.com/0xfe-project/eta/pull/1339/checks",
+  },
 };
 
 const detail = (
@@ -110,6 +115,7 @@ function Fixture() {
   host.address.set({ origin: "http://example.invalid" });
   const cancelled = signal(false);
   const openId = signal<string | undefined>(undefined);
+  const panelMode = signal(false);
 
   const seed = () => {
     const task = makeTask(cancelled());
@@ -158,23 +164,46 @@ function Fixture() {
     <Host.Provider value={host}>
       <View style={{ flex: 1 }}>
         <If
-          when={openId()}
+          when={panelMode()}
           else={
-            <Tasks
-              layout={layout()}
-              onOpen={(id) => openId.set(id)}
-              onCreate={() => {}}
-            />
+            <If
+              when={openId()}
+              else={
+                <>
+                  <View
+                    testID="test-open-panel-task"
+                    role="button"
+                    onPress={() => panelMode.set(true)}
+                    style={{ width: 1, height: 1 }}
+                  />
+                  <Tasks
+                    layout={layout()}
+                    onOpen={(id) => openId.set(id)}
+                    onCreate={() => {}}
+                  />
+                </>
+              }
+            >
+              {(id) => (
+                <TaskDetail
+                  id={id()}
+                  layout={layout()}
+                  onClose={() => openId.set(undefined)}
+                  onTask={(next) => openId.set(next)}
+                />
+              )}
+            </If>
           }
         >
-          {(id) => (
-            <TaskDetail
-              id={id()}
+          <View style={{ width: 360, height: 760 }}>
+            <PanelTask
+              id="t1"
               layout={layout()}
-              onClose={() => openId.set(undefined)}
-              onTask={(next) => openId.set(next)}
+              onClose={() => panelMode.set(false)}
+              onTask={() => {}}
+              onArtifact={() => {}}
             />
-          )}
+          </View>
         </If>
       </View>
     </Host.Provider>

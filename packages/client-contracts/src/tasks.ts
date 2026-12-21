@@ -157,6 +157,8 @@ export interface TaskWatchSummaryView {
   expiresAt: number;
   consecutiveFailures: number;
   lastError: string | null;
+  /** Direct external URL (e.g. a GitHub PR's CI checks page) when known; absent on older hosts. */
+  link?: { label: string; url: string } | null;
 }
 
 /** Full view of an external wait (`wait_external`), carried on a task's detail. */

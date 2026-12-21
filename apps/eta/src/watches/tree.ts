@@ -43,6 +43,7 @@ import type {
   WatchProbeResult,
 } from "./adapters";
 import { probeGithubPr, probeHttp } from "./adapters";
+import { validateWatchUrl } from "./link";
 
 /** The only operators a condition may use. */
 export const WATCH_OPERATORS = [
@@ -89,6 +90,7 @@ const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
 export interface WatchValidationOptions {
   defaultTimeoutMs?: number | undefined;
   maxTimeoutMs?: number | undefined;
+  persisted?: boolean | undefined;
 }
 
 type WatchLiteral = null | boolean | number | string | WatchLiteral[];
@@ -144,6 +146,8 @@ export interface WatchMachine {
   states: Record<string, WatchState>;
   /** What the woken run is told to do next. */
   handoff: string;
+  /** Optional explicit http(s) URL shown on the external wait card. */
+  url?: string | undefined;
   timeoutMs: number;
   /** `wake`: the owner wakes and is told the watch ran out. `block`: the task waits for the user. */
   onTimeout: "wake" | "block";
@@ -485,6 +489,7 @@ export function validateWatchMachine(
         { code: "schema", path: "", message: "a watch is a JSON object" },
       ],
     };
+  const persisted = options.persisted === true;
   check.keys(
     input,
     [
@@ -493,6 +498,7 @@ export function validateWatchMachine(
       "initial",
       "states",
       "handoff",
+      ...(persisted ? ["url"] : []),
       "timeoutMs",
       "onTimeout",
       "maxProbeFailures",
@@ -513,6 +519,13 @@ export function validateWatchMachine(
   let handoff = "";
   if (input.handoff !== undefined)
     handoff = check.text(input.handoff, "handoff", MAX_HANDOFF) ?? "";
+
+  let url: string | undefined;
+  if (persisted && input.url !== undefined) {
+    const checkedUrl = validateWatchUrl(input.url);
+    if (!checkedUrl.ok) check.fail("schema", "url", checkedUrl.message);
+    else url = checkedUrl.url;
+  }
 
   const maxTimeoutMs = options.maxTimeoutMs ?? WATCH_MAX_TIMEOUT_MS;
   let timeoutMs = 0;
@@ -715,6 +728,7 @@ export function validateWatchMachine(
       initial: input.initial as string,
       states,
       handoff,
+      ...(url === undefined ? {} : { url }),
       timeoutMs,
       onTimeout,
       maxProbeFailures,

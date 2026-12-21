@@ -25,11 +25,17 @@
 import type { BoardTaskStatus } from "@eta/client-contracts";
 import type { Effect } from "@eta/harness";
 import type { TaskRecord, TaskStore } from "../tasks/store";
+import type { WatchLink } from "./link";
 import type { WatchProbe, WatchValidationOptions } from "./tree";
 import { Buffer } from "node:buffer";
 import * as vm from "node:vm";
 import { Realm } from "@eta/harness";
 import { scrub } from "../diagnostics/scrub";
+import {
+  githubPrChecksLink,
+  validateProbedLink,
+  validateWatchUrl,
+} from "./link";
 import { WATCH_CHECKPOINT_CAP } from "./store";
 import { WATCH_MAX_TIMEOUT_MS, WATCH_MIN_INTERVAL_MS } from "./tree";
 
@@ -92,6 +98,10 @@ export interface EsmWatchMachine {
   vars: Record<string, unknown>;
   /** What the woken run is told to do next. */
   handoff: string;
+  /** Optional explicit http(s) URL shown on the external wait card. */
+  url?: string | undefined;
+  /** Most recent GitHub PR checks link observed via `github.pr(...)`. */
+  probedLink?: WatchLink | undefined;
   timeoutMs: number;
   /** `wake`: the owner wakes and is told the watch ran out. `block`: the task waits for the user. */
   onTimeout: "wake" | "block";
@@ -140,6 +150,7 @@ export type EsmWatchTickResult =
       intervalMs: number;
       vars: Record<string, unknown>;
       extract?: unknown;
+      probedLink?: WatchLink;
       effects: Effect[];
     }
   | {
@@ -164,6 +175,7 @@ export type EsmWatchDryRun =
       };
       vars: Record<string, unknown>;
       extract?: unknown;
+      probedLink?: WatchLink;
       effects: Effect[];
     }
   | {
@@ -598,6 +610,7 @@ export function validateEsmWatchMachine(
     };
   }
 
+  const persisted = options.persisted === true;
   const allowedTop = [
     "mode",
     "script",
@@ -605,6 +618,7 @@ export function validateEsmWatchMachine(
     "states",
     "vars",
     "handoff",
+    ...(persisted ? ["url", "probedLink"] : []),
     "timeoutMs",
     "onTimeout",
     "maxProbeFailures",
@@ -650,6 +664,25 @@ export function validateEsmWatchMachine(
       fail("schema", "handoff", `must be at most ${MAX_HANDOFF} characters`);
     } else {
       handoff = input.handoff;
+    }
+  }
+
+  let url: string | undefined;
+  if (persisted && input.url !== undefined) {
+    const checkedUrl = validateWatchUrl(input.url);
+    if (!checkedUrl.ok) fail("schema", "url", checkedUrl.message);
+    else url = checkedUrl.url;
+  }
+
+  let probedLink: WatchLink | undefined;
+  if (persisted && input.probedLink !== undefined) {
+    probedLink = validateProbedLink(input.probedLink);
+    if (probedLink === undefined) {
+      fail(
+        "schema",
+        "probedLink",
+        "must be { label: string, url: http(s) URL }",
+      );
     }
   }
 
@@ -825,6 +858,8 @@ export function validateEsmWatchMachine(
       states,
       vars,
       handoff,
+      ...(url === undefined ? {} : { url }),
+      ...(probedLink === undefined ? {} : { probedLink }),
       timeoutMs,
       onTimeout,
       maxProbeFailures,
@@ -987,6 +1022,7 @@ async function executeWatchRealm<T>(input: {
     realm: Realm;
     value: unknown;
     effects: Effect[];
+    probedLink?: WatchLink | undefined;
   }) => T | RealmFailure;
 }): Promise<T | RealmFailure> {
   const { script, ctxValue, probe, options, extractResult } = input;
@@ -996,6 +1032,7 @@ async function executeWatchRealm<T>(input: {
 
   let calls = 0;
   let scopeHandle: { seal: () => Effect[] } | undefined;
+  let lastProbedLink: WatchLink | undefined;
 
   const realm = new Realm({
     name: "watch",
@@ -1030,6 +1067,18 @@ async function executeWatchRealm<T>(input: {
             { adapter: "github_pr", repo: args.repo, number: args.number },
             { signal: r.signal },
           );
+          const derived = githubPrChecksLink({
+            repo: args.repo,
+            number:
+              result.adapter === "github_pr" && result.data
+                ? result.data.number
+                : args.number,
+            prUrl:
+              result.adapter === "github_pr" && result.data
+                ? result.data.url
+                : null,
+          });
+          if (derived !== null) lastProbedLink = derived;
           if (r.killed) throw new Error("the realm was killed");
           return r.own(result);
         },
@@ -1210,7 +1259,12 @@ async function executeWatchRealm<T>(input: {
 
     const evaluation = await Promise.race([evalPromise, abortPromise]);
     const effects = fitEffects(evaluation.effects);
-    return extractResult({ realm, value: evaluation.value, effects });
+    return extractResult({
+      realm,
+      value: evaluation.value,
+      effects,
+      probedLink: lastProbedLink,
+    });
   } catch (error) {
     const effects = fitEffects(sealedEffects ?? scopeHandle?.seal() ?? []);
     const msg = errorMessage(error);
@@ -1261,7 +1315,7 @@ export async function runWatchRealm(
     ctxValue: { state, vars, now },
     probe,
     options,
-    extractResult: ({ realm, value: rawValue, effects }) => {
+    extractResult: ({ realm, value: rawValue, effects, probedLink }) => {
       if (
         rawValue === null ||
         rawValue === undefined ||
@@ -1375,6 +1429,7 @@ export async function runWatchRealm(
         intervalMs: target.intervalMs,
         vars: nextVars,
         ...(hasExtract ? { extract } : {}),
+        ...(probedLink === undefined ? {} : { probedLink }),
         effects,
       };
     },
@@ -1634,6 +1689,7 @@ export async function dryRunEsmWatch(
     },
     vars: tick.vars,
     ...(Object.hasOwn(tick, "extract") ? { extract: tick.extract } : {}),
+    ...(tick.probedLink === undefined ? {} : { probedLink: tick.probedLink }),
     effects: tick.effects,
   };
 }

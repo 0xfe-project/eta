@@ -42,10 +42,8 @@ import { buildTaskSharePayload } from "../../../shared/share-format";
 import { showShare, useShareAvailable } from "../../../shared/system-share";
 import {
   activeExternalWait,
-  externalWaitPhase,
   isWatchActive,
   taskBlockReason,
-  watchFutureTime,
 } from "../../../shared/task-facts";
 import {
   confirmNextTaskMove,
@@ -81,6 +79,7 @@ import {
   TaskGlyph,
   WinkfoldAvatar,
 } from "../../ui";
+import { NextExternalWaitCard } from "../tasks/external-wait-card";
 import {
   NextTaskDeleteModal,
   NextTaskEditModal,
@@ -1000,51 +999,16 @@ function DockedTaskDetail(props: {
                 <View style={{ gap: space[4] }}>
                   <If when={activeWatch()}>
                     {(w) => (
-                      <NextStatusBanner
+                      <NextExternalWaitCard
                         testID="next-docked-external-wait"
-                        tone="warning"
+                        cancelTestID="next-docked-cancel-watch-btn"
                         surface="canvas"
-                        indicator="dot"
                         compact
-                        title={`${text("nextExternalWait")} · ${externalWaitPhase(w())}`}
-                        trailing={
-                          <View
-                            testID="next-docked-cancel-watch-btn"
-                            role="button"
-                            accessibilityLabel={text("nextCancelWait")}
-                            onPress={() => void cancelWatch()}
-                            hoverStyle={{
-                              backgroundColor: nextElevation(c()).cardHover,
-                            }}
-                            focusVisibleStyle={focusRing(c())}
-                            style={{
-                              paddingVertical: space[2],
-                              paddingHorizontal: space[8],
-                              borderRadius: radius.md,
-                              ...nextElevation(c()).cardStyle,
-                              flexShrink: 0,
-                              cursor: "pointer",
-                            }}
-                          >
-                            <NextText
-                              variant="caption"
-                              tone="red"
-                              weight={weight.medium}
-                            >
-                              {text("nextCancelWait")}
-                            </NextText>
-                          </View>
-                        }
-                      >
-                        <If when={w().summary}>
-                          <NextText variant="caption" tone="ink" lines={2}>
-                            {w().summary}
-                          </NextText>
-                        </If>
-                        <NextText variant="caption" tone="faint" mono lines={1}>
-                          {`${text("nextNextCheck")}: ${watchFutureTime(w().nextCheckAt)} · ${text("nextExpires")}: ${watchFutureTime(w().expiresAt, true)}`}
-                        </NextText>
-                      </NextStatusBanner>
+                        showHistory={false}
+                        watch={w()}
+                        cancelling={cancelWatchMutation.isPending()}
+                        onCancel={() => cancelWatch()}
+                      />
                     )}
                   </If>
                   <If when={item().status === "blocked"}>

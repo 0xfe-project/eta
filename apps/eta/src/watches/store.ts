@@ -117,6 +117,7 @@ export interface NewWatch {
 
 /** What a check writes back: only the fields it names change. */
 export interface WatchCheckpoint {
+  spec?: unknown;
   currentState?: string;
   phaseLabel?: string | null;
   vars?: WatchVars;
@@ -263,6 +264,12 @@ function assignments(
     columns.push(`${column} = ?`);
     values.push(value);
   };
+  if (patch.spec !== undefined) {
+    const spec = JSON.stringify(patch.spec);
+    if (spec === undefined)
+      throw new WatchError("invalid", "a watch's spec must be JSON");
+    set("spec_json", spec);
+  }
   if (patch.currentState !== undefined)
     set("current_state", patch.currentState);
   if (patch.phaseLabel !== undefined) set("phase_label", patch.phaseLabel);

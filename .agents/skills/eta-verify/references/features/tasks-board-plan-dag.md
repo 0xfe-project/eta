@@ -7,7 +7,7 @@ Workspace task management (`NextTasksPage`): List, Kanban Board drag-and-drop, P
 - `view-modes`: List view, Kanban Board (`next-tasks-board`) with `PanResponder` drag-and-drop, and Plan DAG (`NextTasksPlanBoard`) with SVG dependency edges.
 - `header-filters`: status tabs, agent avatar filter, text search, and Display Options (grouping, Show Done, Show Archived, card props).
 - `plan-dependencies`: drag-connect handles and `NextAddDependencyModal` (`tasks.addDependency` / `removeDependency`).
-- `detail-and-create`: side `NextTaskDetailPane`, `NextTaskDetailModal`, and `CreateTaskModal`.
+- `detail-and-create`: side `NextTaskDetailPane`, `NextTaskDetailModal`, and `CreateTaskModal`. External waits in both Next UI (`NextExternalWaitCard`) and Legacy UI (`TaskWatchPanel`) collapse by default to one row with status indicator, 1-line phase/summary, optional direct CI link (`TaskWatchSummaryView.link`), expand toggle, and Cancel wait while active.
 
 ## How to get to it (user POV)
 

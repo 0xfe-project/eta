@@ -33,6 +33,7 @@ import {
   isEventWatchInput,
   validateEventWatch,
 } from "./event";
+import { validateWatchUrl } from "./link";
 import { dryRunEsmWatch, fitWatchExtract } from "./realm";
 import { machineOfWatch } from "./scheduler";
 import { WatchError } from "./store";
@@ -183,6 +184,7 @@ export class ConversationWatchService {
       agentId: string;
       summary: string;
       watch: unknown;
+      url?: string | undefined;
       dedupeKey?: string | undefined;
       notifyOnTimeout?: boolean | undefined;
     },
@@ -191,6 +193,9 @@ export class ConversationWatchService {
     const summary = input.summary.trim();
     if (summary === "")
       throw new Error("say in a line what you are waiting for (summary)");
+    const urlCheck = validateWatchUrl(input.url);
+    if (!urlCheck.ok) throw new Error(`invalid url: ${urlCheck.message}`);
+    const explicitUrl = urlCheck.url;
     const conversation = this.#deps.conversations.get(input.conversationId);
     if (conversation === undefined)
       throw new Error(`no such conversation: ${input.conversationId}`);
@@ -290,7 +295,7 @@ export class ConversationWatchService {
       kept = {
         mode: "event",
         handoff: spec.handoff,
-        spec,
+        spec: explicitUrl === undefined ? spec : { ...spec, url: explicitUrl },
         initialState: EVENT_WAITING,
         phaseLabel: check.label,
         lastResult: { data: check.seen },
@@ -328,10 +333,18 @@ export class ConversationWatchService {
       if (dryRun.decision.wake) return { kind: "ready", dryRun };
       const at = now();
       const { machine: spec, decision } = dryRun;
+      const specWithLink =
+        explicitUrl !== undefined
+          ? { ...spec, url: explicitUrl }
+          : "probedLink" in dryRun &&
+              dryRun.probedLink !== undefined &&
+              (spec as { url?: string }).url === undefined
+            ? { ...spec, probedLink: dryRun.probedLink }
+            : spec;
       kept = {
         mode: spec.mode,
         handoff: spec.handoff,
-        spec,
+        spec: specWithLink,
         initialState: decision.state,
         phaseLabel: decision.phaseLabel,
         vars: "vars" in dryRun ? dryRun.vars : {},
