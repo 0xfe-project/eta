@@ -261,7 +261,7 @@ export function NextTemplateGallery(props: NextTemplateGalleryProps) {
       })),
     );
     const fromLlm = host.list<LlmModel>("llm", "models").map((m) => ({
-      id: m.id,
+      id: `llm:${m.id}`,
       label: `${m.name || m.id} (${m.connector})`,
     }));
     const seen = new Set<string>();
