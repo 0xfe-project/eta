@@ -16,7 +16,6 @@ async function routines(width = 1280) {
 
 test("a routine deleted from its menu leaves the list", async () => {
   const app = await routines();
-  expect(app.shows("text:Inbox sweep")).toBe(true);
   await app.press("label:Routine actions");
   await app.press("label:Delete…");
   expect(app.shows("text:Delete “Weekly digest”?")).toBe(true);
@@ -41,8 +40,8 @@ test("a routine page open when it is deleted elsewhere says it no longer exists"
   const app = await routines();
   await app.press("label:Delete elsewhere");
   await app.waitFor("text:This routine no longer exists");
-  await app.press("label:Back to routines");
-  await app.waitFor("text:Select a routine");
+  await app.press("label:Back to routines >> nth=1");
+  await app.waitFor("text:Inbox sweep");
   expect(app.shows("text:This routine no longer exists")).toBe(false);
 });
 

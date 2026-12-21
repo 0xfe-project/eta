@@ -39,11 +39,13 @@ test("list rows and details render event-only, event+schedule, fallbackReason, a
     ),
   ).toBe(true);
   expect(app.shows("text:Event trigger")).toBe(true);
-  expect(app.shows("text:Manual")).toBe(true);
-  expect(app.shows("text:Scheduled")).toBe(true);
 
-  // Open the trigger-started report to inspect its source badge.
-  await app.press("label:Read report");
+  // Switch runs in the left run rail to verify startedBy source badges.
+  await app.press("id:legacy-routine-run-rail-item-run-user-1");
+  await app.waitFor("text:Manual");
+  await app.press("id:legacy-routine-run-rail-item-run-schedule-1");
+  await app.waitFor("text:Scheduled");
+  await app.press("id:legacy-routine-run-rail-item-run-trigger-1");
   await app.waitFor("text:Reviewed 3 commits pushed by @ada.");
   expect(app.shows("text:Event trigger")).toBe(true);
 });
@@ -599,6 +601,8 @@ test("Web Monitor channel auto-folds selects, validates selector vs jsonPath con
   );
 
   // Create a new Web Monitor routine via editor.
+  await app.press("label:Back to routines");
+  await app.waitFor("label:New routine");
   await app.press("label:New routine");
   await app.waitFor("label:Event trigger");
 
@@ -675,6 +679,8 @@ test("File Watch channel auto-folds selects, validates path/glob, and renders wa
   expect(app.shows("text:Watched file count exceeds limit (5000)")).toBe(true);
 
   // Create a new File Watch routine via editor.
+  await app.press("label:Back to routines");
+  await app.waitFor("label:New routine");
   await app.press("label:New routine");
   await app.waitFor("label:Event trigger");
 
@@ -764,6 +770,8 @@ test("Eta Events channel folds single source, lets user pick event & status/assi
   expect(app.shows("text:Unsupported eta-events filter")).toBe(true);
 
   // Create a new Eta Events routine via editor.
+  await app.press("label:Back to routines");
+  await app.waitFor("label:New routine");
   await app.press("label:New routine");
   await app.waitFor("label:Event trigger");
 

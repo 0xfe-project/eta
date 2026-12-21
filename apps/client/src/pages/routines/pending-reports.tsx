@@ -1,4 +1,4 @@
-import type { RoutineSummary } from "@eta/client-contracts";
+import type { RoutineSummary, RunListing } from "@eta/client-contracts";
 import { View } from "nsh";
 import {
   colors,
@@ -14,8 +14,19 @@ import { EmptyState } from "../../components/empty-state";
 import { StatusDot } from "../../components/status-dot";
 import { space } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { RunSourceBadge } from "./history";
-import { routineTime } from "./schedule";
+import { Badge } from "../../ui";
+import { routineTime, runStartedByLabel } from "./schedule";
+
+function RunSourceBadge(props: { startedBy: RunListing["startedBy"] }) {
+  return (
+    <Badge
+      label={runStartedByLabel(props.startedBy)}
+      tone={props.startedBy === "trigger" ? "blue" : "neutral"}
+      icon={props.startedBy === "trigger" ? "captain" : undefined}
+      size="caption"
+    />
+  );
+}
 
 export function PendingReports(props: {
   routines: RoutineSummary[];

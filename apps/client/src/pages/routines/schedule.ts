@@ -8,7 +8,6 @@ export {
   providerLabel,
   routineTime,
   runAgo,
-  runHistory,
   runStartedByLabel,
   scheduleFor,
   scheduleLabel,

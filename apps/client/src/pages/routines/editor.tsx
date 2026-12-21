@@ -1,16 +1,26 @@
 import type {
+  RoutineExecution,
   RoutineFields,
   RoutineInfo,
   RoutineResults,
   RoutineSchedule,
+  RoutineScriptBudgets,
+  RoutineScriptExecution,
+  RoutineScriptWrite,
   RoutineTrigger,
   RoutineTriggerMode,
+  ScriptVerificationReport,
   TriggerCatalogItem,
   TriggerProviderStatus,
 } from "@eta/client-contracts";
 import type { JSX } from "nsh";
-import { HOURLY_STEPS } from "@eta/client-contracts";
+import type {
+  StarterRecipe,
+  StarterRecipeId,
+} from "../../shared/routines/recipes";
+import { HOURLY_STEPS, ROUTINE_SCRIPT_WRITES } from "@eta/client-contracts";
 import { effect, signal, untracked, View } from "nsh";
+import { Input } from "nsh/base";
 import {
   ActionItem,
   ActionMenu,
@@ -19,16 +29,19 @@ import {
   dialogWidth,
   Field,
   focusRing,
+  Fonts,
   grow,
   Icon,
   Label,
   Modal,
+  monoFontFamily,
   row,
   SmoothScroll,
   textFaces,
   textStyle,
 } from "../../components";
 import {
+  border,
   control as controlHeight,
   icon,
   opacity,
@@ -38,8 +51,17 @@ import {
 import { formatLocale, uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
+import {
+  resolveRoutineConversationId,
+  stripTargetGroupSuffix,
+} from "../../shared/routines/automations";
+import { resolveStarterRecipe } from "../../shared/routines/recipes";
+import { buildSpineFromDryRun } from "../../shared/routines/spine";
 import { Segmented, TimeField } from "../../ui";
+import { RoutineStatusDot } from "./mono-kubai-icon";
+import { PipelineSpine } from "./pipeline-spine";
 import { timeZones, upcomingTimes, weekday } from "./schedule";
+import { StarterRecipes } from "./starter-recipes";
 import {
   buildTriggerConfigPayload,
   initialTriggerConfigState,
@@ -49,6 +71,7 @@ import {
 import { EditorSelect, PhoneSelect, TriggerSection } from "./trigger-fields";
 
 type RoutineTriggerKind = "schedule" | "trigger" | "both";
+type InstructionMode = "prompt" | "script";
 
 const MAX_POLL_MINUTES = 7 * 24 * 60;
 
@@ -62,8 +85,25 @@ const cronWidth = 160;
 const timezoneWidth = { tablet: 240, desktop: 368 } as const;
 /** The brief: in the phone sheet when editing or creating, and on wider screens. */
 const briefHeight = { edit: 96, create: 124, wide: 112 } as const;
-/** The inline form's column. */
-const formWidth = 800;
+/** Script editor minimum height. */
+const scriptHeight = 160;
+/** Budget input width. */
+const budgetInputWidth = 72;
+/** The inline form's column matching Prototype v5 `.ed-wrap`. */
+const formWidth = 680;
+/** Default noop probe script used when testing a trigger in Prompt mode. */
+const NOOP_PROBE_SCRIPT = `import { routine } from "eta:routine";
+export async function run() {
+  return routine.noNews();
+}`;
+
+function parsePositiveInt(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const num = Number(trimmed);
+  if (!Number.isInteger(num) || num < 0) return undefined;
+  return num;
+}
 
 export function RoutineEditor(props: {
   phone: boolean;
@@ -71,14 +111,34 @@ export function RoutineEditor(props: {
   tablet?: boolean;
   item?: RoutineInfo;
   brief?: string;
+  initialRecipe?: StarterRecipe | null;
   onPlugins?: () => void;
   onPluginSettings?: () => void;
   onClose: () => void;
   onSave: (id: string) => void;
 }) {
   const host = useHost();
+  const c = colors();
+  const type = textFaces();
+  const fonts = Fonts();
+
+  const groups = () =>
+    host
+      .conversations()
+      .filter((item) => item.kind === "group" && !item.archived);
+
+  const initialResolved = resolveRoutineConversationId(
+    props.item,
+    props.brief ?? "",
+    groups(),
+  );
+
   const name = signal(props.item?.name ?? "");
-  const brief = signal(props.brief ?? "");
+  const brief = signal(props.item ? initialResolved.body : (props.brief ?? ""));
+  const briefDirty = signal(false);
+  const targetGroupId = signal<string>(initialResolved.conversationId ?? "");
+  const targetDirty = signal(false);
+
   const existingSchedule = props.item?.schedule ?? null;
   const existingTrigger = props.item?.trigger ?? null;
   const initialKind: RoutineTriggerKind =
@@ -98,7 +158,7 @@ export function RoutineEditor(props: {
       : "08:00",
   );
   const days = signal<number[]>(
-    existingSchedule?.kind === "weekly" ? existingSchedule.days : [1],
+    existingSchedule?.kind === "weekly" ? [...existingSchedule.days] : [1],
   );
   const every = signal<(typeof HOURLY_STEPS)[number]>(
     existingSchedule?.kind === "hourly" ? existingSchedule.every : 1,
@@ -112,6 +172,52 @@ export function RoutineEditor(props: {
     hourly: "hourlySchedule",
     cron: "cronSchedule",
   } as const;
+
+  const existingScriptExec: RoutineScriptExecution | null =
+    props.item?.execution?.mode === "script" ? props.item.execution : null;
+  const preservedTlaFields = existingScriptExec
+    ? {
+        ...(existingScriptExec.tlaSpec
+          ? { tlaSpec: existingScriptExec.tlaSpec }
+          : {}),
+        ...(existingScriptExec.workflowGraph
+          ? { workflowGraph: existingScriptExec.workflowGraph }
+          : {}),
+        ...(existingScriptExec.triggerTarget !== undefined
+          ? { triggerTarget: existingScriptExec.triggerTarget }
+          : {}),
+      }
+    : {};
+
+  const instructionMode = signal<InstructionMode>(
+    existingScriptExec ? "script" : "prompt",
+  );
+  const scriptCode = signal(existingScriptExec?.script ?? "");
+  const selectedWrites = signal<RoutineScriptWrite[]>(
+    existingScriptExec?.writes ? [...existingScriptExec.writes] : [],
+  );
+  const maxAiCallsText = signal(
+    existingScriptExec?.budgets?.maxAiCalls !== undefined
+      ? String(existingScriptExec.budgets.maxAiCalls)
+      : "",
+  );
+  const maxWritesText = signal(
+    existingScriptExec?.budgets?.maxWrites !== undefined
+      ? String(existingScriptExec.budgets.maxWrites)
+      : "",
+  );
+  const maxDurationSecText = signal(
+    existingScriptExec?.budgets?.maxDurationMs !== undefined
+      ? String(Math.round(existingScriptExec.budgets.maxDurationMs / 1_000))
+      : "",
+  );
+  const activeRecipeId = signal<StarterRecipeId | null>(null);
+  const verifying = signal(false);
+  const verifyReport = signal<ScriptVerificationReport | null>(null);
+  const verifyError = signal("");
+  const testingTrigger = signal(false);
+  const triggerTestNotice = signal("");
+  const triggerTestError = signal("");
 
   const catalogTriggers = signal<TriggerCatalogItem[]>([]);
   const catalogProviders = signal<TriggerProviderStatus[]>([]);
@@ -141,8 +247,84 @@ export function RoutineEditor(props: {
   const triggerTouched = signal<Record<string, boolean>>({});
   const triggerConfigEdited = signal(false);
 
-  const c = colors();
-  const type = textFaces();
+  const timezone = signal(
+    props.item?.timezone ??
+      new Intl.DateTimeFormat().resolvedOptions().timeZone ??
+      "UTC",
+  );
+  const busy = signal(false);
+
+  effect(() => {
+    const incomingBrief = props.brief;
+    const item = props.item;
+    const groupList = groups();
+    if (item && incomingBrief !== undefined && !untracked(briefDirty)) {
+      const resolved = resolveRoutineConversationId(
+        item,
+        incomingBrief,
+        groupList,
+      );
+      brief.set(resolved.body);
+      if (!untracked(targetDirty)) {
+        targetGroupId.set(resolved.conversationId ?? "");
+      }
+    }
+  });
+
+  function applyRecipe(recipe: StarterRecipe) {
+    const resolved = resolveStarterRecipe(recipe, timezone());
+    activeRecipeId.set(recipe.id);
+    name.set(resolved.name);
+    brief.set(resolved.brief);
+    briefDirty.set(true);
+    if (resolved.schedule) {
+      triggerKind.set("schedule");
+      kind.set(resolved.schedule.kind);
+      if (
+        resolved.schedule.kind === "daily" ||
+        resolved.schedule.kind === "weekly"
+      ) {
+        at.set(resolved.schedule.time);
+      }
+      if (resolved.schedule.kind === "weekly") {
+        days.set([...resolved.schedule.days]);
+      }
+      if (resolved.schedule.kind === "hourly") {
+        every.set(resolved.schedule.every);
+      }
+      if (resolved.schedule.kind === "cron") {
+        cron.set(resolved.schedule.cron);
+      }
+    }
+    instructionMode.set("script");
+    scriptCode.set(resolved.execution.script);
+    selectedWrites.set([...(resolved.execution.writes ?? [])]);
+    maxAiCallsText.set(
+      resolved.execution.budgets?.maxAiCalls !== undefined
+        ? String(resolved.execution.budgets.maxAiCalls)
+        : "",
+    );
+    maxWritesText.set(
+      resolved.execution.budgets?.maxWrites !== undefined
+        ? String(resolved.execution.budgets.maxWrites)
+        : "",
+    );
+    maxDurationSecText.set(
+      resolved.execution.budgets?.maxDurationMs !== undefined
+        ? String(Math.round(resolved.execution.budgets.maxDurationMs / 1_000))
+        : "",
+    );
+    verifyReport.set(null);
+    verifyError.set("");
+  }
+
+  let appliedInitialRecipe = false;
+  effect(() => {
+    if (!props.item && props.initialRecipe && !appliedInitialRecipe) {
+      appliedInitialRecipe = true;
+      untracked(() => applyRecipe(props.initialRecipe!));
+    }
+  });
 
   const usesSchedule = () => triggerKind() !== "trigger";
   const usesTrigger = () => triggerKind() !== "schedule";
@@ -153,19 +335,21 @@ export function RoutineEditor(props: {
       case "weekly": {
         if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(at().trim())) return undefined;
         if (kind() === "daily") return { kind: "daily", time: at().trim() };
-        if (days().length)
+        if (days().length) {
           return {
             kind: "weekly",
             time: at().trim(),
             days: [...days()].sort(),
           };
+        }
         return undefined;
       }
       case "hourly":
         return { kind: "hourly", every: every() };
       case "cron":
-        if (cron().trim().split(/\s+/).length === 5)
+        if (cron().trim().split(/\s+/).length === 5) {
           return { kind: "cron", cron: cron().trim() };
+        }
         return undefined;
     }
   }
@@ -198,6 +382,8 @@ export function RoutineEditor(props: {
     triggerDrafts.set({});
     triggerTouched.set({});
     triggerConfigEdited.set(false);
+    triggerTestNotice.set("");
+    triggerTestError.set("");
 
     const sources = [
       ...new Set(
@@ -220,6 +406,8 @@ export function RoutineEditor(props: {
     triggerDrafts.set({});
     triggerTouched.set({});
     triggerConfigEdited.set(false);
+    triggerTestNotice.set("");
+    triggerTestError.set("");
 
     const provider = triggerProvider();
     const matched = catalogTriggers().filter(
@@ -237,6 +425,8 @@ export function RoutineEditor(props: {
     );
     triggerMode.set(item.modes.length > 0 ? item.modes[0]! : null);
     pollingIntervalText.set("");
+    triggerTestNotice.set("");
+    triggerTestError.set("");
     const parsed = parseTriggerConfigSchema(
       item.provider,
       item.trigger,
@@ -316,13 +506,6 @@ export function RoutineEditor(props: {
     });
   });
 
-  const timezone = signal(
-    props.item?.timezone ??
-      new Intl.DateTimeFormat().resolvedOptions().timeZone ??
-      "UTC",
-  );
-  const busy = signal(false);
-
   const preview = () => {
     if (!usesSchedule()) return "";
     const selected = schedule();
@@ -372,56 +555,208 @@ export function RoutineEditor(props: {
   const valid = () =>
     Boolean(
       name().trim() &&
-        brief().trim() &&
+        (instructionMode() === "script"
+          ? scriptCode().trim()
+          : brief().trim()) &&
         timezone().trim() &&
         (!usesSchedule() || schedule()) &&
         triggerValid(),
     );
+
+  function buildBudgetsPayload(): RoutineScriptBudgets | undefined {
+    const maxAiCalls = parsePositiveInt(maxAiCallsText());
+    const maxWrites = parsePositiveInt(maxWritesText());
+    const maxSeconds = parsePositiveInt(maxDurationSecText());
+    const maxDurationMs =
+      maxSeconds !== undefined && maxSeconds > 0
+        ? maxSeconds * 1_000
+        : undefined;
+    if (
+      maxAiCalls === undefined &&
+      maxWrites === undefined &&
+      maxDurationMs === undefined
+    ) {
+      return undefined;
+    }
+    return {
+      ...(maxAiCalls === undefined ? {} : { maxAiCalls }),
+      ...(maxWrites === undefined ? {} : { maxWrites }),
+      ...(maxDurationMs === undefined ? {} : { maxDurationMs }),
+    };
+  }
+
+  function buildScriptExecution(): RoutineScriptExecution {
+    const budgets = buildBudgetsPayload();
+    return {
+      mode: "script",
+      script: scriptCode(),
+      writes: [...selectedWrites()],
+      ...(budgets ? { budgets } : {}),
+      ...preservedTlaFields,
+    };
+  }
+
+  function buildTriggerPayload(): RoutineTrigger | null {
+    if (!usesTrigger()) return null;
+    const effectiveMode = effectiveTriggerMode();
+    const pollText = pollingIntervalText().trim();
+    const pollingIntervalMinutes =
+      effectiveMode !== "webhook" && pollText !== "" ? Number(pollText) : null;
+    // Controls materialize schema defaults, but an unrelated edit must not persist them.
+    const savedConfig =
+      existingTrigger !== null &&
+      !triggerConfigEdited() &&
+      existingTrigger.provider === triggerProvider().trim() &&
+      existingTrigger.source === triggerSource().trim() &&
+      existingTrigger.trigger === triggerSlug().trim()
+        ? { ...existingTrigger.config }
+        : undefined;
+    return {
+      provider: triggerProvider().trim(),
+      source: triggerSource().trim(),
+      trigger: triggerSlug().trim(),
+      accountId: triggerAccountId() || null,
+      config:
+        savedConfig ??
+        buildTriggerConfigPayload(
+          triggerFields(),
+          triggerConfig(),
+          triggerDrafts(),
+        ),
+      mode: effectiveMode,
+      pollingIntervalMinutes,
+    };
+  }
+
+  function toggleWritePermission(perm: RoutineScriptWrite) {
+    const current = selectedWrites();
+    if (current.includes(perm)) {
+      selectedWrites.set(current.filter((item) => item !== perm));
+    } else {
+      selectedWrites.set([...current, perm]);
+    }
+    verifyReport.set(null);
+    verifyError.set("");
+  }
+
+  const missingDetectedWrites = (): RoutineScriptWrite[] => {
+    const report = verifyReport();
+    if (!report) return [];
+    const declared = new Set(selectedWrites());
+    const found = new Set<RoutineScriptWrite>();
+    for (const item of report.ast.detectedWrites) {
+      if (!declared.has(item.permission)) found.add(item.permission);
+    }
+    return [...found];
+  };
+
+  function grantDetectedWrites() {
+    const missing = missingDetectedWrites();
+    if (missing.length === 0) return;
+    selectedWrites.set([...new Set([...selectedWrites(), ...missing])]);
+    void verifyCurrentScript();
+  }
+
+  async function verifyCurrentScript() {
+    if (verifying() || !scriptCode().trim()) return;
+    verifying.set(true);
+    verifyError.set("");
+    try {
+      const execution: RoutineExecution = buildScriptExecution();
+      const triggerPayload =
+        usesTrigger() && triggerValid() ? buildTriggerPayload() : undefined;
+      const report = await host.call<RoutineResults["verifyScript"]>(
+        "routines",
+        "verifyScript",
+        {
+          ...(props.item ? { routineId: props.item.id } : {}),
+          name: name().trim() || undefined,
+          ...(triggerPayload !== undefined ? { trigger: triggerPayload } : {}),
+          execution,
+        },
+      );
+      verifyReport.set(report);
+      if (!report.ok && report.errors.length > 0) {
+        verifyError.set(report.errors.join("\n"));
+      }
+    } catch (error) {
+      verifyError.set(problemText(error));
+    } finally {
+      verifying.set(false);
+    }
+  }
+
+  async function testCurrentTrigger() {
+    if (testingTrigger()) return;
+    triggerTestNotice.set("");
+    triggerTestError.set("");
+    if (!triggerValid()) {
+      triggerTestError.set(uiText("autoTestTriggerInvalid"));
+      return;
+    }
+    const nextTrigger = buildTriggerPayload();
+    if (!nextTrigger) {
+      triggerTestError.set(uiText("autoTestTriggerInvalid"));
+      return;
+    }
+    testingTrigger.set(true);
+    try {
+      const hasRealScript =
+        instructionMode() === "script" && scriptCode().trim().length > 0;
+      const execution: RoutineExecution = hasRealScript
+        ? buildScriptExecution()
+        : { mode: "script", script: NOOP_PROBE_SCRIPT };
+      const report = await host.call<RoutineResults["verifyScript"]>(
+        "routines",
+        "verifyScript",
+        {
+          ...(props.item ? { routineId: props.item.id } : {}),
+          name: name().trim() || undefined,
+          trigger: nextTrigger,
+          execution,
+        },
+      );
+      if (hasRealScript) {
+        verifyReport.set(report);
+        verifyError.set(report.ok ? "" : report.errors.join("\n"));
+      }
+      if (!report.ok) {
+        triggerTestError.set(
+          report.errors.join("\n") || uiText("autoTestTriggerInvalid"),
+        );
+      } else {
+        triggerTestNotice.set(uiText("autoTestTriggerPassed"));
+      }
+    } catch (error) {
+      triggerTestError.set(problemText(error));
+    } finally {
+      testingTrigger.set(false);
+    }
+  }
 
   async function save() {
     const selectedSchedule = usesSchedule() ? schedule() : null;
     if ((usesSchedule() && !selectedSchedule) || !valid() || busy()) return;
     busy.set(true);
 
-    let nextTrigger: RoutineTrigger | null = null;
-    if (usesTrigger()) {
-      const effectiveMode = effectiveTriggerMode();
-      const pollText = pollingIntervalText().trim();
-      const pollingIntervalMinutes =
-        effectiveMode !== "webhook" && pollText !== ""
-          ? Number(pollText)
-          : null;
-      // Controls materialize schema defaults, but an unrelated edit must not persist them.
-      const savedConfig =
-        existingTrigger !== null &&
-        !triggerConfigEdited() &&
-        existingTrigger.provider === triggerProvider().trim() &&
-        existingTrigger.source === triggerSource().trim() &&
-        existingTrigger.trigger === triggerSlug().trim()
-          ? { ...existingTrigger.config }
-          : undefined;
-      nextTrigger = {
-        provider: triggerProvider().trim(),
-        source: triggerSource().trim(),
-        trigger: triggerSlug().trim(),
-        accountId: triggerAccountId() || null,
-        config:
-          savedConfig ??
-          buildTriggerConfigPayload(
-            triggerFields(),
-            triggerConfig(),
-            triggerDrafts(),
-          ),
-        mode: effectiveMode,
-        pollingIntervalMinutes,
-      };
-    }
+    const nextTrigger = buildTriggerPayload();
+    const cleanedBrief = stripTargetGroupSuffix(brief());
+    const briefText =
+      instructionMode() === "script" && !cleanedBrief
+        ? name().trim()
+        : cleanedBrief;
+    const execution: RoutineExecution =
+      instructionMode() === "script"
+        ? buildScriptExecution()
+        : { mode: "prompt" };
 
     const fields: RoutineFields = {
       name: name().trim(),
-      brief: brief().trim(),
+      brief: briefText,
+      conversationId: targetGroupId() || null,
       timezone: timezone().trim(),
       schedule: selectedSchedule ?? null,
+      execution,
       ...(props.item
         ? { trigger: nextTrigger }
         : nextTrigger !== null
@@ -443,9 +778,15 @@ export function RoutineEditor(props: {
   }
 
   const zones = () => timeZones(timezone());
-  // The phone sheet: 36px controls with 14px text, a footer bar under the fields.
+  const deliverOptions = () => [
+    { value: "", label: uiText("autoDefaultChatShort") },
+    ...groups().map((g) => ({ value: g.id, label: g.name })),
+  ];
+  const deliverLabel = () =>
+    deliverOptions().find((opt) => opt.value === targetGroupId())?.label ??
+    uiText("autoDefaultChatShort");
+
   const sheet = () => props.phone && !props.inline;
-  // The tablet form uses 32px controls with a 10px inset; the desktop one 28px and 8px.
   const control = () =>
     sheet()
       ? controlHeight.touch
@@ -457,6 +798,19 @@ export function RoutineEditor(props: {
     height: control(),
     paddingHorizontal: controlInset(),
     ...textStyle(type("small")),
+  });
+  const monoBoxStyle = (width?: number) => ({
+    height: controlHeight.sm,
+    ...(width ? { width } : {}),
+    paddingHorizontal: space[8],
+    borderWidth: border.hair,
+    borderColor: c().border,
+    borderRadius: 0,
+    backgroundColor: c().canvas,
+    color: c().ink,
+    placeholderColor: c().muted,
+    fontFamily: monoFontFamily(fonts()),
+    ...textStyle(type("caption")),
   });
   const select = () => ({
     height: control(),
@@ -474,6 +828,22 @@ export function RoutineEditor(props: {
       {content}
     </View>
   );
+
+  const gateTone = (status?: string): "green" | "red" | "strong" => {
+    if (status === "passed" || status === "ok") return "green";
+    if (status === "failed" || status === "error") return "red";
+    return "strong";
+  };
+
+  const gateLabel = (status?: string) => {
+    if (status === "passed" || status === "ok") return uiText("autoGatePass");
+    if (status === "failed" || status === "error") {
+      return uiText("autoGateFail");
+    }
+    if (status === "skipped") return uiText("autoGateSkip");
+    return "—";
+  };
+
   const time = () => (
     <If when={kind() === "weekly" || kind() === "daily"}>
       <TimeField
@@ -494,6 +864,7 @@ export function RoutineEditor(props: {
       />
     </If>
   );
+
   const actions = () => (
     <View
       style={{
@@ -505,7 +876,7 @@ export function RoutineEditor(props: {
               paddingTop: space[12],
               paddingHorizontal: space[16],
               paddingBottom: space[24],
-              borderTopWidth: 1,
+              borderTopWidth: border.hair,
               borderColor: c().border,
             }
           : { paddingTop: space[4] }),
@@ -528,7 +899,6 @@ export function RoutineEditor(props: {
         style={{
           paddingHorizontal: space[16],
           opacity: sheet() || valid() ? 1 : opacity.disabled,
-          // The phone sheet draws a disabled primary in the faint fill.
           ...(sheet() && !valid()
             ? { backgroundColor: c().faint, borderColor: c().faint }
             : {}),
@@ -537,48 +907,35 @@ export function RoutineEditor(props: {
       />
     </View>
   );
+
   const form = () => (
     <View
+      testID="legacy-routine-editor"
       style={{
-        paddingVertical: props.inline && !props.tablet ? space[20] : space[16],
+        paddingVertical: props.inline && !props.tablet ? space[24] : space[16],
         paddingTop: sheet() ? space[12] : undefined,
-        paddingHorizontal: props.tablet
-          ? space[24]
-          : props.inline
-            ? space[32]
-            : space[16],
+        paddingHorizontal: props.phone
+          ? space[16]
+          : props.tablet
+            ? space[24]
+            : space[24],
         gap: props.tablet ? space[12] : space[16],
         width: "100%",
         maxWidth: props.inline ? formWidth : undefined,
-        borderTopWidth: sheet() ? 1 : 0,
+        alignSelf: props.inline ? "center" : undefined,
+        borderTopWidth: sheet() ? border.hair : 0,
         borderColor: c().border,
       }}
     >
-      <If when={props.inline}>
-        <View style={{ gap: props.tablet ? space[12] : space[4] }}>
-          <View
-            role="button"
-            accessibilityLabel={props.item?.name ?? uiText("routines2")}
-            onPress={props.onClose}
-            focusVisibleStyle={focusRing(c(), "inset")}
-            style={{
-              ...row,
-              height: props.tablet ? undefined : controlHeight.md,
-              gap: space[4],
-              alignSelf: "flex-start",
-              cursor: "pointer",
-            }}
-          >
-            <Icon name="arrowLeft" size={icon.sm} />
-            <Label variant="small" tone={props.tablet ? "mutedInk" : "muted"}>
-              {props.item?.name ?? uiText("routines2")}
-            </Label>
-          </View>
-          <Label weight={weight.strong}>
-            {props.item ? uiText("edit") : uiText("newRoutine")}
-          </Label>
-        </View>
+      <If when={!props.item}>
+        <StarterRecipes
+          variant="strip"
+          phone={props.phone}
+          activeId={activeRecipeId()}
+          onSelectRecipe={applyRecipe}
+        />
       </If>
+
       {field(
         uiText("name"),
         <Field
@@ -589,47 +946,507 @@ export function RoutineEditor(props: {
           style={input()}
         />,
       )}
-      {field(
-        uiText("routineBriefLabel"),
-        <>
-          <Field
-            label={uiText("routineBriefLabel")}
-            placeholder={uiText("routineBriefPlaceholder")}
-            value={brief()}
-            onChange={brief.set}
-            multiline
-            style={
-              sheet()
-                ? {
-                    height: props.item ? briefHeight.edit : briefHeight.create,
-                    paddingVertical: space[8],
-                    paddingHorizontal: space[12],
-                    ...textStyle(type("small"), "prose"),
+
+      {/* Prompt | ESM Script mode switch */}
+      <View style={{ gap: space[8] }}>
+        <View
+          style={{
+            ...row,
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: space[12],
+            flexWrap: "wrap",
+          }}
+        >
+          <Label variant="small" weight={weight.strong}>
+            {uiText("autoInstructionsTitle")}
+          </Label>
+          <View
+            role="tablist"
+            style={{
+              ...row,
+              height: controlHeight.sm,
+              borderWidth: border.hair,
+              borderColor: c().border,
+              backgroundColor: c().canvas,
+            }}
+          >
+            {(
+              [
+                { key: "prompt", label: uiText("autoModePrompt") },
+                { key: "script", label: uiText("autoModeScript") },
+              ] as const
+            ).map((opt) => {
+              const active = () => instructionMode() === opt.key;
+              return (
+                <View
+                  testID={`legacy-routine-mode-${opt.key}`}
+                  role="tab"
+                  accessibilityLabel={opt.label}
+                  accessibilityState={{ selected: active() }}
+                  onPress={() => instructionMode.set(opt.key)}
+                  hoverStyle={
+                    active() ? undefined : { backgroundColor: c().selected }
                   }
-                : {
-                    height: briefHeight.wide,
+                  focusVisibleStyle={focusRing(c(), "inset")}
+                  style={{
+                    ...row,
+                    paddingHorizontal: space[8],
+                    backgroundColor: active() ? c().button : "transparent",
+                    cursor: "pointer",
+                  }}
+                >
+                  <Label
+                    variant="small"
+                    tone={active() ? "buttonInk" : "muted"}
+                    weight={active() ? weight.strong : weight.regular}
+                  >
+                    {opt.label}
+                  </Label>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+
+        <If
+          when={instructionMode() === "script"}
+          else={
+            <>
+              <Field
+                label={uiText("routineBriefLabel")}
+                placeholder={uiText("routineBriefPlaceholder")}
+                value={brief()}
+                onChange={(val) => {
+                  briefDirty.set(true);
+                  brief.set(val);
+                }}
+                multiline
+                style={
+                  sheet()
+                    ? {
+                        height: props.item
+                          ? briefHeight.edit
+                          : briefHeight.create,
+                        paddingVertical: space[8],
+                        paddingHorizontal: space[12],
+                        ...textStyle(type("small"), "prose"),
+                      }
+                    : {
+                        height: briefHeight.wide,
+                        padding: space[12],
+                        ...textStyle(type("small"), "prose"),
+                      }
+                }
+              />
+              <Label variant="small" tone="muted">
+                {uiText("routineRunByCaptain")}
+              </Label>
+            </>
+          }
+        >
+          <View
+            style={{
+              borderWidth: border.hair,
+              borderColor: c().border,
+              backgroundColor: c().canvas,
+            }}
+          >
+            <Input
+              testID="legacy-routine-script-input"
+              accessibilityLabel={uiText("autoModeScript")}
+              multiline
+              value={scriptCode()}
+              placeholder={uiText("autoScriptPlaceholder")}
+              onChange={({ value }) => {
+                scriptCode.set(value);
+                verifyReport.set(null);
+                verifyError.set("");
+              }}
+              style={{
+                width: "100%",
+                minHeight: scriptHeight,
+                paddingVertical: space[12],
+                paddingHorizontal: space[12],
+                backgroundColor: c().canvas,
+                color: c().ink,
+                placeholderColor: c().muted,
+                borderWidth: 0,
+                borderRadius: 0,
+                fontFamily: monoFontFamily(fonts()),
+                ...textStyle(type("caption")),
+              }}
+            />
+
+            {/* Write permissions checkboxes & budgets */}
+            <View
+              testID="legacy-routine-script-permissions"
+              style={{
+                paddingVertical: space[8],
+                paddingHorizontal: space[12],
+                borderTopWidth: border.hair,
+                borderColor: c().border,
+                backgroundColor: c().surface,
+                gap: space[8],
+              }}
+            >
+              <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
+                <Label variant="caption" tone="muted" weight={weight.strong}>
+                  {uiText("autoWritePermissions")}
+                </Label>
+                <Each of={ROUTINE_SCRIPT_WRITES} key={(perm) => perm}>
+                  {(perm) => {
+                    const active = () => selectedWrites().includes(perm());
+                    return (
+                      <View
+                        testID={`legacy-routine-write-${perm()}`}
+                        role="checkbox"
+                        accessibilityLabel={perm()}
+                        accessibilityState={{ checked: active() }}
+                        onPress={() => toggleWritePermission(perm())}
+                        hoverStyle={{ backgroundColor: c().selected }}
+                        focusVisibleStyle={focusRing(c(), "inset")}
+                        style={{
+                          ...row,
+                          height: controlHeight.sm,
+                          paddingHorizontal: space[8],
+                          gap: space[4],
+                          borderWidth: border.hair,
+                          borderColor: active() ? c().ink : c().border,
+                          backgroundColor: active() ? c().selected : c().canvas,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <View
+                          style={{
+                            width: space[12],
+                            height: space[12],
+                            borderWidth: border.hair,
+                            borderColor: active() ? c().button : c().strong,
+                            backgroundColor: active() ? c().button : c().canvas,
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <If when={active()}>
+                            <Icon
+                              name="check"
+                              size={space[8]}
+                              tone="buttonInk"
+                            />
+                          </If>
+                        </View>
+                        <Label variant="caption" tone="ink" mono>
+                          {perm()}
+                        </Label>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+
+              <View style={{ ...row, gap: space[12], flexWrap: "wrap" }}>
+                <Label variant="caption" tone="muted" weight={weight.strong}>
+                  {uiText("autoBudgetsLabel")}
+                </Label>
+                <View style={{ ...row, gap: space[4] }}>
+                  <Label variant="caption" tone="muted">
+                    {uiText("autoBudgetMaxAi")}
+                  </Label>
+                  <Input
+                    testID="legacy-routine-budget-ai"
+                    accessibilityLabel={uiText("autoBudgetMaxAi")}
+                    value={maxAiCallsText()}
+                    placeholder="10"
+                    onChange={({ value }) => maxAiCallsText.set(value)}
+                    style={monoBoxStyle(budgetInputWidth)}
+                  />
+                </View>
+                <View style={{ ...row, gap: space[4] }}>
+                  <Label variant="caption" tone="muted">
+                    {uiText("autoBudgetMaxWrites")}
+                  </Label>
+                  <Input
+                    testID="legacy-routine-budget-writes"
+                    accessibilityLabel={uiText("autoBudgetMaxWrites")}
+                    value={maxWritesText()}
+                    placeholder="20"
+                    onChange={({ value }) => maxWritesText.set(value)}
+                    style={monoBoxStyle(budgetInputWidth)}
+                  />
+                </View>
+                <View style={{ ...row, gap: space[4] }}>
+                  <Label variant="caption" tone="muted">
+                    {uiText("autoBudgetMaxSeconds")}
+                  </Label>
+                  <Input
+                    testID="legacy-routine-budget-duration"
+                    accessibilityLabel={uiText("autoBudgetMaxSeconds")}
+                    value={maxDurationSecText()}
+                    placeholder="300"
+                    onChange={({ value }) => maxDurationSecText.set(value)}
+                    style={monoBoxStyle(budgetInputWidth)}
+                  />
+                </View>
+              </View>
+
+              <If when={missingDetectedWrites().length > 0}>
+                <View
+                  testID="legacy-routine-writes-suggest"
+                  style={{
+                    ...row,
+                    justifyContent: "space-between",
+                    gap: space[8],
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[8],
+                    borderWidth: border.hair,
+                    borderColor: c().warningLine,
+                    backgroundColor: c().warningFill,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <Label variant="caption" tone="warningInk" mono>
+                    {uiText("autoDetectedWritesHint", {
+                      writes: missingDetectedWrites().join(", "),
+                    })}
+                  </Label>
+                  <View
+                    testID="legacy-routine-grant-detected-writes"
+                    role="button"
+                    accessibilityLabel={uiText("autoGrantDetectedWrites")}
+                    onPress={grantDetectedWrites}
+                    hoverStyle={{ backgroundColor: c().selected }}
+                    focusVisibleStyle={focusRing(c(), "inset")}
+                    style={{
+                      ...row,
+                      height: controlHeight.sm,
+                      paddingHorizontal: space[8],
+                      borderWidth: border.hair,
+                      borderColor: c().strong,
+                      backgroundColor: c().canvas,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <Label variant="caption" tone="ink" weight={weight.strong}>
+                      {uiText("autoGrantDetectedWrites")}
+                    </Label>
+                  </View>
+                </View>
+              </If>
+            </View>
+
+            {/* 3-gate verification strip */}
+            <View
+              testID="legacy-routine-verify-strip"
+              style={{
+                ...row,
+                justifyContent: "space-between",
+                paddingVertical: space[8],
+                paddingHorizontal: space[12],
+                borderTopWidth: border.hair,
+                borderColor: c().border,
+                gap: space[8],
+                flexWrap: "wrap",
+              }}
+            >
+              <View
+                style={{
+                  ...row,
+                  gap: space[12],
+                  flexWrap: "wrap",
+                  flexShrink: 1,
+                  minWidth: 0,
+                }}
+              >
+                <View style={{ ...row, gap: space[4] }}>
+                  <RoutineStatusDot
+                    tone={gateTone(
+                      verifyReport()
+                        ? verifyReport()!.ast.ok
+                          ? "passed"
+                          : "failed"
+                        : undefined,
+                    )}
+                  />
+                  <Label variant="caption" tone="muted" mono>
+                    {`${uiText("autoGateAst")}: ${gateLabel(verifyReport() ? (verifyReport()!.ast.ok ? "passed" : "failed") : undefined)}`}
+                  </Label>
+                </View>
+                <View style={{ ...row, gap: space[4] }}>
+                  <RoutineStatusDot
+                    tone={gateTone(
+                      verifyReport()
+                        ? verifyReport()!.tla.skipped
+                          ? "skipped"
+                          : verifyReport()!.tla.ok
+                            ? "passed"
+                            : "failed"
+                        : undefined,
+                    )}
+                  />
+                  <Label variant="caption" tone="muted" mono>
+                    {`${uiText("autoGateTla")}: ${gateLabel(
+                      verifyReport()
+                        ? verifyReport()!.tla.skipped
+                          ? "skipped"
+                          : verifyReport()!.tla.ok
+                            ? "passed"
+                            : "failed"
+                        : undefined,
+                    )}`}
+                  </Label>
+                </View>
+                <View style={{ ...row, gap: space[4] }}>
+                  <RoutineStatusDot
+                    tone={gateTone(
+                      verifyReport()?.dryRun
+                        ? verifyReport()!.dryRun!.ok
+                          ? "passed"
+                          : "failed"
+                        : undefined,
+                    )}
+                  />
+                  <Label variant="caption" tone="muted" mono>
+                    {`${uiText("autoGateDryRun")}: ${gateLabel(verifyReport()?.dryRun ? (verifyReport()!.dryRun!.ok ? "passed" : "failed") : undefined)}`}
+                  </Label>
+                </View>
+              </View>
+
+              <View
+                testID="legacy-routine-verify-script-btn"
+                role="button"
+                accessibilityLabel={uiText("autoVerifyScript")}
+                accessibilityState={{
+                  disabled: verifying() || !scriptCode().trim(),
+                }}
+                onPress={() => {
+                  if (!verifying() && scriptCode().trim()) {
+                    void verifyCurrentScript();
+                  }
+                }}
+                hoverStyle={
+                  !verifying() && scriptCode().trim()
+                    ? { backgroundColor: c().selected }
+                    : undefined
+                }
+                focusVisibleStyle={focusRing(c(), "inset")}
+                style={{
+                  ...row,
+                  height: controlHeight.sm,
+                  paddingHorizontal: space[8],
+                  borderWidth: border.hair,
+                  borderColor: c().strong,
+                  backgroundColor: c().canvas,
+                  opacity:
+                    verifying() || !scriptCode().trim() ? opacity.disabled : 1,
+                  cursor:
+                    verifying() || !scriptCode().trim() ? "default" : "pointer",
+                }}
+              >
+                <Label variant="caption" tone="ink" weight={weight.strong}>
+                  {uiText("autoVerifyScript")}
+                </Label>
+              </View>
+            </View>
+
+            <If when={verifyError()}>
+              <View
+                style={{
+                  paddingHorizontal: space[12],
+                  paddingBottom: space[8],
+                }}
+              >
+                <Label variant="caption" tone="red" mono>
+                  {verifyError()}
+                </Label>
+              </View>
+            </If>
+          </View>
+
+          {/* Inline Gate 3 Dry-Run Pipeline Spine Preview */}
+          <If when={verifyReport()?.dryRun}>
+            {(dryRun) => {
+              const summary = () => dryRun().summary;
+              const outcomeText = () =>
+                summary().proposedOutcome.status === "sent"
+                  ? uiText("autoDryRunSent", {
+                      title: (
+                        summary().proposedOutcome as {
+                          status: "sent";
+                          title: string;
+                        }
+                      ).title,
+                    })
+                  : uiText("autoDryRunNoNews");
+              return (
+                <View
+                  testID="legacy-routine-dryrun-preview"
+                  style={{
+                    gap: space[12],
                     padding: space[12],
-                    ...textStyle(type("small"), "prose"),
-                  }
-            }
-          />
-          <If when={props.tablet}>
-            <Label variant="small" tone="muted">
-              {uiText("routineRunByCaptain")}
-            </Label>
+                    borderWidth: border.hair,
+                    borderColor: c().border,
+                    backgroundColor: c().canvas,
+                  }}
+                >
+                  <View
+                    style={{
+                      ...row,
+                      justifyContent: "space-between",
+                      gap: space[8],
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <Label variant="small" tone="ink" weight={weight.strong}>
+                      {uiText("autoDryRunPreviewTitle")}
+                    </Label>
+                    <Label variant="caption" tone="muted" mono tabular>
+                      {[
+                        `${dryRun().durationMs}ms`,
+                        outcomeText(),
+                        summary().proposedWrites.length > 0
+                          ? uiText("autoDryRunProposedWrites", {
+                              count: summary().proposedWrites.length,
+                            })
+                          : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Label>
+                  </View>
+
+                  <PipelineSpine
+                    testID="legacy-routine-dryrun-spine"
+                    idPrefix="legacy-routine-dryrun"
+                    spine={buildSpineFromDryRun(summary())}
+                    phone={props.phone}
+                  />
+                </View>
+              );
+            }}
           </If>
-          <If when={sheet()}>
-            <Label variant="small" tone="muted">
-              {uiText("routineRunByCaptain")}
-            </Label>
-          </If>
-        </>,
-      )}
-      <If when={!props.tablet && !sheet()}>
-        <Label variant="small" tone="muted">
-          {uiText("routineRunByCaptain")}
-        </Label>
-      </If>
+
+          {field(
+            uiText("routineBriefLabel"),
+            <Field
+              label={uiText("routineBriefLabel")}
+              placeholder={uiText("routineBriefPlaceholder")}
+              value={brief()}
+              onChange={(val) => {
+                briefDirty.set(true);
+                brief.set(val);
+              }}
+              multiline
+              style={{
+                height: briefHeight.edit,
+                padding: space[8],
+                ...textStyle(type("small"), "prose"),
+              }}
+            />,
+          )}
+        </If>
+      </View>
+
       {field(
         uiText("triggerKindLabel"),
         <View style={{ alignItems: "flex-start" }}>
@@ -643,66 +1460,113 @@ export function RoutineEditor(props: {
               { value: "trigger", label: uiText("triggerKindEvent") },
               { value: "both", label: uiText("triggerKindBoth") },
             ]}
-            onChange={triggerKind.set}
+            onChange={(next) => {
+              triggerKind.set(next);
+              triggerTestNotice.set("");
+              triggerTestError.set("");
+            }}
           />
         </View>,
       )}
+
       <If when={usesTrigger()}>
-        <TriggerSection
-          phone={props.phone}
-          sheet={sheet()}
-          tablet={Boolean(props.tablet)}
-          controlHeight={control()}
-          controlInset={controlInset()}
-          catalogLoading={catalogLoading()}
-          catalogLoaded={catalogLoaded()}
-          catalogError={catalogError()}
-          triggers={catalogTriggers()}
-          providers={catalogProviders()}
-          provider={triggerProvider()}
-          source={triggerSource()}
-          triggerSlug={triggerSlug()}
-          accountId={triggerAccountId()}
-          mode={triggerMode()}
-          pollingIntervalText={pollingIntervalText()}
-          pollingError={pollingError()}
-          config={triggerConfig()}
-          drafts={triggerDrafts()}
-          touched={triggerTouched()}
-          fields={triggerFields()}
-          selectedItem={selectedCatalogItem()}
-          editingExisting={Boolean(existingTrigger)}
-          onRefresh={() => void loadTriggers(true)}
-          onSelectProvider={selectProvider}
-          onSelectSource={selectSource}
-          onSelectTrigger={selectTriggerItem}
-          onSelectAccount={(id) => triggerAccountId.set(id)}
-          onSelectMode={(mode) => {
-            triggerMode.set(mode);
-            if (mode !== "poll") pollingIntervalText.set("");
-          }}
-          onChangePollingInterval={pollingIntervalText.set}
-          onChangeConfig={(key, value) => {
-            triggerConfigEdited.set(true);
-            triggerConfig.update((prev) => {
-              const next = { ...prev };
-              if (value === undefined) delete next[key];
-              else next[key] = value;
-              return next;
-            });
-          }}
-          onChangeDraft={(key, text) => {
-            triggerConfigEdited.set(true);
-            triggerDrafts.update((prev) => ({ ...prev, [key]: text }));
-            triggerTouched.update((prev) => ({ ...prev, [key]: true }));
-          }}
-          onBlurField={(key) =>
-            triggerTouched.update((prev) => ({ ...prev, [key]: true }))
-          }
-          onOpenPlugins={props.onPlugins}
-          onOpenPluginSettings={props.onPluginSettings}
-        />
+        <View style={{ gap: space[8] }}>
+          <TriggerSection
+            phone={props.phone}
+            sheet={sheet()}
+            tablet={Boolean(props.tablet)}
+            controlHeight={control()}
+            controlInset={controlInset()}
+            catalogLoading={catalogLoading()}
+            catalogLoaded={catalogLoaded()}
+            catalogError={catalogError()}
+            triggers={catalogTriggers()}
+            providers={catalogProviders()}
+            provider={triggerProvider()}
+            source={triggerSource()}
+            triggerSlug={triggerSlug()}
+            accountId={triggerAccountId()}
+            mode={triggerMode()}
+            pollingIntervalText={pollingIntervalText()}
+            pollingError={pollingError()}
+            config={triggerConfig()}
+            drafts={triggerDrafts()}
+            touched={triggerTouched()}
+            fields={triggerFields()}
+            selectedItem={selectedCatalogItem()}
+            editingExisting={Boolean(existingTrigger)}
+            onRefresh={() => void loadTriggers(true)}
+            onSelectProvider={selectProvider}
+            onSelectSource={selectSource}
+            onSelectTrigger={selectTriggerItem}
+            onSelectAccount={(id) => triggerAccountId.set(id)}
+            onSelectMode={(mode) => {
+              triggerMode.set(mode);
+              if (mode !== "poll") pollingIntervalText.set("");
+            }}
+            onChangePollingInterval={pollingIntervalText.set}
+            onChangeConfig={(key, value) => {
+              triggerConfigEdited.set(true);
+              triggerConfig.update((prev) => {
+                const next = { ...prev };
+                if (value === undefined) delete next[key];
+                else next[key] = value;
+                return next;
+              });
+            }}
+            onChangeDraft={(key, text) => {
+              triggerConfigEdited.set(true);
+              triggerDrafts.update((prev) => ({ ...prev, [key]: text }));
+              triggerTouched.update((prev) => ({ ...prev, [key]: true }));
+            }}
+            onBlurField={(key) =>
+              triggerTouched.update((prev) => ({ ...prev, [key]: true }))
+            }
+            onOpenPlugins={props.onPlugins}
+            onOpenPluginSettings={props.onPluginSettings}
+          />
+          <View style={{ ...row, gap: space[8], alignItems: "center" }}>
+            <View
+              testID="legacy-routine-test-trigger-btn"
+              role="button"
+              accessibilityLabel={uiText("autoTestTrigger")}
+              accessibilityState={{ disabled: testingTrigger() }}
+              onPress={() => {
+                if (!testingTrigger()) void testCurrentTrigger();
+              }}
+              hoverStyle={
+                testingTrigger() ? undefined : { backgroundColor: c().selected }
+              }
+              focusVisibleStyle={focusRing(c(), "inset")}
+              style={{
+                ...row,
+                height: controlHeight.sm,
+                paddingHorizontal: space[8],
+                borderWidth: border.hair,
+                borderColor: c().strong,
+                backgroundColor: c().canvas,
+                opacity: testingTrigger() ? opacity.disabled : 1,
+                cursor: testingTrigger() ? "default" : "pointer",
+              }}
+            >
+              <Label variant="caption" tone="ink" weight={weight.strong}>
+                {uiText("autoTestTrigger")}
+              </Label>
+            </View>
+            <If when={triggerTestNotice()}>
+              <Label variant="caption" tone="green" mono>
+                {triggerTestNotice()}
+              </Label>
+            </If>
+            <If when={triggerTestError()}>
+              <Label variant="caption" tone="red" mono>
+                {triggerTestError()}
+              </Label>
+            </If>
+          </View>
+        </View>
       </If>
+
       <If when={usesSchedule()}>
         {field(
           triggerKind() === "both"
@@ -742,7 +1606,7 @@ export function RoutineEditor(props: {
                   style={{
                     ...row,
                     height: control(),
-                    borderWidth: 1,
+                    borderWidth: border.hair,
                     borderColor: props.tablet ? c().border : c().strong,
                   }}
                 >
@@ -858,6 +1722,7 @@ export function RoutineEditor(props: {
           </>,
         )}
       </If>
+
       {field(
         uiText("timeZone"),
         <If
@@ -898,9 +1763,35 @@ export function RoutineEditor(props: {
             ? timezoneWidth.tablet
             : timezoneWidth.desktop,
       )}
+
+      {field(
+        uiText("autoTargetAgentLabel"),
+        <EditorSelect
+          label={uiText("autoTargetAgentLabel")}
+          value={deliverLabel()}
+          tablet={props.tablet}
+          phone={props.phone}
+          triggerStyle={sheet() ? undefined : select()}
+          options={deliverOptions().map((opt) => ({
+            label: opt.label,
+            checked: targetGroupId() === opt.value,
+            onSelect: () => {
+              targetDirty.set(true);
+              targetGroupId.set(opt.value);
+            },
+          }))}
+        />,
+        sheet()
+          ? undefined
+          : props.tablet
+            ? timezoneWidth.tablet
+            : timezoneWidth.desktop,
+      )}
+
       <If when={!sheet()}>{actions()}</If>
     </View>
   );
+
   return (
     <If
       when={props.inline}

@@ -8,7 +8,7 @@ export { ConfirmDialog } from "./dialogs";
 export { Disclosure } from "./disclosure";
 export { Empty, emptyWidth } from "./empty";
 export { Header } from "./header";
-export { Field, FormField } from "./input";
+export { FormField } from "./input";
 export { ListRow, SectionHeader } from "./list-row";
 export { ActionItem, ActionMenu } from "./menu";
 export { Popover } from "./popover";
