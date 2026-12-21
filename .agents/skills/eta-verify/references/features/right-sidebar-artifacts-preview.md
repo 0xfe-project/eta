@@ -28,3 +28,4 @@ bun run --cwd apps/client test test/next-artifact-browser-picker.test.tsx
 - `/preview/` and `/share/` HTML runs in an opaque origin (`Access-Control-Allow-Origin: *`); missing or revoked shares must return `404`, never `index.html`.
 - Switching directly to another artifact while `ArtifactPreviewModal` stays open must reset `selectedVersion` to the new artifact.
 - Task artifact events in task timelines render as activity lines rather than standalone artifact cards.
+- Opening an artifact from the Artifacts tab or a docked task detail on a phone/narrow layout closes the right sidebar drawer first; the preview is owned by `NextChatPage` so it stays open even if the drawer unmounts. Do not move `previewArtifact` (or task-detail timeline preview state) back inside the drawer; closing the preview leaves the prior right tab and docked task selected for reopening.
