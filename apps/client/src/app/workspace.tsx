@@ -733,11 +733,6 @@ export function Workspace(props: {
       onConnect={props.onConnect}
       onSwitchHost={props.onSwitchHost}
       onClose={() => closeSettings(section)}
-      onTemplates={() => {
-        closeSettings(section);
-        templateDraft.set(undefined);
-        templateGallery.set("");
-      }}
       onOpenMarket={(context) => {
         closeSettings(section);
         openPlugins({

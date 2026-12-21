@@ -211,7 +211,7 @@ test("Sidebar conversation context menu supports Rename, Reset Context, and Arch
   await app.waitFor("id:next-conv-row-design");
 });
 
-test("TemplateGallery opens from Settings > Agents, deep links, and Plugins bundled agents, importing with avatarSeed", async () => {
+test("Settings > Agents hides standalone TemplateGallery button while deep links and Plugins bundled agents still import with avatarSeed", async () => {
   const app = await open(fixture, {
     platform: "web",
     width: 1280,
@@ -219,13 +219,25 @@ test("TemplateGallery opens from Settings > Agents, deep links, and Plugins bund
     locale: "en-US",
   });
 
-  // 1. Open from Settings > Agents
+  // 1. Settings > Agents hides the standalone Template Gallery entry button
   await app.press("id:next-nav-settings");
   await app.waitFor("id:next-settings-page");
   await app.press("id:next-settings-nav-agents");
-  await app.waitFor("id:next-agents-templates-btn");
-  await app.press("id:next-agents-templates-btn");
+  await app.waitFor("id:next-agents-new-btn");
+  expect(app.shows("id:next-agents-templates-btn")).toBe(false);
+  expect(app.texts()).not.toContain("From templates");
+
+  await app.press("id:next-agents-new-btn");
+  await app.waitFor("id:next-agent-modal");
+  expect(app.texts()).not.toContain("From templates");
+  expect(app.shows("id:next-template-gallery-modal")).toBe(false);
+  await app.press("label:Cancel");
+  await app.waitFor("id:next-agent-modal", { state: "gone" });
+
+  // 2. Deep link opens TemplateGallery on requested template and imports with avatarSeed
+  await app.press("id:test-deep-link-template");
   await app.waitFor("id:next-template-gallery-modal");
+  expect(app.texts()).toContain("Triage");
 
   await app.type("id:next-template-search", "pr reviewer");
   await app.waitFor("id:next-template:pr-reviewer");
@@ -238,13 +250,6 @@ test("TemplateGallery opens from Settings > Agents, deep links, and Plugins bund
   expect(callsText).toContain('"name":"Harbor"');
   expect(callsText).toContain(`"avatarSeed":"${avatarSeedFor("pr-reviewer")}"`);
   expect(callsText).toContain("conversations.create");
-
-  // 2. Deep link opens TemplateGallery on requested template
-  await app.press("id:test-deep-link-template");
-  await app.waitFor("id:next-template-gallery-modal");
-  expect(app.texts()).toContain("Triage");
-  await app.press("id:next-template-cancel-btn");
-  await app.waitFor("id:next-template-gallery-modal", { state: "gone" });
 
   // 3. Plugin bundled agent Import button opens TemplateGallery preloaded with parent plugin draft
   await app.press("id:next-nav-more");
