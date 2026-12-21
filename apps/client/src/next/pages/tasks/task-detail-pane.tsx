@@ -317,6 +317,7 @@ export function NextTaskDetailPane(props: {
               width: props.phone ? undefined : detailPaneWidth,
               flex: props.phone ? 1 : undefined,
               flexShrink: props.phone ? undefined : 0,
+              minHeight: 0,
               backgroundColor: nextElevation(c()).card,
               borderLeftWidth: props.phone ? 0 : border.hair,
               borderColor: nextElevation(c()).isDark

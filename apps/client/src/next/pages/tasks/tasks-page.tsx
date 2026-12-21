@@ -447,6 +447,8 @@ export function NextTasksPage(props: {
             {(tid) => (
               <View
                 style={{
+                  ...row,
+                  alignItems: "stretch",
                   flexShrink: 0,
                   minHeight: 0,
                   pointerEvents: desktopDetailTx.leaving() ? "none" : "auto",

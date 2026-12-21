@@ -22,8 +22,18 @@ import type {
   RuntimeBackgroundTask,
   RuntimeTaskStop,
 } from "@eta/core";
+import type { AskPayload } from "@eta/core/session";
+import type { AskResponse } from "@eta/harness";
 
 export type { RuntimeCompaction };
+
+/** What an external runtime needs of a session's ask channel (`AskRegistry`). */
+export interface RuntimeAsk {
+  ask: (
+    payload: AskPayload,
+    options?: { timeoutMs?: number; signal?: AbortSignal },
+  ) => Promise<AskResponse>;
+}
 
 export interface SessionRuntimeInput {
   /** The eta session whose runs this takes. */
@@ -65,6 +75,12 @@ export interface SessionRuntimeInput {
    */
   lost?: readonly RuntimeBackgroundTask[] | undefined;
   lostTold?: (() => void) | undefined;
+  /**
+   * The session's ask channel (`session.ask`), once the session is open; `undefined` before then
+   * or when the session has none. A question asked through it reaches the user the same way
+   * `ask_user` does (the Inbox, `waiting_for_input`).
+   */
+  ask?: (() => RuntimeAsk | undefined) | undefined;
   /** The runtime's background work changed (`SessionRuntime.backgroundTasks`): all of it now. */
   backgroundChanged?:
     | ((tasks: readonly RuntimeBackgroundTask[]) => void)

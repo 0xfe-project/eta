@@ -804,6 +804,8 @@ export class SessionManager {
     const tools: { names: readonly string[] } = { names: [] };
     /** Starts a run for a turn the runtime began itself, once the session exists. */
     let wake: ((wanted: () => boolean) => void) | undefined;
+    /** The session's ask channel, once the session exists. */
+    let sessionAsk: AskRegistry | undefined;
     const agentPrompt = this.agentPromptFor?.(meta);
     const platform = this.platformFor?.(meta);
     const extras = await this.runtimeExtrasFor?.(meta);
@@ -909,6 +911,7 @@ export class SessionManager {
         );
       },
       hostTools: () => tools.names,
+      ask: () => sessionAsk,
       wake: (wanted) => wake?.(wanted),
       lost,
       lostTold: () => {
@@ -999,6 +1002,7 @@ export class SessionManager {
         ask,
         kernel: { warn: this.warn },
       });
+      sessionAsk = session.ask;
       if (observe !== undefined) {
         recordAnswer = (payload) => {
           void session.journaling.recordAnswer(payload);
