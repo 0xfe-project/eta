@@ -16,6 +16,7 @@ import type {
   RoutineRecord,
   RoutineStore,
   RunRecord,
+  RunStepSummary,
 } from "./store";
 import { nextRunAfter } from "./schedule";
 
@@ -28,7 +29,10 @@ export interface ViewDeps {
 const LISTED_RUNS = 14;
 const DETAILED_RUNS = 30;
 
-export const listingOf = (run: RunRecord): RunListing => ({
+export const listingOf = (
+  run: RunRecord,
+  summary?: RunStepSummary,
+): RunListing => ({
   id: run.id,
   routineId: run.routineId,
   startedBy: run.startedBy,
@@ -37,6 +41,15 @@ export const listingOf = (run: RunRecord): RunListing => ({
   finishedAt: run.finishedAt,
   title: run.title,
   sessionId: run.sessionId,
+  ...(run.tokenCount > 0 || (summary !== undefined && summary.stepCount > 0)
+    ? { tokenCount: run.tokenCount }
+    : {}),
+  ...(summary !== undefined && summary.stepCount > 0
+    ? { stepCount: summary.stepCount }
+    : {}),
+  ...(run.status === "running" && summary?.activeStepTitle != null
+    ? { activeStepTitle: summary.activeStepTitle }
+    : {}),
 });
 
 export function infoOf(deps: ViewDeps, routine: RoutineRecord): RoutineInfo {
@@ -45,6 +58,9 @@ export function infoOf(deps: ViewDeps, routine: RoutineRecord): RoutineInfo {
   return {
     id: routine.id,
     name: routine.name,
+    ...(routine.conversationId === null
+      ? {}
+      : { conversationId: routine.conversationId }),
     schedule: routine.schedule,
     trigger: store.triggerView(routine.id) ?? null,
     ...(routine.execution === null ? {} : { execution: routine.execution }),
@@ -66,9 +82,11 @@ export function summaryOf(
   deps: ViewDeps,
   routine: RoutineRecord,
 ): RoutineSummary {
+  const runs = deps.store.runs(routine.id, LISTED_RUNS);
+  const summaries = deps.store.stepSummariesOf(runs.map((run) => run.id));
   return {
     ...infoOf(deps, routine),
-    runs: deps.store.runs(routine.id, LISTED_RUNS).map(listingOf),
+    runs: runs.map((run) => listingOf(run, summaries.get(run.id))),
   };
 }
 
@@ -82,14 +100,28 @@ export const feedbackViewOf = (feedback: FeedbackRecord): FeedbackView => ({
 });
 
 export function runsOf(deps: ViewDeps, routineId: string): RunView[] {
-  return deps.store.runs(routineId, DETAILED_RUNS).map((run) => ({
-    ...listingOf(run),
-    report: run.report,
-    // Not the handoff: it is the next run's alone (`tools.ts`), and no view carries it.
-    error: run.error,
-    seenAt: run.seenAt,
-    feedback: deps.store.feedbackOn(run.id).map(feedbackViewOf),
-  }));
+  const runs = deps.store.runs(routineId, DETAILED_RUNS);
+  const stepsByRun = deps.store.stepsOf(runs.map((run) => run.id));
+  return runs.map((run) => {
+    const steps = stepsByRun.get(run.id) ?? [];
+    let activeStepTitle: string | null = null;
+    for (let i = steps.length - 1; i >= 0; i -= 1) {
+      if (steps[i]!.status === "running") {
+        activeStepTitle = steps[i]!.title;
+        break;
+      }
+    }
+    return {
+      ...listingOf(run, { stepCount: steps.length, activeStepTitle }),
+      report: run.report,
+      // Not the handoff: it is the next run's alone (`tools.ts`), and no view carries it.
+      error: run.error,
+      gateReason: run.gateReason,
+      steps,
+      seenAt: run.seenAt,
+      feedback: deps.store.feedbackOn(run.id).map(feedbackViewOf),
+    };
+  });
 }
 
 export function briefViewOf(deps: ViewDeps, brief: BriefRecord): BriefView {

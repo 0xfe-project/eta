@@ -57,6 +57,8 @@ export function RuleReportView(props: {
       ...item,
       report: null,
       error: null,
+      gateReason: null,
+      steps: [],
       seenAt: null,
       feedback: [],
     }));

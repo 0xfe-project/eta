@@ -100,9 +100,11 @@ export function routinesPlugin(deps: RoutinesDeps, applied: () => void) {
         wire.handle("routines", "create", async (call) => {
           const args = new Args(call);
           const raw = (call.args ?? {}) as Record<string, unknown>;
+          const conversationId = args.nullableString("conversationId");
           const routine = await service.create({
             name: args.string("name"),
             brief: args.string("brief"),
+            ...(conversationId === undefined ? {} : { conversationId }),
             schedule: raw.schedule === undefined ? null : raw.schedule,
             ...(raw.trigger === undefined ? {} : { trigger: raw.trigger }),
             ...(raw.execution === undefined
@@ -119,11 +121,13 @@ export function routinesPlugin(deps: RoutinesDeps, applied: () => void) {
           const raw = (call.args ?? {}) as Record<string, unknown>;
           const name = args.optionalString("name");
           const brief = args.optionalString("brief");
+          const conversationId = args.nullableString("conversationId");
           const timezone = args.optionalString("timezone");
           const enabled = args.optionalBoolean("enabled");
           const routine = await service.update(args.string("routineId"), {
             ...(name === undefined ? {} : { name }),
             ...(brief === undefined ? {} : { brief }),
+            ...(conversationId === undefined ? {} : { conversationId }),
             ...(timezone === undefined ? {} : { timezone }),
             ...(raw.schedule === undefined ? {} : { schedule: raw.schedule }),
             ...(raw.trigger === undefined ? {} : { trigger: raw.trigger }),
@@ -159,6 +163,15 @@ export function routinesPlugin(deps: RoutinesDeps, applied: () => void) {
               routine: summary(existing(routine.id)),
               run: listingOf(run),
             },
+          };
+        }),
+
+        wire.handle("routines", "cancelRun", (call) => {
+          const args = new Args(call);
+          const routine = existing(args.string("routineId"));
+          args.optionalString("runId");
+          return {
+            result: { routine: summary(routine), cancelled: false },
           };
         }),
 

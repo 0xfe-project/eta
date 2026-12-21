@@ -11,7 +11,10 @@
  */
 import type {
   RoutineExecution,
+  RoutineRunStepView,
   RoutineSchedule,
+  RoutineStepKind,
+  RoutineStepStatus,
   RoutineTrigger,
   RoutineTriggerMode,
   RoutineTriggerStatus,
@@ -20,10 +23,58 @@ import type {
   RunTrigger,
 } from "@eta/client-contracts";
 import type { Database } from "bun:sqlite";
+import { Buffer } from "node:buffer";
+import { scrubberOf } from "../diagnostics/scrub";
+
+export const MAX_STEPS_PER_RUN = 50;
+export const MAX_STEP_TITLE_BYTES = 240;
+export const MAX_STEP_PREVIEW_BYTES = 4_096;
+export const MAX_STEP_COMMANDS_BYTES = 4_096;
+export const MAX_STEP_COMMAND_LINES = 24;
+export const MAX_STEP_COMMAND_LINE_CHARS = 160;
+export const MAX_STEP_ERROR_BYTES = 2_048;
+export const MAX_STEP_SKIP_REASON_BYTES = 512;
+
+const STEP_TRUNCATION_NOTICE = "[truncated: max 50 steps per run]";
+const MIN_SCRUB_RAW_CHARS = 16_384;
+const SQL_IN_CHUNK = 500;
+const DEFAULT_SCRUBBER = scrubberOf([]);
+
+export interface RoutineStoreOptions {
+  /** Dynamic list of secret values to scrub before persisting step or gate text. */
+  secrets?: () => readonly string[];
+  /** Optional pre-built scrubber factory (e.g. `() => diagnostics.scrubber()`). */
+  scrubber?: () => (text: string) => string;
+}
+
+export interface UpsertRunStepInput {
+  runId: string;
+  index: number;
+  stepId?: string;
+  kind?: RoutineStepKind;
+  title?: string;
+  status?: RoutineStepStatus;
+  startedAt?: number;
+  finishedAt?: number | null;
+  durationMs?: number | null;
+  preview?: string | null;
+  commands?: readonly string[];
+  error?: string | null;
+  skipReason?: string | null;
+  agentId?: string | null;
+  sessionId?: string | null;
+  tokenCount?: number;
+}
+
+export interface RunStepSummary {
+  stepCount: number;
+  activeStepTitle: string | null;
+}
 
 export interface RoutineRecord {
   id: string;
   name: string;
+  conversationId: string | null;
   schedule: RoutineSchedule | null;
   execution: RoutineExecution | null;
   timezone: string;
@@ -95,6 +146,8 @@ export interface RunRecord {
   report: string | null;
   handoff: string | null;
   error: string | null;
+  gateReason: string | null;
+  tokenCount: number;
   seenAt: number | null;
 }
 
@@ -121,6 +174,7 @@ export type RunOutcome =
 interface RoutineRow {
   id: string;
   name: string;
+  conversation_id: string | null;
   schedule: string | null;
   execution_json: string | null;
   timezone: string;
@@ -185,7 +239,28 @@ interface RunRow {
   report: string | null;
   handoff: string | null;
   error: string | null;
+  gate_reason: string | null;
+  token_count: number;
   seen_at: number | null;
+}
+
+interface RunStepRow {
+  run_id: string;
+  step_index: number;
+  step_id: string;
+  kind: string;
+  title: string;
+  status: string;
+  started_at: number;
+  finished_at: number | null;
+  duration_ms: number | null;
+  preview_text: string | null;
+  commands_json: string | null;
+  error_text: string | null;
+  skip_reason: string | null;
+  agent_id: string | null;
+  session_id: string | null;
+  token_count: number;
 }
 
 interface FeedbackRow {
@@ -246,6 +321,7 @@ const serializeExecutionJson = (
 const routineOf = (row: RoutineRow): RoutineRecord => ({
   id: row.id,
   name: row.name,
+  conversationId: row.conversation_id ?? null,
   // Written only through `parseSchedule`, so it reads back as what it was (or null for trigger-only).
   schedule:
     row.schedule === null
@@ -332,8 +408,133 @@ const runOf = (row: RunRow): RunRecord => ({
   report: row.report,
   handoff: row.handoff,
   error: row.error,
+  gateReason: row.gate_reason ?? null,
+  tokenCount: row.token_count ?? 0,
   seenAt: row.seen_at,
 });
+
+const parseCommandLines = (raw: string | null): string[] => {
+  if (raw === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
+};
+
+const stepViewOf = (row: RunStepRow): RoutineRunStepView => ({
+  id: row.step_id,
+  index: row.step_index,
+  kind: row.kind as RoutineStepKind,
+  title: row.title,
+  status: row.status as RoutineStepStatus,
+  startedAt: row.started_at,
+  finishedAt: row.finished_at,
+  durationMs: row.duration_ms,
+  preview: row.preview_text,
+  commands: parseCommandLines(row.commands_json),
+  error: row.error_text,
+  skipReason: row.skip_reason,
+  agentId: row.agent_id,
+  sessionId: row.session_id,
+  tokenCount: row.token_count ?? 0,
+});
+
+const truncateUtf8Bytes = (text: string, maxBytes: number): string => {
+  if (maxBytes <= 0) return "";
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+  const withEllipsis = maxBytes >= 4;
+  const budget = withEllipsis ? maxBytes - 3 : maxBytes;
+  const buf = Buffer.from(text, "utf8");
+  let end = Math.min(budget, buf.length);
+  while (end > 0 && (buf[end]! & 0xc0) === 0x80) end -= 1;
+  const prefix = buf.subarray(0, end).toString("utf8");
+  return withEllipsis ? `${prefix}…` : prefix;
+};
+
+const clipRawForScrub = (text: string, maxBytes: number): string => {
+  const limit = Math.max(maxBytes * 2, MIN_SCRUB_RAW_CHARS);
+  return text.length > limit ? text.slice(0, limit) : text;
+};
+
+const scrubOptionalText = (
+  text: string | null | undefined,
+  maxBytes: number,
+  clean: (value: string) => string,
+): string | null => {
+  if (text === undefined || text === null) return null;
+  const scrubbed = clean(clipRawForScrub(text, maxBytes)).trim();
+  if (scrubbed === "") return null;
+  return truncateUtf8Bytes(scrubbed, maxBytes);
+};
+
+const scrubRequiredText = (
+  text: string | undefined,
+  maxBytes: number,
+  clean: (value: string) => string,
+  fallback: string,
+): string => scrubOptionalText(text, maxBytes, clean) ?? fallback;
+
+const truncateCodepoints = (text: string, maxChars: number): string => {
+  const points = Array.from(text);
+  if (points.length <= maxChars) return text;
+  return `${points.slice(0, Math.max(0, maxChars - 1)).join("")}…`;
+};
+
+const serializeCommandLines = (
+  commands: readonly string[],
+  clean: (value: string) => string,
+): string | null => {
+  const lines: string[] = [];
+  for (const raw of commands) {
+    if (lines.length >= MAX_STEP_COMMAND_LINES) break;
+    const singleLine = raw.replaceAll(/\r?\n/g, " ").trim();
+    if (singleLine === "") continue;
+    const scrubbed = clean(
+      clipRawForScrub(singleLine, MAX_STEP_COMMAND_LINE_CHARS * 4),
+    )
+      .replaceAll(/\r?\n/g, " ")
+      .trim();
+    if (scrubbed === "") continue;
+    lines.push(truncateCodepoints(scrubbed, MAX_STEP_COMMAND_LINE_CHARS));
+  }
+  while (
+    lines.length > 0 &&
+    Buffer.byteLength(JSON.stringify(lines), "utf8") > MAX_STEP_COMMANDS_BYTES
+  ) {
+    lines.pop();
+  }
+  return lines.length === 0 ? null : JSON.stringify(lines);
+};
+
+const appendTruncationNotice = (preview: string | null): string => {
+  if (preview === null) return STEP_TRUNCATION_NOTICE;
+  if (preview.includes(STEP_TRUNCATION_NOTICE)) return preview;
+  const suffix = `\n${STEP_TRUNCATION_NOTICE}`;
+  const budget = Math.max(
+    0,
+    MAX_STEP_PREVIEW_BYTES - Buffer.byteLength(suffix, "utf8"),
+  );
+  const head = truncateUtf8Bytes(preview, budget);
+  return head === "" ? STEP_TRUNCATION_NOTICE : `${head}${suffix}`;
+};
+
+const normalizeTokenCount = (value: number): number => {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.floor(value));
+};
+
+const chunkIds = (ids: readonly string[]): string[][] => {
+  const unique = [...new Set(ids)];
+  const chunks: string[][] = [];
+  for (let i = 0; i < unique.length; i += SQL_IN_CHUNK) {
+    chunks.push(unique.slice(i, i + SQL_IN_CHUNK));
+  }
+  return chunks;
+};
 
 const feedbackOf = (row: FeedbackRow): FeedbackRecord => ({
   id: row.id,
@@ -372,10 +573,24 @@ const FEEDBACK = `SELECT f.*, r.routine_id AS routine_id, b.version AS brief_ver
 export class RoutineStore {
   readonly #db: Database;
   readonly #now: () => number;
+  readonly #options: RoutineStoreOptions | undefined;
 
-  constructor(db: Database, now: () => number = Date.now) {
+  constructor(
+    db: Database,
+    now: () => number = Date.now,
+    options?: RoutineStoreOptions,
+  ) {
     this.#db = db;
     this.#now = now;
+    this.#options = options;
+  }
+
+  #scrubber(): (text: string) => string {
+    if (this.#options?.scrubber !== undefined) return this.#options.scrubber();
+    if (this.#options?.secrets !== undefined) {
+      return scrubberOf(this.#options.secrets());
+    }
+    return DEFAULT_SCRUBBER;
   }
 
   /* ---------------------------------------------------------------- routines */
@@ -404,6 +619,7 @@ export class RoutineStore {
   create(input: {
     name: string;
     brief: string;
+    conversationId?: string | null;
     schedule: RoutineSchedule | null;
     trigger?: RoutineTrigger | null;
     execution?: RoutineExecution | null;
@@ -415,12 +631,13 @@ export class RoutineStore {
     this.#db.transaction(() => {
       this.#db
         .query(
-          `INSERT INTO routine (id, name, schedule, execution_json, timezone, enabled, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO routine (id, name, conversation_id, schedule, execution_json, timezone, enabled, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
           input.name,
+          input.conversationId ?? null,
           input.schedule === null ? null : JSON.stringify(input.schedule),
           serializeExecutionJson(input.execution),
           input.timezone,
@@ -435,11 +652,12 @@ export class RoutineStore {
     return this.get(id)!;
   }
 
-  /** Change what was sent; `undefined` leaves a field, `null` clears schedule or trigger. */
+  /** Change what was sent; `undefined` leaves a field, `null` clears schedule, trigger or conversationId. */
   update(
     id: string,
     patch: {
       name?: string;
+      conversationId?: string | null;
       schedule?: RoutineSchedule | null;
       trigger?: RoutineTrigger | null;
       execution?: RoutineExecution | null;
@@ -450,6 +668,10 @@ export class RoutineStore {
     const current = this.get(id);
     if (current === undefined) return undefined;
     const now = this.#now();
+    const nextConversationId =
+      patch.conversationId === undefined
+        ? current.conversationId
+        : patch.conversationId;
     const nextSchedule =
       patch.schedule === undefined ? current.schedule : patch.schedule;
     const nextExecution =
@@ -457,11 +679,12 @@ export class RoutineStore {
     this.#db.transaction(() => {
       this.#db
         .query(
-          `UPDATE routine SET name = ?, schedule = ?, execution_json = ?, timezone = ?, enabled = ?, updated_at = ?
+          `UPDATE routine SET name = ?, conversation_id = ?, schedule = ?, execution_json = ?, timezone = ?, enabled = ?, updated_at = ?
             WHERE id = ?`,
         )
         .run(
           patch.name ?? current.name,
+          nextConversationId,
           nextSchedule === null ? null : JSON.stringify(nextSchedule),
           serializeExecutionJson(nextExecution),
           patch.timezone ?? current.timezone,
@@ -1028,6 +1251,295 @@ export class RoutineStore {
       .run(sessionId, runId);
   }
 
+  /** Update lightweight run summary metadata (`gate_reason` scrubbed & capped, `token_count >= 0`). */
+  updateRunSummary(
+    runId: string,
+    patch: { gateReason?: string | null; tokenCount?: number },
+  ): RunRecord | undefined {
+    const current = this.run(runId);
+    if (current === undefined) return undefined;
+    const gateReason =
+      patch.gateReason === undefined
+        ? current.gateReason
+        : scrubOptionalText(
+            patch.gateReason,
+            MAX_STEP_SKIP_REASON_BYTES,
+            this.#scrubber(),
+          );
+    const tokenCount =
+      patch.tokenCount === undefined
+        ? current.tokenCount
+        : normalizeTokenCount(patch.tokenCount);
+    this.#db
+      .query(
+        "UPDATE routine_run SET gate_reason = ?, token_count = ? WHERE id = ?",
+      )
+      .run(gateReason, tokenCount, runId);
+    return this.run(runId);
+  }
+
+  /* ------------------------------------------------------------- run steps */
+
+  /**
+   * Insert or update one step trace row for a run, scrubbing secrets and enforcing UTF-8 byte caps.
+   * Indices `>= MAX_STEPS_PER_RUN` coalesce into the final slot (`MAX_STEPS_PER_RUN - 1`) with a
+   * truncation notice so no run can exceed 50 rows in SQLite.
+   */
+  upsertRunStep(input: UpsertRunStepInput): RoutineRunStepView {
+    if (!Number.isInteger(input.index) || input.index < 0) {
+      throw new RangeError(
+        `step index must be a non-negative integer, got ${input.index}`,
+      );
+    }
+    const overflow = input.index >= MAX_STEPS_PER_RUN;
+    const targetIndex = overflow ? MAX_STEPS_PER_RUN - 1 : input.index;
+    const now = this.#now();
+    const clean = this.#scrubber();
+    const row = this.#db.transaction(() => {
+      const existing = this.#db
+        .query<RunStepRow, [string, number]>(
+          "SELECT * FROM routine_run_step WHERE run_id = ? AND step_index = ?",
+        )
+        .get(input.runId, targetIndex);
+      const stepId =
+        overflow && existing !== null
+          ? existing.step_id
+          : (input.stepId ?? existing?.step_id ?? `step-${targetIndex}`);
+      const kind: RoutineStepKind =
+        overflow && existing !== null
+          ? (existing.kind as RoutineStepKind)
+          : (input.kind ?? (existing?.kind as RoutineStepKind) ?? "code");
+      const title =
+        overflow && existing !== null
+          ? existing.title
+          : input.title !== undefined
+            ? scrubRequiredText(
+                input.title,
+                MAX_STEP_TITLE_BYTES,
+                clean,
+                "Step",
+              )
+            : (existing?.title ?? "Step");
+      const status: RoutineStepStatus =
+        input.status ?? (existing?.status as RoutineStepStatus) ?? "running";
+      const startedAt =
+        !overflow && input.startedAt !== undefined
+          ? input.startedAt
+          : (existing?.started_at ?? now);
+      const finishedAt =
+        input.finishedAt === undefined
+          ? (existing?.finished_at ?? null)
+          : input.finishedAt;
+      const durationMs =
+        input.durationMs !== undefined
+          ? input.durationMs === null
+            ? null
+            : Math.max(0, Math.floor(input.durationMs))
+          : input.finishedAt !== undefined
+            ? input.finishedAt === null
+              ? null
+              : Math.max(0, input.finishedAt - startedAt)
+            : (existing?.duration_ms ?? null);
+      const basePreview =
+        input.preview === undefined
+          ? (existing?.preview_text ?? null)
+          : scrubOptionalText(input.preview, MAX_STEP_PREVIEW_BYTES, clean);
+      const previewText = overflow
+        ? appendTruncationNotice(basePreview)
+        : basePreview;
+      const commandsJson =
+        input.commands === undefined
+          ? (existing?.commands_json ?? null)
+          : serializeCommandLines(input.commands, clean);
+      const errorText =
+        input.error === undefined
+          ? (existing?.error_text ?? null)
+          : scrubOptionalText(input.error, MAX_STEP_ERROR_BYTES, clean);
+      const skipReason =
+        input.skipReason === undefined
+          ? (existing?.skip_reason ?? null)
+          : scrubOptionalText(
+              input.skipReason,
+              MAX_STEP_SKIP_REASON_BYTES,
+              clean,
+            );
+      const agentId =
+        input.agentId === undefined
+          ? (existing?.agent_id ?? null)
+          : present(input.agentId ?? undefined);
+      const sessionId =
+        input.sessionId === undefined
+          ? (existing?.session_id ?? null)
+          : present(input.sessionId ?? undefined);
+      const tokenCount =
+        input.tokenCount === undefined
+          ? (existing?.token_count ?? 0)
+          : normalizeTokenCount(input.tokenCount);
+      return this.#db
+        .query<
+          RunStepRow,
+          [
+            string,
+            number,
+            string,
+            string,
+            string,
+            string,
+            number,
+            number | null,
+            number | null,
+            string | null,
+            string | null,
+            string | null,
+            string | null,
+            string | null,
+            string | null,
+            number,
+          ]
+        >(
+          `INSERT INTO routine_run_step (
+             run_id, step_index, step_id, kind, title, status,
+             started_at, finished_at, duration_ms,
+             preview_text, commands_json, error_text, skip_reason,
+             agent_id, session_id, token_count
+           )
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(run_id, step_index) DO UPDATE SET
+             step_id = excluded.step_id,
+             kind = excluded.kind,
+             title = excluded.title,
+             status = excluded.status,
+             started_at = excluded.started_at,
+             finished_at = excluded.finished_at,
+             duration_ms = excluded.duration_ms,
+             preview_text = excluded.preview_text,
+             commands_json = excluded.commands_json,
+             error_text = excluded.error_text,
+             skip_reason = excluded.skip_reason,
+             agent_id = excluded.agent_id,
+             session_id = excluded.session_id,
+             token_count = excluded.token_count
+           RETURNING *`,
+        )
+        .get(
+          input.runId,
+          targetIndex,
+          stepId,
+          kind,
+          title,
+          status,
+          startedAt,
+          finishedAt,
+          durationMs,
+          previewText,
+          commandsJson,
+          errorText,
+          skipReason,
+          agentId,
+          sessionId,
+          tokenCount,
+        )!;
+    })();
+    return stepViewOf(row);
+  }
+
+  /**
+   * Read ordered steps for many runs in a single batched query per chunk (1 query for `DETAILED_RUNS = 30`).
+   * Empty input issues 0 SQLite queries.
+   */
+  stepsOf(runIds: readonly string[]): Map<string, RoutineRunStepView[]> {
+    const out = new Map<string, RoutineRunStepView[]>();
+    if (runIds.length === 0) return out;
+    for (const chunk of chunkIds(runIds)) {
+      const placeholders = chunk.map(() => "?").join(", ");
+      const rows = this.#db
+        .query<RunStepRow, string[]>(
+          `SELECT * FROM routine_run_step
+            WHERE run_id IN (${placeholders})
+            ORDER BY run_id ASC, step_index ASC`,
+        )
+        .all(...chunk);
+      for (const row of rows) {
+        let bucket = out.get(row.run_id);
+        if (bucket === undefined) {
+          bucket = [];
+          out.set(row.run_id, bucket);
+        }
+        bucket.push(stepViewOf(row));
+      }
+    }
+    return out;
+  }
+
+  /** Read lightweight per-run step counts and active running step titles in one batched query. */
+  stepSummariesOf(runIds: readonly string[]): Map<string, RunStepSummary> {
+    const out = new Map<string, RunStepSummary>();
+    if (runIds.length === 0) return out;
+    for (const chunk of chunkIds(runIds)) {
+      const placeholders = chunk.map(() => "?").join(", ");
+      const rows = this.#db
+        .query<
+          { run_id: string; step_count: number; active_title: string | null },
+          string[]
+        >(
+          `SELECT s.run_id AS run_id,
+                  COUNT(*) AS step_count,
+                  (SELECT s2.title
+                     FROM routine_run_step s2
+                    WHERE s2.run_id = s.run_id AND s2.status = 'running'
+                    ORDER BY s2.step_index DESC
+                    LIMIT 1) AS active_title
+             FROM routine_run_step s
+            WHERE s.run_id IN (${placeholders})
+            GROUP BY s.run_id`,
+        )
+        .all(...chunk);
+      for (const row of rows) {
+        out.set(row.run_id, {
+          stepCount: row.step_count,
+          activeStepTitle: row.active_title ?? null,
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Mark orphaned `running` step rows as `failed`, scoped optionally to one `runId`. */
+  failOrphanedRunningSteps(
+    reason: string,
+    options?: { runId?: string },
+  ): number {
+    const now = this.#now();
+    const cleanReason = scrubRequiredText(
+      reason,
+      MAX_STEP_ERROR_BYTES,
+      this.#scrubber(),
+      "Interrupted",
+    );
+    if (options?.runId !== undefined) {
+      return this.#db
+        .query(
+          `UPDATE routine_run_step
+              SET status = 'failed',
+                  error_text = COALESCE(error_text, ?),
+                  finished_at = COALESCE(finished_at, ?),
+                  duration_ms = COALESCE(duration_ms, MAX(0, COALESCE(finished_at, ?) - started_at))
+            WHERE run_id = ? AND status = 'running'`,
+        )
+        .run(cleanReason, now, now, options.runId).changes;
+    }
+    return this.#db
+      .query(
+        `UPDATE routine_run_step
+            SET status = 'failed',
+                error_text = COALESCE(error_text, ?),
+                finished_at = COALESCE(finished_at, ?),
+                duration_ms = COALESCE(duration_ms, MAX(0, COALESCE(finished_at, ?) - started_at))
+          WHERE status = 'running'`,
+      )
+      .run(cleanReason, now, now).changes;
+  }
+
   /**
    * End a run. Only a run that is still going can end: the second of two endings (a `finish` and
    * a timeout) is dropped, and says so by returning nothing.
@@ -1199,6 +1711,16 @@ export class RoutineStore {
         )
         .all(reason, now);
 
+      const stepRoutineRows = this.#db
+        .query<{ routine_id: string }, []>(
+          `SELECT DISTINCT rr.routine_id AS routine_id
+             FROM routine_run_step s
+             JOIN routine_run rr ON rr.id = s.run_id
+            WHERE s.status = 'running'`,
+        )
+        .all();
+      this.failOrphanedRunningSteps(reason);
+
       // Reclaim dispatched events of runs interrupted by a crash or shutdown (unless expired).
       this.#db
         .query(
@@ -1232,7 +1754,12 @@ export class RoutineStore {
         )
         .run();
 
-      return [...new Set(rows.map((row) => row.routine_id))];
+      return [
+        ...new Set([
+          ...rows.map((row) => row.routine_id),
+          ...stepRoutineRows.map((row) => row.routine_id),
+        ]),
+      ];
     })();
   }
 

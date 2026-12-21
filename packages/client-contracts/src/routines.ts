@@ -178,7 +178,37 @@ export type RunStatus = "running" | "sent" | "no_news" | "failed" | "skipped";
 /** Who started a run: the clock, a person who pressed "run now", or an external event trigger. */
 export type RunTrigger = "schedule" | "user" | "trigger";
 
-/** A run as the lists show it: no report, no feedback. */
+/** Kind of execution span recorded in a routine run's step trace. */
+export type RoutineStepKind = "code" | "agent" | "gate";
+
+/** Lifecycle status of one routine run step. */
+export type RoutineStepStatus = "running" | "completed" | "failed" | "skipped";
+
+/** One scrubbed, byte-capped step in a routine run's execution trace. */
+export interface RoutineRunStepView {
+  id: string;
+  index: number;
+  kind: RoutineStepKind;
+  title: string;
+  status: RoutineStepStatus;
+  startedAt: number;
+  finishedAt: number | null;
+  durationMs: number | null;
+  /** Scrubbed JSON/stdout return preview (`<= 4 KiB`), rendered in `pre.code-blk`. */
+  preview: string | null;
+  /** Compact `$ tool ...` summary lines (`<= 24` items), rendered as `.cmd-line`. */
+  commands: string[];
+  /** Scrubbed error excerpt (`<= 2 KiB`) when `status === "failed"`. */
+  error: string | null;
+  /** Gate stop banner text rendered right above/after a short-circuited step (`.gate-stop`). */
+  skipReason: string | null;
+  /** Linked Persona / Captain identity & session for full tool-call inspection via `followSession`. */
+  agentId: string | null;
+  sessionId: string | null;
+  tokenCount: number;
+}
+
+/** A run as the lists show it: no report, no feedback, no full steps array. */
 export interface RunListing {
   id: string;
   routineId: string;
@@ -190,6 +220,12 @@ export interface RunListing {
   title: string | null;
   /** The session that ran it, for reading what it did. */
   sessionId: string | null;
+  /** Optional lightweight aggregate token count (omitted when 0 / unavailable). */
+  tokenCount?: number;
+  /** Optional lightweight step count (omitted when 0). */
+  stepCount?: number;
+  /** Optional title of the currently running step while `status === "running"`. */
+  activeStepTitle?: string | null;
 }
 
 /** The user's words about one run; the brief is revised from them in the background. */
@@ -208,6 +244,10 @@ export interface FeedbackView {
 export interface RunView extends RunListing {
   report: string | null;
   error: string | null;
+  /** Optional run-level gate short-circuit reason (null when the run was not gate-stopped). */
+  gateReason: string | null;
+  /** Ordered per-step execution trace (`[]` for historical runs with no step rows). */
+  steps: RoutineRunStepView[];
   /** When the user last looked at it; null while it waits for them. */
   seenAt: number | null;
   /** Oldest first. */
@@ -379,6 +419,8 @@ export interface ScriptDryRunSummary {
   matchedPreview: unknown[];
   plannedAiCalls: DryRunAiCallRecord[];
   proposedWrites: DryRunWriteRecord[];
+  gateReason?: string | null;
+  steps: RoutineRunStepView[];
   proposedOutcome:
     | { status: "sent"; title: string; report: string }
     | { status: "no_news" }
@@ -404,6 +446,8 @@ export interface ScriptVerificationReport {
 export interface RoutineInfo {
   id: string;
   name: string;
+  /** Optional group conversation scope / delivery target; null or omitted means global / Captain DM. */
+  conversationId?: string | null;
   schedule: RoutineSchedule | null;
   trigger?: RoutineTriggerView | null;
   execution?: RoutineExecution | null;
@@ -461,6 +505,7 @@ export const ROUTINE_ACTIONS = [
   "update",
   "delete",
   "run",
+  "cancelRun",
   "seen",
   "feedback",
   "restoreBrief",
@@ -476,6 +521,8 @@ export interface RoutineFields {
   name: string;
   /** What each run is asked to do. Becomes version 1 of the brief. */
   brief: string;
+  /** Optional group conversation scope / delivery target; null or omitted means global / Captain DM. */
+  conversationId?: string | null;
   /** At least one of `schedule` or `trigger` must be provided. */
   schedule: RoutineSchedule | null;
   trigger?: RoutineTrigger | null;
@@ -497,6 +544,8 @@ export interface RoutineArgs {
   delete: { routineId: string };
   /** Starts a run now, paused or not. Refused while one is going, or while Captain is off. */
   run: { routineId: string };
+  /** Requests cancellation of an in-flight run (wired in runtime follow-up). */
+  cancelRun: { routineId: string; runId?: string };
   /** The user looked at the finished runs: clears the unseen counts. */
   seen: { routineId: string };
   /** Feedback on a finished run; the brief is revised from it in the background. */
@@ -534,6 +583,7 @@ export interface RoutineResults {
   delete: { routineId: string };
   /** The run is under way when this returns; its outcome arrives as state. */
   run: { routine: RoutineSummary; run: RunListing };
+  cancelRun: { routine: RoutineSummary; cancelled: boolean };
   seen: { routine: RoutineSummary };
   feedback: { feedback: FeedbackView };
   restoreBrief: { brief: BriefView };

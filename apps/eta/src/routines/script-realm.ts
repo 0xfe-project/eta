@@ -1528,6 +1528,8 @@ export async function executeRoutineScript(
                       matchedPreview: [],
                       plannedAiCalls,
                       proposedWrites,
+                      gateReason: null,
+                      steps: [],
                       proposedOutcome: { status: "no_news" },
                     },
                   },
@@ -1611,6 +1613,8 @@ export async function executeRoutineScript(
                 matchedPreview,
                 plannedAiCalls,
                 proposedWrites,
+                gateReason: null,
+                steps: [],
                 proposedOutcome:
                   said.kind === "report"
                     ? { status: "sent", title: said.title, report: said.body }
@@ -1647,6 +1651,8 @@ export async function executeRoutineScript(
                 matchedPreview: [],
                 plannedAiCalls,
                 proposedWrites,
+                gateReason: null,
+                steps: [],
                 proposedOutcome: { status: "none" },
               },
             },

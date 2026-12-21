@@ -234,6 +234,8 @@ const routineRuns: RunView[] = [
     title: "2 outdated lockfile entries",
     report: "Found outdated lockfile entries in `bun.lock`.",
     error: "audit exited with code 1",
+    gateReason: null,
+    steps: [],
     seenAt: null,
     feedback: [],
   },
