@@ -237,3 +237,134 @@ test("NextTaskDraftModal and NextInboxPreview show busy spinners on active Confi
   await app.host.send("resolve-discard");
   await app.waitFor("id:next-inbox-draft-discard-spinner", { state: "gone" });
 });
+
+test("NextTaskDraftModal renders document-first Preview layout, toggles Edit mode, and confirms footer status", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+    host: {},
+  });
+
+  await app.waitFor("id:next-att-tray");
+  // Open 3rd draft in Preview mode via inspect button
+  await app.press("id:next-draft-inspect-btn >> nth=2");
+  await app.waitFor("id:next-task-draft-modal");
+  await app.waitFor("id:next-draft-modal-preview");
+
+  // Minimal top bar, no redundant instructional subtitle or noisy form labels
+  expect(app.shows("id:next-draft-modal-topbar")).toBe(true);
+  expect(app.shows("text:Edit the content, then confirm.")).toBe(false);
+  expect(app.shows("id:next-draft-modal-title-heading")).toBe(true);
+  expect(app.shows("id:next-draft-modal-title")).toBe(false);
+  expect(app.shows("id:next-draft-modal-description")).toBe(false);
+
+  // Full wrapping title -> quiet inline meta -> unboxed Markdown body
+  expect(app.shows("id:next-draft-modal-meta")).toBe(true);
+  expect(app.shows("id:next-draft-modal-meta >> text:Neon")).toBe(true);
+  expect(app.shows("id:next-draft-modal-meta >> text:Git worktree")).toBe(true);
+  expect(app.shows("id:next-draft-modal-meta >> text:origin/main")).toBe(true);
+
+  const modalBox = app.layout("id:next-task-draft-modal")!;
+  const titleBox = app.layout("id:next-draft-modal-title-heading")!;
+  const metaBox = app.layout("id:next-draft-modal-meta")!;
+  const previewBox = app.layout("id:next-draft-modal-preview")!;
+  const discardBox = app.layout("id:next-draft-modal-discard")!;
+  const statusBox = app.layout("id:next-draft-modal-status")!;
+  const cancelBox = app.layout("id:next-draft-modal-cancel")!;
+  const confirmBox = app.layout("id:next-draft-modal-confirm")!;
+
+  // Multi-line wrapping heading (height > 1 line of 26px)
+  expect(titleBox.height).toBeGreaterThan(26);
+  // Top-to-bottom hierarchy: Title -> Meta -> Body -> Footer
+  expect(titleBox.y).toBeLessThan(metaBox.y);
+  expect(metaBox.y).toBeLessThan(previewBox.y);
+  expect(previewBox.y).toBeLessThan(confirmBox.y);
+  // Footer horizontal ordering on Desktop: Discard on left; [Status] Cancel Confirm on right
+  expect(discardBox.x + discardBox.width).toBeLessThan(statusBox.x);
+  expect(statusBox.x + statusBox.width).toBeLessThan(cancelBox.x);
+  expect(cancelBox.x + cancelBox.width).toBeLessThan(confirmBox.x);
+  // Zero horizontal overflow / clipping
+  expect(discardBox.x).toBeGreaterThanOrEqual(modalBox.x);
+  expect(confirmBox.x + confirmBox.width).toBeLessThanOrEqual(
+    modalBox.x + modalBox.width,
+  );
+  // Editorial body takes 65%+ of modal height
+  expect(previewBox.height / modalBox.height).toBeGreaterThanOrEqual(0.65);
+
+  // Toggle to Edit mode -> title and description inputs appear
+  await app.press("id:next-draft-modal-desc-mode >> label:Edit");
+  await app.waitFor("id:next-draft-modal-title");
+  await app.waitFor("id:next-draft-modal-description");
+  await app.type("id:next-draft-modal-title", " v2");
+
+  // Toggle back to Preview -> updated title is visible in heading
+  await app.press("id:next-draft-modal-desc-mode >> label:Preview");
+  await app.waitFor("id:next-draft-modal-title-heading");
+  expect(
+    app.shows(
+      "id:next-draft-modal-title-heading >> text:Redesign NextTaskDraftModal into document-first Linear-style review layout with full wrapping heading v2",
+    ),
+  ).toBe(true);
+
+  // Cancel closes modal without confirming
+  await app.press("id:next-draft-modal-cancel");
+  await app.waitFor("id:next-task-draft-modal", { state: "gone" });
+
+  // Reopen, pick Backlog in footer SegControl, and confirm
+  await app.press("id:next-draft-inspect-btn >> nth=2");
+  await app.waitFor("id:next-task-draft-modal");
+  await app.press("id:next-draft-modal-status >> label:Backlog");
+  await app.press("id:next-draft-modal-confirm");
+  await app.waitFor("id:next-draft-modal-confirm-spinner");
+  expect(
+    app.shows(
+      "text:edits:draft-modal:backlog:Redesign NextTaskDraftModal into document-first Linear-style review layout with full wrapping heading",
+    ),
+  ).toBe(true);
+  await app.host.send("resolve-confirm");
+  await app.waitFor("id:next-task-draft-modal", { state: "gone" });
+});
+
+test("NextTaskDraftModal fits cleanly with zero clipped buttons on Tablet Dark and Phone Light", async () => {
+  for (const vp of [
+    { width: 840, height: 900, colorScheme: "dark" as const },
+    { width: 390, height: 844, colorScheme: "light" as const },
+  ]) {
+    const app = await open(fixture, {
+      width: vp.width,
+      height: vp.height,
+      locale: "en-US",
+      colorScheme: vp.colorScheme,
+      host: {},
+    });
+
+    await app.waitFor("id:next-att-tray");
+    await app.press("id:next-draft-inspect-btn >> nth=2");
+    await app.waitFor("id:next-task-draft-modal");
+    await app.waitFor("id:next-draft-modal-preview");
+
+    const modalBox = app.layout("id:next-task-draft-modal")!;
+    expect(modalBox.x).toBeGreaterThanOrEqual(0);
+    expect(modalBox.x + modalBox.width).toBeLessThanOrEqual(vp.width);
+    expect(modalBox.y + modalBox.height).toBeLessThanOrEqual(vp.height);
+
+    for (const id of [
+      "next-draft-modal-discard",
+      "next-draft-modal-status",
+      "next-draft-modal-cancel",
+      "next-draft-modal-confirm",
+    ]) {
+      const box = app.layout(`id:${id}`)!;
+      expect(box.width).toBeGreaterThan(0);
+      expect(box.height).toBeGreaterThan(0);
+      expect(box.x).toBeGreaterThanOrEqual(modalBox.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(
+        modalBox.x + modalBox.width + 1,
+      );
+      expect(box.y + box.height).toBeLessThanOrEqual(
+        modalBox.y + modalBox.height + 1,
+      );
+    }
+  }
+});

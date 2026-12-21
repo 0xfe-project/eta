@@ -15,7 +15,7 @@ import type {
   PendingDecisionKind,
 } from "../../../shared/chat-decisions";
 import { draftStatus } from "@eta/client-contracts";
-import { batch, effect, signal, View } from "nsh";
+import { batch, effect, signal, View, windowSize } from "nsh";
 import { Input } from "nsh/base";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
@@ -29,6 +29,8 @@ import {
   toggleQuestionOption,
 } from "../../../shared/inbox-items";
 import { messageTime } from "../../../shared/message-time";
+import { NEXT_PHONE_WIDTH } from "../../../shared/next-responsive";
+import { canHover } from "../../../shared/pointer";
 import {
   colors,
   focusRing,
@@ -55,6 +57,7 @@ import {
   KubaiIcon,
   Modal,
   NextMarkdown,
+  NextScroll,
   NextStatusBanner,
   NextText,
   SegControl,
@@ -63,8 +66,11 @@ import {
 import { NextSpinner } from "./process-step";
 
 const proposalKeyWidth = 88;
-const draftModalDescriptionMinHeight = 144;
-const draftModalPreviewMaxHeight = 280;
+const draftModalWidth = 640;
+// design-value: document-first modal height tier (65%+ editorial body viewport share)
+const draftModalHeight = "82%" as const;
+const draftModalPhoneHeight = "92%" as const;
+const draftModalBodyMinHeight = 260;
 
 type PillTone = "mutedInk" | "blue" | "red" | "green" | "warningInk";
 type PillBg = "selected" | "blueFill" | "redFill" | "greenFill" | "warningFill";
@@ -783,8 +789,11 @@ export function NextQuestionCard(props: {
 }
 
 /**
- * Edit & Confirm modal for `task_draft` cards across Message Stream and Pending / Inbox.
- * Allows inspecting/editing title, Markdown description (Edit / Preview), and target status (`todo`/`backlog`).
+ * Document-first Linear-style review & edit modal for `task_draft` cards across
+ * Message Stream and Pending / Inbox.
+ * Defaults to Preview mode (full wrapping title, quiet inline meta, unboxed
+ * Markdown body, and consolidated decision footer) and toggles cleanly into
+ * Edit mode for title and description.
  */
 export function NextTaskDraftModal(props: {
   draft: MessageView;
@@ -802,7 +811,7 @@ export function NextTaskDraftModal(props: {
   const title = signal(draftTitle(props.draft));
   const description = signal(data().description ?? "");
   const status = signal<TaskDraftStatus>(draftStatus(data()));
-  const descMode = signal<"edit" | "preview">(props.initialMode ?? "edit");
+  const descMode = signal<"edit" | "preview">(props.initialMode ?? "preview");
   const busy = signal<"" | "confirm" | "discard">("");
 
   let lastKey = `${props.draft.id}:${props.draft.revision}`;
@@ -819,6 +828,8 @@ export function NextTaskDraftModal(props: {
   });
 
   const shadowSet = () => nextShadowFor(c());
+  const isPhone = () => windowSize().width < NEXT_PHONE_WIDTH;
+  const horizontalPad = () => (isPhone() ? space[16] : space[24]);
 
   const assigneeId = () => data().assignee ?? props.draft.agentId;
   const assigneeName = () =>
@@ -831,6 +842,7 @@ export function NextTaskDraftModal(props: {
       : uiText("draftLocal");
   const isDecidable = () =>
     props.draft.kind === "task_draft" && data().discarded !== true;
+  const isEditing = () => descMode() === "edit" && isDecidable();
   const canConfirm = () =>
     isDecidable() && !busy() && title().trim().length > 0;
   const showPrimaryConfirm = () => canConfirm() || busy() === "confirm";
@@ -896,274 +908,376 @@ export function NextTaskDraftModal(props: {
     }
   }
 
+  const statusControl = () => (
+    <If when={isDecidable()}>
+      <SegControl<TaskDraftStatus>
+        testID="next-draft-modal-status"
+        accessibilityLabel={text("nextInitialStatus")}
+        value={status()}
+        disabled={Boolean(busy())}
+        options={[
+          { value: "todo", label: text("nextStatusTodo") },
+          { value: "backlog", label: text("nextStatusBacklog") },
+        ]}
+        onChange={(next) => {
+          if (isDecidable() && !busy()) status.set(next);
+        }}
+      />
+    </If>
+  );
+
+  const discardButton = () => (
+    <If when={isDecidable()} else={<View />}>
+      <View
+        testID="next-draft-modal-discard"
+        role="button"
+        accessibilityLabel={text("nextDiscard")}
+        accessibilityState={{
+          disabled: Boolean(busy()),
+          busy: busy() === "discard",
+        }}
+        onPress={() => void discard()}
+        hoverStyle={busy() ? undefined : { backgroundColor: c().redFill }}
+        focusVisibleStyle={focusRing(c())}
+        style={{
+          ...row,
+          gap: space[4],
+          height: control.md,
+          paddingHorizontal: space[12],
+          borderRadius: radius.md,
+          opacity: busy() && busy() !== "discard" ? opacity.disabled : 1,
+          cursor: busy() ? "default" : "pointer",
+          flexShrink: 0,
+        }}
+      >
+        <If when={busy() === "discard"}>
+          <NextSpinner tone="red" testID="next-draft-modal-discard-spinner" />
+        </If>
+        <NextText variant="small" tone="red" weight={weight.medium}>
+          {text("nextDiscard")}
+        </NextText>
+      </View>
+    </If>
+  );
+
+  const cancelAndConfirm = () => (
+    <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+      <View
+        testID="next-draft-modal-cancel"
+        role="button"
+        accessibilityLabel={text("nextCancel")}
+        onPress={props.onClose}
+        hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+        focusVisibleStyle={focusRing(c())}
+        style={{
+          ...row,
+          height: control.md,
+          paddingHorizontal: space[12],
+          borderRadius: radius.md,
+          cursor: "pointer",
+        }}
+      >
+        <NextText variant="small" tone="mutedInk">
+          {text("nextCancel")}
+        </NextText>
+      </View>
+      <If when={isDecidable()}>
+        <View
+          testID="next-draft-modal-confirm"
+          role="button"
+          accessibilityLabel={text("nextConfirm")}
+          accessibilityState={{
+            disabled: !canConfirm(),
+            busy: busy() === "confirm",
+          }}
+          onPress={() => void confirm()}
+          hoverStyle={canConfirm() ? { opacity: opacity.hover } : undefined}
+          focusVisibleStyle={focusRing(c())}
+          style={{
+            ...row,
+            gap: space[4],
+            height: control.md,
+            paddingHorizontal: space[12],
+            borderRadius: radius.md,
+            backgroundColor: showPrimaryConfirm() ? c().button : c().selected,
+            ...(showPrimaryConfirm()
+              ? { boxShadow: [...shadowSet().primary] }
+              : {}),
+            opacity: showPrimaryConfirm() ? 1 : opacity.disabled,
+            cursor: canConfirm() ? "pointer" : "default",
+          }}
+        >
+          <If
+            when={busy() === "confirm"}
+            else={
+              <KubaiIcon
+                name="check"
+                sm
+                tone={showPrimaryConfirm() ? "buttonInk" : "muted"}
+              />
+            }
+          >
+            <NextSpinner
+              tone="buttonInk"
+              testID="next-draft-modal-confirm-spinner"
+            />
+          </If>
+          <NextText
+            variant="small"
+            tone={showPrimaryConfirm() ? "buttonInk" : "muted"}
+            weight={weight.strong}
+          >
+            {text("nextConfirm")}
+          </NextText>
+        </View>
+      </If>
+    </View>
+  );
+
   return (
     <Modal
       testID="next-task-draft-modal"
-      title={uiText("draftConfirmTitle")}
-      subtitle={uiText("draftConfirmHint")}
+      title={text("nextTaskDraft")}
+      width={draftModalWidth}
+      panelStyle={{
+        height: isPhone() ? draftModalPhoneHeight : draftModalHeight,
+      }}
+      hideHeader
+      scroll={false}
+      flush
       onClose={props.onClose}
       footer={
-        <>
-          <If when={isDecidable()} else={<View />}>
+        <If
+          when={isPhone()}
+          else={
             <View
-              testID="next-draft-modal-discard"
-              role="button"
-              accessibilityLabel={text("nextDiscard")}
-              accessibilityState={{
-                disabled: Boolean(busy()),
-                busy: busy() === "discard",
-              }}
-              onPress={() => void discard()}
-              hoverStyle={busy() ? undefined : { backgroundColor: c().redFill }}
-              focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
-                gap: space[4],
-                height: control.md,
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                opacity: busy() && busy() !== "discard" ? opacity.disabled : 1,
-                cursor: busy() ? "default" : "pointer",
+                flex: 1,
+                minWidth: 0,
+                justifyContent: "space-between",
+                gap: space[8],
               }}
             >
-              <If when={busy() === "discard"}>
-                <NextSpinner
-                  tone="red"
-                  testID="next-draft-modal-discard-spinner"
-                />
-              </If>
-              <NextText variant="small" tone="red" weight={weight.medium}>
-                {text("nextDiscard")}
-              </NextText>
+              {discardButton()}
+              <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+                {statusControl()}
+                {cancelAndConfirm()}
+              </View>
             </View>
-          </If>
-
-          <View style={{ ...row, gap: space[8] }}>
-            <View
-              testID="next-draft-modal-cancel"
-              role="button"
-              accessibilityLabel={text("nextCancel")}
-              onPress={props.onClose}
-              hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                height: control.md,
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                cursor: "pointer",
-              }}
-            >
-              <NextText variant="small" tone="mutedInk">
-                {text("nextCancel")}
-              </NextText>
-            </View>
+          }
+        >
+          <View style={{ flex: 1, minWidth: 0, gap: space[8] }}>
             <If when={isDecidable()}>
-              <View
-                testID="next-draft-modal-confirm"
-                role="button"
-                accessibilityLabel={text("nextConfirm")}
-                accessibilityState={{
-                  disabled: !canConfirm(),
-                  busy: busy() === "confirm",
-                }}
-                onPress={() => void confirm()}
-                hoverStyle={
-                  canConfirm() ? { opacity: opacity.hover } : undefined
-                }
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  gap: space[4],
-                  height: control.md,
-                  paddingHorizontal: space[12],
-                  borderRadius: radius.md,
-                  backgroundColor: showPrimaryConfirm()
-                    ? c().button
-                    : c().selected,
-                  ...(showPrimaryConfirm()
-                    ? { boxShadow: [...shadowSet().primary] }
-                    : {}),
-                  opacity: showPrimaryConfirm() ? 1 : opacity.disabled,
-                  cursor: canConfirm() ? "pointer" : "default",
-                }}
-              >
-                <If
-                  when={busy() === "confirm"}
-                  else={
-                    <KubaiIcon
-                      name="check"
-                      sm
-                      tone={showPrimaryConfirm() ? "buttonInk" : "muted"}
-                    />
-                  }
-                >
-                  <NextSpinner
-                    tone="buttonInk"
-                    testID="next-draft-modal-confirm-spinner"
-                  />
-                </If>
-                <NextText
-                  variant="small"
-                  tone={showPrimaryConfirm() ? "buttonInk" : "muted"}
-                  weight={weight.strong}
-                >
-                  {text("nextConfirm")}
-                </NextText>
+              <View style={{ ...row, justifyContent: "flex-start" }}>
+                {statusControl()}
               </View>
             </If>
+            <View
+              style={{
+                ...row,
+                justifyContent: "space-between",
+                gap: space[8],
+              }}
+            >
+              {discardButton()}
+              {cancelAndConfirm()}
+            </View>
           </View>
-        </>
+        </If>
       }
     >
-      <View style={{ gap: space[12] }}>
-        <View style={{ ...row, flexWrap: "wrap", gap: space[8] }}>
-          <View
-            style={{
-              ...row,
-              gap: space[4],
-              paddingVertical: space[2],
-              paddingHorizontal: space[8],
-              borderRadius: radius.sm,
-              ...nextElevation(c()).surfaceStyle,
-            }}
+      {/* Minimal top bar: quiet eyebrow on left, Preview/Edit toggle + close on right */}
+      <View
+        testID="next-draft-modal-topbar"
+        style={{
+          ...row,
+          justifyContent: "space-between",
+          gap: space[8],
+          paddingTop: space[12],
+          paddingBottom: space[8],
+          paddingHorizontal: horizontalPad(),
+          flexShrink: 0,
+        }}
+      >
+        <View style={{ ...row, gap: space[4], minWidth: 0, flexShrink: 1 }}>
+          <KubaiIcon name="tasks" sm tone="muted" />
+          <NextText
+            variant="caption"
+            tone="muted"
+            weight={weight.medium}
+            lines={1}
           >
-            <If when={assigneeId()}>
-              {(aid) => (
-                <WinkfoldAvatar id={aid()} size={avatar.sm} shape="circle" />
-              )}
-            </If>
-            <NextText variant="caption" tone="mutedInk">
-              {assigneeName()}
-            </NextText>
-          </View>
-          <View
-            style={{
-              paddingVertical: space[2],
-              paddingHorizontal: space[8],
-              borderRadius: radius.sm,
-              ...nextElevation(c()).surfaceStyle,
-            }}
-          >
-            <NextText variant="caption" tone="mutedInk">
-              {workspaceLabel()}
-            </NextText>
-          </View>
-          <If when={data().base}>
-            {(base) => (
-              <View
-                style={{
-                  paddingVertical: space[2],
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.sm,
-                  ...nextElevation(c()).surfaceStyle,
-                }}
-              >
-                <NextText variant="caption" tone="muted" mono>
-                  {`${uiText("draftBase")}: ${base()}`}
-                </NextText>
-              </View>
-            )}
-          </If>
-        </View>
-
-        <If when={data().autoFailure}>
-          {(err) => (
-            <NextStatusBanner
-              tone="warning"
-              role="alert"
-              surface="canvas"
-              message={err()}
-            />
-          )}
-        </If>
-
-        <View style={{ gap: space[4] }}>
-          <NextText variant="caption" tone="muted" weight={weight.medium}>
-            {text("nextTitle")}
+            {text("nextTaskDraft")}
           </NextText>
-          <Input
-            testID="next-draft-modal-title"
-            accessibilityLabel={text("nextTitle")}
-            value={title()}
-            onChange={({ value }) => title.set(value)}
-            placeholder={text("nextTaskTitlePlaceholder")}
-            readonly={!isDecidable()}
-            style={{
-              height: control.lg,
-              paddingHorizontal: space[12],
-              borderRadius: radius.md,
-              backgroundColor: nextElevation(c()).input,
-              ...(nextElevation(c()).isDark
-                ? {
-                    borderWidth: border.hair,
-                    borderColor: nextElevation(c()).cardBorder,
-                  }
-                : { boxShadow: [...shadowSet().btn] }),
-              fontFamily: fontFamily(fonts().interface, nextSansFont),
-              ...textStyle(type("small")),
-              color: c().ink,
-              placeholderColor: c().faint,
-              caretColor: c().ink,
-            }}
-          />
         </View>
 
-        <View
-          style={{
-            ...row,
-            justifyContent: "space-between",
-            gap: space[8],
-          }}
-        >
-          <NextText variant="caption" tone="muted" weight={weight.medium}>
-            {text("nextInitialStatus")}
-          </NextText>
-          <SegControl<TaskDraftStatus>
-            testID="next-draft-modal-status"
-            value={status()}
-            options={[
-              { value: "todo", label: text("nextStatusTodo") },
-              { value: "backlog", label: text("nextStatusBacklog") },
-            ]}
-            onChange={(next) => {
-              if (isDecidable()) status.set(next);
-            }}
-          />
-        </View>
-
-        <View style={{ gap: space[4] }}>
-          <View
-            style={{
-              ...row,
-              justifyContent: "space-between",
-              gap: space[8],
-            }}
-          >
-            <NextText variant="caption" tone="muted" weight={weight.medium}>
-              {text("nextDescription")}
-            </NextText>
-            <SegControl<"edit" | "preview">
+        <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+          <If when={isDecidable()}>
+            <SegControl<"preview" | "edit">
               testID="next-draft-modal-desc-mode"
               value={descMode()}
               options={[
-                { value: "edit", label: text("nextEdit") },
                 { value: "preview", label: text("nextPreview") },
+                { value: "edit", label: text("nextEdit") },
               ]}
               onChange={descMode.set}
             />
+          </If>
+          <View
+            testID="next-draft-modal-close"
+            role="button"
+            accessibilityLabel="Close"
+            onPress={props.onClose}
+            hitSlop={isPhone() ? (control.touch - control.lg) / 2 : undefined}
+            hoverStyle={
+              canHover
+                ? { backgroundColor: nextElevation(c()).cardHover }
+                : undefined
+            }
+            activeStyle={{
+              backgroundColor: nextElevation(c()).cardHover,
+              opacity: opacity.hover,
+            }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              width: isPhone() ? control.lg : control.sm,
+              height: isPhone() ? control.lg : control.sm,
+              borderRadius: radius.md,
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: "pointer",
+            }}
+          >
+            <KubaiIcon name="close" sm />
+          </View>
+        </View>
+      </View>
+
+      {/* Scrollable document canvas: Title -> Quiet Meta -> Unboxed Body */}
+      <NextScroll
+        style={{ flex: 1, minHeight: 0 }}
+        contentStyle={{ flexGrow: 1 }}
+        scrollbar={false}
+      >
+        <View
+          style={{
+            flexGrow: 1,
+            paddingHorizontal: horizontalPad(),
+            paddingTop: space[4],
+            paddingBottom: space[16],
+            gap: space[12],
+          }}
+        >
+          {/* Title + inline metadata header block */}
+          <View style={{ gap: space[8] }}>
+            <If
+              when={isEditing()}
+              else={
+                <View testID="next-draft-modal-title-heading">
+                  <NextText
+                    variant="title"
+                    tone={title().trim() ? "ink" : "muted"}
+                    weight={weight.strong}
+                    tracking="tight"
+                  >
+                    {title().trim() || uiText("draftNoTitle")}
+                  </NextText>
+                </View>
+              }
+            >
+              <Input
+                testID="next-draft-modal-title"
+                accessibilityLabel={text("nextTitle")}
+                value={title()}
+                onChange={({ value }) => title.set(value)}
+                placeholder={text("nextTaskTitlePlaceholder")}
+                readonly={!isDecidable()}
+                style={{
+                  height: control.lg,
+                  paddingHorizontal: space[12],
+                  borderRadius: radius.md,
+                  backgroundColor: nextElevation(c()).input,
+                  ...(nextElevation(c()).isDark
+                    ? {
+                        borderWidth: border.hair,
+                        borderColor: nextElevation(c()).cardBorder,
+                      }
+                    : { boxShadow: [...shadowSet().btn] }),
+                  fontFamily: fontFamily(fonts().interface, nextSansFont),
+                  ...textStyle(type("subtitle")),
+                  fontWeight: weight.strong,
+                  color: c().ink,
+                  placeholderColor: c().faint,
+                  caretColor: c().ink,
+                }}
+              />
+            </If>
+
+            <View
+              testID="next-draft-modal-meta"
+              style={{ ...row, flexWrap: "wrap", gap: space[8] }}
+            >
+              <View style={{ ...row, gap: space[4] }}>
+                <If when={assigneeId()}>
+                  {(aid) => (
+                    <WinkfoldAvatar
+                      id={aid()}
+                      size={avatar.sm}
+                      shape="circle"
+                    />
+                  )}
+                </If>
+                <NextText
+                  variant="caption"
+                  tone="mutedInk"
+                  weight={weight.medium}
+                >
+                  {assigneeName()}
+                </NextText>
+              </View>
+              <NextText variant="caption" tone="faint">
+                {"·"}
+              </NextText>
+              <NextText variant="caption" tone="muted">
+                {workspaceLabel()}
+              </NextText>
+              <If when={data().base}>
+                {(base) => (
+                  <>
+                    <NextText variant="caption" tone="faint">
+                      {"·"}
+                    </NextText>
+                    <NextText variant="caption" tone="muted" mono>
+                      {base()}
+                    </NextText>
+                  </>
+                )}
+              </If>
+            </View>
           </View>
 
+          <If when={data().autoFailure}>
+            {(err) => (
+              <NextStatusBanner
+                tone="warning"
+                role="alert"
+                surface="canvas"
+                message={err()}
+              />
+            )}
+          </If>
+
+          {/* Unboxed editorial body (Preview) / clean Markdown editor (Edit) */}
           <If
-            when={descMode() === "edit" && isDecidable()}
+            when={isEditing()}
             else={
               <View
                 testID="next-draft-modal-preview"
                 style={{
-                  padding: space[12],
-                  borderRadius: radius.md,
-                  maxHeight: draftModalPreviewMaxHeight,
-                  ...nextElevation(c()).surfaceStyle,
+                  flexGrow: 1,
+                  minHeight: draftModalBodyMinHeight,
+                  paddingTop: space[4],
                 }}
               >
                 <NextMarkdown
@@ -1184,7 +1298,8 @@ export function NextTaskDraftModal(props: {
               multiline
               placeholder={text("nextTaskDescriptionPlaceholder")}
               style={{
-                minHeight: draftModalDescriptionMinHeight,
+                flexGrow: 1,
+                minHeight: draftModalBodyMinHeight,
                 padding: space[12],
                 borderRadius: radius.md,
                 backgroundColor: nextElevation(c()).input,
@@ -1203,7 +1318,7 @@ export function NextTaskDraftModal(props: {
             />
           </If>
         </View>
-      </View>
+      </NextScroll>
     </Modal>
   );
 }
