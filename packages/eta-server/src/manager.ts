@@ -182,7 +182,12 @@ export interface SessionManagerOptions {
    * gets.
    */
   platformFor?:
-    | ((meta: SessionMeta) => PlatformPromptInfo | undefined)
+    | ((
+        meta: SessionMeta,
+      ) =>
+        | PlatformPromptInfo
+        | undefined
+        | Promise<PlatformPromptInfo | undefined>)
     | undefined;
   /**
    * The persona cards that apply to a session's working directory. The manager loads them into
@@ -636,7 +641,7 @@ export class SessionManager {
     if (meta.runtime !== undefined)
       return await this.openRuntimeSession(meta, meta.runtime);
     const models = await this.modelsFor(meta);
-    const platform = this.platformFor?.(meta);
+    const platform = await this.platformFor?.(meta);
     const memoryEnabled = this.memoryEnabledFor?.(meta) ?? true;
     const wiring = memoryEnabled ? this.memoryFor?.(meta) : undefined;
     const skills = await this.skillsFor?.(meta);
@@ -807,7 +812,7 @@ export class SessionManager {
     /** The session's ask channel, once the session exists. */
     let sessionAsk: AskRegistry | undefined;
     const agentPrompt = this.agentPromptFor?.(meta);
-    const platform = this.platformFor?.(meta);
+    const platform = await this.platformFor?.(meta);
     const extras = await this.runtimeExtrasFor?.(meta);
     const stored = (await this.store.open(meta.id))!;
     const memoryEnabled = this.memoryEnabledFor?.(meta) ?? true;
@@ -880,6 +885,9 @@ export class SessionManager {
             tools: tools.names,
             memoryTarget: platform?.memoryTarget,
             ...(!memoryEnabled ? { memoryPaused: true } : {}),
+            ...(platform?.etaPlatform === undefined
+              ? {}
+              : { etaPlatform: platform.etaPlatform }),
           }),
           ...(extras?.skills === undefined ? [] : [extras.skills]),
           ...(memoryController === undefined ||

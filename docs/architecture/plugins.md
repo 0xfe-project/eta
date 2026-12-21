@@ -22,6 +22,7 @@ Emit stable event IDs on redelivery, keep external sender and chat IDs distinct,
 
 ## Where they come from
 
+- **Built-in**: `apps/eta/builtin-plugins/eta-platform/` (unpacked to `<dataDir>/unpacked/builtin-plugins-<digest>/` in compiled hosts). Always active for every existing and new agent inside Eta, hidden from user Plugins UI toggles, immune to disable/delete/mutate/add-shadowing calls, and never written into `~/.agents` or `~/.claude`. Its concise `extensions["tech.0xfe.eta"].baseline` rules and dynamic skill manifest are injected into `<platform>`, and same-named `project > user > installed plugin` skills silently override it while ignoring `disable-model-invocation: true`.
 - **Local**: `~/.eta/plugins/<directory>/`; re-read on change. The main node compares file signatures (path, size, modification time) every 2 seconds, and again before opening a session. The directory name `data` is reserved by `PLUGIN_DATA` and is not treated as a plugin. This directory is also where eta-server user plugins live: those with `plugin.json` belong here, those whose `package.json` includes `eta-plugin` belong there; they do not interfere with each other.
 - **git**: `{ repo, rev, path }`. Once `rev` resolves to a commit it is pinned and only moves when the user manually selects "Update". Files are in `<dataDir>/plugin-sources/`.
 

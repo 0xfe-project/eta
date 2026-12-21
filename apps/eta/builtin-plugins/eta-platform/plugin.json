@@ -1,0 +1,13 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "eta-platform",
+  "version": "1.0.0",
+  "description": "Built-in Eta Platform baseline rules and on-demand platform skills.",
+  "extensions": {
+    "tech.0xfe.eta": {
+      "baseline": [
+        "Always active in Eta sessions; detailed skill procedures (`SKILL.md` and `references/`) are not inlined here — read the matching skill file on demand before starting work it covers."
+      ]
+    }
+  }
+}

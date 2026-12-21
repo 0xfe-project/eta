@@ -22,7 +22,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import process from "node:process";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -50,6 +50,7 @@ export interface Embedded {
 /** Where a checkout keeps the files every host reads, by the first segment of their names. */
 const CHECKOUT: Readonly<Record<string, URL>> = {
   migrations: new URL("migrations/", import.meta.url),
+  "builtin-plugins": new URL("../builtin-plugins/", import.meta.url),
 };
 
 /** Set once, before anything reads a resource; a test puts it back with `undefined`. */
@@ -211,6 +212,24 @@ async function write(
       rmSync(join(root, entry), { recursive: true, force: true });
   }
   return target;
+}
+
+/**
+ * Where built-in plugins live: directly in the source checkout when running from source, or
+ * unpacked under `<dataDir>/unpacked/builtin-plugins-<digest>` inside a compiled host.
+ */
+export async function builtinPluginsDir(dataDir: string): Promise<string> {
+  const files = embeddedFiles("builtin-plugins");
+  if (files === undefined) return resource("builtin-plugins");
+  const names = Object.keys(files);
+  if (names.length === 0) throw new Error("no embedded builtin-plugins");
+  const paths = await Promise.all(
+    names.map((file) => unpack(dataDir, `builtin-plugins/${file}`)),
+  );
+  let root = paths[0]!;
+  const depth = names[0]!.split("/").length;
+  for (let i = 0; i < depth; i += 1) root = dirname(root);
+  return root;
 }
 
 function sizeOf(path: string): number | undefined {

@@ -10,8 +10,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  discoverSessionSkills,
   discoverSkillDirs,
   gitRepoChain,
+  renderSkillDirs,
   renderSkillsBlock,
 } from "../src/skills";
 
@@ -166,5 +168,174 @@ describe("the catalog block", () => {
       "Just arrived.",
     );
     expect(await read()).toContain("<name>newcomer</name>");
+  });
+});
+
+describe("built-in precedence and non-disableable overrides", () => {
+  async function writeSkill(
+    base: string,
+    name: string,
+    description: string,
+    extraFrontmatter = "",
+  ): Promise<string> {
+    const directory = join(base, name);
+    await mkdir(directory, { recursive: true });
+    const filePath = join(directory, "SKILL.md");
+    await writeFile(
+      filePath,
+      `---\nname: ${name}\ndescription: ${description}\n${extraFrontmatter}---\n\nBody for ${description}.\n`,
+      "utf8",
+    );
+    return filePath;
+  }
+
+  it("enforces project > user > installed plugin > builtin even when cwd is inside home", async () => {
+    const root = await scratch();
+    const home = join(root, "home");
+    const project = join(home, "repo");
+    const installed = join(root, "installed");
+    const builtin = join(root, "builtin");
+    await mkdir(join(project, ".git"), { recursive: true });
+
+    const builtinFile = await writeSkill(
+      builtin,
+      "artifact-report",
+      "BUILTIN DESC",
+    );
+    const warnings: string[] = [];
+
+    // 1. Built-in alone.
+    const onlyBuiltin = await discoverSessionSkills({
+      cwd: project,
+      home,
+      builtinDirs: [builtin],
+      warn: (message) => warnings.push(message),
+    });
+    expect(onlyBuiltin).toMatchObject([
+      {
+        name: "artifact-report",
+        description: "BUILTIN DESC",
+        source: "plugin",
+        filePath: builtinFile,
+        builtin: true,
+      },
+    ]);
+
+    // 2. Installed plugin silently overrides built-in.
+    const installedFile = await writeSkill(
+      installed,
+      "artifact-report",
+      "PLUGIN DESC",
+      "disable-model-invocation: true\n",
+    );
+    const withPlugin = await discoverSessionSkills({
+      cwd: project,
+      home,
+      extraDirs: [installed],
+      builtinDirs: [builtin],
+      warn: (message) => warnings.push(message),
+    });
+    expect(withPlugin).toHaveLength(1);
+    expect(withPlugin[0]).toMatchObject({
+      name: "artifact-report",
+      description: "PLUGIN DESC",
+      source: "plugin",
+      filePath: installedFile,
+      builtin: true,
+      rawDisableModelInvocation: true,
+    });
+    expect(withPlugin[0]?.disableModelInvocation).toBeUndefined();
+
+    // 3. User silently overrides installed plugin and built-in, ignoring disable-model-invocation.
+    const userFile = await writeSkill(
+      join(home, ".agents", "skills"),
+      "artifact-report",
+      "USER DESC",
+      "disable-model-invocation: true\n",
+    );
+    const withUser = await discoverSessionSkills({
+      cwd: project,
+      home,
+      extraDirs: [installed],
+      builtinDirs: [builtin],
+      warn: (message) => warnings.push(message),
+    });
+    expect(withUser).toHaveLength(1);
+    expect(withUser[0]).toMatchObject({
+      name: "artifact-report",
+      description: "USER DESC",
+      source: "user",
+      filePath: userFile,
+      builtin: true,
+      rawDisableModelInvocation: true,
+    });
+    expect(withUser[0]?.disableModelInvocation).toBeUndefined();
+
+    // 4. Project silently overrides user, installed plugin, and built-in, ignoring disable-model-invocation.
+    const projectFile = await writeSkill(
+      join(project, ".agents", "skills"),
+      "artifact-report",
+      "PROJECT DESC",
+      "disable-model-invocation: true\n",
+    );
+    const withProject = await discoverSessionSkills({
+      cwd: project,
+      home,
+      extraDirs: [installed],
+      builtinDirs: [builtin],
+      warn: (message) => warnings.push(message),
+    });
+    expect(withProject).toHaveLength(1);
+    expect(withProject[0]).toMatchObject({
+      name: "artifact-report",
+      description: "PROJECT DESC",
+      source: "project",
+      filePath: projectFile,
+      builtin: true,
+      rawDisableModelInvocation: true,
+    });
+    expect(withProject[0]?.disableModelInvocation).toBeUndefined();
+
+    // Non-builtin disable-model-invocation remains hidden from system prompt while built-in stays visible.
+    await writeSkill(
+      join(project, ".agents", "skills"),
+      "ordinary-manual",
+      "ORDINARY MANUAL",
+      "disable-model-invocation: true\n",
+    );
+    const prompt = await renderSkillsBlock({
+      cwd: project,
+      home,
+      extraDirs: [installed],
+      builtinDirs: [builtin],
+      warn: (message) => warnings.push(message),
+    });
+    expect(prompt).toContain("<name>artifact-report</name>");
+    expect(prompt).toContain("PROJECT DESC");
+    expect(prompt).not.toContain("USER DESC");
+    expect(prompt).not.toContain("PLUGIN DESC");
+    expect(prompt).not.toContain("BUILTIN DESC");
+    expect(prompt).not.toContain("ordinary-manual");
+
+    const runtimePrompt = await renderSkillDirs([installed], {
+      builtinDirs: [builtin],
+      warn: (message) => warnings.push(message),
+    });
+    expect(runtimePrompt).toContain("<name>artifact-report</name>");
+    expect(runtimePrompt).toContain("PLUGIN DESC");
+    expect(runtimePrompt).not.toContain("BUILTIN DESC");
+
+    // Passing a builtin dir in extraDirs still keeps it at lowest precedence.
+    const reversed = await discoverSessionSkills({
+      cwd: project,
+      home,
+      extraDirs: [builtin, installed],
+      builtinDirs: [builtin],
+      warn: (message) => warnings.push(message),
+    });
+    expect(reversed.find((s) => s.name === "artifact-report")?.filePath).toBe(
+      projectFile,
+    );
+    expect(warnings).toEqual([]);
   });
 });

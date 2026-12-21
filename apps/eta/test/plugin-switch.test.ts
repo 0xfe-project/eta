@@ -67,9 +67,16 @@ describe("the global switch of a plugin", () => {
     const { plugins, meta } = await setup();
     const view = plugins.view().find((entry) => entry.name === "demo")!;
     expect(view.enabled).toBe(true);
-    expect(plugins.skillDirsFor(meta("ada"))).toHaveLength(1);
+    expect(plugins.view().some((entry) => entry.name === "eta-platform")).toBe(
+      false,
+    );
+    expect(plugins.installedSkillDirsFor(meta("ada"))).toHaveLength(1);
+    expect(plugins.skillDirsFor(meta("ada"))).toHaveLength(2);
     expect(plugins.mcpSourcesFor("ada")).toHaveLength(1);
-    expect(plugins.active("ada").map((entry) => entry.name)).toEqual(["demo"]);
+    expect(plugins.active("ada").map((entry) => entry.name)).toEqual([
+      "demo",
+      "eta-platform",
+    ]);
   });
 
   it("offers an agent that enabled it nothing while it is off, and everything again when it is on", async () => {
@@ -80,12 +87,16 @@ describe("the global switch of a plugin", () => {
     expect(plugins.view().find((entry) => entry.name === "demo")!.enabled).toBe(
       false,
     );
-    expect(plugins.skillDirsFor(meta("ada"))).toEqual([]);
+    expect(plugins.installedSkillDirsFor(meta("ada"))).toEqual([]);
+    expect(plugins.skillDirsFor(meta("ada"))).toHaveLength(1);
     expect(plugins.mcpSourcesFor("ada")).toEqual([]);
     const extras = await plugins.runtimeExtrasFor(meta("ada"));
     expect(extras.mcpServers ?? []).toEqual([]);
-    expect(extras.skills ?? "").toBe("");
-    expect(plugins.active("ada")).toEqual([]);
+    expect(extras.skills ?? "").not.toContain("<name>greet</name>");
+    expect(extras.skills ?? "").toContain("<name>artifact-report</name>");
+    expect(plugins.active("ada").map((entry) => entry.name)).toEqual([
+      "eta-platform",
+    ]);
     // It is not reported as skipped for the agent either: it was switched off, nothing is wrong.
     expect(plugins.skipped("ada")).toEqual([]);
     // Still installed, and the agent still has it enabled.
@@ -93,17 +104,20 @@ describe("the global switch of a plugin", () => {
     expect(plugins.registry.get("demo")).toBeDefined();
 
     plugins.setEnabled("demo", true);
-    expect(plugins.skillDirsFor(meta("ada"))).toHaveLength(1);
+    expect(plugins.installedSkillDirsFor(meta("ada"))).toHaveLength(1);
+    expect(plugins.skillDirsFor(meta("ada"))).toHaveLength(2);
     expect(plugins.mcpSourcesFor("ada")).toHaveLength(1);
     expect(plugins.rows.enabled("ada")).toEqual(["demo"]);
   });
 
   it("gives an agent that did not enable it nothing, with the switch on, and is not changed by toggling", async () => {
     const { plugins, meta } = await setup();
-    expect(plugins.skillDirsFor(meta("bob"))).toEqual([]);
+    expect(plugins.installedSkillDirsFor(meta("bob"))).toEqual([]);
+    expect(plugins.skillDirsFor(meta("bob"))).toHaveLength(1);
     plugins.setEnabled("demo", false);
     plugins.setEnabled("demo", true);
-    expect(plugins.skillDirsFor(meta("bob"))).toEqual([]);
+    expect(plugins.installedSkillDirsFor(meta("bob"))).toEqual([]);
+    expect(plugins.skillDirsFor(meta("bob"))).toHaveLength(1);
     expect(plugins.mcpSourcesFor("bob")).toEqual([]);
     expect(plugins.rows.enabled("bob")).toEqual([]);
     expect(plugins.rows.enabled("ada")).toEqual(["demo"]);

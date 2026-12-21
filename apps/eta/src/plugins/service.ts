@@ -17,6 +17,7 @@ import type {
   PluginField,
   PluginHeaderView,
   PluginServerView,
+  PluginSource,
   PluginState,
   PluginTestResult,
   PluginValue,
@@ -24,13 +25,18 @@ import type {
   Redaction,
   SessionMcpServer,
 } from "@eta/client-contracts";
+import type { EtaPlatformPromptInfo } from "@eta/harness";
 import type {
   CredentialRecord,
   McpConfigSource,
   McpServerEntry,
   RefreshStoredTokensOptions,
 } from "@eta/mcp";
-import type { RuntimeExtras, SessionMeta } from "@eta/server";
+import type {
+  DiscoveredSessionSkill,
+  RuntimeExtras,
+  SessionMeta,
+} from "@eta/server";
 import type { Database } from "bun:sqlite";
 import type { Buffer } from "node:buffer";
 import type { AgentStore } from "../agents/store";
@@ -38,6 +44,8 @@ import type { MachineHub, MachineLink } from "../machines/hub";
 import type { MachineStore } from "../machines/store";
 import type { PluginEntry } from "./registry";
 import type { UserHeader } from "./store";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import process from "node:process";
 import {
   agentLevel,
@@ -51,6 +59,7 @@ import {
   mcpServerKey,
   plainRemote,
   pluginChunks,
+  PluginError,
   pluginMcpSources,
   resolvePluginServers,
   runtimeExtras,
@@ -58,7 +67,9 @@ import {
   toMcpEntries,
   withSessionServers,
 } from "@eta/daemon";
+import { formatSkillsForSystemPrompt } from "@eta/harness";
 import { createRefreshDedupingFetch, refreshStoredTokens } from "@eta/mcp";
+import { discoverSessionSkills, discoverSkillDirsOnly } from "@eta/server";
 import { CredentialRows } from "../mcp/credentials";
 import { CURSOR_AUTH_HEADER, isCursorServer } from "./cursor-login";
 import {
@@ -67,7 +78,7 @@ import {
   MAX_ENV_PER_SERVER,
   MAX_HEADERS_PER_SERVER,
 } from "./headers";
-import { PluginRegistry } from "./registry";
+import { ETA_PLATFORM_PLUGIN, PluginRegistry } from "./registry";
 import { serverViews } from "./server-view";
 import { PluginRows } from "./store";
 import { notTested, secretsOf } from "./test-server";
@@ -79,6 +90,8 @@ export interface PluginsOptions {
   agents: AgentStore;
   machines: MachineStore;
   hub: MachineHub;
+  /** The user's home directory for skill discovery (`~/.agents/skills`). Defaults to `homedir()`. */
+  home?: string | undefined;
   /** Say that what plugins are, or what agents make of them, moved. */
   changed: () => void;
   warn: (message: string) => void;
@@ -138,6 +151,7 @@ export class Plugins {
   readonly rows: PluginRows;
   readonly registry: PluginRegistry;
   readonly #dataDir: string;
+  readonly #home: string;
   readonly #agents: AgentStore;
   readonly #machines: MachineStore;
   readonly #hub: MachineHub;
@@ -166,6 +180,7 @@ export class Plugins {
       warn: options.warn,
     });
     this.#dataDir = options.dataDir;
+    this.#home = options.home ?? homedir();
     this.#agents = options.agents;
     this.#machines = options.machines;
     this.#hub = options.hub;
@@ -256,8 +271,24 @@ export class Plugins {
     return this.#virtual?.toolkitsFor(names) ?? [];
   }
 
+  #isBuiltin(name: string): boolean {
+    return (
+      name === ETA_PLATFORM_PLUGIN ||
+      this.registry.get(name)?.source.kind === "built-in"
+    );
+  }
+
+  #builtinEntries(): PluginEntry[] {
+    return this.registry
+      .entries()
+      .filter(
+        (entry) => entry.source.kind === "built-in" && this.#usable(entry),
+      );
+  }
+
   /** Why a plugin cannot be enabled for an agent, or null when it can. */
   enableProblem(name: string): string | null {
+    if (this.#isBuiltin(name)) return "it is built in and always enabled";
     if (this.#virtual?.owns(name) === true) {
       return this.#virtual.has(name)
         ? null
@@ -347,6 +378,8 @@ export class Plugins {
   ):
     | { result: PluginTestResult }
     | { entry: McpServerEntry; secrets: string[] } {
+    if (this.#isBuiltin(name))
+      throw new PluginError(`${name} is built in and cannot be tested`);
     const entry = this.#existing(name);
     if (this.rows.disabled().has(name))
       return { result: notTested("off", "the plugin is off") };
@@ -397,6 +430,7 @@ export class Plugins {
     // The user's switch comes first: a plugin that is off is no one's, and is not "skipped" either.
     const off = this.rows.disabled();
     for (const name of this.rows.enabled(agentId)) {
+      if (this.#isBuiltin(name)) continue;
       if (off.has(name)) continue;
       // One that is not connected any more is not "skipped": nothing is wrong, it is only not there.
       if (this.#virtual?.owns(name) === true) {
@@ -410,6 +444,7 @@ export class Plugins {
       if (entry !== undefined && this.#usable(entry)) active.push(entry);
       else skipped.push(name);
     }
+    active.push(...this.#builtinEntries());
     return { active, skipped, virtual };
   }
 
@@ -454,11 +489,81 @@ export class Plugins {
 
   /* ------------------------------------------------------------ what a session gets */
 
-  skillDirsFor(meta: SessionMeta): string[] {
+  /** Skill directories contributed by user-installed plugins enabled for an agent. */
+  installedSkillDirsFor(meta: SessionMeta): string[] {
     if (meta.agentId === undefined) return [];
+    return this.active(meta.agentId)
+      .filter((entry) => entry.source.kind !== "built-in")
+      .flatMap((entry) => entry.plugin!.skills.map((skill) => skill.dir));
+  }
+
+  /** Skill directories contributed by always-on built-in plugins. */
+  builtinSkillDirs(): string[] {
+    return this.#builtinEntries().flatMap((entry) =>
+      entry.plugin!.skills.map((skill) => skill.dir),
+    );
+  }
+
+  skillDirsFor(meta: SessionMeta): string[] {
+    if (meta.agentId === undefined) return this.builtinSkillDirs();
     return this.active(meta.agentId).flatMap((entry) =>
       entry.plugin!.skills.map((skill) => skill.dir),
     );
+  }
+
+  /** Resolve the single session skill catalog (`project > user > installed plugin > builtin`). */
+  async discoverSkillsFor(
+    meta: SessionMeta,
+    overrides?: { cwd?: string; home?: string },
+  ): Promise<DiscoveredSessionSkill[]> {
+    const extraDirs = this.installedSkillDirsFor(meta);
+    const builtinDirs = this.builtinSkillDirs();
+    const cwd = overrides?.cwd ?? meta.cwd;
+    const home = overrides?.home ?? this.#home;
+    if (typeof cwd === "string" && cwd.length > 0) {
+      return await discoverSessionSkills({
+        cwd,
+        home,
+        extraDirs,
+        builtinDirs,
+        warn: this.#warn,
+      });
+    }
+    return await discoverSkillDirsOnly({
+      extraDirs,
+      builtinDirs,
+      warn: this.#warn,
+    });
+  }
+
+  /** Concise baseline rules and resolved skill manifest for `<platform>`. */
+  async etaPlatformFor(
+    meta: SessionMeta,
+  ): Promise<EtaPlatformPromptInfo | undefined> {
+    const entry = this.registry.get(ETA_PLATFORM_PLUGIN);
+    if (entry?.plugin === undefined || !this.#usable(entry)) return undefined;
+    const catalog = await this.discoverSkillsFor(meta);
+    const byName = new Map(
+      catalog
+        .filter((skill) => skill.builtin === true)
+        .map((skill) => [skill.name, skill]),
+    );
+    const agent =
+      meta.agentId === undefined ? undefined : this.#agents.get(meta.agentId);
+    const remoteDaemon = this.#isRemoteDaemon(agent?.machineId);
+    const skills = entry.plugin.skills.map((declared) => {
+      const resolved = byName.get(declared.name);
+      return {
+        name: declared.name,
+        description: resolved?.description ?? declared.description,
+        ...(remoteDaemon
+          ? {}
+          : {
+              location: resolved?.filePath ?? join(declared.dir, "SKILL.md"),
+            }),
+      };
+    });
+    return { baseline: entry.plugin.baseline, skills };
   }
 
   /**
@@ -472,19 +577,36 @@ export class Plugins {
     if (agentId === undefined) return {};
     const { active } = this.#split(agentId);
     const external = meta.runtime !== undefined && meta.runtime !== "eta";
-    return withSessionServers(
-      await runtimeExtras(
-        await Promise.all(
-          active.map(async (entry) => ({
-            plugin: entry.plugin!,
-            hash: entry.hash!,
-            config: external
-              ? await this.#withSignIns(entry, this.#config(entry))
-              : this.#config(entry),
-          })),
-        ),
-        { dataDir: this.#dataDir, runtime: meta.runtime, warn: this.#warn },
+    const baseExtras = await runtimeExtras(
+      await Promise.all(
+        active.map(async (entry) => ({
+          plugin: entry.plugin!,
+          hash: entry.hash!,
+          config: external
+            ? await this.#withSignIns(entry, this.#config(entry))
+            : this.#config(entry),
+        })),
       ),
+      {
+        dataDir: this.#dataDir,
+        runtime: meta.runtime,
+        warn: this.#warn,
+        builtinSkillDirs: this.builtinSkillDirs(),
+      },
+    );
+    const nextExtras =
+      baseExtras.skills === undefined
+        ? baseExtras
+        : {
+            ...baseExtras,
+            skills: formatSkillsForSystemPrompt(
+              (await this.discoverSkillsFor(meta)).filter(
+                (skill) => skill.source === "plugin" || skill.builtin === true,
+              ),
+            ),
+          };
+    return withSessionServers(
+      nextExtras,
       this.toolkitServersFor(agentId),
       this.#warn,
     );
@@ -637,6 +759,7 @@ export class Plugins {
   #clashes(): Map<string, string[]> {
     const loaded = this.registry
       .entries()
+      .filter((entry) => entry.source.kind !== "built-in")
       .flatMap((entry) => (entry.plugin === undefined ? [] : [entry.plugin]))
       .sort((a, b) =>
         a.manifest.name < b.manifest.name
@@ -708,7 +831,9 @@ export class Plugins {
    * on). A plugin that cannot be sent is left out and reported.
    */
   async openOn(link: MachineLink, agentId: string): Promise<OpenedPlugin[]> {
-    const active = this.active(agentId);
+    const active = this.active(agentId).filter(
+      (entry) => entry.source.kind !== "built-in",
+    );
     if (active.length === 0) return [];
     const runtime = this.#agents.get(agentId)?.runtime;
     const external = runtime !== undefined && runtime !== "eta";
@@ -771,11 +896,18 @@ export class Plugins {
     const clashes = this.#clashes();
     return this.registry
       .entries()
+      .filter(
+        (entry): entry is PluginEntry & { source: PluginSource } =>
+          entry.source.kind !== "built-in",
+      )
       .map((entry) => this.#viewOf(entry, clashes.get(entry.name) ?? []))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  #viewOf(entry: PluginEntry, clashes: string[]): PluginView {
+  #viewOf(
+    entry: PluginEntry & { source: PluginSource },
+    clashes: string[],
+  ): PluginView {
     const { plugin } = entry;
     const values = this.rows.values(entry.name);
     const levels = this.rows.levels(entry.name);
@@ -958,12 +1090,18 @@ export class Plugins {
     return entry;
   }
 
+  #mutable(name: string): PluginEntry {
+    if (this.#isBuiltin(name))
+      throw new PluginError(`${name} is built in and cannot be modified`);
+    return this.#existing(name);
+  }
+
   /** The host's check, whatever the form said: nothing that does not fit is ever saved. */
   configure(
     name: string,
     patch: Readonly<Record<string, unknown>>,
   ): { state: PluginState; issues: FieldIssue[] } {
-    const entry = this.#existing(name);
+    const entry = this.#mutable(name);
     const fields = entry.plugin?.fields ?? [];
     const values = this.rows.values(name);
     for (const [key, value] of Object.entries(patch)) {
@@ -997,6 +1135,8 @@ export class Plugins {
 
   /** Switch a plugin on or off for every agent. What each agent enabled is left as it is. */
   setEnabled(name: string, enabled: boolean): void {
+    if (this.#isBuiltin(name))
+      throw new PluginError(`${name} is built in and cannot be disabled`);
     if (this.#virtual?.has(name) !== true) this.#existing(name);
     this.rows.setDisabled(name, !enabled);
     this.#virtual?.refresh();
@@ -1017,7 +1157,7 @@ export class Plugins {
       plainOk?: boolean;
     }[],
   ): void {
-    const entry = this.#existing(name);
+    const entry = this.#mutable(name);
     const def = entry.plugin?.servers.find((one) => one.name === server);
     if (def === undefined || def.config.type === "stdio")
       throw new Error(`${name} has no remote server ${server}`);
@@ -1064,7 +1204,7 @@ export class Plugins {
     header: string,
     value: string,
   ): void {
-    const entry = this.#existing(name);
+    const entry = this.#mutable(name);
     const def = entry.plugin?.servers.find((one) => one.name === server);
     if (def === undefined || def.config.type === "stdio")
       throw new Error(`${name} has no remote server ${server}`);
@@ -1130,7 +1270,7 @@ export class Plugins {
     server: string,
     header: { name: string; format: "raw" | "bearer" } | null,
   ): void {
-    const entry = this.#existing(name);
+    const entry = this.#mutable(name);
     const def = entry.plugin?.servers.find((one) => one.name === server);
     if (def === undefined || def.config.type === "stdio")
       throw new Error(`${name} has no remote server ${server}`);
@@ -1160,7 +1300,7 @@ export class Plugins {
     server: string,
     env: readonly { name: string; value: string | null; secret: boolean }[],
   ): void {
-    const entry = this.#existing(name);
+    const entry = this.#mutable(name);
     const def = entry.plugin?.servers.find((one) => one.name === server);
     if (def === undefined || def.config.type !== "stdio")
       throw new Error(`${name} has no stdio server ${server}`);
@@ -1196,7 +1336,7 @@ export class Plugins {
 
   /** Move a field's level; what the manifest declares is the most it can be. */
   setLevel(name: string, fieldName: string, level: PluginAgentLevel): void {
-    const entry = this.#existing(name);
+    const entry = this.#mutable(name);
     const field = entry.plugin?.fields.find(
       (candidate) => candidate.name === fieldName,
     );
@@ -1236,6 +1376,7 @@ export class Plugins {
         }[];
       }
     | undefined {
+    if (this.#isBuiltin(pluginName)) return undefined;
     const entry = this.active(agentId).find(
       (candidate) => candidate.name === pluginName,
     );

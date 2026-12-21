@@ -7,8 +7,9 @@
  * it reads at run time inside it. `apps/eta/scripts/embed.ts` generates the entry that embeds them, and
  * `apps/eta/src/resources.ts` is how the host finds them:
  *
- *   migrations/     apps/eta/src/migrations
- *   web/            apps/client/dist/Eta, the page (built first: `bun run --cwd apps/client package:web`)
+ *   migrations/       apps/eta/src/migrations
+ *   builtin-plugins/  apps/eta/builtin-plugins
+ *   web/              apps/client/dist/Eta, the page (built first: `bun run --cwd apps/client package:web`)
  *                   without its `.gz` copies, and THIRD_PARTY_NOTICES.md, written here next to it
  *   cpa/            CLIProxyAPI for this platform, and `cpa-launcher` next to it, both compressed
  *   daemon/         the manifest of the eta-daemon builds made with it: the version, and each

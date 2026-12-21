@@ -462,6 +462,7 @@ export function resolvePluginServers(
     warn(`[eta] plugin ${clash.plugin}: ${clashReport(clash)}`);
   const resolved: ResolvedServer[] = [];
   for (const { plugin, config } of plugins) {
+    if (plugin.servers.length === 0) continue;
     const data = pluginDataDir(dataDir, plugin.manifest.name);
     for (const server of plugin.servers) {
       if (isTaken(plugin.manifest.name, server.name)) continue;
@@ -719,9 +720,10 @@ export async function runtimeExtras(
     dataDir: string;
     runtime: string | undefined;
     warn: (message: string) => void;
+    builtinSkillDirs?: readonly string[] | undefined;
   },
 ): Promise<RuntimeExtras> {
-  const { dataDir, runtime, warn } = options;
+  const { dataDir, runtime, warn, builtinSkillDirs } = options;
   const mcpServers = toSessionServers(
     resolvePluginServers(plugins, dataDir, warn),
     warn,
@@ -739,7 +741,9 @@ export async function runtimeExtras(
     mcpServers,
     skills: await renderSkillDirs(
       skilled.flatMap(({ plugin }) => plugin.skills.map((skill) => skill.dir)),
-      warn,
+      builtinSkillDirs === undefined
+        ? warn
+        : { warn, builtinDirs: builtinSkillDirs },
     ),
   };
 }

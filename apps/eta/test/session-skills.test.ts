@@ -94,6 +94,10 @@ it("conversations.skills exposes project, user, and enabled plugin skills for th
         description: "Help from an enabled plugin.",
         source: "plugin",
       },
+      expect.objectContaining({
+        name: "artifact-report",
+        source: "plugin",
+      }),
     ]),
   );
   expect(result.skills.some((s) => s.name === "unused-plugin-skill")).toBe(

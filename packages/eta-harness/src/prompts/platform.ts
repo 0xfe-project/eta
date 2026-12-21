@@ -1,3 +1,19 @@
+export interface EtaPlatformSkillManifestEntry {
+  /** Stable skill name (e.g. `artifact-report`). */
+  name: string;
+  /** Concise trigger/purpose description of when to read the skill. */
+  description: string;
+  /** Resolved `SKILL.md` path on the session's machine, when readable directly on disk. */
+  location?: string | undefined;
+}
+
+export interface EtaPlatformPromptInfo {
+  /** Concise baseline rules from the built-in `Eta Platform` plugin. */
+  baseline?: readonly string[] | undefined;
+  /** Dynamic package manifest of skills provided by `Eta Platform` (with active overrides applied). */
+  skills?: readonly EtaPlatformSkillManifestEntry[] | undefined;
+}
+
 export interface PlatformPromptInfo {
   /** The session's working directory — the project the agent is acting on. */
   cwd: string;
@@ -31,6 +47,8 @@ export interface PlatformPromptInfo {
    * absent means none.
    */
   tools?: readonly string[];
+  /** Concise baseline rules and dynamic skill manifest from built-in `Eta Platform`. */
+  etaPlatform?: EtaPlatformPromptInfo | undefined;
 }
 
 /** What a session on an external runtime is told about the app; see `renderRuntimePlatformBlock`. */
@@ -45,6 +63,8 @@ export interface RuntimePlatformPromptInfo {
   memoryTarget?: string | undefined;
   /** Captain temporarily disabled memory recall, capture, and tools for this scope. */
   memoryPaused?: boolean | undefined;
+  /** Concise baseline rules and dynamic skill manifest from built-in `Eta Platform`. */
+  etaPlatform?: EtaPlatformPromptInfo | undefined;
 }
 
 const configLine = (configPath: string): string =>
@@ -181,6 +201,32 @@ function waitExternalLines(tools: readonly string[]): string[] {
   ];
 }
 
+function etaPlatformLines(etaPlatform?: EtaPlatformPromptInfo): string[] {
+  if (etaPlatform === undefined) return [];
+  const baseline = (etaPlatform.baseline ?? [])
+    .map((rule) => rule.trim())
+    .filter((rule) => rule.length > 0);
+  const skills = etaPlatform.skills ?? [];
+  if (baseline.length === 0 && skills.length === 0) return [];
+  const lines: string[] = ["Eta Platform (built-in plugin `eta-platform`):"];
+  for (const rule of baseline) {
+    lines.push(rule.startsWith("- ") ? rule : `- ${rule}`);
+  }
+  if (skills.length > 0) {
+    lines.push(
+      "- Package skills (read the full `SKILL.md` on demand when a task matches):",
+    );
+    for (const skill of skills) {
+      const where =
+        skill.location !== undefined && skill.location.trim().length > 0
+          ? ` (\`${skill.location}\`)`
+          : "";
+      lines.push(`  - \`${skill.name}\`${where}: ${skill.description}`);
+    }
+  }
+  return lines;
+}
+
 /**
  * The platform briefing (verbatim port of eta-agent's
  * `eta-server/src/platform-prompt.ts`): what the app around this agent is made
@@ -261,6 +307,8 @@ export function renderPlatformBlock(info: PlatformPromptInfo): string {
   if (artifacts.length > 0) lines.push("", ...artifacts);
   const waitExternal = waitExternalLines(info.tools ?? []);
   if (waitExternal.length > 0) lines.push("", ...waitExternal);
+  const etaPlatform = etaPlatformLines(info.etaPlatform);
+  if (etaPlatform.length > 0) lines.push("", ...etaPlatform);
   if (info.realm === true) lines.push("", ...realmLines(info.mcpServers ?? []));
   lines.push("</platform>");
   return lines.join("\n");
@@ -304,6 +352,7 @@ export function renderRuntimePlatformBlock(
       : [];
   const artifacts = artifactLines(info.tools);
   const waitExternal = waitExternalLines(info.tools);
+  const etaPlatform = etaPlatformLines(info.etaPlatform);
   const memory =
     info.memoryPaused === true
       ? [
@@ -320,6 +369,7 @@ export function renderRuntimePlatformBlock(
     board.length === 0 &&
     artifacts.length === 0 &&
     waitExternal.length === 0 &&
+    etaPlatform.length === 0 &&
     memory.length === 0
   )
     return "";
@@ -332,6 +382,7 @@ export function renderRuntimePlatformBlock(
     ...(board.length === 0 ? [] : ["", ...board]),
     ...(artifacts.length === 0 ? [] : ["", ...artifacts]),
     ...(waitExternal.length === 0 ? [] : ["", ...waitExternal]),
+    ...(etaPlatform.length === 0 ? [] : ["", ...etaPlatform]),
     ...(memory.length === 0 ? [] : ["", ...memory]),
     "</platform>",
   ].join("\n");
