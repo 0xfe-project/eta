@@ -143,9 +143,17 @@ export function validateEventWatch(
           `unknown field "${key}"; expected one of ${allowed.join(", ")}`,
         );
   };
+  const persisted = options.persisted === true;
   keys(
     input,
-    ["mode", "condition", "handoff", "url", "timeoutMs", "onTimeout"],
+    [
+      "mode",
+      "condition",
+      "handoff",
+      ...(persisted ? ["url"] : []),
+      "timeoutMs",
+      "onTimeout",
+    ],
     "",
   );
   if (input.mode !== "event") fail("mode", 'must be "event"');
@@ -159,7 +167,7 @@ export function validateEventWatch(
   }
 
   let url: string | undefined;
-  if (input.url !== undefined) {
+  if (persisted && input.url !== undefined) {
     const checkedUrl = validateWatchUrl(input.url);
     if (!checkedUrl.ok) fail("url", checkedUrl.message);
     else url = checkedUrl.url;

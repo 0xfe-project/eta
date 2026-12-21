@@ -610,6 +610,7 @@ export function validateEsmWatchMachine(
     };
   }
 
+  const persisted = options.persisted === true;
   const allowedTop = [
     "mode",
     "script",
@@ -617,8 +618,7 @@ export function validateEsmWatchMachine(
     "states",
     "vars",
     "handoff",
-    "url",
-    "probedLink",
+    ...(persisted ? ["url", "probedLink"] : []),
     "timeoutMs",
     "onTimeout",
     "maxProbeFailures",
@@ -668,14 +668,14 @@ export function validateEsmWatchMachine(
   }
 
   let url: string | undefined;
-  if (input.url !== undefined) {
+  if (persisted && input.url !== undefined) {
     const checkedUrl = validateWatchUrl(input.url);
     if (!checkedUrl.ok) fail("schema", "url", checkedUrl.message);
     else url = checkedUrl.url;
   }
 
   let probedLink: WatchLink | undefined;
-  if (input.probedLink !== undefined) {
+  if (persisted && input.probedLink !== undefined) {
     probedLink = validateProbedLink(input.probedLink);
     if (probedLink === undefined) {
       fail(

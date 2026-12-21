@@ -185,8 +185,8 @@ describe("watch link validation and derivation", () => {
     ).toBeNull();
   });
 
-  it("validates optional url inside declarative and esm watch specs", () => {
-    const okDecl = validateWatchMachine({
+  it("gates url and probedLink behind persisted validation in declarative and esm watch specs", () => {
+    const declSpec = {
       mode: "declarative",
       probe: { adapter: "http", url: "https://example.com/health" },
       url: "https://ci.example.com/builds/7",
@@ -199,23 +199,67 @@ describe("watch link validation and derivation", () => {
         done: { wake: true },
       },
       timeoutMs: 60_000,
-    });
+    };
+    expect(validateWatchMachine(declSpec).ok).toBe(false);
+    const okDecl = validateWatchMachine(declSpec, { persisted: true });
     expect(okDecl.ok).toBe(true);
     if (okDecl.ok)
       expect(okDecl.machine.url).toBe("https://ci.example.com/builds/7");
 
-    const badEsm = validateEsmWatchMachine({
+    const esmBase = {
       mode: "esm",
       script:
         'export default async function check() { return { to: "wait" }; }',
-      url: "javascript:alert(1)",
       initial: "wait",
       states: {
         wait: { intervalMs: 15_000 },
         done: { wake: true },
       },
       timeoutMs: 60_000,
-    });
+    };
+    expect(
+      validateEsmWatchMachine({
+        ...esmBase,
+        url: "https://ci.example.com/builds/7",
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateEsmWatchMachine({
+        ...esmBase,
+        probedLink: {
+          label: "PR #1694 CI",
+          url: "https://github.com/0xfe-project/eta/pull/1694/checks",
+        },
+      }).ok,
+    ).toBe(false);
+
+    const okEsm = validateEsmWatchMachine(
+      {
+        ...esmBase,
+        url: "https://ci.example.com/builds/7",
+        probedLink: {
+          label: "PR #1694 CI",
+          url: "https://github.com/0xfe-project/eta/pull/1694/checks",
+        },
+      },
+      { persisted: true },
+    );
+    expect(okEsm.ok).toBe(true);
+    if (okEsm.ok) {
+      expect(okEsm.machine.url).toBe("https://ci.example.com/builds/7");
+      expect(okEsm.machine.probedLink).toEqual({
+        label: "PR #1694 CI",
+        url: "https://github.com/0xfe-project/eta/pull/1694/checks",
+      });
+    }
+
+    const badEsm = validateEsmWatchMachine(
+      {
+        ...esmBase,
+        url: "javascript:alert(1)",
+      },
+      { persisted: true },
+    );
     expect(badEsm.ok).toBe(false);
   });
 

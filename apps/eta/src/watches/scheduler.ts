@@ -135,7 +135,10 @@ function effectOf(result: WatchProbeResult): Effect {
 export function machineOfWatch(
   watch: WatchRecord,
 ): WatchMachine | EsmWatchMachine {
-  const validationOptions = { maxTimeoutMs: WATCH_MAX_PERSISTED_TIMEOUT_MS };
+  const validationOptions = {
+    maxTimeoutMs: WATCH_MAX_PERSISTED_TIMEOUT_MS,
+    persisted: true,
+  };
   const checked =
     watch.mode === "esm"
       ? validateEsmWatchMachine(watch.spec, validationOptions)
