@@ -4,7 +4,9 @@ import type {
   TextViewBlock,
   TextViewCustomNode,
 } from "nsh/base";
+import { csvParseRows, tsvParseRows } from "d3-dsv";
 import { signal } from "nsh";
+import { Allow, parseJSON, PartialJSON } from "partial-json";
 
 /** Canonical custom-node names produced by `ETA_MARKDOWN_EXTENSIONS`. */
 export const ETA_BLOCK_NAMES = {
@@ -66,7 +68,9 @@ function unescapeQuoted(raw: string): string {
   let out = "";
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i]!;
-    if (ch === "\\" && i + 1 < raw.length) {
+    if (ch === "\\") {
+      // Drop a lone trailing backslash while a streaming quoted value is unfinished.
+      if (i + 1 >= raw.length) break;
       const next = raw[i + 1]!;
       if (next === "n") out += "\n";
       else if (next === "t") out += "\t";
@@ -78,6 +82,32 @@ function unescapeQuoted(raw: string): string {
     out += ch;
   }
   return out;
+}
+
+function isWrappedInOuterBraces(src: string): boolean {
+  if (!src.startsWith("{") || !src.endsWith("}")) return false;
+  let depth = 0;
+  let inQuote: string | undefined;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i]!;
+    if (inQuote) {
+      if (ch === "\\" && i + 1 < src.length) {
+        i++;
+        continue;
+      }
+      if (ch === inQuote) inQuote = undefined;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      inQuote = ch;
+    } else if (ch === "{") {
+      depth++;
+    } else if (ch === "}") {
+      depth--;
+      if (depth === 0) return i === src.length - 1;
+    }
+  }
+  return false;
 }
 
 function coerceScalar(raw: string): string | number | boolean {
@@ -100,7 +130,7 @@ export function parseFenceMeta(meta?: string | null): FenceMeta {
   if (!meta) return result;
   let src = meta.trim();
   if (!src) return result;
-  if (src.startsWith("{") && src.endsWith("}")) {
+  if (isWrappedInOuterBraces(src)) {
     src = src.slice(1, -1).trim();
   }
   let i = 0;
@@ -179,7 +209,7 @@ export function parseFenceMeta(meta?: string | null): FenceMeta {
       continue;
     }
     const start = i;
-    while (i < len && !/\s/.test(src[i]!)) i++;
+    while (i < len && !/\s/.test(src[i]!) && src[i] !== "}") i++;
     result[key] = coerceScalar(src.slice(start, i));
   }
   return result;
@@ -214,305 +244,90 @@ function metaBoolean(meta: FenceMeta, ...keys: string[]): boolean {
   return false;
 }
 
-export type JsonInputState = "empty" | "valid" | "incomplete" | "malformed";
+// ---------------------------------------------------------------------------
+// Streaming JSON parser (backed by `partial-json`)
+// ---------------------------------------------------------------------------
 
-type JsonFrame =
-  | { kind: "array"; expect: "valueOrEnd" | "value" | "commaOrEnd" }
-  | {
-      kind: "object";
-      expect: "keyOrEnd" | "key" | "colon" | "value" | "commaOrEnd";
-    };
+export type StreamingJsonResult =
+  | { status: "empty" }
+  | { status: "complete"; value: unknown }
+  | { status: "partial"; value: unknown }
+  | { status: "incomplete" }
+  | { status: "error" };
 
-function isJsonWs(ch: string): boolean {
-  return ch === " " || ch === "\t" || ch === "\n" || ch === "\r";
-}
+const STRINGS_RE = /"(?:\\[\s\S]|[^"\\])*"|"(?:\\[\s\S]|[^"\\])*$/g;
+const NUMBERS_RE = /-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d*)?/gi;
+const IDENT_RE = /[A-Z_$][\w$]*/gi;
 
-function isDigit(ch: string): boolean {
-  return ch >= "0" && ch <= "9";
-}
-
-function isHex(ch: string): boolean {
-  return (
-    (ch >= "0" && ch <= "9") ||
-    (ch >= "a" && ch <= "f") ||
-    (ch >= "A" && ch <= "F")
-  );
+function hasInvalidJsonIdentifier(trimmed: string): boolean {
+  const withoutStrings = trimmed.replace(STRINGS_RE, '""');
+  const skeleton = withoutStrings.replace(NUMBERS_RE, "0").trimEnd();
+  for (const match of skeleton.matchAll(IDENT_RE)) {
+    const word = match[0];
+    const atEnd = (match.index ?? 0) + word.length === skeleton.length;
+    const validFull = word === "true" || word === "false" || word === "null";
+    const validPrefix =
+      atEnd &&
+      ("true".startsWith(word) ||
+        "false".startsWith(word) ||
+        "null".startsWith(word) ||
+        word === "e" ||
+        word === "E");
+    if (!validFull && !validPrefix) return true;
+  }
+  return false;
 }
 
 /**
- * Classifies text strictly as empty, valid JSON, a valid prefix of JSON truncated mid-stream
- * (`"incomplete"`), or syntactically invalid JSON (`"malformed"`).
+ * Parses complete or mid-stream truncated JSON using `partial-json`, while rejecting
+ * trailing garbage, trailing commas, unquoted keys, and non-JSON literals like `undefined`.
  */
-export function classifyJsonInput(input: string): JsonInputState {
-  const src = input.trim();
-  if (!src) return "empty";
+export function parseStreamingJson(
+  raw: string,
+  options?: { completeObjectsInArray?: boolean },
+): StreamingJsonResult {
+  const trimmed = raw.trim();
+  if (!trimmed) return { status: "empty" };
   try {
-    JSON.parse(src);
-    return "valid";
+    return { status: "complete", value: JSON.parse(trimmed) };
   } catch {
-    // Fall through to strict prefix lexer.
+    // Fall through to `partial-json` classification and repair.
   }
-
-  const stack: JsonFrame[] = [];
-  let rootDone = false;
-  let i = 0;
-  const len = src.length;
-
-  const canStartValue = (): boolean => {
-    if (stack.length === 0) return !rootDone;
-    const top = stack.at(-1)!;
-    if (top.kind === "array") {
-      return top.expect === "valueOrEnd" || top.expect === "value";
-    }
-    return top.expect === "value";
-  };
-
-  const finishValue = () => {
-    if (stack.length === 0) {
-      rootDone = true;
-      return;
-    }
-    stack.at(-1)!.expect = "commaOrEnd";
-  };
-
-  const scanString = (): "complete" | "incomplete" | "malformed" => {
-    i++; // opening quote
-    while (i < len) {
-      const ch = src[i]!;
-      const code = ch.charCodeAt(0);
-      if (code < 0x20) return "malformed";
-      if (ch === '"') {
-        i++;
-        return "complete";
-      }
-      if (ch === "\\") {
-        i++;
-        if (i >= len) return "incomplete";
-        const esc = src[i]!;
-        if (esc === "u") {
-          for (let k = 0; k < 4; k++) {
-            i++;
-            if (i >= len) return "incomplete";
-            if (!isHex(src[i]!)) return "malformed";
-          }
-          i++;
-          continue;
-        }
-        if (!'"\\/bfnrt'.includes(esc)) return "malformed";
-        i++;
-        continue;
-      }
-      i++;
-    }
-    return "incomplete";
-  };
-
-  const scanNumber = (): "complete" | "incomplete" | "malformed" => {
-    if (src[i] === "-") {
-      i++;
-      if (i >= len) return "incomplete";
-    }
-    if (src[i] === "0") {
-      i++;
-      if (i < len && isDigit(src[i]!)) return "malformed";
-    } else if (isDigit(src[i]!)) {
-      while (i < len && isDigit(src[i]!)) i++;
-    } else {
-      return "malformed";
-    }
-    if (i < len && src[i] === ".") {
-      i++;
-      if (i >= len) return "incomplete";
-      if (!isDigit(src[i]!)) return "malformed";
-      while (i < len && isDigit(src[i]!)) i++;
-    }
-    if (i < len && (src[i] === "e" || src[i] === "E")) {
-      i++;
-      if (i >= len) return "incomplete";
-      if (src[i] === "+" || src[i] === "-") {
-        i++;
-        if (i >= len) return "incomplete";
-      }
-      if (!isDigit(src[i]!)) return "malformed";
-      while (i < len && isDigit(src[i]!)) i++;
-    }
-    return "complete";
-  };
-
-  const scanKeyword = (
-    word: string,
-  ): "complete" | "incomplete" | "malformed" => {
-    for (let k = 0; k < word.length; k++) {
-      if (i >= len) return "incomplete";
-      if (src[i] !== word[k]) return "malformed";
-      i++;
-    }
-    return "complete";
-  };
-
-  while (i < len) {
-    while (i < len && isJsonWs(src[i]!)) i++;
-    if (i >= len) break;
-    const ch = src[i]!;
-    const top = stack.at(-1);
-
-    if (top?.kind === "object") {
-      if (top.expect === "keyOrEnd" || top.expect === "key") {
-        if (ch === "}" && top.expect === "keyOrEnd") {
-          stack.pop();
-          finishValue();
-          i++;
-          continue;
-        }
-        if (ch !== '"') return "malformed";
-        const state = scanString();
-        if (state !== "complete") return state;
-        top.expect = "colon";
-        continue;
-      }
-      if (top.expect === "colon") {
-        if (ch !== ":") return "malformed";
-        top.expect = "value";
-        i++;
-        continue;
-      }
-      if (top.expect === "commaOrEnd") {
-        if (ch === ",") {
-          top.expect = "key";
-          i++;
-          continue;
-        }
-        if (ch === "}") {
-          stack.pop();
-          finishValue();
-          i++;
-          continue;
-        }
-        return "malformed";
-      }
-    }
-
-    if (top?.kind === "array") {
-      if (ch === "]" && top.expect === "valueOrEnd") {
-        stack.pop();
-        finishValue();
-        i++;
-        continue;
-      }
-      if (top.expect === "commaOrEnd") {
-        if (ch === ",") {
-          top.expect = "value";
-          i++;
-          continue;
-        }
-        if (ch === "]") {
-          stack.pop();
-          finishValue();
-          i++;
-          continue;
-        }
-        return "malformed";
-      }
-    }
-
-    if (!canStartValue()) return "malformed";
-
-    if (ch === "{") {
-      stack.push({ kind: "object", expect: "keyOrEnd" });
-      i++;
-      continue;
-    }
-    if (ch === "[") {
-      stack.push({ kind: "array", expect: "valueOrEnd" });
-      i++;
-      continue;
-    }
-    if (ch === '"') {
-      const state = scanString();
-      if (state !== "complete") return state;
-      finishValue();
-      continue;
-    }
-    if (ch === "-" || isDigit(ch)) {
-      const state = scanNumber();
-      if (state !== "complete") return state;
-      finishValue();
-      continue;
-    }
-    if (ch === "t") {
-      const state = scanKeyword("true");
-      if (state !== "complete") return state;
-      finishValue();
-      continue;
-    }
-    if (ch === "f") {
-      const state = scanKeyword("false");
-      if (state !== "complete") return state;
-      finishValue();
-      continue;
-    }
-    if (ch === "n") {
-      const state = scanKeyword("null");
-      if (state !== "complete") return state;
-      finishValue();
-      continue;
-    }
-    return "malformed";
+  if (!trimmed.startsWith("[") && !trimmed.startsWith("{")) {
+    return { status: "error" };
   }
-
-  if (stack.length > 0 || !rootDone) return "incomplete";
-  return "valid";
-}
-
-/**
- * Extracts completed top-level objects from an incomplete streaming JSON array (`[{"a":1},{"b":...`)
- * so `cards` and `plot` render finished items progressively.
- */
-function extractStreamingJsonArrayObjects(
-  input: string,
-): Record<string, unknown>[] {
-  const src = input.trim();
-  if (!src.startsWith("[")) return [];
-  const items: Record<string, unknown>[] = [];
-  let i = 1;
-  const len = src.length;
-  while (i < len) {
-    while (i < len && (isJsonWs(src[i]!) || src[i] === ",")) i++;
-    if (i >= len || src[i] !== "{") break;
-    const start = i;
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    while (i < len) {
-      const ch = src[i]!;
-      if (inString) {
-        if (escaped) escaped = false;
-        else if (ch === "\\") escaped = true;
-        else if (ch === '"') inString = false;
-      } else {
-        if (ch === '"') inString = true;
-        else if (ch === "{") depth++;
-        else if (ch === "}") {
-          depth--;
-          if (depth === 0) {
-            i++;
-            break;
-          }
-        }
-      }
-      i++;
-    }
-    if (depth !== 0) break;
-    try {
-      const parsed = JSON.parse(src.slice(start, i)) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        items.push(parsed as Record<string, unknown>);
-      }
-    } catch {
-      break;
-    }
+  // If `partial-json` succeeds with no partial allowances while `JSON.parse` failed,
+  // the input contained trailing tokens, a trailing comma, or non-standard literals (`NaN`, `Infinity`).
+  try {
+    parseJSON(trimmed, 0);
+    return { status: "error" };
+  } catch (err) {
+    if (!(err instanceof PartialJSON)) return { status: "error" };
   }
-  return items;
+  if (hasInvalidJsonIdentifier(trimmed)) return { status: "error" };
+
+  const mask =
+    options?.completeObjectsInArray && trimmed.startsWith("[")
+      ? Allow.ARR
+      : Allow.COLLECTION | Allow.ATOM;
+  try {
+    const value = parseJSON(trimmed, mask) as unknown;
+    if (Array.isArray(value)) {
+      return value.length > 0
+        ? { status: "partial", value }
+        : { status: "incomplete" };
+    }
+    if (value && typeof value === "object") {
+      return Object.keys(value as Record<string, unknown>).length > 0
+        ? { status: "partial", value }
+        : { status: "incomplete" };
+    }
+    return { status: "incomplete" };
+  } catch (err) {
+    return err instanceof PartialJSON
+      ? { status: "incomplete" }
+      : { status: "error" };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -701,7 +516,9 @@ function parsePlotJsonValue(
         ? obj.labels
         : Array.isArray(obj.categories)
           ? obj.categories
-          : undefined;
+          : Array.isArray(obj.x)
+            ? obj.x
+            : undefined;
       const seriesList: PlotSeries[] = [];
       const dataVectors: (number | null)[][] = [];
       for (let idx = 0; idx < obj.series.length; idx++) {
@@ -808,41 +625,20 @@ function parsePlotJsonValue(
   return { error: "Unsupported plot JSON structure." };
 }
 
-function splitDelimitedLine(line: string, delimiter: string): string[] {
-  const cells: string[] = [];
-  let cur = "";
-  let inQuotes = false;
+function hasUnclosedQuote(line: string): boolean {
+  let count = 0;
   for (let i = 0; i < line.length; i++) {
-    const ch = line[i]!;
-    if (inQuotes) {
-      if (ch === '"') {
-        if (i + 1 < line.length && line[i + 1] === '"') {
-          cur += '"';
-          i++;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        cur += ch;
-      }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === delimiter) {
-      cells.push(cur.trim());
-      cur = "";
-    } else {
-      cur += ch;
-    }
+    if (line[i] === '"') count++;
   }
-  cells.push(cur.trim());
-  return cells;
+  return count % 2 === 1;
 }
 
+/** Parses CSV or TSV plot data using `d3-dsv` (`csvParseRows` / `tsvParseRows`). */
 function parsePlotDelimited(raw: string, meta: PlotMeta): PlotParseResult {
   const lines = raw
     .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0);
   if (lines.length === 0) return { status: "streaming", meta };
   const headerLine = lines[0]!;
   const delimiter = headerLine.includes("\t")
@@ -858,7 +654,21 @@ function parsePlotDelimited(raw: string, meta: PlotMeta): PlotParseResult {
       meta,
     };
   }
-  const headers = splitDelimitedLine(headerLine, delimiter);
+
+  let hadPartialTrailing = false;
+  const usableLines = [...lines];
+  if (
+    usableLines.length > 1 &&
+    hasUnclosedQuote(usableLines[usableLines.length - 1]!)
+  ) {
+    usableLines.pop();
+    hadPartialTrailing = true;
+  }
+
+  const parsedRows = (delimiter === "\t" ? tsvParseRows : csvParseRows)(
+    usableLines.join("\n"),
+  );
+  const headers = (parsedRows[0] ?? []).map((cell) => cell.trim());
   if (headers.length < 2) {
     return {
       status: "error",
@@ -867,24 +677,25 @@ function parsePlotDelimited(raw: string, meta: PlotMeta): PlotParseResult {
       meta,
     };
   }
-  if (lines.length === 1) {
+  const dataRows = parsedRows.slice(1);
+  if (dataRows.length === 0) {
     return { status: "streaming", meta };
   }
+
   const xIndex = meta.xField ? Math.max(0, headers.indexOf(meta.xField)) : 0;
   const seriesCols = headers
     .map((label, col) => ({ label: label || `Series ${col}`, col }))
     .filter((entry) => entry.col !== xIndex);
 
   const rows: PlotRow[] = [];
-  let hadPartialTrailing = false;
-  for (let r = 1; r < lines.length; r++) {
-    const isLast = r === lines.length - 1;
-    const cells = splitDelimitedLine(lines[r]!, delimiter);
+  for (let r = 0; r < dataRows.length; r++) {
+    const isLast = r === dataRows.length - 1;
+    const cells = dataRows[r]!;
     if (isLast && cells.length < headers.length) {
       hadPartialTrailing = true;
       break;
     }
-    const label = cells[xIndex] ?? String(r);
+    const label = (cells[xIndex] ?? String(r + 1)).trim();
     const values: Record<string, number | null> = {};
     let hasNumber = false;
     for (const col of seriesCols) {
@@ -955,33 +766,26 @@ export function parsePlotSpec(
   if (!trimmed) return { status: "streaming", meta };
 
   if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
-    const jsonState = classifyJsonInput(trimmed);
-    if (jsonState === "valid") {
-      const parsed = JSON.parse(trimmed) as unknown;
-      const outcome = parsePlotJsonValue(parsed, meta);
+    const json = parseStreamingJson(trimmed, {
+      completeObjectsInArray: trimmed.startsWith("["),
+    });
+    if (json.status === "complete") {
+      const outcome = parsePlotJsonValue(json.value, meta);
       return "spec" in outcome
         ? { status: "ready", spec: outcome.spec }
         : { status: "error", message: outcome.error, raw: text, meta };
     }
-    if (jsonState === "incomplete") {
-      if (trimmed.startsWith("[")) {
-        const partialObjects = extractStreamingJsonArrayObjects(trimmed);
-        const built = buildRowsFromObjects(partialObjects, meta.xField);
-        if (built) {
-          return {
-            status: "ready",
-            spec: {
-              type: meta.type,
-              title: meta.title,
-              subtitle: meta.subtitle,
-              unit: meta.unit,
-              stacked: meta.stacked,
-              ...built,
-              incomplete: true,
-            },
-          };
-        }
+    if (json.status === "partial") {
+      const outcome = parsePlotJsonValue(json.value, meta);
+      if ("spec" in outcome) {
+        return {
+          status: "ready",
+          spec: { ...outcome.spec, incomplete: true },
+        };
       }
+      return { status: "streaming", meta };
+    }
+    if (json.status === "incomplete") {
       return { status: "streaming", meta };
     }
 
@@ -1088,39 +892,35 @@ export function computeStackedAreaSeries(
 }
 
 // ---------------------------------------------------------------------------
-// Diff parser
+// Diff patch normalizer (for native NSH `DiffView`)
 // ---------------------------------------------------------------------------
 
-type DiffLineKind = "hunk" | "add" | "del" | "context" | "note";
+type DiffBlockLayout = "unified" | "split";
 
-export interface DiffLine {
-  kind: DiffLineKind;
-  text: string;
-  oldNumber?: number;
-  newNumber?: number;
-}
-
-interface DiffSpec {
+export interface PreparedDiffPatch {
   path?: string;
   collapsed: boolean;
-  lines: DiffLine[];
-  additions: number;
-  deletions: number;
-  contextCount: number;
+  layout: DiffBlockLayout;
+  hasFileHeaders: boolean;
+  fileCount: number;
+  /** Normalized unified diff patch for NSH `<DiffView patch={...} />`, or `undefined` when incomplete/non-diff. */
+  patch?: string;
   raw: string;
 }
 
-export type DiffParseResult =
-  | { status: "ready"; spec: DiffSpec }
-  | {
-      status: "fallback";
-      path?: string;
-      collapsed: boolean;
-      raw: string;
-      incomplete: boolean;
-    };
-
-const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(?: .*)?$/;
+const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/;
+const EXTENDED_HEADER_PREFIXES = [
+  "index ",
+  "old mode ",
+  "new mode ",
+  "new file mode ",
+  "deleted file mode ",
+  "similarity index ",
+  "rename from ",
+  "rename to ",
+  "copy from ",
+  "copy to ",
+];
 
 function stripDiffPrefix(raw: string): string | undefined {
   const trimmed = raw.trim().split("\t")[0]?.trim() ?? "";
@@ -1128,137 +928,169 @@ function stripDiffPrefix(raw: string): string | undefined {
   return trimmed.replace(/^[ab]\//, "");
 }
 
-/** Parses a unified diff (with or without `@@` hunks) and falls back cleanly for non-diff text. */
-export function parseDiffSpec(
+function isFileHeaderLine(line: string): boolean {
+  return (
+    line.startsWith("diff --git ") ||
+    line.startsWith("--- ") ||
+    line.startsWith("+++ ") ||
+    EXTENDED_HEADER_PREFIXES.some((prefix) => line.startsWith(prefix))
+  );
+}
+
+/**
+ * Prepares a unified diff fence for NSH's native `<DiffView patch={...} />`.
+ * Normalizes streaming hunk header counts (which `nsh-base`'s `parse_patch` requires to match
+ * the body lines present) and wraps hunkless `+`/`-` snippets in a synthetic `@@` hunk.
+ */
+export function prepareDiffPatch(
   metaRaw: string | undefined,
   text: string,
-): DiffParseResult {
+): PreparedDiffPatch {
   const attrs = parseFenceMeta(metaRaw);
   const explicitPath = metaString(attrs, "path", "file", "title");
   const collapsed = metaBoolean(attrs, "collapsed");
+  const layout: DiffBlockLayout =
+    metaString(attrs, "layout") === "split" ? "split" : "unified";
   const raw = text.replace(/\r\n/g, "\n").replace(/\n$/, "");
   if (!raw.trim()) {
     return {
-      status: "fallback",
       path: explicitPath,
       collapsed,
+      layout,
+      hasFileHeaders: false,
+      fileCount: 0,
       raw,
-      incomplete: true,
     };
   }
 
   const inputLines = raw.split("\n");
+  const outLines: string[] = [];
+  let hasFileHeaders = false;
+  let sawAnyHunk = false;
+  let emittedHunks = 0;
+  let fileCount = 0;
+  let inGitFile = false;
   let oldPath: string | undefined;
   let newPath: string | undefined;
-  let sawHeader = false;
-  let sawHunk = false;
-  let oldLine = 1;
-  let newLine = 1;
-  let additions = 0;
-  let deletions = 0;
-  let contextCount = 0;
-  const parsed: DiffLine[] = [];
 
-  for (const line of inputLines) {
+  let i = 0;
+  while (i < inputLines.length) {
+    const line = inputLines[i]!;
     if (line.startsWith("diff --git ")) {
-      sawHeader = true;
+      hasFileHeaders = true;
+      inGitFile = true;
+      fileCount++;
+      outLines.push(line);
+      i++;
       continue;
     }
     if (
-      line.startsWith("index ") ||
-      line.startsWith("old mode ") ||
-      line.startsWith("new mode ") ||
-      line.startsWith("new file mode ") ||
-      line.startsWith("deleted file mode ") ||
-      line.startsWith("similarity index ") ||
-      line.startsWith("rename from ") ||
-      line.startsWith("rename to ")
+      line.startsWith("--- ") &&
+      (inputLines[i + 1]?.startsWith("+++ ") ?? false)
     ) {
-      sawHeader = true;
+      hasFileHeaders = true;
+      if (!inGitFile) fileCount++;
+      inGitFile = false;
+      const oldCandidate = stripDiffPrefix(line.slice(4));
+      const newCandidate = stripDiffPrefix(inputLines[i + 1]!.slice(4));
+      if (!oldPath) oldPath = oldCandidate;
+      if (!newPath) newPath = newCandidate;
+      outLines.push(line, inputLines[i + 1]!);
+      i += 2;
       continue;
     }
-    if (line.startsWith("--- ")) {
-      sawHeader = true;
-      oldPath = stripDiffPrefix(line.slice(4));
-      continue;
-    }
-    if (line.startsWith("+++ ")) {
-      sawHeader = true;
-      newPath = stripDiffPrefix(line.slice(4));
+    if (
+      EXTENDED_HEADER_PREFIXES.some((prefix) => line.startsWith(prefix)) ||
+      line.startsWith("--- ") ||
+      line.startsWith("+++ ")
+    ) {
+      hasFileHeaders = true;
+      outLines.push(line);
+      i++;
       continue;
     }
     const hunkMatch = HUNK_HEADER.exec(line);
     if (hunkMatch) {
-      sawHunk = true;
-      oldLine = Number.parseInt(hunkMatch[1]!, 10);
-      newLine = Number.parseInt(hunkMatch[2]!, 10);
-      parsed.push({ kind: "hunk", text: line });
-      continue;
-    }
-    if (line.startsWith("\\ ")) {
-      if (sawHunk || sawHeader) parsed.push({ kind: "note", text: line });
-      continue;
-    }
-    if (sawHunk) {
-      if (line.startsWith("+")) {
-        additions++;
-        parsed.push({ kind: "add", text: line.slice(1), newNumber: newLine++ });
-      } else if (line.startsWith("-")) {
-        deletions++;
-        parsed.push({
-          kind: "del",
-          text: line.slice(1),
-          oldNumber: oldLine++,
-        });
-      } else if (line.startsWith(" ") || line === "") {
-        contextCount++;
-        parsed.push({
-          kind: "context",
-          text: line.startsWith(" ") ? line.slice(1) : "",
-          oldNumber: oldLine++,
-          newNumber: newLine++,
-        });
-      } else {
-        // Non-diff line inside a partial stream ends the hunk cleanly without crashing.
-        return {
-          status: "fallback",
-          path: explicitPath ?? newPath ?? oldPath,
-          collapsed,
-          raw,
-          incomplete: false,
-        };
+      sawAnyHunk = true;
+      inGitFile = false;
+      const oldStart = Number.parseInt(hunkMatch[1]!, 10);
+      const newStart = Number.parseInt(hunkMatch[2]!, 10);
+      const suffix = hunkMatch[3] ?? "";
+      const bodyLines: string[] = [];
+      let oldCount = 0;
+      let newCount = 0;
+      i++;
+      while (i < inputLines.length) {
+        const next = inputLines[i]!;
+        if (next.startsWith("@@ ") || isFileHeaderLine(next)) break;
+        if (next.startsWith("+")) {
+          newCount++;
+          bodyLines.push(next);
+        } else if (next.startsWith("-")) {
+          oldCount++;
+          bodyLines.push(next);
+        } else if (next.startsWith(" ") || next === "") {
+          oldCount++;
+          newCount++;
+          bodyLines.push(next);
+        } else if (next.startsWith("\\ ")) {
+          bodyLines.push(next);
+        } else {
+          // Non-diff line inside a hunk falls back to plain code view.
+          return {
+            path: explicitPath ?? newPath ?? oldPath,
+            collapsed,
+            layout,
+            hasFileHeaders,
+            fileCount,
+            raw,
+          };
+        }
+        i++;
       }
+      if (bodyLines.length > 0) {
+        outLines.push(
+          `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@${suffix}`,
+          ...bodyLines,
+        );
+        emittedHunks++;
+      }
+      continue;
     }
+    i++;
   }
 
   const resolvedPath = explicitPath ?? newPath ?? oldPath;
-  if (sawHunk && parsed.length > 0) {
+  if (emittedHunks > 0) {
+    const needsSyntheticHeader = !hasFileHeaders && Boolean(explicitPath);
+    const patch = needsSyntheticHeader
+      ? [`--- a/${explicitPath}`, `+++ b/${explicitPath}`, ...outLines].join(
+          "\n",
+        )
+      : outLines.join("\n");
     return {
-      status: "ready",
-      spec: {
-        path: resolvedPath,
-        collapsed,
-        lines: parsed,
-        additions,
-        deletions,
-        contextCount,
-        raw,
-      },
-    };
-  }
-
-  // Only headers arrived so far while streaming.
-  if (sawHeader) {
-    return {
-      status: "fallback",
       path: resolvedPath,
       collapsed,
+      layout,
+      hasFileHeaders,
+      fileCount: Math.max(1, fileCount),
+      patch,
       raw,
-      incomplete: true,
     };
   }
 
-  // Hunkless `+`/`-`/context diff snippet.
+  if (hasFileHeaders || sawAnyHunk) {
+    return {
+      path: resolvedPath,
+      collapsed,
+      layout,
+      hasFileHeaders,
+      fileCount,
+      raw,
+    };
+  }
+
+  // Hunkless `+`/`-`/context snippet: wrap in a synthetic unified diff hunk.
   const nonEmpty = inputLines.filter((line) => line.length > 0);
   const allDiffPrefixed = nonEmpty.every(
     (line) =>
@@ -1271,84 +1103,44 @@ export function parseDiffSpec(
     (line) => line.startsWith("+") || line.startsWith("-"),
   );
   if (allDiffPrefixed && hasChange) {
-    const simpleLines: DiffLine[] = [];
-    let o = 1;
-    let n = 1;
-    let adds = 0;
-    let dels = 0;
-    let ctx = 0;
+    let oldCount = 0;
+    let newCount = 0;
     for (const line of inputLines) {
-      if (line.startsWith("+")) {
-        adds++;
-        simpleLines.push({ kind: "add", text: line.slice(1), newNumber: n++ });
-      } else if (line.startsWith("-")) {
-        dels++;
-        simpleLines.push({ kind: "del", text: line.slice(1), oldNumber: o++ });
-      } else if (line.startsWith("\\ ")) {
-        simpleLines.push({ kind: "note", text: line });
-      } else {
-        ctx++;
-        simpleLines.push({
-          kind: "context",
-          text: line.startsWith(" ") ? line.slice(1) : "",
-          oldNumber: o++,
-          newNumber: n++,
-        });
+      if (line.startsWith("+")) newCount++;
+      else if (line.startsWith("-")) oldCount++;
+      else if (line.startsWith("\\ ")) continue;
+      else {
+        oldCount++;
+        newCount++;
       }
     }
+    const header = explicitPath
+      ? [`--- a/${explicitPath}`, `+++ b/${explicitPath}`]
+      : [];
+    const patch = [
+      ...header,
+      `@@ -1,${oldCount} +1,${newCount} @@`,
+      ...inputLines,
+    ].join("\n");
     return {
-      status: "ready",
-      spec: {
-        path: resolvedPath,
-        collapsed,
-        lines: simpleLines,
-        additions: adds,
-        deletions: dels,
-        contextCount: ctx,
-        raw,
-      },
+      path: resolvedPath,
+      collapsed,
+      layout,
+      hasFileHeaders: false,
+      fileCount: 1,
+      patch,
+      raw,
     };
   }
 
   return {
-    status: "fallback",
     path: resolvedPath,
     collapsed,
+    layout,
+    hasFileHeaders: false,
+    fileCount: 0,
     raw,
-    incomplete: false,
   };
-}
-
-export type DiffDisplayRow =
-  | { kind: "line"; key: string; line: DiffLine }
-  | { kind: "collapsed"; key: string; count: number };
-
-/** Folds contiguous unchanged context lines when `collapseContext` is enabled. */
-export function buildDiffDisplayRows(
-  lines: readonly DiffLine[],
-  collapseContext: boolean,
-): DiffDisplayRow[] {
-  if (!collapseContext) {
-    return lines.map((line, index) => ({
-      kind: "line",
-      key: `l-${index}`,
-      line,
-    }));
-  }
-  const rows: DiffDisplayRow[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i]!;
-    if (line.kind !== "context") {
-      rows.push({ kind: "line", key: `l-${i}`, line });
-      i++;
-      continue;
-    }
-    const start = i;
-    while (i < lines.length && lines[i]!.kind === "context") i++;
-    rows.push({ kind: "collapsed", key: `c-${start}`, count: i - start });
-  }
-  return rows;
 }
 
 // ---------------------------------------------------------------------------
@@ -1475,10 +1267,20 @@ export function parseCardsSpec(
   const trimmed = text.trim();
   if (!trimmed) return { status: "streaming", meta };
 
-  const jsonState = classifyJsonInput(trimmed);
-  if (jsonState === "incomplete") {
-    if (trimmed.startsWith("[")) {
-      const partial = extractStreamingJsonArrayObjects(trimmed)
+  const json = parseStreamingJson(trimmed, {
+    completeObjectsInArray: trimmed.startsWith("["),
+  });
+  if (json.status === "incomplete") return { status: "streaming", meta };
+  if (json.status === "partial") {
+    const rawList = Array.isArray(json.value)
+      ? json.value
+      : json.value && typeof json.value === "object"
+        ? ((json.value as Record<string, unknown>).items ??
+          (json.value as Record<string, unknown>).cards ??
+          (json.value as Record<string, unknown>).metrics)
+        : undefined;
+    if (Array.isArray(rawList)) {
+      const partial = rawList
         .map(normalizeCardItem)
         .filter((item): item is CardItem => item !== null);
       if (partial.length > 0) {
@@ -1495,8 +1297,7 @@ export function parseCardsSpec(
     }
     return { status: "streaming", meta };
   }
-
-  if (jsonState === "malformed") {
+  if (json.status !== "complete") {
     return {
       status: "error",
       message: "Invalid metrics/cards JSON syntax.",
@@ -1505,7 +1306,7 @@ export function parseCardsSpec(
     };
   }
 
-  const parsed = JSON.parse(trimmed) as unknown;
+  const parsed = json.value;
   let title = meta.title;
   let columns = meta.columns;
   let list: unknown[] | undefined;
@@ -1640,6 +1441,10 @@ export function extractTabPanels(
 export interface MarkdownBlockStateStore {
   tabIndex: (key: string) => Signal<number>;
   diffCollapsed: (key: string, initial: boolean) => Signal<boolean>;
+  diffLayout: (
+    key: string,
+    initial: DiffBlockLayout,
+  ) => Signal<DiffBlockLayout>;
   hiddenSeries: (key: string) => Signal<ReadonlySet<string>>;
 }
 
@@ -1647,6 +1452,7 @@ export interface MarkdownBlockStateStore {
 export function createMarkdownBlockStateStore(): MarkdownBlockStateStore {
   const tabs = new Map<string, Signal<number>>();
   const diffs = new Map<string, Signal<boolean>>();
+  const diffLayouts = new Map<string, Signal<DiffBlockLayout>>();
   const plots = new Map<string, Signal<ReadonlySet<string>>>();
 
   return {
@@ -1663,6 +1469,14 @@ export function createMarkdownBlockStateStore(): MarkdownBlockStateStore {
       if (!entry) {
         entry = signal(initial);
         diffs.set(key, entry);
+      }
+      return entry;
+    },
+    diffLayout(key, initial) {
+      let entry = diffLayouts.get(key);
+      if (!entry) {
+        entry = signal(initial);
+        diffLayouts.set(key, entry);
       }
       return entry;
     },
@@ -1757,11 +1571,10 @@ export function formatCustomBlockPlainText(
   }
 
   if (node.name === ETA_BLOCK_NAMES.diff) {
-    const parsed = parseDiffSpec(meta, text);
+    const prepared = prepareDiffPatch(meta, text);
     const lines: string[] = [];
-    const path = parsed.status === "ready" ? parsed.spec.path : parsed.path;
-    if (path) lines.push(path);
-    lines.push(parsed.status === "ready" ? parsed.spec.raw : parsed.raw);
+    if (prepared.path) lines.push(prepared.path);
+    lines.push(prepared.raw);
     return lines.filter(Boolean).join("\n");
   }
 

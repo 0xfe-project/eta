@@ -815,9 +815,7 @@ export function NextMarkdown(props: {
           }}
           testID="next-file-chip"
           role={clickable ? "button" : undefined}
-          tooltip={
-            file.name ? <NextFileTooltip name={file.name} /> : undefined
-          }
+          tooltip={file.name ? <NextFileTooltip name={file.name} /> : undefined}
           accessibilityLabel={
             file.size > 0
               ? uiText("saveFile", {
