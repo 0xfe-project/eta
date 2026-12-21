@@ -37,6 +37,16 @@ test("a question of a task run is sourced from the task", () => {
   ).toEqual({ kind: "task", taskId: "t1" });
 });
 
+test("a question with an explicit taskId resolves to that task before scanning runs", () => {
+  expect(
+    questionSource(
+      { replyId: null, sessionId: "s-unknown", taskId: "t2" },
+      rows,
+      tasks,
+    ),
+  ).toEqual({ kind: "task", taskId: "t2" });
+});
+
 test("a question with no loaded row and no task has no source", () => {
   expect(
     questionSource({ replyId: null, sessionId: "s-other" }, rows, tasks),

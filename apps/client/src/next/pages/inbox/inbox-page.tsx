@@ -1,4 +1,5 @@
 import type {
+  BoardTaskView,
   CaptainOperationView,
   MessageView,
   RoutineSummary,
@@ -405,10 +406,21 @@ export function NextInboxPage(props: {
       ? host.conversation(item.conversationId)?.name
       : undefined;
     const agentName = item.agentId ? host.agent(item.agentId)?.name : undefined;
-    return inboxItemSubtitle(item, text, { agentName, convName });
+    const taskNumber =
+      item.variant === "question" && item.taskId
+        ? (host.tasks().find((t) => t.id === item.taskId)?.number ??
+          host
+            .list<BoardTaskView>("tasks", "archived")
+            .find((t) => t.id === item.taskId)?.number)
+        : undefined;
+    return inboxItemSubtitle(item, text, { agentName, convName, taskNumber });
   }
 
   function openTarget(item: NextInboxItem) {
+    if (item.variant === "question" && item.taskId) {
+      props.onOpenTaskPage(item.taskId);
+      return;
+    }
     if (item.taskId) {
       props.onOpenTaskInChat(item.conversationId, item.taskId);
       return;

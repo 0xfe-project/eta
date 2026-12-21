@@ -305,7 +305,7 @@ export function buildInboxItems(sources: {
       timestamp: interaction.updatedAt || interaction.createdAt,
       agentId: interaction.agentId,
       conversationId: interaction.conversationId,
-      taskId: null,
+      taskId: interaction.taskId ?? null,
       routineId: null,
       interaction,
     });

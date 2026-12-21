@@ -181,3 +181,46 @@ test("entering Tasks does not restore a task detail opened earlier", async () =>
   await app.waitFor("id:next-tasks-row-task-811");
   expect(app.shows("id:next-task-detail-pane")).toBe(false);
 });
+
+test("NextInboxPage shows Task #number breadcrumb and jumps directly to the task for task-origin questions", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "zh-CN",
+    platform: "web",
+    storage: { mode: "task-question" },
+  });
+
+  await app.press("id:next-nav-pending");
+  await app.waitFor("id:next-inbox-page");
+  await app.waitFor("id:next-inbox-row-q:q-task");
+  expect(app.texts()).toContain("Hydrogen · 任务 #811 · eta");
+  expect(app.texts()).toContain("群聊 eta › 任务 #811");
+  // Header Open button jumps directly to Tasks, so the duplicate Tasks button is hidden.
+  expect(app.shows("id:next-inbox-open-tasks-btn")).toBe(false);
+
+  // 1. Open button -> Tasks page with task #811 detail pane
+  await app.press("id:next-inbox-open-btn");
+  await app.waitFor("id:next-tasks-page");
+  await app.waitFor("id:next-task-detail-pane");
+  expect(app.texts()).toContain("Rebase and merge #1322");
+
+  // 2. Enter shortcut -> Tasks page with task #811 detail pane
+  await app.press("id:next-nav-pending");
+  await app.waitFor("id:next-inbox-page");
+  await app.press("id:next-inbox-row-q:q-task");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:next-tasks-page");
+  await app.waitFor("id:next-task-detail-pane");
+  expect(app.texts()).toContain("Rebase and merge #1322");
+
+  // 3. Sibling ↗ row trigger -> Tasks page with task #811 detail pane
+  await app.press("id:next-nav-pending");
+  await app.waitFor("id:next-inbox-page");
+  await app.press("id:next-inbox-row-q:q-task");
+  await app.hover("id:next-inbox-row-q:q-task");
+  await app.press("id:next-inbox-row-open-q:q-task");
+  await app.waitFor("id:next-tasks-page");
+  await app.waitFor("id:next-task-detail-pane");
+  expect(app.texts()).toContain("Rebase and merge #1322");
+});

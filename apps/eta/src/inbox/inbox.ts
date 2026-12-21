@@ -13,6 +13,7 @@ import type { SessionMeta, SessionsService } from "@eta/server";
 import type { Timeline } from "../conversations/timeline";
 import type { SettingStore } from "../settings/store";
 import type { InteractionStore } from "./store";
+import { conversationOf, ownerOf } from "../session-owner";
 import { interactionId } from "./store";
 
 /** How many settled questions the list carries after the pending ones. */
@@ -25,6 +26,10 @@ export interface InboxDeps {
   interactions: InteractionStore;
   settings: SettingStore;
   timeline: Timeline;
+  /** Resolve the conversation a task belongs to (for `conversationOf`). */
+  originOf?: ((taskId: string) => string | null | undefined) | undefined;
+  /** Resolve the task id for a legacy `task-run:<runId>` session key. */
+  taskOfRun?: ((runId: string) => string | undefined) | undefined;
   /** Say that the inbox moved, to whoever is looking at it. */
   changed: () => void;
   warn: (message: string) => void;
@@ -34,6 +39,8 @@ export class Inbox {
   readonly #interactions: InteractionStore;
   readonly #settings: SettingStore;
   readonly #timeline: Timeline;
+  readonly #originOf: (taskId: string) => string | null | undefined;
+  readonly #taskOfRun: (runId: string) => string | undefined;
   readonly #changed: () => void;
   readonly #warn: (message: string) => void;
   readonly #opened = new Set<(interaction: InteractionView) => void>();
@@ -50,6 +57,8 @@ export class Inbox {
     this.#interactions = deps.interactions;
     this.#settings = deps.settings;
     this.#timeline = deps.timeline;
+    this.#originOf = deps.originOf ?? (() => undefined);
+    this.#taskOfRun = deps.taskOfRun ?? (() => undefined);
     this.#changed = deps.changed;
     this.#warn = deps.warn;
   }
@@ -125,6 +134,9 @@ export class Inbox {
         const id = interactionId(meta.id, payload.questionId);
         let row: InteractionView | undefined;
         if (action === "asked") {
+          const owner = ownerOf(meta.conversationId, this.#taskOfRun);
+          const conversationId = conversationOf(owner, this.#originOf) ?? null;
+          const taskId = owner?.kind === "task" ? (owner.taskId ?? null) : null;
           row = this.#interactions.open({
             sessionId: meta.id,
             questionId: payload.questionId,
@@ -133,8 +145,12 @@ export class Inbox {
             options: payload.options ?? [],
             multi: payload.multi === true,
             agentId: meta.agentId ?? null,
-            conversationId: meta.conversationId ?? null,
-            replyId: this.#replyOf(meta),
+            conversationId,
+            replyId:
+              owner?.kind === "conversation"
+                ? this.#replyOf(meta.agentId, owner.conversationId)
+                : null,
+            taskId,
           });
         } else if (action === "answered") {
           const response = this.#answering.get(id);
@@ -229,14 +245,13 @@ export class Inbox {
   }
 
   /** The reply this session is answering, if it is answering one: where the question came from. */
-  #replyOf(meta: SessionMeta): string | null {
-    if (meta.agentId === undefined || meta.conversationId === undefined)
-      return null;
+  #replyOf(agentId: string | undefined, conversationId: string): string | null {
+    if (agentId === undefined) return null;
     const running = this.#timeline
-      .active(meta.conversationId)
+      .active(conversationId)
       .find(
         (row) =>
-          row.agentId === meta.agentId &&
+          row.agentId === agentId &&
           (row.status === "working" ||
             row.status === "waiting_for_input" ||
             row.status === "stopping"),

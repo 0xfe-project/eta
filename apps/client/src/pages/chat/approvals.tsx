@@ -1,4 +1,5 @@
 import type {
+  BoardTaskView,
   CaptainOperationView,
   InboxResponse,
   InteractionView,
@@ -104,6 +105,7 @@ export const pendingStripHeight = 32;
 function SheetQuestion(props: {
   item: InteractionView;
   onDone?: () => void;
+  onTask?: () => void;
   onConversation?: () => void;
   /** Takes the user to where the question came from; absent when there is no such place. */
   onSource?: () => void;
@@ -122,6 +124,16 @@ function SheetQuestion(props: {
   /** Which answer is on its way: skipping, or the answer. */
   const busy = signal<"" | "skip" | "answer">("");
   const conversation = () => host.conversation(props.item.conversationId);
+  const taskLabel = () => {
+    const taskId = props.item.taskId;
+    if (!taskId) return undefined;
+    const found =
+      host.tasks().find((t) => t.id === taskId) ??
+      host
+        .list<BoardTaskView>("tasks", "archived")
+        .find((t) => t.id === taskId);
+    return found ? uiText("task", { number: found.number }) : undefined;
+  };
   async function answer(response: InboxResponse) {
     if (busy()) return;
     busy.set(response.kind === "none" ? "skip" : "answer");
@@ -194,6 +206,7 @@ function SheetQuestion(props: {
                   props.wide
                     ? (host.agent(props.item.agentId)?.name ?? uiText("agent"))
                     : undefined,
+                  taskLabel(),
                   conversation()?.name,
                   relativeTime(props.item.createdAt),
                 ]
@@ -304,6 +317,18 @@ function SheetQuestion(props: {
         </If>
         <If when={props.sheet && !props.wide}>
           <View style={{ ...row, flex: 1, gap: space[16] }}>
+            <If when={props.onTask}>
+              <View
+                role="button"
+                accessibilityLabel={uiText("pendingOpenTask")}
+                onPress={() => props.onTask?.()}
+                style={{ cursor: "pointer" }}
+              >
+                <Label variant="small" tone="muted">
+                  {uiText("pendingOpenTask")}
+                </Label>
+              </View>
+            </If>
             <If when={props.onConversation}>
               <View
                 role="button"
@@ -667,6 +692,7 @@ function proposalFields(
 export function Question(props: {
   item: InteractionView;
   onDone?: () => void;
+  onTask?: () => void;
   onConversation?: () => void;
   onSource?: () => void;
   sheet?: boolean;

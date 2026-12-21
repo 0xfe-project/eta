@@ -37,6 +37,8 @@ export interface InteractionView {
   conversationId: string | null;
   /** The reply row that was running when it was asked, when the ask happened inside a wake. */
   replyId: string | null;
+  /** The board task whose session asked, when the ask happened inside a task run. */
+  taskId?: string;
   prompt: string;
   /** Why the agent asked, when it said. */
   context?: string;

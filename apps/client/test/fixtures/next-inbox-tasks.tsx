@@ -10,7 +10,7 @@ import type {
   TaskActivityView,
 } from "@eta/client-contracts";
 import type { Theme, UiVersion } from "../../src/shared/appearance-types";
-import { mount, signal } from "nsh";
+import { mount, signal, Storage } from "nsh";
 import { NextWorkspace } from "../../src/next/workspace";
 import { createHost, Host } from "../../src/services/host";
 import { palette, Palette } from "../../src/shared/theme";
@@ -19,7 +19,7 @@ const now = Date.now();
 const fiveMinsAgo = now - 5 * 60_000;
 const twentyMinsAgo = now - 20 * 60_000;
 
-function Fixture() {
+function Fixture(props: { mode?: string }) {
   const host = createHost();
   const theme = signal<Theme>("light");
   const uiVersion = signal<UiVersion>("colorful");
@@ -330,6 +330,27 @@ function Fixture() {
       createdAt: fiveMinsAgo,
       updatedAt: fiveMinsAgo,
     },
+    ...(props.mode === "task-question"
+      ? [
+          {
+            id: "q-task",
+            sessionId: "sess-hydrogen",
+            questionId: "elicit-1",
+            agentId: "hydrogen",
+            conversationId: "conv-eta",
+            replyId: null,
+            taskId: "task-811",
+            prompt: "Cut release branch from main?",
+            options: ["Confirm", "Deny"],
+            multi: false,
+            status: "pending" as const,
+            answer: null,
+            revision: 1,
+            createdAt: fiveMinsAgo + 10_000,
+            updatedAt: fiveMinsAgo + 10_000,
+          },
+        ]
+      : []),
   ];
 
   const captainOps: CaptainOperationView[] = [
@@ -674,4 +695,6 @@ function Fixture() {
   );
 }
 
-mount(() => <Fixture />);
+void Storage.getItem("mode").then((mode) =>
+  mount(() => <Fixture mode={mode ?? undefined} />),
+);
